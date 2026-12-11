@@ -2697,6 +2697,9 @@ impl Sandbox {
         if costs && self.latched.contains(&node) && !self.armed.contains_key(&node) {
             self.live_press(&node, step.node, &seen, running, &same);
         }
+        // Whether it waited behind jobs above it and that wait ended now:
+        // said, like any wait taken back, unless something else is said.
+        let mut waited = false;
         // A press below jobs the same press armed: bound at once to what
         // is not theirs to change, it waits for them, then runs once with
         // what they made.
@@ -2742,6 +2745,7 @@ impl Sandbox {
             }
             if self.behind.remove(&node) {
                 Sandbox::own(step, io, false, 0.0);
+                waited = true;
             }
             if held && !failed {
                 // They made what it waited for: it is for that now.
@@ -2818,9 +2822,9 @@ impl Sandbox {
             if self.queued.remove(&node).is_some() {
                 Sandbox::own(step, io, false, 1.0);
             }
-            if self.lacking.remove(&node) | self.held.remove(&node).is_some() {
-                // It no longer waits for bytes, or for a press: said as a
-                // wait taken back.
+            if self.lacking.remove(&node) | self.held.remove(&node).is_some() | waited {
+                // It no longer waits for bytes, for a press, or for the jobs
+                // above it: said as a wait taken back.
                 Sandbox::own(step, io, false, 1.0);
                 self.news(JobNews::Stopped {
                     node: node.clone(),

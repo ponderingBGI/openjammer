@@ -436,6 +436,20 @@ describe('the Picture card on an engine that says its jobs', () => {
         expect(shown(container)).toBe('0 s');
     });
 
+    it('leaves the line when a wait behind a job above it is taken back, and offers Make', async () => {
+        liveEngine();
+        const { container } = await card(OPENAI);
+        tell('job gen waiting');
+        expect(pill(container)?.textContent).toBe('Queued');
+        // The job above failed or made what it made before: no job is asked.
+        tell('job gen stopped');
+        await wait(0);
+        expect(pill(container)).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Make' })).toBeTruthy();
+        expect(container.querySelector('[data-picture-failure]')).toBeNull();
+    });
+
     it('reads a job that runs as it comes, from what jobs answers', async () => {
         liveEngine([{ head: 'running', rest: 'gen 0.400 fetching' }]);
         const { container } = await card(OPENAI);

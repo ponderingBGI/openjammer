@@ -2441,6 +2441,92 @@ fn a_press_above_a_chain_runs_each_job_once_in_order_and_lets_go_below_a_job_tha
 }
 
 #[test]
+fn a_job_that_waited_behind_one_above_hears_its_wait_end_when_its_inputs_did_not_change() {
+    let place = Place::new("waitend");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    // `b` reads what `a` says. `a`'s pause is not in what it says, so a run
+    // of `a` for another pause gives `b` the inputs it was made from.
+    let patch = place.write(
+        "c.oj",
+        "node words text.join a=\"boat\" b=\"\"\nnode a test.paint pause=0.4\n\
+         node b test.paint pause=0.2\nwire words.text -> a.prompt\nwire a.said -> b.prompt\n",
+    );
+    let serving = Serving::start(&place, &patch);
+    let takes = |node: &str| takes_of(&serving, &place, node);
+    until("a waits for a press", || {
+        serving.tell(&place, "jobs").out.contains("waiting a press")
+    });
+    assert!(serving.tell(&place, "make words").ok);
+    until("both takes", || takes("a") == 1 && takes("b") == 1);
+    let queued = |place: &Place| {
+        let jobs = serving.tell(place, "jobs").out;
+        jobs.lines().any(|l| l.starts_with("waiting b"))
+    };
+
+    // Its kept result answers its inputs: `a` made what it made before.
+    let listening = serving.listen(&place, "jobs", 3.0);
+    std::thread::sleep(Duration::from_millis(300));
+    let said = say_all(&patch, &["set a.pause 0.5", "make words"]);
+    assert!(said.contains("making a started"), "{said}");
+    std::thread::sleep(Duration::from_millis(1200));
+    let said = heard(listening);
+    let waits = said.find("job b waiting\n").expect(&said);
+    let a_done = said.find("job a done ran").expect(&said);
+    let b_ends = said.find("job b stopped").expect(&said);
+    assert!(waits < a_done && a_done < b_ends, "{said}");
+    assert!(!said.contains("job b started"), "{said}");
+    assert!(!queued(&place));
+    assert_eq!(takes("b"), 1);
+
+    // `a` fails, and `b`'s inputs are those it was made from.
+    let listening = serving.listen(&place, "jobs", 3.0);
+    std::thread::sleep(Duration::from_millis(300));
+    let said = say_all(&patch, &["set words.a \"fail\"", "make words"]);
+    assert!(said.contains("making a started"), "{said}");
+    std::thread::sleep(Duration::from_millis(800));
+    let said = heard(listening);
+    let a_failed = said.find("job a failed").expect(&said);
+    let b_ends = said.find("job b stopped").expect(&said);
+    assert!(
+        said.find("job b waiting\n").expect(&said) < a_failed,
+        "{said}"
+    );
+    assert!(a_failed < b_ends, "{said}");
+    assert!(!said.contains("job b started"), "{said}");
+    assert!(!queued(&place));
+
+    // `a` is stopped while it runs.
+    let listening = serving.listen(&place, "jobs", 4.0);
+    std::thread::sleep(Duration::from_millis(300));
+    let press = std::thread::spawn({
+        let patch = patch.clone();
+        move || {
+            say_all(
+                &patch,
+                &["set words.a \"boat\"", "set a.pause 3", "make words"],
+            )
+        }
+    });
+    until("a runs", || {
+        serving.tell(&place, "jobs").out.contains("running a ")
+    });
+    assert!(serving.tell(&place, "cancel a").ok);
+    press.join().unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    let said = heard(listening);
+    let a_stopped = said.find("job a stopped").expect(&said);
+    let b_ends = said.rfind("job b stopped").expect(&said);
+    assert!(
+        said.find("job b waiting\n").expect(&said) < a_stopped,
+        "{said}"
+    );
+    assert!(a_stopped < b_ends, "{said}");
+    assert!(!said.contains("job b started"), "{said}");
+    assert!(!queued(&place));
+    assert_eq!(takes("b"), 1);
+}
+
+#[test]
 fn a_live_node_is_made_when_its_inputs_rest_and_only_this_computer_makes_it_live() {
     let place = Place::new("live");
     assert!(place.oj(&["grant", "test.paint"]).ok);
