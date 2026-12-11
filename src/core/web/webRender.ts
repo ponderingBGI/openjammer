@@ -142,11 +142,13 @@ export function renderInPage(ask: RenderAsk, name: string, follow: RenderFollow 
         // The bytes the patch, the patches inside its kinds and the song name, each a copy of its own to hand over.
         const blobs: Record<string, Uint8Array> = {};
         const named = [patch, ...insidesOf(patch, from.kinds), song].join('\n');
+        // A cancel stops reading them: what is read once it is cancelled is not copied.
         for (const hash of namedBlobs(named).keys()) {
+            if (ended) return;
             const bytes = await from.bytes(hash).catch(() => null);
+            if (ended) return;
             if (bytes) blobs[hash] = bytes.slice();
         }
-        if (ended) return;
         const kinds = from.kinds.map((kind) => (kind.module ? { ...kind, module: kind.module.slice(0) } : kind));
         const job: RenderJob = { kinds, patch, song, blobs, request: pageRenderLine(ask) };
         const engine = from.engine.slice(0);

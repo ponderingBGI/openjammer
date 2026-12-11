@@ -21,6 +21,33 @@ describe('a render in a page, before its worker', () => {
         expect(made).toBe(0);
     });
 
+    it('reads no more of the bytes once it is stopped while it reads them', async () => {
+        const [a, b, c] = ['a', 'b', 'c'].map((x) => x.repeat(64));
+        const asked: string[] = [];
+        let give: (bytes: Uint8Array) => void = () => {};
+        setRenderSource({
+            engine: new ArrayBuffer(8),
+            kinds: [],
+            snapshot: async () => ({ patch: `set o.x blob:${a}\nset o.y blob:${b}\nset o.z blob:${c}\n`, song: '' }),
+            bytes: (hash) => {
+                asked.push(hash);
+                return new Promise<Uint8Array>((resolve) => (give = resolve));
+            },
+        });
+        let made = 0;
+        const running = renderInPage({ length: 'song' }, 'Song.wav', {}, () => {
+            made++;
+            throw new Error('no worker is made for a render that was stopped');
+        });
+        while (!asked.length) await new Promise((resolve) => setTimeout(resolve, 0));
+        running.cancel();
+        expect(await running.done).toEqual({ status: 'cancelled', notes: [] });
+        give(new Uint8Array([1]));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(asked).toEqual([a]);
+        expect(made).toBe(0);
+    });
+
     it('hands the worker the bytes a patch inside a kind names, through kinds inside kinds', async () => {
         const [deep, other, unused] = ['a', 'b', 'c'].map((c) => c.repeat(64));
         const kinds = [
