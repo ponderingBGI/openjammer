@@ -40,8 +40,9 @@ if (initialTheme) applyTheme(initialTheme)
 void recoverFromStaleBundle()
 installE2EBridge()
 
-// The switch onto the new core (`?core=1&engine=127.0.0.1:<port>#<word>`), off
-// by default. Attached before the first render, so the graph store is already a
+// The switch onto the new core (`coreSwitch.ts`): `?core=1&engine=127.0.0.1:<port>#<word>`,
+// the desktop app's `?core=1&desktop=1`, or the engine in the page (`?core=web`, and a
+// browser page with no `?core=` when the build holds that engine). Attached before the first render, so the graph store is already a
 // projection of the served patch when the canvas mounts. The core's code is one
 // chunk loaded only here, so a page without the switch never downloads it.
 const pluginWindowLabel = new URLSearchParams(window.location.search).get('plugin-window')
@@ -75,7 +76,7 @@ if (isCoreMode() && isDesktopCore(window.location)) {
     .catch(coreUnreachable)
     .then(mount)
 } else if (isCoreMode() && isWebCore(window.location)) {
-  // The engine runs in this page (`?core=web`): nothing on the computer.
+  // The engine runs in this page (`?core=web`, or the default): nothing on the computer.
   // Mounting does not wait for it; a failure to start it is said.
   void import('./core/coreMode')
     .then((core) => {

@@ -7,8 +7,9 @@
  */
 
 import type { SoundDecoder } from './webBlobs';
-import type { DecodedSound } from './webEngine';
-import type { Decoded } from './ojEngineWorker';
+import { reasons, type DecodedSound, type WebKind } from './webEngine';
+import type { Decoded, KindsSaid } from './ojEngineWorker';
+import { parseKind, type Kind } from '../protocol';
 
 /** Make the worker: a module worker of this page's origin. */
 export type WorkerMaker = () => Worker;
@@ -72,4 +73,39 @@ export function soundDecoder(engine: ArrayBuffer, make: WorkerMaker = makeWorker
             waiting.clear();
         },
     };
+}
+
+/**
+ * The kinds as the engine says them, asked of an engine of its own in a
+ * worker that ends with the answer: what an import needs before the page's
+ * project opens (`webCoreMode.ts`). Only the manifests and the patches inside
+ * go; no kind's module runs. Each is marked shipped, as the door says them.
+ */
+export function engineKinds(engine: ArrayBuffer, kinds: readonly WebKind[], make: WorkerMaker = makeWorker): Promise<Map<string, Kind>> {
+    return new Promise((resolve, reject) => {
+        const worker = make();
+        const end = (then: () => void) => {
+            worker.terminate();
+            then();
+        };
+        worker.onmessage = (event: MessageEvent<KindsSaid>) => {
+            const said = event.data;
+            if ('why' in said) return end(() => reject(new Error(said.why)));
+            const lines = said.answer.split('\n');
+            if (lines.at(-1) !== 'ok') return end(() => reject(new Error(`the engine did not say its kinds: ${reasons(said.answer).join('; ') || said.answer}`)));
+            const known = new Map<string, Kind>();
+            for (const line of lines) {
+                const kind = line.startsWith('kind ') ? parseKind(line.slice(5)) : null;
+                if (kind) known.set(kind.id, { ...kind, shipped: true });
+            }
+            end(() => resolve(known));
+        };
+        worker.onerror = (event) => {
+            event.preventDefault();
+            end(() => reject(new Error(`the worker that reads the kinds stopped: ${event.message || 'the browser did not say why'}`)));
+        };
+        const bytes = engine.slice(0);
+        // Without their modules: the kinds' manifests and patches say them (`kindsAnswer`).
+        worker.postMessage({ type: 'kinds', engine: bytes, kinds: kinds.map(({ id, manifest, inside }) => ({ id, manifest, ...(inside !== undefined ? { inside } : {}) })) }, [bytes]);
+    });
 }

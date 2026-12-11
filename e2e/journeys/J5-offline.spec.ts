@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { assertAudiblePeak, assertMusicalDuration, decodeWav } from '../helpers/audio';
 import type { Arrangement } from '../../src/song/types';
-import { exportSong, snapshot, tabToOtherSurface } from './support';
+import { exportSong, OLD_ENGINE_PAGE, snapshot, tabToOtherSurface } from './support';
 
 async function reloadFromInstalledPwa(page: Page): Promise<void> {
     const previousTimeOrigin = await page.evaluate(() => performance.timeOrigin);
@@ -17,7 +17,7 @@ test('@journey J5 Offline — installed PWA composes, edits, exports, and reload
     const pageErrors: string[] = [];
     page.on('requestfailed', (request) => failedRequests.push(`${request.url()} — ${request.failure()?.errorText ?? 'failed'}`));
     page.on('pageerror', (error) => pageErrors.push(error.message));
-    await page.goto('/');
+    await page.goto(OLD_ENGINE_PAGE);
     await expect(page.locator('#root')).not.toBeEmpty();
     await expect.poll(() => page.evaluate(async () => {
         if (!('serviceWorker' in navigator)) return false;

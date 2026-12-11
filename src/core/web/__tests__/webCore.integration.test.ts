@@ -22,7 +22,8 @@ import { bootProject, type ProjectStart } from '../webBoot';
 import { BlobDesk } from '../webBlobs';
 import { WebHub, lackingOf, servePort, snapshotOf, soundsOf, type HubOptions, type WebSound } from '../webDoor';
 import { importOldSong, importReportFor } from '../webImportOld';
-import { BLOCK, WebEngine } from '../webEngine';
+import { BLOCK, WebEngine, kindsAnswer } from '../webEngine';
+import { engineKinds } from '../webDecode';
 import { logText, readLog, type Stamped } from '../webLog';
 import { chooseProject } from '../webProjects';
 import { memory } from './memoryStorage';
@@ -392,6 +393,30 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         const reopened = new BlobDesk(kept.world.storage, kept.meta.id, true, () => {});
         await reopened.open();
         expect(await reopened.collect([])).toEqual([]);
+    });
+
+    it('says the kinds before any project opens, as the session reads them once one has', async () => {
+        const bundle = await (staged ??= loadBundle('staged:/', 'wobble', files));
+        // A worker as the page makes it: it answers with the engine's own words for these kinds (`ojEngineWorker.ts`).
+        const worker = (): Worker => {
+            const fake = {
+                onmessage: null as ((event: MessageEvent) => void) | null,
+                onerror: null,
+                terminated: false,
+                terminate() {
+                    fake.terminated = true;
+                },
+                postMessage(message: { engine: ArrayBuffer; kinds: Parameters<typeof kindsAnswer>[1] }) {
+                    queueMicrotask(() => fake.onmessage?.({ data: { type: 'kinds', answer: kindsAnswer(message.engine, message.kinds) } } as MessageEvent));
+                },
+            };
+            return fake as unknown as Worker;
+        };
+        const before = await engineKinds(bundle.engine, bundle.kinds, worker);
+        const { session } = await start();
+        expect(before.size).toBeGreaterThan(20);
+        expect([...before.keys()].sort()).toEqual([...session.kinds.keys()].sort());
+        for (const [id, kind] of session.kinds) expect(before.get(id), id).toEqual(kind);
     });
 
     it('brings an old arrangement in as the song beside the patch, its take with it, and plays it', async () => {
