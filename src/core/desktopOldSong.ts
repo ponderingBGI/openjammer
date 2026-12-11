@@ -13,7 +13,10 @@
  * it is still empty (a first run on the core): nothing there is replaced, and
  * the import is one step of undo. Anywhere else nothing moves under the
  * person's hands: File ▸ Import Old Song brings it in beside what is there,
- * when they choose. Either way it is offered until it came in once.
+ * when they choose. Either way it is offered until it came in once: an import
+ * the engine was lost in the middle of did not come in, and it stays offered
+ * (a half-imported default project is no longer empty, so the next start
+ * offers it in the File menu rather than bringing it in again by itself).
  */
 
 import { logger } from '../utils/log';
@@ -36,6 +39,11 @@ export interface DesktopOldSongParts {
     importInto(binding: CoreGraphBinding, json: unknown): Promise<ImportReport>;
     /** Say what came and what could not; `always`, or only when something did not come. */
     report(report: ImportReport, always: boolean): void;
+}
+
+/** Whether an import came in whole: no line was lost with the connection, and the engine is still there. */
+export function importLanded(binding: CoreGraphBinding, report: ImportReport): boolean {
+    return binding.session.status === 'live' && !report.refused.some(({ why }) => why.startsWith('the connection to the engine went away'));
 }
 
 /**
@@ -67,6 +75,11 @@ export async function carryOldSongOnDesktop(binding: CoreGraphBinding, servedPat
     }
     try {
         const report = await parts.importInto(binding, song);
+        if (!importLanded(binding, report)) {
+            log.warn('the old song was not all brought in: the engine went away; File ▸ Import Old Song brings it in');
+            parts.report(report, true);
+            return offer();
+        }
         parts.mark();
         useDesktopOldSong.setState({ waiting: false });
         // The song on the canvas says it came; only what did not come is said.
@@ -87,7 +100,10 @@ export async function importOldSongOnDesktop(binding: CoreGraphBinding, parts: D
     }
     const report = await parts.importInto(binding, song);
     parts.report(report, true);
-    if (!parts.mark()) log.warn('the old song came in, but the app could not keep that it did: it stays offered');
+    if (!importLanded(binding, report)) {
+        log.warn('the old song was not all brought in: the engine went away; it stays offered');
+        useDesktopOldSong.setState({ waiting: true });
+    } else if (!parts.mark()) log.warn('the old song came in, but the app could not keep that it did: it stays offered');
     else useDesktopOldSong.setState({ waiting: false });
     return report;
 }

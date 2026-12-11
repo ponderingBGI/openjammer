@@ -16,15 +16,19 @@ const OLD = {
     'openjammer-graph-v2': JSON.stringify({ state: { nodes: [['k1', { id: 'k1', type: 'keyboard', position: { x: 0, y: 0 }, data: {} }]], connections: [] } }),
 };
 
-function binding(nodes = 0, songNodes = 0): CoreGraphBinding {
+function binding(nodes = 0, songNodes = 0, status = 'live'): CoreGraphBinding {
     const doc = (n: number) => ({ nodes: new Map(Array.from({ length: n }, (_, i) => [`n${i}`, {}])), wires: new Map() });
     return {
-        session: { loadSong: async () => doc(songNodes), song: doc(0) },
+        session: { loadSong: async () => doc(songNodes), song: doc(0), status },
         model: () => ({ patch: doc(nodes) }),
     } as unknown as CoreGraphBinding;
 }
 
 const REPORT = { name: 'Old song', dropped: [], lost: [], refused: [] } as unknown as ImportReport;
+/** An import the engine was lost in the middle of: what was left is refused as gone (`coreGraph`'s `editEach`). */
+const CUT = { ...REPORT, refused: [{ line: 'node k1 keys', why: 'the connection to the engine went away' }] } as unknown as ImportReport;
+/** Refused for what it is, not for a lost engine: that import is done. */
+const UNSUPPORTED = { ...REPORT, refused: [{ line: 'node k1 odd', why: 'unknown kind odd' }] } as unknown as ImportReport;
 
 function parts(store: Record<string, string>, over: Partial<DesktopOldSongParts> = {}) {
     const get = (key: string) => store[key] ?? null;
@@ -96,5 +100,46 @@ describe('the old desktop song on the core', () => {
         expect(p.report).toHaveBeenCalledWith(REPORT, true);
         expect(useDesktopOldSong.getState().waiting).toBe(false);
         expect(store['openjammer:core-web-imported']).toBeDefined();
+    });
+
+    it('stays offered when the engine went away during the import by itself, and is not brought in again over the half', async () => {
+        for (const [report, status] of [[CUT, 'live'], [REPORT, 'retrying']] as const) {
+            const store: Record<string, string> = { ...OLD };
+            const p = parts(store, { importInto: vi.fn(async () => report) });
+            expect(await carryOldSongOnDesktop(binding(0, 0, status), DEFAULT, p)).toBe('offered');
+            expect(store['openjammer:core-web-imported']).toBeUndefined();
+            expect(useDesktopOldSong.getState().waiting).toBe(true);
+            // What came and what did not is said.
+            expect(p.report).toHaveBeenCalledWith(report, true);
+            // The next start: the default project holds the half that came, so it is offered, not imported again.
+            expect(await carryOldSongOnDesktop(binding(1), DEFAULT, p)).toBe('offered');
+            expect(p.importInto).toHaveBeenCalledTimes(1);
+            useDesktopOldSong.setState({ waiting: false });
+        }
+    });
+
+    it('is done when the engine only refused what it does not know', async () => {
+        const store: Record<string, string> = { ...OLD };
+        const p = parts(store, { importInto: vi.fn(async () => UNSUPPORTED) });
+        expect(await carryOldSongOnDesktop(binding(), DEFAULT, p)).toBe('imported');
+        expect(store['openjammer:core-web-imported']).toBe('1');
+        expect(p.report).toHaveBeenCalledWith(UNSUPPORTED, false);
+    });
+
+    it('Import Old Song keeps it offered when the engine went away during it, and stops offering it once it came', async () => {
+        for (const [report, status] of [[CUT, 'live'], [REPORT, 'closed']] as const) {
+            const store: Record<string, string> = { ...OLD };
+            const p = parts(store, { importInto: vi.fn(async () => report) });
+            useDesktopOldSong.setState({ waiting: true });
+            expect(await importOldSongOnDesktop(binding(3, 0, status), p)).toBe(report);
+            expect(p.report).toHaveBeenCalledWith(report, true);
+            expect(store['openjammer:core-web-imported']).toBeUndefined();
+            expect(useDesktopOldSong.getState().waiting).toBe(true);
+        }
+        const store: Record<string, string> = { ...OLD };
+        const p = parts(store, { importInto: vi.fn(async () => UNSUPPORTED) });
+        expect(await importOldSongOnDesktop(binding(3), p)).toBe(UNSUPPORTED);
+        expect(store['openjammer:core-web-imported']).toBe('1');
+        expect(useDesktopOldSong.getState().waiting).toBe(false);
     });
 });
