@@ -1,5 +1,5 @@
-"""A program a worker starts, in a process group of its own, and the line
-that says why a job failed, with the standard library only.
+"""A program a worker starts, in a process group of its own, and the lines
+that say how far a job is and why it failed, with the standard library only.
 
 The program runs in a process group of its own, with what it starts, so that
 the whole of it can be ended without ending the worker: when its time is up,
@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-from talk import Failed, fail
+from talk import Failed, fail, say
 
 # The longest line the engine reads, its new line included.
 LINE = 4096
@@ -25,6 +25,12 @@ LINE = 4096
 GRACE = 5
 # The same when the engine is ending this worker, which waits 3 s for it.
 GRACE_ENDING = 1
+
+
+def progress(amount, word):
+    """How far the job is, and a word for what it is doing, for the person
+    who waits: starting, asking, making, fetching."""
+    say(f"progress {amount:.2f} {word}")
 
 
 def shown(words, longest=100):

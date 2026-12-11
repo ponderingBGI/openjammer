@@ -94,8 +94,9 @@ fn port(p: &PortSpec, output: bool) -> String {
 
 /// What the manifest says of the kind besides its ports, as JSON fields
 /// that each start with a comma: its clock, whether it is made of a patch,
-/// what it converts, and its limits. A worker's command and needs are left
-/// to the host, which knows whether it is allowed.
+/// what it converts, its limits, and the outside services a worker sends to
+/// and what its runs cost. A worker's command and needs are left to the
+/// host, which knows whether it is allowed.
 pub fn traits(spec: &KindSpec) -> String {
     let mut more = String::new();
     if spec.own_clock {
@@ -121,6 +122,13 @@ pub fn traits(spec: &KindSpec) -> String {
     }
     if let Some(mebibytes) = spec.memory_limit {
         let _ = write!(more, ",\"memory\":{mebibytes}");
+    }
+    if !spec.sends.is_empty() {
+        let sends: Vec<String> = spec.sends.iter().map(|s| quote(s)).collect();
+        let _ = write!(more, ",\"sends\":[{}]", sends.join(","));
+    }
+    if let Some(costs) = &spec.costs {
+        let _ = write!(more, ",\"costs\":{}", quote(costs));
     }
     more
 }

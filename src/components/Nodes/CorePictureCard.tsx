@@ -9,15 +9,20 @@
  *   its inputs change, so Make with the same words bumps `take` (or `seed`)
  *   to ask again. Shift+Enter is a new line.
  * - While the job runs: a soft wash over the picture and one pill with the
- *   seconds. Today's engine answers nothing while a job runs, so "running" is
- *   from Make until the picture comes back, or a `pixels` request that waits
- *   (`corePictureFeed.ts`); an engine that runs jobs beside the patch says it
- *   with the job's `busy` output, which is watched too.
+ *   worker's word (`asking`, `making`) beside the seconds, or "Queued" while
+ *   it waits for its kind's worker. An engine that runs jobs beside the patch
+ *   says all of it in its `job` news (`coreJobs.ts`), and Make becomes Stop
+ *   (`cancel <node>`): the last picture stays. An older engine answers
+ *   nothing while a job runs and says no news: there "running" is from Make
+ *   until the picture comes back, or a `pixels` request that waits
+ *   (`corePictureFeed.ts`), with the job's `busy` output watched too, and
+ *   there is no Stop.
  * - A failure keeps the last picture and shows a pill of two or three words,
  *   the engine's reason on hover. "Not allowed yet" opens the `oj grant`
  *   command with Copy (Allow in the app is `allowWorkerFromApp`, a later step).
  * - Shape is three icons; the generator mark in the corner lists the other
- *   generators and swaps the node's kind in place (`kind <id> <kind>`).
+ *   generators and swaps the node's kind in place (`kind <id> <kind>`). Where
+ *   the kind sends the words and whether it uses a plan is in its hover only.
  * - Everything else the kind takes is under More.
  */
 
@@ -27,7 +32,7 @@ import type { GraphNode } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreValue } from '../../core/useCoreValue';
-import { useCorePicture, useOnScreen } from '../../core/useCorePicture';
+import { useCoreJob, useCorePicture, useOnScreen } from '../../core/useCorePicture';
 import {
     allowWorkerFromApp,
     CARD_SIDE,
@@ -42,6 +47,7 @@ import {
     generatorKinds,
     grantCommand,
     moreInputs,
+    outsideOf,
     SHAPES,
     shapeOfSize,
     shapeOfText,
@@ -81,6 +87,9 @@ const SHAPE_GLYPHS: Readonly<Record<Shape, ReactNode>> = {
 };
 
 const SHAPE_HINTS = { square: HINTS.pictureSquare, wide: HINTS.pictureWide, tall: HINTS.pictureTall } as const;
+
+/** Stop: a filled square, the one glyph every player knows. */
+const STOP_GLYPH = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor" /></svg>;
 
 const MORE_GLYPH = svg(<><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" /><path d="M5.5 3v3M10.5 6.5v3M7 10v3" /></>);
 
@@ -199,6 +208,8 @@ function GeneratorMark({ kind, kinds, onChoose }: { kind: Kind; kinds: Kind[]; o
     const trigger = useRef<HTMLButtonElement>(null);
     const box = useRef<HTMLDivElement>(null);
     const family = familyOf(kind.id);
+    // Where the words go and what a run uses: said here, on hover, and nowhere on the card.
+    const outside = outsideOf(kind);
     useEffect(() => {
         if (!open) return undefined;
         const away = (event: PointerEvent) => {
@@ -218,7 +229,8 @@ function GeneratorMark({ kind, kinds, onChoose }: { kind: Kind; kinds: Kind[]; o
             ref={trigger}
             className="core-picture-card__mark"
             label={`Generator: ${family.name}`}
-            hint={{ hint: `${family.name} · ${kind.id}`, explain: HINTS.pictureGenerator.explain }}
+            hint={{ hint: outside ? `${family.name}. ${outside}` : `${family.name} · ${kind.id}`, explain: outside ? `${outside} ${HINTS.pictureGenerator.explain}` : HINTS.pictureGenerator.explain }}
+            data-outside={outside ?? undefined}
             aria-expanded={open}
             aria-haspopup="menu"
             data-generator={kind.id}
@@ -294,6 +306,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         visible: onScreen,
     });
     const busyOut = useCoreValue(generator.job ? `${node.id}.busy` : null);
+    const { live, job, jobs } = useCoreJob(generator.job ? node.id : null);
     const said = useCoreValue(generator.said ? `${node.id}.${generator.said.name}` : null);
 
     // ---- the words
@@ -339,12 +352,29 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         if (failure) setFailure(null);
     }
 
-    const waiting = state.waitingSince;
-    const tick = useTicking(making !== null || waiting !== null || Number(busyOut) >= 0.5);
+    // A job that begins ends a failure: the person allowed it, or asked again.
+    const [seenJob, setSeenJob] = useState(job);
+    if (seenJob !== job) {
+        setSeenJob(job);
+        if (job && failure) setFailure(null);
+    }
+
+    // An engine that says its jobs is believed: its news, not a watched `busy`
+    // a report behind, nor slow answers, which only an older engine's are read as a job.
+    const waiting = live === true ? null : state.waitingSince;
+    const busyWatched = live !== true && Number(busyOut) >= 0.5;
+    const tick = useTicking(making !== null || waiting !== null || job !== null || busyWatched);
     const engineHeld = waiting !== null && tick - waiting > HELD_AFTER_MS;
-    const busy = making !== null || engineHeld || Number(busyOut) >= 0.5;
-    const since = making ?? waiting ?? tick;
+    const busy = making !== null || engineHeld || job !== null || busyWatched;
+    const queued = job?.phase === 'waiting';
+    const since = job?.since ?? making ?? waiting ?? tick;
     const elapsed = formatSeconds(Math.max(0, Math.floor((tick - since) / 1000)));
+    // Stop, where the engine can: a job it says runs, or waits its turn.
+    const canStop = live === true && job !== null && jobs !== null;
+    const stop = () => {
+        if (!canStop) return;
+        void jobs.cancel(node.id);
+    };
 
     const run = useCallback(async (edit: () => Promise<boolean>) => {
         setFailure(null);
@@ -434,12 +464,18 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
             {busy && <div className="core-picture-card__wash" aria-hidden="true" />}
             {generators.length > 0 && <GeneratorMark kind={kind} kinds={generators} onChoose={swap} />}
             <div className="core-picture-card__status" role="status" aria-live="polite">
-                {busy
-                    ? <StatusPill status="info" hint={HINTS.pictureBusy} className="core-picture-card__pill" data-picture-busy>
-                        {/* Said once to a screen reader, not every second. */}
-                        <span aria-hidden="true">{elapsed}</span><span className="sr-only">Making</span>
+                {busy && queued
+                    ? <StatusPill status="idle" hint={HINTS.pictureQueued} className="core-picture-card__pill" data-picture-busy="queued">
+                        {HINTS.pictureQueued.hint}
                     </StatusPill>
-                    : shownFailure && <FailurePill failure={shownFailure} nodeId={node.id} />}
+                    : busy
+                        ? <StatusPill status="info" hint={HINTS.pictureBusy} className="core-picture-card__pill" data-picture-busy={job?.word ?? ''}>
+                            {/* The worker's word changes rarely and is said; the seconds are not, every second. */}
+                            {job?.word && <span className="core-picture-card__word" data-picture-word>{job.word}</span>}
+                            <span aria-hidden="true">{elapsed}</span>
+                            {!job?.word && <span className="sr-only">Making</span>}
+                        </StatusPill>
+                        : shownFailure && <FailurePill failure={shownFailure} nodeId={node.id} />}
             </div>
         </div>
         {sockets && <div className="core-picture-card__sockets" data-picture-sockets>{sockets}</div>}
@@ -459,16 +495,27 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                 />
             </Hint>
             {/* Not ready, it stays focusable (aria-disabled), so a keyboard user hears why. */}
-            <Button
-                variant="primary"
-                className="core-picture-card__make"
-                hint={busy ? HINTS.pictureBusy : hasWords ? HINTS.pictureMake : HINTS.pictureNoWords}
-                aria-disabled={!makeReady}
-                onClick={make}
-                data-picture-make
-            >
-                Make
-            </Button>
+            {canStop
+                ? <Button
+                    variant="secondary"
+                    className="core-picture-card__make core-picture-card__make--stop"
+                    hint={HINTS.pictureStop}
+                    aria-label={HINTS.pictureStop.hint}
+                    onClick={stop}
+                    data-picture-stop
+                >
+                    {STOP_GLYPH}
+                </Button>
+                : <Button
+                    variant="primary"
+                    className="core-picture-card__make"
+                    hint={busy ? HINTS.pictureBusy : hasWords ? HINTS.pictureMake : HINTS.pictureNoWords}
+                    aria-disabled={!makeReady}
+                    onClick={make}
+                    data-picture-make
+                >
+                    Make
+                </Button>}
         </div>
         <PictureTools
             node={node}

@@ -32,7 +32,8 @@ import {
 import { docFromLines, emptyDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 
-// What `oj kinds --json` printed for the shipped kinds, folders shortened.
+// What `oj kinds --json` printed for the shipped kinds, folders shortened
+// (`OJ_HOME=core oj kinds --json`, `dir` made relative to the repository, two-space JSON).
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 
 const WOBBLE = [

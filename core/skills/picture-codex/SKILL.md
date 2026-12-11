@@ -27,6 +27,19 @@ The sign-in, the plan and its usage limit are the person's. Every picture counts
 
 The first render is refused with `allow it with: oj grant picture.codex`. Tell the person what `oj grant picture.codex <patch>` shows (the network, the `codex` program and its install folder, `~/.codex`, the variable `OJ_CODEX`) and let them run it.
 
+## One picture without a patch
+
+When the person wants a picture and no patch, use `oj make`:
+
+```bash
+oj make picture.codex prompt="a lighthouse at dusk, gouache" shape=wide --plan   # what would run, and whether it is kept
+oj make picture.codex prompt="a lighthouse at dusk, gouache" shape=wide --out DIR --json
+oj make picture.codex prompt="..." image=@DIR/picture.png --out DIR2              # start from that picture
+oj make picture.codex prompt="..." --takes 3 --out DIR3                            # three takes, DIR3/take-1/ ...
+```
+
+Read the report's `status`, each job's `said` and `reason`, then open `DIR/picture.png` and look at it. `--plan` costs nothing: run it first when the person counts their limit. Ctrl-C (or SIGTERM to `oj make`) stops Codex too, and the report says `stopped`.
+
 ## Inputs
 
 - `prompt`: the person's words, as they gave them. It goes to Codex as a description, so write what the picture shows, not instructions to Codex.

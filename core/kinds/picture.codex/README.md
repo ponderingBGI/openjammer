@@ -16,6 +16,9 @@ wire gen.picture -> show.picture
 - `model` is left empty so that Codex chooses. A name such as `gpt-5.5` is passed with `-m`.
 - `wait` is how long to wait for Codex, 300 seconds unless you say otherwise.
 - `said` says the size that came back, the model when you named one, the shape when it was not the one asked for, and Codex's own words when it added any.
+- While it works it says what it is doing beside its `progress`: `starting`, `asking` (Codex has begun), `making` (the turn that makes the picture), `fetching` (the picture is read).
+- Its manifest says `sends openai` (the prompt and the reference pictures go to OpenAI, through Codex) and `costs attempt` (each picture counts against your plan's limit). `oj grant`, `oj kinds --json` and `oj make --plan` show both.
+- **Stopping it.** A served patch's `cancel <node>`, a Ctrl-C in `oj make`, or new inputs while it works end the worker with SIGTERM. The worker then ends Codex (which runs in a session of its own) before it goes, so Codex does not go on making a picture nobody waits for. A picture Codex had already saved stays in `~/.codex/generated_images/`.
 
 ## Sign in and allow it
 
@@ -27,7 +30,7 @@ codex login
 oj grant picture.codex song.oj
 ```
 
-It asks for `needs net`, `needs program codex`, `needs files write ~/.codex` and `needs env OJ_CODEX`. On Linux it is confined to that: it starts `codex` from your path and reads the folder Codex was installed in, reads and writes `~/.codex`, where Codex keeps your sign-in and its pictures, and reaches the network. It reads no other file of yours. `oj grant` shows where `codex` is found now. On Windows the worker is not confined and keeps your whole `PATH`, so `codex` is found there as in a terminal.
+It asks for `needs net`, `needs program codex`, `needs files write ~/.codex` and `needs env OJ_CODEX`, and says `sends openai` and `costs attempt`. On Linux it is confined to that: it starts `codex` from your path and reads the folder Codex was installed in, reads and writes `~/.codex`, where Codex keeps your sign-in and its pictures, and reaches the network. It reads no other file of yours. `oj grant` shows where `codex` is found now. On Windows the worker is not confined and keeps your whole `PATH`, so `codex` is found there as in a terminal.
 
 `OJ_CODEX` is a command to run instead of `codex`, split like a shell would but run without one: `OJ_CODEX="codex-nightly"`. Under the confinement it must still be a program the kind may start. A command that needs more, such as a wrapper that fetches the sign-in, needs a copy of the kind with more `needs` lines.
 
@@ -36,7 +39,7 @@ It asks for `needs net`, `needs program codex`, `needs files write ~/.codex` and
 Your prompt is text other people may have written. What holds Codex, and what does not:
 
 - **Switched off** on Codex's command line: the shell tool, web search, the browser and computer use, apps, plugins, hooks and memories. Your Codex settings and rules are not read (`--ignore-user-config`, `--ignore-rules`), so no MCP server of yours is started either.
-- **One tool stays:** `apply_patch`, Codex's file-editing tool, has no switch. Codex holds it to its workspace, the empty scratch folder of the job, by its own rules (`--sandbox workspace-write`), not by the system.
+- **`--sandbox read-only`.** `apply_patch`, Codex's file-editing tool, has no switch; read-only holds it, by Codex's own rules, to writing no file at all, not even in the scratch folder. The image tool still saves its picture in `~/.codex/generated_images/`.
 - **The scratch folder.** Codex starts in an empty folder made for the job and removed after it.
 - **Landlock, where the system has it** (Linux 6.2 or newer): Codex runs inside the worker's confinement, so whatever it does can write only the scratch folder and `~/.codex`, read only what the worker reads, and start no program the kind did not name. Codex's own sandbox cannot start there, so a command it tried would be refused; elsewhere Codex's own sandbox is what holds it.
 - **The prompt** goes to Codex between two lines with a word made for each job, and the instruction says it is a description and asks Codex to use no tool but image generation. That is a request to the model, not a lock: the items above are the locks.

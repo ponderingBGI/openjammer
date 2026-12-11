@@ -19,7 +19,9 @@ import {
     moreInputs,
     nodeOfOp,
     opReaches,
+    outsideOf,
     parsePixels,
+    serviceName,
     shapeOfSize,
     shapeOfText,
     shapeSize,
@@ -27,6 +29,7 @@ import {
     upstreamOf,
 } from '../corePictures';
 import { KEPT_PICTURES, PictureFeed, PROBE_SIDE, SETTLE_AGAIN_MS } from '../corePictureFeed';
+import { CoreJobs, jobsOf, parseJobNews, type JobNews, type JobsSession } from '../coreJobs';
 import { categoryOf, genericDefinition, kindTitle } from '../projection';
 import { CATEGORY_CHIP } from '../../engine/nodeStandards';
 import { hiddenInputCount, inputShown } from '../shownInputs';
@@ -399,5 +402,107 @@ describe('the picture feed', () => {
         await new PictureFeed(session, 'gen.picture', 640).refresh();
         expect(new PictureFeed(session, 'gen.picture', 640).get().picture?.width).toBe(1);
         expect(new PictureFeed(fakeSession([]), 'gen.picture', 640).get().picture).toBeNull();
+    });
+});
+
+describe('the jobs an engine says', () => {
+    it('reads every line of job news, and nothing else', () => {
+        expect(parseJobNews('gen waiting')).toEqual({ node: 'gen', news: { what: 'waiting' } });
+        expect(parseJobNews('gen started')).toEqual({ node: 'gen', news: { what: 'started' } });
+        expect(parseJobNews('gen progress 0.500 making')).toEqual({ node: 'gen', news: { what: 'progress', amount: 0.5, word: 'making' } });
+        expect(parseJobNews('gen progress 0.250')).toEqual({ node: 'gen', news: { what: 'progress', amount: 0.25, word: null } });
+        expect(parseJobNews('gen done kept 0.000')).toEqual({ node: 'gen', news: { what: 'done', kept: true, seconds: 0 } });
+        expect(parseJobNews('gen done ran 12.500')).toEqual({ node: 'gen', news: { what: 'done', kept: false, seconds: 12.5 } });
+        expect(parseJobNews('gen failed "no key, set it"')).toEqual({ node: 'gen', news: { what: 'failed', reason: 'no key, set it' } });
+        expect(parseJobNews('gen stopped')).toEqual({ node: 'gen', news: { what: 'stopped' } });
+        for (const bad of ['', 'gen', 'gen progress x', 'gen sings']) expect(parseJobNews(bad), bad).toBeNull();
+    });
+
+    /** A session whose `jobs` answer is given, and which says news when told. */
+    function fakeSession(jobs: CoreAnswer) {
+        const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+        const said: string[] = [];
+        const session = {
+            request: vi.fn(async (line: string): Promise<CoreAnswer> => {
+                said.push(line);
+                return line === 'jobs' ? jobs : { ok: true, lines: [], reasons: [] };
+            }),
+            on: (event: string, listener: (...args: unknown[]) => void) => {
+                if (!listeners.has(event)) listeners.set(event, new Set());
+                listeners.get(event)!.add(listener);
+                return () => listeners.get(event)?.delete(listener);
+            },
+        };
+        const emit = (event: string, ...args: unknown[]) => listeners.get(event)?.forEach((listener) => listener(...args));
+        const news = (line: string) => {
+            const read = parseJobNews(line)!;
+            emit('job', read.node, read.news as JobNews);
+        };
+        return { session: session as unknown as JobsSession, said, emit, news };
+    }
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it('knows an older engine by its refusal of jobs: it is not live, and nothing runs', async () => {
+        const { session } = fakeSession({ ok: false, lines: [], reasons: ["unknown request 'jobs'"] });
+        const board = new CoreJobs(session);
+        expect(board.live).toBeNull();
+        await flush();
+        expect(board.live).toBe(false);
+        expect(board.get('gen')).toBeNull();
+    });
+
+    it('reads what runs and what waits when it comes in, then follows the news', async () => {
+        const { session, news } = fakeSession({ ok: true, lines: [{ head: 'running', rest: 'one 0.300 making' }, { head: 'waiting', rest: 'two' }], reasons: [] });
+        const board = new CoreJobs(session);
+        await flush();
+        expect(board.live).toBe(true);
+        expect(board.get('one')).toMatchObject({ phase: 'running', amount: 0.3, word: 'making' });
+        expect(board.get('two')).toMatchObject({ phase: 'waiting', word: null });
+        const ended: string[] = [];
+        board.onEnd((node, end) => ended.push(`${node} ${end}`));
+        const before = board.version;
+        news('one done ran 4.000');
+        news('two started');
+        news('two progress 0.100 asking');
+        expect(board.version).toBeGreaterThan(before);
+        expect(board.get('one')).toBeNull();
+        expect(board.get('two')).toMatchObject({ phase: 'running', amount: 0.1, word: 'asking' });
+        news('two failed "HTTP 429"');
+        expect(board.get('two')).toBeNull();
+        expect(ended).toEqual(['one done', 'two failed']);
+    });
+
+    it('asks again after a reconnect or a reload, and forgets what ran before', async () => {
+        const { session, emit, news, said } = fakeSession({ ok: true, lines: [], reasons: [] });
+        const board = new CoreJobs(session);
+        await flush();
+        news('gen started');
+        expect(board.get('gen')).not.toBeNull();
+        emit('loaded', {});
+        await flush();
+        expect(said.filter((line) => line === 'jobs')).toHaveLength(2);
+        expect(board.get('gen')).toBeNull();
+    });
+
+    it('stops a job with cancel and its node, never with stop', async () => {
+        const { session, said } = fakeSession({ ok: true, lines: [], reasons: [] });
+        await jobsOf(session).cancel('gen');
+        expect(said).toContain('cancel gen');
+        expect(said.some((line) => line.startsWith('stop'))).toBe(false);
+        // One board a session.
+        expect(jobsOf(session)).toBe(jobsOf(session));
+    });
+});
+
+describe('where a generator sends the words', () => {
+    it('says the service and the plan, from the kind\'s sends and costs', () => {
+        const codex = (shipped as Kind[]).find((kind) => kind.id === 'picture.codex')!;
+        expect(outsideOf(codex)).toBe('Sends to OpenAI. Uses your plan.');
+        expect(outsideOf({ sends: ['openai'] })).toBe('Sends to OpenAI.');
+        expect(outsideOf({ costs: 'attempt' })).toBe('Uses your plan.');
+        expect(outsideOf({ sends: ['openai', 'example.net'] })).toBe('Sends to OpenAI and example.net.');
+        expect(outsideOf({})).toBeNull();
+        expect(outsideOf((shipped as Kind[]).find((kind) => kind.id === 'picture.comfyui')!)).toBeNull();
+        expect(serviceName('mystery')).toBe('mystery');
     });
 });

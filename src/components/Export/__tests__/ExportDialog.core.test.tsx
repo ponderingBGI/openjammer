@@ -258,6 +258,6 @@ describe('Export host on the core', () => {
         expect(screen.queryByRole('dialog')).toBeNull();
         act(() => { window.dispatchEvent(new Event('openjammer:export-song')); });
         expect(toast).not.toHaveBeenCalled();
-        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        expect(await screen.findByRole('dialog')).toBeInTheDocument();
     });
 });

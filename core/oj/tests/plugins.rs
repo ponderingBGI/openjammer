@@ -1092,6 +1092,22 @@ fn in_cautious_mode_a_plugin_runs_only_when_its_file_is_allowed() {
             && said.contains(&format!("oj grant {GAIN}")),
         "{said}"
     );
+    // The desktop app's dialog flags are for a worker: for a plugin they
+    // are refused, and nothing is allowed.
+    for flags in [
+        &["--show"][..],
+        &["--json"],
+        &["--version", &"0".repeat(64)],
+    ] {
+        let mut asked = vec!["grant", GAIN, &patch];
+        asked.extend_from_slice(flags);
+        let (ok, said) = s.oj_with(&asked, &cautious);
+        assert!(
+            !ok && said.contains("nothing was allowed"),
+            "{flags:?}: {said}"
+        );
+        assert!(!Path::new(&grants).exists(), "{flags:?}");
+    }
     // Allowed by the SHA-256 of the file, as `oj grant` writes it (the test
     // writes the line itself, into a grants file of its own).
     let file = s.0.join("clap/oj-test.clap");

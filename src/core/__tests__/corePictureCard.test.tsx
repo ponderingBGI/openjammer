@@ -16,7 +16,8 @@ import { CoreValueHub } from '../coreValues';
 import type { CoreNotice } from '../coreGraph';
 import { generatorOf } from '../corePictures';
 import { _forgetPicturesForTests } from '../corePictureFeed';
-import { useCorePicture } from '../useCorePicture';
+import { _forgetJobsForTests, parseJobNews } from '../coreJobs';
+import { useCoreJob, useCorePicture } from '../useCorePicture';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
@@ -42,16 +43,37 @@ const swapKind = vi.fn(async (_node: string, kind: string) => (kind === 'picture
     ? { ok: false, undo: [], reasons: ["kind 'picture.comfyui' is run by a program on this computer ('python3 -B -E -s worker.py') and needs: net. If you trust this version of it, allow it with: oj grant picture.comfyui"] }
     : { ok: true, undo: [], reasons: [] }));
 const notices = new Set<(notice: CoreNotice) => void>();
+const heard = new Map<string, Set<(...args: unknown[]) => void>>();
+/**
+ * What `jobs` answers: an older engine refuses it (it says no job news, and
+ * the card reads a job from slow answers); a newer one lists what runs.
+ */
+let jobsAnswer: { ok: boolean; lines: Array<{ head: string; rest: string }>; reasons: string[] } = { ok: false, lines: [], reasons: ["unknown request 'jobs'"] };
 const session = {
     values: new Map<string, string>(),
     patch: docFromLines([]),
     kinds: KINDS,
-    on: () => () => {},
+    on: (event: string, listener: (...args: unknown[]) => void) => {
+        if (!heard.has(event)) heard.set(event, new Set());
+        heard.get(event)!.add(listener);
+        return () => heard.get(event)?.delete(listener);
+    },
     watch: async () => ({ ok: true, lines: [], reasons: [] }),
     unwatch: async () => ({ ok: true, lines: [], reasons: [] }),
-    request: vi.fn(async (line: string) => ({ ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 0x0` }], reasons: [] })),
+    request: vi.fn(async (line: string) => (line === 'jobs' ? jobsAnswer : line.startsWith('cancel ') ? { ok: true, lines: [], reasons: [] } : { ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 0x0` }], reasons: [] })),
 };
 const emptyPixels = session.request.getMockImplementation()!;
+
+/** The engine says a line of job news to every client (`job gen started`). */
+function tell(line: string) {
+    const read = parseJobNews(line.replace(/^job /, ''))!;
+    act(() => heard.get('job')?.forEach((listener) => listener(read.node, read.news)));
+}
+
+/** A newer engine: it answers `jobs`, and says its jobs as they go. */
+function liveEngine(lines: Array<{ head: string; rest: string }> = []) {
+    jobsAnswer = { ok: true, lines, reasons: [] };
+}
 
 beforeEach(() => {
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], () => {});
@@ -74,7 +96,11 @@ afterEach(() => {
     notices.clear();
     session.values.clear();
     session.request.mockImplementation(emptyPixels);
+    session.request.mockClear();
     _forgetPicturesForTests(session);
+    _forgetJobsForTests(session);
+    heard.clear();
+    jobsAnswer = { ok: false, lines: [], reasons: ["unknown request 'jobs'"] };
     useCoreRuntime.setState({ hub: null, binding: null, status: 'idle', engine: undefined });
 });
 
@@ -222,7 +248,7 @@ describe('the Picture card', () => {
 
     it('works for the contract kind: shape as text, take, and what it said as the picture\'s hint', async () => {
         const pixels = Buffer.from(new Uint8Array(2 * 2 * 4).fill(90)).toString('base64');
-        session.request.mockImplementation(async (line: string) => ({ ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 2x2 ${pixels}` }], reasons: [] }));
+        session.request.mockImplementation(async (line: string) => (line === 'jobs' ? jobsAnswer : { ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 2x2 ${pixels}` }], reasons: [] }));
         session.values.set('gen.said', 'gpt-image-2 · 1024x1024');
         await card(['node gen picture.codex prompt="a red kite" take=7']);
         const shown = await screen.findByRole('img', { name: 'gpt-image-2 · 1024x1024' });
@@ -284,6 +310,135 @@ describe('the Picture card', () => {
         const frame = container.querySelector<HTMLElement>('.core-picture-card__frame')!;
         expect(Number(frame.style.getPropertyValue('--picture-ratio'))).toBeCloseTo(2 / 3);
         expect(frame.style.aspectRatio).toMatch(/^0\.66/);
+    });
+});
+
+describe('the Picture card on an engine that says its jobs', () => {
+    const pill = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-picture-busy]');
+    /** What the pill shows, word by word (a screen reader's words left out). */
+    const shown = (container: HTMLElement) => [...(pill(container)?.children ?? [])].filter((part) => !part.classList.contains('sr-only')).map((part) => part.textContent).join(' ') || pill(container)?.textContent;
+    const wait = (ms: number) => act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+    });
+
+    it('shows the worker\'s word beside the seconds, in one pill', async () => {
+        liveEngine();
+        const { container } = await card(OPENAI);
+        expect(pill(container)).toBeNull();
+        tell('job gen started');
+        expect(shown(container)).toBe('0 s');
+        tell('job gen progress 0.100 asking');
+        expect(shown(container)).toBe('asking 0 s');
+        tell('job gen progress 0.500 making');
+        await wait(1100);
+        // One pill: the word, then the seconds; nothing else on the card says it.
+        expect(container.querySelectorAll('[data-picture-busy]')).toHaveLength(1);
+        expect(shown(container)).toBe('making 1 s');
+        // The word is said to a screen reader; the seconds are not, every second.
+        expect(pill(container)?.querySelector('[data-picture-word]')?.getAttribute('aria-hidden')).toBeNull();
+        expect(container.querySelector('[data-picture-card]')!.getAttribute('data-picture-state')).toBe('busy');
+        // A progress with no word shows the seconds alone.
+        tell('job gen progress 0.700');
+        expect(pill(container)?.querySelector('[data-picture-word]')).toBeNull();
+        tell('job gen done ran 2.000');
+        expect(pill(container)).toBeNull();
+    });
+
+    it('turns Make into Stop while the job runs: a square, the same place, a hint, and it sends cancel', async () => {
+        liveEngine();
+        const { container } = await card(OPENAI);
+        const make = screen.getByRole('button', { name: 'Make' });
+        tell('job gen started');
+        const stop = screen.getByRole('button', { name: 'Stop' });
+        // The same button, so focus stays where it was.
+        expect(stop).toBe(make);
+        expect(stop.textContent).toBe('');
+        expect(stop.querySelector('svg rect')).not.toBeNull();
+        expect(stop.className).toContain('core-picture-card__make');
+        const described = stop.getAttribute('aria-describedby')!.split(' ');
+        expect(described.map((id) => document.getElementById(id)?.textContent).join(' ')).toContain('The last one stays');
+        expect(container.querySelector('[title]')).toBeNull();
+        session.request.mockClear();
+        fireEvent.click(stop);
+        expect(session.request).toHaveBeenCalledWith('cancel gen');
+        // Enter in the field makes nothing while it runs.
+        fireEvent.keyDown(prompt(), { key: 'Enter' });
+        expect(setInput).not.toHaveBeenCalled();
+    });
+
+    it('keeps the last picture after a stop, with no failure', async () => {
+        liveEngine();
+        const pixels = Buffer.from(new Uint8Array(2 * 2 * 4).fill(120)).toString('base64');
+        session.request.mockImplementation(async (line: string) => (line === 'jobs' ? jobsAnswer : line.startsWith('cancel ') ? { ok: true, lines: [], reasons: [] } : { ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 2x2 ${pixels}` }], reasons: [] }));
+        const { container } = await card(OPENAI);
+        expect(await screen.findByRole('img')).toBeTruthy();
+        tell('job gen started');
+        tell('job gen progress 0.100 asking');
+        fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+        tell('job gen stopped');
+        await wait(0);
+        const root = container.querySelector<HTMLElement>('[data-picture-card="gen"]')!;
+        expect(root.dataset.pictureState).toBe('done');
+        expect(screen.getByRole('img')).toBeTruthy();
+        expect(container.querySelector('[data-picture-failure]')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Make' })).toBeTruthy();
+    });
+
+    it('says Queued in one word while the job waits for its worker, and Stop takes it out of the line', async () => {
+        liveEngine();
+        const { container } = await card(OPENAI);
+        tell('job gen waiting');
+        expect(pill(container)?.textContent).toBe('Queued');
+        expect(pill(container)?.getAttribute('data-picture-busy')).toBe('queued');
+        expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+        tell('job gen started');
+        expect(shown(container)).toBe('0 s');
+    });
+
+    it('reads a job that runs as it comes, from what jobs answers', async () => {
+        liveEngine([{ head: 'running', rest: 'gen 0.400 fetching' }]);
+        const { container } = await card(OPENAI);
+        expect(pill(container)?.querySelector('[data-picture-word]')?.textContent).toBe('fetching');
+        expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+    });
+
+    it('a job that begins ends the failure shown before', async () => {
+        liveEngine();
+        const { container } = await card(OPENAI);
+        act(() => notices.forEach((listener) => listener({ level: 'failed', node: 'gen', text: "node 'gen' failed a job: the worker failed: HTTP 429" })));
+        expect(container.querySelector('[data-picture-failure]')).not.toBeNull();
+        tell('job gen started');
+        expect(container.querySelector('[data-picture-failure]')).toBeNull();
+    });
+
+    it('offers no Stop on an older engine, which refuses jobs and says no job news: busy shows, as before', async () => {
+        session.values.set('gen.busy', '1');
+        const { container } = await card(OPENAI);
+        expect(session.request).toHaveBeenCalledWith('jobs');
+        expect(shown(container)).toBe('0 s');
+        expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+        expect(container.querySelector('[data-picture-stop]')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Make' }).getAttribute('aria-disabled')).toBe('true');
+    });
+});
+
+describe('the generator mark', () => {
+    it('says where a kind sends the words and that it uses a plan, on hover only', async () => {
+        const { container } = await card(['node gen picture.codex prompt="a red kite"']);
+        const mark = screen.getByRole('button', { name: 'Generator: ChatGPT' });
+        expect(mark.getAttribute('data-outside')).toBe('Sends to OpenAI. Uses your plan.');
+        const described = mark.getAttribute('aria-describedby')!.split(' ');
+        expect(described.map((id) => document.getElementById(id)?.textContent).join(' ')).toContain('Sends to OpenAI. Uses your plan.');
+        // Never as visible text on the card.
+        const root = container.querySelector<HTMLElement>('[data-picture-card="gen"]')!;
+        const words = visibleWords(root).join(' ');
+        expect(words).not.toContain('OpenAI');
+        expect(words).not.toContain('plan');
+    });
+
+    it('says nothing of it for a kind that sends nowhere', async () => {
+        await card(['node gen picture.comfyui prompt="a red kite"']);
+        expect(screen.getByRole('button', { name: 'Generator: ComfyUI' }).hasAttribute('data-outside')).toBe(false);
     });
 });
 
@@ -352,7 +507,8 @@ describe('a picture inside a group', () => {
             await act(async () => {
                 await vi.advanceTimersByTimeAsync(10);
             });
-            expect(session.request.mock.calls.map(([line]) => line)).toEqual(['pixels box/gen.picture 640']);
+            // The job board asks `jobs` once too (`job: true`); the picture is asked for once.
+            expect(session.request.mock.calls.map(([line]) => line).filter((line) => line !== 'jobs')).toEqual(['pixels box/gen.picture 640']);
             // Another client's undo of its words, or of its take, told as edits inside the group.
             expect(await after('inside', 'group.box', 'set gen.prompt "a fox"')).toContain('pixels box/gen.picture 640');
             expect(await after('inside', 'group.box', 'unset gen.take')).toContain('pixels box/gen.picture 640');
@@ -368,6 +524,40 @@ describe('a picture inside a group', () => {
             unmount();
         } finally {
             vi.useRealTimers();
+            Object.assign(session, was);
+            delete (session as { insides?: unknown }).insides;
+        }
+    });
+
+    it('reads its job by the name the engine says it with, box/gen, and is asked for again when it ends', async () => {
+        liveEngine([{ head: 'waiting', rest: 'box/gen' }]);
+        const was = { kinds: session.kinds, patch: session.patch };
+        Object.assign(session, { insides: new Map(), patch: docFromLines(['node box group.box']) });
+        try {
+            const { result } = renderHook(() => ({
+                job: useCoreJob('box/gen'),
+                picture: useCorePicture('box/gen.picture', { side: 640, node: 'box/gen', job: true, poll: 0 }),
+            }));
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            });
+            expect(result.current.job.job).toMatchObject({ phase: 'waiting' });
+            tell('job box/gen progress 0.100 asking');
+            expect(result.current.job.job).toMatchObject({ phase: 'running', word: 'asking' });
+            // Another node of the same name, in the patch itself, is another job.
+            expect(result.current.job.jobs?.get('gen')).toBeNull();
+            session.request.mockClear();
+            tell('job box/gen done ran 1.000');
+            expect(result.current.job.job).toBeNull();
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            });
+            expect(session.request).toHaveBeenCalledWith('pixels box/gen.picture 640');
+            await act(async () => {
+                await result.current.job.jobs!.cancel('box/gen');
+            });
+            expect(session.request).toHaveBeenCalledWith('cancel box/gen');
+        } finally {
             Object.assign(session, was);
             delete (session as { insides?: unknown }).insides;
         }

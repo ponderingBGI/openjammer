@@ -1,12 +1,28 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { isCoreMode } from '../../core/coreSwitch';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { ExportDialog } from './ExportDialog';
+
+// The dialog (its renders, encoders and styles) is opened on demand, never
+// part of first paint: it is its own chunk, kept out of the entry. It is
+// fetched once the page is idle, so the first open does not wait for it; and
+// it is a modal over the page, so nothing moves when it comes.
+const loadExportDialog = () => import('./ExportDialog');
+const ExportDialog = lazy(() => loadExportDialog().then((m) => ({ default: m.ExportDialog })));
 
 export function ExportHost() {
     const [open, setOpen] = useState(false);
+    // Mounted from the first open on, so that closing it is as before.
+    const [wanted, setWanted] = useState(false);
+    useEffect(() => {
+        if (typeof window.requestIdleCallback !== 'function') {
+            const timer = window.setTimeout(() => void loadExportDialog(), 2_000);
+            return () => window.clearTimeout(timer);
+        }
+        const idle = window.requestIdleCallback(() => void loadExportDialog(), { timeout: 10_000 });
+        return () => window.cancelIdleCallback(idle);
+    }, []);
     const arrangement = useArrangementStore((state) => state.arrangement);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
     const requestOpen = useCallback(() => {
@@ -19,6 +35,7 @@ export function ExportHost() {
             toast('Stop playback before opening export.');
             return;
         }
+        setWanted(true);
         setOpen(true);
     }, [arrangement, isPlaying]);
     useBindingSet(useMemo(() => ({
@@ -30,6 +47,10 @@ export function ExportHost() {
         window.addEventListener('openjammer:export-song', requestOpen);
         return () => window.removeEventListener('openjammer:export-song', requestOpen);
     }, [requestOpen]);
-    if (!arrangement) return null;
-    return <ExportDialog open={open} arrangement={arrangement} onClose={() => setOpen(false)} />;
+    if (!arrangement || !wanted) return null;
+    return (
+        <Suspense fallback={null}>
+            <ExportDialog open={open} arrangement={arrangement} onClose={() => setOpen(false)} />
+        </Suspense>
+    );
 }

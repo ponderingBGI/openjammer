@@ -51,6 +51,8 @@ const ENGINE_REQUESTS = [
     'params verb', 'expose verb cutoff', 'hide verb cutoff', 'learn verb', 'unlearn verb', 'scan', 'scan retry all',
     'scan retry /home/x/evil.clap', 'restart verb', 'save verb', `fetch ${HASH}`, 'stop', 'song', 'song node t track',
     'record on', 'record off', 'record', 'render song tail=auto bits=24 format=flac name=x.flac', 'render cancel', 'hello oj 1 word',
+    // A node's job and its earlier results.
+    'cancel gen', 'cancel', 'stop gen', 'jobs', 'results gen', 'results gen 5', `pixels ${HASH}`, `pixels ${HASH} 64`,
     // The link's own words, which the engine also knows: they pass only as the link writes them.
     'here name="x" colour=#000000 at=- view=- chosen=-', `blob ${HASH} 3 0 AQID`, 'bye',
 ];
@@ -334,6 +336,17 @@ describe('a node that runs a worker is the host\'s alone', () => {
         expect(judge(`2.0@b ${STAMP} kind lfo group.outer`)).toBe('worker');
         expect(judge(`2.0@b ${STAMP} set box.words "a cat"`)).toBe('worker');
         expect(judge(`2.0@b ${STAMP} ${STAMP} wire words.text -> box.words`)).toBe('worker');
+    });
+
+    it('refuses a kind that sends or costs, shipped or pinned, with the hold off or the kind allowed: only a worker may say either', () => {
+        const local: Kind = { id: 'picture.local', dir: '/song/kinds/picture.local', in: [], out: [], worker: './w', sends: ['example'], pinned: true };
+        const paid = { ...view, kinds: new Map([...kinds, [local.id, local]]) };
+        expect(kinds.get('picture.codex')).toMatchObject({ sends: ['openai'], costs: 'attempt', shipped: true });
+        expect(hostOnly(edit('2.0@b node x picture.codex'), paid)).toBe('worker');
+        expect(hostOnly(edit(`2.0@b ${STAMP} kind words picture.codex`), paid)).toBe('worker');
+        expect(hostOnly(edit('2.0@b node x picture.local'), paid)).toBe('worker');
+        // The hold is a separate rule; with it off or the kind let through, this one still refuses.
+        expect(heldKind(edit('2.0@b node x picture.codex'), kinds, { hold: false, allowed: new Set() })).toBeNull();
     });
 
     it('passes what does not change it: a wire from its picture, removing it, and every ordinary edit', () => {
