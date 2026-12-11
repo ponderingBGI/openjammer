@@ -26,7 +26,7 @@ import { Button, Callout, Chip, Field, Hint, Input, Select, StatusPill, Surface 
 import { HINTS } from '../../hints';
 import { CopyButton } from './CopyButton';
 import { useCollabStore, type TransportKind } from '../../store/collabStore';
-import { isCoreMode } from '../../core/coreSwitch';
+import { inWebCore, isCoreMode } from '../../core/coreSwitch';
 import { useCorePresence } from '../../core/corePresenceStore';
 import type { PeerPresence } from '../../collab/types';
 import { WebRTCSignaling } from './WebRTCSignaling';
@@ -163,7 +163,8 @@ function CoreCollabControl() {
                         </div>
                     )}
 
-                    {active && <RemoteLinkSection />}
+                    {/* The engine in a page links with no other computer (docs/browser-core.md): nothing to offer there. */}
+                    {active && !inWebCore() && <RemoteLinkSection />}
                 </Surface>
             )}
         </div>

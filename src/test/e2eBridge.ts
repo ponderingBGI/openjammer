@@ -10,6 +10,8 @@ import { useAgentSessionStore } from '../store/agentSessionStore';
 import { useCollabStore } from '../store/collabStore';
 import { reportPluginFault, type PluginFaultKind } from '../store/pluginFaultStore';
 import { useAudioStore } from '../store/audioStore';
+import { coreBinding, runCoreTool } from '../ai/coreTools';
+import type { AgentToolCall } from '../ai/types';
 
 type FixtureName = 'denseEdit' | 'firstLight' | 'hundredTracks' | 'pathological';
 
@@ -33,6 +35,8 @@ interface E2EBridge {
     setAgentScript(script: AgentEvent[] | ((task: AgentTask) => AgentEvent[])): Promise<void>;
     sendAgent(prompt: string): Promise<void>;
     agentSession(): Promise<{ messages: unknown[]; phase: string }>;
+    /** On the core: what the agent hears back for a streamed tool call, as the host bridge asks for it (`bridgeListener.ts`). */
+    agentToolAnswer(name: string, args: unknown, id: string): Promise<{ ok: boolean; summary: string; data?: unknown }>;
     noteEvents(): Array<{ type: 'on' | 'off'; keyboardId: string; row: number; keyIndex: number }>;
     resetNoteEvents(): void;
 }
@@ -122,6 +126,12 @@ export function installE2EBridge(): void {
         agentSession: async () => {
             const session = useAgentSessionStore.getState();
             return clone({ messages: session.messages, phase: session.phase });
+        },
+        agentToolAnswer: async (name, args, id) => {
+            const binding = coreBinding();
+            if (!binding) throw new Error('no core in this page');
+            const result = await runCoreTool({ name, args } as AgentToolCall, 'bridge', binding, Date.now(), id);
+            return clone({ ok: result.ok, summary: result.summary, data: result.data });
         },
         noteEvents: () => clone(noteEvents),
         resetNoteEvents: () => { noteEvents.length = 0; },
