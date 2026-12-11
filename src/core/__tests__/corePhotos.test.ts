@@ -8,6 +8,7 @@
  * makes no photo and says why once.
  */
 
+import type { JobNews } from '../coreJobs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Whether the page runs its own engine; `null` asks the real switch, as a page loaded at an address does. */
@@ -323,7 +324,19 @@ describe('takes', () => {
         const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:- out.picture=picture:${PIC}:9x9`)!;
         const mine = { verbs: [], inverse: [], label: 'Back to a take', scope: 'graph' };
         const undo = vi.fn();
-        for (const [heard, stopped] of [[{ what: 'started' }, true], [{ what: 'waiting', waits: 'worker' }, true], [{ what: 'done', kept: true, seconds: 0 }, false], [{ what: 'waiting', waits: 'missing' }, false]] as const) {
+        // [what is heard, whether it is stopped, whether the step is undone and the take dimmed]
+        const cases: ReadonlyArray<readonly [readonly JobNews[], boolean, boolean]> = [
+            [[{ what: 'started' }], true, true],
+            [[{ what: 'waiting', waits: 'worker' }], true, true],
+            [[{ what: 'done', kept: true, seconds: 0 }], false, false],
+            [[{ what: 'waiting', waits: 'missing' }], false, false],
+            // A kind that costs a run starts nothing: it waits for a press. Nothing to stop; the step is undone all the same.
+            [[{ what: 'waiting', waits: 'press' }], false, true],
+            // A job pressed for before going back runs to its end; only what comes after it answers.
+            [[{ what: 'progress', amount: 0.5, word: 'making' }, { what: 'done', kept: false, seconds: 3 }, { what: 'waiting', waits: 'press' }], false, true],
+            [[{ what: 'progress', amount: 0.5, word: 'making' }, { what: 'done', kept: false, seconds: 3 }, { what: 'done', kept: true, seconds: 0 }], false, false],
+        ];
+        for (const [heard, stopped, undone] of cases) {
             useHistoryStore.setState({ entries: [], cursor: 0, undo });
             undo.mockClear();
             const fake = fakeBinding(['node gen picture.codex prompt="a ship"'], () => ok());
@@ -336,12 +349,12 @@ describe('takes', () => {
             const costly = vi.fn();
             expect(await goBackToTake(fake.binding, 'gen', KINDS.get('picture.codex'), take, new Map(), costly)).toBe('changed');
             fake.say('job', 'other', { what: 'started' });
-            fake.say('job', 'gen', heard);
+            for (const news of heard) fake.say('job', 'gen', news);
             await new Promise((resolve) => setTimeout(resolve, 0));
             await new Promise((resolve) => setTimeout(resolve, 0));
-            expect(fake.requests.includes('cancel gen')).toBe(stopped);
-            expect(undo).toHaveBeenCalledTimes(stopped ? 1 : 0);
-            expect(costly).toHaveBeenCalledTimes(stopped ? 1 : 0);
+            expect(fake.requests.includes('cancel gen'), JSON.stringify(heard)).toBe(stopped);
+            expect(undo, JSON.stringify(heard)).toHaveBeenCalledTimes(undone ? 1 : 0);
+            expect(costly, JSON.stringify(heard)).toHaveBeenCalledTimes(undone ? 1 : 0);
         }
         useHistoryStore.getState().clear();
     });

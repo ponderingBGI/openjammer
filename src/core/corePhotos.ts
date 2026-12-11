@@ -540,34 +540,50 @@ export function goBackFed(session: OutsideSession, gen: string, kind: Kind | und
 /** How long after going back the job's word is waited for: a kept result answers within a block or two. */
 const BACKSTOP_MS = 20_000;
 
+/** What a node's job said after going back: see {@link watchJob}. */
+type GoBackHeard = 'kept' | 'started' | 'press' | null;
+
 /**
  * What a job of `gen` says after going back to a take, watched from before
  * the edit is asked: `done kept` is what is expected. A job that waits for
- * a worker, starts or says how far it is was not answered from a kept
- * result: it is a new job, which may cost. `done ran` is one that ran
- * already. Resolves once one of those is heard, or nothing (`null`) after a
- * while or when told to stop.
+ * a worker or starts was not answered from a kept result: it is a new job,
+ * which may cost (`started`). A node whose kind costs a run starts nothing:
+ * it says `waiting press` instead (`press`), and nothing ran or can cost.
+ *
+ * Words of a job that ran before the edit are not its answer: its `progress`
+ * (`started` always comes first for a job this begins), and its `done ran`,
+ * from a job a person pressed for, which runs to its end when the inputs
+ * change and only then is the node answered for them (the wait begins again
+ * then). `waiting missing` is bytes not here yet: nothing runs until they
+ * come. Resolves once an answer is heard, or nothing (`null`) on `failed` or
+ * `stopped`, after a while, or when told to stop.
  */
-function watchJob(session: Pick<CoreSession, 'on'>, gen: string): { heard: Promise<'kept' | 'started' | 'ran' | null>; stop: () => void } {
-    let settle: (what: 'kept' | 'started' | 'ran' | null) => void = () => {};
-    const heard = new Promise<'kept' | 'started' | 'ran' | null>((resolve) => {
+function watchJob(session: Pick<CoreSession, 'on'>, gen: string): { heard: Promise<GoBackHeard>; stop: () => void } {
+    let settle: (what: GoBackHeard) => void = () => {};
+    const heard = new Promise<GoBackHeard>((resolve) => {
         settle = resolve;
     });
     let done = false;
-    const finish = (what: 'kept' | 'started' | 'ran' | null) => {
+    const finish = (what: GoBackHeard) => {
         if (done) return;
         done = true;
         off();
         clearTimeout(timer);
         settle(what);
     };
+    const wait = () => setTimeout(() => finish(null), BACKSTOP_MS);
     const off = session.on('job', (node: string, news: JobNews) => {
         if (node !== gen) return;
-        if (news.what === 'done') finish(news.kept ? 'kept' : 'ran');
-        else if (news.what === 'started' || news.what === 'progress' || (news.what === 'waiting' && news.waits === 'worker')) finish('started');
+        if (news.what === 'done' && news.kept) finish('kept');
+        else if (news.what === 'done') {
+            clearTimeout(timer);
+            timer = wait();
+        } else if (news.what === 'started') finish('started');
+        else if (news.what === 'waiting' && news.waits === 'worker') finish('started');
+        else if (news.what === 'waiting' && news.waits === 'press') finish('press');
         else if (news.what === 'failed' || news.what === 'stopped') finish(null);
     });
-    const timer = setTimeout(() => finish(null), BACKSTOP_MS);
+    let timer = wait();
     return { heard, stop: () => finish(null) };
 }
 
@@ -580,10 +596,12 @@ function watchJob(session: Pick<CoreSession, 'on'>, gen: string): { heard: Promi
  *
  * Then a backstop: once the edit is taken, the node's job is expected to be
  * answered from what was kept (`job <gen> done kept`). Should it wait for a
- * worker, start or say how far it is instead, it is stopped at once
- * (`cancel <gen>`), the step this took is undone (only while it is the
+ * worker or start instead, it is stopped at once (`cancel <gen>`); should
+ * it wait for a press (a kind that costs a run), nothing ran and nothing is
+ * stopped. Either way the step this took is undone (only while it is the
  * newest step, and as any undo is: held back when another page changed what
- * it would take back), and `costly` is told, for the take to be dimmed.
+ * it would take back), and `costly` is told, for the take to be dimmed: the
+ * person asked for that take, not for new inputs.
  */
 export async function goBackToTake(
     binding: CoreGraphBinding,
@@ -615,12 +633,12 @@ export async function goBackToTake(
     const step = history.entries[history.cursor - 1];
     const mine = step?.label === label ? step : null;
     void job.heard.then(async (what) => {
-        if (what === 'started') {
-            await binding.session.request(`cancel ${gen}`);
-            const now = useHistoryStore.getState();
-            if (mine && now.entries[now.cursor - 1] === mine) now.undo();
-        }
-        if (what === 'started' || what === 'ran') costly?.();
+        if (what !== 'started' && what !== 'press') return;
+        // A job that began is stopped first; one waiting for a press ran nothing and needs no stop.
+        if (what === 'started') await binding.session.request(`cancel ${gen}`);
+        const now = useHistoryStore.getState();
+        if (mine && now.entries[now.cursor - 1] === mine) now.undo();
+        costly?.();
     });
     return 'changed';
 }

@@ -7,7 +7,10 @@
  *
  * Make, the worker's words in the pill, Stop (`cancel <node>`), the last
  * picture kept with no failure, the engine answering after; and a job queued
- * behind another of its kind, said in one word and taken out of the line.
+ * behind another of its kind, said in one word and taken out of the line;
+ * typing, undo and a change upstream run nothing, Make runs one job; and
+ * going back to a take no kept result answers waits for a press, stops
+ * nothing, and undoes its own step.
  *
  * Needs the `oj` binary (`cd core && cargo build -p oj`) and `python3`.
  * Without the binary this file skips, and says so.
@@ -19,13 +22,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createElement, useMemo } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CorePictureCard } from '../../components/Nodes/CorePictureCard';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { jobsOf, type JobNews } from '../coreJobs';
+import { fetchTakes, filesHere, goBackToTake } from '../corePhotos';
 import { generatorOf } from '../corePictures';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
@@ -248,5 +252,41 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
         expect(root('gen')!.querySelector('[data-picture-failure]')).toBeNull();
         expect(screen.getByRole('button', { name: 'Make' }).getAttribute('aria-disabled')).not.toBe('true');
         expect((await page.request('del words')).ok).toBe(true);
+    }, 90_000);
+    it('going back to a take no kept result answers waits for a press: nothing runs or is stopped, and the step is undone', async () => {
+        render(createElement(Card, { id: 'gen' }));
+        await until('the engine known to say its jobs', () => jobsOf(page).live === true);
+        await until('Make ready', () => screen.queryByRole('button', { name: 'Make' }) && jobsOf(page).get('gen') === null);
+        news.length = 0;
+        fireEvent.change(screen.getByRole('textbox', { name: 'gen prompt' }), { target: { value: 'a white gull' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        await until('the gull', () => news.includes('gen done'));
+        await until('Make again', () => screen.queryByRole('button', { name: 'Make' }) && jobsOf(page).get('gen') === null);
+        const before = page.patch.nodes.get('gen')!.sets.get('prompt');
+        // A take as the strip shows one, whose result is no longer kept: its inputs would be a new, paid job.
+        const [newest] = (await fetchTakes(page, 'gen', 1))!;
+        const take = { ...newest!, key: 'let-go', inputs: new Map(newest!.inputs).set('prompt', '"a gull no longer kept"') };
+        news.length = 0;
+        const steps = useHistoryStore.getState().cursor;
+        const asked = vi.spyOn(page, 'request');
+        let costly = false;
+        try {
+            const outcome = await goBackToTake(binding, 'gen', page.kinds.get(STAND_IN_KIND), take, await filesHere(page), () => {
+                costly = true;
+            });
+            expect(outcome).toBe('changed');
+            await until('it waits for a press', () => news.includes('gen waiting press'));
+            await until('the take told costly', () => costly);
+            await until('the step undone, the words back', () => page.patch.nodes.get('gen')!.sets.get('prompt') === before, 30_000);
+            await act(() => wait(500));
+            expect(useHistoryStore.getState().cursor).toBe(steps);
+            expect(news).not.toContain('gen started');
+            expect(asked.mock.calls.map(([line]) => line)).not.toContain('cancel gen');
+            // The words back are those the shown picture was made for: the wait is taken back, and nothing is asked.
+            await until('no wait left', () => !jobsOf(page).waitsForPress('gen'));
+            expect(news).not.toContain('gen started');
+        } finally {
+            asked.mockRestore();
+        }
     }, 90_000);
 });
