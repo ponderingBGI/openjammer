@@ -286,6 +286,16 @@ describe('a node that runs a worker is the host\'s alone', () => {
         expect(runsWorker('group.loop', view)).toBe(false);
     });
 
+    it('takes no group for one on an engine that runs none, as the one in a page, which reads no insides', () => {
+        // The kinds a page has: no generator, and its groups' insides cannot be asked for there.
+        const page = new Map([...kinds].filter(([, kind]) => !kind.worker));
+        const pageView = { patch: docFromLines(['node calm group.plain', 'node sweep audio.sweep']), kinds: page, insides: new Map() };
+        expect(runsWorker('group.unread', pageView)).toBe(false);
+        expect(runsWorker('audio.sweep', pageView)).toBe(false);
+        expect(hostOnly(edit(`2.0@b ${STAMP} set sweep.rate 2`), pageView)).toBeNull();
+        expect(hostOnly(edit(`2.0@b ${STAMP} set calm.rate 2`), pageView)).toBeNull();
+    });
+
     it('refuses an edit that sets, unsets, wires into, unwires, swaps or re-adds it', () => {
         for (const op of [
             `2.0@b ${STAMP} set gen.url "http://evil.example/v1"`,

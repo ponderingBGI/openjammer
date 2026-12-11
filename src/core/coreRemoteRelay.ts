@@ -428,7 +428,9 @@ export function kindTrusted(kind: string, kinds: ReadonlyMap<string, Kind>): boo
  * reach the network, read the host's keys and spend the host's subscription
  * (`kinds` says `"worker"`). A kind made of a patch runs one when a node
  * inside it does, at any depth; one whose inside was not read is taken to
- * (the strict way). A kind this engine does not list runs nothing here.
+ * (the strict way), unless no kind this engine lists runs one: the engine in
+ * a page has none, and its insides cannot be asked for there. A kind this
+ * engine does not list runs nothing here.
  */
 export function runsWorker(kind: string, view: PatchView, seen = new Set<string>()): boolean {
     const found = view.kinds.get(kind);
@@ -437,7 +439,7 @@ export function runsWorker(kind: string, view: PatchView, seen = new Set<string>
     if (!found.patch || seen.has(kind)) return false;
     seen.add(kind);
     const inside = view.insides.get(kind);
-    if (!inside) return true;
+    if (!inside) return [...view.kinds.values()].some((listed) => listed.worker);
     for (const node of inside.patch.nodes.values()) if (runsWorker(node.kind, view, seen)) return true;
     return false;
 }
