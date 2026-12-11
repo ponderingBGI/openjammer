@@ -83,6 +83,25 @@ export async function noFilesWarnings(page: Page): Promise<RegExp[]> {
     return [/^\[core\] this page cannot save its project: this browser (keeps no files for a page|cannot write a page’s files safely)$/];
 }
 
+/**
+ * The hint a browser gives when `index.html`'s preload of the Outfit font
+ * goes unused: expected on a RELOADED page, and on no other. On a first load
+ * the page draws Outfit from the preload and nothing is said. A reload (which
+ * is how the page opens a project, `webCore.ts`) revalidates the preload, but
+ * the face comes from the font the browser already holds in memory, so the
+ * preload is never used and Chromium and Firefox each say so a few seconds
+ * after load. Measured on Chromium: first load, preload 32 kB and no warning;
+ * reload, preload 300 B and the warning.
+ */
+export async function reloadFontWarnings(page: Page): Promise<RegExp[]> {
+    const reloaded = await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload');
+    if (!reloaded) return [];
+    return [
+        /^The resource \S+\/fonts\/outfit-variable\.woff2 was preloaded using link preload but not used within a few seconds from the window's load event\./,
+        /^\[JavaScript Warning: "The resource at “\S+\/fonts\/outfit-variable\.woff2” preloaded with link preload was not used within a few seconds\./,
+    ];
+}
+
 /** Skip a journey about what the page keeps in a browser that lets it keep nothing. */
 export async function skipWithoutPageFiles(page: Page): Promise<void> {
     test.skip(!(await pageKeepsFiles(page)), 'this browser cannot write a page\'s files (no createWritable): the page plays unsaved, and this journey is about what it keeps');
