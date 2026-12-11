@@ -520,9 +520,21 @@ impl Serving {
             child,
             patch: patch.to_string(),
         };
-        until("the engine listens", || {
+        until("the engine's socket", || {
             Path::new(&format!("{patch}.sock")).exists()
         });
+        // The socket file is there a moment before the engine listens: a
+        // connection refused in that moment is asked again, for a second.
+        let asked = Instant::now();
+        loop {
+            match std::os::unix::net::UnixStream::connect(format!("{patch}.sock")) {
+                Ok(_) => break,
+                Err(_) if asked.elapsed() < Duration::from_secs(1) => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(why) => panic!("the engine does not listen: {why}"),
+            }
+        }
         serving
     }
 
@@ -692,8 +704,11 @@ fn a_served_job_runs_beside_the_engine_says_what_it_does_and_can_be_stopped() {
     let _ = std::fs::remove_file(format!("{patch}.sock"));
     assert!(place.dir.join("s.oj.results/index").is_file());
     let serving = Serving::start(&place, &patch);
+    // News told to every client (the restarted node's job answered from
+    // kept results) may come before the answer: only its lines are read.
     let after = serving.tell(&place, "results gen 2").out;
-    assert_eq!(after.lines().take(2).collect::<Vec<_>>(), lines[..2]);
+    let after: Vec<&str> = after.lines().filter(|l| l.starts_with("result ")).collect();
+    assert_eq!(after, lines[..2], "{after:?}");
     assert!(serving
         .tell(&place, &format!("pixels {hash} 8"))
         .out
