@@ -178,9 +178,10 @@ fn runnable(file: &Path) -> bool {
 /// - A program a Node package manager installed (npm, pnpm, bun) loads its
 ///   parts from beside its own package, so the outermost `node_modules`
 ///   folder above it is its install folder.
-/// - A program in a `bin` folder, as most are (`/usr/local/bin`,
-///   `~/.cargo/bin`, a Homebrew cellar), reads what lies beside that folder,
-///   so it is the folder above `bin`.
+/// - A program in a `bin` folder outside the home folder (`/usr/local/bin`,
+///   a Homebrew cellar) reads what lies beside that folder, so it is the
+///   folder above `bin`. Inside the home folder it is the `bin` folder
+///   alone: `~/.cargo` and `~/.local` hold more than programs.
 /// - Otherwise it is the program's own folder.
 ///
 /// The root and the home folder are never an install folder: a program in
@@ -196,6 +197,10 @@ fn install_folder(file: &Path) -> PathBuf {
         .filter(|n| *n == "bin")
         .and_then(|_| own.parent());
     let home = std::env::var_os("HOME").map(PathBuf::from);
+    // Inside the home folder, the folder above `bin` holds more than the
+    // program: `~/.cargo` has the registry's sign-in and `~/.local` the
+    // person's data. There the `bin` folder alone is opened.
+    let above_bin = above_bin.filter(|dir| !home.as_deref().is_some_and(|h| dir.starts_with(h)));
     match node.or(above_bin) {
         Some(dir) if dir.parent().is_some() && Some(dir) != home.as_deref() => dir.to_path_buf(),
         _ => own,
@@ -541,8 +546,8 @@ mod tests {
         // A program in a bin folder reads what lies beside it.
         assert_eq!(folder("/usr/local/bin/codex"), Path::new("/usr/local"));
         assert_eq!(
-            folder("/home/a/.cargo/bin/codex"),
-            Path::new("/home/a/.cargo")
+            folder("/opt/homebrew/bin/codex"),
+            Path::new("/opt/homebrew")
         );
         // Never the root.
         assert_eq!(folder("/bin/codex"), Path::new("/bin"));
@@ -551,6 +556,12 @@ mod tests {
         if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
             let file = home.join("bin/codex");
             assert_eq!(install_folder(&file), home.join("bin"));
+            // Nor what lies beside a bin folder inside it: `~/.cargo` holds
+            // a sign-in, `~/.local` the person's data.
+            for inside in [".cargo/bin", ".local/bin"] {
+                let file = home.join(inside).join("codex");
+                assert_eq!(install_folder(&file), home.join(inside));
+            }
         }
     }
 
