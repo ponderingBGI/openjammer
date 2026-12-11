@@ -305,12 +305,36 @@ pub fn run_track(
             io.emit(slot, event);
         }
     }
-    // Its recorded sound, on both sides of `audio`.
-    let rate = io.sample_rate;
-    let mut sides = [[0.0f32; MOST_FRAMES]; 2];
+    // Its recorded sound, on both sides of `audio`. A block is most often
+    // short: only as much room as it needs is cleared, every block, for
+    // every track.
     let frames = io.frames.min(MOST_FRAMES);
+    match frames <= SHORT {
+        true => give_sound::<SHORT>(conductor, node, step, io, frames),
+        false => give_sound::<MOST_FRAMES>(conductor, node, step, io, frames),
+    }
+}
+
+/// The frames of a block short enough to make its sound on a small stack.
+const SHORT: usize = 256;
+
+/// A track's recorded sound for `frames` frames, made in room for `N`, on
+/// both sides of its `audio` output.
+fn give_sound<const N: usize>(
+    conductor: &mut Conductor,
+    node: &str,
+    step: &Step,
+    io: &mut Io<'_>,
+    frames: usize,
+) {
+    let mut sides = [[0.0f32; N]; 2];
     let [left, right] = &mut sides;
-    conductor.sound(node, rate, &mut left[..frames], &mut right[..frames]);
+    conductor.sound(
+        node,
+        io.sample_rate,
+        &mut left[..frames],
+        &mut right[..frames],
+    );
     for (channel, side) in sides.iter().enumerate() {
         let out = io.channel_out(step, 4, channel);
         let n = out.len().min(frames);
