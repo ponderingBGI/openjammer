@@ -273,7 +273,7 @@ export async function openCoreStarter(page: Page, starter: 'Paper Sketch' | 'Fir
     await page.getByRole('button', { name: new RegExp(`start from '${starter}'`, 'i') }).click();
     await expect(page.locator('.arrangement-track')).not.toHaveCount(0);
     // The song is the engine's: wait until it holds what the page shows.
-    await expect.poll(() => songBound(page), { timeout: 20_000 }).toBe(true);
+    await waitForSongBound(page, 20_000);
 }
 
 /** The same, under the name the T-list uses, settled for geometry. */
@@ -303,30 +303,78 @@ export async function showCanvas(page: Page): Promise<void> {
 }
 
 /**
- * Whether the core has bound every track of the page's arrangement: the
- * engine's song holds as many tracks, and each track plays a node of the
- * patch (the voice the core makes for it, `coreSong.ts`).
+ * How far the core has got with the page's arrangement: the tracks it shows,
+ * how many of them play a node of the patch (the voice the core makes for
+ * each, `coreSong.ts`), and how many tracks the engine's song holds. `held`
+ * is asked of the engine (which reads out the whole song) only once every
+ * track is bound, or when `ask` is set; otherwise it is `null`.
  */
-export async function songBound(page: Page): Promise<boolean> {
-    const shown = await page.evaluate(() => {
+export interface SongProgress { shown: number; bound: number; held: number | null }
+
+export async function songProgress(page: Page, options: { ask?: boolean } = {}): Promise<SongProgress> {
+    const { shown, bound } = await page.evaluate(() => {
         const api = (window as unknown as { __openjammerE2E: { snapshot(): { tracks: Array<{ ref: string }> } | null } }).__openjammerE2E;
         const nodes = (window as unknown as { __ojCore?: { session: PageSession } }).__ojCore?.session.patch.nodes;
         const tracks = api.snapshot()?.tracks ?? [];
-        return { count: tracks.length, bound: tracks.every((track) => nodes?.has(track.ref) ?? false) };
+        return { shown: tracks.length, bound: tracks.filter((track) => nodes?.has(track.ref) ?? false).length };
     });
-    return shown.count > 0 && shown.bound && (await engineTrackCount(page)) === shown.count;
+    const held = options.ask || (shown > 0 && bound === shown) ? await engineTrackCount(page) : null;
+    return { shown, bound, held };
+}
+
+const isBound = (progress: SongProgress) => progress.shown > 0 && progress.bound === progress.shown && progress.held === progress.shown;
+
+/**
+ * Whether the core has bound every track of the page's arrangement: the
+ * engine's song holds as many tracks, and each track plays a node of the
+ * patch.
+ */
+export async function songBound(page: Page): Promise<boolean> {
+    return isBound(await songProgress(page));
+}
+
+/**
+ * Wait, at most `within` ms, until the core has bound every track
+ * ({@link songBound}), and answer how long it took. If it does not, the
+ * failure says how far the core got: the tracks whose nodes the patch holds,
+ * and the tracks the engine's song holds. Keep `within` well inside what is
+ * left of the test's time: a test timeout ends the wait with no word of it.
+ */
+export async function waitForSongBound(page: Page, within: number): Promise<number> {
+    const started = Date.now();
+    const pauses = [100, 250, 500];
+    let last: SongProgress = { shown: 0, bound: 0, held: null };
+    let error: unknown = null;
+    for (let i = 0; ; i++) {
+        try {
+            last = await songProgress(page);
+            error = null;
+            if (isBound(last)) return Date.now() - started;
+        } catch (thrown) {
+            // A page that is opening a project has no session yet: ask again.
+            error = thrown;
+        }
+        const left = within - (Date.now() - started);
+        if (left <= 0) break;
+        await page.waitForTimeout(Math.min(pauses[i] ?? 1000, left));
+    }
+    const held = last.held ?? await engineTrackCount(page).catch(() => null);
+    const why = error ? ` (the last look failed: ${error instanceof Error ? error.message : String(error)})` : '';
+    throw new Error(`the engine did not hold the page's ${last.shown} tracks within ${within / 1000} s: `
+        + `${last.bound} of ${last.shown} tracks had their nodes in the patch, `
+        + `and the song in the engine held ${held ?? 'an unknown number of'} tracks${why}`);
 }
 
 /**
  * Put one of the arrangement fixtures on the core. The fixture is set on the
  * page's arrangement, which writes it into the engine's song as any edit is
- * written; the spec then waits until the core has bound every track, so the
- * arrangement it reads is the one the core holds.
+ * written; the spec then waits (at most `within` ms) until the core has bound
+ * every track, so the arrangement it reads is the one the core holds.
  */
 export async function loadCoreFixture(
     page: Page,
     name: 'denseEdit' | 'firstLight' | 'hundredTracks' | 'pathological',
-    options: { bound?: boolean } = {},
+    options: { bound?: boolean; within?: number } = {},
 ): Promise<void> {
     await bootCore(page);
     await page.evaluate((fixture) => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture(fixture), name);
@@ -334,7 +382,7 @@ export async function loadCoreFixture(
     await expect(page.locator('.arrangement-track')).not.toHaveCount(0);
     // `bound: false` is for a spec about the page alone, which does not wait for
     // the engine to hold the song (it measures the page while the engine builds it).
-    if (options.bound !== false) await expect.poll(() => songBound(page), { timeout: 30_000 }).toBe(true);
+    if (options.bound !== false) await waitForSongBound(page, options.within ?? 30_000);
 }
 
 /**

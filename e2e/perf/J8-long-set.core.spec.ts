@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { askEngine, editsSaved, engineTrackCount, loadCoreFixture, needsPageCore, playheadDisplay, songBound } from '../journeys/coreSupport';
+import { askEngine, editsSaved, engineTrackCount, loadCoreFixture, needsPageCore, playheadDisplay, waitForSongBound } from '../journeys/coreSupport';
 import { PERF_BUDGETS, traceFrames, type FrameStats } from './tracing';
 
 interface PerfSummary {
@@ -36,7 +36,8 @@ const CORE_CEILINGS = {
  * once the arrangement shows it: as long as the other core fixtures are given
  * (`loadCoreFixture`). A hundred bare tracks are built in about 4 s; the
  * hundred-track song, 43,402 song ops sent as eleven `song ops` requests,
- * then each track's nodes, in 10 to 12 s (2026-12-11, 4 cores, load 2 to 4).
+ * then each track's nodes, in 10 to 12 s (2026-12-11, 4 cores, load 2 to 4),
+ * and 13 to 15.5 s at load 5.
  */
 const BUILD_CEILING_MS = 30_000;
 
@@ -159,9 +160,8 @@ test.describe('@perf J8 Long Set on the core', () => {
         await loadCoreFixture(page, 'hundredTracks', { bound: false });
         // The arrangement shows the song at once; the engine is sent the song, then
         // each track's nodes, after.
-        const started = Date.now();
-        await expect.poll(() => songBound(page), { timeout: BUILD_CEILING_MS, message: `the engine did not hold the hundred tracks within ${BUILD_CEILING_MS} ms` }).toBe(true);
-        const builtMs = Date.now() - started;
+        // A wait that runs out says how many tracks were bound (the test has 180 s).
+        const builtMs = await waitForSongBound(page, BUILD_CEILING_MS);
         await editsSaved(page);
         expect(await engineTrackCount(page)).toBe(100);
         testInfo.annotations.push({ type: 'built', description: `the engine held the hundred tracks ${builtMs} ms after the arrangement showed them` });
