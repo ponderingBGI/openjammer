@@ -266,7 +266,10 @@ impl Patch {
     /// Apply one op. On success returns the ops that undo it, in the order to
     /// apply them. On failure the patch is unchanged.
     pub fn apply(&mut self, op: &Op) -> Result<Vec<Op>, Error> {
+        // Each op checks all it can fail on before it changes anything, so
+        // one op alone needs nothing kept to be put back.
         let mut batch = Batch::new(self);
+        batch.keep = false;
         let undo = batch.apply(op);
         batch.finish();
         undo
@@ -338,6 +341,10 @@ struct Batch<'p> {
     saved: BTreeMap<usize, Node>,
     /// The wires as they were before their first change.
     wires: Option<Vec<Wire>>,
+    /// Whether what is changed is kept first, to be put back
+    /// ([`Batch::restore`]). Not for one op alone: it fails before it
+    /// changes anything.
+    keep: bool,
 }
 
 impl<'p> Batch<'p> {
@@ -350,6 +357,7 @@ impl<'p> Batch<'p> {
             looked: 0,
             saved: BTreeMap::new(),
             wires: None,
+            keep: true,
         }
     }
 
@@ -382,7 +390,7 @@ impl<'p> Batch<'p> {
 
     /// The node at `at`, to be changed: as it was is kept first.
     fn change(&mut self, at: usize) -> &mut Node {
-        if at < self.had && !self.saved.contains_key(&at) {
+        if self.keep && at < self.had && !self.saved.contains_key(&at) {
             self.saved.insert(at, self.patch.nodes[at].clone());
         }
         &mut self.patch.nodes[at]
@@ -390,7 +398,7 @@ impl<'p> Batch<'p> {
 
     /// The wires, to be changed: as they were is kept first.
     fn change_wires(&mut self) -> &mut Vec<Wire> {
-        if self.wires.is_none() {
+        if self.keep && self.wires.is_none() {
             self.wires = Some(self.patch.wires.clone());
         }
         &mut self.patch.wires
@@ -513,6 +521,7 @@ impl<'p> Batch<'p> {
 
     /// Put the patch back as it was before the first op.
     fn restore(self) {
+        debug_assert!(self.keep, "a batch that keeps nothing cannot be put back");
         self.patch.nodes.truncate(self.had);
         for (at, node) in self.saved {
             self.patch.nodes[at] = node;
