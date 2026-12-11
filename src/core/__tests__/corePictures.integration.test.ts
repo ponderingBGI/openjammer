@@ -208,17 +208,26 @@ describe.skipIf(SKIP)('pictures on a served patch', () => {
 
     it('makes a shape chosen as a shape, and a picture in goes to the edits endpoint', async () => {
         const asks = standIn.seen.length;
-        expect(await jobAfter(() => binding.setInput('gen', 'shape', '"tall"', 'Make picture', { width: '0', height: '0' }))).toBe('done');
+        expect(await jobAfter(async () => {
+            await binding.setInput('gen', 'shape', '"tall"', 'Make picture', { width: '0', height: '0' });
+            await binding.press('gen');
+        })).toBe('done');
         expect(standIn.seen[standIn.seen.length - 1]).toMatchObject({ prompt: 'a quiet harbour', size: '1024x1536' });
         expect((await session.watch('gen.said')).ok).toBe(true);
-        expect(await jobAfter(() => session.request('wire art.picture -> gen.image'))).toBe('done');
+        expect(await jobAfter(async () => {
+            await session.request('wire art.picture -> gen.image');
+            await session.request('make gen');
+        })).toBe('done');
         const edit = standIn.seen[standIn.seen.length - 1]!;
         expect(edit).toMatchObject({ prompt: 'a quiet harbour', model: 'gpt-image-2', size: '1024x1536', images: 1 });
         expect(standIn.seen.length).toBeGreaterThanOrEqual(asks + 2);
         // `said` says the picture went in.
         await until('said names the picture', () => (String(session.values.get('gen.said') ?? '').includes('from image') ? true : undefined));
         await session.unwatch('gen.said');
-        expect(await jobAfter(() => session.request('unwire gen.image'))).toBe('done');
+        expect(await jobAfter(async () => {
+            await session.request('unwire gen.image');
+            await session.request('make gen');
+        })).toBe('done');
         // The OpenAI key never went to this address.
         expect(standIn.keys.length).toBeGreaterThan(0);
         expect(standIn.keys.every((key) => key === 'Bearer sk-test')).toBe(true);
