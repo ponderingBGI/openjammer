@@ -883,6 +883,60 @@ fn the_song_follows_the_transport_of_its_own_tracks() {
 }
 
 #[test]
+fn a_song_whose_tracks_follow_two_transports_is_refused() {
+    let scratch = Scratch::new("two-transports");
+    // Two of the song's tracks, each on a transport of its own: a render
+    // that followed one would leave the other where it stands.
+    let patch = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120 autoplay=0\nnode bass timeline.track\n\
+         wire t.beat -> bass.clock\n\
+         node t2 ctl.transport bpm=60 autoplay=0\nnode lead timeline.track\n\
+         wire t2.beat -> lead.clock\n\
+         node synth audio.poly attack=0.001 release=0.001\nnode out audio.out\n\
+         node synth2 audio.poly attack=0.001 release=0.001\nnode out2 audio.out\n\
+         wire bass.notes -> synth.notes\nwire lead.notes -> synth2.notes\n\
+         wire synth.audio -> out.audio\nwire synth2.audio -> out2.audio\n",
+    );
+    let song = format!(
+        "{SONG}node lead track name=\"Lead\"\n\
+         node c1 clip track=\"lead\" source=\"m0\" at=0 len=960\n"
+    );
+    scratch.write("p.oj.song", &song);
+    let out = scratch.path("out.wav");
+    let (ok, text) = oj(&["render", &patch, "--song", "--out", &out]);
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("more than one transport") && text.contains("render a length in seconds"),
+        "{text}"
+    );
+    assert!(!std::path::Path::new(&out).exists());
+    // A length in seconds renders it.
+    let (ok, text) = oj(&["render", &patch, "--seconds", "1", "--out", &out]);
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn a_song_whose_transport_waits_for_play_is_rendered_from_its_start() {
+    let scratch = Scratch::new("waits");
+    // A transport the app made: it plays when a person presses play.
+    let patch = scratch.write("p.oj", &PATCH.replace("bpm=120", "bpm=120 autoplay=0"));
+    scratch.write("p.oj.song", SONG);
+    let out = scratch.path("out.wav");
+    let (ok, text) = oj(&["render", &patch, "--song", "--out", &out]);
+    assert!(ok, "{text}");
+    let (_, _, channels, samples) = wav(&std::fs::read(&out).unwrap());
+    assert_eq!(samples.len(), 96_000 * channels as usize);
+    // The same file as of a transport that plays by itself.
+    let playing = scratch.write("q.oj", PATCH);
+    scratch.write("q.oj.song", SONG);
+    let other = scratch.path("other.wav");
+    let (ok, text) = oj(&["render", &playing, "--song", "--out", &other]);
+    assert!(ok, "{text}");
+    assert!(std::fs::read(&out).unwrap() == std::fs::read(&other).unwrap());
+}
+
+#[test]
 fn oj_render_reads_its_settings_as_a_served_engine_does() {
     let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
     let scratch = Scratch::new("alike");

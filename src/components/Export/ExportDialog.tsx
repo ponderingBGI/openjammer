@@ -8,8 +8,9 @@ import { useProjectStore } from '../../store/projectStore';
 import { assembleExportArgs, clipWarning, extensionFor, joinExportPath, peakWarning, safeExportFilename } from './exportSpec';
 import { exportBrowser } from './browserExport';
 import { exportNative, revealExport } from './nativeExport';
-import { downloadRender, renderAskOf, renderCurrentSong, statsOf, whyNot } from './coreSongExport';
-import { inDesktopCore, isCoreMode } from '../../core/coreSwitch';
+import { downloadRender, renderAskOf, renderCurrentSong, renderSongInPage, statsOf, whyNot } from './coreSongExport';
+import { inDesktopCore, inWebCore, isCoreMode } from '../../core/coreSwitch';
+import { downloadFile } from '../../core/web/webRender';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { tauriBridge } from '../../core/desktopBridge';
 import { cancelRender, saveRenderOnDesktop, type Rendered } from '../../core/coreRender';
@@ -92,6 +93,8 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     // downloads it.
     const onCore = isCoreMode();
     const desktopCore = onCore && inDesktopCore();
+    // A page that runs its own engine renders in a worker of its own, and downloads the file.
+    const pageCore = onCore && inWebCore();
     const choices = native || onCore;
     const projectName = useProjectStore((state) => state.name);
     const [filename, setFilename] = useState(() => safeExportFilename(projectName ?? arrangement.name));
@@ -106,6 +109,8 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     // what the engine said of it, and where its file went.
     const [renderId, setRenderId] = useState<number | null>(null);
     const [stopping, setStopping] = useState(false);
+    /** In a page: stops the render under way in its worker. */
+    const stopPage = useRef<(() => void) | null>(null);
     const [notes, setNotes] = useState<string[]>([]);
     const [secondsMade, setSecondsMade] = useState(0);
     const [rendered, setRendered] = useState<Rendered | null>(null);
@@ -182,6 +187,62 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         }
     };
 
+    const startInPage = async (cleanName: string) => {
+        const binding = useCoreRuntime.getState().binding;
+        ++exportRun.current;
+        setError('');
+        setStats(null);
+        setNotes([]);
+        setRendered(null);
+        setDelivery('');
+        setSecondsMade(0);
+        setProgress(0);
+        setStatus('exporting');
+        setProgressText('Export started');
+        const fileName = `${cleanName}.${extensionFor(spec)}`;
+        const outcome = await renderSongInPage(
+            { idle: binding?.idle ? () => binding.idle() : undefined },
+            renderAskOf(spec, cleanName),
+            fileName,
+            {
+                onProgress: (fraction, seconds) => {
+                    const percent = Math.round(fraction * 100);
+                    setProgress(percent);
+                    setSecondsMade(seconds);
+                    setProgressText(`Export ${percent}% complete`);
+                },
+            },
+            (cancel) => {
+                stopPage.current = cancel;
+                setRenderId(0);
+            },
+        );
+        stopPage.current = null;
+        setRenderId(null);
+        setStopping(false);
+        setNotes(outcome.notes);
+        if (outcome.status !== 'rendered') {
+            setError(whyNot(outcome));
+            setStatus(outcome.status === 'cancelled' ? 'cancelled' : 'error');
+            setProgressText(outcome.status === 'cancelled' ? 'Export stopped' : 'Export failed');
+            return;
+        }
+        setRendered(outcome.rendered);
+        setProgress(100);
+        try {
+            downloadFile(outcome.file, fileName);
+            setStats(statsOf(outcome.rendered, fileName));
+            toast.success('Your song found its way onto the page.', { description: `${fileName} downloaded` });
+        } catch (caught) {
+            setError(`The file was made, but the browser would not download it: ${caught instanceof Error ? caught.message : String(caught)}`);
+            setStatus('error');
+            setProgressText('Export failed');
+            return;
+        }
+        setProgressText('Export complete');
+        setStatus('done');
+    };
+
     const startOnCore = async (cleanName: string) => {
         const binding = useCoreRuntime.getState().binding;
         const session = binding?.session;
@@ -241,6 +302,11 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     };
 
     const stopOnCore = async () => {
+        if (pageCore) {
+            setStopping(true);
+            stopPage.current?.();
+            return;
+        }
         const session = useCoreRuntime.getState().binding?.session;
         if (!session || renderId === null) return;
         setStopping(true);
@@ -251,6 +317,10 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
 
     const start = async () => {
         const cleanName = safeExportFilename(filename);
+        if (pageCore) {
+            await startInPage(cleanName);
+            return;
+        }
         if (onCore) {
             await startOnCore(cleanName);
             return;

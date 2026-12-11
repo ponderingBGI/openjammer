@@ -13,7 +13,8 @@ import type { Decoded } from './ojEngineWorker';
 /** Make the worker: a module worker of this page's origin. */
 export type WorkerMaker = () => Worker;
 
-const makeWorker: WorkerMaker = () => new Worker(new URL('./ojEngineWorker.ts', import.meta.url), { type: 'module', name: 'oj-engine' });
+/** The engine's worker of this page: one decodes, and each render (`webRender.ts`) has its own. */
+export const makeWorker: WorkerMaker = () => new Worker(new URL('./ojEngineWorker.ts', import.meta.url), { type: 'module', name: 'oj-engine' });
 
 /**
  * Decodes the song's sounds in one long-lived worker, one at a time in the

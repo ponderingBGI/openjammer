@@ -10,6 +10,7 @@
 import type { CoreSession } from '../../core/CoreSession';
 import { fetchRender, renderSong, type RenderAsk, type Rendered, type RenderFollow, type RenderOutcome } from '../../core/coreRender';
 import { songEditsSent } from '../../core/coreSongQueue';
+import { renderInPage, type PageOutcome } from '../../core/web/webRender';
 import { extensionFor } from './exportSpec';
 import type { BounceSpec, ExportStats } from './types';
 
@@ -58,6 +59,21 @@ export async function renderCurrentSong(line: ExportLine, ask: RenderAsk, follow
         return { status: 'failed', why: `The song was not exported: the engine refused an edit that was on its way, so it does not hold the song shown. ${refused.join(' ')}`, notes: [] };
     }
     return renderSong(line.session, ask, follow);
+}
+
+/**
+ * In a page that runs its own engine (`?core=web`): render what it plays in a
+ * worker of its own, once the edits asked for have reached the engine, as
+ * {@link renderCurrentSong} waits. `started` hands over the way to stop it.
+ */
+export async function renderSongInPage(line: Pick<ExportLine, 'idle'>, ask: RenderAsk, fileName: string, follow: RenderFollow, started: (cancel: () => void) => void): Promise<PageOutcome> {
+    const [, refused] = await Promise.all([line.idle?.(), songEditsSent()]);
+    if (refused.length) {
+        return { status: 'failed', why: `The song was not exported: the engine refused an edit that was on its way, so it does not hold the song shown. ${refused.join(' ')}`, notes: [] };
+    }
+    const render = renderInPage(ask, fileName, follow);
+    started(render.cancel);
+    return render.done;
 }
 
 /** Download a render in a browser. Resolves to null once it is downloaded, or why not. */
