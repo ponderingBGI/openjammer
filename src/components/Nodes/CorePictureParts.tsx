@@ -15,7 +15,7 @@ import { allowWorkerFromApp, FAILURE_WORDS, familyOf, grantCommand, moreInputs, 
 import { FAMILY_GLYPHS, LIVE_GLYPH, MORE_GLYPH, SHAPE_GLYPHS, STOP_GLYPH } from './corePictureGlyphs';
 import { isTextInput } from '../../core/projection';
 import type { Kind } from '../../core/protocol';
-import { HINTS } from '../../hints';
+import { HINTS, PICTURE_INPUT_HINTS } from '../../hints';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { CopyButton } from '../Collab/CopyButton';
 import { TextRow } from './CoreFace';
@@ -223,7 +223,7 @@ export function MakeButton({ maker, onMake, onStop, stopping }: {
 }
 
 /** The three shapes. */
-export function ShapeIcons({ shape, onShape }: { shape: Shape; onShape: (shape: Shape) => void }) {
+export function ShapeIcons({ shape, onShape }: { shape: Shape | null; onShape: (shape: Shape) => void }) {
     return <div className="core-picture-card__shapes" role="group" aria-label="Shape">
         {SHAPES.map((each) => <IconButton
             key={each}
@@ -255,9 +255,12 @@ export function MoreToggle({ open, onToggle }: { open: boolean; onToggle: () => 
     </IconButton>;
 }
 
+/** A More input's few words (`hints.ts`). */
+const hintOf = (name: string) => PICTURE_INPUT_HINTS[name];
+
 /** Under More: everything the kind takes that the card does not draw. */
 export function MoreSettings({ node, manifest, kind, generator, driven }: { node: GraphNode; manifest: PluginManifest; kind: Kind; generator: Generator; driven: Record<string, string> }) {
-    const ports = moreInputs(kind, generator).filter((port) => !(port.name in driven));
+    const ports = moreInputs(kind, generator, node.data as Record<string, unknown>).filter((port) => !(port.name in driven));
     const names = new Set(ports.map((port) => port.name));
     const inside = useMemo<PluginManifest>(
         () => ({ ...manifest, params: manifest.params.map((param) => (names.has(param.name) ? param : { ...param, hidden: true })) }),
@@ -267,9 +270,9 @@ export function MoreSettings({ node, manifest, kind, generator, driven }: { node
     const data = node.data as Record<string, unknown>;
     const texts = ports.filter(isTextInput);
     return <div className="core-picture-card__more-panel" data-picture-more>
-        {inside.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={inside} />}
+        {inside.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={inside} hints={hintOf} rows />}
         {texts.length > 0 && <div className="core-face__rows">
-            {texts.map((port) => <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} />)}
+            {texts.map((port) => <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} hint={hintOf(port.name)} />)}
         </div>}
     </div>;
 }

@@ -189,7 +189,7 @@ function PictureTools({ node, manifest, kind, generator, maker }: {
     node: GraphNode; manifest: PluginManifest; kind: Kind; generator: Generator; maker: PictureMaker;
 }) {
     const [open, setOpen] = useState(false);
-    const more = hasMore(kind, generator, maker.driven);
+    const more = hasMore(kind, generator, maker.driven, maker.data);
     if (!maker.canShape && !more) return null;
     return <>
         <div className="core-picture-card__tools" onKeyDown={(event) => {

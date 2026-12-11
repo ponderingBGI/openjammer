@@ -433,7 +433,16 @@
 .core-picture-card__more-panel {
     display: flex;
     flex-direction: column;
-    gap: var(--space-sm);
+    gap: var(--space-xs);
+    min-width: 0;
+}
+
+/* The text rows' names in the dial rows' name column: one list, one edge. */
+.core-picture-card__more-panel .core-face__name {
+    width: 11ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* A chosen shape, or More open: pressed in, not the loud accent Make has. */

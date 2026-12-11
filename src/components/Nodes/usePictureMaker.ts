@@ -30,6 +30,7 @@ import {
     shapeOfText,
     shapeRatio,
     shapeSize,
+    SHAPES,
     type CorePicture,
     type FailureKind,
     type Generator,
@@ -46,8 +47,21 @@ import { formatNumber, quoteText, unquoteText, type Kind } from '../../core/prot
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 const numberOf = (value: unknown, otherwise: number) => (typeof value === 'number' && Number.isFinite(value) ? value : otherwise);
 
-/** The shape the node's inputs hold now. */
-export function heldShape(generator: Generator, data: Record<string, unknown>): Shape {
+/** The exact size set beside the shape, `[width, height]`, 0 where none is. */
+export function exactSize(generator: Generator, data: Record<string, unknown>): [number, number] {
+    return generator.exact ? [numberOf(data[generator.exact.width.name], 0), numberOf(data[generator.exact.height.name], 0)] : [0, 0];
+}
+
+/**
+ * The shape the node's inputs hold now, or none: an exact size set beside the
+ * shape wins over it, as the kind makes it, and is a shape only when it has
+ * that shape's sides (an older patch's `width` alone is none of them).
+ */
+export function heldShape(generator: Generator, data: Record<string, unknown>): Shape | null {
+    const [exactWidth, exactHeight] = exactSize(generator, data);
+    if (exactWidth > 0 || exactHeight > 0) {
+        return exactWidth > 0 && exactHeight > 0 ? SHAPES.find((each) => Math.abs(exactWidth / exactHeight - shapeRatio(each)) < 0.01) ?? null : null;
+    }
     if (generator.shape) return shapeOfText(textOf(data[generator.shape.name]) || textOf(generator.shape.default)) ?? 'square';
     if (generator.width && generator.height) {
         return shapeOfSize(numberOf(data[generator.width.name], Number(generator.width.default) || 1), numberOf(data[generator.height.name], Number(generator.height.default) || 1));
@@ -57,7 +71,11 @@ export function heldShape(generator: Generator, data: Record<string, unknown>): 
 
 /** The inputs a shape sets, as constants written in a patch. */
 export function shapeSets(generator: Generator, shape: Shape): Record<string, string> {
-    if (generator.shape) return { [generator.shape.name]: quoteText(shape) };
+    if (generator.shape) {
+        // A shape chosen on the card is made: an exact size goes back to 0 (only what changes is sent).
+        const exact = generator.exact ? { [generator.exact.width.name]: '0', [generator.exact.height.name]: '0' } : {};
+        return { [generator.shape.name]: quoteText(shape), ...exact };
+    }
     const size = shapeSize(generator, shape);
     return size && generator.width && generator.height
         ? { [generator.width.name]: formatNumber(size.width), [generator.height.name]: formatNumber(size.height) }
@@ -153,6 +171,8 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     // ---- shape: chosen here, set with the words on Make
     const engineShape = heldShape(generator, data);
     const [chosenShape, setChosenShape] = useState<Shape | null>(null);
+    // An exact size set makes a shape chosen here an edit, even the shape its sides already have: Make sets it back to 0.
+    const exactSet = exactSize(generator, data).some((side) => side > 0);
     const shape = chosenShape ?? engineShape;
     const canShape = Boolean(generator.shape || (generator.width && generator.height));
 
@@ -281,6 +301,12 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
      * change, so there Make only edits. Resolves to the node the job runs on,
      * or null when nothing was asked.
      */
+    /** Of `sets`, what changes what `held` holds (a number input at its kind's default when not held). */
+    const changes = (held: Record<string, unknown>, sets: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(sets).filter(([port, value]) => {
+        const now = held[port];
+        return typeof now === 'number' ? formatNumber(now) !== value : now === undefined ? value !== formatNumber(Number(kind.in.find((p) => p.name === port)?.default)) : true;
+    }));
+
     const make = (): Promise<string | null> => {
         if (!binding) return Promise.resolve(null);
         if (!hasWords) {
@@ -289,7 +315,10 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         }
         if (!nodeId) {
             if (busy || !create) return Promise.resolve(null);
-            const sets = { ...shapeSets(generator, shape), [generator.prompt.name]: quoteText(words) };
+            // A new node has no exact size: the 0s that set one back are not written in.
+            const exact = new Set(generator.exact ? [generator.exact.width.name, generator.exact.height.name] : []);
+            const shaped = shape ? Object.entries(shapeSets(generator, shape)).filter(([port]) => !exact.has(port)) : [];
+            const sets = { ...Object.fromEntries(shaped), [generator.prompt.name]: quoteText(words) };
             setChosenShape(null);
             return run(async () => {
                 const made = await create(sets);
@@ -300,12 +329,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         }
         // Only what changes is sent: each op is a change of the job's inputs
         // (square to wide on a width-and-height kind is one op, not two).
-        const sets: Record<string, string> = chosenShape && chosenShape !== engineShape
-            ? Object.fromEntries(Object.entries(shapeSets(generator, chosenShape)).filter(([port, value]) => {
-                const held = data[port];
-                return typeof held === 'number' ? formatNumber(held) !== value : held === undefined ? value !== formatNumber(Number(kind.in.find((p) => p.name === port)?.default)) : true;
-            }))
-            : {};
+        const sets: Record<string, string> = chosenShape && (chosenShape !== engineShape || exactSet) ? changes(data, shapeSets(generator, chosenShape)) : {};
         const [first, ...rest] = Object.entries(sets);
         const edit = !promptFrom && words !== prompt
             ? () => binding.setInput(nodeId, generator.prompt.name, quoteText(words), 'Make picture', sets)
@@ -363,7 +387,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     };
 
     const picture: CorePicture | null = state.picture;
-    const ratio = picture ? picture.width / picture.height : shapeRatio(shape);
+    const ratio = picture ? picture.width / picture.height : shapeRatio(shape ?? 'square');
     // A generator with no words was asked for nothing: what it says then (a
     // fresh node's job runs with an empty prompt) is not a failure to show.
     // A swap the engine refused is, whatever the words.
@@ -372,7 +396,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     const showSaid = said && said.trim() ? said : null;
     const makeReady = Boolean(binding) && !busy && hasWords;
     // What Make would send now: words or a shape not in the patch yet. Only such a press replaces a running job.
-    const changed = (!promptFrom && words !== prompt) || (chosenShape !== null && chosenShape !== engineShape);
+    const changed = (!promptFrom && words !== prompt) || (chosenShape !== null && (chosenShape !== engineShape || exactSet));
     // Whether a press may replace what runs now: a job the engine says runs, none of this face's own asks in flight.
     const canReplace = changed && live === true && Boolean(jobs) && job !== null && !answering;
     // Behind: its inputs changed and nothing kept answers them. The last picture stays, quietly dimmed, until it is made.
@@ -500,7 +524,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         // the words
         draft, setDraft, field, onKey, hasWords, makeReady, changed, canReplace,
         // the shape
-        shape, engineShape, canShape, chooseShape: (next: Shape) => setChosenShape(next === engineShape ? null : next),
+        shape, engineShape, canShape, chooseShape: (next: Shape) => setChosenShape(next === engineShape && !exactSet ? null : next),
         // running
         picture, ratio, status, busy, queued, job, live, elapsed, canStop, stop, make, another, showSaid, shownFailure,
         // pressed and live

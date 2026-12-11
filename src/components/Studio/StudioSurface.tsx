@@ -305,7 +305,7 @@ function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerPro
 
     const [moreOpen, setMoreOpen] = useState(false);
     const manifest = manifestOf(node, kind);
-    const more = node !== null && manifest !== null && hasMore(kind, generator, maker.driven);
+    const more = node !== null && manifest !== null && hasMore(kind, generator, maker.driven, maker.data);
 
     // No node and the kind not allowed: the card's Allow, before anything is asked.
     const notAllowed: Failure | null = !node && !allowed

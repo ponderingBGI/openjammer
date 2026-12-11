@@ -42,9 +42,9 @@ export const EMPTY_GLYPH = <svg className="core-picture-card__empty-glyph" viewB
 </svg>;
 
 
-/** Whether a generator has anything under More (inputs neither drawn nor wired). */
-export function hasMore(kind: Kind, generator: Generator, driven: Record<string, string>): boolean {
-    return moreInputs(kind, generator).some((port) => !(port.name in driven));
+/** Whether a generator has anything under More (inputs neither drawn nor wired; one kept only for older patches, only once a patch sets it). */
+export function hasMore(kind: Kind, generator: Generator, driven: Record<string, string>, values: Readonly<Record<string, unknown>>): boolean {
+    return moreInputs(kind, generator, values).some((port) => !(port.name in driven));
 }
 
 /** Open in Studio: a frame with its corners drawn out, the one glyph for "larger, alone". */

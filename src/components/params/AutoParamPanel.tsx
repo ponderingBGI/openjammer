@@ -1,20 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Button, Input, Knob, ParamRow, StatusPill, Hint } from '@openjammer/oj-ui';
+import { Button, Input, Knob, ParamRow, StatusPill, Hint, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { ParamDecl, PluginManifest } from '../../engine/manifest';
 import { HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { useGraphStore } from '../../store/graphStore';
 import './AutoParamPanel.css';
-import { formatParamValue, KNOB_LIMIT, LONG_TABLE, seededParamIds, togglePinnedParam } from './paramModel';
-
-function stepFor(param: ParamDecl): number {
-    if (param.stepped) return 1;
-    const span = param.max - param.min;
-    if (span <= 0) return 0.01;
-    const raw = span / 100;
-    return 10 ** Math.floor(Math.log10(raw));
-}
+import { formatParam, KNOB_LIMIT, LONG_TABLE, seededParamIds, stepFor, togglePinnedParam } from './paramModel';
 
 /*
  * Above KNOB_LIMIT parameters the panel is a TABLE and rows are the right shape:
@@ -52,7 +44,12 @@ function WindowGlyph({ node, descriptor }: { node: GraphNode; descriptor: Hosted
     return <Button className="plugin-window-glyph" aria-label={`${open ? 'Close' : 'Open'} ${descriptor.name} window`} aria-pressed={open} onClick={() => void toggle()} title="Open plugin window"><span aria-hidden="true">↗</span></Button>;
 }
 
-export function AutoParamPanel({ node, manifest }: { node: GraphNode; manifest: PluginManifest }) {
+/**
+ * `hints`: a few words for a parameter, by its name, shown on hover of its dial or row.
+ * `rows`: always rows, each on one line (name, slider, value), at the width of what
+ * holds the panel: for a panel set among other rows (a Picture card's More).
+ */
+export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: GraphNode; manifest: PluginManifest; hints?: (name: string) => HintEntry | undefined; rows?: boolean }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const beginGesture = useGraphStore((state) => state.beginGesture);
     const endGesture = useGraphStore((state) => state.endGesture);
@@ -64,7 +61,7 @@ export function AutoParamPanel({ node, manifest }: { node: GraphNode; manifest: 
     const [closedGroups, setClosedGroups] = useState<Set<string>>(() => new Set(manifest.params.length > LONG_TABLE ? groupParams(manifest.params).slice(1).map((group) => group.name) : []));
     const params = useMemo(() => manifest.params.filter((param) => !param.hidden && `${param.name} ${param.module ?? ''}`.toLowerCase().includes(query.toLowerCase())), [manifest.params, query]);
     const shownPinned = seededParamIds(pinned, touched).map((id) => manifest.params.find((param) => param.id === id)).filter((param): param is ParamDecl => Boolean(param));
-    const asKnobs = manifest.params.filter((param) => !param.hidden && !param.readOnly).length <= KNOB_LIMIT;
+    const asKnobs = !rows && manifest.params.filter((param) => !param.hidden && !param.readOnly).length <= KNOB_LIMIT;
     // A filter and pins are for a long list: the ones shown, not the ones hidden.
     // A filter still filtering stays, so that it can be cleared.
     const long = manifest.params.filter((param) => !param.hidden).length > LONG_TABLE;
@@ -75,7 +72,8 @@ export function AutoParamPanel({ node, manifest }: { node: GraphNode; manifest: 
         // Frequencies want a log sweep; everything else is linear. A cutoff knob
         // that crawls at the bottom and leaps at the top is a knob that lies.
         const log = param.min > 0 && param.max / param.min >= 100;
-        return <Knob
+        const hint = hints?.(param.name);
+        const knob = <Knob
             key={`knob:${param.id}`}
             label={displayName(param)}
             value={value}
@@ -84,25 +82,28 @@ export function AutoParamPanel({ node, manifest }: { node: GraphNode; manifest: 
             log={log}
             defaultValue={param.default}
             disabled={param.readOnly}
-            format={(next) => formatParamValue(next, param.valueText)}
+            format={(next) => formatParam(param, next)}
             onChange={(next) => { if (Number.isFinite(next)) updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }}
             onCommit={() => endGesture()}
             onPointerDown={() => beginGesture()}
         />;
+        return hint ? <Hint key={`knob:${param.id}`} {...hint}>{knob}</Hint> : knob;
     };
 
     const row = (param: ParamDecl, inPinned = false) => {
         const stored = data[param.name];
         const value = typeof stored === 'number' && Number.isFinite(stored) ? stored : param.default;
         const label = displayName(param);
-        return <ParamRow key={`${inPinned ? 'pin' : 'all'}:${param.id}`} label={label} value={value} valueText={formatParamValue(value, param.valueText)} min={param.min} max={param.max} step={stepFor(param)} readOnly={param.readOnly} pinned={pinned.includes(param.id)} onLabelClick={() => updateNodeData<NodeData>(node.id, { pinnedParams: togglePinnedParam(pinned, param.id) })} onGestureStart={beginGesture} onGestureEnd={endGesture} onChange={(next) => { if (!Number.isFinite(next)) return; updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }} />;
+        const hint = hints?.(param.name);
+        const element = <ParamRow key={`${inPinned ? 'pin' : 'all'}:${param.id}`} label={label} value={value} valueText={formatParam(param, value)} min={param.min} max={param.max} step={stepFor(param)} readOnly={param.readOnly} pinned={pinned.includes(param.id)} onLabelClick={() => updateNodeData<NodeData>(node.id, { pinnedParams: togglePinnedParam(pinned, param.id) })} onGestureStart={beginGesture} onGestureEnd={endGesture} onChange={(next) => { if (!Number.isFinite(next)) return; updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }} />;
+        return hint ? <Hint key={`${inPinned ? 'pin' : 'all'}:${param.id}`} {...hint}>{element}</Hint> : element;
     };
 
     // A handful of parameters is an instrument FACE — real dials, sitting inside
     // the node's own body padding. Above KNOB_LIMIT it is a TABLE, and a table
     // wants the full width of the card, its own scroller and a footer, so it
     // bleeds out to the card edges instead.
-    return <div className={asKnobs ? 'auto-param-panel auto-param-panel--dials' : 'auto-param-panel auto-param-panel--table'}>
+    return <div className={rows ? 'auto-param-panel auto-param-panel--rows' : asKnobs ? 'auto-param-panel auto-param-panel--dials' : 'auto-param-panel auto-param-panel--table'}>
         {descriptor && <div className="auto-param-panel__window"><span>{descriptor.vendor}</span><WindowGlyph node={node} descriptor={descriptor} /></div>}
         {(long || query !== '') && <Input aria-label="Filter parameters" placeholder="filter parameters" value={query} onChange={(event) => setQuery(event.target.value)} />}
         <div className={long ? 'auto-param-panel__scroll auto-param-panel__scroll--long' : 'auto-param-panel__scroll'}>

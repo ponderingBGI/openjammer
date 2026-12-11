@@ -6,7 +6,10 @@
  * A **generator** is any kind with a text input `prompt` and a picture output
  * `picture` (the contract in plan section 1). It may have `shape`, `take`,
  * `image` .. `image4` and `said`; a kind with `width` and `height` instead of
- * `shape` gets its sizes from the same three shapes. Nothing here knows a
+ * `shape` gets its sizes from the same three shapes. A kind with both (ComfyUI,
+ * the images API) takes `width` and `height` as an exact size that wins over
+ * the shape while either is set: the card reads its shape from them, and a
+ * shape chosen on the card sets them back to 0. Nothing here knows a
  * generator by name except {@link familyOf}, which only names and draws it.
  *
  * Pure: no React, no session. The feed that keeps a picture fresh is
@@ -82,6 +85,8 @@ export interface Generator {
     again?: KindPort;
     width?: KindPort;
     height?: KindPort;
+    /** Beside `shape`: `width` and `height` as an exact size, 0 meaning "from the shape". */
+    exact?: { width: KindPort; height: KindPort };
     said?: KindPort;
     /** The reference picture inputs, `image` first. */
     images: KindPort[];
@@ -110,12 +115,13 @@ export function generatorOf(kind: Kind | undefined): Generator | null {
     const seed = isNumber(input('seed')) ? input('seed') : undefined;
     const width = !shape && isNumber(input('width')) && isNumber(input('height')) ? input('width') : undefined;
     const height = width ? input('height') : undefined;
+    const exact = shape && isNumber(input('width')) && isNumber(input('height')) ? { width: input('width')!, height: input('height')! } : undefined;
     const said = kind.out.find((port) => port.name === 'said' && isText(port));
     const images = kind.in.filter((port) => /^image\d*$/.test(port.name) && isPicture(port));
     const again = take ?? seed;
     const drawn = new Set([prompt!.name, ...(shape ? [shape.name] : []), ...(again ? [again.name] : []), ...(width && height ? [width.name, height.name] : [])]);
     return {
-        prompt: prompt!, picture: picture!, shape, take, again, width, height, said, images,
+        prompt: prompt!, picture: picture!, shape, take, again, width, height, exact, said, images,
         job: kind.clock === 'job', drawn,
     };
 }
@@ -129,9 +135,31 @@ export function generatorShowsInput(generator: Generator, input: string): boolea
     return generator.images.some((port) => port.name === input);
 }
 
-/** The inputs a generator keeps under More: all it has but those the card draws and the pictures. */
-export function moreInputs(kind: Kind, generator: Generator): KindPort[] {
-    return kind.in.filter((port) => !generator.drawn.has(port.name) && !generator.images.includes(port) && port.flow === 'value');
+/**
+ * The inputs a kind keeps only so that a patch from before the generator
+ * contract still loads and makes the same picture (each kind's README, "A
+ * patch from before `shape`"). By kind and input name, never by node.
+ */
+export const OLD_PATCH_INPUTS: Readonly<Record<string, readonly string[]>> = {
+    'picture.comfyui': ['seed', 'width', 'height'],
+    'picture.openai': ['width', 'height'],
+};
+
+/** Whether `port` is an input of `kind` kept for older patches, and its node leaves it at its default. */
+export function restingOldInput(kind: Kind, port: KindPort, values: Readonly<Record<string, unknown>>): boolean {
+    if (!OLD_PATCH_INPUTS[kind.id]?.includes(port.name)) return false;
+    const value = values[port.name];
+    return value === undefined || value === null || value === port.default || (typeof port.default === 'number' && Number(value) === port.default);
+}
+
+/**
+ * The inputs a generator keeps under More: all it has but those the card
+ * draws and the pictures. With the node's `values`, an input kept for older
+ * patches is left out while it is at its default, and shown once a patch sets it.
+ */
+export function moreInputs(kind: Kind, generator: Generator, values?: Readonly<Record<string, unknown>>): KindPort[] {
+    return kind.in.filter((port) => !generator.drawn.has(port.name) && !generator.images.includes(port) && port.flow === 'value'
+        && !(values && restingOldInput(kind, port, values)));
 }
 
 // ---- shape ----------------------------------------------------------------------
@@ -269,6 +297,7 @@ export function familyOf(kindId: string): Family {
 /** How a person knows an outside service a kind names on a `sends` line (`openai`); another is named by its own word. */
 const SERVICE_NAMES: Readonly<Record<string, string>> = {
     openai: 'OpenAI',
+    comfyui: 'a ComfyUI server',
     google: 'Google',
     gemini: 'Google',
     anthropic: 'Anthropic',
@@ -286,12 +315,24 @@ export function serviceName(service: string): string {
  * generator mark's hover says it ("Sends to OpenAI. Uses your plan."), from
  * the kind's `sends` and `costs` (`oj kinds --json`). Null when it says neither.
  */
-export function outsideOf(kind: Pick<Kind, 'sends' | 'costs'>): string | null {
+export function outsideOf(kind: Pick<Kind, 'sends' | 'costs'> & { id?: string }): string | null {
     const sends = (kind.sends ?? []).map(serviceName);
     const parts: string[] = [];
     if (sends.length) parts.push(HINTS.pictureSends.hint.replace('{service}', sends.join(' and ')));
-    if (kind.costs) parts.push(HINTS.pictureCosts.hint);
+    if (kind.costs) parts.push(costsHint(kind.id));
     return parts.length ? parts.join(' ') : null;
+}
+
+/**
+ * What a run costs, as the mark's hover says it: a plan's limit (ChatGPT,
+ * Gemini), money for each picture (an images API), or the person's own
+ * hardware's time (ComfyUI), which still counts as a run.
+ */
+function costsHint(kindId: string | undefined): string {
+    const glyph = kindId ? familyOf(kindId).glyph : null;
+    if (glyph === 'cloud') return HINTS.pictureCostsPaid.hint;
+    if (glyph === 'graph') return HINTS.pictureCostsCounted.hint;
+    return HINTS.pictureCosts.hint;
 }
 
 /** Every generator kind the engine has, the given one first, then by family name. */
