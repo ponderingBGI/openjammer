@@ -57,7 +57,7 @@ tooltip, `aria-describedby` and `data-help`. What there was:
    call site (App), its words hard-coded in the file.
 2. **The browser's own `title` tooltip**: 309 `title=` attributes in 91 files of
    `src` and `packages/oj-ui` (about 180 of them real tooltips; the rest are
-   headings of `Callout`, `PanelHeader`, `GuideStep`, `NodeShell`). Words written
+   headings of `Callout`, `PanelHeader`, `GuideStep` (since removed), `NodeShell`). Words written
    inline at each call site, shown after the browser's own delay, never on
    keyboard focus, read by screen readers inconsistently.
 3. Smaller ones: 5 `aria-describedby`, the `Toggle` `description` line, the

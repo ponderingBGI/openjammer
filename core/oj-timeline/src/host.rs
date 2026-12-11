@@ -360,82 +360,14 @@ pub fn take_name(song: &Patch) -> String {
         .flat_map(|n| n.sets.iter())
         .filter_map(|(port, value)| match value {
             oj_core::Const::Text(t) if port == "name" => {
-                t.strip_prefix("Take ")?.parse::<u32>().ok()
+                t.strip_prefix("Take ")?.parse::<u64>().ok()
             }
             _ => None,
         })
         .max()
         .unwrap_or(0);
-    format!("Take {}", most + 1)
-}
-
-/// Where a song ends, in beats: the end of its last clip, muted ones too,
-/// as the old app's export measured it. `None` for a song with no clip.
-pub fn end(song: &Patch) -> Option<f64> {
-    let ppq = song
-        .nodes
-        .iter()
-        .find(|n| n.kind == "song")
-        .and_then(|n| number(n, "ppq"))
-        .unwrap_or(crate::song::PPQ)
-        .max(1.0);
-    song.nodes
-        .iter()
-        .filter(|n| n.kind == "clip")
-        .map(|clip| {
-            let at = number(clip, "at").unwrap_or(0.0);
-            let len = number(clip, "len").unwrap_or(3840.0).max(0.0);
-            (at + len) / ppq
-        })
-        .reduce(f64::max)
-}
-
-/// The constant a song node sets on `port`, as a number.
-fn number(node: &oj_core::Node, port: &str) -> Option<f64> {
-    let set = node.sets.iter().rev().find(|(name, _)| name == port);
-    set.and_then(|(_, value)| value.number()).map(f64::from)
-}
-
-/// The transport a render of the song follows, and the beat the song ends
-/// on: the transport the first of the song's tracks follows, or the
-/// patch's one transport. Refused with why when the song has no clip or
-/// the patch no transport.
-pub fn followed(program: &Program, song: &Patch) -> Result<(String, f64), Vec<String>> {
-    let end = end(song).ok_or_else(|| {
-        vec!["the song has no clip, so it has no length: render a length in seconds".to_string()]
-    })?;
-    let kind = |k: u32| program.kinds[k as usize].as_str();
-    let tracks = tracks(program, &|k| kind(k) == crate::TRACK_KIND, &|k| {
-        kind(k) == "ctl.transport"
-    });
-    // Only a track of the song counts: another timeline.track in the patch
-    // plays nothing of it.
-    let in_song = |node: &str| (song.nodes.iter()).any(|n| n.kind == "track" && n.id == node);
-    let followed = (tracks.into_iter())
-        .filter(|(node, _, _)| in_song(node))
-        .find_map(|(_, transport, _)| transport);
-    let transports: Vec<&String> = program
-        .all_steps()
-        .filter(|step| kind(step.kind) == "ctl.transport")
-        .map(|step| &program.nodes[step.node as usize])
-        .collect();
-    let transport = match (followed, transports.as_slice()) {
-        (Some(t), _) => t,
-        (None, [one]) => (*one).clone(),
-        (None, []) => {
-            return Err(vec![
-                "the patch has no ctl.transport, so the song has no time: render a length in seconds"
-                    .to_string(),
-            ])
-        }
-        (None, _) => {
-            return Err(vec![
-                "the patch has several transports and no timeline.track follows one: render a length in seconds"
-                    .to_string(),
-            ])
-        }
-    };
-    Ok((transport, end))
+    // Counted in u64, so a take after `Take 4294967296` gets the next number too.
+    format!("Take {}", most.saturating_add(1))
 }
 
 /// What each `timeline.track` node led to, kept from one program to the
@@ -521,5 +453,99 @@ impl Left {
     /// Say a block ran: the notes let go of were given.
     pub fn ran(&mut self) {
         self.released = true;
+    }
+}
+
+/// Where a song ends, in beats: the end of its last clip, muted ones too,
+/// as the old app's export measured it. `None` for a song with no clip.
+pub fn end(song: &Patch) -> Option<f64> {
+    let ppq = song
+        .nodes
+        .iter()
+        .find(|n| n.kind == "song")
+        .and_then(|n| number(n, "ppq"))
+        .unwrap_or(crate::song::PPQ)
+        .max(1.0);
+    song.nodes
+        .iter()
+        .filter(|n| n.kind == "clip")
+        .map(|clip| {
+            let at = number(clip, "at").unwrap_or(0.0);
+            let len = number(clip, "len").unwrap_or(3840.0).max(0.0);
+            (at + len) / ppq
+        })
+        .reduce(f64::max)
+}
+
+/// The constant a song node sets on `port`, as a number.
+fn number(node: &oj_core::Node, port: &str) -> Option<f64> {
+    let set = node.sets.iter().rev().find(|(name, _)| name == port);
+    set.and_then(|(_, value)| value.number()).map(f64::from)
+}
+
+/// The transport a render of the song follows, and the beat the song ends
+/// on: the transport the first of the song's tracks follows, or the
+/// patch's one transport. Refused with why when the song has no clip or
+/// the patch no transport.
+pub fn followed(program: &Program, song: &Patch) -> Result<(String, f64), Vec<String>> {
+    let end = end(song).ok_or_else(|| {
+        vec!["the song has no clip, so it has no length: render a length in seconds".to_string()]
+    })?;
+    let kind = |k: u32| program.kinds[k as usize].as_str();
+    let tracks = tracks(program, &|k| kind(k) == crate::TRACK_KIND, &|k| {
+        kind(k) == "ctl.transport"
+    });
+    // Only a track of the song counts: another timeline.track in the patch
+    // plays nothing of it.
+    let in_song = |node: &str| (song.nodes.iter()).any(|n| n.kind == "track" && n.id == node);
+    let followed = (tracks.into_iter())
+        .filter(|(node, _, _)| in_song(node))
+        .find_map(|(_, transport, _)| transport);
+    let transports: Vec<&String> = program
+        .all_steps()
+        .filter(|step| kind(step.kind) == "ctl.transport")
+        .map(|step| &program.nodes[step.node as usize])
+        .collect();
+    let transport = match (followed, transports.as_slice()) {
+        (Some(t), _) => t,
+        (None, [one]) => (*one).clone(),
+        (None, []) => {
+            return Err(vec![
+                "the patch has no ctl.transport, so the song has no time: render a length in seconds"
+                    .to_string(),
+            ])
+        }
+        (None, _) => {
+            return Err(vec![
+                "the patch has several transports and no timeline.track follows one: render a length in seconds"
+                    .to_string(),
+            ])
+        }
+    };
+    Ok((transport, end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_take_is_named_one_past_the_largest_take_even_the_largest_number() {
+        let song = |text: &str| Patch::parse(text).unwrap();
+        assert_eq!(take_name(&song("node a track")), "Take 1");
+        assert_eq!(
+            take_name(&song(
+                "node a midi name=\"Take 7\"\nnode b clip name=\"Take 3\""
+            )),
+            "Take 8"
+        );
+        assert_eq!(
+            take_name(&song("node a midi name=\"Take 4294967295\"")),
+            "Take 4294967296"
+        );
+        assert_eq!(
+            take_name(&song("node a midi name=\"Take 4294967296\"")),
+            "Take 4294967297"
+        );
     }
 }

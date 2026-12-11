@@ -126,6 +126,8 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             if (changed) this.hub?.soundChanged();
         } else if (data.type === 'snapshot') {
             // Taken first, then checked: a snapshot of an engine that stopped while saying it is no snapshot.
+            // A pass that ended is put in the song first, so the version holds it.
+            if (this.why === null) this.hub?.settle();
             const taken = this.engine && this.why === null ? snapshotOf(this.engine) : null;
             if (taken && this.why === null) this.port.postMessage({ type: 'snapshot', ask: data.ask, ...taken });
             else this.port.postMessage({ type: 'snapshot', ask: data.ask, why: this.why ?? 'the engine is not up' });

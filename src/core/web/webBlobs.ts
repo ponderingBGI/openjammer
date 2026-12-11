@@ -24,7 +24,7 @@ import { READ_ONLY } from './webDoor';
 import { isBlobHash, type ProjectStorage } from './webStorage';
 import type { DecodedSound } from './webEngine';
 
-/** Decode a sound file off the audio thread (`webRender.ts`): what the engine says of it and its samples, or why not. */
+/** Decode a sound file off the audio thread (`webDecode.ts`): what the engine says of it and its samples, or why not. */
 export type SoundDecoder = (hash: string, bytes: Uint8Array) => Promise<{ line: string; sound: DecodedSound } | { why: string }>;
 
 /** What the engine said, when a request was asked: the patch's text and the hashes it lacks. */

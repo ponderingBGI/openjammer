@@ -207,8 +207,9 @@
     gap: var(--space-xs);
 }
 
+/* Unseen, not hidden: `visibility: hidden` would take the button's name from screen readers. */
 .oj-btn.is-loading .oj-btn__label {
-    visibility: hidden;
+    opacity: 0;
 }
 
 .oj-btn__loader {

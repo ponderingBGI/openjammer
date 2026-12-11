@@ -325,6 +325,11 @@ test('the song this browser kept before comes in once as a project of its own, t
     await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(3);
     await expect(offer).toHaveCount(0);
+    // Some of its samples are not in this browser: what did not come is said once it opens.
+    const report = page.getByRole('dialog', { name: 'Imported Old song' });
+    await expect(report.getByRole('list', { name: 'Left behind' })).toBeVisible();
+    await report.getByRole('button', { name: 'Done' }).click();
+    await expect(report).toHaveCount(0);
     await page.getByRole('button', { name: 'Versions' }).click();
     await expect(page.getByTestId('web-version').last()).toContainText('Imported');
     expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
@@ -335,6 +340,8 @@ test('the song this browser kept before comes in once as a project of its own, t
     await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBe(nodes);
     await expect(offer).toHaveCount(0);
+    // Said once: not again when it opens again.
+    await expect(page.getByRole('dialog', { name: 'Imported Old song' })).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
     expect(errors).toEqual([]);
 });
@@ -603,6 +610,43 @@ test('a song in a page is exported as sound in a worker of its own, and download
     // The engine that plays is still there, and nothing went anywhere.
     expect((await asked(page, 'song')).length).toBeGreaterThan(0);
     expect(away).toEqual([]);
+    expect(errors).toEqual([]);
+});
+
+test('a sound the song plays is decoded in a worker of its own, and the audio thread is given it decoded', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const workers: string[] = [];
+    page.on('worker', (worker) => workers.push(worker.url()));
+    await page.goto('/?core=web');
+    await opened(page);
+    await quieten(page);
+    // A sound the project keeps: loaded on a node, as a drop gives it.
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node smp audio.sample', 'layout node smp place x=40 y=460']).then((a) => a.ok))).toBe(true);
+    await page.locator('[data-core-sample-input="smp"]').setInputFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
+    await expect.poll(() => keptBlobs(page)).toHaveLength(1);
+    const [hash] = await keptBlobs(page);
+
+    // What the canvas asks of a file dropped on a track: its length and peaks, decoded off the audio thread.
+    const said = await asked(page, `song sound ${hash}`);
+    expect(said.find((l) => l.startsWith(`sound ${hash} `))).toMatch(/ frames=4800 rate=48000 channels=1 peaks="/);
+    expect(workers.some((url) => url.includes('ojEngineWorker'))).toBe(true);
+
+    // A song that plays it, and a sound the project does not hold.
+    await page.getByRole('tablist', { name: 'Editing surface' }).getByRole('tab', { name: /Arrangement/ }).click();
+    await page.getByRole('button', { name: "Start from 'Paper Sketch'" }).click();
+    await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
+    const track = /\bnode (\S+) track( |$)/.exec((await asked(page, 'song')).find((l) => /\bnode \S+ track( |$)/.test(l))!)![1]!;
+    const gone = 'e'.repeat(64);
+    for (const line of [
+        `song node tonea audio sound=blob:${hash}:tone.wav`,
+        `song node tonec clip track="${track}" source="tonea"`,
+        `song node gonea audio sound=blob:${gone}:gone.wav`,
+        `song node gonec clip track="${track}" source="gonea"`,
+    ])
+        expect((await asked(page, line)).some((l) => l.startsWith('undo '))).toBe(true);
+    // The engine that plays is given the kept one decoded; the other stays missing, said once.
+    await expect.poll(async () => (await asked(page, 'missing')).filter((l) => l.startsWith('missing sound:')), { timeout: 20_000 }).toEqual([`missing sound:${gone}`]);
     expect(errors).toEqual([]);
 });
 

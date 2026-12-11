@@ -16,7 +16,8 @@ import { writeWav } from '../../coreSamples';
 import { OJ, engineEnv, skipWithoutOj } from '../../__tests__/ojBinary';
 import { loadBundle, type Fetcher, type WebBundle } from '../webAssets';
 import { WebEngine } from '../webEngine';
-import { renderInPage, setRenderSource, soundDecoder, type WorkerMaker } from '../webRender';
+import { renderInPage, setRenderSource } from '../webRender';
+import { soundDecoder, type WorkerMaker } from '../webDecode';
 import { runRender, type RenderJob, type RenderNews } from '../webRenderJob';
 
 const STAGED = join(process.cwd(), 'public', 'core-web');

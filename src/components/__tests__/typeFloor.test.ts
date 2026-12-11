@@ -138,7 +138,6 @@ const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
         '.command-bar-auth-configured span:last-child',
     ]],
     ['src/components/Export/ExportDialog.css', ['.export-stats__cell > span:not(.oj-status-pill)']],
-    ['src/components/Guides/Guide.css', ['.guide-latency-label']],
     ['src/components/MIDI/MIDIDeviceBrowser.css', ['.midi-browser-section h3', '.midi-browser-footer']],
     ['src/components/MIDI/MIDIDeviceCard.css', ['.midi-device-card-status']],
     ['src/components/Nodes/InstrumentNode.css', ['.instrument-node .inst-voice-error']],

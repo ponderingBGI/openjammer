@@ -60,6 +60,9 @@ export const TOLD_HZ = 10;
 /** What a project open in another tab answers to an edit. */
 export const READ_ONLY = 'read only: this project is open in another tab';
 
+/** What a step back answers while the song records, or a pass it recorded is still open. */
+export const RECORDING = 'recording: stop recording first';
+
 /** How a hub keeps its project. */
 export interface HubOptions {
     /** The project is open in another tab: every edit is refused. */
@@ -83,7 +86,7 @@ export interface HubOptions {
 }
 
 /** The requests about blobs, answered aside: `song sound` reads bytes the project holds. */
-const ASIDE = /^(blobs|keep|blob|fetch|song sound)(\s|$)/;
+const ASIDE = /^(blobs|keep|blob|fetch|song\s+sound)(\s|$)/;
 
 /** The hashes of the `missing blob:` (or `missing sound:`) lines of an answer. */
 function missingIn(answer: string, what: 'blob' | 'sound'): string[] {
@@ -154,6 +157,8 @@ export class WebHub {
     private sinceTold = 0;
     /** Recording, or a pass still to put in the song: what the tracks recorded is asked for. */
     private recording = false;
+    /** Recording stopped: what the tracks recorded is asked for until no pass is open. */
+    private stopping = false;
 
     private readonly engine: Engine;
     private readonly word: string;
@@ -222,18 +227,41 @@ export class WebHub {
      * What the armed tracks recorded: each pass that ended is in the song now,
      * and is told and kept as the ops that put it there, with a `took` line.
      */
-    private collectTakes(): void {
+    private collectTakes(): boolean {
         const answer = this.engine.say('takes');
         const { lines, ok } = body(answer);
-        if (!ok) return;
+        if (!ok) return false;
         const ops = lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length));
-        if (lines.includes('record off')) this.recording = false;
+        if (lines.includes('record off')) this.stopping = true;
         this.passOn(answer);
         if (ops.length) {
             this.options.keep?.({ patch: [], layout: [], song: ops });
             this.options.edited?.();
             if (ops.some((op) => op.includes('blob:'))) this.lookForLacking();
         }
+        // A pass of another transport ends in a block after the stop: asked for until it is in the song.
+        const pending = lines.some((l) => l.startsWith('pending '));
+        if (this.stopping && !pending) this.recording = this.stopping = false;
+        if (ops.length) this.landed = true;
+        return pending;
+    }
+
+    /** Whether a take went into the song since the last snapshot was asked for: that snapshot does not hold it. */
+    private landed = false;
+
+    /**
+     * Put what the armed tracks recorded into the song now, so a snapshot
+     * taken next holds it.
+     */
+    settle(): void {
+        this.collectTakes();
+        this.landed = false;
+    }
+
+    /** Whether the song records, or a pass it recorded is still open; what ended goes into the song first. */
+    private taking(): boolean {
+        const { lines } = body(this.engine.say('record'));
+        return lines.some((l) => l.startsWith('record on')) || this.collectTakes();
     }
 
     private tellAll(line: string): void {
@@ -272,6 +300,11 @@ export class WebHub {
             return;
         }
         const request = line.trim();
+        // The log keeps one line an edit: one with a carriage return inside could be taken and never kept.
+        if (request.includes('\r')) {
+            client.send(refusal('a request is one line, with no carriage return inside it'));
+            return;
+        }
         if (this.options.aside && ASIDE.test(request)) {
             this.answerAside(client, request, this.options.aside);
             return;
@@ -330,7 +363,10 @@ export class WebHub {
                 if (words.length === 1) return this.engine.say(line);
                 // A song is loaded whole only by the page, from its project.
                 if (words[1] === 'load') break;
-                return this.songEdit(line.slice('song '.length));
+                // What the song says of a sound is a question, not an edit: nothing is kept.
+                if (words[1] === 'sound') return this.engine.say(line);
+                // The op as the engine reads it, with no space before it, so the log can read it back.
+                return this.songEdit(line.replace(/^song\s+/, ''));
             case 'record':
                 return this.record(line, words.slice(1));
             case 'transport':
@@ -423,6 +459,7 @@ export class WebHub {
         if (!ok || !words.length) return answer;
         for (const said of lines) if (said.startsWith('record ')) this.tellAll(said);
         this.recording = true;
+        this.stopping = words[0] === 'off';
         // A pass that `off` ended goes into the song now.
         if (words[0] === 'off') this.collectTakes();
         return 'ok';
@@ -431,7 +468,8 @@ export class WebHub {
     /**
      * `transport`: what a transport is doing, or a command for it. A change of
      * its tempo, meter, loop or count-in comes back as edits of the patch, made
-     * here like any other, so they are kept and undone.
+     * here like any other, so they are kept and undone: all of them, or
+     * none (what was taken is put back when a later one is refused).
      */
     private transport(line: string): string {
         const { lines, ok } = body(this.engine.say(line));
@@ -439,9 +477,16 @@ export class WebHub {
         const edits = lines.filter((l) => l.startsWith('edit ')).map((l) => l.slice('edit '.length));
         if (!edits.length) return [...lines, 'ok'].join('\n');
         const answer: string[] = [];
+        /** What puts back the edits taken so far, last first. */
+        const back: string[] = [];
         for (const op of edits) {
             const { lines: said, ok: taken } = body(this.edit(op, false));
-            if (!taken) return [...said, 'refused'].join('\n');
+            if (!taken) {
+                // All or none, as `oj serve` takes them: what was taken of the group is put back, kept and told as edits too.
+                for (const undo of back) this.edit(undo, false);
+                return [...said, 'refused'].join('\n');
+            }
+            back.unshift(...said.filter((l) => l.startsWith('undo ')).map((l) => l.slice('undo '.length)));
             answer.push(...said);
         }
         return [...answer, 'ok'].join('\n');
@@ -470,10 +515,15 @@ export class WebHub {
     /**
      * Put the patch, its layout and its song back as a version holds them, as one edit:
      * the engine stamps what changed, and every client is told to read the
-     * patch again (`reloaded`). Returns why it could not, or null.
+     * patch again (`reloaded`). Returns why it could not, or null: refused
+     * while the song records, a pass it recorded is still open, or one went
+     * into the song after the last snapshot was asked for.
      */
     restore(patch: string, layout: string, song = ''): string | null {
         if (this.options.readOnly) return READ_ONLY;
+        // A pass still open would go into the song put back, as notes it never had;
+        // one that went in after the last snapshot is in no version yet, so the step back is asked again.
+        if (this.taking() || this.landed) return RECORDING;
         const loaded = this.engine.say(`load\n${patch}`);
         const lines = loaded.split('\n');
         if (lines[lines.length - 1] !== 'ok') return lines.filter((l) => l.startsWith('why ')).map((l) => l.slice(4)).join('; ') || 'the engine refused it';

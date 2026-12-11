@@ -164,6 +164,7 @@ export const HINTS = {
     pageRename: { hint: 'Rename', explain: 'The project in this browser. Every edit is kept as you make it, with its versions.' },
     pageVersions: { hint: 'Versions', explain: 'Every edit is kept. Choose a version to go back to it, or to name it.' },
     pageReadOnly: { hint: 'Open in another tab', explain: 'Another tab has this project open: edit it there.' },
+    pageRecording: { hint: 'Recording', explain: 'Stop recording to go back to a version.' },
     pageNotSaved: { hint: 'Not saved', explain: 'This browser keeps no files for the page, so edits last until it closes.' },
     pageNoEngine: { hint: 'No engine', explain: 'The engine in this page did not start.' },
     pageReload: { hint: 'Reload', explain: 'This page and its engine are of different builds. A reload brings both of one build.' },
@@ -177,6 +178,15 @@ export const HINTS = {
     jamJoin: { hint: 'Join', explain: 'Enter the code someone sent you.' },
     jamCode: { hint: 'Session code' },
     jamLeave: { hint: 'Leave', explain: 'Leaves the session. Your patch stays as it is.' },
+
+    // ── Low latency: what each check means ──────────────────────────────────
+    llgInterface: { hint: 'An interface, by its name', explain: 'The first device whose name suggests an audio interface. One is the biggest step to low latency.' },
+    llgSound: { hint: 'The engine plays on a card', explain: 'Whether the engine has a sound card to play on.' },
+    llgSoundBrowser: { hint: 'Plays a short beep', explain: 'Checked when you press Check again: it plays a short beep.' },
+    llgLatency: { hint: 'Estimated delay', explain: 'The engine’s or browser’s estimate, with the input’s share when one is open. Under 10 ms you will not feel it; from 20 ms you will.' },
+    llgCheck: { hint: 'Run the checks again' },
+    llgCheckBrowser: { hint: 'Run again, with a beep', explain: 'Asks for the microphone to name the devices, and plays a short beep.' },
+    llgDocs: { hint: 'Opens the docs', explain: 'Drivers, buffer sizes and system settings for your computer, in the OpenJammer docs.' },
 
     // ── Report a problem: what each part holds ───────────────────────────────
     reportApp: { hint: 'Version, build, channel', explain: 'The app’s version and build, desktop or browser, and which engine runs.' },

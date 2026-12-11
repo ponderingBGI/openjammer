@@ -29,6 +29,16 @@ describe('the old song', () => {
         expect(oldSong(get)).toEqual({ name: 'Old song', graph: { nodes: [node('x')], edges: [edge] } });
     });
 
+    it('is the arrangement alone when the canvas is empty, but not an arrangement with no tracks', () => {
+        const arrangement = { name: 'Song', tempoBpm: 120, graph: { nodes: [], edges: [] }, tracks: [{ id: 't1', name: 'Keys', clips: [] }] };
+        const get = old({ 'openjammer-graph-v2': { state: { nodes: [], connections: [] } }, 'openjammer-emergency-backup': { nodes: [], edges: [], arrangement, projectName: 'Sketch' } });
+        expect(oldSong(get)).toEqual({ name: 'Sketch', graph: { nodes: [], edges: [] }, arrangement });
+        expect(oldSongWaiting(get)).toBe(true);
+        const bare = old({ 'openjammer-emergency-backup': { nodes: [], edges: [], arrangement: { ...arrangement, tracks: [] } } });
+        expect(oldSong(bare)).toBeNull();
+        expect(oldSongWaiting(bare)).toBe(false);
+    });
+
     it('is not offered when there is none, an empty one, or it was brought in', () => {
         expect(oldSong(old({}))).toBeNull();
         expect(oldSong(old({ 'openjammer-graph-v2': { state: { nodes: [], connections: [] } } }))).toBeNull();

@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { READ_ONLY, TOLD_HZ, WATCH_HZ, WebHub, snapshotOf, type Engine, type WebSound } from '../webDoor';
+import { READ_ONLY, RECORDING, TOLD_HZ, WATCH_HZ, WebHub, snapshotOf, type Engine, type WebSound } from '../webDoor';
 import type { BlobAnswer, BlobContext } from '../webBlobs';
 import type { Stamped } from '../webLog';
 
@@ -73,6 +73,21 @@ describe('WebHub', () => {
             'undo kind osc audio.saw',
             'ok',
         ]);
+    });
+
+    it('refuses a request with a carriage return inside it, which the log could not keep, and takes one ending in one', () => {
+        const kept: Stamped[] = [];
+        const table = engine({ song: 'ok', set: 'undo set osc.level 0.4\nstamped 1@p set osc.level 0\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        const b = client(hub);
+        a.say('song node\rbass track');
+        expect(a.heard.slice(1)).toEqual(['why a request is one line, with no carriage return inside it', 'refused']);
+        expect(b.heard.slice(1)).toEqual([]);
+        expect(table.asked).toEqual([]);
+        expect(kept).toEqual([]);
+        a.say('set osc.level 0\r');
+        expect(kept).toEqual([{ patch: ['1@p set osc.level 0'], layout: [] }]);
     });
 
     it('tells no one of an op the engine refused', () => {
@@ -216,25 +231,77 @@ describe('WebHub', () => {
 
     it('goes back to a snapshot as an edit, and tells everyone to read the patch again', () => {
         const kept: Stamped[] = [];
-        const table = engine({ load: 'stamped 1@p set osc.level 0.4\nok', layout: 'layout stamped 2@p node osc place x=0 y=0\nok', song: 'ok' });
+        const table = engine({ load: 'stamped 1@p set osc.level 0.4\nok', layout: 'layout stamped 2@p node osc place x=0 y=0\nok', song: 'ok', record: 'record off\nok', takes: 'ok' });
         const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
         const a = client(hub);
         expect(hub.restore('node osc audio.saw level=0.4\n', 'node osc place x=0 y=0\n')).toBeNull();
         // A snapshot with no song goes back to none.
-        expect(table.asked).toEqual(['load\nnode osc audio.saw level=0.4\n', 'layout load\nnode osc place x=0 y=0\n', 'song load\n']);
+        expect(table.asked).toEqual(['record', 'takes', 'load\nnode osc audio.saw level=0.4\n', 'layout load\nnode osc place x=0 y=0\n', 'song load\n']);
         expect(a.heard.slice(1)).toEqual(['reloaded']);
         expect(kept).toEqual([{ patch: ['1@p set osc.level 0.4'], layout: ['2@p node osc place x=0 y=0'] }]);
     });
 
     it('goes back to the song a snapshot holds, keeps what changed as ops of the song, and tells everyone to read it again', () => {
         const kept: Stamped[] = [];
-        const table = engine({ load: 'ok', layout: 'ok', song: 'song del b\nsong node a track\nok' });
+        const table = engine({ load: 'ok', layout: 'ok', song: 'song del b\nsong node a track\nok', record: 'record off\nok', takes: 'ok' });
         const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
         const a = client(hub);
         expect(hub.restore('', '', 'node a track\n')).toBeNull();
-        expect(table.asked[2]).toBe('song load\nnode a track\n');
+        expect(table.asked[4]).toBe('song load\nnode a track\n');
         expect(kept).toEqual([{ patch: [], layout: [], song: ['del b', 'node a track'] }]);
         expect(a.heard.slice(1)).toEqual(['reloaded', 'song reloaded']);
+    });
+
+    it('puts a pass that ended in the song when asked to settle, before a snapshot is taken', () => {
+        const kept: Stamped[] = [];
+        const takes = ['song node p midi name="Take 1"\ntook t p.clip p\nok'];
+        const hub = new WebHub(engine({ takes: () => takes.shift() ?? 'ok' }), 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        hub.settle();
+        expect(kept).toEqual([{ patch: [], layout: [], song: ['node p midi name="Take 1"'] }]);
+        hub.settle();
+        expect(kept).toHaveLength(1);
+    });
+
+    it('does not go back when a take went into the song between the snapshot and the step back', () => {
+        const takes = ['pending 1\nok', 'record off\nsong node p midi name="Take 1"\ntook t p.clip p\nok'];
+        const table = engine({ load: 'ok', layout: 'ok', song: 'ok', record: 'record off\nok', takes: () => takes.shift() ?? 'ok', news: 'ok', transport: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND);
+        const a = client(hub);
+        a.say('transport main record on');
+        // The snapshot before the step back: a pass is still open.
+        hub.settle();
+        // The pass ends and is collected while the version is being kept.
+        hub.tick(SOUND.rate, SOUND.rate);
+        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
+        expect(table.asked.filter((l) => l.startsWith('load'))).toEqual([]);
+        hub.settle();
+        expect(hub.restore('', '', 'node t track\n')).toBeNull();
+    });
+
+    it('does not go back while the song records, or while a pass it recorded is open, and puts what ended in the song first', () => {
+        const kept: Stamped[] = [];
+        let record = 'record on\nok';
+        const takes = ['pending 1\nok', 'song node p midi name="Take 1"\nsong node p.clip clip track="t" source="p"\ntook t p.clip p\nok'];
+        const table = engine({ load: 'ok', layout: 'ok', song: 'ok', record: () => record, takes: () => takes.shift() ?? 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
+        // Stopped, with a pass of another transport still open until its next block.
+        record = 'record off\nok';
+        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
+        expect(table.asked.filter((l) => l.startsWith('load'))).toEqual([]);
+        expect(a.heard.slice(1)).toEqual([]);
+        // The pass ended: it is in the song and kept, and the step back is asked again,
+        // since the version taken before it does not hold the take.
+        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
+        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
+        expect(table.asked.filter((l) => l.startsWith('load'))).toEqual([]);
+        // Asked again, the snapshot taken first holds the take.
+        hub.settle();
+        expect(hub.restore('', '', 'node t track\n')).toBeNull();
+        expect(kept[0]).toEqual({ patch: [], layout: [], song: ['node p midi name="Take 1"', 'node p.clip clip track="t" source="p"'] });
+        expect(a.heard.slice(1, 4)).toEqual(['song node p midi name="Take 1"', 'song node p.clip clip track="t" source="p"', 'took t p.clip p']);
+        expect(a.heard).toContain('reloaded');
     });
 
     it('says why a snapshot was not taken back, and keeps nothing', () => {
@@ -341,6 +408,28 @@ describe('WebHub', () => {
         expect(table.asked).toEqual(['transport tempo 90', 'set clock.bpm 90', 'transport play']);
     });
 
+    it('takes a transport\'s settings all or none: what was taken is put back when a later one is refused', () => {
+        const kept: Stamped[] = [];
+        const table = engine({
+            transport: 'edit set clock.ramp 4\nedit set clock.bpm 1000\nok',
+            'set clock.ramp 4': 'undo unset clock.ramp\nstamped 1@p set clock.ramp 4\nok',
+            'set clock.bpm 1000': 'why 1000 is above the most clock.bpm takes, 999\nrefused',
+            'unset clock.ramp': 'undo set clock.ramp 4\nstamped 2@p unset clock.ramp\nok',
+        });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        const b = client(hub);
+        a.say('transport clock tempo 1000 4');
+        expect(a.heard.slice(1).slice(-2)).toEqual(['why 1000 is above the most clock.bpm takes, 999', 'refused']);
+        expect(table.asked).toEqual(['transport clock tempo 1000 4', 'set clock.ramp 4', 'set clock.bpm 1000', 'unset clock.ramp']);
+        expect(b.heard.slice(1)).toEqual(['op set clock.ramp 4', 'op unset clock.ramp']);
+        // Kept as taken and put back, so the log reads to the project as it was.
+        expect(kept).toEqual([
+            { patch: ['1@p set clock.ramp 4'], layout: [] },
+            { patch: ['2@p unset clock.ramp'], layout: [] },
+        ]);
+    });
+
     it('tells what the transports did as often as a watched value, and the time less the page\'s delay', () => {
         let news = 'transport clock playing position=1 frame=128\nok';
         const table = engine({ news: () => {
@@ -387,6 +476,36 @@ describe('WebHub', () => {
         expect(c.heard.slice(3)).toEqual(['record off', 'ok']);
     });
 
+    it('asks for what the tracks recorded after a stop until no pass is open, and then no more', () => {
+        const kept: Stamped[] = [];
+        // A transport stopped: its pass is in, the other transport's ends in a later block.
+        const takes = ['song node p midi name="Take 1"\ntook t p.clip p\nrecord off\npending 1\nok', 'pending 1\nok', 'song node q midi name="Take 2"\ntook u q.clip q\nok'];
+        const table = engine({ record: 'record on\nok', takes: () => takes.shift() ?? 'ok', told: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        a.say('record on');
+        for (let i = 0; i < 3; i++) hub.tick(48000 / TOLD_HZ, 48000);
+        expect(kept).toEqual([
+            { patch: [], layout: [], song: ['node p midi name="Take 1"'] },
+            { patch: [], layout: [], song: ['node q midi name="Take 2"'] },
+        ]);
+        expect(a.heard).toContain('took u q.clip q');
+        const asked = table.asked.length;
+        hub.tick(48000 / TOLD_HZ, 48000);
+        expect(table.asked.slice(asked).filter((l) => l === 'takes')).toEqual([]);
+        // Stopped by the person: asked for once more if a pass is still open, then no more.
+        const again = ['pending 1\nok', 'song node r midi name="Take 3"\ntook t r.clip r\nok'];
+        const other = engine({ record: 'record off\nok', takes: () => again.shift() ?? 'ok', told: 'ok' });
+        const stopped = new WebHub(other, 'w', () => SOUND);
+        const b = client(stopped);
+        b.say('record off');
+        stopped.tick(48000 / TOLD_HZ, 48000);
+        expect(b.heard).toContain('took t r.clip r');
+        const later = other.asked.length;
+        stopped.tick(48000 / TOLD_HZ, 48000);
+        expect(other.asked.slice(later).filter((l) => l === 'takes')).toEqual([]);
+    });
+
     it('reads a sound for the song from the project\'s bytes: given first, then asked of the engine', async () => {
         const hash = 'e'.repeat(64);
         const given: string[] = [];
@@ -407,6 +526,32 @@ describe('WebHub', () => {
         // What the song names counts as named, for the blobs listed and fetched.
         expect(contexts[0]!.patch).toBe('node a audio\n');
     });
+    it('reads `song sound` however it is spaced, and never keeps it as an edit of the song', async () => {
+        const hash = 'e'.repeat(64);
+        const kept: Stamped[] = [];
+        const lines: string[] = [];
+        const table = engine({ patch: 'ok', layout: 'ok', song: `sound ${hash} frames=1 rate=48000 channels=1 peaks="00"\nok`, missing: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s), aside: async (line) => (lines.push(line), { text: 'ok' }) });
+        const a = client(hub);
+        a.say(`song  sound ${hash}`);
+        a.say(`song\tsound ${hash}`);
+        await new Promise((done) => setTimeout(done, 0));
+        expect(lines).toEqual([`song  sound ${hash}`, `song\tsound ${hash}`]);
+        // With no desk to read bytes, it is a question for the engine: nothing is kept or told.
+        const bare = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const b = client(bare);
+        const c = client(bare);
+        b.say(`song  sound ${hash}`);
+        expect(b.heard.slice(1)).toEqual([`sound ${hash} frames=1 rate=48000 channels=1 peaks="00"`, 'ok']);
+        expect(c.heard.slice(1)).toEqual([]);
+        expect(kept).toEqual([]);
+        // An edit of the song spaced the same way is kept as the engine reads it.
+        const edits = engine({ song: 'ok' });
+        const keeps = new WebHub(edits, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        client(keeps).say('song  node a track');
+        expect(kept).toEqual([{ patch: [], layout: [], song: ['node a track'] }]);
+    });
+
     it('gives the engine a sound the desk decoded off the audio thread, and answers with what the desk said of it', async () => {
         const hash = 'f'.repeat(64);
         const given: string[] = [];

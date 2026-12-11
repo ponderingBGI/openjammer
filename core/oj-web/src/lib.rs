@@ -39,7 +39,7 @@
 //! | `song <op>` | the op applied to the song, as on `oj serve`: `undo <op>` lines |
 //! | `song sound <hash>` | `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"` for given bytes that are a WAV file |
 //! | `record`, `record on [punch=<from>-<to>]`, `record off` | `record on\|off [punch=<from>-<to>]`: the armed tracks record what is played into them |
-//! | `takes` | what the armed tracks recorded since it was last asked, put in the song: `song <op>` and `took <track> <clip> <source>` lines, `record off` when a transport stopped the recording, `problem <reason>` |
+//! | `takes` | what the armed tracks recorded since it was last asked, put in the song: `song <op>` and `took <track> <clip> <source>` lines, `record off` when a transport stopped the recording, `problem <reason>`, then `pending <n>` while n passes are still being recorded |
 //! | `transport [<node>] [play\|continue\|pause\|stop\|seek <beat>\|...]` | a transport's status as `transport <node> <status>` lines, or the command taken; a change of tempo, meter, loop or count-in is `edit <op>` lines for the page to make as edits |
 //! | `news` | `transport <node> <status>` for each transport that changed, and `problem <reason>` |
 //! | `time` | `time <made> <made> <rate>`: the frames made and the sample rate |
@@ -550,10 +550,18 @@ impl Session {
                         }
                     }
                 }
-                // Passes are named from the time recording starts, so that
-                // no song has them yet.
+                // Passes are named from the time recording starts, past any
+                // name the song has already: a second start in the same
+                // millisecond, or a clock set back, would name a pass the
+                // song holds, and that pass would be dropped.
                 if self.takes.as_ref().is_none_or(|takes| !takes.busy()) {
-                    self.takes = Some(oj_timeline::take::Takes::new(&format!("take{now}")));
+                    let mut stamp = now;
+                    while (self.song.nodes.iter())
+                        .any(|n| n.id.starts_with(&format!("take{stamp}-")))
+                    {
+                        stamp += 1;
+                    }
+                    self.takes = Some(oj_timeline::take::Takes::new(&format!("take{stamp}")));
                 }
                 self.stage.record(true, punch);
             }
@@ -607,6 +615,12 @@ impl Session {
         if lines.iter().any(|l| l.starts_with("song ")) {
             self.stage
                 .set_song(oj_timeline::Song::from_patch(&self.song));
+        }
+        // A pass still open ends in a block to come: the page keeps asking,
+        // and does not replace the song under it.
+        let open = self.takes.as_ref().map_or(0, |takes| takes.open());
+        if open > 0 {
+            lines.push(format!("pending {open}"));
         }
         lines
     }
@@ -1697,6 +1711,8 @@ mod tests {
         for _ in 0..4 {
             block(&mut s);
         }
+        // The pass is open: said, so that the page does not replace the song under it.
+        assert_eq!(s.say("takes", 0), "pending 1\nok");
         assert_eq!(s.say("record off", 0), "record off\nok");
         let took = s.say("takes", 0);
         assert!(
@@ -1717,6 +1733,21 @@ mod tests {
             .contains("at node take1000-1.clip clip track=\"bass\""));
         assert_eq!(s.say("takes", 0), "ok");
         assert!(s.say("record on punch=4-2", 0).ends_with("refused"));
+        // Recording again from the same millisecond names its pass anew: the
+        // first pass's name is the song's, and it would be dropped.
+        assert_eq!(s.say("record on", 1_000), "record on\nok");
+        assert_eq!(s.say("note k on 62 0.8", 0), "ok");
+        for _ in 0..40 {
+            block(&mut s);
+        }
+        assert_eq!(s.say("note k off 62", 0), "ok");
+        block(&mut s);
+        assert_eq!(s.say("record off", 0), "record off\nok");
+        let again = s.say("takes", 0);
+        assert!(
+            again.contains("took bass take1001-1.clip take1001-1"),
+            "{again}"
+        );
     }
 
     #[test]
@@ -1754,6 +1785,40 @@ mod tests {
     }
 
     #[test]
+    fn a_note_a_track_holds_is_let_go_of_when_the_track_is_deleted() {
+        let mut s = song_session();
+        assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
+        let wired = "node clock ctl.transport autoplay=0\nnode bass timeline.track\n\
+                     node synth synth\nwire clock.beat -> bass.clock\n\
+                     wire bass.notes -> synth.notes";
+        assert_eq!(s.say(&format!("load\n{wired}"), 0), "ok");
+        let held = "song load\nnode song song ppq=960\nnode bass track\nnode m0 midi len=7680\n\
+                    node m0.n0 note of=\"m0\" at=0 len=7680 key=60\n\
+                    node c0 clip track=\"bass\" source=\"m0\" at=0 start=0 len=7680";
+        assert!(s.say(held, 0).ends_with("ok"));
+        assert_eq!(s.say("transport play", 0), "ok");
+        for _ in 0..40 {
+            block(&mut s);
+        }
+        assert!(s.stage().due("synth", 0).is_empty(), "nothing is due yet");
+        // The track node is deleted while its note sounds, as an edit: the
+        // synth that stays is given the note's off in the next block.
+        assert!(s.say("del bass", 0).ends_with("ok"));
+        assert!(!s.say("patch", 0).contains("bass"));
+        s.run(BLOCK);
+        let due = s.stage().due("synth", 0);
+        assert_eq!(due.len(), 1, "{due:?}");
+        let status = (due[0].data[0] >> 20) & 0xf;
+        assert!(status == 0x8 || status == 0x9, "a note off: {due:?}");
+        assert_eq!((due[0].data[0] >> 8) & 0x7f, 60, "of the key held");
+        while s.stage().todo().is_some() {}
+        // Given once: the blocks after it give nothing more.
+        block(&mut s);
+        s.run(BLOCK);
+        assert!(s.stage().due("synth", 0).is_empty());
+    }
+
+    #[test]
     fn a_sound_the_song_plays_is_decoded_off_the_audio_thread_and_given_decoded() {
         let mut s = song_session();
         let wav = tone_wav(1);
@@ -1767,6 +1832,11 @@ mod tests {
         assert_eq!(s.say("missing", 0), format!("missing sound:{hex}\nok"));
         block(&mut s);
         assert!(s.say("told", 0).contains(&format!("missing sound:{hex}")));
+        // The file's bytes given as a blob are not decoded by the engine that
+        // plays, between its blocks: the song still lacks the sound.
+        assert_eq!(s.give(&hex, &wav), "ok");
+        block(&mut s);
+        assert_eq!(s.say("missing", 0), format!("missing sound:{hex}\nok"));
         // Decoded in a session of its own, as a page's worker does.
         let mut worker = Session::new();
         let said = worker.sound(&[&hex], &wav);
@@ -1794,6 +1864,25 @@ mod tests {
         assert_eq!(s.sound(&[&other, "unplayable"], b"no RIFF"), "ok");
         let told = s.say("told", 0);
         assert!(told.contains("cannot be played: no RIFF"), "{told}");
+    }
+
+    #[test]
+    fn a_sound_of_a_clip_muted_at_load_is_asked_for_when_the_clip_is_unmuted() {
+        let mut s = song_session();
+        let hex = oj_core::hash::hex(&oj_core::hash::of(&tone_wav(1)));
+        let song = format!(
+            "node a audio sound=blob:{hex}:a.wav\nnode bass track\nnode c clip track=\"bass\" source=\"a\" mute=1"
+        );
+        assert!(s.say(&format!("song load\n{song}"), 0).ends_with("ok"));
+        // Muted, it plays nothing, and its sound is not asked for.
+        assert_eq!(s.say("missing", 0), "ok");
+        block(&mut s);
+        assert!(!s.say("told", 0).contains("missing sound:"));
+        // Unmuted, the page is told, and decodes it from the project's own copy.
+        assert!(s.say("song unset c.mute", 0).ends_with("ok"));
+        assert_eq!(s.say("missing", 0), format!("missing sound:{hex}\nok"));
+        block(&mut s);
+        assert!(s.say("told", 0).contains(&format!("missing sound:{hex}")));
     }
 
     /// A WAV file of `frames` frames of mono 16-bit sound at 48 kHz, each
