@@ -9,7 +9,7 @@ import { logger } from '../../utils/log';
 import { openCoreMode, type CoreGraphBinding } from '../coreGraph';
 import type { Kind } from '../protocol';
 import { startWebCore, type WebCore } from './webCore';
-import { bringOldSongOnce, canMarkImported, carriedProject, importOldSong, keepCarried, markImported, oldSongWaiting } from './webImportOld';
+import { bringOldSong, bringOldSongOnce, canMarkImported, importOldSong, keepCarried, markImported, oldSongWaiting, pageLock, type OneAtATime } from './webImportOld';
 import { useWebProject } from './webProjectStore';
 import { rememberProject } from './webProjects';
 import { opfsStorage, type ProjectMeta, type ProjectStorage } from './webStorage';
@@ -28,16 +28,6 @@ export async function startWebCoreMode(): Promise<{ core: WebCore; binding: Core
     up(core);
     return { core, binding };
 }
-
-/** Where a page takes the one lock that lets it bring the old song in: every tab of this origin, `navigator.locks`. */
-type OneAtATime = (name: string, then: (held: boolean) => Promise<void>) => Promise<void>;
-
-const pageLock: OneAtATime = async (name, then) => {
-    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
-    // Without Web Locks two first tabs may both bring it in: a second project, nothing lost.
-    if (!locks) return then(true);
-    await locks.request(name, { ifAvailable: true }, (lock) => then(lock !== null));
-};
 
 /** How long the engine's start waits for the old song before it opens what it has. */
 export const CARRY_WAIT_MS = 3000;
@@ -80,12 +70,15 @@ const pageParts: CarryParts = {
  * the `Old song` chip opens it when they choose (and the next open opens it,
  * rather than making another). The old data is only read. The chip and the
  * File menu share this one import (`bringOldSongOnce`): a click meanwhile
- * opens the project it makes, not a second one.
+ * opens the project it makes, not a second one. Every import, in any tab,
+ * takes one lock and asks the projects themselves whether one was made of
+ * the song (`bringOldSong`), so a mark refused by local storage never makes
+ * a second.
  *
  * It is not brought in by itself when the page cannot keep that it was
- * (local storage full: it would come again on every open), when another tab
- * is bringing it in, when the page may keep no files, or when it fails:
- * nothing changes and the chip stays, to try again.
+ * (local storage full), when another tab is bringing it in, when the page may
+ * keep no files, or when it fails: nothing changes and the chip stays, to try
+ * again.
  *
  * Resolves, for the start, to `opened` (the page opens the old song),
  * `later` (it may still come), or `none`.
@@ -93,30 +86,26 @@ const pageParts: CarryParts = {
 export async function carryOldSong(kinds: () => Promise<ReadonlyMap<string, Kind>>, opened: Promise<OpenPage>, parts: CarryParts = pageParts): Promise<'opened' | 'later' | 'none'> {
     if (!parts.waiting()) return 'none';
     const brought = (async () => {
-        let made: ProjectMeta | null = null;
-        await parts.lock('openjammer:core-web-old-song', async (held) => {
-            // Another tab may be bringing it in, or have brought it in already.
-            if (!held || !parts.waiting()) return;
-            try {
-                const into = await parts.storage();
-                // Made on an earlier open while the person played: that one opens, no second is made.
-                const carried = carriedProject();
-                const kept = carried ? (await into.list()).find((p) => p.id === carried) : undefined;
-                if (kept) {
-                    made = kept;
-                    return;
-                }
-                // Unless the page can keep that it was brought in, it would be brought in again on every open.
-                if (!canMarkImported()) {
-                    log.warn('the old song was not brought in by itself: this page cannot keep that it was (its local storage is full); the Old song chip brings it in');
-                    return;
-                }
-                made = await bringOldSongOnce(async () => parts.bring(into, await kinds()));
-            } catch (error) {
-                log.warn(`the old song was not brought in: ${error instanceof Error ? error.message : String(error)}`);
-            }
-        });
-        return made as ProjectMeta | null;
+        try {
+            const into = await parts.storage();
+            // Another tab may be bringing it in, or have brought it in already: it stands back, the projects asked under the lock.
+            return await bringOldSongOnce(() =>
+                bringOldSong(into, async () => parts.bring(into, await kinds()), {
+                    lock: parts.lock,
+                    wait: false,
+                    waiting: parts.waiting,
+                    // Unless the page can keep that it was brought in, it would have to ask its projects on every open.
+                    mayMake: () => {
+                        if (canMarkImported()) return true;
+                        log.warn('the old song was not brought in by itself: this page cannot keep that it was (its local storage is full); the Old song chip brings it in');
+                        return false;
+                    },
+                }),
+            );
+        } catch (error) {
+            log.warn(`the old song was not brought in: ${error instanceof Error ? error.message : String(error)}`);
+            return null;
+        }
     })();
     const first = await Promise.race([brought, parts.wait(CARRY_WAIT_MS).then(() => 'late' as const)]);
     if (first === null) return 'none';

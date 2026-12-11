@@ -293,3 +293,94 @@ describe('one import of the old song at a time', () => {
         expect(reload).not.toHaveBeenCalled();
     });
 });
+
+describe('the projects keep that the old song came in, where local storage cannot', () => {
+    it('two opens whose write test passes but whose mark is refused make one project, and the chip does not offer it again', async () => {
+        localStorage.setItem(OLD, kept);
+        const store = memory();
+        // The write test passes; local storage then fills before the mark (and the unopened project's id) is written.
+        full((key) => key === IMPORTED || key === CARRIED);
+
+        expect(await carryOldSong(kinds, never, parts(store.storage))).toBe('opened');
+        const opened = await choose(store.storage);
+        expect(opened.meta?.name).toBe('Old song');
+        expect(localStorage.getItem(IMPORTED)).toBeNull();
+
+        // The next open: the project's own start says the song came in, so none is made again.
+        expect(await carryOldSong(kinds, never, parts(store.storage))).toBe('none');
+        const again = await choose(store.storage);
+        expect(again.meta?.id).toBe(opened.meta?.id);
+        expect((await store.storage.list()).map((p) => p.name)).toEqual(['Old song']);
+
+        // Nor does the chip offer it, nor a click make a second.
+        show(store.storage, again.meta!);
+        await vi.waitFor(() => expect(useWebProject.getState().oldSong).toBe(false));
+        await useWebProject.getState().actions!.importOld();
+        expect((await store.storage.list()).map((p) => p.name)).toEqual(['Old song']);
+        expect(localStorage.getItem(OLD)).toBe(kept);
+    });
+});
+
+/** Web Locks as a browser gives them to every tab of the origin: one holder a name, the others queued or turned away. */
+function sharedLocks() {
+    const held = new Map<string, Promise<void>>();
+    const locks = {
+        async request(name: string, a: unknown, b?: unknown) {
+            const [options, then] = (typeof a === 'function' ? [{}, a] : [a, b]) as [{ ifAvailable?: boolean }, (lock: { name: string } | null) => Promise<unknown>];
+            if (options.ifAvailable && held.has(name)) return then(null);
+            while (held.has(name)) await held.get(name);
+            let free: () => void = () => {};
+            held.set(name, new Promise<void>((resolve) => (free = resolve)));
+            try {
+                return await then({ name });
+            } finally {
+                held.delete(name);
+                free();
+            }
+        },
+    };
+    Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+    onTestFinished(() => void Reflect.deleteProperty(navigator, 'locks'));
+    return locks;
+}
+
+describe('two tabs', () => {
+    it('the Old song chip in a second tab, while the first brings the song in, makes no second project: it opens the first one', async () => {
+        localStorage.setItem(OLD, kept);
+        const store = memory();
+        const locks = sharedLocks();
+        let go: () => void = () => {};
+        const held = new Promise<void>((resolve) => (go = resolve));
+        const brought = vi.fn(async (into: ProjectStorage, known: ReadonlyMap<string, Kind>) => {
+            await held;
+            return importOldSong(into, known);
+        });
+        // Tab A: the song comes in by itself, late, under the lock, while its person plays.
+        let page: (open: OpenPage) => void = () => {};
+        const opened = new Promise<OpenPage>((resolve) => (page = resolve));
+        const lock: CarryParts['lock'] = (name, then) => locks.request(name, { ifAvailable: true }, (got: unknown) => then(got !== null)) as Promise<void>;
+        expect(await carryOldSong(kinds, opened, parts(store.storage, { bring: brought, wait: async () => {}, lock }))).toBe('later');
+        const first = await choose(store.storage);
+        page({ acted: () => true });
+
+        // Tab B: the same storage and locks, its own page (its own modules).
+        vi.resetModules();
+        const tabB = { core: await import('../webCore'), store: await import('../webProjectStore'), runtime: await import('../../coreRuntime') };
+        tabB.runtime.useCoreRuntime.setState({ binding: { session: { kinds: KINDS } } as unknown as CoreGraphBinding });
+        tabB.core.showProject({ storage: store.storage, meta: first.meta!, start: { log: { patch: [], layout: [] } }, readOnly: true, recent: [], versions: '', logBytes: 0 }, null, null, [], []);
+        expect(tabB.store.useWebProject.getState().oldSong).toBe(true);
+        const click = tabB.store.useWebProject.getState().actions!.importOld();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        go();
+        await click;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+
+        expect(brought).toHaveBeenCalledOnce();
+        const projects = await store.storage.list();
+        expect(projects.map((p) => p.name).sort()).toEqual(['Old song', 'Wobble']);
+        expect(reload).toHaveBeenCalledOnce();
+        expect(sessionStorage.getItem(REMEMBERED)).toBe(projects.find((p) => p.name === 'Old song')!.id);
+        expect(localStorage.getItem(IMPORTED)).not.toBeNull();
+        expect(localStorage.getItem(OLD)).toBe(kept);
+    });
+});

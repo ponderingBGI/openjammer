@@ -19,7 +19,7 @@ import type { Stamped } from './webLog';
 import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
 import { useWebProject } from './webProjectStore';
 import { opfsStorage, type ProjectMeta } from './webStorage';
-import { bringOldSongOnce, carriedProject, importOldSong, importReportFor, markImported, oldSongWaiting } from './webImportOld';
+import { bringOldSong, bringOldSongOnce, importOldSong, importReportFor, markImported, oldSongIn, oldSongWaiting } from './webImportOld';
 import { useImportReport } from '../../components/Dialogs/importReportStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
@@ -458,18 +458,19 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
                   back: (id) => (keeper ? keeper.back(id) : readOnly()),
                   createFrom: async (name) => go((await projectFromExample(storage, await loadExample(folder(), name, undefined, corePin()))).id),
                   importOld: async () => {
-                      // Brought in by another tab since this one opened: nothing more to bring.
-                      if (!oldSongWaiting()) return void useWebProject.setState({ oldSong: false });
-                      // Made already while the person played (`webCoreMode.ts`): that one opens, no second is made.
-                      const carried = carriedProject();
-                      if (carried && (await storage.list()).some((p) => p.id === carried)) {
-                          markImported();
-                          return go(carried);
-                      }
-                      const kinds = useCoreRuntime.getState().binding?.session.kinds;
-                      if (!kinds?.size) throw new Error('the engine has not said its kinds yet');
-                      // The one that came by itself may be under way: this opens it, rather than making a second.
-                      const made = await bringOldSongOnce(() => importOldSong(storage, kinds));
+                      // One lock for every import in every tab; the projects are asked once it is held, so the
+                      // project made already (by another tab, or while the person played) opens, and no second is made.
+                      const ask = () =>
+                          bringOldSong(storage, async () => {
+                              const kinds = useCoreRuntime.getState().binding?.session.kinds;
+                              if (!kinds?.size) throw new Error('the engine has not said its kinds yet');
+                              return importOldSong(storage, kinds);
+                          });
+                      // The one that came by itself may be under way: this opens it. When it stood back (another
+                      // tab held the lock, local storage full), this asks again in its own right.
+                      const made = (await bringOldSongOnce(ask)) ?? (await bringOldSongOnce(ask));
+                      // Brought in and opened elsewhere since this page opened: nothing more to bring.
+                      if (!made) return void useWebProject.setState({ oldSong: false });
                       markImported();
                       await go(made.id);
                   },
@@ -478,6 +479,15 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
         oldSong: !!storage && oldSongWaiting(),
         examples,
     });
+    // Local storage is the quick half: the projects say whether one was made of the old song already, and whether it is this one.
+    if (storage && oldSongWaiting()) {
+        void oldSongIn(storage).then(
+            (state) => {
+                if (!state || state.kept?.id === meta?.id) useWebProject.setState({ oldSong: false });
+            },
+            () => undefined,
+        );
+    }
     if (project.unsaved) setSave('unsaved', project.unsaved);
     else if (project.readOnly) setSave('readonly');
     else setSave('saved');

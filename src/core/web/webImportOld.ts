@@ -20,10 +20,10 @@
 import type { Kind } from '../protocol';
 import type { ImportReport } from '../importOld';
 import { reportHasGaps } from '../../components/Dialogs/importReportStore';
-import { startText } from './webProjects';
+import { readStart, startText } from './webProjects';
 import type { ProjectMeta, ProjectStorage } from './webStorage';
 
-/** Set once the old song was brought in and opened, so it is offered once. */
+/** Set once the old song was brought in and opened, so it is offered once; the quick half of `oldSongIn`. */
 export const IMPORTED = 'openjammer:core-web-imported';
 /** The project the old song was made into but not opened, since the person was playing: the `Old song` chip opens it. */
 export const CARRIED = 'openjammer:core-web-carried';
@@ -108,10 +108,11 @@ export interface OldSongSource {
 /**
  * The old song is brought in, as the project the page opens now: it is not
  * offered again. Resolves to whether that is kept; when it is not (local
- * storage full), it is offered again next time, and a second import makes a
- * second project, nothing lost.
+ * storage full), the project's own start still says it (`broughtProject`), so
+ * none is made again: this mark only spares the page asking its projects.
  */
 export function markImported(): boolean {
+    carriedHere = null;
     try {
         localStorage.setItem(IMPORTED, String(Date.now()));
         localStorage.removeItem(CARRIED);
@@ -137,7 +138,89 @@ export function canMarkImported(): boolean {
     }
 }
 
-let bringing: Promise<ProjectMeta> | null = null;
+/**
+ * One page at a time across this browser's tabs (`navigator.locks`): `then`
+ * runs once the lock is held, or, when `wait` is false and another tab holds
+ * it, at once with `held` false.
+ */
+export type OneAtATime = (name: string, then: (held: boolean) => Promise<void>, wait?: boolean) => Promise<void>;
+
+/** The lock every import of the old song takes, in every tab. */
+export const OLD_SONG_LOCK = 'openjammer:core-web-old-song';
+
+export const pageLock: OneAtATime = async (name, then, wait = false) => {
+    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+    // Without Web Locks, the projects are asked right before one is made (`bringOldSong`).
+    if (!locks) return then(true);
+    if (wait) await locks.request(name, () => then(true));
+    else await locks.request(name, { ifAvailable: true }, (lock) => then(lock !== null));
+};
+
+/**
+ * The project this browser's old song was made into, from the projects
+ * themselves: its `start.json` says so, and is written before the project is
+ * listed, so the two never disagree, and it holds where local storage is full.
+ */
+export async function broughtProject(storage: ProjectStorage): Promise<ProjectMeta | null> {
+    for (const meta of await storage.list()) if (readStart(await storage.readNote(meta.id, 'start.json'))?.oldSong) return meta;
+    return null;
+}
+
+/**
+ * Whether the old song waits, the projects asked as well as local storage
+ * (`oldSongWaiting` is the quick half): null when it does not (none, or
+ * brought in already), else `kept`, the project made of it and not opened
+ * (the chip opens it), or null there when none was made.
+ */
+export async function oldSongIn(storage: ProjectStorage, waiting: () => boolean = () => oldSongWaiting()): Promise<{ kept: ProjectMeta | null } | null> {
+    if (!waiting()) return null;
+    const made = await broughtProject(storage);
+    if (!made) return { kept: null };
+    // Made and opened, its mark in local storage lost or refused: it does not wait.
+    return made.id === (carriedProject() ?? carriedHere) ? { kept: made } : null;
+}
+
+/** How one import of the old song is asked for. */
+export interface BringAsk {
+    lock?: OneAtATime;
+    /** Wait for another tab's import (the chip, the menu), or stand back (the one that comes by itself). */
+    wait?: boolean;
+    waiting?: () => boolean;
+    /** Asked last, before a project is made: false makes none. */
+    mayMake?: () => boolean;
+}
+
+/**
+ * The old song as a project: the one made of it already, or a new one made
+ * now by `make`. Every import takes the one lock and asks the projects once it
+ * holds it, so two tabs, or a tab whose mark was not kept, make one project.
+ * Null when it no longer waits, when another tab holds the lock and `wait` is
+ * false, or when `mayMake` says no. The made project is kept as unopened
+ * (`keepCarried`) until the caller opens it (`markImported`).
+ */
+export async function bringOldSong(storage: ProjectStorage, make: () => Promise<ProjectMeta>, ask: BringAsk = {}): Promise<ProjectMeta | null> {
+    let made: ProjectMeta | null = null;
+    await (ask.lock ?? pageLock)(
+        OLD_SONG_LOCK,
+        async (held) => {
+            if (!held) return;
+            const state = await oldSongIn(storage, ask.waiting);
+            if (!state) return;
+            if (state.kept) {
+                made = state.kept;
+                return;
+            }
+            if (ask.mayMake && !ask.mayMake()) return;
+            const meta = await make();
+            keepCarried(meta.id);
+            made = meta;
+        },
+        ask.wait ?? true,
+    );
+    return made;
+}
+
+let bringing: Promise<ProjectMeta | null> | null = null;
 
 /**
  * One import of the old song at a time in this page: the one that comes by
@@ -145,19 +228,23 @@ let bringing: Promise<ProjectMeta> | null = null;
  * through here, and an ask while one is under way gets that one's project,
  * not a second. Once it ends, failed or not, the next ask runs again.
  */
-export function bringOldSongOnce(run: () => Promise<ProjectMeta>): Promise<ProjectMeta> {
+export function bringOldSongOnce(run: () => Promise<ProjectMeta | null>): Promise<ProjectMeta | null> {
     bringing ??= run().finally(() => {
         bringing = null;
     });
     return bringing;
 }
 
+/** The project made of the old song and not opened, as this page knows it where local storage refused it. */
+let carriedHere: string | null = null;
+
 /** The old song was made into project `id`, which is not open: the chip opens it rather than making another. */
 export function keepCarried(id: string): void {
+    carriedHere = id;
     try {
         localStorage.setItem(CARRIED, id);
     } catch {
-        // The chip brings it in again: a second project, nothing lost.
+        // On the next open it counts as opened (`oldSongIn`): the project stays in the list, never made again.
     }
 }
 
@@ -183,9 +270,10 @@ export async function importOldSong(storage: ProjectStorage, kinds: ReadonlyMap<
     const made = await importOldProject(old, kinds, { sample, sound });
     const text = (lines: readonly string[]) => (lines.length ? `${lines.join('\n')}\n` : '');
     // Listed once whole: a tab that opens meanwhile never opens it without its start, nor starts its log.
+    // Its start says it is the old song's (`broughtProject`): the project is never listed without that.
     const meta = await storage.create(old.name, async (id) => {
         for (const blob of made.blobs) await storage.writeBlob(id, blob.hash, blob.bytes);
-        await storage.writeNote(id, 'start.json', startText({ patch: text(made.patch), layout: text(made.layout), summary: 'Imported', ...(made.song.length ? { song: text(made.song) } : {}) }));
+        await storage.writeNote(id, 'start.json', startText({ patch: text(made.patch), layout: text(made.layout), summary: 'Imported', ...(made.song.length ? { song: text(made.song) } : {}), oldSong: true }));
     });
     // What did not come is said once the project opens (`importReportFor`), as the File menu's import says it.
     if (reportHasGaps(made.report)) {
