@@ -4,8 +4,8 @@ import { activateCore, needsPageCore } from './journeys/coreSupport';
 /**
  * `plugins.spec.ts` on the new core, in a page. A page runs no plugin of the
  * computer (CLAP, VST3, AU need the desktop app: docs/browser-core.md), so
- * the Browser lists the kinds the page itself runs, and says in the door's
- * words why it has nothing installed. Hosted plugins in the list and the
+ * the Browser lists the kinds the page itself runs, and offers no scan, no
+ * Re-scan and no Installed tab, which could do nothing there. Hosted plugins in the list and the
  * card for one that stopped are the desktop app's: both are `test.fixme`.
  */
 needsPageCore();
@@ -20,15 +20,19 @@ async function openBrowser(page: import('@playwright/test').Page) {
     return browser;
 }
 
-test('the Browser in a page lists the kinds it runs, to insert, and says why nothing is installed', async ({ page }) => {
+test('the Browser in a page lists the kinds it runs, to insert, and offers nothing a page cannot do', async ({ page }) => {
     await activateCore(page);
     const browser = await openBrowser(page);
     const delay = browser.getByRole('option', { name: 'Delay, OpenJammer', exact: true });
     await expect(delay).toBeVisible();
     await expect(delay).toContainText('Space');
     await expect(delay.getByRole('button', { name: 'Insert', exact: true })).toBeVisible();
-    // No plugin of the computer: the engine in the page says so, in its own words.
-    await expect(browser.getByRole('note')).toContainText(/engine in this page does not do 'scan'/);
+    // No plugin of the computer runs in a page: no scan, so no failed scan, no Re-scan and no Installed.
+    await expect(browser.getByText('Scan failed')).toHaveCount(0);
+    await expect(browser.getByRole('note')).toHaveCount(0);
+    await expect(browser.getByRole('button', { name: 'Re-scan' })).toHaveCount(0);
+    await expect(browser.getByRole('tab', { name: 'Installed' })).toHaveCount(0);
+    await expect(browser.getByText(/\d+ kinds\. Drag one onto the canvas/)).toBeVisible();
     await expect(browser.getByText('Spinner', { exact: true })).toHaveCount(0);
 });
 
