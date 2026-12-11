@@ -86,6 +86,14 @@ class GroupEngine extends HeldEngine {
     }
 }
 
+/** The same engine, saying more lines right after the answer to some (a job's news, as the engine says it in a later block). */
+class SaysAfterEngine extends HeldEngine {
+    readonly after = new Map<string, string[]>();
+    protected override answer(line: string): string[] {
+        return [...super.answer(line), ...(this.after.get(line) ?? [])];
+    }
+}
+
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** Whether `done` comes true within a bounded number of turns (never a loop that outlives its test). */
@@ -315,6 +323,66 @@ describe('the graph binding', () => {
         expect(engine.sent.filter((line) => line.includes('set '))).toEqual([]);
         // A builder that runs and asks for nothing is still a success.
         expect(await b.applyEdit(() => null, 'Nothing', { holder: 'box' })).toMatchObject({ ok: true, lines: [] });
+    });
+
+    it('says an edit has landed the moment its last line is answered, before anything said after it is heard', async () => {
+        const { engine, session, binding: b } = await attach(new SaysAfterEngine());
+        engine.after.set('set lfo.rate 2', ['job lfo started']);
+        engine.after.set('set lfo.rate 3', ['job lfo done kept seconds=0']);
+        const heard: string[] = [];
+        session.on('job', (_node, news) => heard.push(news.what));
+        const result = await b.applyEdit(() => ['set lfo.rate 2', 'set lfo.rate 3'], 'Back to a take', { together: true, landed: () => heard.push('landed') });
+        expect(result.ok).toBe(true);
+        // The job said after the first line came before the edit had landed; the one after the last, after.
+        expect(heard).toEqual(['started', 'landed', 'done']);
+        // A refused edit never lands.
+        let landed = false;
+        await b.applyEdit(() => ['bogus'], 'Nothing', { landed: () => (landed = true) });
+        expect(landed).toBe(false);
+    });
+
+    it('takes back a step for good only while it is the newest: no redo asks for it again', async () => {
+        const { engine, binding: b } = await attach();
+        await b.setInput('lfo', 'rate', '2', 'A');
+        await b.applyEdit(() => ['set lfo.rate 3'], 'Back to a take');
+        const history = useHistoryStore.getState();
+        const back = history.entries[history.cursor - 1]!;
+        expect(back.label).toBe('Back to a take');
+        expect(await b.takeBackStep(back)).toBe(true);
+        expect(engine.sets.get('lfo.rate')).toBe('2');
+        const after = useHistoryStore.getState();
+        expect(after.entries.map((e) => e.label)).toEqual(['A']);
+        expect(after.cursor).toBe(1);
+        expect(after.canRedo()).toBe(false);
+        engine.sent.length = 0;
+        useHistoryStore.getState().redo();
+        await b.idle();
+        await turn();
+        expect(engine.sent.filter((line) => line.startsWith('set '))).toEqual([]);
+        expect(engine.sets.get('lfo.rate')).toBe('2');
+        // A step another came after is left, and so is the one after it.
+        await b.applyEdit(() => ['set lfo.rate 4'], 'Back to a take');
+        const older = useHistoryStore.getState().entries.at(-1)!;
+        await b.setInput('lfo', 'rate', '5', 'B');
+        expect(await b.takeBackStep(older)).toBe(false);
+        expect(useHistoryStore.getState().entries.map((e) => e.label)).toEqual(['A', 'Back to a take', 'B']);
+        expect(engine.sets.get('lfo.rate')).toBe('5');
+    });
+
+    it('does not take a step back that another page changed since, and keeps it in the history', async () => {
+        const { engine, binding: b } = await attach();
+        const notices: CoreNotice[] = [];
+        b.onNotice((notice) => notices.push(notice));
+        await b.applyEdit(() => ['set lfo.rate 3'], 'Back to a take');
+        const back = useHistoryStore.getState().entries.at(-1)!;
+        engine.say(['op set lfo.rate 9']);
+        engine.sets.set('lfo.rate', '9');
+        await turn();
+        expect(await b.takeBackStep(back)).toBe(false);
+        expect(notices.some((notice) => notice.level === 'conflict')).toBe(true);
+        expect(engine.sets.get('lfo.rate')).toBe('9');
+        expect(useHistoryStore.getState().entries).toEqual([back]);
+        expect(useHistoryStore.getState().cursor).toBe(1);
     });
 
     it('sends the lines of an edit asked together before any is answered', async () => {
