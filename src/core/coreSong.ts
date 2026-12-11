@@ -63,6 +63,7 @@ import { blobName, noteLine, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, dbFromGain, gainFromDb, mixChanged, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
 import { setTrackParamSource, trackParamsChanged } from '../song/automation';
+import { settledOps } from './settledOps';
 
 /** The host kind that plays one track of the song. */
 export const TRACK_KIND = 'timeline.track';
@@ -1382,6 +1383,27 @@ export function attachCoreSong(session: CoreSession): () => void {
         });
     };
 
+    /**
+     * What the patch's ops change here, followed once for the ops of an edit
+     * (see `settledOps`): reading the tracks' bindings costs the tracks and
+     * the wires, and a hundred tracks bound are 1,101 ops.
+     */
+    let positionDue = false;
+    let wiringDue = false;
+    const patchOps = settledOps(session, () => {
+        if (positionDue) {
+            positionDue = false;
+            followPosition();
+        }
+        if (wiringDue) {
+            wiringDue = false;
+            refreshBindings();
+            // What a lane can move, and whether it is heard, is the patch's wiring.
+            trackParamsChanged();
+        }
+        syncRecording();
+    });
+
     const offs = [
         session.on('loaded', () => {
             followPosition();
@@ -1413,15 +1435,12 @@ export function attachCoreSong(session: CoreSession): () => void {
             if (op.op === 'node' && op.kind === 'audio') soundsMade.add(op.id);
             settle();
         }),
-        session.on('op', (op) => {
-            if (op.op === 'node' || op.op === 'del' || op.op === 'kind') followPosition();
-            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') {
-                refreshBindings();
-                // What a lane can move, and whether it is heard, is the patch's wiring.
-                trackParamsChanged();
-            }
-            syncRecording();
+        session.on('op', (op, _line, echoOfEdit) => {
+            if (op.op === 'node' || op.op === 'del' || op.op === 'kind') positionDue = true;
+            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') wiringDue = true;
+            patchOps.op(echoOfEdit);
         }),
+        patchOps.stop,
         session.on('transport', (node, rest) => {
             if (node !== transportNode()) return;
             const next = parseTransportLine(rest);

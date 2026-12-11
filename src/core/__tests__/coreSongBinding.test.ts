@@ -398,13 +398,38 @@ describe('the mixer on a core session', () => {
         session.giveSong(SONG);
         await flush();
         const before = trackParamsRevision();
+        // An op of another client is followed in a microtask, once for the ops told together.
         session.patchOp('wire t.gain -> o.volume');
+        await Promise.resolve();
         expect(trackParamsRevision()).toBeGreaterThan(before);
         const wired = trackParamsRevision();
         session.patchOp('set o.mute 1');
+        await Promise.resolve();
         expect(trackParamsRevision()).toBe(wired);
         session.patchOp('unwire o.volume');
+        await Promise.resolve();
         expect(trackParamsRevision()).toBeGreaterThan(wired);
+    });
+
+    it('follows the ops of an edit under way once, when the edit has settled', async () => {
+        const session = legacy();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const before = trackParamsRevision();
+        // The echoes of this page's own edit: nothing is read again until it settles.
+        for (const line of ['wire t.gain -> o.volume', 'wire t.muted -> o.mute', 'unwire o.volume']) {
+            const parsed = parseOp(line)!;
+            applyOp(session.patch, parsed);
+            session.emit('op', parsed, line, true);
+        }
+        await flush();
+        expect(trackParamsRevision()).toBe(before);
+        session.emit('settled');
+        expect(trackParamsRevision()).toBe(before + 1);
+        // Settled again with no op since: nothing to follow.
+        session.emit('settled');
+        expect(trackParamsRevision()).toBe(before + 1);
     });
 
     it('carries the output\'s old volume into a track with no gain of its own', async () => {
