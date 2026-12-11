@@ -157,6 +157,8 @@ export class WebHub {
     private sinceTold = 0;
     /** Recording, or a pass still to put in the song: what the tracks recorded is asked for. */
     private recording = false;
+    /** Recording stopped: what the tracks recorded is asked for until no pass is open. */
+    private stopping = false;
 
     private readonly engine: Engine;
     private readonly word: string;
@@ -230,14 +232,17 @@ export class WebHub {
         const { lines, ok } = body(answer);
         if (!ok) return false;
         const ops = lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length));
-        if (lines.includes('record off')) this.recording = false;
+        if (lines.includes('record off')) this.stopping = true;
         this.passOn(answer);
         if (ops.length) {
             this.options.keep?.({ patch: [], layout: [], song: ops });
             this.options.edited?.();
             if (ops.some((op) => op.includes('blob:'))) this.lookForLacking();
         }
-        return lines.some((l) => l.startsWith('pending '));
+        // A pass of another transport ends in a block after the stop: asked for until it is in the song.
+        const pending = lines.some((l) => l.startsWith('pending '));
+        if (this.stopping && !pending) this.recording = this.stopping = false;
+        return pending;
     }
 
     /** Whether the song records, or a pass it recorded is still open; what ended goes into the song first. */
@@ -433,6 +438,7 @@ export class WebHub {
         if (!ok || !words.length) return answer;
         for (const said of lines) if (said.startsWith('record ')) this.tellAll(said);
         this.recording = true;
+        this.stopping = words[0] === 'off';
         // A pass that `off` ended goes into the song now.
         if (words[0] === 'off') this.collectTakes();
         return 'ok';

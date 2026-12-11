@@ -407,6 +407,36 @@ describe('WebHub', () => {
         expect(c.heard.slice(3)).toEqual(['record off', 'ok']);
     });
 
+    it('asks for what the tracks recorded after a stop until no pass is open, and then no more', () => {
+        const kept: Stamped[] = [];
+        // A transport stopped: its pass is in, the other transport's ends in a later block.
+        const takes = ['song node p midi name="Take 1"\ntook t p.clip p\nrecord off\npending 1\nok', 'pending 1\nok', 'song node q midi name="Take 2"\ntook u q.clip q\nok'];
+        const table = engine({ record: 'record on\nok', takes: () => takes.shift() ?? 'ok', told: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        a.say('record on');
+        for (let i = 0; i < 3; i++) hub.tick(48000 / TOLD_HZ, 48000);
+        expect(kept).toEqual([
+            { patch: [], layout: [], song: ['node p midi name="Take 1"'] },
+            { patch: [], layout: [], song: ['node q midi name="Take 2"'] },
+        ]);
+        expect(a.heard).toContain('took u q.clip q');
+        const asked = table.asked.length;
+        hub.tick(48000 / TOLD_HZ, 48000);
+        expect(table.asked.slice(asked).filter((l) => l === 'takes')).toEqual([]);
+        // Stopped by the person: asked for once more if a pass is still open, then no more.
+        const again = ['pending 1\nok', 'song node r midi name="Take 3"\ntook t r.clip r\nok'];
+        const other = engine({ record: 'record off\nok', takes: () => again.shift() ?? 'ok', told: 'ok' });
+        const stopped = new WebHub(other, 'w', () => SOUND);
+        const b = client(stopped);
+        b.say('record off');
+        stopped.tick(48000 / TOLD_HZ, 48000);
+        expect(b.heard).toContain('took t r.clip r');
+        const later = other.asked.length;
+        stopped.tick(48000 / TOLD_HZ, 48000);
+        expect(other.asked.slice(later).filter((l) => l === 'takes')).toEqual([]);
+    });
+
     it('reads a sound for the song from the project\'s bytes: given first, then asked of the engine', async () => {
         const hash = 'e'.repeat(64);
         const given: string[] = [];
