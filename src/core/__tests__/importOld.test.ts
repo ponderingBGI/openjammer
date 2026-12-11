@@ -409,6 +409,16 @@ describe('everything the old app had', () => {
         expect(others.every((has) => has === false)).toBe(true);
     });
 
+    it('an old keyboard does not take a number a keyboard of the patch is shown under', async () => {
+        const k = (id: string, assignedKey: number, x: number) => ({ id, type: 'keyboard', category: 'input', position: { x, y: 0 }, data: { assignedKey }, ports: [] });
+        const made = await importOldProject({ version: '1.1.0', name: 'Keys', nodes: [k('a', 2, 0), k('b', 5, 300)], connections: [] }, KINDS, { keysTaken: [2, 3] });
+        const patch = docFromLines(made.patch);
+        const layout = docFromLines(made.layout);
+        const keys = [...patch.nodes].filter(([, node]) => node.kind === 'keys.in').map(([id]) => layout.nodes.get(id)?.sets.get('key'));
+        // 2 is the patch's: the page gives a the lowest free one; b keeps 5.
+        expect(keys).toEqual([undefined, '5']);
+    });
+
     it('a workflow file says it cannot tell what was inside a container', async () => {
         const made = await importOldProject(fixture('everything.workflow.json'), KINDS);
         // The container comes as an empty group, and the report says what a workflow file cannot tell.

@@ -143,6 +143,8 @@ export interface CoreImport {
 export interface ImportOptions {
     /** Ids the patch or its layout already has, so the new nodes take others. */
     taken?: ReadonlySet<string>;
+    /** The numbers 2 to 9 the keyboards of the patch's top level are shown under, so an old keyboard does not take one. */
+    keysTaken?: Iterable<number>;
     /** Where the top left of what is imported goes, so it lands beside what a patch already shows. As it was when not said. */
     at?: Position;
     /** The bytes of an old library sample by its id, when this computer still has them. */
@@ -519,10 +521,11 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
         ...[...wires].map(([target, source]) => `wire ${source} -> ${target}`),
     ];
     // An old keyboard's number (2 to 9, `assignedKey`) goes with it into its
-    // place as `key`, on the top level where numbers are played, unless an
-    // earlier keyboard of this import already holds it: then the page gives
-    // it the lowest free one, as it does a keyboard that kept none.
-    const keysTaken = new Set<number>();
+    // place as `key`, on the top level where numbers are played, unless a
+    // keyboard of the patch or an earlier one of this import already holds
+    // it: then the page gives it the lowest free one, as it does a keyboard
+    // that kept none, and the one that holds it keeps it.
+    const keysTaken = new Set<number>(options.keysTaken ?? []);
     const keyOf = (node: NewNode) => {
         if (node.kind !== KEYS_KIND || (groups.has(levelOf(node.old)) && made.get(node.old.id) === node)) return '';
         const n = node.old.data.assignedKey;
