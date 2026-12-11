@@ -28,6 +28,7 @@ import { useHistoryStore } from '../../store/historyStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { SongStart } from './webSongStart';
 import { songBeingRead } from '../coreSong';
+import { songEditsSent } from '../coreSongQueue';
 import { setRenderSource } from './webRender';
 import { engineKinds, soundDecoder } from './webDecode';
 import type { Kind } from '../protocol';
@@ -54,6 +55,21 @@ export interface WebCore {
     /** Whether the person may have heard it or changed it: its audio ran, or an edit was taken. */
     acted(): boolean;
     close(): void;
+}
+
+/**
+ * For a browser test only: wait until every song edit queued so far is
+ * answered, then until every edit the engine kept by then is on disk. The
+ * engine says what it keeps on its own port before it answers the edit, so
+ * one question on that port, answered after, comes after all of it. Says
+ * the engine's refusals among the song edits, and whether all of it is
+ * written (`null` for a page that keeps no files).
+ */
+async function savedForTest(ask: (message: Record<string, unknown>) => Promise<{ why?: string | null }>, writer: ProjectWriter | null): Promise<{ refused: string[]; written: boolean | null; why?: string }> {
+    const refused = await songEditsSent();
+    const said = await ask({ type: 'snapshot', render: true });
+    if (said.why) return { refused, written: false, why: said.why };
+    return { refused, written: writer ? await writer.flush() : null };
 }
 
 function makeWord(): string {
@@ -269,8 +285,9 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         ?.opened(project.firstSummary)
         .then(() => desk.collect(keeper.list().map((v) => v.patch + (v.song ?? ''))))
         .catch(() => undefined);
-    // For a browser test: the page's audio and the engine's node, to listen to what it plays.
-    if (navigator.webdriver) (window as unknown as { __ojWebCore?: unknown }).__ojWebCore = { context, node };
+    // For a browser test: the page's audio and the engine's node, to listen to what it plays,
+    // and `saved`, to know that what the page shows is the engine's and on disk.
+    if (navigator.webdriver) (window as unknown as { __ojWebCore?: unknown }).__ojWebCore = { context, node, saved: () => savedForTest(ask, writer) };
     return {
         socket: portSocketFactory((port) => node.port.postMessage({ type: 'connect', port }, [port]), ended),
         word,

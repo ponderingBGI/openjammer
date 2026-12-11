@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { Arrangement } from '../src/song/types';
-import { askEngine, needsPageCore, openCoreStarter, snapshot } from './journeys/coreSupport';
+import { askEngine, editsSaved, needsPageCore, openCoreStarter, snapshot } from './journeys/coreSupport';
 
 /**
  * `timeline-preview.spec.ts` on the new core, in a page. The old spec
@@ -68,8 +68,14 @@ test.describe('Timeline live preview on the core', () => {
         await automation.dblclick({ position: { x: 24, y: 72 } });
         await automation.dblclick({ position: { x: 160, y: 20 } });
         await expect(automation.locator('.arrangement-automation__point')).toHaveCount(pointsBefore + 2);
-        await expect.poll(async () => (await askEngine(page, 'song')).filter((l) => / automation\b/.test(l)).length, { timeout: 10_000 }).toBeGreaterThan(0);
+        // Every edit of the lane is answered before the song is taken as it stands: the lane, its curve and both points.
+        await editsSaved(page);
+        const pointsOf = (line: string) => (line.match(/\bpoints="([^"]*)"/)?.[1] ?? '').trim().split(/\s+/).filter(Boolean).length;
         const song = (await askEngine(page, 'song')).sort();
+        expect(
+            song.some((l) => / automation\b/.test(l) && /\binterp="Linear"/.test(l) && pointsOf(l) === pointsBefore + 2),
+            `the engine holds the Linear lane with both points: ${song.filter((l) => / automation\b/.test(l)).join(' | ')}`,
+        ).toBe(true);
 
         await watchLines(page);
         const transport = page.getByRole('group', { name: 'Transport' });
