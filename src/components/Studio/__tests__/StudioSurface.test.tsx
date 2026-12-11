@@ -4,7 +4,8 @@
  * adding a generator (the first allowed kind) as one edit; Allow shown when
  * none is allowed; nothing offered in a page; a row of takes by "how many",
  * with Stop and a failure in the middle; several generators; the contact
- * sheet, going back, and a take saved by D.
+ * sheet, going back, and a take saved by D; ComfyUI's More as rows, and an
+ * exact size winning over the shape.
  */
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -32,9 +33,10 @@ import { useUiViewStore } from '../../../store/uiViewStore';
 import shipped from '../../../core/__tests__/fixtures/kinds.json';
 
 const BASE = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
-/** The shipped kinds, with ChatGPT and Gemini allowed or not. */
-const kindsWith = (allowed: { codex?: boolean; banana?: boolean }) => new Map([...BASE].map(([id, kind]) => [id,
-    id === 'picture.codex' ? { ...kind, allowed: allowed.codex ?? false } : id === 'picture.banana' ? { ...kind, allowed: allowed.banana ?? false } : kind]));
+/** The shipped kinds, with ChatGPT and Gemini (and ComfyUI and the images API) allowed or not. */
+const kindsWith = (allowed: { codex?: boolean; banana?: boolean; comfyui?: boolean; openai?: boolean }) => new Map([...BASE].map(([id, kind]) => [id,
+    id === 'picture.codex' ? { ...kind, allowed: allowed.codex ?? false } : id === 'picture.banana' ? { ...kind, allowed: allowed.banana ?? false }
+        : id === 'picture.comfyui' ? { ...kind, allowed: allowed.comfyui ?? false } : id === 'picture.openai' ? { ...kind, allowed: allowed.openai ?? false } : kind]));
 const H = (digit: string) => digit.repeat(64);
 
 const heard = new Map<string, Set<(...args: unknown[]) => void>>();
@@ -457,6 +459,85 @@ describe('Studio on a generator', () => {
         fireEvent.click(document.querySelector<HTMLElement>('[data-generator-choice="picture.banana"]')!);
         await settle();
         expect(swapKind).toHaveBeenCalledWith('codex', 'picture.banana', 'Change generator');
+    });
+});
+
+describe('Studio on ComfyUI and the images API', () => {
+    const ALLOWED = () => kindsWith({ comfyui: true, openai: true });
+    const pressed = () => ['Square', 'Wide', 'Tall'].filter((name) => screen.getByRole('button', { name }).getAttribute('aria-pressed') === 'true');
+
+    it('More shows ComfyUI\'s own inputs as rows at the full width, each with its hint, and an older patch\'s only once set', async () => {
+        const { container } = await studio(['node comfy picture.comfyui prompt="a red kite"'], ALLOWED());
+        expect(screen.getByRole('button', { name: /^Generator: ComfyUI/ })).toBeTruthy();
+        expect(document.querySelector('[data-picture-more]')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
+        const more = () => document.querySelector<HTMLElement>('[data-picture-more]')!;
+        for (const name of ['negative', 'checkpoint', 'workflow', 'server']) expect(screen.getByRole('textbox', { name: `comfy ${name}` })).toBeTruthy();
+        // Rows, each on one line (name, slider, value), never dials or the bleeding table.
+        expect(more().querySelector('.auto-param-panel--rows')).not.toBeNull();
+        expect(more().querySelectorAll('.oj-param-row')).toHaveLength(5);
+        expect(more().textContent).toContain('600 s');
+        expect(more().textContent).not.toMatch(/20\.00|600\.00/);
+        const hints = [...container.querySelectorAll('.oj-hint-desc')].map((hint) => hint.textContent ?? '');
+        for (const words of ['This computer\'s unless set', 'Sampler steps', 'The shape gives the long side']) expect(hints.some((hint) => hint.includes(words)), words).toBe(true);
+        // The inputs kept for older patches stay out of the way at their defaults.
+        for (const name of ['seed', 'width', 'height']) expect(within(more()).queryByText(name, { exact: true }), name).toBeNull();
+        cleanup();
+
+        await studio(['node comfy picture.comfyui prompt="a red kite" seed=7 width=768'], ALLOWED());
+        fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
+        expect(within(more()).queryByText('seed', { exact: true })).toBeTruthy();
+        expect(within(more()).queryByText('width', { exact: true })).toBeTruthy();
+        expect(within(more()).queryByText('height', { exact: true })).toBeNull();
+        expect(more().querySelectorAll('.oj-param-row')).toHaveLength(7);
+    });
+
+    it('an exact size wins over the shape: none chosen for an odd size, and a shape chosen sets it back to 0, even the one its sides have', async () => {
+        await studio(['node comfy picture.comfyui prompt="a red kite" width=768'], ALLOWED());
+        expect(pressed()).toEqual([]);
+        cleanup();
+        await studio(['node comfy picture.comfyui prompt="a red kite" width=1000 height=512'], ALLOWED());
+        expect(pressed()).toEqual([]);
+        // A shape chosen is set with the words, and the exact size goes back to 0.
+        fireEvent.click(screen.getByRole('button', { name: 'Tall' }));
+        expect(pressed()).toEqual(['Tall']);
+        fireEvent.change(field(), { target: { value: 'a tower' } });
+        await act(async () => {
+            fireEvent.keyDown(field(), { key: 'Enter' });
+        });
+        await settle();
+        expect(setInput).toHaveBeenCalledTimes(1);
+        expect(setInput).toHaveBeenCalledWith('comfy', 'prompt', '"a tower"', 'Make picture', { shape: '"tall"', width: '0', height: '0' });
+        expect(presses().map(([line]) => line)).toEqual(['make comfy if-ok']);
+        for (const kindId of ['picture.comfyui', 'picture.openai']) {
+            cleanup();
+            setInput.mockClear();
+            session.request.mockClear();
+            // The shape its sides already have is still an edit while the size is set.
+            await studio([`node gen ${kindId} prompt="a quiet harbour" width=768 height=512`], ALLOWED());
+            expect(pressed(), kindId).toEqual(['Wide']);
+            fireEvent.click(screen.getByRole('button', { name: 'Wide' }));
+            expect(setInput).not.toHaveBeenCalled();
+            await act(async () => {
+                fireEvent.click(make());
+            });
+            await settle();
+            expect(setInput, kindId).toHaveBeenCalledTimes(1);
+            expect(setInput, kindId).toHaveBeenCalledWith('gen', 'shape', '"wide"', 'Make picture', { width: '0', height: '0' });
+            expect(presses().map(([line]) => line), kindId).toEqual(['make gen if-ok']);
+        }
+    });
+
+    it('with no exact size, the shape already shown asks for no edit: Make is another take', async () => {
+        await studio(['node gen picture.openai prompt="a quiet harbour" take=4'], ALLOWED());
+        expect(pressed()).toEqual(['Square']);
+        fireEvent.click(screen.getByRole('button', { name: 'Square' }));
+        await act(async () => {
+            fireEvent.click(make());
+        });
+        await settle();
+        expect(setInput).toHaveBeenCalledTimes(1);
+        expect(setInput).toHaveBeenCalledWith('gen', 'take', '5', 'Another take');
     });
 });
 
