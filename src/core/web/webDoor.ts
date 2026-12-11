@@ -455,7 +455,8 @@ export class WebHub {
     /**
      * `transport`: what a transport is doing, or a command for it. A change of
      * its tempo, meter, loop or count-in comes back as edits of the patch, made
-     * here like any other, so they are kept and undone.
+     * here like any other, so they are kept and undone: all of them, or
+     * none (what was taken is put back when a later one is refused).
      */
     private transport(line: string): string {
         const { lines, ok } = body(this.engine.say(line));
@@ -463,9 +464,16 @@ export class WebHub {
         const edits = lines.filter((l) => l.startsWith('edit ')).map((l) => l.slice('edit '.length));
         if (!edits.length) return [...lines, 'ok'].join('\n');
         const answer: string[] = [];
+        /** What puts back the edits taken so far, last first. */
+        const back: string[] = [];
         for (const op of edits) {
             const { lines: said, ok: taken } = body(this.edit(op, false));
-            if (!taken) return [...said, 'refused'].join('\n');
+            if (!taken) {
+                // All or none, as `oj serve` takes them: what was taken of the group is put back, kept and told as edits too.
+                for (const undo of back) this.edit(undo, false);
+                return [...said, 'refused'].join('\n');
+            }
+            back.unshift(...said.filter((l) => l.startsWith('undo ')).map((l) => l.slice('undo '.length)));
             answer.push(...said);
         }
         return [...answer, 'ok'].join('\n');
