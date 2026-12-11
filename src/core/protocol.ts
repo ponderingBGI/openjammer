@@ -105,6 +105,8 @@ export interface Kind {
     shipped?: boolean;
     /** Named in the pins beside the patch the engine serves. */
     pinned?: boolean;
+    /** Of a kind with a `workflows/` folder: each workflow by its name, with the `$` names it says, sorted. */
+    workflows?: Record<string, string[]>;
 }
 
 /** What `kinds` says of a plugin kind. */

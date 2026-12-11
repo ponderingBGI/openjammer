@@ -958,6 +958,163 @@ fn picture_comfyui_runs_a_workflow_of_your_own() {
     }
 }
 
+/// A served patch, ended when the test ends.
+struct Served(std::process::Child);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let started = std::time::Instant::now();
+    while !done() {
+        assert!(
+            started.elapsed().as_secs() < 60,
+            "waited too long for: {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_workflow_dropped_on_a_served_patch_runs_only_once_allowed_and_pressed() {
+    let scratch = Scratch::new("dropped");
+    let grants = scratch.path("grants");
+    let env = [("OJ_GRANTS", grants.as_str())];
+    let rgb = samples(4, 4, 3, 5);
+    let server = fake_comfyui(png(4, 4, 2, 3, &rgb));
+    let patch = scratch.write("w.oj", "node show picture.out\n");
+    let served = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["serve", &patch])
+        .env("OJ_STORE", "")
+        .envs(env)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let _served = Served(served);
+    let tell = |line: &str| oj_with(&env, &["tell", &patch, line]);
+    until("the engine answers", || tell("patch").ok);
+
+    // The file as ComfyUI exports it: the shipped workflow with values in
+    // its places. Its bytes are kept beside the patch as a page keeps them.
+    let shipped =
+        std::fs::read_to_string(core_dir().join("kinds/picture.comfyui/workflows/txt2img.json"))
+            .unwrap();
+    let exported = shipped
+        .replace("\"$checkpoint\"", "\"v1-5.safetensors\"")
+        .replace("\"$prompt\"", "\"a cat\"")
+        .replace("\"$negative\"", "\"blurry\"")
+        .replace("\"$seed\"", "123")
+        .replace("\"$steps\"", "30")
+        .replace("\"$cfg\"", "8")
+        .replace("\"$width\"", "640")
+        .replace("\"$height\"", "640");
+    let hex = oj::hash::hex(&oj::hash::of(exported.as_bytes()));
+    std::fs::create_dir_all(scratch.0.join("w.oj.blobs")).unwrap();
+    std::fs::write(scratch.0.join("w.oj.blobs").join(&hex), &exported).unwrap();
+    // A hash with no bytes beside the patch, and a path, are refused.
+    assert!(!tell(&format!("workflow add {}", "0".repeat(64))).ok);
+    assert!(!tell("workflow add ../../etc/passwd").ok);
+    assert!(!scratch.0.join("kinds").exists());
+
+    let added = tell(&format!("workflow add {hex} My-Export"));
+    assert!(added.ok, "{}", added.err);
+    let name = format!("my-export-{}", &hex[..8]);
+    assert!(
+        added.out.contains(&format!("workflow {name}\n")),
+        "{}",
+        added.out
+    );
+    assert!(
+        added
+            .out
+            .contains("workflow binds cfg height negative prompt seed steps width\n"),
+        "{}",
+        added.out
+    );
+    assert!(
+        added.out.contains("workflow note \"its model is kept"),
+        "{}",
+        added.out
+    );
+    let copy = scratch.0.join("kinds/picture.comfyui");
+    assert!(copy.join(format!("workflows/{name}.json")).is_file());
+
+    // The node of it is taken at once: the engine read the copy before it
+    // answered. The copy is not allowed yet.
+    let made = tell(&format!(
+        "node gen picture.comfyui prompt=\"tides\" workflow=\"{name}\" server=\"{}\"",
+        server.address()
+    ));
+    assert!(made.ok, "{}", made.err);
+    assert!(tell("wire gen.picture -> show.picture").ok);
+    let kinds = tell("kinds").out;
+    let line = kinds
+        .lines()
+        .find(|l| l.contains("\"id\":\"picture.comfyui\""))
+        .unwrap();
+    assert!(line.contains("\"allowed\":false"), "{line}");
+    assert!(
+        line.contains(&format!(
+            "\"{name}\":[\"cfg\",\"height\",\"negative\",\"prompt\",\"seed\",\"steps\",\"width\"]"
+        )),
+        "{line}"
+    );
+    assert!(
+        line.contains(&format!(
+            "\"dir\":\"{}\"",
+            copy.canonicalize().unwrap().display()
+        )),
+        "{line}"
+    );
+    // A press does not run what is not allowed, and nothing reached the
+    // server: not on the drop, not on the press.
+    let pressed = tell("make gen");
+    let said = format!("{}{}", pressed.out, pressed.err);
+    assert!(said.contains("not allowed on this computer yet"), "{said}");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(server.seen().is_empty(), "{:?}", server.seen());
+
+    // Allowed by the person, then pressed: the server is sent the workflow
+    // with the card's values in its places, and the model it was built for.
+    let granted = oj_with(&env, &["grant", "picture.comfyui", &patch]);
+    assert!(granted.ok, "{}", granted.err);
+    until("the copy is allowed", || {
+        tell("kinds").out.contains("\"allowed\":true")
+    });
+    let pressed = tell("make gen");
+    assert!(pressed.ok, "{} {}", pressed.out, pressed.err);
+    until("the job is sent", || {
+        server.seen().iter().any(|r| r.path == "/prompt")
+    });
+    let seen = server.seen();
+    let sent = (seen.iter().find(|r| r.path == "/prompt"))
+        .unwrap_or_else(|| {
+            panic!(
+                "the job was not sent: {} {} {:?}",
+                pressed.out, pressed.err, seen
+            )
+        })
+        .text();
+    for value in [
+        r#""text": "tides""#,
+        r#""text": """#,
+        r#""seed": 1"#,
+        r#""steps": 20"#,
+        r#""cfg": 7"#,
+        r#""width": 512"#,
+        r#""height": 512"#,
+        r#""ckpt_name": "v1-5.safetensors""#,
+    ] {
+        assert!(sent.contains(value), "{value} in {sent}");
+    }
+    assert!(!sent.contains('$'), "{sent}");
+}
+
 #[test]
 fn picture_openai_makes_a_picture_with_an_images_endpoint() {
     let scratch = Scratch::new("openai");

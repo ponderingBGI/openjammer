@@ -3375,6 +3375,28 @@
       "net"
     ],
     "allowed": false,
+    "workflows": {
+      "img2img": [
+        "cfg",
+        "checkpoint",
+        "image",
+        "negative",
+        "prompt",
+        "seed",
+        "steps",
+        "strength"
+      ],
+      "txt2img": [
+        "cfg",
+        "checkpoint",
+        "height",
+        "negative",
+        "prompt",
+        "seed",
+        "steps",
+        "width"
+      ]
+    },
     "shipped": true
   },
   {

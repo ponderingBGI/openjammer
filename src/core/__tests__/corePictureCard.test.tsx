@@ -17,7 +17,7 @@ import { manifestForDynamic } from '../../engine/manifest';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import type { CoreNotice } from '../coreGraph';
-import { generatorOf } from '../corePictures';
+import { askPromptFocus, generatorOf } from '../corePictures';
 import { _forgetPicturesForTests, SETTLE_AGAIN_MS } from '../corePictureFeed';
 import { _forgetJobsForTests, parseJobNews } from '../coreJobs';
 import { useCoreJob, useCorePicture } from '../useCorePicture';
@@ -944,5 +944,68 @@ describe('a picture inside a group', () => {
             Object.assign(session, was);
             delete (session as { insides?: unknown }).insides;
         }
+    });
+});
+
+describe('a ComfyUI card on a workflow of your own', () => {
+    /** ComfyUI as the engine lists it with a copy beside the patch: its workflows by name, with the `$` names each says. */
+    function withWorkflows<T>(workflows: Record<string, string[]>, then: () => Promise<T>): Promise<T> {
+        const shippedComfy = WITH_OLDER.get('picture.comfyui')!;
+        WITH_OLDER.set('picture.comfyui', { ...shippedComfy, workflows });
+        return then().finally(() => WITH_OLDER.set('picture.comfyui', shippedComfy));
+    }
+    const moreNames = (container: HTMLElement) => {
+        fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
+        const more = container.querySelector<HTMLElement>('[data-picture-more]')!;
+        const rows = [...more.querySelectorAll('.oj-param-row')].map((row) => row.textContent ?? '');
+        const texts = ['negative', 'checkpoint', 'workflow', 'server'].filter((name) => within(more).queryByRole('textbox', { name: `gen ${name}` }));
+        return { rows, texts };
+    };
+
+    it('shows under More only what the workflow binds, and always where it runs', () => withWorkflows({ 'flux-1a2b3c4d': ['height', 'prompt', 'seed', 'steps', 'width'] }, async () => {
+        const { container } = await card(['node gen picture.comfyui prompt="a red kite" workflow="flux-1a2b3c4d"']);
+        const { rows, texts } = moreNames(container);
+        // No $negative, $checkpoint, $cfg or $strength: no rows for them.
+        expect(texts).toEqual(['workflow', 'server']);
+        expect(rows.some((row) => row.includes('steps'))).toBe(true);
+        expect(rows.some((row) => row.includes('size'))).toBe(true);
+        expect(rows.some((row) => row.includes('wait'))).toBe(true);
+        for (const name of ['cfg', 'strength']) expect(rows.some((row) => row.includes(name)), name).toBe(false);
+    }));
+
+    it('with no Steps in the workflow shows no Steps row', () => withWorkflows({ mine: ['prompt'] }, async () => {
+        const { container } = await card(['node gen picture.comfyui prompt="a red kite" workflow="mine"']);
+        const { rows, texts } = moreNames(container);
+        expect(texts).toEqual(['workflow', 'server']);
+        for (const name of ['steps', 'cfg', 'strength', 'size']) expect(rows.some((row) => row.includes(name)), name).toBe(false);
+    }));
+
+    it('shows everything for the shipped workflows and for a workflow the kind does not list', () => withWorkflows({ mine: ['prompt'] }, async () => {
+        for (const line of ['node gen picture.comfyui prompt="a red kite"', 'node gen picture.comfyui prompt="a red kite" workflow="upscale"']) {
+            const { container } = await card([line]);
+            const { texts } = moreNames(container);
+            expect(texts).toEqual(['negative', 'checkpoint', 'workflow', 'server']);
+            cleanup();
+        }
+    }));
+
+    it('shows no shapes for a workflow that binds neither width nor height, and shows them for one that binds either', () => withWorkflows({ upscaler: ['image'], tall: ['height', 'prompt'], mine: ['prompt', 'width'] }, async () => {
+        await card(['node gen picture.comfyui prompt="a red kite" workflow="upscaler"']);
+        expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'More settings' })).toBeTruthy();
+        for (const name of ['tall', 'mine', 'upscale']) {
+            cleanup();
+            await card([`node gen picture.comfyui prompt="a red kite" workflow="${name}"`]);
+            expect(screen.getByRole('group', { name: 'Shape' }), name).toBeTruthy();
+        }
+    }));
+
+    it('takes the keys in its prompt field when it was just made from a dropped workflow, once', async () => {
+        askPromptFocus('gen');
+        await card(['node gen picture.comfyui workflow="mine"']);
+        expect(document.activeElement).toBe(prompt());
+        cleanup();
+        await card(['node gen picture.comfyui workflow="mine"']);
+        expect(document.activeElement).not.toBe(prompt());
     });
 });

@@ -684,11 +684,17 @@ export function NodeCanvas() {
             e.preventDefault();
             const binding = useCoreRuntime.getState().binding;
             const dropPhotos = coreParts()?.dropPhotosOnCanvas;
-            if (!binding || !dropPhotos) return;
+            const dropWorkflows = coreParts()?.dropWorkflowsOnCanvas;
+            if (!binding || !dropPhotos || !dropWorkflows) return;
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
             // The level the photos were let go at, with where: the canvas may show another by the time they are sent.
             const holder = useCanvasNavigationStore.getState().currentViewNodeId;
-            const { ids } = await dropPhotos(binding, e.dataTransfer.files, at, holder);
+            // The list goes when the drop event ends: what was dropped is kept here first.
+            const files = Array.from(e.dataTransfer.files);
+            // A ComfyUI workflow (API format, a JSON file) becomes a ComfyUI card that runs it; photos a Photo node each, below it.
+            const workflows = await dropWorkflows(binding, files, at, holder);
+            const photos = await dropPhotos(binding, files, workflows.ids.length ? { x: at.x, y: at.y + workflows.ids.length * 320 } : at, holder);
+            const ids = [...workflows.ids, ...photos.ids];
             if (ids.length && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
             return;
         }

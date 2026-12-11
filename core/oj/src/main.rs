@@ -135,6 +135,14 @@ oj: run Openjammer patches
                                          files beside the patch nothing names
   oj blob gc <patch>                   remove the files of <patch>.blobs that
                                          neither the patch nor its log names
+  oj workflow add <patch> <file.json>  make a ComfyUI workflow (Export (API)) one of
+                                         picture.comfyui beside the patch: copies
+                                         the kind to kinds/ there if it is not,
+                                         puts the places of the inputs in it by
+                                         following its graph, and prints its
+                                         name and what it binds; set workflow=
+                                         to the name and allow the copy with
+                                         oj grant picture.comfyui <patch>
   oj plugins scan [--dir DIR ...]      find plugins in $CLAP_PATH, $VST3_PATH and
                                          the standard folders (or only in --dir, or
                                          only in $OJ_CLAP_DIRS),
@@ -415,6 +423,7 @@ fn main() -> ExitCode {
         ["blob", "list", patch] => blob_list(Path::new(patch)),
         ["blob", "check", patch] => blob_check(Path::new(patch), &args),
         ["blob", "gc", patch] => blob_gc(Path::new(patch)),
+        ["workflow", "add", patch, file] => workflow_add(Path::new(patch), Path::new(file)),
         ["plugins", "scan"] => plugins_scan(&args),
         ["plugins"] => list_plugins(),
         ["plugins", "keep", patch] => plugins_keep(Path::new(patch), &args),
@@ -445,6 +454,48 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(lines) => fail(&lines),
     }
+}
+
+/// `oj workflow add`: what the app does when a workflow is dropped on the
+/// canvas, for a patch file.
+fn workflow_add(patch: &Path, file: &Path) -> Outcome {
+    use oj::comfyui;
+    let at = |e: String| vec![format!("{}: {e}", file.display())];
+    let size = std::fs::metadata(file)
+        .map_err(|e| at(e.to_string()))?
+        .len();
+    if size > comfyui::MOST_BYTES as u64 {
+        return Err(at(format!(
+            "this file is too large for a workflow ({} MB at most)",
+            comfyui::MOST_BYTES >> 20
+        )));
+    }
+    let bytes = std::fs::read(file).map_err(|e| at(e.to_string()))?;
+    let dir = patch.parent().filter(|p| !p.as_os_str().is_empty());
+    let kinds = dir.unwrap_or(Path::new(".")).join("kinds");
+    let shipped = kinds::shipped_root().join(comfyui::KIND);
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
+    let added = comfyui::add(&kinds, &shipped, &name.unwrap_or_default(), &bytes).map_err(at)?;
+    if added.copied {
+        println!(
+            "copied {} to {}",
+            comfyui::KIND,
+            kinds.join(comfyui::KIND).display()
+        );
+    }
+    println!("workflow {}", added.name);
+    let bound: Vec<&str> = added.converted.bound.iter().map(String::as_str).collect();
+    println!("workflow binds {}", bound.join(" "));
+    for note in &added.converted.notes {
+        println!("workflow note {note}");
+    }
+    println!(
+        "use it: oj op {p} node gen {k} workflow=\"{n}\", then allow it: oj grant {k} {p}",
+        p = patch.display(),
+        k = comfyui::KIND,
+        n = added.name
+    );
+    Ok(())
 }
 
 fn fail(lines: &[String]) -> ExitCode {

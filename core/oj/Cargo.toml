@@ -32,6 +32,9 @@ miniz_oxide = "0.9"
 # given: baseline, progressive, grey and CMYK. Pure Rust, fuzzed, the
 # decoder the `image` crate uses. MIT OR Apache-2.0 OR Zlib.
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
+# Reads a ComfyUI workflow a person drops, as data only (`comfyui.rs`):
+# bounded in depth, already in the tree (oj-hosting). MIT OR Apache-2.0.
+serde_json = "1.0.150"
 # Sound cards, behind the `cpal` feature. On Linux it needs the ALSA headers
 # (libasound2-dev) to build, so it is off by default.
 cpal = { version = "0.18.1", optional = true }

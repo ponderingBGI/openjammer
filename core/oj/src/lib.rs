@@ -8,6 +8,7 @@
 
 pub mod blobs;
 pub mod canvas;
+pub mod comfyui;
 pub mod confine;
 pub mod flac;
 pub mod freeze;

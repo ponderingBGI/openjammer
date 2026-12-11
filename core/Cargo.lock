@@ -1211,6 +1211,7 @@ dependencies = [
  "rtrb",
  "rustix",
  "seccompiler",
+ "serde_json",
  "signal-hook",
  "wasmtime",
  "zune-jpeg",

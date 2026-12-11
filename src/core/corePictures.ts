@@ -158,8 +158,62 @@ export function restingOldInput(kind: Kind, port: KindPort, values: Readonly<Rec
  * patches is left out while it is at its default, and shown once a patch sets it.
  */
 export function moreInputs(kind: Kind, generator: Generator, values?: Readonly<Record<string, unknown>>): KindPort[] {
+    const bound = values ? workflowBinds(kind, values) : null;
     return kind.in.filter((port) => !generator.drawn.has(port.name) && !generator.images.includes(port) && port.flow === 'value'
-        && !(values && restingOldInput(kind, port, values)));
+        && !(values && restingOldInput(kind, port, values))
+        && !(bound && unboundInput(port.name, bound)));
+}
+
+/**
+ * The `$` names a workflow's worker fills (`picture.comfyui`'s README, "Your
+ * own workflow"), by the input that gives each. `size` gives the width and
+ * height through the shape.
+ */
+const WORKFLOW_INPUTS: Readonly<Record<string, readonly string[]>> = {
+    negative: ['negative'], checkpoint: ['checkpoint'], steps: ['steps'], cfg: ['cfg'], strength: ['strength'],
+    seed: ['seed'], width: ['width'], height: ['height'], size: ['width', 'height'],
+};
+
+/**
+ * The `$` names the workflow a node names says, when its kind lists that
+ * workflow (`kind.workflows`, read from its `workflows/` folder); null for a
+ * kind with none, or a node on the shipped ones (no `workflow` set).
+ */
+export function workflowBinds(kind: Kind, values: Readonly<Record<string, unknown>>): ReadonlySet<string> | null {
+    const name = values.workflow;
+    if (typeof name !== 'string' || !name.trim() || !kind.workflows) return null;
+    const said = Object.prototype.hasOwnProperty.call(kind.workflows, name.trim()) ? kind.workflows[name.trim()] : undefined;
+    return Array.isArray(said) ? new Set(said) : null;
+}
+
+/**
+ * Whether a card offers the three shapes: a generator with a shape or a
+ * size, unless the workflow its node names binds neither `$width` nor
+ * `$height`, when a shape would change nothing (and More has no size row).
+ */
+export function takesShape(kind: Kind, generator: Generator, values: Readonly<Record<string, unknown>>): boolean {
+    if (!generator.shape && !(generator.width && generator.height)) return false;
+    const bound = workflowBinds(kind, values);
+    return !bound || !unboundInput('size', bound);
+}
+
+/** Whether an input only fills `$` names a workflow does not say: then More has no row for it. Inputs that fill none (server, wait, workflow) always have one. */
+function unboundInput(port: string, bound: ReadonlySet<string>): boolean {
+    const fills = WORKFLOW_INPUTS[port];
+    return Boolean(fills && !fills.some((name) => bound.has(name)));
+}
+
+/** Nodes whose prompt field takes the keys once their card is drawn: a card just made from a dropped workflow. */
+const focusWanted = new Set<string>();
+
+/** Ask the card of `storeId` to take the keys in its prompt field when it is drawn. */
+export function askPromptFocus(storeId: string): void {
+    focusWanted.add(storeId);
+}
+
+/** Whether the card of `storeId` was asked to take the keys; asked once. */
+export function takePromptFocus(storeId: string): boolean {
+    return focusWanted.delete(storeId);
 }
 
 // ---- shape ----------------------------------------------------------------------
