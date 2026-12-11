@@ -83,8 +83,8 @@ def hidden(line):
     for name in (OPENAI_KEY, OTHER_KEY):
         key = os.environ.get(name, "").strip()
         if key:
-            # As a whole word: a key "other" leaves "another" as it is.
-            line = re.sub(r"(?<![\w-])" + re.escape(key) + r"(?![\w-])", f"<{name}>", line)
+            # Wherever it is, inside a word too ("token_<key>_invalid").
+            line = line.replace(key, f"<{name}>")
     return line
 
 
@@ -269,8 +269,9 @@ def make(inputs):
     if isinstance(revised, str) and revised.strip() and revised.strip() != prompt.strip():
         words = " ".join(revised.split())
         line += ". It changed the prompt to: " + (words if len(words) <= 300 else words[:300] + "...")
+    # A model's name or a shape may hold a line break; `said` is one line.
     return [("picture", "picture", png.picture(width, height, rgba)),
-            ("said", "text", line.encode())]
+            ("said", "text", " ".join(line.split()).encode())]
 
 
 for request in requests():

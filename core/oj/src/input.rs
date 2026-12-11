@@ -170,7 +170,37 @@ pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Source>, String> {
             Format::new(rate, 2, latency),
             None,
         ))),
+        Some(crate::sound::UNSTARTABLE)
+            if std::env::var_os(crate::sound::TEST_DEVICES).is_some() =>
+        {
+            Ok(Box::new(Unstartable(Format::new(rate, 2, latency))))
+        }
         name => card::open(name, settings, rate),
+    }
+}
+
+/// An input for tests that opens and does not start, as a card that is
+/// taken by another program can. Known with [`crate::sound::TEST_DEVICES`] only.
+struct Unstartable(Format);
+
+impl Source for Unstartable {
+    fn name(&self) -> String {
+        crate::sound::UNSTARTABLE.into()
+    }
+
+    fn format(&self) -> Format {
+        self.0
+    }
+
+    fn start(&mut self, _: Catch) -> Result<(), String> {
+        Err(format!(
+            "{} does not start (a device for tests)",
+            crate::sound::UNSTARTABLE
+        ))
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        Ok(())
     }
 }
 

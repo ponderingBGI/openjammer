@@ -9,6 +9,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { AutoParamPanel } from '../AutoParamPanel';
+import { getHintState, resetHints } from '@openjammer/oj-ui';
 import { formatParam, formatParamValue, isWholeParam, seededParamIds, togglePinnedParam } from '../paramModel';
 import { kindParams } from '../../../core/projection';
 import type { Kind } from '../../../core/protocol';
@@ -116,6 +117,16 @@ describe('AutoParamPanel', () => {
         expect((updated.data as Record<string, unknown>).rate).toBeGreaterThan(4);
 
         useGraphStore.getState().removeNode(id);
+    });
+
+    it('shows the hint it is given on the name of a row, not the name again', () => {
+        resetHints();
+        const cfg = { id: 0, name: 'cfg', min: 0, max: 30, default: 7 };
+        const hints = (name: string) => (name === 'cfg' ? { hint: 'How closely it follows the words.' } : undefined);
+        render(<AutoParamPanel node={makeNode({})} manifest={{ ...manifest, params: [cfg] }} hints={hints} rows />);
+        fireEvent.pointerEnter(screen.getByRole('button', { name: 'cfg' }), { pointerType: 'mouse' });
+        expect(getHintState().target?.hint).toBe('How closely it follows the words.');
+        resetHints();
     });
 
     it('falls back to scannable rows when a plugin has more controls than a face', () => {

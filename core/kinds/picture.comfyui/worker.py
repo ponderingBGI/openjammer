@@ -11,12 +11,13 @@ import signal
 import socket
 import ssl
 import struct
+import threading
 import time
 import urllib.parse
 import uuid
 
 import png
-from talk import Failed, answer, fail, http, json_of, number, progress, requests, text
+from talk import Failed, answer, fail, http, json_of, number, origin, progress, requests, text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REFERENCES = ("image", "image2", "image3", "image4")
@@ -28,9 +29,13 @@ LONGEST_SIDE = 4096
 # The largest WebSocket message read (a preview picture is skipped whole).
 LARGEST_MESSAGE = 16 << 20
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-# How long each of the questions that take a stopped job off the server may
-# take: the engine kills the worker 3 s after it tells it to stop.
-STOPPING = 0.8
+# How long the questions that take a stopped job off the server may take,
+# all of them: the engine kills the worker 3 s after it tells it to stop.
+STOPPING = 2.4
+# How long they may take after a job failed, on top of its `wait`.
+CLEANING = 5
+# A whole text that is a dollar sign and a name: a place for an input.
+PLACE = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")
 
 
 class Stopped(BaseException):
@@ -44,7 +49,8 @@ def stopping(*_):
 
 
 class Deadline:
-    """The `wait` of one job, which every question to the server keeps to."""
+    """The `wait` of one job, which every question to the server keeps to:
+    one time by which it ends, however its answers come in."""
 
     def __init__(self, seconds):
         self.seconds = seconds
@@ -57,6 +63,29 @@ class Deadline:
         if left <= 0:
             raise Failed(f"ComfyUI did not finish in {self.seconds:g} s (raise 'wait' for slow models)")
         return min(longest, left)
+
+    def ask(self, method, url, body=None, headers=None):
+        """One question to the server, answered in the time left. Each read
+        of an answer may wait only so long, not the answer as a whole, so the
+        question is asked beside and not waited for past that time: an answer
+        that comes in later, or keeps coming in past it, is no answer."""
+        left = self.left()
+        found = []
+
+        def asking():
+            try:
+                found.append(http(method, url, body, headers, timeout=left, what="ComfyUI"))
+            except Exception as e:
+                found.append(e)
+
+        beside = threading.Thread(target=asking, daemon=True)
+        beside.start()
+        beside.join(left)
+        if not found or time.monotonic() >= self.until:
+            raise Failed(f"ComfyUI at {origin(url)} did not answer in {round(left, 1):g} s")
+        if isinstance(found[0], Exception):
+            raise found[0]
+        return found[0]
 
 
 def base_url(server):
@@ -98,12 +127,22 @@ def fill(value, values):
         return {key: fill(item, values) for key, item in value.items()}
     if isinstance(value, list):
         return [fill(item, values) for item in value]
-    if isinstance(value, str) and re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", value):
+    if isinstance(value, str) and PLACE.fullmatch(value):
         if value[1:] not in values:
             raise Failed(f"the workflow says '{value[:100]}', which is not one of: "
                          + ", ".join("$" + name for name in values))
         return values[value[1:]]
     return value
+
+
+def places(value):
+    """The names `fill` puts in: those of the values that are "$name", never
+    a key, which `fill` leaves as it is."""
+    if isinstance(value, dict):
+        return set().union(*(places(item) for item in value.values()))
+    if isinstance(value, list):
+        return set().union(*(places(item) for item in value))
+    return {value[1:]} if isinstance(value, str) and PLACE.fullmatch(value) else set()
 
 
 def shape_of(word):
@@ -122,13 +161,15 @@ def size_of(inputs):
     """(width, height, shape, note): from `width` and `height` when either is
     set (as an older patch says it; the one not set is 512, as it was), else
     from `shape` with `size` as the short side. Stable Diffusion works in
-    blocks of 8 pixels."""
-    shape, (w, h) = shape_of(text(inputs, "shape"))
+    blocks of 8 pixels. The shape is read only when it gives the size."""
     width, height = int(number(inputs, "width")), int(number(inputs, "height"))
     if width or height:
-        note = "" if shape == "square" else f"width and height are set, so shape {shape} is not used"
+        word = " ".join(text(inputs, "shape").lower().split()) or "square"
+        word = word if len(word) <= 100 else word[:100] + "..."
+        note = "" if word == "square" else f"width and height are set, so shape {word} is not used"
         return (max(64, (width or OLD_SIDE) // 8 * 8), max(64, (height or OLD_SIDE) // 8 * 8),
-                shape, note)
+                word, note)
+    shape, (w, h) = shape_of(text(inputs, "shape"))
     short = int(number(inputs, "size"))
     ratio = w / h
     long = short * max(ratio, 1 / ratio)
@@ -141,8 +182,7 @@ def size_of(inputs):
 
 def checkpoints(base, deadline):
     """The checkpoints the server has, or None when it does not say."""
-    status, data = http("GET", base + "/object_info/CheckpointLoaderSimple",
-                        timeout=deadline.left(), what="ComfyUI")
+    status, data = deadline.ask("GET", base + "/object_info/CheckpointLoaderSimple")
     if status != 200:
         return None
     try:
@@ -166,9 +206,8 @@ def upload(base, width, height, rgba, deadline):
             f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; "
             f"filename=\"{name}\"\r\nContent-Type: image/png\r\n\r\n").encode()
     body += data + f"\r\n--{boundary}--\r\n".encode()
-    status, reply = http("POST", base + "/upload/image", body,
-                         {"Content-Type": f"multipart/form-data; boundary={boundary}"},
-                         timeout=deadline.left(), what="ComfyUI")
+    status, reply = deadline.ask("POST", base + "/upload/image", body,
+                                 {"Content-Type": f"multipart/form-data; boundary={boundary}"})
     if status != 200:
         raise Failed(f"ComfyUI refused the picture (HTTP {status}): {reply[:300]!r}")
     reply = json_of(reply, "ComfyUI")
@@ -186,22 +225,51 @@ def refusal(reply):
     return said or json.dumps(reply)[:500]
 
 
-def stop(base, prompt_id, timeout=5):
-    """Take a job off the server: off its queue while it waits, and
-    interrupted while it runs. Only this job is interrupted: an older
-    ComfyUI stops whatever it runs when it is told to interrupt, whatever
-    job is named, so the queue is asked first whether it runs this one."""
+def stop(base, prompt_id, deadline):
+    """Ask the server to let go of a job, within `deadline`, and say what came
+    of it: "cancelled" when the server took it off, "gone" when it is on the
+    server's queue no more (it ended, or was never there), "running" when it
+    runs on, "" when that is not known.
+
+    A ComfyUI with `/api/jobs/<id>/cancel` (v0.26.0 on) takes the job off its
+    queue, or interrupts it while it is the one running, in one step. An
+    older one is only asked to delete it from its queue: its `/interrupt`
+    may stop another job, so it is never sent (before v0.3.57 it reads no job
+    and stops whatever runs; later it looks at the queue first, and another
+    job may start before it interrupts)."""
+    def listed(queue, key):
+        return any(isinstance(item, list) and len(item) > 1 and item[1] == prompt_id
+                   for item in queue.get(key, []))
     try:
-        http("POST", base + "/queue", json.dumps({"delete": [prompt_id]}).encode(),
-             {"Content-Type": "application/json"}, timeout=timeout, what="ComfyUI")
-        status, data = http("GET", base + "/queue", timeout=timeout, what="ComfyUI")
-        running = json.loads(data).get("queue_running", []) if status == 200 else []
-        if any(isinstance(item, list) and len(item) > 1 and item[1] == prompt_id
-               for item in running):
-            http("POST", base + "/interrupt", json.dumps({"prompt_id": prompt_id}).encode(),
-                 {"Content-Type": "application/json"}, timeout=timeout, what="ComfyUI")
-    except (Failed, ValueError, AttributeError):
+        status, data = deadline.ask("POST", f"{base}/api/jobs/{urllib.parse.quote(prompt_id)}/cancel",
+                                    b"{}", {"Content-Type": "application/json"})
+        said = json.loads(data) if status == 200 else None
+        if isinstance(said, dict) and isinstance(said.get("cancelled"), bool):
+            return "cancelled" if said["cancelled"] else "gone"
+        status, _ = deadline.ask("POST", base + "/queue", json.dumps({"delete": [prompt_id]}).encode(),
+                                 {"Content-Type": "application/json"})
+        asked, data = deadline.ask("GET", base + "/queue")
+        queue = json.loads(data) if asked == 200 else None
+        if isinstance(queue, dict):
+            if listed(queue, "queue_running"):
+                return "running"
+            if status == 200 and not listed(queue, "queue_pending"):
+                return "gone"
+    except (Failed, ValueError, AttributeError, TypeError):
         pass
+    return ""
+
+
+def left_behind(stopped, known=True):
+    """What became of a job that failed, as `stop` said it, for its fail line.
+    With `known` False the server may have the job under an id of its own."""
+    if stopped == "cancelled" or (known and stopped == "gone"):
+        return "the job was taken off the server"
+    if stopped == "running":
+        return ("the job may still be running there: this ComfyUI cannot stop one job "
+                "without stopping whatever runs, so stop it there if it should not finish")
+    return ("taking the job off the server was tried; it may still be there: "
+            "look at the server's queue before trying again")
 
 
 def first_image(outputs):
@@ -222,11 +290,17 @@ class Watch:
     something this does not read, is followed by asking for its history
     alone: the job is the same, only the progress is coarser."""
 
-    def __init__(self, base, client, timeout=5):
+    def __init__(self, base, client, until):
+        """Opens it by `until`, a time.monotonic(), however its answer comes in."""
+        def left():
+            left = until - time.monotonic()
+            if left <= 0:
+                raise OSError("no WebSocket in time")
+            return left
         parts = urllib.parse.urlsplit(base)
         secure = parts.scheme == "https"
         host, port = parts.hostname, parts.port or (443 if secure else 80)
-        self.sock = socket.create_connection((host, port), timeout=timeout)
+        self.sock = socket.create_connection((host, port), timeout=left())
         if secure:
             self.sock = ssl.create_default_context().wrap_socket(self.sock, server_hostname=host)
         key = base64.b64encode(os.urandom(16))
@@ -236,6 +310,7 @@ class Watch:
                            f"Sec-WebSocket-Key: {key.decode()}\r\n\r\n").encode())
         head = b""
         while b"\r\n\r\n" not in head:
+            self.sock.settimeout(left())
             more = self.sock.recv(4096)
             if not more or len(head) > 16384:
                 raise OSError("no WebSocket")
@@ -366,7 +441,8 @@ def making(inputs):
         "negative": text(inputs, "negative"),
         "checkpoint": text(inputs, "checkpoint").strip(),
         # The take is the seed: `seed` is the first take's, 1 unless set.
-        "seed": (seed + take - 1) % (1 << 24),
+        # Not wrapped: ComfyUI takes seeds far larger than 2^24.
+        "seed": seed + take - 1,
         "take": take,
         "steps": int(number(inputs, "steps")),
         "cfg": number(inputs, "cfg"),
@@ -376,9 +452,13 @@ def making(inputs):
         "image": "", "image2": "", "image3": "", "image4": "",
     }
     name, graph, shipped = workflow_for(text(inputs, "workflow"), "image" in references)
-    uses = json.dumps(graph)
+    uses = places(graph)
+    taken = [port for port in REFERENCES if port in uses and port in references]
+    if not prompt.strip() and not taken:
+        raise Failed("write what to make in 'prompt': with no words, a picture is used only "
+                     + ("in 'image'" if shipped else f"where workflow '{name}' says $image to $image4"))
     notes = [size_note] if size_note else []
-    if '"$checkpoint"' in uses:
+    if "checkpoint" in uses:
         have = checkpoints(base, deadline)
         if not values["checkpoint"]:
             listed = f" This server has: {', '.join(have)}." if have else ""
@@ -389,7 +469,7 @@ def making(inputs):
     unused, sent = [], []
     progress(0.05, "sending")
     for port in REFERENCES:
-        if f'"${port}"' in uses:
+        if port in uses:
             if port not in references:
                 raise Failed(f"this workflow needs a picture: wire one into '{port}'")
             try:
@@ -405,60 +485,70 @@ def making(inputs):
                                           + ", ".join("$" + port for port in unused)))
     client = uuid.uuid4().hex
     try:
-        watch = Watch(base, client, deadline.left(5))
+        watch = Watch(base, client, time.monotonic() + deadline.left(5))
     except (OSError, ValueError):
         watch = None
     try:
         return run(base, graph, values, deadline, watch, client, {
-            "name": name, "shipped": shipped, "shape": shape, "sent": sent, "notes": notes})
+            "name": name, "shipped": shipped, "shape": shape, "sent": sent, "notes": notes,
+            "uses": uses})
     finally:
         if watch:
             watch.close()
 
 
 def run(base, graph, values, deadline, watch, client, about):
-    prompt_id = str(uuid.uuid4())
-    body = json.dumps({"prompt": fill(graph, values), "prompt_id": prompt_id,
+    # The job's id: the one sent, until ComfyUI answers with its own (one
+    # before v0.3.45 makes up its own and does not keep the one sent).
+    job = {"id": str(uuid.uuid4())}
+    body = json.dumps({"prompt": fill(graph, values), "prompt_id": job["id"],
                        "client_id": client}).encode()
     try:
-        return following(base, body, prompt_id, deadline, watch, values, about)
+        return following(base, body, job, deadline, watch, values, about)
     except Stopped:
         # Cancelled, or new inputs: the server lets go of this job, whether
         # it waits or runs, so that the next job does not wait behind it.
-        # (Sent once the job may have reached the server: its id is ours.)
-        stop(base, prompt_id, STOPPING)
+        # (Sent once the job may have reached the server: its id is ours
+        # until the server says its own.)
+        stop(base, job["id"], Deadline(STOPPING))
         raise
 
 
-def following(base, body, prompt_id, deadline, watch, values, about):
-    status, reply = http("POST", base + "/prompt", body,
-                         {"Content-Type": "application/json"},
-                         timeout=deadline.left(), what="ComfyUI")
+def following(base, body, job, deadline, watch, values, about):
+    try:
+        status, reply = deadline.ask("POST", base + "/prompt", body,
+                                     {"Content-Type": "application/json"})
+    except Failed as e:
+        if str(e).startswith("cannot reach"):
+            raise
+        # The server may have the job and not have said so: it is asked to
+        # let go of it by the id sent, which a newer ComfyUI keeps.
+        raise Failed(f"{e}; {left_behind(stop(base, job['id'], Deadline(CLEANING)), known=False)}")
     reply = json_of(reply, "ComfyUI")
     if status != 200:
         raise Failed(f"ComfyUI refused the workflow: {refusal(reply)}")
-    prompt_id = reply.get("prompt_id", prompt_id)
+    if isinstance(reply.get("prompt_id"), str):
+        job["id"] = reply["prompt_id"]
+    prompt_id = job["id"]
     state = {"said": 0.0, "running": False, "ended": False}
     forward(state, 0.1, "queued")
     until = deadline.until
 
     def late():
-        stop(base, prompt_id)
+        stopped = stop(base, prompt_id, Deadline(CLEANING))
         return Failed(f"ComfyUI did not finish in {deadline.seconds:g} s "
-                      "(the job was taken off its queue; raise 'wait' for slow models)")
+                      f"({left_behind(stopped)}; raise 'wait' for slow models)")
 
     def ask(path):
         # No question waits longer than the job may still take.
-        left = until - time.monotonic()
-        if left <= 0:
+        if time.monotonic() >= until:
             raise late()
         try:
-            return http("GET", base + path, timeout=min(60, left), what="ComfyUI")
-        except Failed:
+            return deadline.ask("GET", base + path)
+        except Failed as e:
             if time.monotonic() >= until:
                 raise late() from None
-            stop(base, prompt_id)
-            raise
+            raise Failed(f"{e}; {left_behind(stop(base, prompt_id, Deadline(CLEANING)))}") from None
 
     asked = 0.0
     while True:
@@ -504,10 +594,11 @@ def following(base, body, prompt_id, deadline, watch, values, about):
     query = urllib.parse.urlencode({key: image.get(key, "") for key in
                                     ("filename", "subfolder", "type")})
     try:
-        status, data = http("GET", base + "/view?" + query, timeout=deadline.left(), what="ComfyUI")
+        status, data = deadline.ask("GET", base + "/view?" + query)
     except Failed:
         if time.monotonic() >= until:
-            raise late() from None
+            raise Failed(f"ComfyUI did not hand over the picture in {deadline.seconds:g} s "
+                         "(raise 'wait' for slow models)") from None
         raise
     if status != 200:
         raise Failed(f"ComfyUI did not hand over the picture (HTTP {status})")
@@ -520,19 +611,24 @@ def following(base, body, prompt_id, deadline, watch, values, about):
 
 
 def report(values, width, height, about):
-    """One line: what was used, then what was not."""
+    """One line: what was used, then what was not. A workflow of your own is
+    said to use a checkpoint or a seed only when it says $checkpoint or $seed:
+    what it holds itself is not known here."""
     parts = ["ComfyUI"]
     if not about["shipped"]:
         parts.append(f"workflow {about['name']}")
-    if values["checkpoint"]:
+    if values["checkpoint"] and "checkpoint" in about["uses"]:
         parts.append(values["checkpoint"])
     parts.append(f"{width}x{height}" + (f" ({about['shape']})" if about["shape"] else ""))
-    parts.append(f"seed {values['seed']}")
+    if "seed" in about["uses"]:
+        parts.append(f"seed {values['seed']}")
     if about["sent"]:
         parts.append("from " + ", ".join(about["sent"]) +
                      (f" at strength {values['strength']:g}" if about["shipped"] else ""))
     line = ", ".join(parts)
-    return line + "".join(f". {note[0].upper()}{note[1:]}" for note in about["notes"])
+    line += "".join(f". {note[0].upper()}{note[1:]}" for note in about["notes"])
+    # A model's name or a shape may hold a line break; `said` is one line.
+    return " ".join(line.split())
 
 
 signal.signal(signal.SIGTERM, stopping)
