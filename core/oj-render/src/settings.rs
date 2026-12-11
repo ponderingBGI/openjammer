@@ -164,6 +164,20 @@ impl Settings {
         Ok(())
     }
 
+    /// The most frames a file of `channels` channels holds as these
+    /// settings write it. A WAV file counts the bytes of its samples in 32
+    /// bits (with a zero after an odd number of them), so it holds fewer
+    /// frames the more channels and the wider samples it has.
+    pub fn most_frames(&self, channels: usize) -> usize {
+        match self.format {
+            Format::Flac => crate::MAX_FRAMES,
+            Format::Wav => {
+                let frame = channels.max(1) * self.bits.bytes();
+                ((u32::MAX as usize - 37) / frame).min(crate::MAX_FRAMES)
+            }
+        }
+    }
+
     /// The request that asks a served patch for this render.
     pub fn request(&self) -> String {
         let length = match self.length {
@@ -315,6 +329,28 @@ impl Dither {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wav_file_holds_the_frames_its_header_can_count_and_no_more() {
+        let mut s = Settings::new(48_000);
+        // Mono 32-bit floats: the most any file of a render holds.
+        assert_eq!(s.most_frames(1), crate::MAX_FRAMES);
+        for (bits, channels) in [(Bits::Float32, 2), (Bits::Int16, 3), (Bits::Int24, 2)] {
+            s.bits = bits;
+            let most = s.most_frames(channels) as u64;
+            assert!(most < crate::MAX_FRAMES as u64, "{bits:?} x{channels}");
+            let header = |frames: u64| {
+                let samples = frames * channels as u64;
+                crate::wav::header(samples, channels as u16, 48_000, bits.bytes())
+            };
+            assert!(header(most).is_ok() && header(most + 1).is_err());
+        }
+        // Mono 24 bits: the most any render holds comes first.
+        s.bits = Bits::Int24;
+        assert_eq!(s.most_frames(1), crate::MAX_FRAMES);
+        s.format = Format::Flac;
+        assert_eq!(s.most_frames(8), crate::MAX_FRAMES);
+    }
 
     #[test]
     fn settings_are_read_from_words_and_refused_with_why() {

@@ -132,6 +132,7 @@ impl Session {
                     ]);
                 }
                 render.channels = channels;
+                (render.course).fit(&render.settings, channels)?;
                 render.writer = Some(Writer::new(&render.settings, channels).map_err(|e| vec![e])?);
             }
             let heard = heard.to_vec();

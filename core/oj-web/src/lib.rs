@@ -2022,6 +2022,33 @@ mod tests {
     }
 
     #[test]
+    fn a_wav_render_longer_than_its_file_holds_is_refused_once_its_channels_are_known() {
+        let mut s = render_session(48_000);
+        // Stereo 32-bit floats: 6,144,000,000 bytes, more than a WAV counts.
+        assert!(s
+            .say("render 2000 rate=384000 bits=32f format=wav", 0)
+            .starts_with("rendering "));
+        assert!(s.say("render next", 0).starts_with("frames 64 "));
+        s.run(64);
+        while s.stage().todo().is_some() {}
+        let why = s.say("render next", 0);
+        assert!(
+            why.contains("a WAV file of 2 channels of 32 bits holds at most 536870907 frames"),
+            "{why}"
+        );
+        assert!(s.say("render next", 0).contains("no render is under way"));
+        // As FLAC, or shorter, it is rendered.
+        let mut s = render_session(48_000);
+        assert!(s
+            .say("render 2000 rate=384000 bits=24 format=flac", 0)
+            .starts_with("rendering "));
+        assert!(s.say("render next", 0).starts_with("frames 64 "));
+        s.run(64);
+        while s.stage().todo().is_some() {}
+        assert!(s.say("render next", 0).starts_with("frames 64 "));
+    }
+
+    #[test]
     fn a_song_whose_tracks_follow_two_transports_is_not_rendered_in_a_page() {
         let mut s = Session::new();
         for manifest in [

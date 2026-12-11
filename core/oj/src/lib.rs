@@ -506,6 +506,7 @@ pub fn render_as(
     let late = player.latency() as usize;
     player.sandbox.recorders.pre_roll = late;
     course.follow(follow, late)?;
+    course.fit(settings, player.sandbox.channels)?;
     course.play_from_start(&mut player.sandbox.transports)?;
     let mut probes = Vec::new();
     let mut prints: Vec<Print> = Vec::new();

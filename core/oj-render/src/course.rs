@@ -34,6 +34,8 @@ pub struct Course {
     quiet: usize,
     looked: usize,
     last_beat: f64,
+    /// The most frames the render runs: what its file holds.
+    most: usize,
 }
 
 impl Course {
@@ -88,6 +90,7 @@ impl Course {
             quiet: 0,
             looked: 0,
             last_beat: f64::NEG_INFINITY,
+            most: MAX_FRAMES,
         })
     }
 
@@ -101,9 +104,29 @@ impl Course {
     ) -> Result<(), Vec<String>> {
         self.follow = follow;
         self.late = late;
-        if self.stop.is_some_and(|stop| stop + late > MAX_FRAMES) {
+        if self.stop.is_some_and(|stop| stop + late > self.most) {
+            let most = self.most;
             return Err(vec![format!(
-                "the render with its tail reaches more than {MAX_FRAMES} frames, the most a file holds"
+                "the render with its tail reaches more than {most} frames, the most a file holds"
+            )]);
+        }
+        Ok(())
+    }
+
+    /// Hold the render to what its file holds with `channels` channels
+    /// ([`Settings::most_frames`]), once the host knows them, before the
+    /// block that would pass it runs rather than when the file is finished.
+    /// Refused at once when the length already known is longer.
+    pub fn fit(&mut self, settings: &Settings, channels: usize) -> Result<(), Vec<String>> {
+        self.most = self.most.min(settings.most_frames(channels));
+        let known = self.stop.or(self.main);
+        if known.is_some_and(|frames| frames + self.late > self.most) {
+            let (most, rate) = (self.most, self.rate);
+            return Err(vec![format!(
+                "a {} file of {channels} channels of {} bits holds at most {most} frames ({:.0} s at {rate} Hz): render less, or as FLAC",
+                settings.format.word().to_uppercase(),
+                8 * settings.bits.bytes(),
+                most as f64 / rate as f64,
             )]);
         }
         Ok(())
@@ -141,9 +164,10 @@ impl Course {
             None => self.block,
         };
         let frames = room.min(self.block);
-        if done + frames > MAX_FRAMES {
+        if done + frames > self.most {
+            let most = self.most;
             return Err(vec![format!(
-                "the render reached {MAX_FRAMES} frames, the most a file holds, before its end"
+                "the render reached {most} frames, the most its file holds, before its end"
             )]);
         }
         Ok(Some(frames))
