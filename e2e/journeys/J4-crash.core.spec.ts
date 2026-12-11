@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Arrangement } from '../../src/song/types';
 import { arrangementForExport } from '../../src/song/project';
 import { installWebMidiShim, VirtualMidiInput } from '../helpers/midi';
-import { askEngine, skipWithoutPageFiles, loadCoreFixture, needsPageCore, openCoreStarter, pageCoreReady, pointerDrag, showArrangement, showCanvas, snapshot } from './coreSupport';
+import { askEngine, editsSaved, skipWithoutPageFiles, loadCoreFixture, needsPageCore, openCoreStarter, pageCoreReady, pointerDrag, showArrangement, showCanvas, snapshot } from './coreSupport';
 
 /**
  * J4 on the new core, in a page. There is nothing to recover on the core:
@@ -22,35 +22,6 @@ async function armCrash(page: Page): Promise<void> {
     });
 }
 
-/** The size of every project's log, to know when the page has written what it took. */
-const logSizes = (page: Page) =>
-    page.evaluate(async () => {
-        const root = await navigator.storage.getDirectory();
-        const projects = await (await root.getDirectoryHandle('openjammer-core')).getDirectoryHandle('projects');
-        const sizes: number[] = [];
-        for await (const [, handle] of (projects as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-            if (handle.kind !== 'directory') continue;
-            const log = await (handle as FileSystemDirectoryHandle).getFileHandle('log').catch(() => null);
-            if (log) sizes.push((await log.getFile()).size);
-        }
-        return sizes.join(',');
-    });
-
-/** Wait until the logs have not grown for half a second: each edit's write has resolved. */
-async function written(page: Page): Promise<void> {
-    let last = '';
-    let since = Date.now();
-    await expect.poll(async () => {
-        const now = await logSizes(page);
-        if (now !== last) {
-            last = now;
-            since = Date.now();
-            return false;
-        }
-        return Date.now() - since >= 500;
-    }, { intervals: [100], timeout: 15_000 }).toBe(true);
-}
-
 const noteCount = (arrangement: Arrangement) => Object.values(arrangement.sources ?? {})
     .reduce((total, source) => total + (source.kind === 'midi' ? source.notes.length : 0), 0);
 
@@ -66,7 +37,8 @@ test('@journey J4 Crash on the core — an unclean mid-edit reload keeps the pat
     expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: { edit(lines: string[]): Promise<{ ok: boolean }> } } }).__ojCore.session.edit(['node verb audio.reverb mix=0.3', 'layout node verb place x=60 y=60']).then((a) => a.ok))).toBe(true);
     const before = await snapshot(page) as Arrangement;
     const patchBefore = (await askEngine(page, 'patch')).sort();
-    await written(page);
+    // Everything taken is on disk before the crash: the writer has drained, with nothing pending.
+    await editsSaved(page);
 
     await armCrash(page);
     await page.reload();
@@ -93,7 +65,7 @@ async function recordIntoTheEngine(page: Page, midi: VirtualMidiInput): Promise<
     await page.locator('[data-canvas-node-root="keys"]').getByRole('button', { name: 'MIDI' }).click();
     await expect(page.locator('[data-canvas-node-root="keys"]').getByTestId('core-midi-pill')).toHaveText('MIDI 1');
     await showArrangement(page);
-    await written(page);
+    await editsSaved(page);
     const beforeNotes = noteCount(await snapshot(page) as Arrangement);
     await page.getByRole('button', { name: /Arm .* for MIDI recording/i }).first().click();
     await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Record', exact: true }).click();

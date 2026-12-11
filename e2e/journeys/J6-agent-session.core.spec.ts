@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { AgentEvent } from '../../src/ai';
 import type { Arrangement } from '../../src/song/types';
-import { loadCoreFixture as loadFixture, needsPageCore, pageCoreReady, showArrangement, snapshot, skipWithoutPageFiles } from './coreSupport';
+import { editsSaved, loadCoreFixture as loadFixture, needsPageCore, pageCoreReady, showArrangement, snapshot, skipWithoutPageFiles } from './coreSupport';
 
 /**
  * J6 on the new core, in a page. The agent runs in the desktop app on both
@@ -70,6 +70,14 @@ test('@journey J6 Agent Session on the core — agent and human share one undo h
     ];
     await callBridge<void>(page, 'setAgentScript', describe);
     await callBridge<void>(page, 'sendAgent', 'Describe what is there after my undos.');
+    // What the agent hears back from its read is the live song after the undos, not the one it built.
+    const described = await page.evaluate(() => (window as unknown as { __openjammerE2E: { agentToolAnswer(name: string, args: unknown, id: string): Promise<{ ok: boolean; data?: { text?: string } }> } })
+        .__openjammerE2E.agentToolAnswer('describe_arrangement', {}, 'describe-after-undo'));
+    expect(described.ok).toBe(true);
+    const text = described.data?.text ?? '';
+    expect(text, 'the agent reads no agent track after the undos').not.toContain('Agent 8 bars');
+    for (const track of document.tracks) expect(text, `the agent reads the surviving track ${track.name}`).toContain(track.name);
+    // Its narration is the script's; it is shown, and is no proof of the song.
     const session = await callBridge<AgentBridge['agentSession'] extends (...args: never[]) => infer T ? T : never>(page, 'agentSession');
     expect(session.messages.some((message) => message.role === 'assistant' && message.markdown?.includes('gone after your two undos'))).toBe(true);
 
@@ -94,6 +102,7 @@ test('@journey J6 Agent Session on the core — agent and human share one undo h
     // What follows is about what the page keeps: a browser that lets it keep no files plays unsaved.
     await skipWithoutPageFiles(page);
     // The engine keeps what the shared history left: no agent track, the new tempo and gain.
+    await editsSaved(page);
     await page.reload();
     await pageCoreReady(page);
     await showArrangement(page);

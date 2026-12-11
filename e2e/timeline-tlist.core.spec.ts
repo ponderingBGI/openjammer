@@ -127,6 +127,9 @@ async function setGridUnit(page: Page, unit: 'none' | 'bar' | 'beat' | '1/4' | '
     throw new Error(`Could not put the grid on ${unit}`);
 }
 
+/** The lowest pitch a note can have (MIDI 0): a move that would go below it is clamped there (`moveNotes`). */
+const PITCH_FLOOR = 0;
+
 /** The notes of the MIDI source a clip is a window onto. */
 async function notesOfClip(page: Page, clipId: string): Promise<Array<{ id?: string; tick: number; durTick: number; pitch: number; vel?: number }>> {
     const document_ = await snapshot(page) as { sources?: Record<string, { kind: string; notes?: Array<{ id?: string; tick: number; durTick: number; pitch: number; vel?: number }> }> };
@@ -935,7 +938,13 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
         const after = await notesOfClip(page, 't0.c0');
         expect(after.length, 'the overlap resolves in the same batch that drew the note').toBeGreaterThan(before.length);
         const survivor = after.find((note) => note.id === before[0]!.id);
-        expect(survivor, 'the existing note is truncated, not duplicated or deleted').toBeTruthy();
+        expect(survivor, 'the existing note is kept, not duplicated or deleted').toBeTruthy();
+        const drawn = after.filter((note) => !before.some((old) => old.id === note.id));
+        expect(drawn, 'one note is drawn').toHaveLength(1);
+        expect(drawn[0]!.tick, 'it is drawn inside the existing note').toBeGreaterThan(before[0]!.tick);
+        expect(drawn[0]!.tick).toBeLessThan(before[0]!.tick + before[0]!.durTick);
+        expect(survivor!.tick, 'the existing note keeps its onset').toBe(before[0]!.tick);
+        expect(survivor!.tick + survivor!.durTick, 'the existing note now ends where the new one starts').toBe(drawn[0]!.tick);
 
         await focusRoll(page);
         await page.keyboard.press('Control+z');
@@ -951,15 +960,22 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
         const before = await notesOfClip(page, 't0.c0');
         const intervals = before.map((note) => note.pitch - before[0]!.pitch);
 
-        // Drag the whole selection far below the bottom of the pitch range.
+        // Drag the whole selection a full octave below the bottom of the pitch range, in rows of the roll.
         const lowest = [...before].sort((a, b) => a.pitch - b.pitch)[0]!;
         const handle = roll.locator(`.piano-roll-note[data-note-id="${lowest.id}"]`);
         const box = (await handle.boundingBox())!;
-        await dragBy(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 0, 900, { steps: 16 });
+        const rowHeight = (await roll.locator('.piano-roll__row').first().boundingBox())!.height;
+        expect(rowHeight).toBeGreaterThan(0);
+        await dragBy(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 0, (lowest.pitch - PITCH_FLOOR + 12) * rowHeight, { steps: 16 });
 
+        // The drag reaches past the bottom: the whole selection moves down one shared delta, until its lowest note is on the floor.
+        await expect.poll(async () => Math.min(...(await notesOfClip(page, 't0.c0')).map((note) => note.pitch)), { message: 'the lowest note reaches the bottom of the pitch range' }).toBe(PITCH_FLOOR);
         const after = await notesOfClip(page, 't0.c0');
         const orderedAfter = before.map((note) => after.find((item) => item.id === note.id)!);
         expect(orderedAfter.every(Boolean)).toBe(true);
+        const delta = PITCH_FLOOR - lowest.pitch;
+        expect(delta, 'the selection moved').toBeLessThan(0);
+        expect(orderedAfter.map((note) => note.pitch), 'every note moves by the one clamped delta').toEqual(before.map((note) => note.pitch + delta));
         expect(orderedAfter.map((note) => note.pitch - orderedAfter[0]!.pitch), 'every interval survives one clamped delta').toEqual(intervals);
     });
 
@@ -969,23 +985,30 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
         await focusRoll(page);
         await page.keyboard.press('Control+a');
 
-        // Velocity, all the way past 127.
-        for (let press = 0; press < 16; press += 1) {
-            const before = (await notesOfClip(page, 't0.c0')).map((note) => note.vel ?? 96);
-            await page.keyboard.press('Control+ArrowUp');
-            const after = (await notesOfClip(page, 't0.c0')).map((note) => note.vel ?? 96);
-            const changed = after.filter((value, index) => value !== before[index]).length;
-            expect(changed === 0 || changed === before.length, 'velocity is all-or-nothing').toBe(true);
-        }
-
+        /*
+         * Each press asks for one step of the whole selection: done in full when
+         * every value stays in 0–127, refused in full when one would leave it
+         * (BC-33, BC-35). The expected values are worked out per press, so a
+         * press that does nothing fails where it should have moved them, and
+         * the loop must see both.
+         */
+        const stepAll = async (key: string, read: (note: { vel?: number; pitch: number }) => number, step: number, label: string) => {
+            const seen = { moved: 0, refused: 0 };
+            for (let press = 0; press < 16; press += 1) {
+                const before = (await notesOfClip(page, 't0.c0')).map(read);
+                const asked = before.map((value) => value + step);
+                const expected = asked.every((value) => value >= 0 && value <= 127) ? asked : before;
+                seen[expected === asked ? 'moved' : 'refused'] += 1;
+                await page.keyboard.press(key);
+                await expect.poll(async () => (await notesOfClip(page, 't0.c0')).map(read), { message: `${label}, press ${press + 1}` }).toEqual(expected);
+            }
+            expect(seen.moved, `${label}: some presses move every note`).toBeGreaterThan(0);
+            expect(seen.refused, `${label}: the presses past the range are refused`).toBeGreaterThan(0);
+        };
+        // Velocity, all the way past 127, ten at a time (a note with none is 64).
+        await stepAll('Control+ArrowUp', (note) => note.vel ?? 64, 10, 'velocity is all-or-nothing');
         // Transpose by octaves, all the way past pitch 127.
-        for (let press = 0; press < 12; press += 1) {
-            const before = (await notesOfClip(page, 't0.c0')).map((note) => note.pitch);
-            await page.keyboard.press('Alt+ArrowUp');
-            const after = (await notesOfClip(page, 't0.c0')).map((note) => note.pitch);
-            const changed = after.filter((value, index) => value !== before[index]).length;
-            expect(changed === 0 || changed === before.length, 'transpose is all-or-nothing').toBe(true);
-        }
+        await stepAll('Alt+ArrowUp', (note) => note.pitch, 12, 'transpose is all-or-nothing');
     });
 
     test('T36 — Quantize (BC-37)', async ({ page }) => {
@@ -1074,7 +1097,8 @@ test.describe('W6-E2E — touch parity (core)', () => {
      * The declarations are pinned in
      * `src/components/Arrangement/__tests__/touchAction.test.ts`.
      */
-    test('T39 — Touch parity', async ({ page }) => {
+    test('T39 — Touch parity', async ({ page, browserName }) => {
+        test.skip(browserName !== 'chromium', 'the touch stream goes through CDP, which only Chromium has');
         await openCorePaperSketch(page);
         await zoomIn(page, 4);
         const scrollTop = () => page.evaluate(() => document.querySelector('.arrangement-scroll')!.scrollTop);
@@ -1112,7 +1136,8 @@ test.describe('W6-E2E §1/§2 — teardown and transactions (core)', () => {
         await expect(page.locator('[data-surface-root="canvas"]')).not.toHaveAttribute('inert');
     });
 
-    test('T44 — Gesture transaction (BC-01)', async ({ page }) => {
+    test('T44 — Gesture transaction (BC-01)', async ({ page, browserName }) => {
+        test.skip(browserName !== 'chromium', 'the touch stream goes through CDP, which only Chromium has');
         await openCorePaperSketch(page);
         await zoomIn(page, 4);
         await page.getByRole('button', { name: 'Mix', exact: true }).click();
