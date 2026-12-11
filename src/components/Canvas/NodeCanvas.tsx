@@ -49,6 +49,9 @@ import { runAction } from '../Shell/runAction';
 import { isCoreMode } from '../../core/coreSwitch';
 import { toggleCoreSound } from '../../core/coreLiveStore';
 import { coreParts } from '../../core/coreParts';
+
+/** A take dragged out of a Picture card (`core/corePhotos.ts`, where it is made). */
+const TAKE_DRAG_TYPE = 'application/x-oj-take';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { BLOB_DRAG_TYPE, CORE_KIND_KEY, KIND_DRAG_TYPE } from '../../core/nodeKeys';
 
@@ -626,7 +629,8 @@ export function NodeCanvas() {
     // Handle drag over for library items
     const handleDragOver = useCallback((e: React.DragEvent) => {
         // Allow drop if it's a library item, or (on the core) a kind from the Browser
-        if (e.dataTransfer.types.includes('application/library-item') || (isCoreMode() && (e.dataTransfer.types.includes(KIND_DRAG_TYPE) || e.dataTransfer.types.includes(BLOB_DRAG_TYPE)))) {
+        // On the core also photos (a Photo node each) and a take dragged out of a Picture card.
+        if (e.dataTransfer.types.includes('application/library-item') || (isCoreMode() && (e.dataTransfer.types.includes(KIND_DRAG_TYPE) || e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')))) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
         }
@@ -654,6 +658,34 @@ export function NodeCanvas() {
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 120, y: e.clientY - 20 });
             const id = await drop(binding, blob, at);
             if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+            return;
+        }
+        // On the core: a take dragged out of a Picture card becomes a Photo node that starts from it.
+        const take = isCoreMode() ? e.dataTransfer.getData(TAKE_DRAG_TYPE) : '';
+        if (take) {
+            e.preventDefault();
+            const binding = useCoreRuntime.getState().binding;
+            const dropTake = coreParts()?.dropTakeOnCanvas;
+            const hash = (JSON.parse(take) as { picture?: string }).picture;
+            if (!binding || !dropTake || !hash) return;
+            const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
+            // The level the take was let go at, with where: the canvas may show another by the time it is kept.
+            const holder = useCanvasNavigationStore.getState().currentViewNodeId;
+            const id = await dropTake(binding, hash, at, holder);
+            if (id && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+            return;
+        }
+        // On the core: photos dropped from the computer, a Photo node each.
+        if (isCoreMode() && e.dataTransfer.files.length) {
+            e.preventDefault();
+            const binding = useCoreRuntime.getState().binding;
+            const dropPhotos = coreParts()?.dropPhotosOnCanvas;
+            if (!binding || !dropPhotos) return;
+            const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
+            // The level the photos were let go at, with where: the canvas may show another by the time they are sent.
+            const holder = useCanvasNavigationStore.getState().currentViewNodeId;
+            const { ids } = await dropPhotos(binding, e.dataTransfer.files, at, holder);
+            if (ids.length && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
             return;
         }
         const itemDataStr = e.dataTransfer.getData('application/library-item');

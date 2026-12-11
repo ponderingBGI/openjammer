@@ -74,6 +74,8 @@ export const INPUT_RULES: Readonly<Record<string, InputRule>> = {
     'audio.recorder': setOnTheCard(['audio', 'start', 'stop', 'gate', 'seconds'], ['audio']),
     // Its channel is a dial on the card.
     'audio.in': setOnTheCard(['channel'], []),
+    // A Photo's file is dropped, pasted or chosen on its picture.
+    'picture.file': setOnTheCard(['file'], []),
 };
 
 /**

@@ -20,7 +20,8 @@ import { unquoteText } from './protocol';
 
 /** One line of `job` news, the node taken off. */
 export type JobNews =
-    | { what: 'waiting' }
+    /** `missing`: waiting for the bytes of a blob that are not here (not yet asked of a worker); else waiting for a worker busy with another job. */
+    | { what: 'waiting'; missing?: true }
     | { what: 'started' }
     | { what: 'progress'; amount: number; word: string | null }
     | { what: 'done'; kept: boolean; seconds: number }
@@ -36,6 +37,7 @@ export function parseJobNews(rest: string): { node: string; news: JobNews } | nu
     if (!node || !what) return null;
     switch (what) {
         case 'waiting':
+            return { node, news: more[0] === 'missing' ? { what, missing: true } : { what } };
         case 'started':
         case 'stopped':
             return { node, news: { what } };
