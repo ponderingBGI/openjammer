@@ -12,7 +12,6 @@ import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
 import { getConnectionBundleCount } from '../../utils/portSync';
-import { getExecutor } from '../../audio/executor';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { ContextMenu, type CanvasVerbs, type ContextMenuTarget } from './ContextMenu';
 import { announce } from '../../a11y/announce';
@@ -41,7 +40,6 @@ import { PresenceOverlay } from '../Collab/PresenceOverlay';
 import { registerBindingSet } from '../../keymap/registry';
 import { runHistory } from '../../keymap/history';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { useCollabStore } from '../../store/collabStore';
 import { useCorePresence } from '../../core/corePresenceStore';
 import './NodeCanvas.css';
 import { runAction } from '../Shell/runAction';
@@ -96,37 +94,6 @@ export function NodeCanvas() {
     // Track if Ctrl was held when starting selection box (for port selection mode)
     const selectionBoxCtrlHeld = useRef(false);
 
-    // Signal levels for audio visualization (connection key -> 0-1 level)
-    // Use ref for raw data (updated at 60fps) and throttle state updates to reduce re-renders
-    const [signalLevels, setSignalLevels] = useState<Map<string, number>>(new Map());
-    const signalLevelsRef = useRef<Map<string, number>>(new Map());
-    const signalUpdateScheduled = useRef(false);
-    const signalUpdateFrame = useRef<number | null>(null);
-
-    // Subscribe to signal level updates from the audio executor
-    // Throttle state updates to ~30fps to reduce re-renders while keeping smooth animation
-    useEffect(() => {
-        const unsubscribe = getExecutor().subscribeSignalLevels((levels) => {
-            signalLevelsRef.current = levels;
-
-            // Throttle state updates using requestAnimationFrame
-            if (!signalUpdateScheduled.current) {
-                signalUpdateScheduled.current = true;
-                signalUpdateFrame.current = requestAnimationFrame(() => {
-                    setSignalLevels(new Map(signalLevelsRef.current));
-                    signalUpdateScheduled.current = false;
-                });
-            }
-        });
-        return () => {
-            unsubscribe();
-            // Cancelled, the frame resets nothing: the canvas hidden behind
-            // another surface (`CanvasActivity`) would ask for none when shown.
-            if (signalUpdateFrame.current !== null) cancelAnimationFrame(signalUpdateFrame.current);
-            signalUpdateFrame.current = null;
-            signalUpdateScheduled.current = false;
-        };
-    }, []);
 
     // Canvas navigation store (simplified - just track which node we're viewing)
     const currentViewNodeId = useCanvasNavigationStore((s) => s.currentViewNodeId);
@@ -246,21 +213,13 @@ export function NodeCanvas() {
     // Audio store for mode switching
     const setCurrentMode = useAudioStore((s) => s.setCurrentMode);
 
-    // Collaboration presence (U23): publish local cursor / selection / view level
-    // to peers. These are no-ops when no session is active. On the core the
-    // people are those of the other pages on the same engine (`corePresence.ts`).
-    const coreActive = useCorePresence((s) => s.active);
-    const oldActive = useCollabStore((s) => s.status === 'connected');
-    const collabActive = coreActive || oldActive;
-    const oldCursor = useCollabStore((s) => s.setCursor);
-    const oldSelection = useCollabStore((s) => s.setSelection);
-    const oldViewNode = useCollabStore((s) => s.setViewNode);
-    const coreCursor = useCorePresence((s) => s.setCursor);
-    const coreSelection = useCorePresence((s) => s.setSelection);
-    const coreViewNode = useCorePresence((s) => s.setViewNode);
-    const publishCursor = coreActive ? coreCursor : oldCursor;
-    const publishSelection = coreActive ? coreSelection : oldSelection;
-    const publishViewNode = coreActive ? coreViewNode : oldViewNode;
+    // Presence: publish the local cursor / selection / view level to the people
+    // of the other pages on the same engine (`corePresence.ts`). No-ops when
+    // nobody else is there.
+    const collabActive = useCorePresence((s) => s.active);
+    const publishCursor = useCorePresence((s) => s.setCursor);
+    const publishSelection = useCorePresence((s) => s.setSelection);
+    const publishViewNode = useCorePresence((s) => s.setViewNode);
 
     // Mouse position state is updated only while connecting for the temporary cable.
     const [mousePos, setMousePos] = useState<Position>({ x: 0, y: 0 });
@@ -1479,11 +1438,6 @@ export function NodeCanvas() {
         const bundleCount = getConnectionBundleCount(conn, allNodes, allConnections);
         const isBundled = bundleCount > 1;
 
-        // Signal level for visualization — Cable maps it to width/opacity/glow.
-        // Audio: "sourceNodeId->targetNodeId" RMS key; control: connection ID.
-        const audioConnectionKey = `${conn.sourceNodeId}->${conn.targetNodeId}`;
-        const signalLevel = signalLevels.get(audioConnectionKey) ?? signalLevels.get(conn.id) ?? 0;
-
         return (
             <Cable
                 key={conn.id}
@@ -1493,12 +1447,11 @@ export function NodeCanvas() {
                 selected={isSelected}
                 bundled={isBundled}
                 bundleCount={bundleCount}
-                signalLevel={signalLevel}
                 onSelect={() => selectConnection(conn.id)}
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is a deliberate cache-bust: getPortPosition reads the portPositionCache ref (untracked), so this callback must change identity when the cache is invalidated after DOM paint, or cables render with stale anchor positions
-    }, [getPortPosition, selectedConnectionIds, selectConnection, allNodes, allConnections, signalLevels, portLayoutVersion]);
+    }, [getPortPosition, selectedConnectionIds, selectConnection, allNodes, allConnections, portLayoutVersion]);
 
     // Render temporary connection while dragging
     const renderTempConnection = useCallback(() => {

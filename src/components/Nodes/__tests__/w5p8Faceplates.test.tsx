@@ -9,9 +9,7 @@
  *  2. Clicking one of its keys emits a note through the SAME
  *     `emitKeyboardSignal` seam as typing — the one the e2e bridge taps — and
  *     releases it exactly once, even when the pointer leaves the key.
- *  3. Its `Row 1…3` bundles resolve to real MIDI notes on a connected
- *     instrument (`resolveKeyboardNotes`), which is what makes
- *     `keyboard-visual → instrument → speaker` a rig and not a picture.
+ *  3. It advertises its `Row 1…3` bundles and its pedal as sockets.
  *  4. The instrument picker is operable from the keyboard alone.
  *  5. Every MiniLab 3 control is the shared socket, carrying `data-port-type`.
  */
@@ -23,8 +21,6 @@ import { useHistoryStore } from '../../../store/historyStore';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useAudioStore } from '../../../store/audioStore';
 import { useUIFeedbackStore } from '../../../store/uiFeedbackStore';
-import { resolveKeyboardNotes } from '../../../audio/ojgraph';
-import type { Connection, GraphNode } from '../../../engine/types';
 import { NodeWrapper } from '../NodeWrapper';
 import { keyboardModeOf } from '../../../store/keyboardModes';
 import { placePopover } from '../popoverPlacement';
@@ -172,10 +168,9 @@ describe('keyboard-visual is a first-class playable keyboard', () => {
         expect(useCanvasStore.getState().isConnecting).toBe(true);
     });
 
-    it('routes Row 1 to a connected instrument as a real MIDI note', () => {
+    it('advertises its row bundles and its pedal', () => {
         const graph = useGraphStore.getState();
         const keyboardId = graph.addNode('keyboard-visual', { x: 0, y: 0 });
-        const instrumentId = graph.addNode('keys', { x: 400, y: 0 });
 
         const nodes = useGraphStore.getState().nodes;
         const keyboard = nodes.get(keyboardId)!;
@@ -185,26 +180,6 @@ describe('keyboard-visual is a first-class playable keyboard', () => {
         ).toBe(true);
         expect(keyboard.ports.some((p) => p.id === 'pedal')).toBe(true);
 
-        const connection: Connection = {
-            id: 'c1',
-            sourceNodeId: keyboardId,
-            sourcePortId: 'row-1',
-            targetNodeId: instrumentId,
-            targetPortId: 'input-1',
-            type: 'control',
-        };
-        const notes = resolveKeyboardNotes(
-            keyboardId,
-            1,
-            3,
-            0.8,
-            nodes as Map<string, GraphNode>,
-            new Map([[connection.id, connection]]),
-        );
-        expect(notes).toHaveLength(1);
-        expect(notes[0].targetNodeId).toBe(instrumentId);
-        // Row 1 defaults to octave 5 (the rows split 5/4/3), so key index 3 is D#5.
-        expect(notes[0].midiNote).toBe(75);
     });
 });
 

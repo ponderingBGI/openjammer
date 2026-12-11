@@ -1,18 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
-vi.mock('../../audio/executor', () => ({
-    getExecutor: () => ({
-        pauseContinuousSources: vi.fn(),
-        resumeContinuousSources: vi.fn(),
-        setArrangementLoop: vi.fn(),
-        setArrangementPunch: vi.fn(),
-        setArrangementClick: vi.fn(),
-        setArrangementCountIn: vi.fn(),
-        subscribeSignalLevels: () => () => {},
-        getTimelineBackend: () => 'wasm',
-    }),
-    isTauri: () => false,
-}));
 
 const { useGraphStore } = await import('../../store/graphStore');
 const { useArrangementStore } = await import('../../store/arrangementStore');
@@ -20,7 +7,6 @@ const { useHistoryStore } = await import('../../store/historyStore');
 const { installRig, rigFor } = await import('../index');
 const { getNodeDefinition } = await import('../../engine/registry');
 const { BEAT_ROWS, BEAT_SOURCE_ID, BEAT_STEPS, BEAT_STEP_TICKS, buildBeatSong } = await import('../beatSong');
-const { resolveKeyboardNotes } = await import('../../audio/ojgraph');
 
 const GOALS = ['jam', 'beat', 'sound'] as const;
 const PERSONAS = ['first', 'some', 'pro'] as const;
@@ -133,7 +119,7 @@ describe('preset rigs', () => {
             }
         });
 
-        it.each(GOALS)('gives the %s rig ON-SCREEN keys that make a note', (goal) => {
+        it.each(GOALS)('gives the %s rig ON-SCREEN keys wired to its instrument', (goal) => {
             const installed = installRig(rigFor(goal, 'first'));
             const graph = useGraphStore.getState();
             const keyboardRef = goal === 'beat' ? 'pads' : 'keys';
@@ -145,15 +131,12 @@ describe('preset rigs', () => {
             // It owns a mode number of its own, allocated once and persisted.
             expect((keyboard.data as { assignedKey?: number }).assignedKey).toBe(2);
 
-            // Every row reaches the instrument as a real MIDI note — the rig is
-            // playable, not a picture. (Rows sound 5/4/3, so key 0 is C5/C4/C3.)
-            for (const [row, midi] of [[1, 72], [2, 60], [3, 48]] as const) {
-                const notes = resolveKeyboardNotes(
-                    keyboard.id, row, 0, 0.8, graph.nodes, graph.connections,
-                );
-                expect(notes).toHaveLength(1);
-                expect(notes[0]!.targetNodeId).toBe(installed.ids[instrumentRef]);
-                expect(notes[0]!.midiNote).toBe(midi);
+            // Every row is wired to the instrument. (Which MIDI note a row's key
+            // made was the old engine's routing; on the core the rig is a patch,
+            // `coreOnboarding.ts`, and keys.in plays it.)
+            for (const row of [1, 2, 3]) {
+                const wire = [...graph.connections.values()].find((c) => c.sourceNodeId === keyboard.id && c.sourcePortId === `row-${row}`);
+                expect(wire?.targetNodeId).toBe(installed.ids[instrumentRef]);
             }
         });
 

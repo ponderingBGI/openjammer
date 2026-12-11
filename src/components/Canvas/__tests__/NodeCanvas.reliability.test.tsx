@@ -7,11 +7,6 @@ import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({
-        subscribeSignalLevels: () => () => {},
-    }),
-}));
 
 const observedNodeRoots: Element[] = [];
 let resizeCallback: ResizeObserverCallback | undefined;

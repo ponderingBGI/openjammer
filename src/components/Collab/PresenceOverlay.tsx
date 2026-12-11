@@ -4,15 +4,15 @@
  * A clean, self-contained overlay that renders OTHER peers' live cursors and
  * their selected-node highlights on top of the node canvas. It deliberately
  * does NOT restructure the canvas — it is a sibling layer that reads peer
- * presence from {@link useCollabStore} and the live graph from the graph store.
+ * presence from {@link useCorePresence} and the live graph from the graph store.
  *
  * Coordinates: peer cursors are stored in CANVAS coordinates, so this layer is
  * placed INSIDE the canvas's transformed content (translate+scale), letting
  * cursors line up regardless of pan/zoom. It also filters peers to the canvas
  * level the local user is currently viewing.
  *
- * On the core the peers are the people of the other pages connected to the
- * same engine (`core/corePresence.ts`); otherwise those of the Loro session.
+ * The peers are the people of the other pages connected to the same engine
+ * (`core/corePresence.ts`), here or on another computer.
  *
  * If there is no active session this renders nothing — zero impact on the
  * single-user experience.
@@ -20,23 +20,18 @@
 
 import type { CSSProperties } from 'react';
 import type { Position } from '../../engine/types';
-import { useCollabStore } from '../../store/collabStore';
 import { useCorePresence } from '../../core/corePresenceStore';
 import { useGraphStore, getNodeDimensions } from '../../store/graphStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import './PresenceOverlay.css';
 
 export function PresenceOverlay() {
-    const oldStatus = useCollabStore((s) => s.status);
-    const oldPeers = useCollabStore((s) => s.peers);
-    const coreActive = useCorePresence((s) => s.active);
-    const corePeers = useCorePresence((s) => s.peers);
-    const status = coreActive ? 'connected' : oldStatus;
-    const peers = coreActive ? corePeers : oldPeers;
+    const active = useCorePresence((s) => s.active);
+    const peers = useCorePresence((s) => s.peers);
     const currentViewNodeId = useCanvasNavigationStore((s) => s.currentViewNodeId);
     const nodes = useGraphStore((s) => s.nodes);
 
-    if (status !== 'connected' || peers.length === 0) return null;
+    if (!active || peers.length === 0) return null;
 
     // Only show peers viewing the SAME canvas level as us.
     const visiblePeers = peers.filter((p) => (p.viewNodeId ?? null) === (currentViewNodeId ?? null));

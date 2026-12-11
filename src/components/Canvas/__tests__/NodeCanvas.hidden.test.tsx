@@ -2,8 +2,8 @@
  * The canvas hidden behind another surface and shown again (`CanvasActivity`
  * lets its effects go while hidden). A frame that was
  * waiting when it hid is cancelled; what it would have reset must not keep
- * the next one from being asked for, or the cables' levels and the cursor
- * the others see stop for good once the canvas is back.
+ * the next one from being asked for, or the cursor the others see stops for
+ * good once the canvas is back.
  */
 
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
@@ -14,15 +14,6 @@ import { useCorePresence } from '../../../core/corePresenceStore';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
 
-const levels = new Set<(levels: Map<string, number>) => void>();
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({
-        subscribeSignalLevels: (deliver: (levels: Map<string, number>) => void) => {
-            levels.add(deliver);
-            return () => levels.delete(deliver);
-        },
-    }),
-}));
 
 vi.mock('../../Nodes/NodeWrapper', () => ({
     NodeWrapper: () => null,
@@ -30,14 +21,11 @@ vi.mock('../../Nodes/NodeWrapper', () => ({
 
 /** Frames asked for and not yet run or cancelled. */
 let frames = new Map<number, FrameRequestCallback>();
-let asked = 0;
 
 beforeEach(() => {
     frames = new Map();
-    asked = 0;
     let next = 1;
     vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => {
-        asked += 1;
         frames.set(next, run);
         return next++;
     });
@@ -53,7 +41,6 @@ beforeEach(() => {
 
 afterEach(() => {
     cleanup();
-    levels.clear();
     vi.unstubAllGlobals();
     useCorePresence.setState({ active: false });
 });
@@ -67,20 +54,6 @@ function runFrames() {
 const canvas = (shown: boolean) => <CanvasActivity shown={shown}><NodeCanvas /></CanvasActivity>;
 
 describe('the canvas shown again', () => {
-    it('asks for frames of cable levels again after one was cancelled when it hid', () => {
-        const { rerender } = render(canvas(true));
-        runFrames();
-        act(() => { for (const deliver of levels) deliver(new Map([['a', 0.5]])); });
-        expect(frames.size).toBe(1);
-        act(() => rerender(canvas(false)));
-        expect(frames.size).toBe(0);
-        act(() => rerender(canvas(true)));
-        runFrames();
-        const before = asked;
-        act(() => { for (const deliver of levels) deliver(new Map([['a', 0.7]])); });
-        expect(asked).toBe(before + 1);
-    });
-
     it('publishes the cursor again after its frame was cancelled when it hid', () => {
         const setCursor = vi.fn();
         useCorePresence.setState({ active: true, setCursor });

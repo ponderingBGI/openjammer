@@ -28,12 +28,9 @@ import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { DESKTOP_CAPABILITIES } from '../../../engine/capabilities';
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({
-        subscribeSignalLevels: () => () => {},
-        // `buildMenuCtx` reads the capability seam to gate the add actions.
-        getCapabilities: () => DESKTOP_CAPABILITIES,
-    }),
+vi.mock('../../../engine/capabilities', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../../engine/capabilities')>()),
+    platformCapabilities: () => DESKTOP_CAPABILITIES,
 }));
 
 class ResizeObserverStub {

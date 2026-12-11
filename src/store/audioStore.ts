@@ -1,13 +1,14 @@
 /**
- * Audio Store - Manages audio engine state, keyboard mapping, and mode switching
+ * Audio Store - audio settings the page keeps, keyboard mapping, and mode switching.
+ *
+ * It drives no engine: on the core the keys are played by `core/coreKeys.ts`
+ * and the settings reach the engine through `core/coreAudioSettings.ts`. The
+ * key signals below light the old keyboard faces' keys and the pedal; they
+ * sound nothing (the old engine they drove is gone).
  */
 
 import { create } from 'zustand';
-import { getExecutor } from '../audio/executor';
-import { resumeAudio } from '../audio/audioContext';
 import type { LatencyClassification } from '../core/latency';
-import { getConnectionsForRow, getConnectionsForPedal } from '../utils/connectionActivity';
-import { getMidiVoiceRouter } from '../midi/routing';
 
 // Re-exported for back-compat: the classification type lives in `core/latency`.
 export type { LatencyClassification };
@@ -109,11 +110,11 @@ interface AudioStore {
     releaseKey: (key: string) => void;
     clearActiveKeys: () => void;
 
-    // Keyboard signal emission (triggers notes on connected instruments)
+    // Keyboard signal (lights the pressed key of an old keyboard face)
     emitKeyboardSignal: (keyboardId: string, row: number, keyIndex: number) => void;
     releaseKeyboardSignal: (keyboardId: string, row: number, keyIndex: number) => void;
 
-    // Control signal emission (triggers control down/up on connected instruments)
+    // Control signal (the pedal's state on an old keyboard face)
     emitControlDown: (keyboardId: string) => void;
     emitControlUp: (keyboardId: string) => void;
 
@@ -249,84 +250,26 @@ export const useAudioStore = create<AudioStore>((set, get) => ({
 
     clearActiveKeys: () => set({ activeKeys: new Set() }),
 
-    // Keyboard signal emission
+    // Key signals: the pressed key and the pedal, for the faces that draw them.
     emitKeyboardSignal: (keyboardId, row, keyIndex) => {
-        // Ensure AudioContext is running (user gesture triggered this)
-        resumeAudio().catch(() => { /* ignore - context may not exist yet */ });
-
-        // Track active key for visual feedback
         const keyId = `${keyboardId}-${row}-${keyIndex}`;
         set(state => ({
             activeKeys: new Set(state.activeKeys).add(keyId)
         }));
-
-        // Re-pressing a sustained (held) note must own the voice cleanly: drop
-        // any stale held entry so the sustain flush never double-releases it.
-        // Shares the SAME per-note sustain controller as hardware CC64.
-        getMidiVoiceRouter()?.sustain.onNoteOn(keyboardId, row, keyIndex);
-
-        // Trigger note on connected instruments via the executor with normalized velocity
-        const velocity = get().defaultVelocity;
-        const executor = getExecutor();
-        executor.noteOn(keyboardId, row, keyIndex, velocity);
-
-        // Activate visual feedback on connection cables
-        const connectionIds = getConnectionsForRow(keyboardId, row);
-        connectionIds.forEach(id => executor.activateControlSignal(id));
     },
 
     releaseKeyboardSignal: (keyboardId, row, keyIndex) => {
-        // Remove active key — the physical key is up regardless of sustain, so the
-        // visual feedback always clears.
         const keyId = `${keyboardId}-${row}-${keyIndex}`;
         set(state => {
             const newKeys = new Set(state.activeKeys);
             newKeys.delete(keyId);
             return { activeKeys: newKeys };
         });
-
-        // Per-note sustain: if the spacebar (or CC64) pedal is down for this
-        // input node, HOLD the voice — record it and suppress the engine note-off
-        // (and the cable fade). It releases on pedal-up via applySustain. "A held
-        // note beats a glitch": the player chose to sustain, so we keep sounding.
-        if (getMidiVoiceRouter()?.sustain.onNoteOff(keyboardId, row, keyIndex)) {
-            return;
-        }
-
-        // Release note on connected instruments
-        const executor = getExecutor();
-        executor.noteOff(keyboardId, row, keyIndex);
-
-        // Release visual feedback on connection cables (fades out over 120ms)
-        const connectionIds = getConnectionsForRow(keyboardId, row);
-        connectionIds.forEach(id => executor.releaseControlSignal(id));
     },
 
-    // Sustain pedal (spacebar) — per-note hold via the SAME SustainController as
-    // hardware CC64. Down arms the hold so note-offs are suppressed; up flushes
-    // every held voice with exactly one engine note-off (done inside
-    // router.applySustain). The pedal itself emits no note; it only changes how
-    // releases are handled. `controlDown` remains the UI's visual pedal state.
-    emitControlDown: (keyboardId) => {
-        set({ controlDown: true });
-        getMidiVoiceRouter()?.applySustain(keyboardId, true);
+    emitControlDown: () => set({ controlDown: true }),
 
-        // Activate visual feedback on pedal connection cables
-        const executor = getExecutor();
-        const connectionIds = getConnectionsForPedal(keyboardId);
-        connectionIds.forEach(id => executor.activateControlSignal(id));
-    },
-
-    emitControlUp: (keyboardId) => {
-        set({ controlDown: false });
-        // Flush held voices: applySustain emits one note-off per held voice.
-        getMidiVoiceRouter()?.applySustain(keyboardId, false);
-
-        // Release visual feedback on pedal connection cables
-        const executor = getExecutor();
-        const connectionIds = getConnectionsForPedal(keyboardId);
-        connectionIds.forEach(id => executor.releaseControlSignal(id));
-    },
+    emitControlUp: () => set({ controlDown: false }),
 
     // Keyboard Number Management
     usedKeyboardNumbers: new Set(),

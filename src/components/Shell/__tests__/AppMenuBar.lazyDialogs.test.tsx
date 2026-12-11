@@ -4,16 +4,12 @@
  */
 
 import { act, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { AppMenuBar } from '../AppMenuBar';
 import { useImportReport } from '../../Dialogs/importReportStore';
 import { useCoreRelink } from '../../Dialogs/coreRelinkStore';
 import type { ImportReport } from '../../../core/importOld';
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({ capturePluginStates: vi.fn() }),
-    isTauri: () => false,
-}));
 
 const report: ImportReport = {
     name: 'two-takes',

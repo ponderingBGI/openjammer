@@ -14,10 +14,6 @@ import type { ImportReport } from '../../../core/importOld';
 
 const chunk = vi.hoisted(() => ({ fail: 0, loads: { report: 0, relink: 0 } }));
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({ capturePluginStates: vi.fn() }),
-    isTauri: () => false,
-}));
 
 // A dialog chunk that fails `chunk.fail` times before it loads (a dropped network on a stage).
 vi.mock('../../Dialogs/ImportReportDialog', async (original) => {

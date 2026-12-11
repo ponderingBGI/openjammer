@@ -12,7 +12,6 @@ import { CoreValueHub } from '../../../core/coreValues';
 import { docFromLines } from '../../../core/protocol';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('../../../audio/executor', () => ({ getExecutor: () => ({ capturePluginStates: vi.fn() }), isTauri: () => false }));
 
 const fire = vi.fn(async (_ref: string) => ({ ok: true, lines: [], reasons: [] }));
 const frames: Array<() => void> = [];

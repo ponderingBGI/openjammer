@@ -30,10 +30,9 @@ import type { Position } from '../../../engine/types';
 // --- Mocks -----------------------------------------------------------------
 
 // Deterministic capability seam: desktop row.
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({
-        getCapabilities: () => DESKTOP_CAPABILITIES,
-    }),
+vi.mock('../../../engine/capabilities', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../../engine/capabilities')>()),
+    platformCapabilities: () => DESKTOP_CAPABILITIES,
 }));
 
 // Identity screenToCanvas so the menu's canvas point == its screen point.
