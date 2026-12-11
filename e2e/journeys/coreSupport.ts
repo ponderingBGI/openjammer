@@ -1,0 +1,186 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { completeOnboarding, onboardingOverlay, settleField, tabToOtherSurface, type BootOptions } from './support';
+
+/**
+ * The journeys on the NEW core, in a page: what a browser opens with no
+ * `?core=` once the build holds the engine (`public/core-web`, staged by
+ * `bun run build:core-web`). Nothing of the old engine runs there; the
+ * engine plays in the page's AudioWorklet and keeps the project in the
+ * page's files (docs/browser-core.md).
+ *
+ * The helpers that only read the arrangement and drive the pointer are the
+ * same on both engines and come from `support.ts`; what boots the page, and
+ * what reads the transport, is here. The old helpers stay as they are, for
+ * the old engine's specs, until both go together.
+ */
+export * from './support';
+
+/** The default page: the engine in the page, when the build holds it. */
+export const CORE_PAGE = '/';
+
+/** Whether this build holds the engine for a page. CI stages it (`journeys.yml`, `ci.yml`). */
+export const CORE_STAGED = existsSync(join(import.meta.dirname, '..', '..', 'public', 'core-web', 'index.json'));
+
+/** Skip a core spec when the engine is not staged, as `e2e/core-web.spec.ts` does. */
+export function needsPageCore(): void {
+    test.skip(!CORE_STAGED, 'the engine for a page is not staged: run `bun run build:core-web`');
+}
+
+interface PageSession {
+    hasSnapshot: boolean;
+    patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }> };
+    request(line: string): Promise<{ ok: boolean; lines: Array<{ head: string; rest: string }> }>;
+    edit(lines: string[]): Promise<{ ok: boolean }>;
+}
+
+/** Whether the page runs the engine in the page (its audio node is there for a browser test, `webCore.ts`). */
+export const onPageCore = (page: Page) => page.evaluate(() => '__ojWebCore' in window).catch(() => false);
+
+/** Wait until the page's engine is up and the project it opened has been read into the canvas. */
+export async function pageCoreReady(page: Page): Promise<void> {
+    await expect(page.getByTestId('web-project-name')).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => onPageCore(page), { timeout: 30_000, message: 'the page did not start its own engine' }).toBe(true);
+    await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: PageSession } }).__ojCore?.session.hasSnapshot ?? false).catch(() => false), { timeout: 30_000 })
+        .toBe(true);
+}
+
+/**
+ * Open the default page on the core, and leave its sound running.
+ *
+ * By default the first run is pre-answered, as `support.ts`'s `bootApp` does
+ * it. On the core the first run never opens over a patch with nodes in it,
+ * and a page's first project is the shipped example, so nothing floats over
+ * the stage either way. A browser starts a page's sound on a person's first
+ * touch: a click on the empty top bar is that touch, and changes nothing.
+ */
+export interface CoreBootOptions extends BootOptions {
+    /**
+     * Which project the journey plays in. `empty` (the default) makes a new,
+     * empty project first (File ▸ New Project), so the canvas holds only what
+     * the journey puts there, as the old engine's empty canvas did; `example`
+     * stays on the shipped example a first visit opens, which plays.
+     */
+    project?: 'empty' | 'example';
+}
+
+export async function bootCore(page: Page, options: CoreBootOptions = {}): Promise<void> {
+    const { skipOnboarding = true, firstRun = false, project = 'empty' } = options;
+    if (!firstRun) {
+        await page.addInitScript(() => {
+            try {
+                localStorage.setItem('oj-onboarding-v1', JSON.stringify({ exp: 'pro', goal: 'jam', theme: 'light' }));
+            } catch {
+                /* private mode: the first run does not open on a patch with nodes anyway */
+            }
+        });
+    }
+    await page.goto(CORE_PAGE);
+    await pageCoreReady(page);
+    if (project === 'empty') await openEmptyCoreProject(page);
+    if (!skipOnboarding) return;
+    await touchPage(page);
+}
+
+/** A person's first touch: a click on the top bar, where nothing is. It lets the page's sound start. */
+export async function touchPage(page: Page): Promise<void> {
+    const bar = await page.locator('.oj-topbar').boundingBox();
+    if (!bar) throw new Error('No top bar');
+    await page.mouse.click(bar.x + bar.width * 0.3, bar.y + bar.height / 2);
+    await expect(page.getByTestId('core-audio')).toHaveAttribute('data-state', 'ok', { timeout: 10_000 });
+}
+
+/** The journeys' name for the same boot. */
+export async function activateCore(page: Page): Promise<void> {
+    await bootCore(page);
+}
+
+/** The engine's session in the page, for what only the engine can say. */
+export async function askEngine(page: Page, line: string): Promise<string[]> {
+    return page.evaluate(async (line) => {
+        const session = (window as unknown as { __ojCore?: { session: PageSession } }).__ojCore?.session;
+        if (!session) throw new Error('no engine session in this page');
+        return (await session.request(line)).lines.map((l) => `${l.head} ${l.rest}`);
+    }, line);
+}
+
+/** How many tracks the song in the engine holds. */
+export async function engineTrackCount(page: Page): Promise<number> {
+    return (await askEngine(page, 'song')).filter((l) => /\bnode \S+ track( |$)/.test(l)).length;
+}
+
+/** Open the arrangement from the canvas and start one of the starters, on the core. */
+export async function openCoreStarter(page: Page, starter: 'Paper Sketch' | 'First Light' = 'Paper Sketch'): Promise<void> {
+    await bootCore(page);
+    await showArrangement(page);
+    await page.getByRole('button', { name: new RegExp(`start from '${starter}'`, 'i') }).click();
+    await expect(page.locator('.arrangement-track')).not.toHaveCount(0);
+    // The song is the engine's: wait until it holds what the page shows.
+    await expect.poll(() => engineTrackCount(page), { timeout: 20_000 }).toBe(await page.locator('.arrangement-track').count());
+}
+
+/** The same, under the name the T-list uses, settled for geometry. */
+export async function openCorePaperSketch(page: Page, starter: 'Paper Sketch' | 'First Light' = 'Paper Sketch'): Promise<void> {
+    await openCoreStarter(page, starter);
+    await expect(page.locator('.arrangement-clip')).not.toHaveCount(0);
+    await settleField(page);
+}
+
+/** Show the arrangement: Tab from the stage floor, as a person switches surface. */
+export async function showArrangement(page: Page): Promise<void> {
+    const arrangement = page.locator('[data-surface-root="arrangement"]');
+    if (!(await arrangement.isVisible())) await tabToOtherSurface(page);
+    await expect(arrangement).toBeVisible();
+}
+
+/**
+ * Put one of the arrangement fixtures on the core. The fixture is set on the
+ * page's arrangement, which writes it into the engine's song as any edit is
+ * written; the spec then waits until the engine holds its tracks.
+ */
+export async function loadCoreFixture(page: Page, name: 'denseEdit' | 'firstLight' | 'hundredTracks' | 'pathological'): Promise<void> {
+    await bootCore(page);
+    await page.evaluate((fixture) => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture(fixture), name);
+    await showArrangement(page);
+    await expect(page.locator('.arrangement-track')).not.toHaveCount(0);
+    await expect.poll(() => engineTrackCount(page), { timeout: 30_000 }).toBe(await page.locator('.arrangement-track').count());
+}
+
+/**
+ * The first run on the core: it opens only over an empty patch, so a new
+ * visitor reaches it from a new, empty project (File ▸ New Project), which
+ * the page opens as it opens any project.
+ */
+export async function openEmptyCoreProject(page: Page): Promise<void> {
+    const before = await page.evaluate(() => performance.timeOrigin);
+    await page.locator('.oj-topbar').getByText('File', { exact: true }).click();
+    await page.getByRole('menuitem', { name: /^New Project/ }).click();
+    // Opening a project is a reload of the page (docs/browser-core.md).
+    await expect.poll(() => page.evaluate(() => performance.timeOrigin).catch(() => before), { timeout: 30_000 }).not.toBe(before);
+    await pageCoreReady(page);
+    await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __ojCore: { session: PageSession } }).__ojCore.session.patch.nodes.size).catch(() => -1))
+        .toBe(0);
+}
+
+/** A genuinely new visitor on the core, on an empty project, the first run up. */
+export async function bootCoreFirstRun(page: Page): Promise<void> {
+    await bootCore(page, { firstRun: true, skipOnboarding: false, project: 'empty' });
+    await expect(onboardingOverlay(page)).toHaveCount(1, { timeout: 30_000 });
+}
+
+/** A new visitor straight onto a canvas whose rig came from the first run's answers. */
+export async function openCoreSongRig(page: Page): Promise<void> {
+    await bootCoreFirstRun(page);
+    await completeOnboarding(page, { goal: 'Build a beat' });
+}
+
+/**
+ * The transport on the core says Pause while it rolls (it parks where it
+ * stands, `TransportPillHost`); the old engine said Stop.
+ */
+export async function isRolling(page: Page): Promise<boolean> {
+    return (await page.locator('.oj-transport__play').getAttribute('aria-label')) === 'Pause';
+}
