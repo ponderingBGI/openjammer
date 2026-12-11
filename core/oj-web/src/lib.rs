@@ -1403,6 +1403,41 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_added_while_playing_runs_before_the_block_that_hears_it() {
+        // Added while the patch plays, a node on a clock of its own or on a
+        // job's runs once for no frames before the next block of sound, as
+        // at the start, so the tone it drives reads its value, not zero.
+        for (kind, module) in [("t.slow", 1), ("t.job", 2)] {
+            let mut s = Session::new();
+            for kind in [
+                "kind t.tone\nin level value\nout audio stream",
+                "kind t.slow\nclock own\nin rate value default=1 min=1 max=1000\nout value value",
+                "kind t.job\nclock job\nin seed value\nout value value",
+            ] {
+                assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+            }
+            assert_eq!(s.say("module t.tone 65536 8", 0), "module 0\nok");
+            assert_eq!(s.say("module t.slow 65536 8", 0), "module 1\nok");
+            assert_eq!(s.say("module t.job 65536 8", 0), "module 2\nok");
+            assert_eq!(s.say("load\nnode tone t.tone", 0), "ok");
+            assert_eq!(s.say("run 48000", 0), "ok");
+            block(&mut s);
+            block(&mut s);
+            assert!(s.say(&format!("node new {kind}"), 0).ends_with("ok"));
+            assert!(s.say("wire new.value -> tone.level", 0).ends_with("ok"));
+            s.run(BLOCK);
+            let mut calls = Vec::new();
+            while let Some(todo) = s.stage().todo() {
+                if todo[0] == 2 {
+                    calls.push((todo[1], todo[4]));
+                }
+            }
+            assert_eq!(calls.first(), Some(&(module, 0)), "{kind}: {calls:?}");
+            assert!(calls.contains(&(0, BLOCK as u32)), "{kind}: {calls:?}");
+        }
+    }
+
+    #[test]
     fn a_kind_with_no_ports_may_be_made_of_a_patch() {
         let mut s = Session::new();
         assert_eq!(
