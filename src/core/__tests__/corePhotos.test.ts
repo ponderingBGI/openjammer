@@ -10,11 +10,16 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const web = vi.hoisted(() => ({ on: false }));
+/** Whether the page runs its own engine; `null` asks the real switch, as a page loaded at an address does. */
+const web = vi.hoisted(() => ({ on: false as boolean | null }));
 const toasts = vi.hoisted(() => ({ warning: vi.fn() }));
-vi.mock('../coreSwitch', async (original) => ({ ...(await original<typeof import('../coreSwitch')>()), inWebCore: () => web.on }));
+vi.mock('../coreSwitch', async (original) => {
+    const real = await original<typeof import('../coreSwitch')>();
+    return { ...real, inWebCore: () => web.on ?? real.inWebCore() };
+});
 vi.mock('sonner', () => ({ toast: toasts }));
 
+import { _resetCoreModeForTests } from '../coreSwitch';
 import { _forgetToldForTests, fedFromOutside, addReference, dropPhotosOnCanvas, dropTakeOnCanvas, fetchTakes, goBackToTake, keepTake, removeReference, takeThumb } from '../corePhotos';
 import type { CoreGraphBinding, CoreNotice } from '../coreGraph';
 import type { CoreAnswer } from '../CoreSession';
@@ -89,7 +94,12 @@ beforeEach(() => {
     _forgetToldForTests();
     toasts.warning.mockClear();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, '', '/');
+    _resetCoreModeForTests();
+});
 
 describe('a reference', () => {
     it('is sent, added unrecorded, read, then wired as one step with the add', async () => {
@@ -287,5 +297,24 @@ describe('photos dropped on the canvas', () => {
         expect(fake.raw.session.keepBlob).not.toHaveBeenCalled();
         expect(toasts.warning).toHaveBeenCalledTimes(1);
         expect(toasts.warning.mock.calls[0]![0]).toBe('Photos need the desktop app');
+    });
+
+    it('in a browser page with no ?core=, which now runs the page\'s engine when the build holds it: the same', async () => {
+        web.on = null;
+        vi.stubGlobal('__OJ_CORE_WEB_STAGED__', true);
+        window.history.replaceState(null, '', '/');
+        _resetCoreModeForTests();
+        const fake = fakeBinding([]);
+        expect(await dropPhotosOnCanvas(fake.binding, [photo(), photo()], { x: 0, y: 0 })).toEqual([]);
+        expect(await dropPhotosOnCanvas(fake.binding, [photo()], { x: 0, y: 0 })).toEqual([]);
+        expect(fake.raw.session.keepBlob).not.toHaveBeenCalled();
+        expect(fake.raw.applyEdit).not.toHaveBeenCalled();
+        expect(toasts.warning).toHaveBeenCalledTimes(1);
+        // `?core=old` there is the old engine: not a page's core, so it is not told.
+        window.history.replaceState(null, '', '/?core=old');
+        _resetCoreModeForTests();
+        _forgetToldForTests();
+        await dropPhotosOnCanvas(fake.binding, [photo()], { x: 0, y: 0 });
+        expect(toasts.warning).toHaveBeenCalledTimes(1);
     });
 });

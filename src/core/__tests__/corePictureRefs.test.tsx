@@ -452,6 +452,33 @@ describe('the takes strip', () => {
     });
 });
 
+describe('picture.banana (Gemini) gets what picture.codex gets', () => {
+    /** What a person sees and can do on a card of `kind`: its slots, its takes, and going back. */
+    async function seen(kind: string, model: string) {
+        // A take as the engine records it: every input, the kind's own model default too.
+        const take = (n: number, prompt: string) =>
+            `gen k${n} at=${n} seconds=1 kind=${kind} in.prompt="${prompt}" in.image=picture:${pics[3]} in.image2=picture:- in.image3=picture:- in.image4=picture:- in.shape="square" in.take=1 in.model="${model}" in.wait=300 via.image=blob:${H1}:p out.picture=picture:${pics[n]}:9x9`;
+        results = [take(1, 'a kite'), take(0, 'a boat')];
+        await card([`node gen ${kind} prompt="a kite" shape="square" take=1`, `node p picture.file file=blob:${H1}`, 'wire p.picture -> gen.image']);
+        await vi.waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(2));
+        const slots = [...document.querySelectorAll<HTMLElement>('[data-picture-slot]')].map((el) => `${el.dataset.pictureSlot}:${el.dataset.slotState}`);
+        const takes = screen.getAllByRole('option').map((o) => o.dataset.takeState);
+        const plus = screen.queryByRole('button', { name: 'Add a reference' }) !== null;
+        fireEvent.click(screen.getAllByRole('option')[1]!);
+        const goneBack = (flows.goBackToTake.mock.calls.at(-1)?.[3] as { key: string } | undefined)?.key;
+        await vi.waitFor(() => expect((screen.getByRole('textbox', { name: 'gen prompt' }) as HTMLTextAreaElement).value).toBe('a boat'));
+        cleanup();
+        return { slots, takes, plus, goneBack };
+    }
+
+    it('the same slots, the same takes with the ring on the one shown, and going back alike', async () => {
+        const codex = await seen('picture.codex', '');
+        expect(codex).toEqual({ slots: ['image:filled', 'image2:empty'], takes: ['shown', 'take'], plus: true, goneBack: 'k0' });
+        // Its model has a default of its own; a take made with it is still the one shown.
+        expect(await seen('picture.banana', 'gemini-4-neon-low')).toEqual(codex);
+    });
+});
+
 describe('a Photo', () => {
     async function photoCard(lines: string[], said?: string) {
         if (said !== undefined) session.values.set('p.said', said);
