@@ -445,7 +445,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const pictureGenerator = onCoreCard ? generatorOf(coreKind) : null;
     const photo = onCoreCard && coreKind.id === PHOTO_KIND;
     const isSlot = (portId: string) => pictureGenerator !== null && pictureGenerator.images.some((port) => port.name === portId);
-    const inputPorts = node.ports.filter(p => p.direction === 'input' && onFace(p.id) && !isSlot(p.id));
+    // The words' socket sits at the field's left edge: the field says the input, wired or typed, once.
+    const onField = (portId: string) => pictureGenerator !== null && portId === pictureGenerator.prompt.name;
+    const inputPorts = node.ports.filter(p => p.direction === 'input' && onFace(p.id) && !isSlot(p.id) && !onField(p.id));
     const onPictureRow = (portId: string) => (pictureGenerator !== null && (portId === pictureGenerator.picture.name || portId === pictureGenerator.said?.name)) || Boolean(photo);
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id));
 
@@ -496,6 +498,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         headerTitle
     );
 
+    const coreForHeader = coreKind && !pictureGenerator ? coreParts() : null;
+    const downstreamMake = coreForHeader ? <coreForHeader.CoreMakeDownstream nodeId={node.id} /> : null;
+
     const renderNodeContent = () => {
         // The core's parts come with its lazy chunk (`core/coreMode.ts`), loaded before a kind can resolve.
         const core = coreKind ? coreParts() : null;
@@ -511,8 +516,11 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         if (dynamic && node.pluginId && generator) {
             const shownOutputs = outputs.filter((port) => port.name !== generator.picture.name && port.name !== generator.said?.name && !JOB_OUTPUTS.has(port.name));
             const sockets = node.ports.filter((port) => port.direction === 'output' && onPictureRow(port.id)).map((port) => renderPort({ ...port, hideExternalLabel: true }, 'output'));
-            const slots = new Set(generator.images.map((port) => port.name));
-            return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={manifestForDynamic(node.pluginId, dynamic)} sockets={sockets} socket={slotSocket} /><CoreDrivenList node={node} kind={coreKind} skip={slots} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
+            const promptPort = node.ports.find((port) => port.direction === 'input' && port.id === generator.prompt.name && onFace(port.id));
+            const promptSocket = promptPort ? renderPort({ ...promptPort, hideExternalLabel: true }, 'input') : undefined;
+            // What the card shows itself is not listed again: its references, as slots, and its words, in the field.
+            const own = new Set([...generator.images.map((port) => port.name), generator.prompt.name]);
+            return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={manifestForDynamic(node.pluginId, dynamic)} sockets={sockets} promptSocket={promptSocket} socket={slotSocket} /><CoreDrivenList node={node} kind={coreKind} skip={own} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
         }
         // A Photo: the picture alone, its sockets on the frame's edge.
         if (dynamic && photo) {
@@ -523,7 +531,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 if (port.id === 'picture') return socket;
                 return <span key={port.id} className="core-photo-card__more-socket" data-socket-at-rest={hasConnection(port.id) ? 'shown' : 'hidden'}>{socket}</span>;
             });
-            return <><core.CorePhotoCard node={node} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /><core.CoreMakeDownstream nodeId={node.id} /></>;
+            return <><core.CorePhotoCard node={node} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /></>;
         }
         if (dynamic && node.pluginId) {
             return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
@@ -677,7 +685,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             <NodeShell
                 title={headerTitleNode}
                 nodeType={hosted?.vendor || hostedDescriptor?.vendor || (CATEGORY_CHIP[node.category] === false ? undefined : node.category)}
-                headerAction={hosted ? <Hint {...HINTS.pluginWindow} hint={corePlugin?.editor ? 'Close plugin window' : 'Open plugin window'}><button
+                headerAction={<>
+                    {/* A node whose changes a worker's job below has not made yet: one small Make, in the header,
+                        so the node keeps its height and its wires stay where they are when it comes and goes. A
+                        Picture card has its own Make. */}
+                    {downstreamMake}
+                    {hosted ? <Hint {...HINTS.pluginWindow} hint={corePlugin?.editor ? 'Close plugin window' : 'Open plugin window'}><button
                     type="button"
                     className="oj-node__window"
                     aria-label={`${corePlugin?.editor ? 'Close' : 'Open'} ${hosted.name} window`}
@@ -686,6 +699,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                     onMouseDown={(event) => event.stopPropagation()}
                     onClick={(event) => { event.stopPropagation(); void toggleEditor(node.id); }}
                 ><span aria-hidden="true">↗</span></button></Hint> : hostedDescriptor?.has_gui ? <button type="button" className="oj-node__window" aria-label={`${pluginWindowOpen ? 'Close' : 'Open'} ${hostedDescriptor.name} window`} aria-pressed={pluginWindowOpen} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); if (!isTauri()) return; if (pluginWindowOpen) void getInvoke()?.('plugin_window_shell_close', { label: `plugin-${node.id.replace(/[^a-zA-Z0-9]/g, '-')}` }); else void getInvoke()?.('plugin_window_shell_open', { nodeId: node.id, projectId: 'current', pluginName: hostedDescriptor.name, owner: headerTitle, hasGui: hostedDescriptor.has_gui }); setPluginWindowOpen(!pluginWindowOpen); }}><span aria-hidden="true">↗</span></button> : undefined}
+                </>}
                 selected={isSelected}
                 dragging={isDragging}
                 agentPending={isAgentPending}

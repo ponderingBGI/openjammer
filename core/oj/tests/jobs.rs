@@ -1868,6 +1868,8 @@ fn the_hash_of_a_large_photo_is_made_beside_the_engine_and_said_in_its_turn() {
         let word = line.split(' ').find_map(|w| w.strip_prefix("underruns="));
         word.unwrap().parse().unwrap()
     };
+    // A worker's job waits for a press (step 5c3): pressed once, it makes the take.
+    assert!(serving.tell(&place, "make gen").ok);
     // The take from the photo names the hash of its picture.
     let take = || {
         let out = serving.tell(&place, "results gen 1").out;

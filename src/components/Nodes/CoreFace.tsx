@@ -10,8 +10,8 @@
  * - Saving and making are two things (`coreConfirm.ts`): a change is sent at
  *   once and runs no worker's job; Enter in a field, or on a focused dial, is
  *   also the confirm, `make <node>`, which makes every worker's job this node
- *   feeds. When one of those waits for a press, the node shows one small Make
- *   ({@link CoreMakeDownstream}).
+ *   feeds. When one of those waits for a press, the node's header shows one
+ *   small Make ({@link CoreMakeDownstream}, placed by `NodeWrapper`).
  * - A `bytes` input (a sampler's zone, a SoundFont, an impulse response) is a
  *   well: drop a file on it or choose one, and it becomes a blob the engine
  *   keeps; a blob the patch names whose bytes are not here can be supplied.
@@ -308,7 +308,6 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
         </div>}
         <CoreDrivenList node={node} kind={kind} />
         {kind.plugin && <CorePluginFace node={node} kind={kind} driven={driven} />}
-        <CoreMakeDownstream nodeId={node.id} />
     </div>;
 }
 

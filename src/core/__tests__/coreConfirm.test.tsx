@@ -8,7 +8,8 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CoreFace } from '../../components/Nodes/CoreFace';
+import { NodeShell } from '@openjammer/oj-ui';
+import { CoreFace, CoreMakeDownstream } from '../../components/Nodes/CoreFace';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
 import { useCoreRuntime } from '../coreRuntime';
@@ -76,7 +77,8 @@ function face(id: string) {
     const node = projectGraph(model, emptyOverlay()).nodes.get(id)!;
     const kind = KINDS.get(model.patch.nodes.get(id)!.kind)!;
     const manifest = manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind));
-    return render(<CoreFace node={node} manifest={manifest} kind={kind} />);
+    // As `NodeWrapper` draws a core node: the face in the body, the small Make in the header.
+    return render(<NodeShell title={id} headerAction={<CoreMakeDownstream nodeId={id} />}><CoreFace node={node} manifest={manifest} kind={kind} /></NodeShell>);
 }
 
 beforeEach(() => {
@@ -193,6 +195,9 @@ describe('the Make control on a node whose downstream is behind', () => {
         tell('job one waiting press');
         tell('job box/gen waiting press');
         const make = screen.getByRole('button', { name: 'words: Make' });
+        // In the header, so the node does not grow when it comes.
+        expect(make.closest('.oj-node__header')).not.toBeNull();
+        expect(container.querySelector('.oj-node__content [data-core-make]')).toBeNull();
         // Icon only: a glyph, no words.
         expect(make.textContent).toBe('');
         expect(make.querySelector('svg')).not.toBeNull();

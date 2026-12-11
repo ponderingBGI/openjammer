@@ -235,6 +235,42 @@ describe('the Picture card', () => {
         expect(setInput).toHaveBeenCalledWith('gen', 'take', '3', 'Another take');
     });
 
+    it('says a wired prompt once: the field reads the words the wire brings, quietly, with one link mark naming where from; Enter still makes', async () => {
+        session.values.set('words.text', '"a lighthouse in fog"');
+        const socket = <span className="oj-port" data-node-id="gen" data-port-id="prompt" />;
+        const model: CoreModel = { kinds: KINDS, patch: docFromLines(['node words text.join', 'node gen picture.openai take=2', 'wire words.text -> gen.prompt']), layout: docFromLines([]) };
+        session.patch = model.patch;
+        const node = projectGraph(model, emptyOverlay()).nodes.get('gen')!;
+        const kind = KINDS.get('picture.openai')!;
+        const { container } = render(<CorePictureCard node={node} kind={kind} generator={generatorOf(kind)!} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} promptSocket={socket} />);
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        const field = prompt() as HTMLTextAreaElement;
+        // The real words, not an arrow and a name; read only, not disabled, so it can be focused and Enter makes.
+        expect(field.value).toBe('a lighthouse in fog');
+        expect(field.readOnly).toBe(true);
+        expect(field.disabled).toBe(false);
+        expect(field.classList.contains('is-wired')).toBe(true);
+        expect(field.getAttribute('placeholder')).toBe('');
+        expect(container.textContent).not.toContain('←');
+        // Typing changes nothing there.
+        fireEvent.change(field, { target: { value: 'something else' } });
+        expect(field.value).toBe('a lighthouse in fog');
+        // One link mark, its hint naming the source.
+        const links = container.querySelectorAll<HTMLElement>('[data-picture-link]');
+        expect(links).toHaveLength(1);
+        expect(links[0]!.dataset.pictureLink).toBe('words.text');
+        expect(screen.getByRole('img', { name: 'Words from words.text' })).toBe(links[0]);
+        fireEvent.mouseEnter(links[0]!);
+        fireEvent.focus(links[0]!);
+        expect(getHintState().target?.hint).toBe('Words from words.text');
+        // The input's socket is the field's own, at its edge.
+        expect(container.querySelector('.core-picture-card__field [data-picture-in-socket] [data-port-id="prompt"]')).not.toBeNull();
+        fireEvent.keyDown(field, { key: 'Enter' });
+        expect(setInput).toHaveBeenCalledWith('gen', 'take', '3', 'Another take');
+    });
+
     it('draws a small picture in the empty frame, with no words in it', async () => {
         const { container } = await card(['node gen picture.openai']);
         const frame = container.querySelector<HTMLElement>('.core-picture-card__frame')!;

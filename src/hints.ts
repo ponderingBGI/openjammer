@@ -113,6 +113,8 @@ export const HINTS = {
     // ── The Picture card (generator kinds) ──────────────────────────────────
     pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },
     picturePrompt: { hint: 'What to make', keys: 'Enter', explain: 'Enter makes the picture. Shift+Enter starts a new line.' },
+    // A wired prompt's link mark: `{from}` is the output the words come from.
+    pictureWired: { hint: 'Words from {from}', explain: 'A wire brings these words. Change them where they come from; Enter here makes the picture.' },
     pictureMake: { hint: 'Make', keys: 'Enter', explain: 'Makes the picture. With the same words, it makes another take.' },
     pictureNoWords: { hint: 'Describe a picture first', explain: 'Type what to make, then press Make.' },
     pictureBusy: { hint: 'Making', explain: 'Seconds so far. The last picture stays until the new one comes.' },

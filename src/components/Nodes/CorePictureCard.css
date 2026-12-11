@@ -60,13 +60,21 @@
     align-items: center;
     justify-content: center;
     outline: none;
-    transition: opacity var(--motion-fast);
+    /* Colour coming back is the picture being made: a little slower than a hover, so it is seen. */
+    transition: filter 320ms ease-out;
 }
 
-/* Behind: the inputs changed and the picture is not made for them yet. The last picture stays, quietly
-   dimmed (no text, no mark); made, or answered from a kept one, it is at full strength again. */
+/* Behind: the inputs changed and the picture is not made for them yet. The last picture stays, its colour
+   drained and a touch dimmer (no text, no mark), which reads on either theme and never as a pale picture;
+   made, or answered from a kept one, its colour returns. */
 .core-picture-card__frame[data-behind] .core-picture-card__picture {
-    opacity: 0.55;
+    filter: grayscale(0.9) brightness(0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .core-picture-card__picture {
+        transition: none;
+    }
 }
 
 .core-picture-card__picture:focus-visible {
@@ -262,8 +270,48 @@
     gap: var(--space-xs);
 }
 
+/* The words' field, with its input's socket at its left edge (as a reference slot is its own socket). */
+.core-picture-card__field {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+}
+
+.core-picture-card__in-socket {
+    position: absolute;
+    top: 50%;
+    left: -23px;
+    transform: translateY(-50%);
+    display: flex;
+    z-index: 1;
+}
+
+/* Wired: the words the wire brings, read here and changed where they come from. Quieter than typed words. */
+.core-picture-card__prompt.oj-input.is-wired {
+    padding-right: 28px;
+    color: var(--text-secondary);
+    background: var(--bg-tertiary);
+    cursor: default;
+}
+
+.core-picture-card__link {
+    position: absolute;
+    right: 8px;
+    bottom: 9px;
+    display: flex;
+    color: var(--text-muted);
+    border-radius: var(--radius-sm);
+}
+
+.core-picture-card__link:focus-visible {
+    outline: 2px solid var(--picture-focus);
+    outline-offset: 2px;
+}
+
 .core-picture-card__prompt.oj-input {
     flex: 1 1 auto;
+    width: 100%;
     min-width: 0;
     min-height: 32px;
     max-height: calc(4 * 1.4em + 14px);

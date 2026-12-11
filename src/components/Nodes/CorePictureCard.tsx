@@ -115,6 +115,8 @@ const SHAPE_HINTS = { square: HINTS.pictureSquare, wide: HINTS.pictureWide, tall
 const STOP_GLYPH = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor" /></svg>;
 
 /** Live: a small bolt, the generator answering as fast as the hands move. */
+/** A wire brings the words: two links of a chain. */
+const LINK_GLYPH = svg(<><path d="M6.6 9.4l2.8-2.8" /><path d="M7.3 4.6l1-1a2.6 2.6 0 013.7 3.7l-1 1" /><path d="M8.7 11.4l-1 1a2.6 2.6 0 01-3.7-3.7l1-1" /></>, 12);
 const LIVE_GLYPH = svg(<path d="M9 1.8L3.8 9h3.8l-.8 5.2L12.2 7H8.4L9 1.8z" />, 12);
 
 const MORE_GLYPH = svg(<><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" /><path d="M5.5 3v3M10.5 6.5v3M7 10v3" /></>);
@@ -310,10 +312,12 @@ function MoreSettings({ node, manifest, kind, generator, driven }: { node: Graph
 
 // ---- the card ---------------------------------------------------------------------------
 
-export const CorePictureCard = memo(function CorePictureCard({ node, kind, generator, manifest, sockets, socket }: {
+export const CorePictureCard = memo(function CorePictureCard({ node, kind, generator, manifest, sockets, promptSocket, socket }: {
     node: GraphNode; kind: Kind; generator: Generator; manifest: PluginManifest;
     /** The output sockets (the picture, `said`), drawn on the picture's own row at the frame's right edge. */
     sockets?: ReactNode;
+    /** The words' input socket, drawn at the field's left edge, at the field's height. */
+    promptSocket?: ReactNode;
     /** What makes a reference slot the socket of its input, for wires (`NodeWrapper`). */
     socket?: SocketProps;
 }) {
@@ -335,6 +339,9 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     });
     const busyOut = useCoreValue(generator.job ? `${node.id}.busy` : null);
     const { live, job, jobs } = useCoreJob(generator.job ? node.id : null);
+    // A wired prompt: the field shows the words the wire brings (quoted, as a patch writes a text).
+    const wiredValue = useCoreValue(promptFrom ?? null);
+    const wiredWords = wiredValue === undefined ? '' : unquoteText(wiredValue);
     const saidValue = useCoreValue(generator.said ? `${node.id}.${generator.said.name}` : null);
     // A text output's value comes quoted, as a patch writes it.
     const said = saidValue === undefined ? undefined : unquoteText(saidValue);
@@ -354,7 +361,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         // The field grows with its words, to a few lines (the CSS caps it).
         element.style.height = 'auto';
         element.style.height = `${element.scrollHeight}px`;
-    }, [draft]);
+    }, [draft, wiredWords, promptFrom]);
 
     // ---- shape: chosen here, set with the words on Make
     const engineShape = heldShape(generator, data);
@@ -674,19 +681,29 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
             />
         </>}
         <div className="core-picture-card__ask">
-            <Hint {...HINTS.picturePrompt}>
-                <textarea
-                    ref={field}
-                    className="core-picture-card__prompt oj-input"
-                    rows={1}
-                    aria-label={`${node.id} prompt`}
-                    placeholder={promptFrom ? `← ${promptFrom}` : 'Describe a picture'}
-                    value={promptFrom ? '' : draft}
-                    disabled={Boolean(promptFrom)}
-                    onChange={(event) => setDraft(event.target.value)}
-                    onKeyDown={onKey}
-                />
-            </Hint>
+            {/* One field, the input's own socket at its left edge: wired, it reads what the wire brings, quietly, and Enter in it still makes. */}
+            <div className="core-picture-card__field" data-picture-wired={promptFrom || undefined}>
+                {promptSocket && <div className="core-picture-card__in-socket" data-picture-in-socket>{promptSocket}</div>}
+                <Hint {...HINTS.picturePrompt}>
+                    <textarea
+                        ref={field}
+                        className={`core-picture-card__prompt oj-input${promptFrom ? ' is-wired' : ''}`}
+                        rows={1}
+                        aria-label={`${node.id} prompt`}
+                        aria-description={promptFrom ? HINTS.pictureWired.hint.replace('{from}', promptFrom) : undefined}
+                        placeholder={promptFrom ? '' : 'Describe a picture'}
+                        value={promptFrom ? wiredWords : draft}
+                        readOnly={Boolean(promptFrom)}
+                        onChange={(event) => {
+                            if (!promptFrom) setDraft(event.target.value);
+                        }}
+                        onKeyDown={onKey}
+                    />
+                </Hint>
+                {promptFrom && <Hint hint={HINTS.pictureWired.hint.replace('{from}', promptFrom)} explain={HINTS.pictureWired.explain}>
+                    <span className="core-picture-card__link" role="img" aria-label={HINTS.pictureWired.hint.replace('{from}', promptFrom)} tabIndex={0} data-picture-link={promptFrom}>{LINK_GLYPH}</span>
+                </Hint>}
+            </div>
             {/* Not ready, it stays focusable (aria-disabled), so a keyboard user hears why. */}
             <div className="core-picture-card__make-group" data-live={latched || undefined}>
                 {canStop
