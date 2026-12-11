@@ -96,6 +96,9 @@ import {
 
 const log = logger('core');
 
+/** How often a long edit's ops are drawn while it is under way (see `echo` in {@link attachCoreGraph}). */
+const ECHOES_DRAWN_EVERY_MS = 250;
+
 /** The store actions this binding replaces while attached. */
 const REPLACED = [
     'addNode', 'removeNode', 'updateNodePosition', 'moveNodes', 'updateNodeData', 'updateNodePorts', 'renamePort',
@@ -320,8 +323,15 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     // ---- the projection -------------------------------------------------------
 
     const stats = { reprojects: 0, reprojectMs: 0, maxReprojectMs: 0 };
+    /** Set while the echoes of an edit under way wait to be drawn (see `echo`). */
+    let echoed: ReturnType<typeof setTimeout> | null = null;
     const reproject = () => {
         scheduled = false;
+        // What waited for the end of an edit is drawn now too.
+        if (echoed !== null) {
+            clearTimeout(echoed);
+            echoed = null;
+        }
         if (detached) return;
         const started = performance.now();
         const state = store.getState();
@@ -356,6 +366,24 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (scheduled || detached) return;
         scheduled = true;
         queueMicrotask(reproject);
+    };
+    /**
+     * The engine's word that it took an op of an edit still under way: the
+     * whole edit is drawn once, when it ends (`settled`), not once per op.
+     * Drawing the canvas costs in proportion to the patch, and a song's
+     * track is eleven ops: drawn per op, building a song took a time in
+     * proportion to the square of its size. A long edit is still drawn at
+     * least every {@link ECHOES_DRAWN_EVERY_MS}.
+     */
+    const echo = () => {
+        if (echoed !== null || detached) return;
+        echoed = setTimeout(drawEchoes, ECHOES_DRAWN_EVERY_MS);
+    };
+    const drawEchoes = () => {
+        if (echoed === null) return;
+        clearTimeout(echoed);
+        echoed = null;
+        schedule();
     };
 
     const registerKinds = () => {
@@ -478,10 +506,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (snapshot.layoutProblem) notice({ level: 'problem', text: `the layout cannot be read: ${snapshot.layoutProblem}` });
             schedule();
         }),
-        session.on('op', (op) => {
+        session.on('op', (op, _line, echoOfEdit) => {
             if (op.op === 'node' || op.op === 'kind') readGroups();
-            schedule();
+            if (echoOfEdit) echo();
+            else schedule();
         }),
+        session.on('settled', drawEchoes),
         session.on('inside', (_kind, line) => {
             if (/^(node|kind) /.test(line)) readGroups();
             schedule();
@@ -496,7 +526,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         useCanvasNavigationStore.subscribe((state, before) => {
             if (state.currentViewNodeId !== before.currentViewNodeId && state.currentViewNodeId) void readDownTo(state.currentViewNodeId);
         }),
-        session.on('layout', schedule),
+        session.on('layout', (_op, _line, echoOfEdit) => (echoOfEdit ? echo() : schedule())),
         // A node inside a group is named as it is on the canvas (`g/gen`), as the engine says it.
         session.on('failed', (text) => notice({ level: 'failed', text, node: text.split(/[\s:']/).find((word) => word !== '' && isNodeHere(word)) })),
         session.on('problem', (text) => notice({ level: 'problem', text })),
@@ -1404,6 +1434,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
         detach() {
             detached = true;
+            if (echoed !== null) clearTimeout(echoed);
+            echoed = null;
             waitingToSettle.clear();
             waitingMoves.length = 0;
             useHistoryStore.setState(historyActions);

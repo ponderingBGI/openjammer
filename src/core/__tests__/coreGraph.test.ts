@@ -108,6 +108,26 @@ afterEach(() => {
 });
 
 describe('the graph binding', () => {
+    it('draws an edit of many ops once, when it ends, and an op from elsewhere at once', async () => {
+        const { engine, session, binding: b } = await attach();
+        await turn();
+        const before = b.stats.reprojects;
+        // A song's track is eleven ops: drawn per op, building a song took a time
+        // in proportion to the square of its size.
+        const lines = Array.from({ length: 10 }, (_, i) => `set lfo.rate ${i + 2}`);
+        expect((await session.edit(lines)).ok).toBe(true);
+        await turn();
+        expect(b.stats.reprojects - before).toBe(1);
+        expect(session.patch.nodes.get('lfo')?.sets.get('rate')).toBe('11');
+
+        // Another canvas's op is no echo of an edit here: drawn in the next microtask, as before.
+        const drawn = b.stats.reprojects;
+        engine.say(['op set lfo.rate 9']);
+        await Promise.resolve();
+        expect(b.stats.reprojects - drawn).toBe(1);
+        expect(session.patch.nodes.get('lfo')?.sets.get('rate')).toBe('9');
+    });
+
     it('waits for an edit still being answered before an undo moves the history', async () => {
         const { engine, binding: b } = await attach();
         await b.setInput('lfo', 'rate', '2', 'A');
