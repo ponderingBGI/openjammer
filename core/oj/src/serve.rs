@@ -740,6 +740,8 @@ struct Service {
     saves_taken: u64,
     /// The same for the song file beside it.
     song_text: Arc<Mutex<String>>,
+    song_saves: Arc<AtomicU64>,
+    song_saves_taken: u64,
     patch: Patch,
     library: Library,
     specs: Kinds,
@@ -1187,6 +1189,7 @@ pub fn serve(
     let text = Arc::new(Mutex::new(text));
     let song_text = Arc::new(Mutex::new(song_text));
     let saves = Arc::new(AtomicU64::new(0));
+    let song_saves = Arc::new(AtomicU64::new(0));
     greet_at(door, tx.clone(), secret.clone(), false);
     let web = web_door(path);
     if let Some(address) = &options.ws {
@@ -1205,7 +1208,7 @@ pub fn serve(
         path.clone(),
         options.kinds.clone(),
         [text.clone(), song_text.clone()],
-        saves.clone(),
+        [saves.clone(), song_saves.clone()],
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
         tx.clone(),
     );
@@ -1226,6 +1229,8 @@ pub fn serve(
         saves,
         saves_taken: 0,
         song_text,
+        song_saves,
+        song_saves_taken: 0,
         patch: loaded.patch,
         library: loaded.library,
         running: specs.clone(),
@@ -1669,7 +1674,7 @@ fn look_at_files(
     path: PathBuf,
     extra: Vec<PathBuf>,
     [known, song_known]: [Arc<Mutex<String>>; 2],
-    saves: Arc<AtomicU64>,
+    [saves, song_saves]: [Arc<AtomicU64>; 2],
     mut kinds_were: Vec<(PathBuf, u64, Option<SystemTime>)>,
     tx: Sender<Said>,
 ) {
@@ -1734,6 +1739,7 @@ fn look_at_files(
         let mut known = song_known.lock().unwrap_or_else(|e| e.into_inner());
         if let Ok(Some(text)) = saved(&song, &known) {
             known.clone_from(&text);
+            song_saves.fetch_add(1, Ordering::SeqCst);
             drop(known);
             if tx.send(Said::Song).is_err() {
                 return;
@@ -4168,22 +4174,26 @@ impl Service {
                 }
             }
             // The song as it is known now: an op since the save was read
-            // holds the save and is newer than it.
+            // took the save in first and is newer than it, so there is
+            // nothing left to take over, as for the patch.
             Said::Song => {
-                let text = self
-                    .song_text
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
+                let text = {
+                    let known = self.song_text.lock().unwrap_or_else(|e| e.into_inner());
+                    let saves = self.song_saves.load(Ordering::SeqCst);
+                    let behind = saves != self.song_saves_taken;
+                    self.song_saves_taken = saves;
+                    behind.then(|| known.clone())
+                };
                 let name = crate::timeline::file(&self.path).display().to_string();
-                match oj_timeline::song::read(&name, &text) {
-                    Ok(song) => {
+                match text.map(|text| oj_timeline::song::read(&name, &text)) {
+                    None => {}
+                    Some(Ok(song)) => {
                         let song = crate::timeline::Song::from_patch(&song);
                         self.player.sandbox.set_song(song);
                         self.sounds_due = true;
                         self.tell_all("song reloaded");
                     }
-                    Err(problems) => {
+                    Some(Err(problems)) => {
                         for problem in problems {
                             self.tell_all(&format!("problem {problem}"));
                         }
@@ -5460,7 +5470,14 @@ impl Service {
         // with these ops, and that is a save to tell as well.
         let mut ours = known.clone();
         crate::add_ops(&mut ours, ops);
-        let unseen = unseen.is_some() || ours != text;
+        // And a save the thread that looks at files has read, whose word
+        // has not reached the service yet, is in the known text and not
+        // in the song that plays: it is taken in here, and its word,
+        // coming later, finds nothing left to do.
+        let saves = self.song_saves.load(Ordering::SeqCst);
+        let behind = saves != self.song_saves_taken;
+        self.song_saves_taken = saves;
+        let unseen = unseen.is_some() || ours != text || behind;
         *known = text;
         drop(known);
         // The song that plays is the file's, unless a save came unseen:

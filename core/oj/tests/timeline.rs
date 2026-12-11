@@ -549,6 +549,56 @@ fn a_client_changes_the_song_by_many_ops_at_once_all_or_none() {
     served.join().unwrap();
 }
 
+/// A save of the song that the thread that looks at files reads while an
+/// op of the song waits its turn in the engine: the op is made on the song
+/// with the save, which is played whole and told first, and the word of the
+/// save that comes after it finds nothing left to do.
+#[test]
+fn a_save_read_while_an_op_of_the_song_waits_is_taken_in_with_it() {
+    let scratch = Scratch::new("serve-save-window");
+    let path = scratch.write("p.oj", &PATCH.replace("bpm=120", "bpm=120 autoplay=0"));
+    scratch.write("p.oj.song", SONG);
+    let served = serving(&path);
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    let file = scratch.0.join("p.oj.song");
+    // The engine is held up on an op of the patch while the patch's turn
+    // is held here; an op of the song waits behind it.
+    let turn = oj::turn(&path).unwrap();
+    one.say("set synth.attack 0.002");
+    one.say("song set bass.gain 0.5");
+    // A save, read meanwhile: the word of it waits behind the op.
+    std::fs::write(
+        &file,
+        format!("{SONG}node lead track name=\"Lead\" mute=1\n"),
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    drop(turn);
+    assert!(one.answer().1);
+    assert!(one.answer().1);
+    assert_eq!(other.until("song "), "song reloaded");
+    assert_eq!(other.until("song "), "song set bass.gain 0.5");
+    let (lines, _) = one.ask("song");
+    assert!(
+        lines.iter().any(|l| l.starts_with("at node lead track")),
+        "{lines:?}"
+    );
+    // Nothing more is told of that save.
+    assert!(one.ask("song set bass.gain 0.6").1);
+    loop {
+        let line = (other.lines)
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the other client hears the op");
+        assert_ne!(line, "song reloaded");
+        if line == "song set bass.gain 0.6" {
+            break;
+        }
+    }
+    one.ask("stop");
+    served.join().unwrap();
+}
+
 /// Serve `path` on a thread of its own, once it listens.
 fn serving(path: &Path) -> std::thread::JoinHandle<()> {
     let options = oj::serve::Options {
