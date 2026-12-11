@@ -4,11 +4,8 @@ import { useArrangementStore } from '../store/arrangementStore';
 import { useHistoryStore, type EditVerb } from '../store/historyStore';
 import { useGraphStore } from '../store/graphStore';
 import { useEditingContextStore } from '../store/editingContextStore';
-import { getAgentBackend, MockAgentBackend, setAgentBackend } from '../ai';
 import type { AgentEvent, AgentTask } from '../ai';
-import { useAgentSessionStore } from '../store/agentSessionStore';
 import { reportPluginFault, type PluginFaultKind } from '../store/pluginFaultStore';
-import { coreBinding, runCoreTool } from '../ai/coreTools';
 import type { AgentToolCall } from '../ai/types';
 
 type FixtureName = 'denseEdit' | 'firstLight' | 'hundredTracks' | 'pathological';
@@ -58,13 +55,22 @@ export function installE2EBridge(): void {
                 reportPluginFault({ nodeId: `e2e-${pluginName}`, pluginName, kind, corr: 4242 });
             }
         },
-        setAgentScript: async (script) => setAgentBackend(new MockAgentBackend({ script })),
-        sendAgent: async (prompt) => useAgentSessionStore.getState().send(getAgentBackend(), { prompt }),
+        // The agent's code loads on demand, as it does for a player: not with the first paint.
+        setAgentScript: async (script) => {
+            const { MockAgentBackend, setAgentBackend } = await import('../ai');
+            setAgentBackend(new MockAgentBackend({ script }));
+        },
+        sendAgent: async (prompt) => {
+            const [{ getAgentBackend }, { useAgentSessionStore }] = await Promise.all([import('../ai'), import('../store/agentSessionStore')]);
+            return useAgentSessionStore.getState().send(getAgentBackend(), { prompt });
+        },
         agentSession: async () => {
+            const { useAgentSessionStore } = await import('../store/agentSessionStore');
             const session = useAgentSessionStore.getState();
             return clone({ messages: session.messages, phase: session.phase });
         },
         agentToolAnswer: async (name, args, id) => {
+            const { coreBinding, runCoreTool } = await import('../ai/coreTools');
             const binding = coreBinding();
             if (!binding) throw new Error('no core in this page');
             const result = await runCoreTool({ name, args } as AgentToolCall, 'bridge', binding, Date.now(), id);
