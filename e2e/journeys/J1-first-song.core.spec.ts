@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { assertAudiblePeak, assertMusicalDuration, assertSectionsDiffer, decodeWav, energyFingerprint } from '../helpers/audio';
-import { exportSong, needsPageCore, openCoreStarter, pointerDrag } from './coreSupport';
+import { assertAudiblePeak, assertSectionsDiffer, decodeWav, energyFingerprint } from '../helpers/audio';
+import { assertCoreSongLength, exportSong, needsPageCore, openCoreStarter, pointerDrag } from './coreSupport';
 
 /**
  * J1 on the new core, in a page: start a song, play it on the engine in the
@@ -33,12 +33,7 @@ test('@journey J1 First Song on the core — start, play, mix, export, and hear 
     await page.getByRole('button', { name: 'Mix', exact: true }).click();
 
     const wav = decodeWav(await exportSong(page));
-    // 24 bars at 84 BPM, then the core's automatic tail (`oj-render`): it ends
-    // once the sound past the song has gone quiet, so it is shorter than the
-    // old engine's fixed four-beat tail, never longer.
-    const song = (24 * 4 * 60) / 84;
-    expect(wav.durationSeconds).toBeGreaterThanOrEqual(song);
-    assertMusicalDuration(wav, song + (4 * 60) / 84 / 2, (4 * 60) / 84 / 2 + 0.2);
+    assertCoreSongLength(wav, (24 * 4 * 60) / 84, 84); // 24 bars at 84 BPM, then the core's automatic tail.
     assertAudiblePeak(wav, -48, 0.1);
     const fingerprint = energyFingerprint(wav, 16);
     const sections = Array.from({ length: 4 }, (_, index) => fingerprint.slice(index * 4, index * 4 + 4));

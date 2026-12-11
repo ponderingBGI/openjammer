@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { assertMusicalDuration, type DecodedWav } from '../helpers/audio';
 import { completeOnboarding, onboardingOverlay, settleField, type BootOptions } from './support';
 
 /**
@@ -38,8 +39,19 @@ interface PageSession {
 /** Whether the page runs the engine in the page (its audio node is there for a browser test, `webCore.ts`). */
 export const onPageCore = (page: Page) => page.evaluate(() => '__ojWebCore' in window).catch(() => false);
 
+/**
+ * The engine in a page plays in an AudioWorklet. A browser build with no Web
+ * Audio (some Playwright WebKit builds) cannot run it at all; the old
+ * engine's specs skip there too.
+ */
+export async function skipWithoutWebAudio(page: Page): Promise<void> {
+    const has = await page.evaluate(() => typeof AudioContext !== 'undefined' && typeof AudioWorkletNode !== 'undefined');
+    test.skip(!has, 'this browser build has no Web Audio API, which the engine in a page plays through');
+}
+
 /** Wait until the page's engine is up and the project it opened has been read into the canvas. */
 export async function pageCoreReady(page: Page): Promise<void> {
+    await skipWithoutWebAudio(page);
     await expect(page.getByTestId('web-project-name')).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => onPageCore(page), { timeout: 30_000, message: 'the page did not start its own engine' }).toBe(true);
     await expect
@@ -211,4 +223,16 @@ export async function openCoreSongRig(page: Page): Promise<void> {
  */
 export async function isRolling(page: Page): Promise<boolean> {
     return (await page.locator('.oj-transport__play').getAttribute('aria-label')) === 'Pause';
+}
+
+/**
+ * A file the core rendered of a song `songSeconds` long at `bpm`: the song,
+ * then the automatic tail (`oj-render`), which ends once the sound past the
+ * song has gone quiet. It is never longer than the old engine's fixed
+ * four-beat tail, and the song itself is never cut.
+ */
+export function assertCoreSongLength(wav: DecodedWav, songSeconds: number, bpm: number): void {
+    const fourBeats = (4 * 60) / bpm;
+    expect(wav.durationSeconds).toBeGreaterThanOrEqual(songSeconds - 0.01);
+    assertMusicalDuration(wav, songSeconds + fourBeats / 2, fourBeats / 2 + 0.2);
 }
