@@ -47,6 +47,11 @@ landlock = "0.4"
 seccompiler = "0.5"
 libc = "0.2"
 
+# Ends a worker's process group, and asks a worker to stop when the engine
+# ends, without unsafe code here. Already in the tree through wasmtime.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["process", "std"] }
+
 [dev-dependencies]
 # Decodes the FLAC files `oj render` writes, so the tests hold the encoder
 # to a decoder written by someone else. Apache-2.0, no dependencies.
