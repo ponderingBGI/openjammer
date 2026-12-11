@@ -9,6 +9,7 @@
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getHintState, resetHints } from '@openjammer/oj-ui';
 import { CorePictureCard } from '../../components/Nodes/CorePictureCard';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useCoreRuntime } from '../coreRuntime';
@@ -433,6 +434,22 @@ describe('the generator mark', () => {
         const root = container.querySelector<HTMLElement>('[data-picture-card="gen"]')!;
         const words = visibleWords(root).join(' ');
         expect(words).not.toContain('OpenAI');
+        expect(words).not.toContain('plan');
+    });
+
+    it('says that Gemini sends to Google and uses your plan, on hover only', async () => {
+        const { container } = await card(['node gen picture.banana prompt="a red kite"']);
+        const mark = screen.getByRole('button', { name: 'Generator: Gemini' });
+        expect(mark.getAttribute('data-outside')).toBe('Sends to Google. Uses your plan.');
+        const described = mark.getAttribute('aria-describedby')!.split(' ');
+        expect(described.map((id) => document.getElementById(id)?.textContent).join(' ')).toContain('Sends to Google. Uses your plan.');
+        // The bubble on hover: the generator's name, then where and what.
+        fireEvent.pointerEnter(mark, { pointerType: 'mouse' });
+        expect(getHintState().target?.hint).toBe('Gemini. Sends to Google. Uses your plan.');
+        fireEvent.pointerLeave(mark, { pointerType: 'mouse' });
+        resetHints();
+        const words = visibleWords(container.querySelector<HTMLElement>('[data-picture-card="gen"]')!).join(' ');
+        expect(words).not.toContain('Google');
         expect(words).not.toContain('plan');
     });
 

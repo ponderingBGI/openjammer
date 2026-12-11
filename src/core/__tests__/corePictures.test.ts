@@ -498,6 +498,9 @@ describe('where a generator sends the words', () => {
     it('says the service and the plan, from the kind\'s sends and costs', () => {
         const codex = (shipped as Kind[]).find((kind) => kind.id === 'picture.codex')!;
         expect(outsideOf(codex)).toBe('Sends to OpenAI. Uses your plan.');
+        const banana = (shipped as Kind[]).find((kind) => kind.id === 'picture.banana')!;
+        expect(outsideOf(banana)).toBe('Sends to Google. Uses your plan.');
+        expect(serviceName('google')).toBe('Google');
         expect(outsideOf({ sends: ['openai'] })).toBe('Sends to OpenAI.');
         expect(outsideOf({ costs: 'attempt' })).toBe('Uses your plan.');
         expect(outsideOf({ sends: ['openai', 'example.net'] })).toBe('Sends to OpenAI and example.net.');

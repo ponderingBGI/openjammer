@@ -2987,6 +2987,10 @@
       }
     ],
     "clock": "job",
+    "sends": [
+      "google"
+    ],
+    "costs": "attempt",
     "worker": "python3 -B -E -s worker.py",
     "needs": [
       "net",
