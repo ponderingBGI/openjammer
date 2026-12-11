@@ -693,6 +693,10 @@ struct Service {
     rendered: std::collections::HashSet<[u8; 32]>,
     /// The results its job nodes made, beside the patch.
     history: crate::history::History,
+    /// Earlier results' pictures as `pixels <hash> <side>` last answered,
+    /// so that a page drawing its takes again does not read and hash each
+    /// file again on the engine's thread. Bounded (see `Service::pixels`).
+    thumbs: std::cell::RefCell<HashMap<([u8; 32], u32), String>>,
     /// For each node whose job runs, what clients were last told of how far
     /// it is and when, and whether a newer word waits to be told.
     job_told: HashMap<String, JobTold>,
@@ -982,6 +986,7 @@ pub fn serve(
     let allowed = allowed_workers(&loaded.library);
     let mut service = Service {
         history: crate::history::History::open(path),
+        thumbs: Default::default(),
         job_told: HashMap::new(),
         allowed,
         path: path.clone(),
@@ -6093,6 +6098,12 @@ impl Service {
     /// [`JOB_PROGRESS`] for each job, its last word always.
     fn take_job_news(&mut self) {
         use crate::sandbox::JobNews;
+        // What the history's writer kept since, off this thread.
+        for why in self.history.settle() {
+            self.tell_all(&format!(
+                "problem a result could not be kept beside the patch: {why}"
+            ));
+        }
         let now = Instant::now();
         for news in std::mem::take(&mut self.player.sandbox.job_news) {
             match news {
@@ -6188,13 +6199,26 @@ impl Service {
     /// picture with a side longer than `most` is made smaller by leaving
     /// pixels out, so that a large picture is not a line of many megabytes.
     fn pixels(&self, port: &str, most: Option<&str>) -> Result<String, Vec<String>> {
+        // At most this many answers of at most this side are kept, about
+        // 23 MB at their largest.
+        const THUMBS: usize = 64;
+        const THUMB_SIDE: u32 = 256;
         let most = match most.map(str::parse::<u32>) {
             None => 256,
             Some(Ok(most)) if (1..=1024).contains(&most) => most,
             Some(_) => return Err(vec!["the longest side is a number from 1 to 1024".into()]),
         };
         // A picture a result of this patch holds, by its hash (`results`).
-        let earlier = match crate::hash::parse_hex(port) {
+        let hash = crate::hash::parse_hex(port);
+        if let Some(hash) = hash {
+            if let Some(said) = self.thumbs.borrow().get(&(hash, most)) {
+                // Only while a result still names it.
+                if self.history.names(&hash) {
+                    return Ok(said.clone());
+                }
+            }
+        }
+        let earlier = match hash {
             Some(hash) => Some(self.history.file(&hash).map_err(|e| vec![e])?),
             None => None,
         };
@@ -6225,10 +6249,15 @@ impl Service {
                 small.extend_from_slice(&rgba[at..at + 4]);
             }
         }
-        Ok(format!(
-            "pixels {port} {wide}x{high} {}",
-            crate::ws::base64(&small)
-        ))
+        let said = format!("pixels {port} {wide}x{high} {}", crate::ws::base64(&small));
+        if let Some(hash) = hash.filter(|_| most <= THUMB_SIDE) {
+            let mut thumbs = self.thumbs.borrow_mut();
+            if thumbs.len() >= THUMBS {
+                thumbs.clear();
+            }
+            thumbs.insert((hash, most), said.clone());
+        }
+        Ok(said)
     }
 
     /// What an output holds now, as it is written in a `value` line.

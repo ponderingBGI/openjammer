@@ -37,6 +37,7 @@ use crate::sandbox::{JobRecord, Kept};
 use oj_core::{Blob, Const};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
 
 /// The most results kept for one node.
 pub const MOST_PER_NODE: usize = 64;
@@ -68,10 +69,43 @@ struct Entry {
 }
 
 /// The history of one patch.
+///
+/// What is kept is hashed and written on a thread of its own (the writer),
+/// not on the engine's thread, which makes the sound: [`History::record`]
+/// hands a result over, and [`History::settle`], called as the engine
+/// goes, takes in the results the writer has kept. The index is written
+/// there too, and the files of results that left are removed there once
+/// no result is on its way, so that a file a new result names is never
+/// removed under it.
 pub struct History {
     dir: PathBuf,
     /// Oldest first.
     entries: Vec<Entry>,
+    /// The writer, when its thread could be made: otherwise all is done
+    /// here, as it comes.
+    writer: Option<(Sender<Task>, Receiver<Done>)>,
+    /// Results handed to the writer and not yet back.
+    pending: usize,
+    /// Results that left whose files are still to be removed.
+    doomed: Vec<Entry>,
+}
+
+/// What the writer is asked to do, in order.
+enum Task {
+    /// Keep a result's files and make its line.
+    Keep(Box<JobRecord>, u64),
+    /// Write the index, then remove these files.
+    Index(String, Vec<[u8; 32]>),
+    /// Answer when everything before is done.
+    Flush(Sender<()>),
+}
+
+/// What the writer says back.
+enum Done {
+    /// A result it was handed: its entry, or why it was not kept.
+    Kept(Result<Entry, String>),
+    /// An index that could not be written.
+    Problem(String),
 }
 
 impl History {
@@ -89,14 +123,21 @@ impl History {
             .lines()
             .filter_map(|line| read_line(&dir, line))
             .collect();
-        let mut history = History { dir, entries };
+        let writer = writer(&dir);
+        let mut history = History {
+            dir,
+            entries,
+            writer,
+            pending: 0,
+            doomed: Vec::new(),
+        };
         // An index written by hand, or by an older engine, is held to the
         // same bounds, and what a crash left half written is removed.
         let nodes: BTreeSet<String> = history.entries.iter().map(|e| e.node.clone()).collect();
         let before = history.entries.len();
         let gone: Vec<Entry> = nodes.iter().flat_map(|node| history.trim(node)).collect();
-        if history.entries.len() != before && history.write().is_ok() {
-            history.remove_files(gone);
+        if history.entries.len() != before && put_index(&history.dir, &history.text()).is_ok() {
+            remove_files(&history.dir, &history.entries, &gone);
         }
         history.sweep();
         history
@@ -104,17 +145,15 @@ impl History {
 
     /// Keep what a job made. A result that was answered from kept results
     /// and is already in this node's history is not kept again: going back
-    /// to an earlier take does not move it. Returns whether the history
-    /// changed.
+    /// to an earlier take does not move it. Returns whether it is to be
+    /// kept: it is in the history once the writer has kept it (see
+    /// [`History::settle`]). A result larger than a history holds is
+    /// refused at once.
     pub fn record(&mut self, job: &JobRecord, at: u64) -> Result<bool, String> {
         let key = hash::hex(&job.key);
         if (self.entries.iter()).any(|e| e.node == job.node && e.key == key) {
             return Ok(false);
         }
-        let mut line = format!(
-            "result {} {key} at={at} seconds={:.3} kind={}",
-            job.node, job.seconds, job.kind
-        );
         // A result larger than the whole history may hold is not kept: it
         // would push out every other node's results.
         let size: u64 = (job.inputs.iter().chain(&job.outputs))
@@ -132,57 +171,103 @@ impl History {
                 MOST_BYTES >> 20
             ));
         }
-        folder(&self.dir).and_then(|here| match here {
-            true => Ok(()),
-            false => {
-                std::fs::create_dir(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))
+        if let Some((send, _)) = &self.writer {
+            if send.send(Task::Keep(Box::new(job.clone()), at)).is_ok() {
+                self.pending += 1;
+                return Ok(true);
             }
-        })?;
-        let mut files = Vec::new();
-        let sides = [("in", &job.inputs), ("out", &job.outputs)];
-        for (side, values) in sides {
-            for (port, ty, value) in values.iter() {
-                let said = match value {
-                    Kept::Number(v) => v.to_string(),
-                    Kept::Colour([r, g, b, a]) => format!("{r},{g},{b},{a}"),
-                    Kept::Blob(blob) if ty == "text" && blob.len() <= LONGEST_TEXT => {
-                        let text = String::from_utf8_lossy(blob);
-                        // One line a result: no control character but the
-                        // new line, which a quoted text escapes.
-                        let text = text.chars().map(|c| match c.is_control() && c != '\n' {
-                            true => ' ',
-                            false => c,
-                        });
-                        Const::Text(text.collect()).to_string()
-                    }
-                    // An input left empty is not kept.
-                    Kept::Blob(blob) if blob.is_empty() => format!("{ty}:-"),
-                    Kept::Blob(blob) => {
-                        let hash = self.keep_file(blob)?;
-                        files.push((hash, blob.len() as u64));
-                        match (ty.as_str(), crate::sandbox::picture_size(blob)) {
-                            ("picture", Some((w, h))) => {
-                                format!("picture:{}:{w}x{h}", hash::hex(&hash))
-                            }
-                            _ => format!("{ty}:{}:{}", hash::hex(&hash), blob.len()),
-                        }
-                    }
-                };
-                line.push_str(&format!(" {side}.{port}={said}"));
+            self.writer = None;
+        }
+        let entry = entry_of(&self.dir, job, at)?;
+        self.take_in(entry)?;
+        Ok(true)
+    }
+
+    /// Take in what the writer has done since: the results it kept, and
+    /// why any was not kept or an index could not be written. Nothing here
+    /// waits.
+    pub fn settle(&mut self) -> Vec<String> {
+        let mut problems = Vec::new();
+        while let Some(done) = self
+            .writer
+            .as_ref()
+            .and_then(|(_, back)| back.try_recv().ok())
+        {
+            self.done(done, &mut problems);
+        }
+        problems
+    }
+
+    /// Wait until the writer has done everything it was given (when the
+    /// engine ends, and in tests), and take it in.
+    pub fn wait(&mut self) -> Vec<String> {
+        let mut problems = Vec::new();
+        while self.pending > 0 {
+            let Some(done) = self.writer.as_ref().and_then(|(_, back)| back.recv().ok()) else {
+                self.pending = 0;
+                break;
+            };
+            self.done(done, &mut problems);
+        }
+        if let Some((send, back)) = &self.writer {
+            let (flushed, wait) = channel();
+            if send.send(Task::Flush(flushed)).is_ok() {
+                let _ = wait.recv();
+            }
+            while let Ok(Done::Problem(why)) = back.try_recv() {
+                problems.push(why);
             }
         }
-        self.entries.push(Entry {
-            node: job.node.clone(),
-            key,
-            files,
-            line,
-        });
-        let gone = self.trim(&job.node);
+        problems
+    }
+
+    fn done(&mut self, done: Done, problems: &mut Vec<String>) {
+        match done {
+            Done::Kept(kept) => {
+                self.pending = self.pending.saturating_sub(1);
+                if let Err(why) = kept.and_then(|entry| self.take_in(entry)) {
+                    problems.push(why);
+                }
+            }
+            Done::Problem(why) => problems.push(why),
+        }
+    }
+
+    /// Add a kept result, let the oldest go, and have the index written
+    /// and the files of those that left removed.
+    fn take_in(&mut self, entry: Entry) -> Result<(), String> {
+        if (self.entries.iter()).any(|e| e.node == entry.node && e.key == entry.key) {
+            return Ok(());
+        }
+        let node = entry.node.clone();
+        self.entries.push(entry);
+        let gone = self.trim(&node);
+        self.doomed.extend(gone);
+        // While a result is on its way, its files may be among these: they
+        // are removed once none is.
+        let doomed = match self.pending {
+            0 => std::mem::take(&mut self.doomed),
+            _ => Vec::new(),
+        };
+        let named = named(&self.entries);
+        let remove: Vec<[u8; 32]> = (doomed.iter().flat_map(|e| &e.files))
+            .map(|(h, _)| *h)
+            .filter(|h| !named.contains(h))
+            .collect();
+        let text = self.text();
+        if let Some((send, _)) = &self.writer {
+            if send.send(Task::Index(text.clone(), remove.clone())).is_ok() {
+                return Ok(());
+            }
+            self.writer = None;
+        }
         // The index first: a crash between the two leaves files no line
         // names, never a line whose file is gone.
-        self.write()?;
-        self.remove_files(gone);
-        Ok(true)
+        put_index(&self.dir, &text)?;
+        for hash in remove {
+            let _ = std::fs::remove_file(self.dir.join(hash::hex(&hash)));
+        }
+        Ok(())
     }
 
     /// The lines of a node's results, newest first, at most `count`.
@@ -192,6 +277,11 @@ impl History {
             .take(count)
             .map(|e| e.line.clone())
             .collect()
+    }
+
+    /// Whether a result names the file of this hash.
+    pub fn names(&self, hash: &[u8; 32]) -> bool {
+        (self.entries.iter()).any(|e| e.files.iter().any(|(h, _)| h == hash))
     }
 
     /// The bytes of a picture or other bytes a result names, checked
@@ -214,31 +304,14 @@ impl History {
         Ok(Blob::from(bytes))
     }
 
-    /// Keep `bytes` as a file of the history, named by their hash.
-    fn keep_file(&self, bytes: &[u8]) -> Result<[u8; 32], String> {
-        let hash = hash::of(bytes);
-        let file = self.dir.join(hash::hex(&hash));
-        // A file already there is taken when it is a regular file of the
-        // right size; one cut short by a crash is written again.
-        let there = std::fs::symlink_metadata(&file);
-        if there.is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) {
-            return Ok(hash);
+    /// The index as it is now.
+    fn text(&self) -> String {
+        let mut text = String::new();
+        for entry in &self.entries {
+            text.push_str(&entry.line);
+            text.push('\n');
         }
-        put(&self.dir, &file, bytes)?;
-        Ok(hash)
-    }
-
-    /// Remove the files of results that left, unless a result still here
-    /// names them.
-    fn remove_files(&self, gone: Vec<Entry>) {
-        let named: BTreeSet<[u8; 32]> = (self.entries.iter())
-            .flat_map(|e| e.files.iter().map(|(h, _)| *h))
-            .collect();
-        for (hash, _) in gone.iter().flat_map(|e| &e.files) {
-            if !named.contains(hash) {
-                let _ = std::fs::remove_file(self.dir.join(hash::hex(hash)));
-            }
-        }
+        text
     }
 
     /// Remove what a write cut short by a crash left: files named as this
@@ -289,17 +362,136 @@ impl History {
             .collect();
         files.values().sum()
     }
+}
 
-    /// Write the index, beside its name and moved into place, so that a
-    /// reader never finds half of it.
-    fn write(&self) -> Result<(), String> {
-        let mut text = String::new();
-        for entry in &self.entries {
-            text.push_str(&entry.line);
-            text.push('\n');
-        }
-        put(&self.dir, &self.dir.join("index"), text.as_bytes())
+impl Drop for History {
+    /// What was handed to the writer is written before the engine ends.
+    fn drop(&mut self) {
+        let _ = self.wait();
     }
+}
+
+/// Start the writer of the history in `dir`. None when no thread could be
+/// made: then the history is written as results come.
+fn writer(dir: &Path) -> Option<(Sender<Task>, Receiver<Done>)> {
+    let (send, tasks) = channel::<Task>();
+    let (tell, back) = channel::<Done>();
+    let dir = dir.to_path_buf();
+    std::thread::Builder::new()
+        .name("oj-results-writer".to_string())
+        .spawn(move || {
+            for task in tasks {
+                match task {
+                    Task::Keep(job, at) => {
+                        let _ = tell.send(Done::Kept(entry_of(&dir, &job, at)));
+                    }
+                    Task::Index(text, remove) => match put_index(&dir, &text) {
+                        Ok(()) => {
+                            for hash in remove {
+                                let _ = std::fs::remove_file(dir.join(hash::hex(&hash)));
+                            }
+                        }
+                        Err(why) => {
+                            let _ = tell.send(Done::Problem(why));
+                        }
+                    },
+                    Task::Flush(done) => {
+                        let _ = done.send(());
+                    }
+                }
+            }
+        })
+        .ok()
+        .map(|_| (send, back))
+}
+
+/// Keep a result's files in `dir` and make its line.
+fn entry_of(dir: &Path, job: &JobRecord, at: u64) -> Result<Entry, String> {
+    let key = hash::hex(&job.key);
+    folder(dir).and_then(|here| match here {
+        true => Ok(()),
+        false => std::fs::create_dir(dir).map_err(|e| format!("{}: {e}", dir.display())),
+    })?;
+    let mut line = format!(
+        "result {} {key} at={at} seconds={:.3} kind={}",
+        job.node, job.seconds, job.kind
+    );
+    let mut files = Vec::new();
+    let sides = [("in", &job.inputs), ("out", &job.outputs)];
+    for (side, values) in sides {
+        for (port, ty, value) in values.iter() {
+            let said = match value {
+                Kept::Number(v) => v.to_string(),
+                Kept::Colour([r, g, b, a]) => format!("{r},{g},{b},{a}"),
+                Kept::Blob(blob) if ty == "text" && blob.len() <= LONGEST_TEXT => {
+                    let text = String::from_utf8_lossy(blob);
+                    // One line a result: no control character but the new
+                    // line, which a quoted text escapes.
+                    let text = text.chars().map(|c| match c.is_control() && c != '\n' {
+                        true => ' ',
+                        false => c,
+                    });
+                    Const::Text(text.collect()).to_string()
+                }
+                // An input left empty is not kept.
+                Kept::Blob(blob) if blob.is_empty() => format!("{ty}:-"),
+                Kept::Blob(blob) => {
+                    let hash = keep_file(dir, blob)?;
+                    files.push((hash, blob.len() as u64));
+                    match (ty.as_str(), crate::sandbox::picture_size(blob)) {
+                        ("picture", Some((w, h))) => {
+                            format!("picture:{}:{w}x{h}", hash::hex(&hash))
+                        }
+                        _ => format!("{ty}:{}:{}", hash::hex(&hash), blob.len()),
+                    }
+                }
+            };
+            line.push_str(&format!(" {side}.{port}={said}"));
+        }
+    }
+    Ok(Entry {
+        node: job.node.clone(),
+        key,
+        files,
+        line,
+    })
+}
+
+/// Keep `bytes` as a file of the history in `dir`, named by their hash.
+fn keep_file(dir: &Path, bytes: &[u8]) -> Result<[u8; 32], String> {
+    let hash = hash::of(bytes);
+    let file = dir.join(hash::hex(&hash));
+    // A file already there is taken when it is a regular file of the
+    // right size; one cut short by a crash is written again.
+    let there = std::fs::symlink_metadata(&file);
+    if there.is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64) {
+        return Ok(hash);
+    }
+    put(dir, &file, bytes)?;
+    Ok(hash)
+}
+
+/// The files the results name.
+fn named(entries: &[Entry]) -> BTreeSet<[u8; 32]> {
+    (entries.iter())
+        .flat_map(|e| e.files.iter().map(|(h, _)| *h))
+        .collect()
+}
+
+/// Remove the files of results that left, unless a result still here
+/// names them.
+fn remove_files(dir: &Path, entries: &[Entry], gone: &[Entry]) {
+    let named = named(entries);
+    for (hash, _) in gone.iter().flat_map(|e| &e.files) {
+        if !named.contains(hash) {
+            let _ = std::fs::remove_file(dir.join(hash::hex(hash)));
+        }
+    }
+}
+
+/// Write the index of the history in `dir`.
+fn put_index(dir: &Path, text: &str) -> Result<(), String> {
+    put(dir, &dir.join("index"), text.as_bytes())
 }
 
 /// Whether `dir` is a folder here: `Ok(false)` when there is nothing, an
@@ -484,15 +676,18 @@ mod tests {
         assert!(history
             .record(&job("gen", 1.0, picture(2, 1, 9)), 100)
             .unwrap());
+        assert!(history.wait().is_empty());
         assert!(history
             .record(&job("gen", 2.0, picture(2, 1, 7)), 101)
             .unwrap());
+        assert!(history.wait().is_empty());
         // The same result again, answered from kept results: not kept twice.
         assert!(!history
             .record(&job("gen", 1.0, picture(2, 1, 9)), 102)
             .unwrap());
         let lines = history.list("gen", 10);
         assert_eq!(lines.len(), 2);
+        drop(history);
         assert!(lines[0].contains(" at=101 ") && lines[0].contains("in.take=2"));
         let made = hash::hex(&hash::of(&picture(2, 1, 7)));
         assert!(
@@ -521,6 +716,7 @@ mod tests {
                 .record(&job("gen", 10.0 + take as f32, made), 200)
                 .unwrap();
         }
+        assert!(history.wait().is_empty());
         assert_eq!(history.list("gen", 1000).len(), MOST_PER_NODE);
         assert!(history.file(&hash).is_err());
         assert!(!dir(&patch).join(hash::hex(&hash)).exists());
@@ -563,8 +759,15 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, dir(&patch)).unwrap();
         let mut history = History::open(&patch);
         assert!(history.list("gen", 10).is_empty());
-        let refused = history.record(&job("gen", 1.0, picture(1, 1, 1)), 1);
-        assert!(refused.unwrap_err().contains("not a folder of its own"));
+        assert!(history
+            .record(&job("gen", 1.0, picture(1, 1, 1)), 1)
+            .unwrap());
+        let refused = history.wait();
+        assert!(
+            refused[0].contains("not a folder of its own"),
+            "{refused:?}"
+        );
+        assert!(history.list("gen", 10).is_empty());
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "mine");
         assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&scratch);
@@ -596,6 +799,7 @@ mod tests {
             let made = picture(1, 1, take as u8);
             history.record(&job("gen", take as f32, made), 1).unwrap();
         }
+        assert!(history.wait().is_empty());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "kept");
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "not a result");
         assert!(!results
@@ -621,6 +825,7 @@ mod tests {
                 w.join(" ") + "\n"
             })
             .collect();
+        drop(history);
         std::fs::write(results.join("index"), more).unwrap();
         assert_eq!(History::open(&patch).list("gen", 1000).len(), MOST_PER_NODE);
         let _ = std::fs::remove_dir_all(&scratch);
