@@ -35,7 +35,7 @@ import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { logger } from '../utils/log';
-import { CoreSession, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
+import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreLive } from './coreLiveStore';
 import { attachCorePlugins } from './corePlugins';
@@ -231,6 +231,18 @@ export interface CoreGraphBinding {
      * mark). Resolves to the engine's answer, with its reasons when refused.
      */
     swapKind(nodeId: string, kind: string, label?: string): Promise<CoreEditResult>;
+    /**
+     * Confirm at a node (`make <node>`): the engine runs every worker's job at
+     * it and downstream of it, for the inputs they have once every edit asked
+     * before is in. Sent the moment the edits asked before it are sent (the
+     * edit and the press go out together, no round trip between them), or,
+     * behind edits still waiting their turn, right as that turn comes. Not an
+     * edit: nothing goes into undo. Resolves to the engine's answer.
+     * `afterEdit`: the press is for the edit just asked (`make <node> if-ok`):
+     * it is not sent when that edit could not be sent (a group whose inside
+     * is not read), and the engine makes nothing when it refused that edit.
+     */
+    press(nodeId: string, afterEdit?: boolean): Promise<CoreAnswer>;
     /**
      * Ask for ops (patch lines, and layout lines prefixed `layout `) one at a
      * time, keeping each the engine takes, as ONE step of undo: an import.
@@ -753,6 +765,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         item.taken?.push(...applied);
         return { ok: true, undo, reasons: [] as string[] };
     };
+
+    /** Whether the last `setInput` could not be sent (its group's inside not read): a press for it is not sent either. */
+    let editLost = false;
 
     const enqueue = (item: Omit<Item, 'batch'> & { batch?: Batch | null }) => {
         if (detached) {
@@ -1400,6 +1415,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 let lost = false;
                 const build = () => {
                     const level = scope(holder);
+                    editLost = !level;
                     if (!level) {
                         lost = true;
                         refuse('the inside of this group is not read yet: try again in a moment', nodeId);
@@ -1410,6 +1426,38 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 };
                 // Several inputs of one node land together: a job sees one change, not one per input.
                 enqueue({ build, record: true, label, together: Object.keys(more).length > 0, after: (ok) => resolve(ok && !lost) });
+            });
+        },
+        press(nodeId, afterEdit = false) {
+            return new Promise<CoreAnswer>((resolve) => {
+                let sent = false;
+                const send = () => {
+                    sent = true;
+                    // The edit it is for never left: nothing to confirm.
+                    if (afterEdit && editLost) {
+                        resolve({ ok: false, lines: [], reasons: ['the edit before it was not sent: nothing was made'] });
+                        return;
+                    }
+                    void session.request(afterEdit ? `make ${nodeId} if-ok` : `make ${nodeId}`).then(resolve);
+                };
+                // Every edit asked before is on its way already (the one running sent all its lines): the press follows it at once.
+                const head = queue[0];
+                const allSent = !head || (queue.length === 1 && head.started === true && !head.each && ((head.lines?.length ?? 0) <= 1 || head.together === true));
+                if (allSent) {
+                    send();
+                    return;
+                }
+                enqueue({
+                    build: () => {
+                        send();
+                        return [];
+                    },
+                    record: false,
+                    label: 'Make',
+                    after: () => {
+                        if (!sent) resolve({ ok: false, lines: [], reasons: ['the patch was let go before the press was asked for'], gone: true });
+                    },
+                });
             });
         },
         swapKind(nodeId, kind, label = 'Change kind') {

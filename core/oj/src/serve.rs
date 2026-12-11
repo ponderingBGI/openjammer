@@ -118,6 +118,100 @@ const LISTING_PATIENCE: Duration = Duration::from_secs(3);
 /// Lines to a client that may wait behind its `devices` or `fetch` answers:
 /// past that the answers not made yet are given up, and they are said.
 const LISTING_HOLDS: usize = 1024;
+/// Where this computer writes down its live nodes (`live <node> on`):
+/// `OJ_LIVE`, or `~/.config/openjammer/live`. One line each: the node, a
+/// tab, and the full path of its patch. A patch never says which of its
+/// nodes are live, so a patch from someone else, a copy, or another
+/// person's edit never makes this computer spend: on a fresh computer every
+/// node starts not live.
+pub fn live_file() -> PathBuf {
+    match (std::env::var_os("OJ_LIVE"), std::env::var_os("HOME")) {
+        (Some(file), _) => PathBuf::from(file),
+        (None, Some(home)) => Path::new(&home).join(".config/openjammer/live"),
+        (None, None) => PathBuf::from("openjammer-live"),
+    }
+}
+
+/// The patch as [`live_file`] names it: its full path.
+fn live_name(patch: &Path) -> String {
+    let full = std::fs::canonicalize(patch).unwrap_or_else(|_| patch.to_path_buf());
+    full.display().to_string()
+}
+
+/// The live nodes of the patch at `patch` on this computer.
+fn read_live(patch: &Path) -> Vec<String> {
+    let name = live_name(patch);
+    let text = std::fs::read_to_string(live_file()).unwrap_or_default();
+    (text.lines())
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(_, of)| *of == name)
+        .map(|(node, _)| node.to_string())
+        .collect()
+}
+
+/// Write down that `node` of the patch at `patch` is live, or no longer:
+/// in a turn of its own and replaced in one step, as the grants are.
+fn write_live(patch: &Path, node: &str, on: bool) -> Result<(), String> {
+    let file = live_file();
+    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
+    file.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .map_err(fail)?;
+    let _turn = crate::turn(&file).map_err(fail)?;
+    let entry = format!("{node}\t{}", live_name(patch));
+    // Only a file that is not there is empty: one that cannot be read is
+    // not written over, so the other patches' live nodes stay.
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(fail(e)),
+    };
+    let mut lines: Vec<&str> = text.lines().filter(|line| *line != entry).collect();
+    if on {
+        lines.push(&entry);
+    }
+    let mut text = lines.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    crate::replace(&file, &text).map_err(fail)
+}
+
+/// A change of the live nodes for [`write_live`], on a thread of its own
+/// (one at a time, in the order asked): its number, the patch, the node,
+/// and whether it is live.
+type LiveWrite = (u64, PathBuf, String, bool);
+
+/// Start the thread that writes the live nodes down, off the engine's
+/// thread: a slow disk, or another patch's engine in its turn, never holds
+/// the sound. Each write is answered with [`Said::LiveKept`].
+fn live_writer(back: Sender<Said>) -> Option<Sender<LiveWrite>> {
+    let (tx, rx) = std::sync::mpsc::channel::<LiveWrite>();
+    std::thread::Builder::new()
+        .name("oj live".into())
+        .spawn(move || {
+            for (id, patch, node, on) in rx {
+                let kept = write_live(&patch, &node, on);
+                if back.send(Said::LiveKept(id, node, on, kept)).is_err() {
+                    break;
+                }
+            }
+        })
+        .ok()?;
+    Some(tx)
+}
+
+/// The jobs one press reached, each with what it came to so far.
+type Reached = Vec<(String, Option<crate::sandbox::Pressed>)>;
+
+/// How long a press may hold the requests that come after it, while its
+/// node has not run yet (see `Service::press_holds`).
+const PRESS_HOLDS: Duration = Duration::from_millis(250);
+/// How long a press may come to nothing before it is answered that it
+/// waits (see `Sandbox::presses_late`): its client's later answers wait
+/// behind it.
+const PRESS_PATIENCE: Duration = Duration::from_secs(3);
 /// How many `fetch` answers one client may wait for at once: what each
 /// costs while it waits is a few words, its bytes are read when its turn
 /// comes ([`FETCH_BYTES`]).
@@ -359,6 +453,9 @@ enum Said {
     /// worker kinds allowed then (hashed on the watching thread, so that
     /// the engine's never does).
     Kinds(Box<Library>, Vec<String>, Instant, BTreeSet<String>),
+    /// A change of the live nodes was written down, or could not be: its
+    /// number, the node, whether it is live, and why not.
+    LiveKept(u64, String, bool, Result<(), String>),
     /// A scan for plugins that a client asked for is done.
     Scanned(Result<crate::plugins::Scanned, String>),
     /// The sound devices were listed off the engine's thread, for the
@@ -541,6 +638,12 @@ impl Waiting {
 enum Wait {
     Devices(u64),
     Fetch(u64),
+    /// A press (`make <node>`), answered once the node ran with the inputs
+    /// it was pressed for.
+    Make(u64),
+    /// `live <node> on|off`, answered once it is written down, or could
+    /// not be.
+    Live(u64),
 }
 
 /// A `fetch` the fetching thread answers: for whom, which, and the bytes.
@@ -667,6 +770,9 @@ enum Fetched {
 
 struct Client {
     out: Outbox,
+    /// Whether its last edit (an op, `group`, `ungroup` or `inside`) was
+    /// refused: `make <node> if-ok` right behind it then makes nothing.
+    edit_refused: bool,
     /// Its requests that wait for it to read what it was told (see
     /// [`BEHIND`]), each with the moment it arrived.
     asked: std::collections::VecDeque<(String, Instant)>,
@@ -796,6 +902,25 @@ struct Service {
     listings: u64,
     /// Fetches asked for so far.
     fetches: u64,
+    /// Presses asked for so far.
+    presses: u64,
+    /// The presses not answered yet: each one's number, its client, the
+    /// jobs it reached, each with what it came to so far, and when it was
+    /// asked (it is answered by [`PRESS_PATIENCE`] after that).
+    pressing: Vec<(u64, u64, Reached, Instant)>,
+    /// Since when a press waits for its node to run, so that it takes the
+    /// inputs the node has after every request asked before it: no request
+    /// that could change them is heard meanwhile (for [`PRESS_HOLDS`] at
+    /// most, from the first of the presses that wait; it is let go once
+    /// none waits). A note goes on.
+    press_holds: Option<Instant>,
+    /// What came meanwhile that was not a request of a client: heard once
+    /// the hold ends, in turn.
+    held_said: std::collections::VecDeque<Said>,
+    /// Where changes of the live nodes go to be written down (see
+    /// [`live_writer`]), once one was asked for; and how many were.
+    live_writes: Option<Sender<LiveWrite>>,
+    live_asked: u64,
     /// The fetches that wait for their turn on the fetching thread.
     fetch_queue: FetchQueue,
     /// Where fetches go to the thread that reads and writes out their
@@ -1067,6 +1192,9 @@ pub fn serve(
     // shows it and the person can allow it while the patch runs.
     let mut sandbox = crate::sandbox::Sandbox::new(crate::BLOCK).map_err(|e| vec![e])?;
     sandbox.live = true;
+    // Only the nodes this computer made live for this patch are: never
+    // what the patch file or another person says.
+    sandbox.latched = read_live(path).into_iter().collect();
     sandbox.refuse_unallowed = false;
     sandbox.keep_news = true;
     let mut player = Player::with_sandbox(program, &loaded.library, sample_rate, sandbox)
@@ -1234,6 +1362,12 @@ pub fn serve(
         gave_way,
         listings: 0,
         fetches: 0,
+        presses: 0,
+        pressing: Vec::new(),
+        press_holds: None,
+        held_said: Default::default(),
+        live_writes: None,
+        live_asked: 0,
         fetch_queue: FetchQueue::default(),
         fetcher: None,
         discovering: None,
@@ -2727,12 +2861,29 @@ impl Service {
             if over && !(first && heard == 0) {
                 break;
             }
+            // A press takes the inputs its node has once it runs: what is
+            // asked after it waits for that run, but for a note, which
+            // changes no input and is late if it waits.
+            let holds = (self.press_holds).is_some_and(|since| since.elapsed() < PRESS_HOLDS);
             heard += 1;
-            // A request that waited for its client to read comes first,
-            // once the client has read.
             let began = Instant::now();
-            if let Some((client, line, at)) = self.next_asked() {
+            if holds {
+                if let Some((client, line, at)) = self.next_note() {
+                    self.line(client, &line, at);
+                } else {
+                    match rx.try_recv() {
+                        Ok(Said::Line(client, line, at)) => self.ask_later(client, line, at),
+                        Ok(said @ Said::Joined(..)) => self.hear(said),
+                        Ok(said) => self.held_said.push_back(said),
+                        Err(_) => break,
+                    }
+                }
+            } else if let Some((client, line, at)) = self.next_asked() {
+                // A request that waited for its client to read comes
+                // first, once the client has read.
                 self.line(client, &line, at);
+            } else if let Some(said) = self.held_said.pop_front() {
+                self.hear(said);
             } else {
                 let Ok(said) = rx.try_recv() else { break };
                 self.hear(said);
@@ -2788,6 +2939,9 @@ impl Service {
             sandbox.pictured.clear();
             printed.append(&mut sandbox.printed);
         });
+        if !self.player.sandbox.presses_unbound() {
+            self.press_holds = None;
+        }
         let nodes = &self.player.engine().program().nodes;
         let named = printed.into_iter();
         named
@@ -3784,6 +3938,29 @@ impl Service {
 
     /// The first request of a client that waited for it to read, once it
     /// is no longer too far behind.
+    /// The next request of a client that is a note, first in its turn.
+    fn next_note(&mut self) -> Option<(u64, String, Instant)> {
+        let (client, found) = (self.clients.iter_mut()).find(|(_, c)| {
+            !c.out.behind()
+                && (c.asked.front())
+                    .is_some_and(|(line, _)| line.split_whitespace().next() == Some("note"))
+        })?;
+        let (line, at) = found.asked.pop_front()?;
+        Some((*client, line, at))
+    }
+
+    /// Keep a request of `client` for later, in its turn: a note before it
+    /// goes on at once (see `Service::next_note`).
+    fn ask_later(&mut self, client: u64, line: String, at: Instant) {
+        let Some(found) = self.clients.get_mut(&client) else {
+            return;
+        };
+        found.asked.push_back((line, at));
+        if found.asked.len() > ASKED_AHEAD {
+            self.drop_client(client);
+        }
+    }
+
     fn next_asked(&mut self) -> Option<(u64, String, Instant)> {
         let (client, found) =
             (self.clients.iter_mut()).find(|(_, c)| !c.asked.is_empty() && !c.out.behind())?;
@@ -3902,6 +4079,15 @@ impl Service {
                 ],
                 Wait::Fetch(_) => vec![
                     format!("why the blob was not fetched: {why}"),
+                    "refused".to_string(),
+                ],
+                // The press stands: what it comes to is said as job news.
+                Wait::Make(_) => vec![
+                    format!("why what the press came to is not said here: {why}"),
+                    "refused".to_string(),
+                ],
+                Wait::Live(_) => vec![
+                    format!("why whether it was written down is not said here: {why}"),
                     "refused".to_string(),
                 ],
             };
@@ -4063,6 +4249,7 @@ impl Service {
                         here: None,
                         here_budget: HERE_BURST,
                         here_counted: Instant::now(),
+                        edit_refused: false,
                     },
                 );
             }
@@ -4146,6 +4333,7 @@ impl Service {
                 }
             }
             Said::Scanned(scanned) => self.scanned(scanned),
+            Said::LiveKept(id, node, on, kept) => self.live_kept(id, &node, on, kept),
             Said::Fetched(client, id, answer) => {
                 let lines = match answer {
                     Ok(mut lines) => {
@@ -4977,6 +5165,22 @@ impl Service {
             }
             return;
         }
+        let edit = matches!(
+            words.first().copied(),
+            Some(
+                "node"
+                    | "del"
+                    | "wire"
+                    | "unwire"
+                    | "set"
+                    | "unset"
+                    | "kind"
+                    | "group"
+                    | "ungroup"
+                    | "inside"
+            )
+        );
+        let latched = edit.then(|| self.player.sandbox.latched.clone());
         let answer: Result<Vec<String>, Vec<String>> = match words.as_slice() {
             [] => return,
             ["bye"] => return self.drop_client(client),
@@ -5041,6 +5245,35 @@ impl Service {
                 Err(why) => Err(why),
             },
             ["cancel", node] => self.cancel_job(node),
+            // Answered once the node ran with the inputs it was pressed for.
+            // A press right behind an edit, for it: nothing is made when the
+            // engine refused that edit (or took it back, as a patch that
+            // could not be saved), so the inputs it had are never pressed.
+            ["make", _, "if-ok"]
+                if self.clients.get(&client).is_some_and(|c| c.edit_refused) =>
+            {
+                Err(vec![
+                    "the edit before it was refused: nothing was made".to_string(),
+                ])
+            }
+            ["make", node] | ["make", node, "if-ok"] => match self.press(client, node) {
+                // No worker's job below the node: nothing to make.
+                Ok(false) => Ok(Vec::new()),
+                Ok(true) => return,
+                Err(why) => Err(why),
+            },
+            ["live", node, on @ ("on" | "off")] => match self.latch(client, node, *on == "on") {
+                // Answered once it is written down.
+                Ok(()) => return,
+                Err(why) => Err(why),
+            },
+            ["live", ..] => Err(vec![
+                "expected: live <node> on|off, whether the engine makes the node by itself once its inputs rest"
+                    .to_string(),
+            ]),
+            ["make", ..] => Err(vec![
+                "expected: make <node> [if-ok], the node whose job to run (if-ok: only if the edit before it was taken)".to_string(),
+            ]),
             ["cancel", ..] => Err(vec![
                 "expected: cancel <node>, the node whose job to stop".to_string(),
             ]),
@@ -5074,6 +5307,10 @@ impl Service {
                     .collect();
                 let lacking = sandbox.jobs_lacking().into_iter();
                 lines.extend(lacking.map(|node| format!("waiting {node} missing")));
+                let held = sandbox.jobs_held().into_iter();
+                lines.extend(held.map(|node| format!("waiting {node} press")));
+                let live = sandbox.jobs_live().into_iter();
+                lines.extend(live.map(|node| format!("live {node}")));
                 Ok(lines)
             }
             ["patch"] => Ok(self
@@ -5261,9 +5498,15 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, results, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
+        if let Some(found) = self.clients.get_mut(&client).filter(|_| edit) {
+            found.edit_refused = answer.is_err();
+        }
+        if let Some(before) = latched {
+            self.latched_after_edit(before, answer.is_ok());
+        }
         match answer {
             Ok(lines) => {
                 for line in lines {
@@ -6540,7 +6783,7 @@ impl Service {
     /// the history beside the patch. How far a job is, is told at most every
     /// [`JOB_PROGRESS`] for each job, its last word always.
     fn take_job_news(&mut self) {
-        use crate::sandbox::JobNews;
+        use crate::sandbox::{JobNews, Waits};
         self.take_kept_pictures();
         // What the history's writer kept since, off this thread.
         for why in self.history.settle() {
@@ -6551,8 +6794,12 @@ impl Service {
         let now = Instant::now();
         for news in std::mem::take(&mut self.player.sandbox.job_news) {
             match news {
-                JobNews::Waiting { node, missing } => {
-                    let why = if missing { " missing" } else { "" };
+                JobNews::Waiting { node, waits } => {
+                    let why = match waits {
+                        Waits::Worker => "",
+                        Waits::Missing => " missing",
+                        Waits::Press => " press",
+                    };
                     self.tell_all(&format!("job {node} waiting{why}"))
                 }
                 JobNews::Started { node, .. } => {
@@ -6630,6 +6877,203 @@ impl Service {
             .collect();
         for line in due {
             self.tell_all(&line);
+        }
+        self.answer_presses();
+    }
+
+    /// Press a node (`make <node>`): a confirm there, which flows on to
+    /// every worker's job below it (see [`crate::sandbox::Sandbox::press`]).
+    /// Answered once each job it reached came to something, one line each,
+    /// nearest first: `making <job> <what>` (see
+    /// [`crate::sandbox::Pressed`]). Returns whether an answer waits (no
+    /// job below the node: nothing to make, answered at once); refused at
+    /// once for a node that is not there or not allowed yet.
+    fn press(&mut self, client: u64, node: &str) -> Result<bool, Vec<String>> {
+        let jobs = self.player.sandbox.press(node).map_err(|e| vec![e])?;
+        if jobs.is_empty() {
+            return Ok(false);
+        }
+        let Some(found) = self.clients.get_mut(&client) else {
+            return Ok(true);
+        };
+        self.presses += 1;
+        let id = self.presses;
+        found.waiting.push_back(Waiting {
+            what: Wait::Make(id),
+            wanted: None,
+            since: Instant::now(),
+            answer: None,
+            held: Vec::new(),
+        });
+        let jobs = jobs.into_iter().map(|job| (job, None)).collect();
+        self.pressing.push((id, client, jobs, Instant::now()));
+        // One hold while presses wait to be bound: a press made while they
+        // still wait (one that cannot be bound yet, pressed again and
+        // again) does not hold every client once more.
+        self.press_holds.get_or_insert_with(Instant::now);
+        Ok(true)
+    }
+
+    /// Answer the presses whose every job came to something: `making
+    /// <job> <what>`, one line each. A press whose jobs are all gone is
+    /// refused.
+    fn answer_presses(&mut self) {
+        use crate::sandbox::Pressed;
+        self.player.sandbox.presses_late(PRESS_PATIENCE);
+        let came = std::mem::take(&mut self.player.sandbox.pressed);
+        for (node, what) in came {
+            for (_, _, jobs, _) in &mut self.pressing {
+                for (job, said) in jobs.iter_mut() {
+                    if *job == node && said.is_none() {
+                        *said = Some(what);
+                    }
+                }
+            }
+        }
+        // Each press is answered by its own time, however often its jobs
+        // were pressed again since: what has not come to anything waits.
+        for (_, _, jobs, since) in &mut self.pressing {
+            if since.elapsed() >= PRESS_PATIENCE {
+                for (_, said) in jobs.iter_mut().filter(|(_, said)| said.is_none()) {
+                    *said = Some(Pressed::Waiting);
+                }
+            }
+        }
+        let (answered, open): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pressing)
+            .into_iter()
+            .partition(|(_, _, jobs, _)| jobs.iter().all(|(_, said)| said.is_some()));
+        self.pressing = open;
+        for (id, client, jobs, _) in answered {
+            let gone = jobs.iter().all(|(_, said)| *said == Some(Pressed::Gone));
+            let lines = match gone {
+                true => {
+                    let names: Vec<&str> = jobs.iter().map(|(job, _)| job.as_str()).collect();
+                    vec![
+                        format!(
+                            "why node '{}' is gone, or no longer a job a worker runs: nothing was made",
+                            names.join("', '")
+                        ),
+                        "refused".to_string(),
+                    ]
+                }
+                false => {
+                    let mut lines: Vec<String> = (jobs.iter())
+                        .map(|(job, said)| {
+                            format!("making {job} {}", said.unwrap_or(Pressed::Gone).word())
+                        })
+                        .collect();
+                    lines.push("ok".to_string());
+                    lines
+                }
+            };
+            self.answer_wait(client, |w| *w == Wait::Make(id), lines);
+        }
+        let clients = &self.clients;
+        self.pressing
+            .retain(|(_, client, _, _)| clients.contains_key(client));
+    }
+
+    /// Turn a node live or not (`live <node> on|off`), on this computer
+    /// only: written down beside this computer's other choices (see
+    /// [`live_file`]), never in the patch, so that a patch from someone
+    /// else, or another person's edit, never makes this computer spend.
+    /// Every client hears `live <node> on|off`.
+    ///
+    /// It holds at once, for this run; it is written down off the engine's
+    /// thread (see [`live_writer`]), and whoever asked is answered once it
+    /// is: `live <node> on|off`, with `unkept` after it when it could not
+    /// be written down (it holds while the patch is served, and is asked
+    /// again to keep it past a restart).
+    fn latch(&mut self, client: u64, node: &str, on: bool) -> Result<(), Vec<String>> {
+        self.player.sandbox.latch(node, on).map_err(|e| vec![e])?;
+        // Everyone else hears it as news at once.
+        let word = if on { "on" } else { "off" };
+        let line = format!("live {node} {word}");
+        let others: Vec<u64> = (self.clients.iter())
+            .filter(|(id, c)| c.greeted && **id != client)
+            .map(|(id, _)| *id)
+            .collect();
+        for other in others {
+            self.tell(other, &line);
+        }
+        let id = self.live_asked + 1;
+        if let Some(found) = self.clients.get_mut(&client) {
+            found.waiting.push_back(Waiting {
+                what: Wait::Live(id),
+                wanted: None,
+                since: Instant::now(),
+                answer: None,
+                held: Vec::new(),
+            });
+        }
+        self.keep_live(node, on);
+        Ok(())
+    }
+
+    /// Write down that `node` is live or not, off the engine's thread:
+    /// answered with [`Said::LiveKept`], numbered as asked.
+    fn keep_live(&mut self, node: &str, on: bool) {
+        self.live_asked += 1;
+        let id = self.live_asked;
+        if self.live_writes.is_none() {
+            self.live_writes = live_writer(self.back.clone());
+        }
+        let write = (id, self.path.clone(), node.to_string(), on);
+        let sent = (self.live_writes.as_ref()).is_some_and(|tx| tx.send(write).is_ok());
+        if !sent {
+            self.live_writes = None;
+            let why = "the thread that writes it down could not start".to_string();
+            self.live_kept(id, node, on, Err(why));
+        }
+    }
+
+    /// After an edit: a live node it took away is no longer live on this
+    /// computer once the edit is kept, written down too, and everyone
+    /// hears `live <node> off`, so that a new node of the same name is not
+    /// live. An edit that was refused or taken back keeps them as they
+    /// were.
+    fn latched_after_edit(&mut self, before: std::collections::HashSet<String>, kept: bool) {
+        if !kept {
+            let here: std::collections::HashSet<&String> =
+                self.player.engine().program().nodes.iter().collect();
+            let back: Vec<String> = before.into_iter().filter(|n| here.contains(n)).collect();
+            self.player.sandbox.latched.extend(back);
+            return;
+        }
+        let mut gone: Vec<String> = before
+            .difference(&self.player.sandbox.latched)
+            .cloned()
+            .collect();
+        gone.sort();
+        for node in gone {
+            self.tell_all(&format!("live {node} off"));
+            self.keep_live(&node, false);
+        }
+    }
+
+    /// A change of the live nodes was written down, or could not be: the
+    /// client that asked for it is answered.
+    fn live_kept(&mut self, id: u64, node: &str, on: bool, kept: Result<(), String>) {
+        let word = if on { "on" } else { "off" };
+        let mut line = format!("live {node} {word}");
+        if let Err(why) = kept {
+            // It holds while the patch is served; it is not kept.
+            self.tell_all(&format!(
+                "problem the live node {node} could not be kept: {why}"
+            ));
+            line.push_str(" unkept");
+        }
+        let asked: Option<u64> = (self.clients.iter())
+            .find(|(_, c)| {
+                (c.waiting.iter()).any(|w| w.answer.is_none() && w.what == Wait::Live(id))
+            })
+            .map(|(client, _)| *client);
+        if let Some(client) = asked {
+            self.answer_wait(
+                client,
+                |w| *w == Wait::Live(id),
+                vec![line, "ok".to_string()],
+            );
         }
     }
 

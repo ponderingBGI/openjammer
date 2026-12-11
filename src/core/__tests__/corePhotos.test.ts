@@ -8,6 +8,7 @@
  * makes no photo and says why once.
  */
 
+import type { JobNews } from '../coreJobs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Whether the page runs its own engine; `null` asks the real switch, as a page loaded at an address does. */
@@ -324,7 +325,20 @@ describe('takes', () => {
     it('stops a job that starts after going back after all, and takes its own step back for good; a job answered from what was kept is left', async () => {
         const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:- out.picture=picture:${PIC}:9x9`)!;
         const mine = { verbs: [], inverse: [], label: 'Back to a take', scope: 'graph' };
-        for (const [heard, stopped] of [[{ what: 'started' }, true], [{ what: 'waiting' }, true], [{ what: 'progress', amount: 0.5 }, true], [{ what: 'done', kept: true, seconds: 0 }, false], [{ what: 'waiting', missing: true }, false]] as const) {
+        // [what is heard once the edit landed, whether it is stopped, whether the step is taken back and the take dimmed]
+        const cases: ReadonlyArray<readonly [readonly JobNews[], boolean, boolean]> = [
+            [[{ what: 'started' }], true, true],
+            [[{ what: 'waiting', waits: 'worker' }], true, true],
+            [[{ what: 'done', kept: true, seconds: 0 }], false, false],
+            [[{ what: 'waiting', waits: 'missing' }], false, false],
+            // Every worker's kind starts nothing: it waits for a press. Nothing to stop; the step is taken back all the same.
+            [[{ what: 'waiting', waits: 'press' }], false, true],
+            // A job pressed for before going back runs to its end; its progress and its end are not this edit's, only what comes after it answers.
+            [[{ what: 'progress', amount: 0.5, word: 'making' }], false, false],
+            [[{ what: 'progress', amount: 0.5, word: 'making' }, { what: 'done', kept: false, seconds: 3 }, { what: 'waiting', waits: 'press' }], false, true],
+            [[{ what: 'progress', amount: 0.5, word: 'making' }, { what: 'done', kept: false, seconds: 3 }, { what: 'done', kept: true, seconds: 0 }], false, false],
+        ];
+        for (const [heard, stopped, takenBack] of cases) {
             useHistoryStore.setState({ entries: [], cursor: 0 });
             const fake = fakeBinding(['node gen picture.codex prompt="a ship"'], () => ok());
             fake.raw.applyEdit.mockImplementationOnce(async (build, label, options) => {
@@ -342,12 +356,12 @@ describe('takes', () => {
             fake.say('job', 'other', { what: 'started' });
             // The job the edit stopped as it landed says so: nothing is settled by it.
             fake.say('job', 'gen', { what: 'stopped' });
-            fake.say('job', 'gen', heard);
+            for (const news of heard) fake.say('job', 'gen', news);
             await new Promise((resolve) => setTimeout(resolve, 0));
             await new Promise((resolve) => setTimeout(resolve, 0));
-            expect(fake.requests.includes('cancel gen')).toBe(stopped);
-            expect(fake.raw.takeBackStep.mock.calls).toEqual(stopped ? [[mine]] : []);
-            expect(costly).toHaveBeenCalledTimes(stopped ? 1 : 0);
+            expect(fake.requests.includes('cancel gen'), JSON.stringify(heard)).toBe(stopped);
+            expect(fake.raw.takeBackStep.mock.calls, JSON.stringify(heard)).toEqual(takenBack ? [[mine]] : []);
+            expect(costly, JSON.stringify(heard)).toHaveBeenCalledTimes(takenBack ? 1 : 0);
         }
         useHistoryStore.getState().clear();
     });

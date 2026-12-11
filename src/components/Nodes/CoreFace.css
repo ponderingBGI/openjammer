@@ -140,3 +140,24 @@
 .core-face__more .core-face__more-toggle.oj-btn {
     align-self: flex-start;
 }
+
+/* One small Make, at the face's end, while a worker's job this node feeds waits for a press. */
+/* In the node's header, at its right: it takes no height of its own (the header keeps its height when it comes). */
+.core-face__make {
+    display: flex;
+    flex: none;
+    margin-block: -4px;
+}
+
+.core-face__make .core-face__make-button.oj-btn {
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    padding: 0;
+    background: var(--accent-primary);
+    color: var(--text-on-accent);
+}
+
+.core-face__make .core-face__make-button.oj-btn:hover {
+    background: var(--accent-secondary);
+}
