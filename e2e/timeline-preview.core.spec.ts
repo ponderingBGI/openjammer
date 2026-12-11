@@ -142,6 +142,13 @@ test.describe('Timeline live preview on the core', () => {
             element.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: rect.left + 137, clientY: rect.top + 9 }));
         });
         await expect.poll(async () => (await sent(page)).some((l) => l.startsWith('note ') && / on \d+/.test(l)), { message: 'the drawn note is auditioned through the engine' }).toBe(true);
+        // On the track's own node, and let go: one note-off for the key, on the same node.
+        const on = (await sent(page)).find((l) => /^note \S+ on \d+/.test(l))!;
+        const [, node, key] = /^note (\S+) on (\d+)/.exec(on)!;
+        expect((await askEngine(page, 'patch')).some((l) => new RegExp(`\\bnode ${node} timeline\\.track\\b`).test(l)), `${node} is a timeline.track`).toBe(true);
+        await expect.poll(async () => (await sent(page)).filter((l) => l === `note ${node} off ${key}`).length, { message: 'the audition is let go' }).toBe(1);
+        // The drawn note is the only edit, and the engine refused none.
+        await editsSaved(page);
     });
 
     test("the starter's own automation lane shows, and can be moved, on the core", async ({ page }) => {
@@ -160,9 +167,9 @@ test.describe('Timeline live preview on the core', () => {
         const before = await points.count();
         await field.dblclick({ position: { x: 60, y: 20 } });
         await expect(points).toHaveCount(before + 1);
-        await expect.poll(async () => {
-            const lane = (await askEngine(page, 'song')).find((l) => /-filter\.cutoff/.test(l)) ?? '';
-            return (/points="([^"]*)"/.exec(lane)?.[1] ?? '').split(/\s+/).filter(Boolean).length;
-        }, { timeout: 10_000 }).toBe(before + 1);
+        // Every edit is answered before the song is read: the lane holds the new point.
+        await editsSaved(page);
+        const lane = (await askEngine(page, 'song')).find((l) => / automation\b.*target="\S+-filter\.cutoff"/.test(l)) ?? '';
+        expect((/points="([^"]*)"/.exec(lane)?.[1] ?? '').split(/\s+/).filter(Boolean).length, `the engine's lane has the new point: ${lane}`).toBe(before + 1);
     });
 });
