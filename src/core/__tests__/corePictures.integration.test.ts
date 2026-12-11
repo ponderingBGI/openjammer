@@ -3,8 +3,10 @@
  * patch with `picture.openai` pointed at a stand-in images service on this
  * computer (`imagesStandIn.ts`), the worker allowed in the test's own HOME.
  * What the card does is driven through the same calls it makes: the words as
- * one step, the picture once the job ran (`PictureFeed.settle`), another take,
- * a failure in a few words, a swap of generator refused and allowed, undone.
+ * one step, the picture once the job ran (the engine runs it beside the patch
+ * and says `job gen done`, `coreJobs.ts`), another take, a failure in a few
+ * words, a swap to a generator not allowed yet (taken, and its job says why)
+ * and allowed, undone.
  *
  * Needs the `oj` binary (`cd core && cargo build -p oj`) and `python3`
  * (the worker's language). Without the binary this file skips, and says so.
@@ -19,6 +21,7 @@ import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
 import { PictureFeed } from '../corePictureFeed';
+import { jobsOf, type JobEnd } from '../coreJobs';
 import { failureKind, failureOf, failureReason, generatorOf, grantCommand } from '../corePictures';
 import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
@@ -53,6 +56,24 @@ describe.skipIf(SKIP)('pictures on a served patch', () => {
 
     const patch = (): CoreDoc => docFromLines(readFileSync(patchFile, 'utf8').split('\n'));
     const settle = () => binding.idle();
+
+    /**
+     * Do an edit, and wait for the job of `gen` it asks to end as `want` says:
+     * a job stopped because a later op of the same edit changed its inputs
+     * again is waited past.
+     */
+    async function jobAfter(edit: () => Promise<unknown>, want: (end: JobEnd) => boolean = (end) => end !== 'stopped'): Promise<JobEnd> {
+        const ended = new Promise<JobEnd>((resolve) => {
+            const off = jobsOf(session).onEnd((node, end) => {
+                if (node === 'gen' && want(end)) {
+                    off();
+                    resolve(end);
+                }
+            });
+        });
+        await edit();
+        return Promise.race([ended, wait(30_000).then(() => { throw new Error(`no end of the job of gen\n${engineLog}`); })]);
+    }
 
     beforeAll(async () => {
         _resetCoreModeForTests(true);
@@ -90,6 +111,8 @@ describe.skipIf(SKIP)('pictures on a served patch', () => {
         useHistoryStore.getState().clear();
         await session.connect();
         await settle();
+        // The engine says its jobs: the first, of a node with no words, has run by now or soon.
+        await until('the engine known to say its jobs', () => (jobsOf(session).live === true ? true : undefined));
     }, 180_000);
 
     afterAll(async () => {
@@ -122,15 +145,16 @@ describe.skipIf(SKIP)('pictures on a served patch', () => {
         expect(feed.get().picture).toBeNull();
         const before = useHistoryStore.getState().entries.length;
         const asks = standIn.seen.length;
-        expect(await binding.setInput('gen', 'prompt', '"a quiet harbour"', 'Make picture', { width: '1536', height: '1024' })).toBe(true);
+        expect(await jobAfter(async () => {
+            expect(await binding.setInput('gen', 'prompt', '"a quiet harbour"', 'Make picture', { width: '1536', height: '1024' })).toBe(true);
+        })).toBe('done');
         expect(useHistoryStore.getState().entries).toHaveLength(before + 1);
-        expect(await feed.settle()).toBe('changed');
-        // The engine runs a job between two blocks, and hears before each block
-        // the requests that have reached it: the three ops are sent together and
-        // nearly always land in one pass, but one may come a pass late, and then
-        // a job runs on the words alone first (an engine change closes this: see
-        // the hand-back). Either way the last picture is the wide one.
-        for (let tries = 0; tries < 5 && feed.get().picture?.width !== 384; tries++) await feed.settle();
+        // The job ran beside the patch; its end says the picture is there.
+        expect(await feed.refresh()).toBe('changed');
+        // The three ops are sent together and nearly always land in one pass,
+        // but one may come a pass late: the job on the words alone is then
+        // stopped by the next op, and the one asked a quarter of a second
+        // later is the wide one.
         // The stand-in draws 768 x 512; asked for at most 640 a side, the engine halves it.
         expect(feed.get().picture).toMatchObject({ width: 384, height: 256 });
         expect(standIn.seen.length - asks).toBeGreaterThanOrEqual(1);
@@ -145,27 +169,33 @@ describe.skipIf(SKIP)('pictures on a served patch', () => {
         await feed.refresh();
         const first = feed.get().picture!.mark;
         const asks = standIn.seen.length;
-        expect(await binding.setInput('gen', 'take', '2', 'Another take')).toBe(true);
+        expect(await jobAfter(() => binding.setInput('gen', 'take', '2', 'Another take'))).toBe('done');
         // Same words, another take: the service is asked again. The stand-in draws by the words, so the picture is the same.
-        expect(['same', 'changed']).toContain(await feed.settle());
+        expect(['same', 'changed']).toContain(await feed.refresh());
         expect(standIn.seen.length).toBe(asks + 1);
-        expect(await binding.setInput('gen', 'take', '1', 'Another take')).toBe(true);
-        await feed.settle();
+        const kept: string[] = [];
+        const off = session.on('job', (node, news) => {
+            if (node === 'gen' && news.what === 'done') kept.push(news.kept ? 'kept' : 'ran');
+        });
+        expect(await jobAfter(() => binding.setInput('gen', 'take', '1', 'Another take'))).toBe('done');
+        off();
         // Take 1 with these words was made before: kept, not asked.
+        expect(kept).toEqual(['kept']);
         expect(standIn.seen.length).toBe(asks + 1);
+        await feed.refresh();
         expect(feed.get().picture!.mark).toBe(first);
 
-        // Another client's edit: its `ok` comes at once, then the job holds the
-        // engine, and a picture asked for meanwhile waits. The card hears the
-        // op and settles: that watched wait is what it shows as the wash when
-        // the edit was not its own.
-        void session.request('set gen.take 3');
-        await wait(150);
-        const fetching = feed.settle();
-        await wait(400);
-        expect(feed.get().waitingSince).not.toBeNull();
-        await fetching;
+        // Another client's edit: its `ok` comes at once, the job runs beside
+        // the patch, and every client hears it start and end. A picture asked
+        // for meanwhile is answered at once, with the last one.
+        const ran = jobAfter(() => session.request('set gen.take 3'));
+        await until('the job heard running', () => (jobsOf(session).get('gen')?.phase === 'running' ? true : undefined));
+        const asked = performance.now();
+        expect(await feed.refresh()).toBe('same');
+        expect(performance.now() - asked).toBeLessThan(500);
         expect(feed.get().waitingSince).toBeNull();
+        expect(await ran).toBe('done');
+        expect(jobsOf(session).get('gen')).toBeNull();
         expect(standIn.seen.length).toBe(asks + 2);
     }, 60_000);
 
@@ -174,34 +204,40 @@ describe.skipIf(SKIP)('pictures on a served patch', () => {
         await feed.refresh();
         const kept = feed.get().picture!.mark;
         notices.length = 0;
-        expect(await binding.setInput('gen', 'prompt', '"no credit left"', 'Make picture')).toBe(true);
-        await feed.settle();
+        expect(await jobAfter(() => binding.setInput('gen', 'prompt', '"no credit left"', 'Make picture'))).toBe('failed');
         const failed = await until('the failure', () => notices.find((n) => n.level === 'failed' && failureOf(n.text, 'gen')));
         expect(failed.node).toBe('gen');
         expect(failureKind(failureReason(failed.text))).toBe('limit');
         expect(failureReason(failed.text)).toContain('HTTP 429');
         // The engine holds the picture output of a failed job (`fail=hold`).
+        await feed.refresh();
         expect(feed.get()).toMatchObject({ holds: 'picture' });
         expect(feed.get().picture!.mark).toBe(kept);
     }, 60_000);
 
-    it('swaps the generator in place: refused while not allowed, then kept words and one undo', async () => {
+    it('swaps the generator in place: a kind not allowed yet is taken and its job says why, then kept words and one undo', async () => {
         expect(await binding.setInput('gen', 'prompt', '"no credit left"', 'Make picture')).toBe(true);
-        const refused = await binding.swapKind('gen', 'picture.comfyui', 'Change generator');
-        expect(refused.ok).toBe(false);
-        const why = refused.reasons.join('; ');
-        expect(failureKind(why)).toBe('grant');
-        expect(grantCommand(why)).toBe('oj grant picture.comfyui');
-        expect(patch().nodes.get('gen')!.kind).toBe('picture.openai');
-
-        const granted = spawnSync(OJ!, ['grant', 'picture.comfyui', patchFile], { env, input: 'y\n', encoding: 'utf8' });
-        expect(granted.status, granted.stderr).toBe(0);
+        // The engine takes a node of a kind not allowed yet: the patch runs, and the node's job says how to allow it.
+        notices.length = 0;
         const swapped = await binding.swapKind('gen', 'picture.comfyui', 'Change generator');
         expect(swapped.reasons).toEqual([]);
+        const failed = await until('why it waits', () => notices.find((n) => n.level === 'failed' && failureOf(n.text, 'gen')));
+        const why = failureReason(failed.text);
+        expect(failureKind(why)).toBe('grant');
+        expect(grantCommand(why)).toBe('oj grant picture.comfyui');
         await settle();
-        const node = patch().nodes.get('gen')!;
+        let node = patch().nodes.get('gen')!;
         expect(node.kind).toBe('picture.comfyui');
         expect(node.sets.get('prompt')).toBe('"no credit left"');
+
+        // Allowed while the patch runs: taken without a restart, and the job runs.
+        const ran = jobAfter(async () => {
+            const granted = spawnSync(OJ!, ['grant', 'picture.comfyui', patchFile], { env, input: 'y\n', encoding: 'utf8' });
+            expect(granted.status, granted.stderr).toBe(0);
+        }, () => true);
+        expect(['done', 'failed']).toContain(await ran);
+        node = patch().nodes.get('gen')!;
+        expect(node.kind).toBe('picture.comfyui');
         useHistoryStore.getState().undo();
         await settle();
         await until('the undo', () => (patch().nodes.get('gen')?.kind === 'picture.openai' ? true : undefined));

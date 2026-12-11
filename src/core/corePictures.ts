@@ -13,6 +13,7 @@
  * `corePictureFeed.ts`.
  */
 
+import { HINTS } from '../hints';
 import type { CoreDoc, Kind, KindPort } from './protocol';
 import { splitRef } from './protocol';
 
@@ -263,6 +264,34 @@ export function familyOf(kindId: string): Family {
     if (found) return found.family;
     const tail = kindId.split('.').pop() || kindId;
     return { name: tail.charAt(0).toUpperCase() + tail.slice(1), glyph: 'frame' };
+}
+
+/** How a person knows an outside service a kind names on a `sends` line (`openai`); another is named by its own word. */
+const SERVICE_NAMES: Readonly<Record<string, string>> = {
+    openai: 'OpenAI',
+    google: 'Google',
+    gemini: 'Google',
+    anthropic: 'Anthropic',
+    replicate: 'Replicate',
+    stability: 'Stability AI',
+};
+
+/** The name of an outside service, as a person knows it. */
+export function serviceName(service: string): string {
+    return SERVICE_NAMES[service] ?? service;
+}
+
+/**
+ * Where a kind sends what it is given, and whether a run uses a plan, as the
+ * generator mark's hover says it ("Sends to OpenAI. Uses your plan."), from
+ * the kind's `sends` and `costs` (`oj kinds --json`). Null when it says neither.
+ */
+export function outsideOf(kind: Pick<Kind, 'sends' | 'costs'>): string | null {
+    const sends = (kind.sends ?? []).map(serviceName);
+    const parts: string[] = [];
+    if (sends.length) parts.push(HINTS.pictureSends.hint.replace('{service}', sends.join(' and ')));
+    if (kind.costs) parts.push(HINTS.pictureCosts.hint);
+    return parts.length ? parts.join(' ') : null;
 }
 
 /** Every generator kind the engine has, the given one first, then by family name. */
