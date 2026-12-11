@@ -1,6 +1,6 @@
 # audio.sample
 
-Plays a sound kept as stored bytes: a WAV file named in the patch by its hash. Each trigger on `play` starts it from the beginning, on the trigger's own frame, and it plays once to its end.
+Plays a sound kept as stored bytes: a WAV file named in the patch by its hash. Each trigger on `play` starts it on the trigger's own frame and plays it once: the whole sample, or the part between `start` and `end` when it is cropped.
 
 - `sample` takes a WAV file of 16-bit whole numbers or of 32-bit floats, mono or stereo, at any sample rate. Put one in with `oj blob add song.oj kick.wav kick.sample`. Anything else, or no bytes yet, is silence.
 - `speed` plays it faster or slower, and higher or lower with it. 1 plays it at its own rate, whatever the patch's rate is.
