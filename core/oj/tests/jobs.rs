@@ -834,7 +834,10 @@ fn a_served_worker_runs_one_job_at_a_time_and_a_waiting_job_can_be_stopped() {
         serving.tell(&place, "jobs").out.contains("waiting two")
     });
     let said = heard(listening);
-    assert_eq!(said.matches("job two waiting").count(), 1, "{said}");
+    // The whole line: `job two waiting press`, which the edit above may be
+    // told of first, is another wait than the worker's.
+    let waits = said.lines().filter(|l| *l == "job two waiting").count();
+    assert_eq!(waits, 1, "{said}");
     assert!(!said.contains("job two started"), "{said}");
     assert!(serving.tell(&place, "set two.pause 0.2").ok);
     until("two left the line", || {
