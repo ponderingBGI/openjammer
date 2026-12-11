@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { completeOnboarding, onboardingOverlay, settleField, tabToOtherSurface, type BootOptions } from './support';
+import { completeOnboarding, onboardingOverlay, settleField, type BootOptions } from './support';
 
 /**
  * The journeys on the NEW core, in a page: what a browser opens with no
@@ -128,11 +128,17 @@ export async function openCorePaperSketch(page: Page, starter: 'Paper Sketch' | 
     await settleField(page);
 }
 
-/** Show the arrangement: Tab from the stage floor, as a person switches surface. */
+/** Show the arrangement, from the surface switch in the top bar. */
 export async function showArrangement(page: Page): Promise<void> {
     const arrangement = page.locator('[data-surface-root="arrangement"]');
-    if (!(await arrangement.isVisible())) await tabToOtherSurface(page);
+    if (!(await arrangement.isVisible())) await page.getByRole('tablist', { name: 'Editing surface' }).getByRole('tab', { name: /Arrangement/ }).click();
     await expect(arrangement).toBeVisible();
+}
+
+/** Show the canvas, from the same switch. */
+export async function showCanvas(page: Page): Promise<void> {
+    await page.getByRole('tablist', { name: 'Editing surface' }).getByRole('tab', { name: 'Canvas', exact: true }).click();
+    await expect(page.locator('[data-surface-root="canvas"]')).toBeVisible();
 }
 
 /**
