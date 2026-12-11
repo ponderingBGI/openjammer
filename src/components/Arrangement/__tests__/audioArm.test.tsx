@@ -1,13 +1,15 @@
 /**
  * A page hears no input (`?core=web`): a track that records sound offers no
- * arm there, and one that records notes still does.
+ * arm there (only Disarm, when the project came armed), and one that
+ * records notes still does.
  */
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { TrackLaneView } from '../TrackLaneView';
 import type { Arrangement } from '../../../song/types';
 import { _resetCoreModeForTests } from '../../../core/coreSwitch';
+import { useArrangementStore } from '../../../store/arrangementStore';
 
 beforeAll(() => {
     class TestResizeObserver { observe() {} disconnect() {} }
@@ -16,6 +18,7 @@ beforeAll(() => {
 });
 afterEach(() => {
     cleanup();
+    useArrangementStore.setState({ armedTrackIds: [] });
     window.history.replaceState(null, '', '/');
     _resetCoreModeForTests();
 });
@@ -48,6 +51,21 @@ describe('the arm of a track', () => {
         at('/?core=web');
         lane('audio.recorder');
         expect(screen.queryByRole('button', { name: /Arm Vox/ })).toBeNull();
+    });
+
+    it('can still be disarmed in a page when the project came armed', () => {
+        at('/?core=web');
+        useArrangementStore.setState({ armedTrackIds: ['track-1'] });
+        const armTrack = vi.spyOn(useArrangementStore.getState(), 'armTrack').mockImplementation((trackId, on) => {
+            useArrangementStore.setState({ armedTrackIds: on ? [trackId] : [] });
+            return { ok: true };
+        });
+        lane('audio.recorder');
+        fireEvent.click(screen.getByRole('button', { name: 'Disarm Vox for audio recording' }));
+        expect(armTrack).toHaveBeenCalledWith('track-1', false);
+        // Disarmed, the arm it could not use again is gone.
+        expect(screen.queryByRole('button', { name: /Arm Vox/ })).toBeNull();
+        armTrack.mockRestore();
     });
 
     it('is there for notes in a page', () => {
