@@ -62,7 +62,7 @@ const EMPTY_GHOST_TRACKS = [0, 1, 2].map((index) => ({ id: `empty-ghost-${index}
  * A track drawn by hand starts UNBOUND: its `ref` names nothing in this
  * (deliberately empty) graph, so `conduct` cannot voice it and the lane header
  * says so in words, before Play. Choosing an instrument writes the node and
- * repoints the ref through `setTrackRef` — one reversible edit (`song/bindTrack`).
+ * repoints the ref through `setTrackRef` — one reversible edit.
  */
 const EMPTY_TRACK_ARRANGEMENT = { name: 'Untitled song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4] as [number, number], graph: { nodes: [], connections: [] }, tracks: [{ id: 'track-1', name: 'Track 1', ref: 'track-1', clips: [] }] };
 

@@ -16,14 +16,10 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { createStore } from 'zustand/vanilla';
 import { useGraphStore } from '../graphStore';
 import { useHistoryStore } from '../historyStore';
 import { importWorkflow } from '../../engine/serialization';
-import { GraphStoreBridge, type BridgeGraphState } from '../../collab/graphStoreBridge';
-import type { CrdtGraphProjection, ProjectionListener } from '../../collab/CrdtGraphProjection';
-import type { GraphSnapshot, CrdtNode } from '../../collab/types';
-import type { Connection, GraphNode, NodeType } from '../../engine/types';
+import type { GraphNode } from '../../engine/types';
 
 /** The one legacy node every seam is fed, in its on-disk shape. */
 const LEGACY_TYPE = 'cello';
@@ -50,48 +46,6 @@ interface MigratedShape {
 }
 
 
-/** Minimal graphStore-shaped vanilla store for the collab bridge. */
-function makeBridgeStore() {
-    return createStore<BridgeGraphState>(() => ({
-        nodes: new Map<string, GraphNode>(),
-        connections: new Map<string, Connection>(),
-        connectionsByNode: new Map<string, Set<string>>(),
-        version: 0,
-        rootNodeIds: [],
-        _rebuildConnectionIndex: () => new Map<string, Set<string>>(),
-    }));
-}
-
-/**
- * A projection stub: enough surface for `GraphStoreBridge.start(false)` (guest —
- * no seeding) and for firing ONE remote snapshot at it. Using a stub instead of a
- * real `CrdtGraphProjection` keeps this table free of the CRDT/WASM runtime; the
- * real projection is exercised in `collab/__tests__/convergence.test.ts`.
- */
-function makeProjectionStub() {
-    let listener: ProjectionListener | null = null;
-    const stub = {
-        subscribe: (fn: ProjectionListener) => {
-            listener = fn;
-            return () => { listener = null; };
-        },
-        snapshot: (): GraphSnapshot => ({ nodes: [], connections: [] }),
-        transactLocal: (fn: () => void) => fn(),
-        replaceAll: () => { },
-        writeNode: () => { },
-        writeConnection: () => { },
-        deleteNode: () => { },
-        deleteConnection: () => { },
-    };
-    return {
-        projection: stub as unknown as CrdtGraphProjection,
-        pushRemote: (snapshot: GraphSnapshot) => {
-            if (!listener) throw new Error('bridge never subscribed to the projection');
-            listener(snapshot, { remote: true });
-        },
-    };
-}
-
 /** Every public door a legacy node can walk through, and how to walk it. */
 const SEAMS: { seam: string; load: () => MigratedShape }[] = [
     {
@@ -112,24 +66,6 @@ const SEAMS: { seam: string; load: () => MigratedShape }[] = [
                 connections: [],
             } as unknown as Parameters<typeof importWorkflow>[0]);
             return imported.nodes.find(n => n.id === 'legacy-1')! as unknown as MigratedShape;
-        },
-    },
-    {
-        seam: 'collab GraphStoreBridge.applyRemoteSnapshot — a peer on an older build',
-        load: () => {
-            const store = makeBridgeStore();
-            const { projection, pushRemote } = makeProjectionStub();
-            const bridge = new GraphStoreBridge(store, projection);
-            bridge.start(false); // guest: reconcile FROM the remote document
-            try {
-                pushRemote({
-                    nodes: [{ ...legacyNode(), type: LEGACY_TYPE as NodeType } as unknown as CrdtNode],
-                    connections: [],
-                });
-                return store.getState().nodes.get('legacy-1')! as unknown as MigratedShape;
-            } finally {
-                bridge.stop();
-            }
         },
     },
 ];
@@ -156,10 +92,10 @@ describe('legacy instrument types: every document seam migrates', () => {
     });
 
     it('covers every caller of migrateLegacyInstrumentNode that exists today', () => {
-        // The docblock's rule is "every caller IS the seam list". Three callers
-        // since the graph store stopped keeping itself in local storage, three
-        // rows — if someone wires a fourth, this count is the nudge to add it
-        // (it cannot detect an UNWIRED fourth seam; nothing cheap can).
-        expect(SEAMS).toHaveLength(3);
+        // The docblock's rule is "every caller IS the seam list". Two callers
+        // since the old collaboration bridge went, two rows — if someone wires
+        // a third, this count is the nudge to add it (it cannot detect an
+        // UNWIRED third seam; nothing cheap can).
+        expect(SEAMS).toHaveLength(2);
     });
 });

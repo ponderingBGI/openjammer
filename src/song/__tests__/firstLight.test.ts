@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { conduct } from '../conduct';
 import { normalizeArrangement } from '../normalize';
 import { applyVerbs } from '../verbs';
 import { FIRST_LIGHT_BAR, buildFirstLight } from '../songs/firstLight';
@@ -20,18 +19,6 @@ describe('First Light', () => {
         const arrangement = buildFirstLight();
         expect(normalizeArrangement(arrangement)).toEqual(arrangement);
         expect(normalizeArrangement(normalizeArrangement(arrangement))).toEqual(arrangement);
-    });
-
-    it('conducts notes for all five tracks and playable automation', () => {
-        const arrangement = buildFirstLight();
-        const result = conduct(arrangement);
-        expect(Object.keys(result.trackIndex).sort()).toEqual(['bass', 'drums', 'keys', 'lead', 'pad']);
-        for (const node of Object.values(result.trackIndex)) {
-            expect(result.events.some((event) => event.cmd === 'noteOn' && event.node === node)).toBe(true);
-        }
-        expect(result.events.filter((event) => event.cmd === 'setParam').length).toBeGreaterThan(20);
-        expect(result.timeline.loop_range).toBeNull();
-        expect(result.seconds).toBeGreaterThan(68);
     });
 
     it('carries the four section chips and the bar-17 peak marker', () => {

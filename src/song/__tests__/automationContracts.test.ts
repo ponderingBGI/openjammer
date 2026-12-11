@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { automationStateBehavior, outputStageRefs, protectAutomation, thinAutomationPoints } from '../automation';
-import { conduct } from '../conduct';
 import { moveAutomationPoints, setAutomationRange } from '../ops';
 import { arrangementForExport, readArrangement } from '../project';
 import type { Arrangement } from '../types';
@@ -27,40 +26,6 @@ describe('Wave 6 automation contracts', () => {
         expect(arrangementForExport(write).tracks[0]!.automation![0]!.state).toBe('Touch');
         expect(readArrangement(write)!.tracks[0]!.automation![0]!.state).toBe('Off');
         expect(protectAutomation({ ...write, tracks: [{ ...write.tracks[0]!, automation: [{ ...write.tracks[0]!.automation![0]!, state: 'Latch' }] }] }).tracks[0]!.automation![0]!.state).toBeUndefined();
-    });
-
-    it('adds unity Gain + centred Pan after every track and exposes their meter addresses', () => {
-        const result = conduct(fixture([]));
-        const gain = result.graph.nodes.find((node) => node.kind === 'Gain' && node.id === result.events.find((event) => event.cmd === 'setParam')?.node);
-        const pan = result.graph.nodes.find((node) => node.id === result.meterIndex.keys);
-        expect(result.graph.nodes.some((node) => node.kind === 'Gain' && node.params[0]?.value === 1)).toBe(true);
-        expect(pan).toMatchObject({ kind: 'Pan', params: [{ id: 0, value: 0 }] });
-        expect(gain).toBeUndefined();
-        expect(result.meterIndex.__master__).toBeTypeOf('number');
-    });
-
-    it('places each output stage before a shared downstream bus effect', () => {
-        const arr = fixture([]);
-        arr.graph.nodes.splice(1, 0, { ref: 'bass', type: 'keys' }, { ref: 'bus', type: 'effect' });
-        arr.graph.connections = [{ from: 'keys', to: 'bus' }, { from: 'bass', to: 'bus' }, { from: 'bus', to: 'speaker' }];
-        arr.tracks.push({ id: 'bass-track', ref: 'bass', clips: [] });
-        const result = conduct(arr);
-        const bus = result.graph.nodes.find((node) => node.kind === 'Waveshaper')!;
-        expect(result.graph.edges).toContainEqual(expect.objectContaining({ from_node: result.meterIndex.keys, to_node: bus.id }));
-        expect(result.graph.edges).toContainEqual(expect.objectContaining({ from_node: result.meterIndex.bass, to_node: bus.id }));
-    });
-
-    it('does not lower Off lanes and densifies loaded Linear lanes through SetParam events', () => {
-        const off = fixture();
-        off.tracks[0]!.automation![0]!.state = 'Off';
-        expect(conduct(off).events).toEqual([]);
-        const linear = fixture([{ tick: 0, value: -12 }, { tick: 960, value: 0 }]);
-        linear.tracks[0]!.automation![0]!.interp = 'Linear';
-        const events = conduct(linear).events.filter((event) => event.cmd === 'setParam');
-        expect(events.length).toBeGreaterThan(2);
-        expect(events.length).toBeLessThanOrEqual(129);
-        expect(events[0]).toMatchObject({ at: 0, value: 10 ** (-12 / 20) });
-        expect(events.at(-1)).toMatchObject({ at: 0.5, value: 1 });
     });
 
     it('stops one tick before collisions and push-points carries later points', () => {

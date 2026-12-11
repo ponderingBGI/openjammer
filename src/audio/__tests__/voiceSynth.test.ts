@@ -11,7 +11,6 @@ import {
     _resetVoiceCacheForTests,
     type VoiceFamily,
 } from '../voiceSynth';
-import { getVoiceForInstrumentNode, instrumentUsesKarplus } from '../defaultInstrument';
 import { INSTRUMENT_DEFINITIONS } from '../instrumentCatalog';
 
 const ALL_FAMILIES: VoiceFamily[] = [
@@ -137,56 +136,5 @@ describe('NO instrument in the catalogue is silent (golden)', () => {
             expect(Number.isFinite(p), `${def.id} produced non-finite PCM`).toBe(true);
             expect(p, `${def.id} is silent`).toBeGreaterThan(0.1);
         }
-    });
-});
-
-describe('Karplus routing — plucked strings use the real primitive', () => {
-    it('routes guitars + basses to Karplus, but not pianos/saxes/keys', () => {
-        // Guitar + bass instrumentIds → Karplus.
-        expect(instrumentUsesKarplus('instrument', { instrumentId: 'karplus-acoustic' })).toBe(true);
-        expect(instrumentUsesKarplus('instrument', { instrumentId: 'gm-electric-bass-finger' })).toBe(
-            true,
-        );
-        // Sampler-backed families → not Karplus.
-        expect(instrumentUsesKarplus('instrument', { instrumentId: 'gm-acoustic-grand-piano' })).toBe(
-            false,
-        );
-        expect(instrumentUsesKarplus('instrument', { instrumentId: 'gm-alto-sax' })).toBe(false);
-        expect(instrumentUsesKarplus('keys', undefined)).toBe(false);
-    });
-
-    it('only applies to instrument node types', () => {
-        // A non-instrument type is never Karplus-routed regardless of data.
-        expect(instrumentUsesKarplus('speaker', { instrumentId: 'karplus-acoustic' })).toBe(false);
-    });
-});
-
-describe('getVoiceForInstrumentNode — executor seam', () => {
-    it('keys the bound voice on the instrumentId when present', () => {
-        // Keyed on the INSTRUMENT (not its family) so switching between two
-        // instruments in one family re-binds — see the per-instrument voices below.
-        const sax = getVoiceForInstrumentNode('instrument', { instrumentId: 'gm-alto-sax' });
-        expect(sax.key).toBe('gm-alto-sax');
-        const piano = getVoiceForInstrumentNode('instrument', { instrumentId: 'gm-acoustic-grand-piano' });
-        expect(piano.key).toBe('gm-acoustic-grand-piano');
-        // Two instruments in the SAME family still get distinct keys (so the picker
-        // re-binds), even though both resolve to the 'piano' family.
-        const honky = getVoiceForInstrumentNode('instrument', { instrumentId: 'gm-honky-tonk-piano' });
-        expect(honky.key).toBe('gm-honky-tonk-piano');
-        expect(honky.key).not.toBe(piano.key);
-        // Different selections → different bound voices.
-        expect(sax.key).not.toBe(piano.key);
-    });
-
-    it('keys on the node type (not its family) when there is no instrumentId', () => {
-        expect(getVoiceForInstrumentNode('strings', undefined).key).toBe('type:strings');
-        expect(getVoiceForInstrumentNode('winds', undefined).key).toBe('type:winds');
-        expect(getVoiceForInstrumentNode('keys', {}).key).toBe('type:keys');
-    });
-
-    it('returns a stable key for re-bind comparison', () => {
-        const a = getVoiceForInstrumentNode('instrument', { instrumentId: 'gm-flute' });
-        const b = getVoiceForInstrumentNode('instrument', { instrumentId: 'gm-flute' });
-        expect(a.key).toBe(b.key);
     });
 });

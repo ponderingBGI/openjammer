@@ -26,14 +26,13 @@
  * This map lives HERE, once, and there is no second copy to drift. Do NOT trust a
  * hand-written seam list in this comment — it already rotted once (it claimed
  * "four seams" while the persisted CLIPBOARD went unmigrated). **Every caller of
- * `migrateLegacyInstrumentNode` IS the seam list; grep it.** The five known today:
- * the graph store persist `getItem` (its `nodes` AND its `clipboard`),
- * `graphStore.loadGraph` (the door for project folders and crash recovery),
- * `serialization.importWorkflow`, and `collab/graphStoreBridge.applyRemoteSnapshot`.
+ * `migrateLegacyInstrumentNode` IS the seam list; grep it.** The two known today:
+ * `graphStore.loadGraph` (the door for project folders and crash recovery) and
+ * `serialization.importWorkflow`.
  *
- * `store/__tests__/legacyInstrumentSeams.test.ts` drives a legacy node through all
- * five and fails loudly if a WIRED seam regresses. Be honest about its limit: no
- * cheap test detects a NEW, sixth seam. The durable fix is architectural — make
+ * `store/__tests__/legacyInstrumentSeams.test.ts` drives a legacy node through
+ * both and fails loudly if a WIRED seam regresses. Be honest about its limit: no
+ * cheap test detects a NEW, third seam. The durable fix is architectural — make
  * `loadGraph` the single door every document walks through — and that is a
  * follow-up, not this migration.
  */
