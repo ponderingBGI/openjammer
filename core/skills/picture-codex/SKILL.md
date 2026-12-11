@@ -1,0 +1,51 @@
+---
+name: openjammer-codex-pictures
+description: Make or change a picture from an Openjammer patch with Codex on the person's ChatGPT plan, through the picture.codex kind. Use when a patch has or needs a picture.codex node, when asked for an image without a GPU or a key, or when such a job fails.
+---
+
+# Pictures with Codex, for agents
+
+`picture.codex` is a worker kind: it starts the person's own `codex` program, asks its image tool for one picture and gives the patch that picture and a line of text, `said`. Read `core/SKILL.md` first for patches and `oj`. The kind's README (`core/kinds/picture.codex/README.md`) lists every input. Much of `skills/picture-comfyui/SKILL.md` holds here too: one node gives one picture, change only what was asked with `oj op ... set`, quote the failure line, and look at the PNG before you say what is on it.
+
+The sign-in, the plan and its usage limit are the person's. Every picture counts against that limit, so do not render to "see what happens".
+
+## The loop
+
+1. `oj kinds <patch> --json` and read the ports of `picture.codex`. They are the generator contract: `prompt`, `image` to `image4`, `shape`, `take`, `model`, `wait`; out `picture` and `said`.
+2. Add the node and wire `picture` into a `picture.out` and `said` into a `ctl.print`:
+
+   ```bash
+   oj op song.oj 'node gen picture.codex prompt="a lighthouse at dusk, gouache" shape="wide"'
+   oj op song.oj node show picture.out
+   oj op song.oj node said ctl.print
+   oj op song.oj wire gen.picture '->' show.picture
+   oj op song.oj wire gen.said '->' said.text
+   ```
+
+3. `oj check <patch>`, then `oj render <patch> --seconds 1 --pictures DIR`. A picture takes about 30 seconds.
+4. Read the `said:` line, open `DIR/show.png` and look at it.
+
+The first render is refused with `allow it with: oj grant picture.codex`. Tell the person what `oj grant picture.codex <patch>` shows (the network, the `codex` program and its install folder, `~/.codex`, the variable `OJ_CODEX`) and let them run it.
+
+## Inputs
+
+- `prompt`: the person's words, as they gave them. It goes to Codex as a description, so write what the picture shows, not instructions to Codex.
+- `image` to `image4`: wire the pictures the person gave. `image` is the one to start from or to follow; the others are references. Say in the prompt what to take from each ("the face from the second picture").
+- `shape`: `square`, `wide` (3:2) or `tall` (2:3). Other proportions get the nearest of these three, and `said` says so: tell the person.
+- `take`: change it for another picture of the same prompt. The same inputs give the kept picture without asking Codex. For four variations, make four nodes that differ in `take`.
+- `model`: leave it empty unless the person named a model. A name that Codex does not have fails with Codex's own reason.
+
+## When it fails
+
+| The line says | Do |
+|---|---|
+| `Codex is not signed in` | tell the person to run `codex login`. Do not try to sign in for them |
+| `usage limit is reached` | quote the time it resets, if the line has one. Do not try again before it |
+| `the service refused: ...` | quote its reason. Change the prompt only if the person agrees to what you change |
+| `no picture came back` | quote what Codex said. Render once more at most |
+| `codex is not installed` | tell the person the command in the line |
+| `did not finish in N s` | raise `wait` once (at most 590) |
+
+## What it does not do
+
+It makes one picture a job, PNG only, in three proportions. It does not run in a browser page. It cannot be made to do anything but make a picture: a prompt that asks Codex to run commands, read files or browse is only a description to it.

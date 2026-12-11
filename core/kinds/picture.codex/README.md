@@ -1,0 +1,48 @@
+# picture.codex
+
+Makes a picture with the image tool of [Codex](https://github.com/openai/codex), OpenAI's command-line agent, on your own ChatGPT plan. There is no key and no price per picture: each picture counts against your plan's usage limit.
+
+```
+node gen  picture.codex prompt="a lighthouse at dusk, gouache" shape="wide"
+node show picture.out
+wire gen.picture -> show.picture
+```
+
+- It is a **job** run by a **worker**: `worker.py`, a Python 3 program that needs nothing but the standard library. It starts `codex exec` in an empty scratch folder, asks for one picture and reads the PNG Codex saved. A picture takes about 30 to 40 seconds.
+- It follows the generator contract (`core/README.md`, "Making pictures with a model"): `prompt`, the pictures `image` to `image4`, `shape`, `take`, and the outputs `picture` and `said`.
+- **Pictures in.** Wire a picture into `image` and Codex starts from it or follows it, as the prompt says. `image2` to `image4` are more references, such as a face, a style or a product. They are handed to Codex as PNG files with `-i`.
+- `shape` is `square`, `wide` (3:2), `tall` (2:3), or two numbers such as `16:9`. Codex makes those three proportions only, so other numbers get the nearest one, and `said` says so.
+- `take` is not sent. Change it to ask again with the same prompt: the same inputs give the kept picture.
+- `model` is left empty so that Codex chooses. A name such as `gpt-5.5` is passed with `-m`.
+- `wait` is how long to wait for Codex, 300 seconds unless you say otherwise.
+- `said` says the size that came back, the model when you named one, the shape when it was not the one asked for, and Codex's own words when it added any.
+
+## Sign in and allow it
+
+Install Codex and sign in once, in a terminal:
+
+```bash
+npm install -g @openai/codex
+codex login
+oj grant picture.codex song.oj
+```
+
+It asks for `needs net`, `needs program codex`, `needs files write ~/.codex` and `needs env OJ_CODEX`. On Linux it is confined to that: it starts `codex` from your path and reads the folder Codex was installed in, reads and writes `~/.codex`, where Codex keeps your sign-in and its pictures, and reaches the network. It reads no other file of yours. `oj grant` shows where `codex` is found now.
+
+`OJ_CODEX` is a command to run instead of `codex`, split like a shell would but run without one: `OJ_CODEX="codex-nightly"`. Under the confinement it must still be a program the kind may start. A command that needs more, such as a wrapper that fetches the sign-in, needs a copy of the kind with more `needs` lines.
+
+## What Codex may do
+
+Your prompt is text other people may have written, so Codex is held to making one picture:
+
+- The prompt goes to Codex between two lines with a word made for each job, and the instruction says it is a description and nothing else.
+- Codex runs without your Codex settings, rules, plugins, web search, browser or shell tool, in `--sandbox workspace-write`, in an empty folder.
+- On Linux Codex runs inside the worker's confinement too. Its own sandbox cannot start there, so any command it tried would be refused.
+- Only a PNG that Codex's image tool saved for this run is read: a file in `generated_images/<this run>/`. A path to anything else is ignored.
+
+## What to watch for
+
+- Not signed in, a usage limit reached (with the time it resets, when Codex says), a refusal by the service (its own words), no picture, and Codex not installed each fail the job with one line that says what to do. The node keeps the picture it last had.
+- Codex saves PNG. A JPEG or WebP fails with a message that says so.
+- A `CODEX_HOME` other than `~/.codex` is not opened by the confinement.
+- `png.py` and `talk.py` are the same files as in `picture.comfyui` and `picture.openai`.
