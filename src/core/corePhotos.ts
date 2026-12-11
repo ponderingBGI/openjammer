@@ -328,13 +328,17 @@ async function takeBackPhoto(binding: CoreGraphBinding, holder: string | null, i
     return again.ok || left;
 }
 
+/** Inside a group (`holder`), the nodes its outputs lead from: a photo one leads from is read outside the group too. */
+function groupLeads(binding: CoreGraphBinding, holder: string | null): Set<string> {
+    const level = holder === null ? null : scopeOf(binding.model(), binding.session.insides ?? new Map(), holder);
+    const outs = level?.kind ? binding.session.kinds.get(level.kind)?.out ?? [] : [];
+    return new Set(outs.flatMap((out) => (out.inside ?? []).map((lead) => splitRef(lead)[0])));
+}
+
 /** Take a slot away: its wire, and the photo behind it when the card made it and nothing else reads it. One step. */
 export async function removeReference(binding: CoreGraphBinding, gen: string, port: string): Promise<boolean> {
     const { holder, local } = levelOf(gen);
-    // Inside a group, the nodes its outputs come from: a photo one leads from is read there too.
-    const level = holder === null ? null : scopeOf(binding.model(), binding.session.insides ?? new Map(), holder);
-    const outs = level?.kind ? binding.session.kinds.get(level.kind)?.out ?? [] : [];
-    const leads = new Set(outs.flatMap((out) => (out.inside ?? []).map((lead) => splitRef(lead)[0])));
+    const leads = groupLeads(binding, holder);
     const result = await binding.applyEdit((model) => removeReferenceLines(model, local, port, leads, (id) => drawnAt(holder)(id) ?? positionOf(model, emptyOverlay(), id)), 'Remove reference', { holder, together: true });
     return result.ok;
 }
@@ -616,6 +620,7 @@ export async function goBackToTake(
     const judged = await judgeTakes(binding, gen, kind, [take], new Set(names.keys()));
     if (judged.get(take.key) !== null) return 'gone';
     const fed = goBackFed(binding.session, gen, kind);
+    const leads = groupLeads(binding, holder);
     const seen = localTake(take, holder);
     const label = 'Back to a take';
     const job = watchJob(binding.session, gen);
@@ -623,7 +628,7 @@ export async function goBackToTake(
         const lines = goBackLines(seen, model, claimed, local, kind, names, (n) => {
             const first = referencePlace(model, local, drawnAt(holder));
             return { x: first.x, y: first.y + n * 256 };
-        }, fed);
+        }, fed, leads);
         return lines.length ? lines : null;
     }, label, { holder, together: true });
     if (!result.ok || !result.lines.length) {

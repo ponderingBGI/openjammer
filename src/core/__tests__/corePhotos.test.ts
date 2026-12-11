@@ -456,6 +456,30 @@ describe('inside groups', () => {
     });
 });
 
+describe('a photo an output of the group shows', () => {
+    it('keeps its file when going back inside the group: a new photo is made for the take, as for one another wire reads', async () => {
+        const H = 'd'.repeat(64);
+        const PIC = 'e'.repeat(64);
+        const group: Kind = { ...(KINDS.get('picture.fill') as Kind), id: 'group.box', in: [], out: [{ name: 'shown', flow: 'value', type: 'picture', inside: ['photo.picture'] }] };
+        const kinds = new Map([...KINDS, ['group.box', group]]);
+        const inside = { patch: docFromLines(['node gen picture.codex prompt="a boat"', `node photo picture.file file=blob:${'a'.repeat(64)}:b.png`, 'wire photo.picture -> gen.image']), layout: docFromLines([]) };
+        const take = parseTake(`g/gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:${'1'.repeat(64)}:9x9 out.picture=picture:${PIC}:9x9 via.image=g/photo.file:blob:${H}`)!;
+        const fake = fakeBinding(['node g group.box'], () => ok());
+        Object.assign(fake.raw.session, { kinds, insides: new Map([['group.box', inside]]) });
+        fake.raw.model = () => ({ kinds, patch: fake.raw.session.patch, layout: fake.raw.session.layout });
+        fake.raw.applyEdit.mockImplementationOnce(async (build, label, options) => {
+            const lines = build({ kinds, patch: inside.patch, layout: inside.layout }, new Set()) ?? [];
+            fake.asked.push({ lines, label, options });
+            return { ok: true, undo: [], reasons: [], lines };
+        });
+        expect(await goBackToTake(fake.binding, 'g/gen', KINDS.get('picture.codex'), take, new Map([[H, 'boat.png']]))).toBe('changed');
+        const lines = fake.asked[0]!.lines;
+        expect(lines.some((line) => line.startsWith('set photo.file'))).toBe(false);
+        expect(lines[0]).toBe(`node gen_ref picture.file file=blob:${H}:boat.png`);
+        expect(lines.at(-1)).toBe('wire gen_ref.picture -> gen.image');
+    });
+});
+
 describe('a photo read, and one not taken', () => {
     it('gives up at its deadline also while a pixels asked is not answered, and lets the late answer go', async () => {
         let answer: (value: CoreAnswer) => void = () => {};

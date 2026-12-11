@@ -458,7 +458,9 @@ export function takeIsCurrent(take: Take, model: CoreModel, gen: string, kind: K
  *
  * `names` gives the name a photo's file is known by (`blobs`), for the
  * constant to read well; `place` where a new photo node goes; `fed` the
- * inputs a port of the group the card is in feeds, left alone. The take is
+ * inputs a port of the group the card is in feeds, left alone; `leads` the
+ * nodes an output of that group leads from, read outside it (a photo one
+ * leads from keeps its file, as one another wire reads does). The take is
  * seen from the node's level (`localTake`). What it cannot set is checked
  * before (`fixedInputs`, `judgeTake`).
  */
@@ -474,6 +476,7 @@ export function goBackLines(
         return { x: first.x, y: first.y + n * (nodeSize(model, PHOTO_KIND).height + GAP_Y) };
     },
     fed: ReadonlySet<string> = new Set(),
+    leads: ReadonlySet<string> = new Set(),
 ): string[] {
     const lines: string[] = [];
     const made = new Set(claimed);
@@ -496,8 +499,8 @@ export function goBackLines(
                 const wiredPhoto = wiredNode ? model.patch.nodes.get(wiredNode) : undefined;
                 if (wiredPort === PHOTO_PICTURE && wiredPhoto?.kind === PHOTO_KIND && blobOf(wiredPhoto.sets.get(PHOTO_FILE)) === via.hash) continue;
                 const node = model.patch.nodes.get(via.node);
-                // A photo something else reads too keeps its file: another card's reference is not changed from here.
-                const sharedElsewhere = [...model.patch.wires].some(([input, source]) => input !== to && splitRef(source)[0] === via.node);
+                // A photo something else reads too keeps its file: another card's reference, or what an output of the group shows, is not changed from here.
+                const sharedElsewhere = leads.has(via.node) || [...model.patch.wires].some(([input, source]) => input !== to && splitRef(source)[0] === via.node);
                 const keepsFile = blobOf(node?.sets.get(PHOTO_FILE)) === via.hash;
                 if (node?.kind === PHOTO_KIND && (keepsFile || !sharedElsewhere)) {
                     if (blobOf(node.sets.get(PHOTO_FILE)) !== via.hash) lines.push(`set ${via.node}.${PHOTO_FILE} ${fileConstant(via.hash)}`);
