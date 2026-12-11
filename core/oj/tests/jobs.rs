@@ -3282,3 +3282,71 @@ fn live_off_takes_back_what_the_engine_pressed_and_did_not_begin() {
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(takes_of(&serving, &place, "gen"), 0);
 }
+
+#[test]
+fn a_press_right_behind_a_refused_edit_makes_nothing() {
+    let place = Place::new("ifok");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    let patch = place.write("i.oj", "node gen test.paint prompt=\"boat\" pause=0.1\n");
+    let serving = Serving::start(&place, &patch);
+    until("gen waits for a press", || {
+        jobs_line(&serving, &place, "waiting gen press")
+    });
+    // The edit is refused: the press for it makes nothing, not the inputs
+    // the node had before.
+    let said = say_all(&patch, &["set gen.nothing 1", "make gen if-ok"]);
+    assert!(
+        said.contains("why the edit before it was refused: nothing was made\nrefused\n"),
+        "{said}"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(takes_of(&serving, &place, "gen"), 0);
+    // Taken: made, with no answer waited for between them.
+    let said = say_all(&patch, &["set gen.prompt \"ship\"", "make gen if-ok"]);
+    assert!(said.contains("making gen started"), "{said}");
+    until("ship made", || takes_of(&serving, &place, "gen") == 1);
+}
+
+#[test]
+fn each_press_is_answered_by_its_own_time_however_often_its_jobs_are_pressed_again() {
+    let place = Place::new("deadline");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    assert!(place.oj(&["grant", "test.free"]).ok);
+    // `b` waits for `a`, which takes far longer than a press is held.
+    let patch = place.write(
+        "d.oj",
+        "node words text.join a=\"boat\" b=\"\"\nnode a test.paint pause=30\n\
+         node b test.free pause=0.1\nwire words.text -> a.prompt\nwire a.said -> b.prompt\n",
+    );
+    let serving = Serving::start(&place, &patch);
+    until("a waits for a press", || {
+        jobs_line(&serving, &place, "waiting a press")
+    });
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let first = std::thread::spawn({
+        let patch = patch.clone();
+        move || say_within(&patch, &["make words"], "ok", 10)
+    });
+    until("a runs", || {
+        serving.tell(&place, "jobs").out.contains("running a ")
+    });
+    // Others press the words again and again meanwhile.
+    let again = std::thread::spawn({
+        let (patch, stop) = (patch.clone(), stop.clone());
+        move || {
+            use std::io::Write;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let (_read, mut write) = oj::serve::connect(Path::new(&patch)).unwrap();
+                writeln!(write, "make words").unwrap();
+                write.flush().unwrap();
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+    });
+    let (said, answered) = first.join().unwrap();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    again.join().unwrap();
+    assert!(answered, "{said}");
+    assert!(said.contains("making b waiting"), "{said}");
+    assert!(serving.tell(&place, "cancel a").ok);
+}

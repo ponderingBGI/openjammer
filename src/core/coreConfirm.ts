@@ -138,15 +138,17 @@ export function downstreamJobs(session: ConfirmSession, nodeId: string): string[
 /**
  * Confirm at a node: the engine makes every worker's job downstream of it
  * that its inputs no longer answer (`make <node>`, sent right behind the edit
- * that came before it). Nothing is asked when no worker's job is downstream,
+ * that came before it; with `afterEdit`, `make <node> if-ok`, which makes
+ * nothing when that edit was refused). Nothing is asked when no worker's job is downstream,
  * or of an engine that does not run jobs beside the patch. Resolves to
  * whether a press was sent.
  */
-export function confirmAt(binding: CoreGraphBinding | null | undefined, nodeId: string): boolean {
+export function confirmAt(binding: CoreGraphBinding | null | undefined, nodeId: string, afterEdit = false): boolean {
     if (!binding) return false;
     const jobs = jobsOf(binding.session);
     if (jobs.live !== true || !downstreamJobs(binding.session, nodeId).length) return false;
-    void jobs.make(nodeId, () => binding.press(nodeId));
+    // Right behind an edit, the press is for it: made only if the engine took it.
+    void jobs.make(nodeId, () => binding.press(nodeId, afterEdit));
     return true;
 }
 

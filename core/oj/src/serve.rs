@@ -734,6 +734,9 @@ enum Fetched {
 
 struct Client {
     out: Outbox,
+    /// Whether its last edit (an op, `group`, `ungroup` or `inside`) was
+    /// refused: `make <node> if-ok` right behind it then makes nothing.
+    edit_refused: bool,
     /// Its requests that wait for it to read what it was told (see
     /// [`BEHIND`]), each with the moment it arrived.
     asked: std::collections::VecDeque<(String, Instant)>,
@@ -865,14 +868,19 @@ struct Service {
     fetches: u64,
     /// Presses asked for so far.
     presses: u64,
-    /// The presses not answered yet: each one's number, its client, and
-    /// the jobs it reached, each with what it came to so far.
-    pressing: Vec<(u64, u64, Reached)>,
+    /// The presses not answered yet: each one's number, its client, the
+    /// jobs it reached, each with what it came to so far, and when it was
+    /// asked (it is answered by [`PRESS_PATIENCE`] after that).
+    pressing: Vec<(u64, u64, Reached, Instant)>,
     /// Since when a press waits for its node to run, so that it takes the
     /// inputs the node has after every request asked before it: no request
-    /// is heard meanwhile (for [`PRESS_HOLDS`] at most, from the first of
-    /// the presses that wait; it is let go once none waits).
+    /// that could change them is heard meanwhile (for [`PRESS_HOLDS`] at
+    /// most, from the first of the presses that wait; it is let go once
+    /// none waits). A note goes on.
     press_holds: Option<Instant>,
+    /// What came meanwhile that was not a request of a client: heard once
+    /// the hold ends, in turn.
+    held_said: std::collections::VecDeque<Said>,
     /// The fetches that wait for their turn on the fetching thread.
     fetch_queue: FetchQueue,
     /// Where fetches go to the thread that reads and writes out their
@@ -1317,6 +1325,7 @@ pub fn serve(
         presses: 0,
         pressing: Vec::new(),
         press_holds: None,
+        held_said: Default::default(),
         fetch_queue: FetchQueue::default(),
         fetcher: None,
         discovering: None,
@@ -2811,19 +2820,28 @@ impl Service {
                 break;
             }
             // A press takes the inputs its node has once it runs: what is
-            // asked after it waits for that run.
-            if self
-                .press_holds
-                .is_some_and(|since| since.elapsed() < PRESS_HOLDS)
-            {
-                break;
-            }
+            // asked after it waits for that run, but for a note, which
+            // changes no input and is late if it waits.
+            let holds = (self.press_holds).is_some_and(|since| since.elapsed() < PRESS_HOLDS);
             heard += 1;
-            // A request that waited for its client to read comes first,
-            // once the client has read.
             let began = Instant::now();
-            if let Some((client, line, at)) = self.next_asked() {
+            if holds {
+                if let Some((client, line, at)) = self.next_note() {
+                    self.line(client, &line, at);
+                } else {
+                    match rx.try_recv() {
+                        Ok(Said::Line(client, line, at)) => self.ask_later(client, line, at),
+                        Ok(said @ Said::Joined(..)) => self.hear(said),
+                        Ok(said) => self.held_said.push_back(said),
+                        Err(_) => break,
+                    }
+                }
+            } else if let Some((client, line, at)) = self.next_asked() {
+                // A request that waited for its client to read comes
+                // first, once the client has read.
                 self.line(client, &line, at);
+            } else if let Some(said) = self.held_said.pop_front() {
+                self.hear(said);
             } else {
                 let Ok(said) = rx.try_recv() else { break };
                 self.hear(said);
@@ -3878,6 +3896,28 @@ impl Service {
 
     /// The first request of a client that waited for it to read, once it
     /// is no longer too far behind.
+    /// The next request of a client that is a note, first in its turn.
+    fn next_note(&mut self) -> Option<(u64, String, Instant)> {
+        let (client, found) = (self.clients.iter_mut()).find(|(_, c)| {
+            !c.out.behind()
+                && (c.asked.front()).is_some_and(|(line, _)| line.split_whitespace().next() == Some("note"))
+        })?;
+        let (line, at) = found.asked.pop_front()?;
+        Some((*client, line, at))
+    }
+
+    /// Keep a request of `client` for later, in its turn: a note before it
+    /// goes on at once (see `Service::next_note`).
+    fn ask_later(&mut self, client: u64, line: String, at: Instant) {
+        let Some(found) = self.clients.get_mut(&client) else {
+            return;
+        };
+        found.asked.push_back((line, at));
+        if found.asked.len() > ASKED_AHEAD {
+            self.drop_client(client);
+        }
+    }
+
     fn next_asked(&mut self) -> Option<(u64, String, Instant)> {
         let (client, found) =
             (self.clients.iter_mut()).find(|(_, c)| !c.asked.is_empty() && !c.out.behind())?;
@@ -4162,6 +4202,7 @@ impl Service {
                         here: None,
                         here_budget: HERE_BURST,
                         here_counted: Instant::now(),
+                        edit_refused: false,
                     },
                 );
             }
@@ -5141,7 +5182,17 @@ impl Service {
             },
             ["cancel", node] => self.cancel_job(node),
             // Answered once the node ran with the inputs it was pressed for.
-            ["make", node] => match self.press(client, node) {
+            // A press right behind an edit, for it: nothing is made when the
+            // engine refused that edit (or took it back, as a patch that
+            // could not be saved), so the inputs it had are never pressed.
+            ["make", _, "if-ok"]
+                if self.clients.get(&client).is_some_and(|c| c.edit_refused) =>
+            {
+                Err(vec![
+                    "the edit before it was refused: nothing was made".to_string(),
+                ])
+            }
+            ["make", node] | ["make", node, "if-ok"] => match self.press(client, node) {
                 // No worker's job below the node: nothing to make.
                 Ok(false) => Ok(Vec::new()),
                 Ok(true) => return,
@@ -5153,7 +5204,7 @@ impl Service {
                     .to_string(),
             ]),
             ["make", ..] => Err(vec![
-                "expected: make <node>, the node whose job to run".to_string(),
+                "expected: make <node> [if-ok], the node whose job to run (if-ok: only if the edit before it was taken)".to_string(),
             ]),
             ["cancel", ..] => Err(vec![
                 "expected: cancel <node>, the node whose job to stop".to_string(),
@@ -5382,6 +5433,16 @@ impl Service {
                 "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
+        let edit = matches!(
+            words.first().copied(),
+            Some(
+                "node" | "del" | "wire" | "unwire" | "set" | "unset" | "kind" | "group" | "ungroup"
+                    | "inside"
+            )
+        );
+        if let Some(found) = self.clients.get_mut(&client).filter(|_| edit) {
+            found.edit_refused = answer.is_err();
+        }
         match answer {
             Ok(lines) => {
                 for line in lines {
@@ -6781,7 +6842,7 @@ impl Service {
             held: Vec::new(),
         });
         let jobs = jobs.into_iter().map(|job| (job, None)).collect();
-        self.pressing.push((id, client, jobs));
+        self.pressing.push((id, client, jobs, Instant::now()));
         // One hold while presses wait to be bound: a press made while they
         // still wait (one that cannot be bound yet, pressed again and
         // again) does not hold every client once more.
@@ -6797,7 +6858,7 @@ impl Service {
         self.player.sandbox.presses_late(PRESS_PATIENCE);
         let came = std::mem::take(&mut self.player.sandbox.pressed);
         for (node, what) in came {
-            for (_, _, jobs) in &mut self.pressing {
+            for (_, _, jobs, _) in &mut self.pressing {
                 for (job, said) in jobs.iter_mut() {
                     if *job == node && said.is_none() {
                         *said = Some(what);
@@ -6805,11 +6866,20 @@ impl Service {
                 }
             }
         }
+        // Each press is answered by its own time, however often its jobs
+        // were pressed again since: what has not come to anything waits.
+        for (_, _, jobs, since) in &mut self.pressing {
+            if since.elapsed() >= PRESS_PATIENCE {
+                for (_, said) in jobs.iter_mut().filter(|(_, said)| said.is_none()) {
+                    *said = Some(Pressed::Waiting);
+                }
+            }
+        }
         let (answered, open): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pressing)
             .into_iter()
-            .partition(|(_, _, jobs)| jobs.iter().all(|(_, said)| said.is_some()));
+            .partition(|(_, _, jobs, _)| jobs.iter().all(|(_, said)| said.is_some()));
         self.pressing = open;
-        for (id, client, jobs) in answered {
+        for (id, client, jobs, _) in answered {
             let gone = jobs.iter().all(|(_, said)| *said == Some(Pressed::Gone));
             let lines = match gone {
                 true => {
@@ -6836,7 +6906,7 @@ impl Service {
         }
         let clients = &self.clients;
         self.pressing
-            .retain(|(_, client, _)| clients.contains_key(client));
+            .retain(|(_, client, _, _)| clients.contains_key(client));
     }
 
     /// Turn a node live or not (`live <node> on|off`), on this computer

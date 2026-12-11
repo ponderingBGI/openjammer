@@ -238,8 +238,11 @@ export interface CoreGraphBinding {
      * edit and the press go out together, no round trip between them), or,
      * behind edits still waiting their turn, right as that turn comes. Not an
      * edit: nothing goes into undo. Resolves to the engine's answer.
+     * `afterEdit`: the press is for the edit just asked (`make <node> if-ok`):
+     * it is not sent when that edit could not be sent (a group whose inside
+     * is not read), and the engine makes nothing when it refused that edit.
      */
-    press(nodeId: string): Promise<CoreAnswer>;
+    press(nodeId: string, afterEdit?: boolean): Promise<CoreAnswer>;
     /**
      * Ask for ops (patch lines, and layout lines prefixed `layout `) one at a
      * time, keeping each the engine takes, as ONE step of undo: an import.
@@ -762,6 +765,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         item.taken?.push(...applied);
         return { ok: true, undo, reasons: [] as string[] };
     };
+
+    /** Whether the last `setInput` could not be sent (its group's inside not read): a press for it is not sent either. */
+    let editLost = false;
 
     const enqueue = (item: Omit<Item, 'batch'> & { batch?: Batch | null }) => {
         if (detached) {
@@ -1409,6 +1415,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 let lost = false;
                 const build = () => {
                     const level = scope(holder);
+                    editLost = !level;
                     if (!level) {
                         lost = true;
                         refuse('the inside of this group is not read yet: try again in a moment', nodeId);
@@ -1421,12 +1428,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 enqueue({ build, record: true, label, together: Object.keys(more).length > 0, after: (ok) => resolve(ok && !lost) });
             });
         },
-        press(nodeId) {
+        press(nodeId, afterEdit = false) {
             return new Promise<CoreAnswer>((resolve) => {
                 let sent = false;
                 const send = () => {
                     sent = true;
-                    void session.request(`make ${nodeId}`).then(resolve);
+                    // The edit it is for never left: nothing to confirm.
+                    if (afterEdit && editLost) {
+                        resolve({ ok: false, lines: [], reasons: ['the edit before it was not sent: nothing was made'] });
+                        return;
+                    }
+                    void session.request(afterEdit ? `make ${nodeId} if-ok` : `make ${nodeId}`).then(resolve);
                 };
                 // Every edit asked before is on its way already (the one running sent all its lines): the press follows it at once.
                 const head = queue[0];
