@@ -56,9 +56,9 @@ test.describe('the engine in a page, with no probe standing in for it', () => {
         await expect(page.locator('body')).not.toContainText(/did not acknowledge/i);
         expect((await askEngine(page, 'transport')).join(' ')).toMatch(/\bplaying\b/);
 
-        // Pause holds the playhead where it stands.
+        // Pause holds the playhead where it stands, and the next press would go back to where play started.
         await playButton(page).click();
-        await expect(playButton(page)).toHaveAttribute('aria-label', 'Play');
+        await expect(playButton(page)).toHaveAttribute('aria-label', 'Return to where playback started');
         const stoppedAt = await settledPlayhead(page);
         await page.waitForTimeout(600);
         expect(await playheadDisplay(page)).toBe(stoppedAt);
