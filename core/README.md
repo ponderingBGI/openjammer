@@ -489,7 +489,7 @@ oj tell song.oj watch lfo.value --listen 2   # what a port holds, as it changes
 oj tell song.oj stop
 ```
 
-A client says `hello oj 1` and then one request a line. `oj tell` does the greeting for you and prints the answer.
+A client says `hello oj 1` and then one request a line. `oj tell` does the greeting for you and prints the answer. A client may send many requests at once: while more than 2048 lines it was told wait to be written to it, its next requests wait, and are answered in order once it has read. A client 4096 lines behind, or with more than 4096 requests waiting, does not read, and is let go.
 
 | Request | Answer |
 |---|---|

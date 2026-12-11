@@ -67,10 +67,10 @@ use crate::play::Player;
 use crate::sound::{self, Sound};
 use crate::BLOCK;
 use oj_core::{compile, diff, Clock, Const, Doc, Kinds, Op, Patch, Slot, Stamped};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -99,6 +99,14 @@ const CLIENTS: usize = 64;
 const GREETING: Duration = Duration::from_secs(3);
 /// Lines a client may be behind before it is dropped.
 const BACKLOG: usize = 4096;
+/// Lines a client may be behind and still have its next request answered.
+/// Further behind, its requests wait until it has read: a client that asks
+/// for many long answers at once and reads them is not let go for being
+/// answered faster than it reads.
+const BEHIND: usize = BACKLOG / 2;
+/// Requests a client may have waiting for it to read. Past that it is let
+/// go, as one that asks and never reads.
+const ASKED_AHEAD: usize = BACKLOG;
 /// The longest line a client may send, in bytes.
 const LINE: u64 = 1 << 20;
 /// How often the files on disk are looked at.
@@ -318,11 +326,25 @@ pub fn connect(patch: &Path) -> Result<Conversation, String> {
     Ok((read, write))
 }
 
+/// Where the lines to one client go: to the thread that writes them, with
+/// how many it has not written yet.
+struct Outbox {
+    lines: SyncSender<String>,
+    queued: Arc<AtomicUsize>,
+}
+
+impl Outbox {
+    /// Whether the client is too far behind to be answered now.
+    fn behind(&self) -> bool {
+        self.queued.load(Ordering::Relaxed) >= BEHIND
+    }
+}
+
 /// What reaches the engine from the other threads.
 enum Said {
     /// A client came in: its number, where to write to it, the word its
     /// door asks for, and whether that is the door for pages.
-    Joined(u64, SyncSender<String>, String, bool),
+    Joined(u64, Outbox, String, bool),
     /// A line from a client, with the moment it arrived.
     Line(u64, String, Instant),
     Left(u64),
@@ -332,9 +354,11 @@ enum Said {
     /// The song file was saved by something else: the text it holds now
     /// is the one known.
     Song,
-    /// The kinds on disk changed: the library read, the problems found,
-    /// and when the reading began.
-    Kinds(Box<Library>, Vec<String>, Instant),
+    /// The kinds on disk changed, or the pins or the grants did: the
+    /// library read, the problems found, when the reading began, and the
+    /// worker kinds allowed then (hashed on the watching thread, so that
+    /// the engine's never does).
+    Kinds(Box<Library>, Vec<String>, Instant, BTreeSet<String>),
     /// A scan for plugins that a client asked for is done.
     Scanned(Result<crate::plugins::Scanned, String>),
     /// The sound devices were listed off the engine's thread, for the
@@ -530,7 +554,10 @@ enum Fetched {
 }
 
 struct Client {
-    out: SyncSender<String>,
+    out: Outbox,
+    /// Its requests that wait for it to read what it was told (see
+    /// [`BEHIND`]), each with the moment it arrived.
+    asked: std::collections::VecDeque<(String, Instant)>,
     greeted: bool,
     /// When it came in.
     since: Instant,
@@ -700,8 +727,13 @@ struct Service {
     /// For each node whose job runs, what clients were last told of how far
     /// it is and when, and whether a newer word waits to be told.
     job_told: HashMap<String, JobTold>,
-    /// The worker kinds this computer allows now.
-    allowed: std::collections::BTreeSet<String>,
+    /// The worker kinds this computer allows now, and when the files they
+    /// were read from began to be read.
+    allowed: BTreeSet<String>,
+    allowed_at: Instant,
+    /// The answer to `kinds`, kept until the kinds, the pins or the grants
+    /// change (see [`KindsAnswer`]).
+    kinds_answer: KindsAnswer,
     /// Held for as long as it serves: no other engine serves the patch,
     /// nor recovers its journal meanwhile.
     _serving: crate::Turn,
@@ -723,11 +755,39 @@ const JOB_PROGRESS: Duration = Duration::from_millis(100);
 /// How many results `results <node>` gives when no count is asked for.
 const RESULTS: usize = 16;
 
-/// The worker kinds `library` allows on this computer now.
-fn allowed_workers(library: &Library) -> std::collections::BTreeSet<String> {
-    (library.kinds.iter())
-        .filter(|(id, found)| !found.spec.worker.is_empty() && library.allowed(id).unwrap_or(false))
-        .map(|(id, _)| id.clone())
+/// The answer to `kinds`, made once and kept until something it says may
+/// have changed. Whether a worker kind is allowed depends on the hash of its
+/// folder and on the grants, and what is pinned on the pins file: reading
+/// them for each request would hold the engine's thread, and the sound,
+/// for as long as many requests take.
+#[derive(Default)]
+struct KindsAnswer {
+    lines: Option<Vec<String>>,
+}
+
+impl KindsAnswer {
+    /// The answer, made by `make` when none is kept.
+    fn lines(&mut self, make: impl FnOnce() -> Vec<String>) -> Vec<String> {
+        self.lines.get_or_insert_with(make).clone()
+    }
+
+    /// Make it again next time it is asked for.
+    fn forget(&mut self) {
+        self.lines = None;
+    }
+}
+
+/// The lines that answer `kinds`: each kind as JSON, the ones the patch
+/// pins (`pinned`) and the worker kinds allowed (`allowed`) marked. It
+/// hashes nothing and reads no file.
+fn kinds_lines(
+    library: &Library,
+    pinned: &BTreeSet<String>,
+    allowed: &BTreeSet<String>,
+) -> Vec<String> {
+    (library.json_with(pinned, allowed).lines())
+        .filter(|l| l.trim_start().starts_with('{'))
+        .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
         .collect()
 }
 
@@ -983,12 +1043,15 @@ pub fn serve(
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
         tx.clone(),
     );
-    let allowed = allowed_workers(&loaded.library);
+    let allowed_at = Instant::now();
+    let allowed = loaded.library.allowed_workers();
     let mut service = Service {
         history: crate::history::History::open(path),
         thumbs: Default::default(),
         job_told: HashMap::new(),
         allowed,
+        allowed_at,
+        kinds_answer: KindsAnswer::default(),
         path: path.clone(),
         text,
         saves,
@@ -1349,8 +1412,13 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
             };
             let client = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             let (out, lines) = mpsc::sync_channel::<String>(BACKLOG);
+            let queued = Arc::new(AtomicUsize::new(0));
+            let outbox = Outbox {
+                lines: out,
+                queued: queued.clone(),
+            };
             if tx
-                .send(Said::Joined(client, out, word.clone(), page))
+                .send(Said::Joined(client, outbox, word.clone(), page))
                 .is_err()
             {
                 return;
@@ -1364,6 +1432,7 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
                     {
                         break;
                     }
+                    queued.fetch_sub(1, Ordering::Relaxed);
                 }
                 WRITING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 // The engine let this client go, or it stopped reading:
@@ -1464,8 +1533,9 @@ fn look_at_files(
                     problems.push(problem);
                 }
             }
+            let allowed = library.allowed_workers();
             if tx
-                .send(Said::Kinds(Box::new(library), problems, began))
+                .send(Said::Kinds(Box::new(library), problems, began, allowed))
                 .is_err()
             {
                 return;
@@ -2096,6 +2166,7 @@ impl Service {
     /// Find the kinds again, and take them as the ones the patch is checked
     /// with, without building the patch on them yet.
     fn find_kinds(&mut self) {
+        self.kinds_answer.forget();
         self.kinds_read = Some(Instant::now());
         self.library = Library::discover(&kinds::roots(Some(&self.path), &self.extra));
         self.specs = self.library.specs();
@@ -2515,9 +2586,15 @@ impl Service {
                 break;
             }
             heard += 1;
-            let Ok(said) = rx.try_recv() else { break };
+            // A request that waited for its client to read comes first,
+            // once the client has read.
             let began = Instant::now();
-            self.hear(said);
+            if let Some((client, line, at)) = self.next_asked() {
+                self.line(client, &line, at);
+            } else {
+                let Ok(said) = rx.try_recv() else { break };
+                self.hear(said);
+            }
             for line in std::mem::take(&mut self.unsaid) {
                 self.tell_all(&line);
             }
@@ -3550,6 +3627,15 @@ impl Service {
         }
     }
 
+    /// The first request of a client that waited for it to read, once it
+    /// is no longer too far behind.
+    fn next_asked(&mut self) -> Option<(u64, String, Instant)> {
+        let (client, found) =
+            (self.clients.iter_mut()).find(|(_, c)| !c.asked.is_empty() && !c.out.behind())?;
+        let (line, at) = found.asked.pop_front()?;
+        Some((*client, line, at))
+    }
+
     /// Let a client go, and the keys it holds down.
     fn drop_client(&mut self, client: u64) {
         self.arriving.retain(|(from, _), _| *from != client);
@@ -3775,7 +3861,10 @@ impl Service {
     /// [`Service::send`], with the line moved to the client's writer.
     fn send_owned(&mut self, client: u64, line: String) {
         let full = match self.clients.get(&client) {
-            Some(found) => found.out.try_send(line).is_err(),
+            Some(found) => {
+                found.out.queued.fetch_add(1, Ordering::Relaxed);
+                found.out.lines.try_send(line).is_err()
+            }
             None => false,
         };
         // A client that does not read is let go, so it holds nothing up.
@@ -3803,6 +3892,7 @@ impl Service {
                     client,
                     Client {
                         out,
+                        asked: Default::default(),
                         greeted: false,
                         since: Instant::now(),
                         word,
@@ -3818,10 +3908,20 @@ impl Service {
                 );
             }
             Said::Joined(_, out, _, _) => {
-                let _ = out.try_send("refused".to_string());
+                let _ = out.lines.try_send("refused".to_string());
             }
             Said::Left(client) => self.drop_client(client),
-            Said::Line(client, line, at) => self.line(client, &line, at),
+            Said::Line(client, line, at) => match self.clients.get_mut(&client) {
+                // Too far behind, or with requests waiting already: this one
+                // waits too, in turn.
+                Some(found) if !found.asked.is_empty() || found.out.behind() => {
+                    found.asked.push_back((line, at));
+                    if found.asked.len() > ASKED_AHEAD {
+                        self.drop_client(client);
+                    }
+                }
+                _ => self.line(client, &line, at),
+            },
             Said::Listed(id, listed) => {
                 if self.discovering == Some(id) {
                     self.discovering = None;
@@ -3904,19 +4004,19 @@ impl Service {
             }
             Said::Render(id, news) => self.render_news(id, *news),
             // Read before the kinds were last read here (an `expose` right
-            // after another, say), it would put back the ports from before.
-            Said::Kinds(_, _, began) if self.kinds_read.is_some_and(|read| began < read) => {}
-            Said::Kinds(library, mut problems, _) => {
+            // after another, say), it would put back the ports from before;
+            // but what it found allowed is newer than what is known.
+            Said::Kinds(_, _, began, allowed)
+                if self.kinds_read.is_some_and(|read| began < read) =>
+            {
+                self.take_allowed(allowed, began);
+            }
+            Said::Kinds(library, mut problems, began, allowed) => {
                 self.specs = library.specs();
                 self.library = *library;
                 // A kind the person allowed meanwhile (`oj grant`, or the
                 // desktop app for them) runs from now on, without a restart.
-                let allowed = allowed_workers(&self.library);
-                let newly: Vec<String> = allowed.difference(&self.allowed).cloned().collect();
-                self.allowed = allowed;
-                for kind in newly {
-                    self.unsaid.push(format!("allowed {kind}"));
-                }
+                self.take_allowed(allowed, began);
                 // The patch as it runs is built again on the new kinds: a
                 // changed kind takes the place of the old one here.
                 if let Err(more) = self.rebuild() {
@@ -3929,8 +4029,25 @@ impl Service {
         }
     }
 
-    /// Compile the patch as it stands and run it from now on.
+    /// Take the worker kinds found allowed from files read from `at` on,
+    /// unless what is known was read later. Each one newly allowed is said.
+    fn take_allowed(&mut self, allowed: BTreeSet<String>, at: Instant) {
+        if at < self.allowed_at || allowed == self.allowed {
+            return;
+        }
+        for kind in allowed.difference(&self.allowed) {
+            self.unsaid.push(format!("allowed {kind}"));
+        }
+        self.allowed = allowed;
+        self.allowed_at = at;
+        self.kinds_answer.forget();
+    }
+
+    /// Compile the patch as it stands and run it from now on. Whatever
+    /// changed the kinds or the pins comes here (or to [`Self::find_kinds`]),
+    /// so the kept answer to `kinds` is made again after it.
     fn rebuild(&mut self) -> Result<(), Vec<String>> {
+        self.kinds_answer.forget();
         let untrusted = crate::trust::hold(&self.path, &self.patch, &mut self.library);
         if !untrusted.is_empty() {
             return Err(untrusted);
@@ -4703,13 +4820,9 @@ impl Service {
                 .iter()
                 .map(|op| format!("is {op}"))
                 .collect()),
-            ["kinds"] => Ok(self
-                .library
-                .json_marked(&crate::trust::pinned(&self.path))
-                .lines()
-                .filter(|l| l.trim_start().starts_with('{'))
-                .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
-                .collect()),
+            ["kinds"] => Ok(self.kinds_answer.lines(|| {
+                kinds_lines(&self.library, &crate::trust::pinned(&self.path), &self.allowed)
+            })),
             ["check"] => self.check(),
             ["audio"] => Ok(self.audio_lines()),
             ["devices"] => {
@@ -6489,6 +6602,63 @@ fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_answer_to_kinds_is_made_once_and_reads_nothing_after() {
+        let root = std::env::temp_dir().join(format!("oj-kept-kinds-{}", std::process::id()));
+        let dir = root.join("kinds/test.work");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("kind.oj"),
+            "kind test.work\nclock job\nworker python3 worker.py\nout v value\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("README.md"), "A test kind.\n").unwrap();
+        let library = Library::discover(&[root.join("kinds")]);
+        assert!(
+            library.kinds.contains_key("test.work"),
+            "{:?}",
+            library.problems
+        );
+        let patch = root.join("p.oj");
+        std::fs::write(
+            crate::trust::pins_file(&patch),
+            format!("pin test.work {}\n", "0".repeat(64)),
+        )
+        .unwrap();
+        let allowed = BTreeSet::from(["test.work".to_string()]);
+        let mut kept = KindsAnswer::default();
+        let mut reads = 0;
+        let mut ask = |kept: &mut KindsAnswer| {
+            kept.lines(|| {
+                reads += 1;
+                kinds_lines(&library, &crate::trust::pinned(&patch), &allowed)
+            })
+        };
+        let first = ask(&mut kept);
+        let work = first
+            .iter()
+            .find(|l| l.contains("\"id\":\"test.work\""))
+            .unwrap();
+        assert!(
+            work.contains("\"allowed\":true") && work.contains("\"pinned\":true"),
+            "{work}"
+        );
+        // Its folder and the pins gone: the answer is the kept one, so
+        // nothing was read or hashed for it.
+        std::fs::remove_dir_all(&root).unwrap();
+        for _ in 0..1000 {
+            assert_eq!(ask(&mut kept), first);
+        }
+        // Forgotten (the kinds, pins or grants changed): made again, from
+        // what is known now, still without hashing the folder.
+        kept.forget();
+        let again = ask(&mut kept);
+        assert!(again
+            .iter()
+            .any(|l| l.contains("\"id\":\"test.work\"") && !l.contains("\"pinned\":true")));
+        assert_eq!(reads, 2);
+    }
 
     #[test]
     fn the_fetching_thread_is_given_as_many_bytes_as_there_is_room_for() {
