@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { skipWithoutOj } from '../src/core/__tests__/ojBinary';
@@ -122,6 +122,11 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
 
     test('opens on the core by default, on the default project; OPENJAMMER_CORE=0 opens the old engine', async () => {
         const home = await mkdtemp(join(tmpdir(), 'openjammer-core-default-'));
+        // A desktop names its Documents folder in user-dirs.dirs. Without that file the system's
+        // documents folder is the home folder itself, and the project is made at ~/OpenJammer.
+        await mkdir(join(home, 'config'), { recursive: true });
+        await mkdir(join(home, 'Documents'), { recursive: true });
+        await writeFile(join(home, 'config', 'user-dirs.dirs'), 'XDG_DOCUMENTS_DIR="$HOME/Documents"\n');
         const launch = async (env: Record<string, string>, args: string[] = []) => {
             await browser.quit();
             if (driver) {
