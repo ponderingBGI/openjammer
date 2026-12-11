@@ -98,6 +98,8 @@ async function recordIntoTheEngine(page: Page, midi: VirtualMidiInput): Promise<
     await page.getByRole('button', { name: /Arm .* for MIDI recording/i }).first().click();
     await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Record', exact: true }).click();
     await expect(page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Stop recording', exact: true })).toBeVisible();
+    // Played once the engine's transport rolls, as a person plays once the playhead moves.
+    await expect.poll(async () => (await askEngine(page, 'transport')).join(' '), { timeout: 10_000 }).toMatch(/\bplaying\b/);
     await midi.noteStorm({ notes: 8, startNote: 60, spacingTick: 180, jitterMs: 1 });
     expect(await midi.sentCount()).toBeGreaterThanOrEqual(16);
     return beforeNotes;
