@@ -148,7 +148,7 @@ export function confirmAt(binding: CoreGraphBinding | null | undefined, nodeId: 
     const jobs = jobsOf(binding.session);
     if (jobs.live !== true || !downstreamJobs(binding.session, nodeId).length) return false;
     // Right behind an edit, the press is for it: made only if the engine took it.
-    void jobs.make(nodeId, () => binding.press(nodeId, afterEdit));
+    void jobs.make(nodeId, () => (afterEdit ? binding.press(nodeId, true) : binding.press(nodeId)));
     return true;
 }
 
@@ -163,10 +163,13 @@ export function useBehindDownstream(nodeId: string): boolean {
     const binding = useCoreRuntime((state) => state.binding);
     // The wires as the projection shows them: a change of them changes what is downstream.
     const wires = useGraphStore((state) => state.connections);
+    // So does an inside read since (its nodes come, and maybe no wire): a group's jobs are then known.
+    const nodeCount = useGraphStore((state) => state.nodes?.size ?? 0);
+    const insidesRead = binding?.session.insides?.size ?? 0;
     const below = useMemo(
         () => (binding ? downstreamJobs(binding.session, nodeId) : []),
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- the wires say when to read again
-        [binding, nodeId, wires],
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- the wires, the nodes and the insides read say when to read again
+        [binding, nodeId, wires, nodeCount, insidesRead],
     );
     // A node that feeds no worker's job never needs the board: most faces ask nothing.
     const feeds = below.length > 0;

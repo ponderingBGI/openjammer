@@ -732,7 +732,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                 {canLatch && <IconButton
                     className="core-picture-card__live"
                     label={HINTS.pictureLive.hint}
-                    hint={latched ? HINTS.pictureLiveOn : HINTS.pictureLive}
+                    hint={jobs?.liveUnkept(node.id) ? HINTS.pictureLiveUnkept : latched ? HINTS.pictureLiveOn : HINTS.pictureLive}
                     active={latched}
                     aria-pressed={latched}
                     onClick={toggleLive}

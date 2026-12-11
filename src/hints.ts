@@ -122,6 +122,7 @@ export const HINTS = {
     pictureStop: { hint: 'Stop', explain: 'Stops this picture. The last one stays.' },
     pictureLive: { hint: 'Live', explain: 'Makes a new picture by itself a moment after its words or settings stop changing.' },
     pictureLiveOn: { hint: 'Live is on', explain: 'Makes a new picture by itself a moment after its words or settings stop changing. Click to stop.' },
+    pictureLiveUnkept: { hint: 'Not saved', explain: 'This change of Live holds until the patch closes: it could not be saved on this computer. Click twice to try again.' },
     // A node that feeds a generator waiting for a press: one small Make on it.
     makeDownstream: { hint: 'Make', keys: 'Enter', explain: 'Makes what this feeds, with the changes made here.' },
     // The generator mark's hover, for a kind that sends what it is given away or uses a plan: `{service}` is filled in.
