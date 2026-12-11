@@ -775,12 +775,14 @@ test.describe('W6-E2E §7 — transport (core)', () => {
      * two clicks. Pinned in `src/store/__tests__/transportGesture.test.ts`.
      */
     test('T27 — Double-stop returns', async ({ page }) => {
-        test.fixme(true, 'Product gap: on the core the pill pauses and plays again; a second press does not return to where play started');
         await openCorePaperSketch(page);
         const ruler = page.locator('.arrangement-ruler-viewport');
         const rulerBox = (await ruler.boundingBox())!;
         const metrics = await fieldMetrics(page);
+        const parked = await playheadDisplay(page);
         await ruler.click({ position: { x: tickToX(metrics, 4 * metrics.ticksPerBar) - rulerBox.x, y: 50 } });
+        // On the core the readout is the engine's: the seek lands a block later.
+        await expect.poll(() => playheadDisplay(page), { timeout: 5_000 }).not.toBe(parked);
         const origin = await playheadDisplay(page);
 
         await focusArrangement(page);

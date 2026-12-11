@@ -1141,7 +1141,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         const arr = state.arrangement;
         if (!arr) return;
         // Played or paused by someone else (the top pill, another client): the arrangement follows.
-        if (rolling && !state.isPlaying && state.transportPending === null) store.setState({ isPlaying: true, playOriginTick: position * (arr.ppq ?? PPQ) });
+        if (rolling && !state.isPlaying && state.transportPending === null) store.setState({ isPlaying: true, playOriginTick: position * (arr.ppq ?? PPQ), returnToOriginArmed: false });
         // Held where someone else left it (a seek from another client, the place
         // it was in when this page came): the playhead shows it there.
         if (!rolling && !state.isPlaying && state.transportPending === null) {
@@ -1186,7 +1186,7 @@ export function attachCoreSong(session: CoreSession): () => void {
             if (!node) throw new Error('the patch has no ctl.transport: add one on the canvas, or add a track here and one is made');
             const ppq = arr.ppq ?? PPQ;
             const generation = ++playGeneration;
-            void session.transport(`seek ${formatNumber(tick / ppq)}`, node).then(() => {
+            void session.transport(`seek ${formatNumber(Math.round(tick) / ppq)}`, node).then(() => {
                 if (!disposed && generation === playGeneration) void session.transport('play', node);
             });
         },
@@ -1197,7 +1197,9 @@ export function attachCoreSong(session: CoreSession): () => void {
         },
         seek: (arr, tick) => {
             const node = transportNode();
-            if (node) void session.transport(`seek ${formatNumber(tick / (arr.ppq ?? PPQ))}`, node);
+            // Whole ticks, as the song keeps them: a tick that went through
+            // samples and back (a play's origin) is a hair off its own.
+            if (node) void session.transport(`seek ${formatNumber(Math.round(tick) / (arr.ppq ?? PPQ))}`, node);
         },
         loop: (arr, on) => {
             const node = transportNode();

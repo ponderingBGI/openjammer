@@ -70,7 +70,6 @@ test.describe('the engine in a page, with no probe standing in for it', () => {
     });
 
     test('a second press on the stopped pill returns to where playback started', async ({ page }) => {
-        test.fixme(true, 'Product gap: on the core the pill pauses and plays again; a second press does not return to where play started (as T27)');
         await openCorePaperSketch(page);
         const parked = await playheadDisplay(page);
         await playButton(page).click();
