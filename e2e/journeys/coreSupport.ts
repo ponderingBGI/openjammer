@@ -118,7 +118,7 @@ export async function openCoreStarter(page: Page, starter: 'Paper Sketch' | 'Fir
     await page.getByRole('button', { name: new RegExp(`start from '${starter}'`, 'i') }).click();
     await expect(page.locator('.arrangement-track')).not.toHaveCount(0);
     // The song is the engine's: wait until it holds what the page shows.
-    await expect.poll(() => engineTrackCount(page), { timeout: 20_000 }).toBe(await page.locator('.arrangement-track').count());
+    await expect.poll(() => songBound(page), { timeout: 20_000 }).toBe(true);
 }
 
 /** The same, under the name the T-list uses, settled for geometry. */
@@ -142,16 +142,32 @@ export async function showCanvas(page: Page): Promise<void> {
 }
 
 /**
+ * Whether the core has bound every track of the page's arrangement: the
+ * engine's song holds as many tracks, and each track plays a node of the
+ * patch (the voice the core makes for it, `coreSong.ts`).
+ */
+export async function songBound(page: Page): Promise<boolean> {
+    const shown = await page.evaluate(() => {
+        const api = (window as unknown as { __openjammerE2E: { snapshot(): { tracks: Array<{ ref: string }> } | null } }).__openjammerE2E;
+        const nodes = (window as unknown as { __ojCore?: { session: PageSession } }).__ojCore?.session.patch.nodes;
+        const tracks = api.snapshot()?.tracks ?? [];
+        return { count: tracks.length, bound: tracks.every((track) => nodes?.has(track.ref) ?? false) };
+    });
+    return shown.count > 0 && shown.bound && (await engineTrackCount(page)) === shown.count;
+}
+
+/**
  * Put one of the arrangement fixtures on the core. The fixture is set on the
  * page's arrangement, which writes it into the engine's song as any edit is
- * written; the spec then waits until the engine holds its tracks.
+ * written; the spec then waits until the core has bound every track, so the
+ * arrangement it reads is the one the core holds.
  */
 export async function loadCoreFixture(page: Page, name: 'denseEdit' | 'firstLight' | 'hundredTracks' | 'pathological'): Promise<void> {
     await bootCore(page);
     await page.evaluate((fixture) => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture(fixture), name);
     await showArrangement(page);
     await expect(page.locator('.arrangement-track')).not.toHaveCount(0);
-    await expect.poll(() => engineTrackCount(page), { timeout: 30_000 }).toBe(await page.locator('.arrangement-track').count());
+    await expect.poll(() => songBound(page), { timeout: 30_000 }).toBe(true);
 }
 
 /**
