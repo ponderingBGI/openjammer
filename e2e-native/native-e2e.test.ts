@@ -117,6 +117,8 @@ async function freshStudio(): Promise<void> {
         env: {
             ...process.env,
             OJ_DEV_SKIP_PI: '1',
+            // These journeys are the old engine's: asked for, now that the core is the default.
+            OPENJAMMER_CORE: '0',
             OJ_NATIVE_E2E: '1',
             OJ_NATIVE_E2E_DIR: stateDir,
             XDG_DATA_HOME: stateDir,

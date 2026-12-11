@@ -194,6 +194,20 @@ describe('what the screen says about the app’s engine', () => {
         expect(invoke).toHaveBeenCalledWith('core_engine_restart', undefined);
     });
 
+    it('says plainly when the app has no engine, offers no start that cannot work, and names the way back', () => {
+        const reason = 'the core engine (oj) was not found; looked at /opt/OpenJammer/openjammer-oj';
+        const view = desktopEngineView({ state: 'missing', patch: '', reason });
+        expect(view).toMatchObject({ tone: 'danger', title: 'The engine is missing', message: 'Reinstall OpenJammer to bring it back.', offerRestart: false, offerSafeMode: false });
+        expect(view?.hint).toContain('The core engine (oj) was not found');
+        expect(view?.hint).toContain('OPENJAMMER_CORE=0');
+        // Before the page ever connects: never a blank app.
+        useCoreRuntime.setState({ status: 'idle', engine: { state: 'missing', patch: '', reason } });
+        render(<CoreStatusHost />);
+        expect(screen.getByText('The engine is missing')).toBeTruthy();
+        expect(screen.getByText('Reinstall OpenJammer to bring it back.')).toBeTruthy();
+        expect(screen.queryByRole('button')).toBeNull();
+    });
+
     it('shows the connection’s own banner while the engine serves, without the paste form', () => {
         useCoreRuntime.setState({ status: 'refused', engine: running(door(1, 'w')) });
         render(<CoreStatusHost />);

@@ -1025,9 +1025,10 @@ fn install_panic_hook() {
 /// panics on a missing audio device (the headless/CI path) — it simply leaves
 /// the host idle until a device is present.
 pub fn run() {
-    // Core mode (`--core [PATCH]`, `OPENJAMMER_CORE=1`): the app serves a patch
-    // with the new core's `oj serve` instead of building the old engine. Off by
-    // default; `core_engine::locate::CORE_BY_DEFAULT` is the one switch.
+    // Core mode, the default: the app serves a patch with the new core's
+    // `oj serve` instead of building the old engine. `OPENJAMMER_CORE=0` or
+    // `--no-core` starts the old engine; `core_engine::locate::CORE_BY_DEFAULT`
+    // is the one switch.
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let core_launch = core_engine::launch_from(
         &args,
