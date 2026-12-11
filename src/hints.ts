@@ -272,5 +272,5 @@ export const PICTURE_INPUT_HINTS: Readonly<Record<string, HintEntry>> = {
     width: { hint: 'Exact width', explain: '0: from the shape. Set, the shape is not used.' },
     height: { hint: 'Exact height', explain: '0: from the shape. Set, the shape is not used.' },
     seed: { hint: 'First take\'s seed', explain: 'Each take adds one.' },
-    url: { hint: 'Service address', explain: 'Your OpenAI key goes only to api.openai.com. Another address gets OJ_IMAGES_KEY.' },
+    url: { hint: 'Service address', explain: 'Your OpenAI key goes only to api.openai.com. OJ_IMAGES_KEY goes only to OJ_IMAGES_URL.' },
 };

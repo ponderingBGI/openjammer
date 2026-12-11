@@ -7,6 +7,7 @@ import json
 import os
 import re
 import select
+import signal
 import socket
 import ssl
 import struct
@@ -27,6 +28,35 @@ LONGEST_SIDE = 4096
 # The largest WebSocket message read (a preview picture is skipped whole).
 LARGEST_MESSAGE = 16 << 20
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+# How long each of the questions that take a stopped job off the server may
+# take: the engine kills the worker 3 s after it tells it to stop.
+STOPPING = 0.8
+
+
+class Stopped(BaseException):
+    """The engine told the worker to stop (SIGTERM): the job was cancelled,
+    or its node's inputs changed. A BaseException, so that no `except
+    Exception` takes it for a failure."""
+
+
+def stopping(*_):
+    raise Stopped()
+
+
+class Deadline:
+    """The `wait` of one job, which every question to the server keeps to."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.until = time.monotonic() + seconds
+
+    def left(self, longest=60):
+        """How long the next question may take, at most `longest`; Failed
+        once the time is up."""
+        left = self.until - time.monotonic()
+        if left <= 0:
+            raise Failed(f"ComfyUI did not finish in {self.seconds:g} s (raise 'wait' for slow models)")
+        return min(longest, left)
 
 
 def base_url(server):
@@ -61,12 +91,14 @@ def workflow_for(name, picture):
 
 
 def fill(value, values):
-    """Put the inputs where the workflow says "$name"."""
+    """Put the inputs where the workflow says "$name", a whole text that is
+    a dollar sign and a name. A name that is not an input fails, so that a
+    typing error is not sent to the server; other texts ("$5 note") stay."""
     if isinstance(value, dict):
         return {key: fill(item, values) for key, item in value.items()}
     if isinstance(value, list):
         return [fill(item, values) for item in value]
-    if isinstance(value, str) and value.startswith("$"):
+    if isinstance(value, str) and re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", value):
         if value[1:] not in values:
             raise Failed(f"the workflow says '{value[:100]}', which is not one of: "
                          + ", ".join("$" + name for name in values))
@@ -107,9 +139,10 @@ def size_of(inputs):
     return width, height, shape, ""
 
 
-def checkpoints(base):
+def checkpoints(base, deadline):
     """The checkpoints the server has, or None when it does not say."""
-    status, data = http("GET", base + "/object_info/CheckpointLoaderSimple", what="ComfyUI")
+    status, data = http("GET", base + "/object_info/CheckpointLoaderSimple",
+                        timeout=deadline.left(), what="ComfyUI")
     if status != 200:
         return None
     try:
@@ -124,7 +157,7 @@ def checkpoints(base):
     return None
 
 
-def upload(base, width, height, rgba):
+def upload(base, width, height, rgba, deadline):
     """Send a picture to the server's input folder and return its name there."""
     data = png.encode(width, height, rgba)
     name = "openjammer-" + hashlib.sha256(data).hexdigest()[:16] + ".png"
@@ -135,7 +168,7 @@ def upload(base, width, height, rgba):
     body += data + f"\r\n--{boundary}--\r\n".encode()
     status, reply = http("POST", base + "/upload/image", body,
                          {"Content-Type": f"multipart/form-data; boundary={boundary}"},
-                         what="ComfyUI")
+                         timeout=deadline.left(), what="ComfyUI")
     if status != 200:
         raise Failed(f"ComfyUI refused the picture (HTTP {status}): {reply[:300]!r}")
     reply = json_of(reply, "ComfyUI")
@@ -153,14 +186,21 @@ def refusal(reply):
     return said or json.dumps(reply)[:500]
 
 
-def stop(base, prompt_id):
-    """Take a job that ran out of time off the server's queue, or stop it."""
+def stop(base, prompt_id, timeout=5):
+    """Take a job off the server: off its queue while it waits, and
+    interrupted while it runs. Only this job is interrupted: an older
+    ComfyUI stops whatever it runs when it is told to interrupt, whatever
+    job is named, so the queue is asked first whether it runs this one."""
     try:
         http("POST", base + "/queue", json.dumps({"delete": [prompt_id]}).encode(),
-             {"Content-Type": "application/json"}, timeout=5, what="ComfyUI")
-        http("POST", base + "/interrupt", json.dumps({"prompt_id": prompt_id}).encode(),
-             {"Content-Type": "application/json"}, timeout=5, what="ComfyUI")
-    except Failed:
+             {"Content-Type": "application/json"}, timeout=timeout, what="ComfyUI")
+        status, data = http("GET", base + "/queue", timeout=timeout, what="ComfyUI")
+        running = json.loads(data).get("queue_running", []) if status == 200 else []
+        if any(isinstance(item, list) and len(item) > 1 and item[1] == prompt_id
+               for item in running):
+            http("POST", base + "/interrupt", json.dumps({"prompt_id": prompt_id}).encode(),
+                 {"Content-Type": "application/json"}, timeout=timeout, what="ComfyUI")
+    except (Failed, ValueError, AttributeError):
         pass
 
 
@@ -182,11 +222,11 @@ class Watch:
     something this does not read, is followed by asking for its history
     alone: the job is the same, only the progress is coarser."""
 
-    def __init__(self, base, client):
+    def __init__(self, base, client, timeout=5):
         parts = urllib.parse.urlsplit(base)
         secure = parts.scheme == "https"
         host, port = parts.hostname, parts.port or (443 if secure else 80)
-        self.sock = socket.create_connection((host, port), timeout=5)
+        self.sock = socket.create_connection((host, port), timeout=timeout)
         if secure:
             self.sock = ssl.create_default_context().wrap_socket(self.sock, server_hostname=host)
         key = base64.b64encode(os.urandom(16))
@@ -319,6 +359,7 @@ def making(inputs):
     if not prompt.strip() and not references:
         raise Failed("write what to make in 'prompt'")
     width, height, shape, size_note = size_of(inputs)
+    deadline = Deadline(number(inputs, "wait"))
     take, seed = int(number(inputs, "take")), int(number(inputs, "seed"))
     values = {
         "prompt": prompt,
@@ -338,7 +379,7 @@ def making(inputs):
     uses = json.dumps(graph)
     notes = [size_note] if size_note else []
     if '"$checkpoint"' in uses:
-        have = checkpoints(base)
+        have = checkpoints(base, deadline)
         if not values["checkpoint"]:
             listed = f" This server has: {', '.join(have)}." if have else ""
             raise Failed("name a checkpoint, such as checkpoint=\"model.safetensors\"." + listed)
@@ -352,7 +393,7 @@ def making(inputs):
             if port not in references:
                 raise Failed(f"this workflow needs a picture: wire one into '{port}'")
             try:
-                values[port] = upload(base, *png.from_picture(references[port]))
+                values[port] = upload(base, *png.from_picture(references[port]), deadline)
             except png.NotPicture as e:
                 raise Failed(f"the picture in '{port}' could not be read: {e}")
             sent.append(port)
@@ -364,34 +405,46 @@ def making(inputs):
                                           + ", ".join("$" + port for port in unused)))
     client = uuid.uuid4().hex
     try:
-        watch = Watch(base, client)
+        watch = Watch(base, client, deadline.left(5))
     except (OSError, ValueError):
         watch = None
     try:
-        return run(base, graph, values, inputs, watch, client, {
+        return run(base, graph, values, deadline, watch, client, {
             "name": name, "shipped": shipped, "shape": shape, "sent": sent, "notes": notes})
     finally:
         if watch:
             watch.close()
 
 
-def run(base, graph, values, inputs, watch, client, about):
+def run(base, graph, values, deadline, watch, client, about):
     prompt_id = str(uuid.uuid4())
     body = json.dumps({"prompt": fill(graph, values), "prompt_id": prompt_id,
                        "client_id": client}).encode()
+    try:
+        return following(base, body, prompt_id, deadline, watch, values, about)
+    except Stopped:
+        # Cancelled, or new inputs: the server lets go of this job, whether
+        # it waits or runs, so that the next job does not wait behind it.
+        # (Sent once the job may have reached the server: its id is ours.)
+        stop(base, prompt_id, STOPPING)
+        raise
+
+
+def following(base, body, prompt_id, deadline, watch, values, about):
     status, reply = http("POST", base + "/prompt", body,
-                         {"Content-Type": "application/json"}, what="ComfyUI")
+                         {"Content-Type": "application/json"},
+                         timeout=deadline.left(), what="ComfyUI")
     reply = json_of(reply, "ComfyUI")
     if status != 200:
         raise Failed(f"ComfyUI refused the workflow: {refusal(reply)}")
     prompt_id = reply.get("prompt_id", prompt_id)
     state = {"said": 0.0, "running": False, "ended": False}
     forward(state, 0.1, "queued")
-    until = time.monotonic() + number(inputs, "wait")
+    until = deadline.until
 
     def late():
         stop(base, prompt_id)
-        return Failed(f"ComfyUI did not finish in {number(inputs, 'wait'):g} s "
+        return Failed(f"ComfyUI did not finish in {deadline.seconds:g} s "
                       "(the job was taken off its queue; raise 'wait' for slow models)")
 
     def ask(path):
@@ -420,14 +473,16 @@ def run(base, graph, values, inputs, watch, client, about):
         if not watch or state["ended"] or time.monotonic() - asked >= 1:
             asked = time.monotonic()
             status, data = ask("/history/" + prompt_id)
-            entry = json_of(data, "ComfyUI").get(prompt_id) if status == 200 else None
+            history = json_of(data, "ComfyUI") if status == 200 else {}
+            entry = history.get(prompt_id) if isinstance(history, dict) else None
             # ComfyUI writes a job's history when the job has ended, either way.
             if entry:
                 break
             if not watch and not state["running"]:
                 status, data = ask("/queue")
                 queue = json_of(data, "ComfyUI") if status == 200 else {}
-                if any(prompt_id in item for item in queue.get("queue_running", [])):
+                running = queue.get("queue_running", []) if isinstance(queue, dict) else []
+                if any(isinstance(item, list) and prompt_id in item for item in running):
                     state["running"] = True
                     forward(state, 0.3, "making")
         if not watch:
@@ -448,7 +503,12 @@ def run(base, graph, values, inputs, watch, client, about):
     forward(state, 0.9, "fetching")
     query = urllib.parse.urlencode({key: image.get(key, "") for key in
                                     ("filename", "subfolder", "type")})
-    status, data = http("GET", base + "/view?" + query, what="ComfyUI")
+    try:
+        status, data = http("GET", base + "/view?" + query, timeout=deadline.left(), what="ComfyUI")
+    except Failed:
+        if time.monotonic() >= until:
+            raise late() from None
+        raise
     if status != 200:
         raise Failed(f"ComfyUI did not hand over the picture (HTTP {status})")
     try:
@@ -475,10 +535,14 @@ def report(values, width, height, about):
     return line + "".join(f". {note[0].upper()}{note[1:]}" for note in about["notes"])
 
 
-for request in requests():
-    try:
-        answer(make(request))
-    except Failed as e:
-        fail(e)
-    except Exception as e:  # anything else is a bug here, said plainly
-        fail(f"picture.comfyui went wrong: {type(e).__name__}: {e}")
+signal.signal(signal.SIGTERM, stopping)
+try:
+    for request in requests():
+        try:
+            answer(make(request))
+        except Failed as e:
+            fail(e)
+        except Exception as e:  # anything else is a bug here, said plainly
+            fail(f"picture.comfyui went wrong: {type(e).__name__}: {e}")
+except Stopped:
+    pass

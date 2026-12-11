@@ -4,6 +4,7 @@ worker python3 -B -E -s worker.py
 needs net
 needs env OPENAI_API_KEY
 needs env OJ_IMAGES_KEY
+needs env OJ_IMAGES_URL
 sends openai
 costs attempt
 in  prompt  value text default=""
@@ -13,7 +14,7 @@ in  image3  value picture
 in  image4  value picture
 in  shape   value text default="square"
 in  take    value default=1 min=0 max=16777215
-in  model   value text default="gpt-image-1"
+in  model   value text default="gpt-image-2"
 in  url     value text default="https://api.openai.com/v1"
 in  wait    value default=300 min=1 max=590 unit=s
 in  width   value default=0 min=0 max=4096 unit=px

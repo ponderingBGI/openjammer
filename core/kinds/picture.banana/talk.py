@@ -119,7 +119,7 @@ def http(method, url, body=None, headers=None, timeout=60, what="the server", fo
         reason = getattr(e.reason, "strerror", None) or e.reason
         raise Failed(f"cannot reach {what} at {origin(url)}: {reason}")
     except TimeoutError:
-        raise Failed(f"{what} at {origin(url)} did not answer in {timeout:g} s")
+        raise Failed(f"{what} at {origin(url)} did not answer in {round(timeout, 1):g} s")
     except OSError as e:
         raise Failed(f"the connection to {what} at {origin(url)} broke: {e}")
 

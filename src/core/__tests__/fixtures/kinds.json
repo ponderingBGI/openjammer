@@ -3540,7 +3540,7 @@
         "name": "model",
         "flow": "value",
         "type": "text",
-        "default": "gpt-image-1"
+        "default": "gpt-image-2"
       },
       {
         "name": "url",
@@ -3622,7 +3622,8 @@
     "needs": [
       "net",
       "env OPENAI_API_KEY",
-      "env OJ_IMAGES_KEY"
+      "env OJ_IMAGES_KEY",
+      "env OJ_IMAGES_URL"
     ],
     "allowed": false,
     "shipped": true

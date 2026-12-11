@@ -82,9 +82,9 @@ describe.skipIf(SKIP)('pictures on a served patch', () => {
         const home = join(dir, 'home');
         mkdirSync(home);
         // Its own HOME: its own grants and kept results. The stand-in is not
-        // OpenAI's address, so its key is OJ_IMAGES_KEY; the OpenAI key set
-        // beside it must never reach it.
-        env = engineEnv({ HOME: home, OJ_IMAGES_KEY: 'sk-test', OPENAI_API_KEY: 'sk-openai-only', OJ_GRANTS: '' });
+        // OpenAI's address, so its key is OJ_IMAGES_KEY, for the address in
+        // OJ_IMAGES_URL; the OpenAI key set beside it must never reach it.
+        env = engineEnv({ HOME: home, OJ_IMAGES_KEY: 'sk-test', OJ_IMAGES_URL: standIn.url, OPENAI_API_KEY: 'sk-openai-only', OJ_GRANTS: '' });
         delete env.OJ_GRANTS;
         delete env.OJ_STORE;
         patchFile = join(dir, 'pictures.oj');
@@ -208,7 +208,7 @@ describe.skipIf(SKIP)('pictures on a served patch', () => {
         expect((await session.watch('gen.said')).ok).toBe(true);
         expect(await jobAfter(() => session.request('wire art.picture -> gen.image'))).toBe('done');
         const edit = standIn.seen[standIn.seen.length - 1]!;
-        expect(edit).toMatchObject({ prompt: 'a quiet harbour', model: 'gpt-image-1', size: '1024x1536', images: 1 });
+        expect(edit).toMatchObject({ prompt: 'a quiet harbour', model: 'gpt-image-2', size: '1024x1536', images: 1 });
         expect(standIn.seen.length).toBeGreaterThanOrEqual(asks + 2);
         // `said` says the picture went in.
         await until('said names the picture', () => (String(session.values.get('gen.said') ?? '').includes('from image') ? true : undefined));
