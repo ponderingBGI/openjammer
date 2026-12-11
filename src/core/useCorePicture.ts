@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type R
 import { useCoreRuntime } from './coreRuntime';
 import { forgetPictures, PictureFeed, type FeedState } from './corePictureFeed';
 import { jobsOf, type CoreJobs, type Job } from './coreJobs';
-import { nodeOfOp, upstreamOf } from './corePictures';
+import { insideReaches, opReaches, pictureLevels, type PictureLevel } from './corePictures';
 
 export interface PictureOptions {
     /** The longest side to ask for. */
@@ -75,18 +75,27 @@ export function useCorePicture(ref: string | null, options: PictureOptions): { s
         }));
         // The size the output says: a picture made, emptied, or of another shape.
         if (hub) offs.push(hub.subscribe(feed.ref, () => void feed.refresh()));
-        // An edit on the node or upstream of it: the picture once the engine ran it.
+        // An edit on the node or upstream of it, in the patch or inside a group
+        // it is in: the picture once the engine ran it.
         if (node) {
             let timer: ReturnType<typeof setTimeout> | null = null;
-            offs.push(session.on('op', (op) => {
-                const about = nodeOfOp(op as { op: string; id?: string; ref?: string; to?: string });
-                if (!about || !upstreamOf(session.patch, node).has(about)) return;
+            const later = () => {
                 if (timer) clearTimeout(timer);
                 timer = setTimeout(() => {
                     timer = null;
                     void feed.settle();
                 }, OPS_SETTLE_MS);
-            }));
+            };
+            const levels = () => pictureLevels(session.patch, session.kinds, session.insides, node);
+            // Where edits reached it before the last one, too: a node deleted, or a wire taken away, fed it until then.
+            let before = levels();
+            const heard = (reaches: (now: PictureLevel[]) => boolean) => {
+                const was = before;
+                before = levels();
+                if (reaches(was) || reaches(before)) later();
+            };
+            offs.push(session.on('op', (op) => heard((at) => opReaches(at, null, op as Parameters<typeof opReaches>[2]))));
+            offs.push(session.on('inside', (kind, line) => heard((at) => insideReaches(at, session.kinds, kind, line))));
             offs.push(() => {
                 if (timer) clearTimeout(timer);
             });

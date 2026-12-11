@@ -14,8 +14,8 @@
  */
 
 import { HINTS } from '../hints';
-import type { CoreDoc, Kind, KindPort } from './protocol';
-import { splitRef } from './protocol';
+import type { CoreDoc, CoreOp, Kind, KindPort } from './protocol';
+import { parseOp, splitRef } from './protocol';
 
 /** A picture as the engine sent it: four bytes a pixel, rows from the top. */
 export interface CorePicture {
@@ -303,22 +303,117 @@ export function generatorKinds(kinds: Iterable<Kind>): Kind[] {
 
 // ---- where a picture comes from --------------------------------------------------
 
-/** Every node a node's inputs come from, near or far, through the patch's wires. */
-export function upstreamOf(patch: CoreDoc, node: string): Set<string> {
-    const found = new Set<string>([node]);
-    const todo = [node];
+/**
+ * The nodes whose edits reach a picture, each with the inputs of it that do:
+ * null for all of them (a node upstream), or the few named (a group whose
+ * inputs lead to it inside, of which only those count).
+ */
+export type Feeders = Map<string, ReadonlySet<string> | null>;
+
+/** Whether an edit of `port` on `node` (null: the node as a whole) reaches what `feeders` feed. */
+function feeds(feeders: Feeders, node: string, port: string | null): boolean {
+    const ports = feeders.get(node);
+    return ports !== undefined && (ports === null || port === null || ports.has(port));
+}
+
+/**
+ * Every node whose inputs reach those of `start`, near or far, through the
+ * patch's wires: a node by name counts with all its inputs, a {@link Feeders}
+ * with only the inputs it names.
+ */
+export function upstreamOf(patch: CoreDoc, start: string | Feeders): Feeders {
+    const found: Feeders = typeof start === 'string' ? new Map([[start, null]]) : new Map(start);
+    const todo = [...found.keys()];
     while (todo.length) {
         const at = todo.pop()!;
         for (const [to, from] of patch.wires) {
-            if (splitRef(to)[0] !== at) continue;
+            const [node, port] = splitRef(to);
+            if (node !== at || !feeds(found, node, port)) continue;
             const source = splitRef(from)[0];
-            if (!found.has(source)) {
-                found.add(source);
+            if (found.get(source) !== null) {
+                found.set(source, null);
                 todo.push(source);
             }
         }
     }
     return found;
+}
+
+/** A level a picture's node is in or inside of: the kind whose inside it is (null: the patch itself), and the nodes there whose edits reach the picture. */
+export interface PictureLevel {
+    kind: string | null;
+    feeders: Feeders;
+}
+
+/**
+ * Where the edits that reach the picture of `node` are made. `node` is a
+ * node's id on the canvas: `g/gen` is `gen` inside the node `g`. Its own
+ * level comes first (edits of it there come as `inside <kind>` lines), then
+ * each level around it that leads into it, through the inputs of the group
+ * that lead to it inside. Nothing when an inside on the way is not read.
+ */
+export function pictureLevels(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, insides: ReadonlyMap<string, { patch: CoreDoc }>, node: string): PictureLevel[] {
+    const names = node.split('/');
+    const docs: Array<{ kind: string | null; patch: CoreDoc }> = [{ kind: null, patch }];
+    for (const name of names.slice(0, -1)) {
+        const kind = docs[docs.length - 1]!.patch.nodes.get(name)?.kind;
+        const inside = kind === undefined ? undefined : insides.get(kind);
+        if (!kind || !inside) return [];
+        docs.push({ kind, patch: inside.patch });
+    }
+    const levels: PictureLevel[] = [];
+    let start: Feeders = new Map([[names[names.length - 1]!, null]]);
+    for (let at = docs.length - 1; at >= 0; at--) {
+        const level = docs[at]!;
+        const feeders = upstreamOf(level.patch, start);
+        levels.push({ kind: level.kind, feeders });
+        if (level.kind === null) break;
+        // The group's inputs that lead to a node that feeds it, inside.
+        const leading = (kinds.get(level.kind)?.in ?? []).filter((port) => refsFeed(feeders, port.inside ?? [])).map((port) => port.name);
+        if (!leading.length) break;
+        start = new Map([[names[at - 1]!, new Set(leading)]]);
+    }
+    return levels;
+}
+
+function refsFeed(feeders: Feeders, refs: readonly string[]): boolean {
+    return refs.some((ref) => {
+        const dot = ref.lastIndexOf('.');
+        return dot > 0 && feeds(feeders, ref.slice(0, dot), ref.slice(dot + 1));
+    });
+}
+
+/** Whether an op told at a level (`kind` null for the patch, else the kind whose inside it changed) reaches the picture. */
+export function opReaches(levels: readonly PictureLevel[], kind: string | null, op: { op: string; id?: string; ref?: string; to?: string }): boolean {
+    const about = nodeOfOp(op);
+    if (!about) return false;
+    const ref = op.id ? undefined : (op.ref ?? op.to);
+    const port = ref ? ref.slice(ref.lastIndexOf('.') + 1) : null;
+    return levels.some((level) => level.kind === kind && feeds(level.feeders, about, port));
+}
+
+/**
+ * Whether a line told of a kind's inside (`inside <kind> <line>`) reaches the
+ * picture: an op inside, or an input of the group put in place or taken away
+ * that leads to a node that feeds it. `kinds` as they were when it was told.
+ */
+export function insideReaches(levels: readonly PictureLevel[], kinds: ReadonlyMap<string, Kind>, kind: string, line: string): boolean {
+    const level = levels.find((l) => l.kind === kind);
+    if (!level || line.startsWith('layout ')) return false;
+    if (line.startsWith('in ')) {
+        const arrow = line.lastIndexOf(' -> ');
+        return arrow >= 0 && refsFeed(level.feeders, line.slice(arrow + 4).trim().split(/\s+/));
+    }
+    const removed = /^remove in (\S+)$/.exec(line);
+    if (removed) return refsFeed(level.feeders, kinds.get(kind)?.in.find((port) => port.name === removed[1])?.inside ?? []);
+    if (/^(out|remove) /.test(line)) return false;
+    let op: CoreOp | null = null;
+    try {
+        op = parseOp(line);
+    } catch {
+        return false;
+    }
+    return op !== null && opReaches(levels, kind, op as { op: string; id?: string; ref?: string; to?: string });
 }
 
 /** The node an op is about (`set gen.prompt ...` is about `gen`), or null. */

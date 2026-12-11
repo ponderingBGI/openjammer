@@ -147,6 +147,8 @@ interface Item {
     after?: (ok: boolean) => void;
     /** Send the lines at once, so they land between the same two blocks (`CoreSession.edit`). */
     together?: boolean;
+    /** The node a refusal of it is about, when its lines cannot say: a node inside a group, whose lines name its kind, not its holder. */
+    node?: string;
     /**
      * Ask for each line on its own and keep every one the engine takes, still
      * as one step of undo; the lines it refused are put here with its reason.
@@ -274,6 +276,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const view: GroupView = { insides: session.insides, overlay: overlayOf, panels };
     /** The level inside a holder (a store id; null for the root), when it is read. */
     const scope = (holder: string | null): Scope | null => scopeOf(model(), session.insides, holder);
+    /** Whether a node of this id (`g/gen` inside the node `g`) is in the patch, as far as its insides were read. */
+    const isNodeHere = (id: string): boolean => {
+        const { holder, local } = splitStoreId(id);
+        return scope(holder)?.model.patch.nodes.has(local) ?? false;
+    };
     const levelOf = (level: Scope) => level.kind ?? '';
     /** The holder the canvas shows now. */
     const viewed = (): string | null => useCanvasNavigationStore.getState().currentViewNodeId;
@@ -490,7 +497,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (state.currentViewNodeId !== before.currentViewNodeId && state.currentViewNodeId) void readDownTo(state.currentViewNodeId);
         }),
         session.on('layout', schedule),
-        session.on('failed', (text) => notice({ level: 'failed', text, node: text.split(/[\s:']/).find((word) => session.patch.nodes.has(word)) })),
+        // A node inside a group is named as it is on the canvas (`g/gen`), as the engine says it.
+        session.on('failed', (text) => notice({ level: 'failed', text, node: text.split(/[\s:']/).find((word) => word !== '' && isNodeHere(word)) })),
         session.on('problem', (text) => notice({ level: 'problem', text })),
         session.on('print', (node, text) => notice({ level: 'print', text, node })),
         session.on('stopped', (node, why) => notice({ level: 'stopped', text: why || 'its plugin host ended', node })),
@@ -611,7 +619,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     }
                 }
                 if (!result.ok) {
-                    const node = nodeOf(lines);
+                    const node = item.node ?? nodeOf(lines);
                     notice({ level: 'refused', text: result.reasons.join('; ') || 'the engine refused the edit', ...(node ? { node } : {}) });
                 }
                 item.after?.(result.ok);
@@ -1306,7 +1314,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     if ('refused' in lines) refusedHere = lines.refused;
                     return 'refused' in lines ? [] : scopedLines(level.kind, lines);
                 };
-                enqueue({ build, record: true, label, answered: (result) => resolve(refusedHere === null ? result : { ok: false, undo: [], reasons: [refusedHere] }) });
+                enqueue({ build, record: true, label, node: nodeId, answered: (result) => resolve(refusedHere === null ? result : { ok: false, undo: [], reasons: [refusedHere] }) });
             });
         },
         async groupSelected() {

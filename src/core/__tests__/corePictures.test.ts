@@ -15,14 +15,17 @@ import {
     generatorOf,
     generatorShowsInput,
     grantCommand,
+    insideReaches,
     moreInputs,
     nodeOfOp,
+    opReaches,
     outsideOf,
     parsePixels,
     serviceName,
     shapeOfSize,
     shapeOfText,
     shapeSize,
+    pictureLevels,
     upstreamOf,
 } from '../corePictures';
 import { KEPT_PICTURES, PictureFeed, PROBE_SIDE, SETTLE_AGAIN_MS } from '../corePictureFeed';
@@ -178,11 +181,68 @@ describe('failures in a few words', () => {
 describe('where a picture comes from', () => {
     it('follows wires upstream and names the node of an op', () => {
         const patch = docFromLines(['node a text.join', 'node b picture.openai', 'node c picture.out', 'node d audio.sine', 'wire a.text -> b.prompt', 'wire b.picture -> c.picture']);
-        expect([...upstreamOf(patch, 'c')].sort()).toEqual(['a', 'b', 'c']);
-        expect(upstreamOf(patch, 'd')).toEqual(new Set(['d']));
+        expect([...upstreamOf(patch, 'c').keys()].sort()).toEqual(['a', 'b', 'c']);
+        expect(upstreamOf(patch, 'd')).toEqual(new Map([['d', null]]));
+        // From some inputs of a node only: what feeds the others does not count.
+        expect([...upstreamOf(patch, new Map([['b', new Set(['url'])]])).keys()]).toEqual(['b']);
         expect(nodeOfOp({ op: 'set', ref: 'b.prompt' })).toBe('b');
         expect(nodeOfOp({ op: 'kind', id: 'b' })).toBe('b');
         expect(nodeOfOp({ op: 'wire', to: 'c.picture' })).toBe('c');
+    });
+});
+
+describe('where a picture inside a group comes from', () => {
+    // `box` is a group with `gen` inside; its input `words` leads to gen's prompt, `other` to a node beside it.
+    const BOX: Kind = {
+        id: 'group.box', dir: '/song/kinds/group.box', patch: true, out: [],
+        in: [
+            { name: 'words', flow: 'value', type: 'text', inside: ['up.a'] },
+            { name: 'other', flow: 'value', type: 'text', inside: ['aside.a'] },
+        ],
+    } as unknown as Kind;
+    const kinds = new Map([...KINDS, [BOX.id, BOX]]);
+    const inside = docFromLines(['node gen picture.openai', 'node up text.join', 'node aside text.join', 'wire up.text -> gen.prompt']);
+    const insides = new Map([['group.box', { patch: inside }]]);
+    const patch = docFromLines(['node box group.box', 'node w text.join', 'node z text.join', 'node far text.join', 'wire far.text -> w.a', 'wire w.text -> box.words', 'wire z.text -> box.other']);
+    const levels = pictureLevels(patch, kinds, insides, 'box/gen');
+
+    it('finds what feeds it inside, and the inputs of the group that lead to it with what feeds them', () => {
+        expect(levels).toEqual([
+            { kind: 'group.box', feeders: new Map([['gen', null], ['up', null]]) },
+            { kind: null, feeders: new Map([['box', new Set(['words'])], ['w', null], ['far', null]]) },
+        ]);
+        // A node of the patch itself: the patch alone.
+        expect(pictureLevels(patch, kinds, insides, 'w')).toEqual([{ kind: null, feeders: new Map([['w', null], ['far', null]]) }]);
+        // An inside not read yet: nothing is known.
+        expect(pictureLevels(patch, kinds, new Map(), 'box/gen')).toEqual([]);
+    });
+
+    it('says which edits reach it: inside, and of the inputs that lead to it', () => {
+        const inBox = (line: string) => insideReaches(levels, kinds, 'group.box', line);
+        expect(inBox('set gen.prompt "a fox"')).toBe(true);
+        expect(inBox('set gen.take 2')).toBe(true);
+        expect(inBox('set up.a "x"')).toBe(true);
+        expect(inBox('del up')).toBe(true);
+        expect(inBox('wire aside.text -> gen.url')).toBe(true);
+        expect(inBox('set aside.a "x"')).toBe(false);
+        expect(inBox('layout node gen place x=1 y=2')).toBe(false);
+        expect(inBox('out picture picture value picture <- gen.picture')).toBe(false);
+        // An input of the group put in place or taken away, when it leads to what feeds it.
+        expect(inBox('in words value text default="" -> up.a')).toBe(true);
+        expect(inBox('in other value text default="" -> aside.a')).toBe(false);
+        expect(inBox('remove in words')).toBe(true);
+        expect(inBox('remove in other')).toBe(false);
+        // Another kind's inside, the same names.
+        expect(insideReaches(levels, kinds, 'group.else', 'set gen.prompt "x"')).toBe(false);
+        // The patch around it: the group's input that leads to it, and what feeds that, not its other input.
+        expect(opReaches(levels, null, { op: 'set', ref: 'box.words' })).toBe(true);
+        expect(opReaches(levels, null, { op: 'wire', to: 'box.words' })).toBe(true);
+        expect(opReaches(levels, null, { op: 'set', ref: 'far.b' })).toBe(true);
+        expect(opReaches(levels, null, { op: 'kind', id: 'box' })).toBe(true);
+        expect(opReaches(levels, null, { op: 'set', ref: 'box.other' })).toBe(false);
+        expect(opReaches(levels, null, { op: 'set', ref: 'z.a' })).toBe(false);
+        // A node inside does not answer to its name in the patch around it.
+        expect(opReaches(levels, null, { op: 'set', ref: 'gen.prompt' })).toBe(false);
     });
 });
 
