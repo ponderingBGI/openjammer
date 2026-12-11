@@ -4,16 +4,6 @@ import { SpeakerNode } from '../SpeakerNode';
 import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 
-const setSpeakerDevice = vi.fn();
-
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({
-        setSpeakerDevice,
-        setSpeakerVolume: vi.fn(),
-        subscribeSignalLevels: () => () => {},
-    }),
-}));
-
 describe('SpeakerNode device recovery policy', () => {
     let enumerateDevices: ReturnType<typeof vi.fn>;
     let deviceChange: (() => void) | undefined;
@@ -30,7 +20,6 @@ describe('SpeakerNode device recovery policy', () => {
             version: 0,
         });
         useHistoryStore.getState().clear();
-        setSpeakerDevice.mockClear();
         deviceChange = undefined;
         enumerateDevices = vi.fn().mockResolvedValue([
             { deviceId: 'default', kind: 'audiooutput', label: 'Default Output', groupId: '' },
@@ -54,7 +43,6 @@ describe('SpeakerNode device recovery policy', () => {
 
         render(<SpeakerNode node={node} />);
         await waitFor(() => expect(enumerateDevices).toHaveBeenCalledTimes(1));
-        expect(setSpeakerDevice).not.toHaveBeenCalled();
         expect((useGraphStore.getState().nodes.get(id)!.data as { deviceId?: string }).deviceId)
             .toBe('unplugged-interface');
 
@@ -63,9 +51,8 @@ describe('SpeakerNode device recovery policy', () => {
             await Promise.resolve();
         });
 
-        await waitFor(() => expect(setSpeakerDevice).toHaveBeenCalledWith(id, 'default'));
-        expect((useGraphStore.getState().nodes.get(id)!.data as { deviceId?: string }).deviceId)
-            .toBe('default');
+        await waitFor(() => expect((useGraphStore.getState().nodes.get(id)!.data as { deviceId?: string }).deviceId)
+            .toBe('default'));
     });
 
     it('preserves an explicit route when permission-less enumeration withholds device ids', async () => {
@@ -82,7 +69,6 @@ describe('SpeakerNode device recovery policy', () => {
             await Promise.resolve();
         });
 
-        expect(setSpeakerDevice).not.toHaveBeenCalled();
         expect((useGraphStore.getState().nodes.get(id)!.data as { deviceId?: string }).deviceId)
             .toBe('stage-interface');
     });

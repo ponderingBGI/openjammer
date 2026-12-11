@@ -29,7 +29,7 @@
  */
 
 import { cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { menuCategories, nodeDefinitions } from '../../../engine/registry';
@@ -37,22 +37,6 @@ import { makeHostedPluginDefinition } from '../../../engine/dynamicRegistry';
 import { migrateNodePorts, useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import type { GraphNode, NodeType, PortDefinition } from '../../../engine/types';
-
-vi.mock('../../../audio/executor', async () => {
-    const actual = await vi.importActual<typeof import('../../../audio/executor')>('../../../audio/executor');
-    return {
-        ...actual,
-        getExecutor: () => ({
-            getLooper: () => null,
-            getRecorder: () => null,
-            getSamplerAdapter: () => null,
-            waitForSamplerAdapter: async () => null,
-            subscribeSignalLevels: () => () => {},
-            setSpeakerDevice: vi.fn(),
-            setSpeakerVolume: vi.fn(),
-        }),
-    };
-});
 
 const { NodeWrapper } = await import('../NodeWrapper');
 

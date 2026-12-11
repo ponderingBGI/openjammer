@@ -17,9 +17,8 @@
  *     un-permissioned or unlinked. "I cannot look" is not "they are gone", and
  *     striking through a player's whole folder on a lapsed permission is the
  *     loudest possible way to say something untrue.
- *  2. `LibraryNode` CALLS it, once its library is ready and scanned.
- *  3. The banner appears with the real count and OPENS the dialog.
- *  4. A successful relink clears the state and the banner goes.
+ *  (2 to 4, the old Library card calling it and showing the banner, went with
+ *  that card in C2; the Library panel of the core is `CoreLibraryPanel`.)
  *  5. Undo: a relink is ONE step and that step is SEALED — `Ctrl+Z` consumes it
  *     and changes nothing, rather than falling through into the graph entry
  *     that would take the Library card off the canvas.
@@ -28,7 +27,7 @@
  * had no caller, 3/4 had no banner and no importer, and 5 recorded nothing.
  */
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const idb = vi.hoisted(() => new Map<string, unknown>());
@@ -54,7 +53,6 @@ vi.mock('../../../utils/fileSystemAccess', async (importOriginal) => ({
 import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useLibraryStore, type LibraryItem } from '../../../store/libraryStore';
-import { LibraryNode } from '../LibraryNode';
 import '../../../store/libraryVerbs';
 
 // ---------------------------------------------------------------------------
@@ -121,18 +119,6 @@ function seedLibrary(items: LibraryItem[]) {
         projectLibraryId: null,
     });
 }
-
-const faceProps = (id: string) => ({
-    node: useGraphStore.getState().nodes.get(id)!,
-    hasConnection: () => false,
-    handleHeaderMouseDown: () => {},
-    handleNodeMouseEnter: () => {},
-    handleNodeMouseLeave: () => {},
-    isSelected: false,
-    isDragging: false,
-    isHoveredWithConnections: false,
-    style: {},
-});
 
 /** The real store actions, captured before any test swaps one for a spy —
  *  `useLibraryStore.setState` replaces them for the whole file otherwise, and a
@@ -234,139 +220,6 @@ describe('checkMissingItems', () => {
 // ---------------------------------------------------------------------------
 // 2–4. The card: it calls the walk, it says so, and it opens the way out
 // ---------------------------------------------------------------------------
-
-describe('the Library card surfaces the missing files', () => {
-    async function mountWithMissing(paths: string[] = []) {
-        seedLibrary([
-            item({ id: 'here', fileName: 'clap.wav', relativePath: 'drums/clap.wav' }),
-            item({ id: 'gone', fileName: 'kick.wav', relativePath: 'drums/kick.wav' }),
-        ]);
-        fsa.restoreHandle.mockResolvedValue(fakeDir(paths));
-        const id = useGraphStore.getState().addNode('library', { x: 0, y: 0 });
-        useGraphStore.getState().updateNodeData(id, { libraryId: 'lib' });
-        const view = render(<LibraryNode {...faceProps(id)} />);
-        return view;
-    }
-
-    it('runs the walk on its own, once the library is ready and scanned', async () => {
-        const spy = vi.fn(useLibraryStore.getState().checkMissingItems);
-        useLibraryStore.setState({ checkMissingItems: spy });
-        await mountWithMissing(['drums/clap.wav']);
-        await waitFor(() => expect(spy).toHaveBeenCalledWith('lib'));
-    });
-
-    it('does not run the walk for a library that has never been scanned', async () => {
-        const spy = vi.fn(async () => []);
-        // `scanLibrary` is stubbed too: an unscanned library is exactly what the
-        // OTHER effect reacts to, and the real one would reach for a folder that
-        // is not there.
-        const scan = vi.fn(async () => {});
-        seedLibrary([item()]);
-        useLibraryStore.setState((s) => ({
-            checkMissingItems: spy,
-            scanLibrary: scan,
-            libraries: { lib: { ...s.libraries.lib, lastScanAt: 0 } },
-        }));
-        const id = useGraphStore.getState().addNode('library', { x: 0, y: 0 });
-        useGraphStore.getState().updateNodeData(id, { libraryId: 'lib' });
-        render(<LibraryNode {...faceProps(id)} />);
-        await act(async () => { await Promise.resolve(); });
-        expect(spy).not.toHaveBeenCalled();
-    });
-
-    /**
-     * SPIN-1 — found by this file, not by the eye.
-     *
-     * The auto-scan effect depended on the whole `libraries` object and retried
-     * on any status but `scanning`. A scan that FAILS writes `status: 'error'`
-     * into `libraries`, which changes its identity, which re-runs the effect,
-     * which retries the same doomed scan — forever, at whatever rate the event
-     * loop allows, with an IndexedDB read each time. Nothing changes between
-     * attempts, so it can neither recover nor stop. On the pre-fix component
-     * this test does not fail; it hangs the worker until it is killed, which is
-     * the same thing the player's tab does.
-     */
-    it('does not retry a scan that failed — an error is terminal until the player acts', async () => {
-        const scan = vi.fn(async (libraryId: string) => {
-            // What the real `scanLibrary` does when the handle is gone.
-            useLibraryStore.setState((s) => ({
-                libraries: {
-                    ...s.libraries,
-                    [libraryId]: { ...s.libraries[libraryId], status: 'error' as const },
-                },
-            }));
-        });
-        seedLibrary([item()]);
-        useLibraryStore.setState((s) => ({
-            scanLibrary: scan,
-            libraries: { lib: { ...s.libraries.lib, lastScanAt: 0 } },
-        }));
-        const id = useGraphStore.getState().addNode('library', { x: 0, y: 0 });
-        useGraphStore.getState().updateNodeData(id, { libraryId: 'lib' });
-        render(<LibraryNode {...faceProps(id)} />);
-
-        await act(async () => { await new Promise((r) => setTimeout(r, 120)); });
-
-        expect(scan).toHaveBeenCalledTimes(1);
-    });
-
-    it('says how many, strikes the row, and hands over one control', async () => {
-        const { container } = await mountWithMissing(['drums/clap.wav']);
-
-        await waitFor(() =>
-            expect(screen.getByText(/1 sample moved or went missing/)).toBeTruthy(),
-        );
-        // The banner is a Callout, not a modal: it never takes the keyboard.
-        expect(container.querySelector('.library-missing.oj-callout')).toBeTruthy();
-        expect(screen.queryByRole('alertdialog')).toBeNull();
-        // …and the row it is about actually reads as broken.
-        await waitFor(() =>
-            expect(container.querySelector('.library-file-row.is-missing')).toBeTruthy(),
-        );
-        expect(
-            container.querySelector('.library-file-row.is-missing')!.textContent,
-        ).toContain('kick.wav');
-    });
-
-    it('stays quiet when nothing is missing', async () => {
-        await mountWithMissing(['drums/clap.wav', 'drums/kick.wav']);
-        await act(async () => { await Promise.resolve(); });
-        expect(screen.queryByText(/moved or went missing/)).toBeNull();
-    });
-
-    it('opens the relink sheet from the banner', async () => {
-        await mountWithMissing(['drums/clap.wav']);
-        const open = await screen.findByRole('button', { name: /Relink 1 missing sample/ });
-
-        fireEvent.click(open);
-
-        const dialog = await screen.findByRole('dialog', { name: 'Missing samples' });
-        // The sheet lists the SAME item the banner counted…
-        expect(dialog.textContent).toContain('kick.wav');
-        expect(dialog.textContent).not.toContain('clap.wav');
-        // …and offers both folder-shaped recoveries, not just the per-file one.
-        expect(screen.getByRole('button', { name: /Relink the whole folder/ })).toBeTruthy();
-        expect(screen.getByRole('button', { name: /Search a folder by name/ })).toBeTruthy();
-    });
-
-    it('clears the banner once the file is found again', async () => {
-        await mountWithMissing(['drums/clap.wav']);
-        await screen.findByRole('button', { name: /Relink 1 missing sample/ });
-
-        // What a successful relink leaves behind: the item is available and the
-        // walk agrees. Re-run it with the file back where it belongs — which is
-        // exactly what the sheet's `onClose` does.
-        fsa.restoreHandle.mockResolvedValue(fakeDir(['drums/clap.wav', 'drums/kick.wav']));
-        await act(async () => {
-            await useLibraryStore.getState().checkMissingItems('lib');
-        });
-
-        await waitFor(() =>
-            expect(screen.queryByText(/moved or went missing/)).toBeNull(),
-        );
-        expect(useLibraryStore.getState().items.gone.status).toBe('available');
-    });
-});
 
 // ---------------------------------------------------------------------------
 // 5. Undo — one step, and that step is sealed

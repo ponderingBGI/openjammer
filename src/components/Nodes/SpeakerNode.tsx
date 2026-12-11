@@ -18,9 +18,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo, memo } from 'react';
 import type { GraphNode, SpeakerNodeData } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
-import { useAudioStore } from '../../store/audioStore';
 import { useIsAgentPending } from '../../store/agentSessionStore';
-import { getExecutor } from '../../audio/executor';
 import { registerTimelineLevelWriter } from '../Arrangement/timelineSignalLevels';
 // The meter's dB scale lives ONCE, next to the master meter that defines it.
 import { meterScale } from '../Shell/masterSignal';
@@ -95,7 +93,6 @@ export const SpeakerNode = memo(function SpeakerNode({
     const updateNodeData = useGraphStore((s) => s.updateNodeData);
     const beginGesture = useGraphStore((s) => s.beginGesture);
     const endGesture = useGraphStore((s) => s.endGesture);
-    const isAudioContextReady = useAudioStore((s) => s.isAudioContextReady);
 
     const [devices, setDevices] = useState<EnhancedAudioDevice[]>([]);
     const [showDevices, setShowDevices] = useState(false);
@@ -138,7 +135,6 @@ export const SpeakerNode = memo(function SpeakerNode({
                         // to `default` is the environment repairing itself, not a user
                         // edit. Undo must not offer to re-select a device that is gone.
                         updateNodeData<SpeakerNodeData>(node.id, { deviceId: 'default' }, { record: false });
-                        getExecutor().setSpeakerDevice(node.id, 'default');
                     }
                 }
             } catch {
@@ -197,15 +193,7 @@ export const SpeakerNode = memo(function SpeakerNode({
     const handleDeviceSelect = useCallback((deviceId: string) => {
         updateNodeData<SpeakerNodeData>(node.id, { deviceId });
         setShowDevices(false);
-        getExecutor().setSpeakerDevice(node.id, deviceId);
     }, [node.id, updateNodeData]);
-
-    // Re-apply the persisted volume/mute to the engine on (re)load once the audio
-    // context is ready, and whenever they change (PERSIST-1).
-    useEffect(() => {
-        if (!isAudioContextReady) return;
-        getExecutor().setSpeakerVolume(node.id, volume, isMuted);
-    }, [isAudioContextReady, node.id, volume, isMuted]);
 
     // The meter AND the dB readout, from the engine's per-node level for this
     // SpeakerOut (VIS-1), on the app's ONE shared frame. No React state: one
@@ -224,7 +212,7 @@ export const SpeakerNode = memo(function SpeakerNode({
         });
     }, [node.id]);
 
-    // Mute is one reversible step (REV-1); the persist effect drives the engine.
+    // Mute is one reversible step (REV-1); the face table carries it to the engine (`core/faces.ts`).
     const handleMuteToggle = useCallback(() => {
         beginGesture();
         updateNodeData<SpeakerNodeData>(node.id, { isMuted: !isMuted });

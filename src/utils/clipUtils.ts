@@ -2,11 +2,10 @@
  * Audio Clip Utilities
  *
  * Helper functions for creating, loading, and manipulating audio clips.
- * These enable the drag-and-drop flow between looper, library, and canvas.
+ * These enable the drag-and-drop flow between the library and the canvas.
  */
 
 import type { AudioClip } from '../engine/types';
-import type { Loop } from '../audio/executor';
 import { useLibraryStore, getSampleFile, type LibraryItem } from '../store/libraryStore';
 
 // Re-export async waveform generation for non-blocking execution
@@ -15,45 +14,6 @@ export { generateWaveformPeaksAsync } from '../workers/waveformWorkerClient';
 // ============================================================================
 // Clip Creation
 // ============================================================================
-
-/**
- * Create an AudioClip from a Looper loop
- *
- * This is used when dragging a loop out of the LooperNode onto the canvas.
- * The loop must have already been saved to the sample library with a sampleId.
- */
-export function createClipFromLoop(
-    loop: Loop,
-    sampleId: string,
-    sampleName: string,
-    sourceNodeId: string
-): AudioClip | null {
-    const buffer = loop.buffer;
-    if (!buffer) {
-        console.warn('[clipUtils] Cannot create clip from loop with null buffer');
-        return null;
-    }
-
-    const now = Date.now();
-
-    return {
-        id: `clip-${now}-${Math.random().toString(36).substr(2, 9)}`,
-        sampleId,
-        sampleName,
-        startFrame: 0,
-        endFrame: -1, // -1 means end of file
-        durationSeconds: buffer.duration,
-        sampleRate: buffer.sampleRate,
-        waveformPeaks: downsampleWaveform(loop.waveformData, 64),
-        position: null, // Will be set when placed on canvas
-        width: 120,
-        height: 40,
-        sourceType: 'looper',
-        sourceNodeId,
-        createdAt: now,
-        lastModifiedAt: now,
-    };
-}
 
 /**
  * Create an AudioClip from a library sample

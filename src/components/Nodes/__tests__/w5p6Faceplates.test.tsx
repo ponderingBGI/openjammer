@@ -3,7 +3,7 @@
  *
  * Four things the redesign is only allowed to claim if they are pinned:
  *  1. The Speaker's meter and dB readout are DOM writes, not React state.
- *  2. Both device pickers are reachable and operable from the keyboard.
+ *  2. The Speaker's device picker is reachable and operable from the keyboard.
  *  3. Renaming a panel port is ONE undo step — the visible name and the
  *     `portLabels` metadata revert together (UI-032).
  *  4. A refused action draws the shared feedback class AND says why in an
@@ -16,7 +16,6 @@ import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useUIFeedbackStore } from '../../../store/uiFeedbackStore';
-import { meterScale } from '../../Shell/masterSignal';
 
 /** The shared frame writer, captured so a level can be pushed synchronously. */
 let levelWriter: ((levels: ReadonlyMap<string, number>) => void) | null = null;
@@ -28,17 +27,7 @@ vi.mock('../../Arrangement/timelineSignalLevels', () => ({
     },
 }));
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({
-        setSpeakerDevice: vi.fn(),
-        setSpeakerVolume: vi.fn(),
-        setMicrophoneInput: vi.fn(),
-        subscribeSignalLevels: () => () => {},
-    }),
-}));
-
 const { SpeakerNode } = await import('../SpeakerNode');
-const { MicrophoneNode } = await import('../MicrophoneNode');
 const { OutputPanelNode } = await import('../OutputPanelNode');
 const { MathNode } = await import('../MathNode');
 
@@ -138,61 +127,6 @@ describe('Speaker faceplate', () => {
 
         act(() => { useHistoryStore.getState().undo(); });
         expect((useGraphStore.getState().nodes.get(id)!.data as { isMuted?: boolean }).isMuted).toBe(false);
-    });
-});
-
-describe('Microphone faceplate', () => {
-    it('offers its input route as a keyboard-operable listbox', async () => {
-        const id = useGraphStore.getState().addNode('microphone', { x: 0, y: 0 });
-        render(
-            <MicrophoneNode
-                node={useGraphStore.getState().nodes.get(id)!}
-                hasConnection={() => false}
-                handleHeaderMouseDown={() => {}}
-                handleNodeMouseEnter={() => {}}
-                handleNodeMouseLeave={() => {}}
-                isSelected={false}
-                isDragging={false}
-                isHoveredWithConnections={false}
-                incomingConnectionCount={0}
-                style={{}}
-            />,
-        );
-
-        const trigger = await screen.findByRole('combobox', { name: 'Microphone input device' });
-        act(() => { fireEvent.keyDown(trigger, { key: 'ArrowDown' }); });
-        expect(await screen.findByRole('listbox', { name: 'Microphone input device' })).not.toBeNull();
-        act(() => { fireEvent.keyDown(trigger, { key: 'Escape' }); });
-        expect(trigger.getAttribute('aria-expanded')).toBe('false');
-    });
-
-    it('drives its meter from the shared frame, and reads zero while muted', () => {
-        const id = useGraphStore.getState().addNode('microphone', { x: 0, y: 0 });
-        const props = {
-            hasConnection: () => false,
-            handleHeaderMouseDown: () => {},
-            handleNodeMouseEnter: () => {},
-            handleNodeMouseLeave: () => {},
-            isSelected: false,
-            isDragging: false,
-            isHoveredWithConnections: false,
-            incomingConnectionCount: 0,
-            style: {},
-        };
-        const { container, rerender } = render(
-            <MicrophoneNode node={useGraphStore.getState().nodes.get(id)!} {...props} />,
-        );
-        const meter = container.querySelector<HTMLElement>('.oj-meter')!;
-
-        // On the readout's own dB scale (`meterScale`), not the raw linear level
-        // — see `w5p6bMeterScale.test.tsx` for the pin.
-        act(() => { levelWriter?.(new Map([[id, 0.6]])); });
-        expect(Number(meter.style.getPropertyValue('--oj-meter-signal'))).toBeCloseTo(meterScale(0.6), 3);
-
-        act(() => { fireEvent.click(screen.getByRole('button', { name: 'Mute microphone' })); });
-        rerender(<MicrophoneNode node={useGraphStore.getState().nodes.get(id)!} {...props} />);
-        act(() => { levelWriter?.(new Map([[id, 0.6]])); });
-        expect(Number(meter.style.getPropertyValue('--oj-meter-signal'))).toBe(0);
     });
 });
 
