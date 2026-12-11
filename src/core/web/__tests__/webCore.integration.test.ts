@@ -11,6 +11,8 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CoreSession } from '../../CoreSession';
+import { PROBE_SIDE, PictureFeed, type Fetched } from '../../corePictureFeed';
+import { THUMB_SIDE, parsePixels, type CorePicture } from '../../corePictures';
 import { sha256Hex } from '../../coreLive';
 import { fetchBlob, writeWav } from '../../coreSamples';
 import { skipWithoutOj } from '../../__tests__/ojBinary';
@@ -148,6 +150,50 @@ describe.skipIf(skip)('the engine in a page', () => {
         const answer = await session.request('devices');
         expect(answer.ok).toBe(false);
         expect(answer.reasons[0]).toMatch(/does not do 'devices' yet/);
+    });
+
+    it('gives the picture an output holds as a served engine does, to the feed the cards read, and keeps the generators out', async () => {
+        const { engine, hub, session } = await start();
+        const made = await session.edit(['node art picture.plasma seed=3 width=320 height=180', 'node show picture.out', 'wire art.picture -> show.picture']);
+        expect(made.ok, made.reasons.join('; ')).toBe(true);
+        const feed = new PictureFeed(session, 'art.picture', THUMB_SIDE);
+        let fetched: Fetched = 'same';
+        for (let i = 0; i < 50 && fetched !== 'changed'; i++) {
+            for (let b = 0; b < 40; b++) engine.block(BLOCK);
+            hub.tick(40 * BLOCK, RATE);
+            fetched = await feed.refresh();
+        }
+        expect(fetched).toBe('changed');
+        const shown = feed.get().picture!;
+        // 320 by 180 at 256 at most: one pixel in two.
+        expect([shown.width, shown.height]).toEqual([160, 90]);
+        expect(shown.rgba.some((byte, i) => i % 4 !== 3 && byte !== 0)).toBe(true);
+
+        // The whole picture, and the 16 px probe a poll asks for first: one pixel in every 20 of it, from the top left.
+        const read = async (side: number) => {
+            const answer = await session.request(`pixels art.picture ${side}`);
+            expect(answer.ok, answer.reasons.join('; ')).toBe(true);
+            return parsePixels(answer.lines.find((l) => l.head === 'pixels')!.rest) as CorePicture;
+        };
+        const whole = await read(1024);
+        expect([whole.width, whole.height]).toEqual([320, 180]);
+        const probe = await read(PROBE_SIDE);
+        expect([probe.width, probe.height]).toEqual([16, 9]);
+        for (let y = 0; y < 9; y++) {
+            for (let x = 0; x < 16; x++) {
+                const from = (y * 20 * 320 + x * 20) * 4;
+                expect([...probe.rgba.slice((y * 16 + x) * 4, (y * 16 + x) * 4 + 4)]).toEqual([...whole.rgba.slice(from, from + 4)]);
+            }
+        }
+        // A poll of a picture that did not change asks for the probe alone.
+        expect(await feed.refresh({ probe: true })).toBe('same');
+        expect((await session.request('pixels art.picture 0')).reasons).toEqual(['the longest side is a number from 1 to 1024']);
+
+        // A kind that runs a worker is not in a page, and cannot be added to it.
+        for (const kind of ['picture.openai', 'picture.codex', 'picture.comfyui']) {
+            expect(session.kinds.has(kind)).toBe(false);
+            expect((await session.edit([`node gen ${kind}`])).ok).toBe(false);
+        }
     });
 
     it('plays a song on a track of the patch, keeps its ops in the log, and a new engine reading it has the song', async () => {

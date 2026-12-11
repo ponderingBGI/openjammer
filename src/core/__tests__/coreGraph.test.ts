@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
-import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
+import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { CoreSession, type SocketLike } from '../CoreSession';
 import { _resetCoreModeForTests } from '../coreSwitch';
 
@@ -57,7 +57,7 @@ class HeldEngine implements SocketLike {
         this.readyState = 3;
     }
 
-    private answer(line: string): string[] {
+    protected answer(line: string): string[] {
         if (line.startsWith('hello ')) return ['ok oj 1'];
         if (line === 'kinds') return [`kind ${LFO}`, 'ok'];
         if (line === 'patch') return ['is node lfo ctl.lfo', ...[...this.sets].map(([ref, v]) => `is set ${ref} ${v}`), 'ok'];
@@ -72,13 +72,26 @@ class HeldEngine implements SocketLike {
     }
 }
 
+/** The same engine with a group `box` of the kind `group.box`, `gen` inside it, which refuses a swap of `gen`. */
+class GroupEngine extends HeldEngine {
+    protected override answer(line: string): string[] {
+        const group = '{"id":"group.box","dir":"/song/kinds/group.box","patch":true,"in":[],"out":[]}';
+        const other = LFO.replace('"ctl.lfo"', '"ctl.other"');
+        if (line === 'kinds') return [`kind ${LFO}`, `kind ${other}`, `kind ${group}`, 'ok'];
+        if (line === 'patch') return [...super.answer(line).slice(0, -1), 'is node box group.box', 'ok'];
+        if (line === 'inside group.box') return ['is node gen ctl.lfo', 'ok'];
+        if (line === 'inside group.box layout') return ['ok'];
+        if (line.startsWith('inside group.box kind ')) return ['why the patch would not compile', 'refused'];
+        return super.answer(line);
+    }
+}
+
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 let binding: CoreGraphBinding | null = null;
 
-async function attach() {
+async function attach<E extends HeldEngine = HeldEngine>(engine: E = new HeldEngine() as E) {
     _resetCoreModeForTests(true);
-    const engine = new HeldEngine();
     const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: () => engine, reconnect: false });
     binding = attachCoreGraph(session);
     useHistoryStore.getState().clear();
@@ -162,6 +175,30 @@ describe('the graph binding', () => {
         expect(engine.sent.filter((line) => line.startsWith('set '))).toEqual([]);
         expect(engine.sets.get('lfo.rate')).toBe('0.5');
         expect(useHistoryStore.getState().entries).toEqual([]);
+    });
+
+    it('says a kind swap it cannot send is refused, not done, and sends nothing', async () => {
+        const { engine, binding: b } = await attach();
+        expect(await b.swapKind('lfo', 'picture.nothing')).toMatchObject({ ok: false, reasons: ["the engine does not know the kind 'picture.nothing'"] });
+        expect(await b.swapKind('gone', 'ctl.lfo')).toMatchObject({ ok: false, reasons: ["there is no node 'gone'"] });
+        expect(engine.sent.filter((line) => line.startsWith('kind '))).toEqual([]);
+        expect(useHistoryStore.getState().entries).toEqual([]);
+        // The kind it already has: nothing to do, and done.
+        expect(await b.swapKind('lfo', 'ctl.lfo')).toMatchObject({ ok: true });
+    });
+
+    it('says which node inside a group a failure or a refused swap is about, as the canvas names it', async () => {
+        const { engine, session, binding: b } = await attach(new GroupEngine());
+        const notices: CoreNotice[] = [];
+        b.onNotice((notice) => notices.push(notice));
+        expect(await session.readInside('group.box')).not.toBeNull();
+        engine.say(["failed node 'box/gen' failed a job: the worker failed: HTTP 429"]);
+        expect(await b.swapKind('box/gen', 'ctl.other')).toMatchObject({ ok: false, reasons: ['the patch would not compile'] });
+        expect(engine.sent).toContain('inside group.box kind gen ctl.other');
+        expect(notices.map((notice) => [notice.level, notice.node])).toEqual([['failed', 'box/gen'], ['refused', 'box/gen']]);
+        // At the top of the patch, as before.
+        engine.say(["failed node 'lfo' ran out of time"]);
+        expect(notices[2]).toMatchObject({ level: 'failed', node: 'lfo' });
     });
 
     it('tells whoever waits on an edit that a detach cut it off', async () => {

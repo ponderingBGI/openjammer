@@ -12,6 +12,7 @@ import { Meter, type MeterHandle } from '@openjammer/oj-ui';
 import type { KindPort } from '../../core/protocol';
 import { isLevel, readout } from '../../core/readout';
 import { useCoreMeter, useCoreValue } from '../../core/useCoreValue';
+import { PictureThumb } from './CorePicture';
 import './CoreOutputs.css';
 
 function colourOf(value: string | undefined): string | undefined {
@@ -40,6 +41,14 @@ const ValueRow = memo(function ValueRow({ nodeId, port }: { nodeId: string; port
     </li>;
 });
 
+/** A picture output: its name and a thumbnail of what it holds. */
+const PictureRow = memo(function PictureRow({ nodeId, port }: { nodeId: string; port: KindPort }) {
+    return <li className="core-outputs__row core-outputs__row--picture" data-picture-output={port.name}>
+        <span className="core-outputs__name">{port.name}</span>
+        <PictureThumb refName={`${nodeId}.${port.name}`} />
+    </li>;
+});
+
 /** The live value outputs of a core node. Renders nothing for a kind with none. */
 export const CoreOutputs = memo(function CoreOutputs({ nodeId, outputs }: { nodeId: string; outputs: readonly KindPort[] }) {
     const shown = outputs.filter((port) => port.flow === 'value');
@@ -56,8 +65,10 @@ export const CoreOutputs = memo(function CoreOutputs({ nodeId, outputs }: { node
     }, [shown.length]);
     if (!shown.length) return null;
     return <ul ref={list} className="core-outputs" aria-label="Outputs">
-        {shown.map((port) => (isLevel(port)
-            ? <LevelRow key={port.name} nodeId={nodeId} port={port} />
-            : <ValueRow key={port.name} nodeId={nodeId} port={port} />))}
+        {shown.map((port) => (port.type === 'picture'
+            ? <PictureRow key={port.name} nodeId={nodeId} port={port} />
+            : isLevel(port)
+                ? <LevelRow key={port.name} nodeId={nodeId} port={port} />
+                : <ValueRow key={port.name} nodeId={nodeId} port={port} />))}
     </ul>;
 });

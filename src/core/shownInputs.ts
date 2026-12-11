@@ -17,6 +17,8 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { useCoreRuntime } from './coreRuntime';
 import { LOOPER_LAYERS, looperMute } from './liveFaces';
+import { generatorOf, generatorShowsInput } from './corePictures';
+import type { Kind } from './protocol';
 
 /** Reads an output of the served patch (`node.port`), as the engine last said it. */
 export type ReadValue = (ref: string) => string | undefined;
@@ -75,18 +77,39 @@ export const INPUT_RULES: Readonly<Record<string, InputRule>> = {
 };
 
 /**
+ * The rule of a kind that makes pictures from words (`corePictures.ts`), by
+ * its ports rather than its name: the Picture card sets the words, the shape
+ * and the take, and keeps the rest under More, so only the reference
+ * pictures show as sockets (to be wired, and next dropped on).
+ */
+function generatorRule(spec: Kind): InputRule | undefined {
+    const generator = generatorOf(spec);
+    if (!generator) return undefined;
+    return {
+        watch: () => [],
+        shows: (input) => generatorShowsInput(generator, input),
+        hiddenAtFirst: spec.in.filter((port) => !generatorShowsInput(generator, port.name)).map((port) => port.name),
+    };
+}
+
+/** A kind's rule: by its id, else by its ports (a generator), else none. */
+function ruleOf(kind: string | undefined, spec?: Kind): InputRule | undefined {
+    return (kind ? INPUT_RULES[kind] : undefined) ?? (spec && spec.id === kind ? generatorRule(spec) : undefined);
+}
+
+/**
  * How many inputs a fresh node of a kind hides, for the page's own layout to
  * size its card: none of the `wired` ones, since a wired input always shows.
  */
-export function hiddenInputCount(kind: string, wired: Iterable<string> = []): number {
-    const hidden = INPUT_RULES[kind]?.hiddenAtFirst ?? [];
+export function hiddenInputCount(kind: string, wired: Iterable<string> = [], spec?: Kind): number {
+    const hidden = ruleOf(kind, spec)?.hiddenAtFirst ?? [];
     const shown = new Set(wired);
     return hidden.filter((input) => !shown.has(input)).length;
 }
 
 /** Whether an input of a node of a kind is of use now, by its kind's rule. */
-export function inputShown(kind: string | undefined, node: string, input: string, read: ReadValue): boolean {
-    const rule = kind ? INPUT_RULES[kind] : undefined;
+export function inputShown(kind: string | undefined, node: string, input: string, read: ReadValue, spec?: Kind): boolean {
+    const rule = ruleOf(kind, spec);
     return rule ? rule.shows(input, node, read) : true;
 }
 
@@ -96,9 +119,9 @@ const NOTHING: readonly string[] = [];
  * A node's rule as a predicate that renders again when what it reads
  * changes. A kind with no rule watches nothing and shows every input.
  */
-export function useInputShown(kind: string | undefined, node: string): (input: string) => boolean {
+export function useInputShown(kind: string | undefined, node: string, spec?: Kind): (input: string) => boolean {
     const hub = useCoreRuntime((state) => state.hub);
-    const rule = kind ? INPUT_RULES[kind] : undefined;
+    const rule = ruleOf(kind, spec);
     const refs = (rule?.watch(node) ?? NOTHING).join(' ');
     const subscribe = useCallback((changed: () => void) => {
         if (!hub || !refs) return () => {};
@@ -109,5 +132,5 @@ export function useInputShown(kind: string | undefined, node: string): (input: s
     const read = useCallback<ReadValue>((ref) => hub?.get(ref), [hub]);
     // `snapshot` is what the rule reads: a new one is a new predicate.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    return useCallback((input: string) => inputShown(kind, node, input, read), [kind, node, read, snapshot]);
+    return useCallback((input: string) => inputShown(kind, node, input, read, spec), [kind, node, read, snapshot, spec]);
 }
