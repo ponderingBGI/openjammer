@@ -32,7 +32,7 @@ export function needsPageCore(): void {
 interface PageSession {
     hasSnapshot: boolean;
     patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }> };
-    request(line: string): Promise<{ ok: boolean; lines: Array<{ head: string; rest: string }> }>;
+    request(line: string): Promise<{ ok: boolean; lines: Array<{ head: string; rest: string }>; reasons?: string[]; gone?: boolean }>;
     edit(lines: string[]): Promise<{ ok: boolean }>;
 }
 
@@ -52,7 +52,8 @@ export async function skipWithoutWebAudio(page: Page): Promise<void> {
 /** Wait until the page's engine is up and the project it opened has been read into the canvas. */
 export async function pageCoreReady(page: Page): Promise<void> {
     await skipWithoutWebAudio(page);
-    await expect(page.getByTestId('web-project-name')).toBeVisible({ timeout: 30_000 });
+    // A page that keeps files shows its project's name; one that cannot plays the example unsaved and says so.
+    await expect(page.getByTestId('web-project-name').or(page.getByTestId('web-save-pill'))).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => onPageCore(page), { timeout: 30_000, message: 'the page did not start its own engine' }).toBe(true);
     await expect
         .poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: PageSession } }).__ojCore?.session.hasSnapshot ?? false).catch(() => false), { timeout: 30_000 })
@@ -133,8 +134,25 @@ export async function askEngine(page: Page, line: string): Promise<string[]> {
     return page.evaluate(async (line) => {
         const session = (window as unknown as { __ojCore?: { session: PageSession } }).__ojCore?.session;
         if (!session) throw new Error('no engine session in this page');
-        return (await session.request(line)).lines.map((l) => `${l.head} ${l.rest}`);
+        const answer = await session.request(line);
+        // A refusal or a session gone is no answer: its lines (none, or some) must not read as one.
+        if (!answer.ok) throw new Error(`the engine did not answer \`${line}\`: ${(answer.reasons ?? []).join('; ') || (answer.gone ? 'the session is gone' : 'refused')}`);
+        return answer.lines.map((l) => `${l.head} ${l.rest}`);
     }, line);
+}
+
+/**
+ * Wait until every song edit the page has queued is answered by the engine
+ * and, in a page that keeps files, every edit the engine kept is on disk: a
+ * barrier before a reload, or before reading the song the engine holds. It
+ * fails on an edit the engine refused. A test hook of the page
+ * (`__ojWebCore.saved`, `webCore.ts`), as `__ojWebCore` is.
+ */
+export async function editsSaved(page: Page): Promise<void> {
+    const saved = await page.evaluate(() => (window as unknown as { __ojWebCore: { saved(): Promise<{ refused: string[]; written: boolean | null; why?: string }> } }).__ojWebCore.saved());
+    expect(saved.refused, 'the engine refused none of the song edits').toEqual([]);
+    expect(saved.why, 'the engine answered').toBeUndefined();
+    if (saved.written !== null) expect(saved.written, 'every edit the engine kept is on disk').toBe(true);
 }
 
 /** How many tracks the song in the engine holds. */
