@@ -50,17 +50,20 @@ test('the number keys choose which keyboard the keys of the computer play', asyn
 
     // A second client of the engine: it hears the notes this page plays.
     await page.evaluate(([door, secret]) => {
-        const w = window as unknown as { __played: string[]; __ear: WebSocket };
+        const w = window as unknown as { __played: string[]; __ear: WebSocket; __greeted: boolean };
         w.__played = [];
+        w.__greeted = false;
         w.__ear = new WebSocket(door);
         w.__ear.onopen = () => w.__ear.send(`hello oj 1 ${secret}`);
         w.__ear.onmessage = (event) => {
             const line = String(event.data);
+            if (line.trim() === 'ok oj 1') w.__greeted = true;
             if (line.startsWith('played ')) w.__played.push(line);
         };
     }, [url, word] as const);
     const heard = () => page.evaluate(() => (window as unknown as { __played: string[] }).__played);
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __ear: WebSocket }).__ear.readyState)).toBe(1);
+    // Greeted, not only open: the engine tells what is played to greeted clients only.
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __greeted: boolean }).__greeted)).toBe(true);
 
     // Nothing is chosen: Z plays nothing, 2 is bass's mode.
     await page.keyboard.press('z');
