@@ -15,7 +15,6 @@ import subprocess
 import tempfile
 import threading
 import time
-import zlib
 
 import jpeg
 import png
@@ -565,66 +564,13 @@ def answer_of(run, brain, shape, ratio, note, model, attached):
     ]
 
 
-def png_checked(data):
-    """Hold a PNG to what this kind reads before the shared png.py unpacks
-    it: one header (png.py takes the last), within the size a JPEG may be,
-    and pixels that unpack to exactly what that header says, unpacked no
-    further than that. The chunks are walked as png.py walks them. (The
-    shared png.py gets the same when the other kinds move to its contract.)"""
-    at, heads, idat = 8, [], []
-    while at + 8 <= len(data):
-        length, name = int.from_bytes(data[at:at + 4], "big"), data[at + 4:at + 8]
-        body = data[at + 8:at + 8 + length]
-        if len(body) != length:
-            raise png.NotPicture("the PNG is cut short")
-        if not heads and name != b"IHDR":
-            raise png.NotPicture("the PNG does not start with its header")
-        at += 12 + length
-        if name == b"IHDR":
-            heads.append(body)
-        elif name == b"IDAT":
-            idat.append(body)
-        elif name == b"IEND":
-            break
-    if not heads:
-        raise png.NotPicture("the PNG has no header")
-    if len(heads) > 1:
-        raise png.NotPicture("the PNG has more than one header")
-    if len(heads[0]) != 13:
-        raise png.NotPicture("the PNG's header is damaged")
-    width, height = int.from_bytes(heads[0][0:4], "big"), int.from_bytes(heads[0][4:8], "big")
-    depth, colour = heads[0][8], heads[0][9]
-    if width > jpeg.LONGEST_SIDE or height > jpeg.LONGEST_SIDE or width * height > jpeg.MOST_PIXELS:
-        raise png.NotPicture(f"a PNG of {width} by {height} is not read here: at most "
-                             f"{jpeg.LONGEST_SIDE} pixels a side and {jpeg.MOST_PIXELS >> 20} megapixels")
-    if colour not in png.CHANNELS or depth not in (8, 16) or (colour == 3 and depth != 8):
-        raise png.NotPicture(f"PNGs of {depth} bits in colour type {colour} are not read here")
-    if heads[0][12]:
-        raise png.NotPicture("interlaced PNGs are not read here")
-    size = height * (width * png.CHANNELS[colour] * depth // 8 + 1)
-    unpack = zlib.decompressobj()
-    try:
-        raw = unpack.decompress(b"".join(idat), size + 1)
-    except zlib.error as e:
-        raise png.NotPicture(f"the PNG's pixels are damaged ({e})")
-    if len(raw) > size:
-        raise png.NotPicture("the PNG's pixels unpack to more than its header says")
-    if len(raw) < size or not unpack.eof:
-        raise png.NotPicture("the PNG has fewer pixels than its header says")
-
-
 def picture_of(data):
-    """(width, height, RGBA) of the file agy saved: JPEG, or PNG. A PNG is
-    held to what this kind reads (`png_checked`) before it is unpacked."""
+    """(width, height, RGBA) of the file agy saved: JPEG, or PNG. The shared
+    png.py holds a PNG to its one header, a size read here and pixels that
+    unpack to exactly that, before anything is unpacked further."""
     try:
         if data.startswith(png.SIGNATURE):
-            png_checked(data)
-            try:
-                return png.decode(data)
-            except png.NotPicture:
-                raise
-            except Exception:
-                raise png.NotPicture("the PNG is damaged")
+            return png.decode(data)
         if data[:3] == b"\xff\xd8\xff":
             return jpeg.decode(data, JPEG_SECONDS)
     except (png.NotPicture, jpeg.NotJpeg) as e:

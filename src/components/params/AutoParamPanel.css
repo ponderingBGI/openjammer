@@ -131,6 +131,63 @@
     line-height: 1.35;
 }
 
+/* ---- Rows among rows ---------------------------------------------------- */
+/* `rows`: the panel sits among other rows (a Picture card's More), at their
+   width, with no bleed. Each row is one line — name, slider, value — in the
+   same columns as every other row, and as tall as a text row beside it. The
+   name is the core face's row name (`.core-face__name`), so the two read as one list. */
+.auto-param-panel--rows {
+    --auto-param-name: 11ch;
+    --auto-param-value: calc(9ch + 14px);
+    width: 100%;
+}
+
+.auto-param-panel--rows .auto-param-panel__scroll,
+.auto-param-panel--rows .auto-param-panel__scroll > section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    padding: 0;
+}
+
+.auto-param-panel--rows .oj-param-row {
+    display: grid;
+    grid-template-columns: var(--auto-param-name) minmax(0, 1fr) var(--auto-param-value);
+    align-items: center;
+    gap: var(--space-sm);
+    min-height: 28px;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+}
+
+.auto-param-panel--rows .oj-param-row__line {
+    display: contents;
+}
+
+.auto-param-panel--rows .oj-param-row__label {
+    grid-column: 1;
+    grid-row: 1;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    font-weight: 400;
+}
+
+.auto-param-panel--rows .oj-param-row .oj-slider {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    margin-block: 0;
+}
+
+.auto-param-panel--rows .oj-param-row__value {
+    grid-column: 3;
+    grid-row: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 /* ---- The hosted-plugin footer ------------------------------------------- */
 .plugin-node-footer {
     display: flex;

@@ -292,6 +292,8 @@ enum Door {
     Tcp(std::net::TcpListener),
     /// WebSocket conversations that are open, from [`welcome`].
     Web(Receiver<std::net::TcpStream>),
+    /// A WebSocket door not yet let in on: [`greet_at`] welcomes it.
+    Listening(std::net::TcpListener),
 }
 
 /// The most clients that may be opening a conversation with a WebSocket
@@ -351,6 +353,7 @@ impl Door {
                 let end = move || drop(end.shutdown(std::net::Shutdown::Both));
                 Ok(((Box::new(read), Box::new(stream)), Box::new(end)))
             }
+            Door::Listening(_) => Err(std::io::Error::other("the door is not let in on yet")),
             Door::Web(opened) => {
                 let gone = |_| std::io::Error::other("the door is gone");
                 let stream = opened.recv().map_err(gone)?;
@@ -1293,17 +1296,6 @@ pub fn serve(
         }
     };
     player.prime();
-    // The input starts once the slow work of starting is done, so that it
-    // is not heard from a backlog, and before anything listens.
-    if let Some(Err(e)) = input.as_mut().map(crate::input::Input::start) {
-        if !lenient {
-            return Err(vec![e]);
-        }
-        let line = format!("problem the sound input: {e}: the patch hears no input");
-        eprintln!("note: {}", &line["problem ".len()..]);
-        gave_way.push(line);
-        input = None;
-    }
 
     let at = meeting_point(path);
     let secret = if options.tcp.is_some() || cfg!(not(unix)) {
@@ -1318,8 +1310,11 @@ pub fn serve(
     let song_text = Arc::new(Mutex::new(song_text));
     let saves = Arc::new(AtomicU64::new(0));
     let song_saves = Arc::new(AtomicU64::new(0));
-    greet_at(door, tx.clone(), secret.clone(), false);
     let web = web_door(path);
+    // The doors are let in on once the sound has started: until then they
+    // are this function's, so that a start that fails closes them as it
+    // returns, and an address is free again for the next service.
+    let mut doors = vec![(door, secret.clone(), false)];
     if let Some(address) = &options.ws {
         // A page cannot read the file the word is in: whoever opens the
         // page gives it the word.
@@ -1329,7 +1324,7 @@ pub fn serve(
             let _ = std::fs::remove_file(&at);
             vec![format!("{}: {e}", web.display())]
         })?;
-        greet_at(door, tx.clone(), word, true);
+        doors.push((door, word, true));
     }
     let back = tx.clone();
     look_at_files(
@@ -1423,9 +1418,29 @@ pub fn serve(
         _serving: serving,
     };
     service.want_midi();
+    sound::start_as_tests_ask();
     // The ring is filled before the device starts, so that it starts with
     // sound and not with an underrun.
     service.play(None);
+    // The input starts once that fill is made, just before the device
+    // starts. The fill is made at once, far faster than any input takes,
+    // so one started earlier would be read dry by it, a block short at
+    // start-up; started here the fill hears silence, and the input is
+    // heard from its first frame at the pace the device plays. Nothing
+    // was heard from it yet if it cannot start.
+    if let Some(Err(e)) = service.input.as_mut().map(crate::input::Input::start) {
+        if !lenient {
+            let _ = std::fs::remove_file(&at);
+            if options.ws.is_some() {
+                let _ = std::fs::remove_file(&web);
+            }
+            return Err(vec![e]);
+        }
+        let line = format!("problem the sound input: {e}: the patch hears no input");
+        eprintln!("note: {}", &line["problem ".len()..]);
+        service.gave_way.push(line);
+        service.input = None;
+    }
     if let Some(sound) = &mut service.sound {
         if !sound.waiting() {
             // Started before the ring was filled.
@@ -1438,6 +1453,9 @@ pub fn serve(
             }
             return Err(vec![e]);
         }
+    }
+    for (door, word, page) in doors {
+        greet_at(door, service.said.clone(), word, page);
     }
     let playing = service.sound.is_some().then(|| service.audio_line());
     ready(&at.display().to_string(), playing.as_deref());
@@ -1703,7 +1721,7 @@ fn listen_web(at: &Path, address: &str, word: &str) -> std::io::Result<Door> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(at)?;
     writeln!(file, "ws://{} {word}", listener.local_addr()?)?;
-    Ok(Door::Web(welcome(listener)))
+    Ok(Door::Listening(listener))
 }
 
 /// How many clients still have a thread that writes to them.
@@ -1714,6 +1732,10 @@ static WRITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
     // Clients are numbered across every door.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let door = match door {
+        Door::Listening(listener) => Door::Web(welcome(listener)),
+        door => door,
+    };
     std::thread::spawn(move || {
         loop {
             let Ok(((read, mut write), end)) = door.open() else {
@@ -7817,6 +7839,53 @@ mod tests {
             .collect();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(seen, ["kind.oj", "settings.layout"]);
+    }
+
+    #[test]
+    fn an_input_that_does_not_start_leaves_its_addresses_free() {
+        std::env::set_var(sound::TEST_DEVICES, "1");
+        let root = std::env::temp_dir().join(format!("oj-unstarted-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let patch = root.join("p.oj");
+        std::fs::write(
+            &patch,
+            "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n",
+        )
+        .unwrap();
+        let free = || {
+            let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            held.local_addr().unwrap().to_string()
+        };
+        let (tcp, ws) = (free(), free());
+        let options = Options {
+            patch: patch.clone(),
+            kinds: Vec::new(),
+            sample_rate: 48_000,
+            tcp: Some(tcp.clone()),
+            ws: Some(ws.clone()),
+            sound: Some(null(sound::NULL)),
+            input: Some(crate::input::Settings {
+                device: Some(sound::UNSTARTABLE.into()),
+                file: None,
+                latency_ms: 40.0,
+            }),
+            midi: Some(crate::midi::Virtual::default().maker()),
+            or_default: false,
+        };
+        let said = serve(&options, &mut |_, _| panic!("it served")).unwrap_err();
+        assert!(
+            said.iter().any(|e| e.contains("does not start")),
+            "{said:?}"
+        );
+        // Both addresses are free again at once, for the next service in
+        // this process.
+        for address in [&tcp, &ws] {
+            assert!(
+                std::net::TcpListener::bind(address.as_str()).is_ok(),
+                "{address} is still held"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
