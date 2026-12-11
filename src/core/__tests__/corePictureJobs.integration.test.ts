@@ -23,7 +23,8 @@ import { join } from 'node:path';
 import { createElement, useMemo } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { CoreFace } from '../../components/Nodes/CoreFace';
+import { NodeShell } from '@openjammer/oj-ui';
+import { CoreFace, CoreMakeDownstream } from '../../components/Nodes/CoreFace';
 import { CorePictureCard } from '../../components/Nodes/CorePictureCard';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
@@ -65,12 +66,14 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
     const news: string[] = [];
     const notices: CoreNotice[] = [];
 
-    /** The face of an ordinary node (a text node) as the canvas draws it. */
+    /** The face of an ordinary node (a text node) as the canvas draws it: in its shell, the small Make in the header. */
     function Face({ id }: { id: string }) {
         const node = useGraphStore((state) => state.nodes.get(id));
         const kind = page.kinds.get(page.patch.nodes.get(id)?.kind ?? '');
         const manifest = useMemo(() => (kind ? manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)) : null), [kind]);
-        return node && kind && manifest ? createElement(CoreFace, { node, manifest, kind }) : null;
+        return node && kind && manifest
+            ? createElement(NodeShell, { title: id, headerAction: createElement(CoreMakeDownstream, { nodeId: id }), children: createElement(CoreFace, { node, manifest, kind }) })
+            : null;
     }
 
     /** The card of a node as the canvas draws it, kept current from the graph. */
