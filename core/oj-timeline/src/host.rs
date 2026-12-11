@@ -358,14 +358,14 @@ pub fn take_name(song: &Patch) -> String {
         .flat_map(|n| n.sets.iter())
         .filter_map(|(port, value)| match value {
             oj_core::Const::Text(t) if port == "name" => {
-                t.strip_prefix("Take ")?.parse::<u32>().ok()
+                t.strip_prefix("Take ")?.parse::<u64>().ok()
             }
             _ => None,
         })
         .max()
         .unwrap_or(0);
-    // Counted past the largest name read, so `Take 4294967295` is followed, not wrapped to 0.
-    format!("Take {}", u64::from(most) + 1)
+    // Counted in u64, so a take after `Take 4294967296` gets the next number too.
+    format!("Take {}", most.saturating_add(1))
 }
 
 /// What each `timeline.track` node led to, kept from one program to the
@@ -471,6 +471,10 @@ mod tests {
         assert_eq!(
             take_name(&song("node a midi name=\"Take 4294967295\"")),
             "Take 4294967296"
+        );
+        assert_eq!(
+            take_name(&song("node a midi name=\"Take 4294967296\"")),
+            "Take 4294967297"
         );
     }
 }
