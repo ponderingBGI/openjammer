@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const flows = vi.hoisted(() => ({
     addReference: vi.fn(async (..._args: unknown[]) => ({ ok: true }) as { ok: true } | { ok: false; why: string }),
     removeReference: vi.fn(async (..._args: unknown[]) => true),
-    goBackToTake: vi.fn(async (..._args: unknown[]) => true),
+    goBackToTake: vi.fn(async (..._args: unknown[]) => 'changed' as string),
     takeToReference: vi.fn(async (..._args: unknown[]) => true),
     wireReference: vi.fn(async (..._args: unknown[]) => true),
     replacePhoto: vi.fn(async (..._args: unknown[]) => ({ ok: true })),
@@ -136,6 +136,20 @@ describe('reference slots', () => {
         expect(slot('image2')!.dataset.portId).toBe('image2');
     });
 
+    it('a wire into a reference ends at the card\'s left edge, on the slot row: the end comes first for the canvas', async () => {
+        await card(['node gen picture.codex', 'node p picture.fill', 'node q picture.fill', 'wire p.picture -> gen.image', 'wire q.picture -> gen.image2']);
+        const row = screen.getByRole('group', { name: 'References' });
+        for (const port of ['image', 'image2']) {
+            // The canvas measures a wire's end from the first element that names the port.
+            const first = document.querySelector<HTMLElement>(`[data-node-id="gen"][data-port-id="${port}"]`)!;
+            expect(first.hasAttribute('data-picture-slot-end')).toBe(true);
+            expect(first.parentElement).toBe(row);
+            expect(first.getAttribute('aria-hidden')).toBe('true');
+        }
+        // The free slot has no wire, and no end.
+        expect(document.querySelectorAll('[data-picture-slot-end]')).toHaveLength(2);
+    });
+
     it('a kind with one picture input gets one slot, and none once it is used; a kind with none no row', async () => {
         await card(['node gen picture.comfyui']);
         expect(document.querySelectorAll('[data-picture-slot]')).toHaveLength(1);
@@ -180,6 +194,44 @@ describe('reference slots', () => {
         expect(click).toHaveBeenCalledTimes(1);
         fireEvent.change(picker, { target: { files: [photo('c.jpg')] } });
         await vi.waitFor(() => expect(flows.addReference).toHaveBeenCalledTimes(3));
+    });
+
+    it('takes as many photos as there are free slots, and no drop when none is free', async () => {
+        await card(['node gen picture.comfyui']);
+        fireEvent.drop(document.querySelector('[data-picture-card="gen"]')!, { dataTransfer: { types: ['Files'], files: [photo('a.png'), photo('b.png')], getData: () => '' } });
+        await vi.waitFor(() => expect(flows.addReference).toHaveBeenCalledTimes(1));
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+        expect(flows.addReference).toHaveBeenCalledTimes(1);
+        cleanup();
+        flows.addReference.mockClear();
+        await card(['node gen picture.comfyui', 'node p picture.fill', 'wire p.picture -> gen.image']);
+        const root = document.querySelector<HTMLElement>('[data-picture-card="gen"]')!;
+        const over = fireEvent.dragOver(root, { dataTransfer: { types: ['Files'], files: [] } });
+        // Not taken: the canvas under it may have it (a Photo node).
+        expect(over).toBe(true);
+        expect(root.classList.contains('is-drop-target')).toBe(false);
+        fireEvent.paste(screen.getByRole('textbox', { name: 'gen prompt' }), { clipboardData: { files: [photo()], getData: () => '' } });
+        expect(flows.addReference).not.toHaveBeenCalled();
+    });
+
+    it('a flow that throws (no hashing on the page, the engine gone) leaves the slot failed, not reading for ever', async () => {
+        flows.addReference.mockImplementation(async () => {
+            throw new Error('crypto.subtle is undefined');
+        });
+        await card(['node gen picture.codex']);
+        fireEvent.drop(document.querySelector('[data-picture-card="gen"]')!, { dataTransfer: { types: ['Files'], files: [photo()], getData: () => '' } });
+        await vi.waitFor(() => expect(slot('image')!.dataset.slotState).toBe('failed'));
+    });
+
+    it('a paste that carries words and a picture (a copy from an office program) is the field\'s words', async () => {
+        await card(['node gen picture.codex']);
+        const field = screen.getByRole('textbox', { name: 'gen prompt' });
+        const pasted = fireEvent.paste(field, { clipboardData: { files: [photo()], types: ['text/plain', 'Files'], getData: (type: string) => (type === 'text/plain' ? 'a red boat' : '') } });
+        expect(pasted).toBe(true);
+        expect(flows.addReference).not.toHaveBeenCalled();
+        // On the card, not in the field, the picture is the reference.
+        fireEvent.paste(document.querySelector('[data-picture-card="gen"]')!, { clipboardData: { files: [photo()], types: ['text/plain', 'Files'], getData: (type: string) => (type === 'text/plain' ? 'a red boat' : '') } });
+        await vi.waitFor(() => expect(flows.addReference).toHaveBeenCalledTimes(1));
     });
 
     it('the plus by keyboard: Enter and Space press it, and reach no canvas shortcut', async () => {
@@ -290,7 +342,7 @@ describe('the takes strip', () => {
         fireEvent.click(screen.getAllByRole('option')[2]!);
         expect(flows.goBackToTake).toHaveBeenCalledTimes(1);
         expect((flows.goBackToTake.mock.calls[0]![3] as { key: string }).key).toBe('k0');
-        expect(field.value).toBe('a boat');
+        await vi.waitFor(() => expect(field.value).toBe('a boat'));
         // The keyboard: the ringed take holds the tab stop; arrows move, Enter goes back.
         const options = screen.getAllByRole('option');
         expect(options.map((o) => o.tabIndex)).toEqual([-1, 0, -1]);
@@ -299,10 +351,50 @@ describe('the takes strip', () => {
         expect(document.activeElement).toBe(options[0]);
         fireEvent.keyDown(options[0]!, { key: 'Enter' });
         expect((flows.goBackToTake.mock.calls[1]![3] as { key: string }).key).toBe('k2');
-        expect(field.value).toBe('a cloud');
+        await vi.waitFor(() => expect(field.value).toBe('a cloud'));
         // The shown take is not asked for again.
         fireEvent.click(options[1]!);
         expect(flows.goBackToTake).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the words typed when going back is refused (the relay: the generator is the host\'s), and dims a take found gone', async () => {
+        results = [result(2, 'a cloud'), result(1, 'a kite'), result(0, 'a boat')];
+        await card([GEN]);
+        await vi.waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(3));
+        const field = screen.getByRole('textbox', { name: 'gen prompt' }) as HTMLTextAreaElement;
+        fireEvent.change(field, { target: { value: 'something typed' } });
+        flows.goBackToTake.mockImplementationOnce(async () => 'refused');
+        await act(async () => fireEvent.click(screen.getAllByRole('option')[2]!));
+        expect(field.value).toBe('something typed');
+        // Its picture is not the one wired in now: dimmed, and not asked again.
+        flows.goBackToTake.mockImplementationOnce(async () => 'gone');
+        await act(async () => fireEvent.click(screen.getAllByRole('option')[0]!));
+        expect(field.value).toBe('something typed');
+        const gone = screen.getAllByRole('option')[0]!;
+        expect(gone.dataset.takeState).toBe('gone');
+        fireEvent.click(gone);
+        expect(flows.goBackToTake).toHaveBeenCalledTimes(2);
+        const described = document.getElementById(gone.getAttribute('aria-describedby')!.split(' ').pop()!);
+        expect(described?.textContent).toContain('no longer the one wired in');
+    });
+
+    it('a card inside a group reads its own level: the photo\'s words on its slot, and the ring', async () => {
+        const inside = { kinds: KINDS, patch: docFromLines([GEN, 'node gen_ref picture.file', 'wire gen_ref.picture -> gen.image']), layout: docFromLines([]) };
+        (session as unknown as { insides: Map<string, unknown> }).insides = new Map([['group.box', { patch: inside.patch, layout: inside.layout }]]);
+        session.patch = docFromLines(['node g group.box']);
+        session.values.set('g/gen_ref.said', '"PNG 9x9"');
+        results = [result(1, 'a kite'), result(0, 'a boat')];
+        const local = projectGraph(inside, emptyOverlay()).nodes.get('gen')!;
+        const kind = KINDS.get('picture.codex')!;
+        const manifest = manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind));
+        try {
+            render(<CorePictureCard node={{ ...local, id: 'g/gen' }} kind={kind} generator={generatorOf(kind)!} manifest={manifest} socket={socket} />);
+            await vi.waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(2));
+            expect(screen.getAllByRole('option').map((o) => o.dataset.takeState)).toEqual(['shown', 'take']);
+            await vi.waitFor(() => expect(screen.getByRole('img', { name: 'Reference image: PNG 9x9' })).toBeTruthy());
+        } finally {
+            delete (session as unknown as { insides?: unknown }).insides;
+        }
     });
 
     it('dims a take whose photo is gone: its hint says so, and a click does nothing', async () => {
@@ -361,6 +453,15 @@ describe('a Photo', () => {
         fireEvent.drop(card, { dataTransfer: { types: ['Files'], files: [photo()] } });
         fireEvent.paste(card.querySelector('button')!, { clipboardData: { files: [photo('image.png')] } });
         await vi.waitFor(() => expect(flows.replacePhoto).toHaveBeenCalledTimes(2));
+    });
+
+    it('a replace that throws tints the frame, and is not read for ever', async () => {
+        flows.replacePhoto.mockImplementationOnce(async () => {
+            throw new Error('the engine went away');
+        });
+        await photoCard(['node p picture.file']);
+        fireEvent.drop(document.querySelector('[data-photo-card="p"]')!, { dataTransfer: { types: ['Files'], files: [photo()] } });
+        await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[data-photo-card="p"]')!.dataset.photoState).toBe('failed'));
     });
 
     it('says what the engine said of the file on hover only, and to a screen reader; a file it cannot read tints the frame', async () => {

@@ -240,7 +240,9 @@ export interface CoreGraphBinding {
      * places of nodes the page laid out. `prior` is an edit this page asked
      * for before with `record: false` (its lines and their undo): the step of
      * undo recorded for this one takes it back too, so two edits a moment
-     * apart (a photo added, then wired once it is read) are ONE step.
+     * apart (a photo added, then wired once it is read) are ONE step. When
+     * this edit asks for nothing, or is refused, nothing is recorded: the
+     * prior is the caller's to take back.
      */
     applyEdit(
         build: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null,
@@ -626,9 +628,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         item.batch.undoLines = [...result.undo, ...item.batch.undoLines];
                         const noted = keep(item.noted, [...item.batch.doLines, ...item.batch.undoLines]);
                         if (noted) item.batch.noted = noted;
-                    } else if (item.record && item.prior && result.ok) {
-                        // One step for both edits: what it expects is read now, with both in the patch.
-                        recordEntry([...item.prior.lines, ...kept], [...result.undo, ...item.prior.undo], item.label);
+                    } else if (item.record && item.prior) {
+                        // One step for both edits: what it expects is read now, with both in the patch. An edit that
+                        // asked for nothing records nothing: the flow that asked for the prior takes it back itself.
+                        if (result.ok && kept.length) recordEntry([...item.prior.lines, ...kept], [...result.undo, ...item.prior.undo], item.label);
                     } else if (item.record && result.undo.length) {
                         recordEntry(kept, result.undo, item.label, keep(item.noted, [...kept, ...result.undo]));
                     }

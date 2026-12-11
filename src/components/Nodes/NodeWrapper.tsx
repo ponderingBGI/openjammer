@@ -501,7 +501,13 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         }
         // A Photo: the picture alone, its sockets on the frame's edge.
         if (dynamic && photo) {
-            const sockets = node.ports.filter((port) => port.direction === 'output').map((port) => renderPort({ ...port, hideExternalLabel: true }, 'output'));
+            // One socket at rest, the picture, centred on the frame. What the engine said of the file is its hint;
+            // its socket shows once a wire takes it, and while the card is pointed at or focused, to start one.
+            const sockets = node.ports.filter((port) => port.direction === 'output').map((port) => {
+                const socket = renderPort({ ...port, hideExternalLabel: true }, 'output');
+                if (port.id === 'picture') return socket;
+                return <span key={port.id} className="core-photo-card__more-socket" data-socket-at-rest={hasConnection(port.id) ? 'shown' : 'hidden'}>{socket}</span>;
+            });
             return <><core.CorePhotoCard node={node} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /></>;
         }
         if (dynamic && node.pluginId) {

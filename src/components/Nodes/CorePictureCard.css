@@ -318,10 +318,21 @@
 
 /* ---- reference slots: one row of small squares above the words ---------- */
 .core-picture-slots {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 6px;
     height: 32px;
+}
+
+/* Where every wire into a reference ends: one point on the card's left edge, level with the slots. */
+.core-picture-slots__end {
+    position: absolute;
+    top: 50%;
+    left: var(--picture-card-edge, -15px);
+    width: 0;
+    height: 0;
+    pointer-events: none;
 }
 
 .core-picture-slot {
@@ -567,4 +578,25 @@
 
 .core-photo-card .core-picture-card__sockets {
     right: -23px;
+}
+
+/* A Photo's `said`: under its picture's socket, which stays centred on the frame; shown once wired, or to start a wire. */
+.core-photo-card__more-socket {
+    position: absolute;
+    top: calc(100% + var(--space-sm));
+    right: 0;
+    display: flex;
+}
+
+.core-photo-card__more-socket[data-socket-at-rest='hidden'] {
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 120ms ease, visibility 0s linear 120ms;
+}
+
+.core-photo-card:hover .core-photo-card__more-socket[data-socket-at-rest='hidden'],
+.core-photo-card:focus-within .core-photo-card__more-socket[data-socket-at-rest='hidden'] {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity 120ms ease;
 }

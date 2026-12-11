@@ -265,6 +265,14 @@ describe('the graph binding', () => {
         expect(engine.sets.get('lfo.rate')).toBe('0.5');
     });
 
+    it('records no step for a prior edit when the edit after it asks for nothing: the flow takes the prior back itself', async () => {
+        const { binding: b } = await attach();
+        const first = await b.applyEdit(() => ['set lfo.rate 2'], 'Add reference', { record: false });
+        const second = await b.applyEdit(() => null, 'Add reference', { prior: { lines: first.lines, undo: first.undo } });
+        expect(second).toMatchObject({ ok: true, lines: [] });
+        expect(useHistoryStore.getState().entries).toHaveLength(0);
+    });
+
     it('sends the lines of an edit asked together before any is answered', async () => {
         const { engine, binding: b } = await attach();
         engine.held = true;

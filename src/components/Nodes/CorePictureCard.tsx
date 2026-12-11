@@ -475,12 +475,16 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     const [over, setOver] = useState(false);
     const picker = useRef<HTMLInputElement>(null);
     const takesRefs = generator.images.length > 0;
+    // How many photos the card can take now: one a free picture input.
+    const freeSlots = generator.images.filter((port) => !driven[port.name]).length;
     const addFiles = (files: File[]) => {
-        if (!binding || !takesRefs || !files.length) return;
+        const taken = files.slice(0, freeSlots);
+        if (!binding || !takesRefs || !taken.length) return;
         void (async () => {
-            for (const file of files) {
+            for (const file of taken) {
                 setPending({ state: 'reading' });
-                const outcome = await addReference(binding, node.id, generator, file);
+                // A flow that throws (no hashing on the page, the engine gone) is a photo not taken, not one read for ever.
+                const outcome = await addReference(binding, node.id, generator, file).catch(() => ({ ok: false as const, why: 'the photo could not be sent' }));
                 setPending(outcome.ok ? null : { state: 'failed', why: outcome.why });
                 if (!outcome.ok) break;
             }
@@ -492,7 +496,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         void removeReference(binding, node.id, port);
     };
     /** Whether a drag carries what the slots take: photos, a slot of another Picture, a take. */
-    const carries = (types: readonly string[]) => takesRefs && (types.includes('Files') || types.includes(SLOT_DRAG_TYPE) || types.includes(TAKE_DRAG_TYPE));
+    const carries = (types: readonly string[]) => takesRefs && freeSlots > 0 && (types.includes('Files') || types.includes(SLOT_DRAG_TYPE) || types.includes(TAKE_DRAG_TYPE));
     const drop = (event: React.DragEvent) => {
         if (!binding || !carries(event.dataTransfer.types)) return;
         event.preventDefault();
@@ -507,7 +511,10 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         } else if (take) {
             const { picture: hash } = JSON.parse(take) as { picture: string };
             setPending({ state: 'reading' });
-            void takeToReference(binding, node.id, generator, hash).then(() => setPending(null));
+            void takeToReference(binding, node.id, generator, hash).then(
+                (made) => setPending(made ? null : { state: 'failed', why: 'the take could not be kept' }),
+                () => setPending({ state: 'failed', why: 'the take could not be kept' }),
+            );
         } else {
             addFiles(photoFiles(event.dataTransfer.files));
         }
@@ -515,12 +522,17 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
 
     // ---- takes
     const { takes, here, more } = useTakes(node.id);
+    // Takes found not to come back for free (their picture input holds another picture now).
+    const [goneTakes, setGoneTakes] = useState<ReadonlySet<string>>(() => new Set());
     const back = (take: Take) => {
         if (!binding) return;
-        if (!promptFrom) setDraft(takeWords(take, generator.prompt.name));
-        setChosenShape(null);
-        void goBackToTake(binding, node.id, kind, take, here).then((changed) => {
-            if (changed) void feed?.settle();
+        void goBackToTake(binding, node.id, kind, take, here).then((outcome) => {
+            if (outcome === 'gone') setGoneTakes((was) => new Set(was).add(take.key));
+            if (outcome !== 'changed' && outcome !== 'same') return;
+            // The field shows the take's words once the patch holds them: a refused edit leaves what was typed.
+            if (!promptFrom) setDraft(takeWords(take, generator.prompt.name));
+            setChosenShape(null);
+            if (outcome === 'changed') void feed?.settle();
         });
     };
 
@@ -544,6 +556,9 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         onPaste={(event) => {
             const files = photoFiles(event.clipboardData?.files);
             if (!takesRefs || !files.length) return;
+            // In the field, words that come with a picture (a copy from an office program) are the field's.
+            if (event.target === field.current && event.clipboardData?.getData?.('text/plain')?.trim()) return;
+            if (!freeSlots) return;
             event.preventDefault();
             event.stopPropagation();
             addFiles(files);
@@ -573,7 +588,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         </div>
         {sockets && <div className="core-picture-card__sockets" data-picture-sockets>{sockets}</div>}
         </div>
-        {generator.job && <TakesStrip nodeId={node.id} generator={generator} kind={kind} takes={takes} here={here} more={more} onBack={back} busy={busy} />}
+        {generator.job && <TakesStrip nodeId={node.id} generator={generator} kind={kind} takes={takes} here={here} gone={goneTakes} more={more} onBack={back} busy={busy} />}
         {takesRefs && <>
             <ReferenceSlots
                 nodeId={node.id}

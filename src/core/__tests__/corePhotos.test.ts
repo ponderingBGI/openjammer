@@ -142,6 +142,32 @@ describe('a reference', () => {
         expect(fake.asked[1]!.lines).toEqual(['del gen_ref']);
     });
 
+    it('with no free picture input left, sends nothing and adds nothing', async () => {
+        const comfy = generatorOf(KINDS.get('picture.comfyui'))!;
+        const fake = fakeBinding(['node gen picture.comfyui', 'node p picture.fill', 'wire p.picture -> gen.image']);
+        expect(await addReference(fake.binding, 'gen', comfy, photo())).toEqual({ ok: false, why: 'every reference is in use' });
+        expect(fake.raw.session.keepBlob).not.toHaveBeenCalled();
+        expect(fake.asked).toHaveLength(0);
+    });
+
+    it('a photo deleted while it was read (another page): not wired, not a success, and no step of undo asked for', async () => {
+        let deleted = false;
+        const fake = fakeBinding(['node gen picture.codex'], () => PIXELS);
+        fake.raw.session.request.mockImplementation(async (line: string) => {
+            if (!deleted) {
+                deleted = true;
+                fake.raw.model().patch.nodes.delete('gen_ref');
+            }
+            return line.startsWith('pixels') ? PIXELS : ok();
+        });
+        const outcome = await addReference(fake.binding, 'gen', codex, photo());
+        expect(outcome.ok).toBe(false);
+        const wire = fake.asked[1]!;
+        expect(wire.lines).toEqual([]);
+        // Taken back unrecorded, as a file that could not be read is.
+        expect(fake.asked[2]!.options).toMatchObject({ record: false });
+    });
+
     it('refuses a file larger than a blob may be, sending nothing', async () => {
         const fake = fakeBinding(['node gen picture.codex']);
         const big = photo();
@@ -176,8 +202,27 @@ describe('takes', () => {
     it('go back as ONE edit sent at once', async () => {
         const fake = fakeBinding(['node gen picture.codex prompt="a ship"', `node gen_ref picture.file file=blob:${'a'.repeat(64)}`, 'wire gen_ref.picture -> gen.image']);
         const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:${H}:9x9 out.picture=picture:${PIC}:9x9 via.image=gen_ref.file:blob:${H}`)!;
-        expect(await goBackToTake(fake.binding, 'gen', KINDS.get('picture.codex'), take, new Map([[H, 'boat.png']]))).toBe(true);
+        expect(await goBackToTake(fake.binding, 'gen', KINDS.get('picture.codex'), take, new Map([[H, 'boat.png']]))).toBe('changed');
         expect(fake.asked).toEqual([{ lines: ['set gen.prompt "a boat"', `set gen_ref.file blob:${H}:boat.png`], label: 'Back to a take', options: { holder: null, together: true } }]);
+    });
+
+    it('a picture input it cannot set back (another generator\'s picture) must hold the same picture now, or nothing is asked: no paid job', async () => {
+        const SAME = btoa('\x01\x02\x03\xff');
+        const OTHER = btoa('\x09\x09\x09\xff');
+        const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:${H}:9x9 out.picture=picture:${PIC}:9x9`)!;
+        const patch = ['node gen picture.codex prompt="a ship"', 'node up picture.codex', 'wire up.picture -> gen.image'];
+        const pixels = (now: string) => (line: string) => ok([{ head: 'pixels', rest: `x 1x1 ${line.startsWith(`pixels ${H}`) ? SAME : now}` }]);
+        const same = fakeBinding(patch, pixels(SAME));
+        expect(await goBackToTake(same.binding, 'gen', KINDS.get('picture.codex'), take, new Map())).toBe('changed');
+        expect(same.requests).toEqual([`pixels ${H} 32`, 'pixels up.picture 32']);
+        expect(same.asked[0]!.lines).toEqual(['set gen.prompt "a boat"']);
+        const changed = fakeBinding(patch, pixels(OTHER));
+        expect(await goBackToTake(changed.binding, 'gen', KINDS.get('picture.codex'), take, new Map())).toBe('gone');
+        expect(changed.asked).toEqual([]);
+        // Nothing wired there now: it cannot come back either.
+        const unwired = fakeBinding(['node gen picture.codex prompt="a ship"'], pixels(SAME));
+        expect(await goBackToTake(unwired.binding, 'gen', KINDS.get('picture.codex'), take, new Map())).toBe('gone');
+        expect(unwired.asked).toEqual([]);
     });
 
     it('is kept beside the patch before it becomes a photo on the canvas', async () => {
@@ -201,11 +246,22 @@ describe('takes', () => {
 });
 
 describe('photos dropped on the canvas', () => {
-    it('make a Photo node each where they were let go, stacked; other files are left out', async () => {
+    it('make a Photo node each where they were let go, stacked, as ONE edit and one step; other files are left out', async () => {
         const fake = fakeBinding([]);
         const ids = await dropPhotosOnCanvas(fake.binding, [photo(), new File(['x'], 'a.wav', { type: 'audio/wav' }), photo()], { x: 100, y: 50 });
-        expect(ids).toEqual(['photo', 'photo']);
-        expect(fake.raw.addKind.mock.calls.map((call) => (call as unknown[])[1])).toEqual([{ x: 100, y: 50 }, { x: 100, y: 306 }]);
+        expect(fake.raw.session.keepBlob).toHaveBeenCalledTimes(2);
+        expect(fake.asked).toHaveLength(1);
+        const [edit] = fake.asked as [Asked];
+        expect(edit.label).toBe('Add photos');
+        expect(edit.options).toMatchObject({ holder: null });
+        expect(edit.options?.record).not.toBe(false);
+        expect(edit.lines).toEqual([
+            expect.stringMatching(/^node file picture\.file file=blob:[0-9a-f]{64}:boat\.png$/),
+            'layout node file place x=100 y=50',
+            expect.stringMatching(/^node file2 picture\.file file=blob:[0-9a-f]{64}:boat\.png$/),
+            'layout node file2 place x=100 y=306',
+        ]);
+        expect(ids).toEqual(['file', 'file2']);
     });
 
     it('in a page, make nothing and say why once', async () => {

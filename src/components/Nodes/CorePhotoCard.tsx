@@ -57,7 +57,11 @@ export const CorePhotoCard = memo(function CorePhotoCard({ node, sockets }: { no
         const first = files[0];
         if (!binding || !first) return;
         setSending('sending');
-        void replacePhoto(binding, node.id, first).then((outcome) => setSending(outcome.ok ? null : `!${outcome.why}`));
+        void replacePhoto(binding, node.id, first).then(
+            (outcome) => setSending(outcome.ok ? null : `!${outcome.why}`),
+            // Thrown (no hashing on the page, the engine gone): not sent, and said so, not read for ever.
+            () => setSending('!the photo could not be sent'),
+        );
     };
     const picture = state.picture;
     const ratio = picture ? Math.max(1, Math.min(2, picture.width / picture.height)) : 1;

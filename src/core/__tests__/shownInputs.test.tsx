@@ -26,7 +26,7 @@ let say: (ref: string, value: string) => void = () => {};
 const unregister: Array<() => void> = [];
 
 /** Render the card of `loop` in a patch with these lines, the engine having said `layers`. */
-function card(lines: string[], layers: string | undefined) {
+function card(lines: string[], layers: string | undefined, id = 'loop') {
     const model: CoreModel = { kinds: KINDS, patch: docFromLines(lines), layout: docFromLines([]) };
     const projected = projectGraph(model, emptyOverlay());
     const values = new Map<string, string>();
@@ -52,7 +52,7 @@ function card(lines: string[], layers: string | undefined) {
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
     useCoreRuntime.setState({ hub, binding: { session } as never, status: 'live' });
     useGraphStore.setState({ nodes: projected.nodes, connections: projected.connections });
-    return render(<NodeWrapper node={projected.nodes.get('loop')!} />);
+    return render(<NodeWrapper node={projected.nodes.get(id)!} />);
 }
 
 /** The input sockets the card draws. */
@@ -126,5 +126,19 @@ describe('the rule', () => {
         const shorter = { ...looper, id: 'test.looper' };
         // The same kind under an id with no rule draws every input.
         expect(genericDefinition(shorter).dimensions!.height - genericDefinition(looper).dimensions!.height).toBeGreaterThanOrEqual(8 * 32);
+    });
+});
+
+describe('the outputs a Photo shows', () => {
+    /** A Photo's output sockets, and whether each is drawn at rest. */
+    const outputs = (container: HTMLElement) =>
+        [...container.querySelectorAll<HTMLElement>('[data-node-id="photo"][data-port-id]')].map((el) => `${el.dataset.portId}${el.closest('[data-socket-at-rest="hidden"]') ? ':hidden' : ''}`);
+
+    it('shows one socket, its picture, and `said` only once a wire takes it', () => {
+        const alone = card(['node photo picture.file'], undefined, 'photo');
+        expect(outputs(alone.container)).toEqual(['picture', 'said:hidden']);
+        cleanup();
+        const wired = card(['node photo picture.file', 'node gen picture.codex', 'wire photo.said -> gen.prompt'], undefined, 'photo');
+        expect(outputs(wired.container)).toEqual(['picture', 'said']);
     });
 });

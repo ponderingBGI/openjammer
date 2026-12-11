@@ -244,6 +244,26 @@ export function takeGone(take: Take, here: ReadonlySet<string>): TakeGone {
 }
 
 /**
+ * The picture inputs of a take that going back cannot set again: a picture
+ * (not `picture:-`) that no `picture.file` at this level gave (another
+ * generator's, or a photo inside a group). Going back is free only when
+ * each holds the same picture now: `from` is what is wired there now
+ * (`node.port`), or null when nothing is.
+ */
+export function unsureInputs(take: Take, model: CoreModel, gen: string, kind: Kind | undefined): Array<{ port: string; hash: string; from: string | null }> {
+    const unsure: Array<{ port: string; hash: string; from: string | null }> = [];
+    for (const [port, value] of take.inputs) {
+        if (kind?.in.find((p) => p.name === port)?.type !== 'picture') continue;
+        const hash = /^picture:([0-9a-f]{64}):/.exec(value)?.[1];
+        if (!hash) continue;
+        const via = take.via.get(port);
+        if (via && !via.node.includes('/')) continue;
+        unsure.push({ port, hash, from: model.patch.wires.get(`${gen}.${port}`) ?? null });
+    }
+    return unsure;
+}
+
+/**
  * Whether a node holds now what a take was made from: its texts and numbers
  * (those no wire drives), and the files of the photos it came from. The
  * newest such take is the one shown, ringed in the strip.
@@ -254,7 +274,9 @@ export function takeIsCurrent(take: Take, model: CoreModel, gen: string, kind: K
             const via = take.via.get(port);
             if (via) {
                 const source = splitRef(model.patch.wires.get(`${gen}.${port}`)!)[0];
-                if (source !== via.node || blobOf(model.patch.nodes.get(source)?.sets.get(PHOTO_FILE)) !== via.hash) return false;
+                // The photo's file decides, not its name: going back may have wired in a new photo with that file.
+                const photo = model.patch.nodes.get(source);
+                if (photo?.kind !== PHOTO_KIND || blobOf(photo.sets.get(PHOTO_FILE)) !== via.hash) return false;
             }
             continue;
         }
@@ -306,11 +328,14 @@ export function goBackLines(
                 // A node inside a group is not set from here.
                 if (via.node.includes('/')) continue;
                 const node = model.patch.nodes.get(via.node);
-                if (node?.kind === PHOTO_KIND) {
+                // A photo something else reads too keeps its file: another card's reference is not changed from here.
+                const sharedElsewhere = [...model.patch.wires].some(([input, source]) => input !== to && splitRef(source)[0] === via.node);
+                const keepsFile = blobOf(node?.sets.get(PHOTO_FILE)) === via.hash;
+                if (node?.kind === PHOTO_KIND && (keepsFile || !sharedElsewhere)) {
                     if (blobOf(node.sets.get(PHOTO_FILE)) !== via.hash) lines.push(`set ${via.node}.${PHOTO_FILE} ${fileConstant(via.hash)}`);
                     if (wired !== `${via.node}.${PHOTO_PICTURE}`) lines.push(...wireLines(model, `${via.node}.${PHOTO_PICTURE}`, to));
                 } else {
-                    // Gone, or no longer a photo: a new one, wired where it was.
+                    // Gone, no longer a photo, or read elsewhere too: a new one, wired where it was.
                     const id = freeName(model, refBase(gen), made);
                     made.add(id);
                     const at = place(fresh++);

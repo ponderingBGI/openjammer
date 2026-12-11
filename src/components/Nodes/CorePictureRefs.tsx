@@ -22,7 +22,9 @@ import { useCoreValue } from '../../core/useCoreValue';
 import { useCorePicture, useOnScreen } from '../../core/useCorePicture';
 import type { CorePicture, Generator } from '../../core/corePictures';
 import { splitRef, unquoteText, type Kind } from '../../core/protocol';
-import { splitStoreId } from '../../core/coreGroups';
+import { scopeOf, splitStoreId } from '../../core/coreGroups';
+import type { CoreSession } from '../../core/CoreSession';
+import type { CoreModel } from '../../core/projection';
 import { SLOT_DRAG_TYPE, TAKE_DRAG_TYPE, takeThumb } from '../../core/corePhotos';
 import { PHOTO_KIND, PHOTO_SAID, referenceSlots, takeGone, takeIsCurrent, type ReferenceSlot, type Take } from '../../core/pictureRefs';
 import { HINTS } from '../../hints';
@@ -47,13 +49,15 @@ const FOCUS_AFTER_REMOVE_MS = 250;
 /** The longest side a slot's thumbnail asks for: 32 px at twice the pixels. */
 const SLOT_SIDE = 64;
 
-/** Whether a node is a job (its picture changes only with its inputs). */
-function useSourceIsJob(node: string | undefined): boolean {
-    return useCoreRuntime((state) => {
-        const session = state.binding?.session;
-        const kind = node ? session?.patch.nodes.get(node)?.kind : undefined;
-        return kind ? session?.kinds.get(kind)?.clock === 'job' : false;
-    });
+/** The patch at a level (a group's inside for `holder`) as the session holds it, or null when not read yet. */
+function levelOf(session: CoreSession | undefined, holder: string | null): CoreModel | null {
+    if (!session) return null;
+    return scopeOf({ kinds: session.kinds, patch: session.patch, layout: session.layout }, session.insides ?? new Map(), holder)?.model ?? null;
+}
+
+/** The kind of a node at a level (`holder`: the group it is inside, or null). */
+function useKindAt(holder: string | null, node: string | undefined): string | undefined {
+    return useCoreRuntime((state) => (node ? levelOf(state.binding?.session, holder)?.patch.nodes.get(node)?.kind : undefined));
 }
 
 /** A filled slot: what is wired in, small, with a remove control on hover or focus. */
@@ -61,11 +65,12 @@ function FilledSlot({ nodeId, slot, socket, onRemove }: { nodeId: string; slot: 
     const { holder } = splitStoreId(nodeId);
     const [source] = splitRef(slot.from!);
     const sourceId = holder ? `${holder}/${source}` : source;
-    const job = useSourceIsJob(source);
+    const sourceKind = useKindAt(holder, source);
+    const job = useCoreRuntime((s) => (sourceKind ? s.binding?.session.kinds.get(sourceKind)?.clock === 'job' : false));
     const box = useRef<HTMLDivElement>(null);
     const visible = useOnScreen(box);
     const { state } = useCorePicture(`${sourceId}.${splitRef(slot.from!)[1]}`, { side: SLOT_SIDE, node: sourceId, job, poll: job ? 0 : 1000, visible });
-    const isPhoto = useCoreRuntime((s) => s.binding?.session.patch.nodes.get(source)?.kind === PHOTO_KIND);
+    const isPhoto = sourceKind === PHOTO_KIND;
     const said = useCoreValue(isPhoto ? `${sourceId}.${PHOTO_SAID}` : null);
     const hint = (isPhoto && said && unquoteText(said).trim()) || slot.from!;
     return <div
@@ -155,6 +160,13 @@ export const ReferenceSlots = memo(function ReferenceSlots({ nodeId, generator, 
             if (port && onRowMouseUp) onRowMouseUp(port, event);
         }}
     >
+        {/* Where a wire into a reference ends: the card's left edge, on this row. Before the slots, so the
+            canvas (which measures a wire from the first element that names its port) ends it here, not on a
+            slot inside the card, where it ran under the card and came out of its edge at no slot's height. */}
+        {filled.map((slot) => {
+            const props = socket?.(slot.port);
+            return props ? <span key={`end:${slot.port}`} className="core-picture-slots__end" aria-hidden="true" data-picture-slot-end data-node-id={props['data-node-id'] as string} data-port-id={slot.port} /> : null;
+        })}
         {filled.map((slot) => <FilledSlot key={slot.port} nodeId={nodeId} slot={slot} socket={socket?.(slot.port) ?? {}} onRemove={() => onRemove(slot.port)} />)}
         {free && <Hint hint={freeHint} explain={freeExplain} keys={pending ? undefined : HINTS.pictureRefAdd.keys}>
             <button
@@ -201,31 +213,37 @@ const TakeThumb = memo(function TakeThumb({ hash }: { hash: string }) {
 });
 
 /** The strip: shown from the second take on. `onBack` goes back to a take. */
-export function TakesStrip({ nodeId, generator, kind, takes, here, more, onBack, busy }: {
+export function TakesStrip({ nodeId, generator, kind, takes, here, gone: found, more, onBack, busy }: {
     nodeId: string;
     generator: Pick<Generator, 'prompt'>;
     kind: Kind;
     takes: Take[];
     here: Map<string, string>;
+    /** Takes found, on the way back, to hold another picture now than they were made from: dimmed too. */
+    gone?: ReadonlySet<string>;
     more: () => void;
     onBack: (take: Take) => void;
     busy: boolean;
 }) {
     const session = useCoreRuntime((state) => state.binding?.session ?? null);
-    const { local } = splitStoreId(nodeId);
+    const { holder, local } = splitStoreId(nodeId);
     // The patch changes with every op: the ring follows what the node holds now.
     const [version, setVersion] = useState(0);
     useEffect(() => {
         if (!session) return undefined;
-        return session.on('op', () => setVersion((v) => v + 1));
+        // An edit at the top, or inside a group (a card inside one reads its inside).
+        const bump = () => setVersion((v) => v + 1);
+        const offs = [session.on('op', bump), session.on('inside', bump)];
+        return () => offs.forEach((off) => off());
     }, [session]);
     const hereSet = useMemo(() => new Set(here.keys()), [here]);
     const current = useMemo(() => {
-        if (!session) return -1;
-        const model = { kinds: session.kinds, patch: session.patch, layout: session.layout };
+        // The node's own level: a card inside a group reads the group's inside.
+        const model = levelOf(session ?? undefined, holder);
+        if (!model) return -1;
         return takes.findIndex((take) => takeIsCurrent(take, model, local, kind));
         // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` is the patch's
-    }, [session, takes, local, kind, version]);
+    }, [session, takes, holder, local, kind, version]);
     const [focused, setFocused] = useState(0);
     const list = useRef<HTMLDivElement>(null);
     if (takes.length < 2) return null;
@@ -237,7 +255,7 @@ export function TakesStrip({ nodeId, generator, kind, takes, here, more, onBack,
         list.current?.querySelectorAll<HTMLElement>('[data-take]')[next]?.focus();
     };
     const choose = (take: Take, at: number) => {
-        if (busy || at === current || takeGone(take, hereSet)) return;
+        if (busy || at === current || takeGone(take, hereSet) || found?.has(take.key)) return;
         onBack(take);
     };
     const onKey = (event: KeyboardEvent<HTMLDivElement>, at: number) => {
@@ -264,9 +282,10 @@ export function TakesStrip({ nodeId, generator, kind, takes, here, more, onBack,
         }}
     >
         {takes.map((take, at) => {
-            const gone = takeGone(take, hereSet);
+            const changed = !takeGone(take, hereSet) && Boolean(found?.has(take.key));
+            const gone = changed || takeGone(take, hereSet) !== null;
             const shown = at === current;
-            const hint = gone ? HINTS.pictureTakeGone : shown ? HINTS.pictureTakeShown : HINTS.pictureTake;
+            const hint = changed ? HINTS.pictureTakeChanged : gone ? HINTS.pictureTakeGone : shown ? HINTS.pictureTakeShown : HINTS.pictureTake;
             const words = take.inputs.get(generator.prompt.name);
             return <Hint key={take.key} hint={hint.hint} explain={hint.explain} keys={gone || shown ? undefined : HINTS.pictureTake.keys}>
                 <div

@@ -155,6 +155,8 @@ describe('takes', () => {
         expect(takeIsCurrent(take, now('a boat'), 'gen', kind)).toBe(true);
         expect(takeIsCurrent(take, now('a ship'), 'gen', kind)).toBe(false);
         expect(takeIsCurrent(take, now('a boat', H1), 'gen', kind)).toBe(false);
+        // Its file in another photo (going back made a new one): still the take shown.
+        expect(takeIsCurrent(take, model(['node gen picture.codex prompt="a boat" shape="wide" take=2', `node gen_ref2 picture.file file=blob:${H2}:a.png`, 'wire gen_ref2.picture -> gen.image']), 'gen', kind)).toBe(true);
         // Made from a picture the input no longer has.
         expect(takeIsCurrent(take, model(['node gen picture.codex prompt="a boat" shape="wide" take=2']), 'gen', kind)).toBe(false);
     });
@@ -188,6 +190,20 @@ describe('going back to a take', () => {
             'unwire gen.image',
             'wire gen_ref2.picture -> gen.image',
         ]);
+    });
+
+    it('does not change the file of a photo something else reads too: a new photo, wired in here only', () => {
+        const m = model(['node gen picture.codex prompt="a boat" take=2 shape="wide"', 'node other picture.codex', `node gen_ref picture.file file=blob:${H1}:b.png`, 'wire gen_ref.picture -> gen.image', 'wire gen_ref.picture -> other.image']);
+        const lines = goBackLines(take, m, new Set(), 'gen', kind);
+        expect(lines.some((line) => line.startsWith('set gen_ref.file'))).toBe(false);
+        expect(lines.filter((line) => !line.startsWith('layout'))).toEqual([
+            `node gen_ref2 picture.file file=blob:${H2}`,
+            'unwire gen.image',
+            'wire gen_ref2.picture -> gen.image',
+        ]);
+        // Read by another card but holding the take's file already: only wired back here.
+        const same = model(['node gen picture.codex prompt="a boat" take=2 shape="wide"', 'node other picture.codex', `node gen_ref picture.file file=blob:${H2}:a.png`, 'wire gen_ref.picture -> other.image']);
+        expect(goBackLines(take, same, new Set(), 'gen', kind)).toEqual(['wire gen_ref.picture -> gen.image']);
     });
 
     it('brings a photo that was deleted back as a new node, wired in', () => {

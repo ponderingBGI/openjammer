@@ -20,7 +20,9 @@ import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
 import { claimFailures, failureOf, parsePixels, type CorePicture, type Generator } from './corePictures';
 import type { Kind } from './protocol';
-import { splitStoreId } from './coreGroups';
+import { scopeOf, splitStoreId } from './coreGroups';
+import { addNodeLines, type CoreModel } from './projection';
+import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
 import type { Position } from '../engine/types';
 import {
@@ -35,6 +37,7 @@ import {
     referencePlace,
     removeReferenceLines,
     takesOf,
+    unsureInputs,
     wireLines,
     type Take,
 } from './pictureRefs';
@@ -51,6 +54,14 @@ export type PhotoOutcome = { ok: true; node?: string } | { ok: false; why: strin
 function levelOf(storeId: string): { holder: string | null; local: string } {
     return splitStoreId(storeId);
 }
+
+/** The patch at a level as the engine last answered it (a group's inside for `holder`), or null when not read yet. */
+export function levelModel(binding: Pick<CoreGraphBinding, 'model' | 'session'>, holder: string | null): CoreModel | null {
+    return scopeOf(binding.model(), binding.session.insides ?? new Map(), holder)?.model ?? null;
+}
+
+/** Why a photo is not taken: every picture input is in use. */
+const ALL_IN_USE = 'every reference is in use';
 
 /** The id the canvas knows a node by, at a level. */
 const storeIdOf = (holder: string | null, local: string) => (holder ? `${holder}/${local}` : local);
@@ -128,6 +139,9 @@ export function photoRead(binding: CoreGraphBinding, id: string, atMost = READ_A
  */
 export async function addReference(binding: CoreGraphBinding, gen: string, generator: Pick<Generator, 'images'>, file: File, port?: string): Promise<PhotoOutcome> {
     const { holder, local } = levelOf(gen);
+    // No input left to take it: nothing is sent or made.
+    const now = levelModel(binding, holder);
+    if (now && !(port && !now.patch.wires.has(`${local}.${port}`)) && !freeImageInput(now, local, generator)) return { ok: false, why: ALL_IN_USE };
     const sent = await sendPhoto(binding.session, file);
     if ('why' in sent) return { ok: false, why: sent.why };
     let id = '';
@@ -163,9 +177,11 @@ export async function addReference(binding: CoreGraphBinding, gen: string, gener
             if (!into || !model.patch.nodes.has(id)) return null;
             return wireLines(model, `${id}.${PHOTO_PICTURE}`, `${local}.${into}`);
         }, label, { holder, together: true, prior: { lines: made.lines, undo: made.undo } });
-        if (!wired.ok || !into) {
+        // Refused, no input left (another flow took the last), or the photo deleted meanwhile (another page):
+        // nothing was wired and no step recorded, and the photo is taken back.
+        if (!wired.ok || !wired.lines.length) {
             await takeBack();
-            return { ok: false, why: wired.reasons.join('; ') || 'every reference is in use' };
+            return { ok: false, why: wired.reasons.join('; ') || (into ? 'the photo is gone' : ALL_IN_USE) };
         }
         return { ok: true, node: photoId };
     } finally {
@@ -199,13 +215,6 @@ export async function replacePhoto(binding: CoreGraphBinding, node: string, file
     return ok ? { ok: true, node } : { ok: false, why: 'the engine refused the photo' };
 }
 
-/** A photo dropped on the empty canvas: a `picture.file` where it was let go, one step. Resolves to its id, or null. */
-export async function dropPhotoOnCanvas(binding: CoreGraphBinding, file: File, at: Position): Promise<string | null> {
-    const sent = await sendPhoto(binding.session, file);
-    if ('why' in sent) return null;
-    return binding.addKind(PHOTO_KIND, at, new Map(), new Map([[PHOTO_FILE, sent.constant]]));
-}
-
 /** Whether the page was told once that its engine reads no photos. */
 let toldNoPhotos = false;
 
@@ -224,12 +233,27 @@ export async function dropPhotosOnCanvas(binding: CoreGraphBinding, files: Itera
         }
         return [];
     }
-    const made: string[] = [];
-    for (const [n, file] of photos.entries()) {
-        const id = await dropPhotoOnCanvas(binding, file, { x: at.x, y: at.y + n * 256 });
-        if (id) made.push(id);
+    const sent: string[] = [];
+    for (const file of photos) {
+        const one = await sendPhoto(binding.session, file);
+        if ('constant' in one) sent.push(one.constant);
     }
-    return made;
+    if (!sent.length) return [];
+    // One gesture, one edit and one step of undo, at the level the canvas shows.
+    const holder = useCanvasNavigationStore.getState().currentViewNodeId;
+    const ids: string[] = [];
+    const result = await binding.applyEdit((model, claimed) => {
+        const taken = new Set(claimed);
+        ids.length = 0;
+        return sent.flatMap((constant, n) => {
+            const { id, lines } = addNodeLines(model, PHOTO_KIND, { x: at.x, y: at.y + n * 256 }, new Map(), taken);
+            taken.add(id);
+            ids.push(id);
+            lines[0] += ` ${PHOTO_FILE}=${constant}`;
+            return lines;
+        });
+    }, 'Add photos', { holder });
+    return result.ok ? ids.map((id) => storeIdOf(holder, id)) : [];
 }
 
 /** Forget that the page was told (tests). */
@@ -276,13 +300,35 @@ export function takeThumb(session: Pick<CoreSession, 'request'>, hash: string, s
     return found;
 }
 
+/** What going back to a take came to: changed, already there, refused, or not possible for free (`gone`). */
+export type BackOutcome = 'changed' | 'same' | 'refused' | 'gone';
+
+/** The side the pictures of a take's inputs are compared at: enough to tell two pictures apart. */
+const SAME_SIDE = 32;
+
+/** A picture read small, as a mark to compare (`pixels <what> <side>`), or null. */
+async function markOf(session: Pick<CoreSession, 'request'>, what: string): Promise<string | null> {
+    const answer = await session.request(`pixels ${what} ${SAME_SIDE}`);
+    const line = answer.lines.find((l) => l.head === 'pixels');
+    const picture = answer.ok && line ? parsePixels(line.rest) : null;
+    return picture && picture !== 'empty' ? `${picture.width}x${picture.height}:${picture.mark}` : null;
+}
+
 /**
  * Go back to a take, as ONE edit sent at once (its lines land between the
  * same two blocks, so the job sees one change and the kept result answers).
- * Resolves to whether anything changed.
+ * A picture input the edit cannot set again (another generator's picture, a
+ * photo inside a group) must hold the take's picture now; when it does not,
+ * nothing is asked (it would be a new job, paid) and it resolves to `gone`.
  */
-export async function goBackToTake(binding: CoreGraphBinding, gen: string, kind: Kind | undefined, take: Take, names: ReadonlyMap<string, string>): Promise<boolean> {
+export async function goBackToTake(binding: CoreGraphBinding, gen: string, kind: Kind | undefined, take: Take, names: ReadonlyMap<string, string>): Promise<BackOutcome> {
     const { holder, local } = levelOf(gen);
+    const now = levelModel(binding, holder);
+    for (const input of now ? unsureInputs(take, now, local, kind) : []) {
+        if (!input.from) return 'gone';
+        const [was, is] = await Promise.all([markOf(binding.session, input.hash), markOf(binding.session, storeIdOf(holder, input.from))]);
+        if (!was || was !== is) return 'gone';
+    }
     const result = await binding.applyEdit((model, claimed) => {
         const lines = goBackLines(take, model, claimed, local, kind, names, (n) => {
             const first = referencePlace(model, local, drawnAt(holder));
@@ -290,7 +336,7 @@ export async function goBackToTake(binding: CoreGraphBinding, gen: string, kind:
         });
         return lines.length ? lines : null;
     }, 'Back to a take', { holder, together: true });
-    return result.ok && result.lines.length > 0;
+    return !result.ok ? 'refused' : result.lines.length ? 'changed' : 'same';
 }
 
 /** How long a take being kept beside the patch is waited for. */
