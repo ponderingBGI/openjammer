@@ -273,3 +273,60 @@ describe('a picture that nothing says changed', () => {
         }
     });
 });
+
+describe('a picture inside a group', () => {
+    it('is asked for again on an edit that reaches it, inside or through the group’s input, and not on one that does not', async () => {
+        // `box` is a group with `gen` inside; its input `words` leads to gen's prompt, `other` to a node beside it.
+        const box = {
+            id: 'group.box', dir: '/song/kinds/group.box', patch: true, out: [],
+            in: [{ name: 'words', flow: 'value', type: 'text', inside: ['gen.prompt'] }, { name: 'other', flow: 'value', type: 'text', inside: ['aside.a'] }],
+        } as unknown as Kind;
+        const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+        const emit = (event: string, ...args: unknown[]) => listeners.get(event)?.forEach((listener) => listener(...args));
+        const was = { on: session.on, kinds: session.kinds, patch: session.patch };
+        Object.assign(session, {
+            on: (event: string, listener: (...args: unknown[]) => void) => {
+                if (!listeners.has(event)) listeners.set(event, new Set());
+                listeners.get(event)!.add(listener);
+                return () => listeners.get(event)?.delete(listener);
+            },
+            kinds: new Map([...KINDS, [box.id, box]]),
+            insides: new Map([['group.box', { patch: docFromLines(['node gen picture.openai', 'node aside text.join']), layout: docFromLines([]) }]]),
+            patch: docFromLines(['node box group.box', 'node z text.join', 'wire z.text -> box.other']),
+        });
+        vi.useFakeTimers();
+        try {
+            session.request.mockClear();
+            const { unmount } = renderHook(() => useCorePicture('box/gen.picture', { side: 640, node: 'box/gen', job: true, poll: 0 }));
+            const after = async (event: string, ...args: unknown[]) => {
+                const before = session.request.mock.calls.length;
+                await act(async () => {
+                    emit(event, ...args);
+                    await vi.advanceTimersByTimeAsync(1000);
+                });
+                return session.request.mock.calls.slice(before).map(([line]) => line);
+            };
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(10);
+            });
+            expect(session.request.mock.calls.map(([line]) => line)).toEqual(['pixels box/gen.picture 640']);
+            // Another client's undo of its words, or of its take, told as edits inside the group.
+            expect(await after('inside', 'group.box', 'set gen.prompt "a fox"')).toContain('pixels box/gen.picture 640');
+            expect(await after('inside', 'group.box', 'unset gen.take')).toContain('pixels box/gen.picture 640');
+            // The group's input that leads to its words, in the patch around it.
+            expect(await after('op', { op: 'set', ref: 'box.words', value: '"a cat"' }, 'set box.words "a cat"')).toContain('pixels box/gen.picture 640');
+            // What does not reach it asks for nothing: a node beside it, the group's other input and what feeds it, its place.
+            expect(await after('inside', 'group.box', 'set aside.a "x"')).toEqual([]);
+            expect(await after('inside', 'group.box', 'layout node gen place x=1 y=2')).toEqual([]);
+            expect(await after('op', { op: 'set', ref: 'box.other', value: '"x"' }, 'set box.other "x"')).toEqual([]);
+            expect(await after('op', { op: 'set', ref: 'z.a', value: '"x"' }, 'set z.a "x"')).toEqual([]);
+            // Nor an edit of another kind's inside with the same names.
+            expect(await after('inside', 'group.other', 'set gen.prompt "x"')).toEqual([]);
+            unmount();
+        } finally {
+            vi.useRealTimers();
+            Object.assign(session, was);
+            delete (session as { insides?: unknown }).insides;
+        }
+    });
+});
