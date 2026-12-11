@@ -252,6 +252,16 @@ describe('WebHub', () => {
         expect(a.heard.slice(1)).toEqual(['reloaded', 'song reloaded']);
     });
 
+    it('puts a pass that ended in the song when asked to settle, before a snapshot is taken', () => {
+        const kept: Stamped[] = [];
+        const takes = ['song node p midi name="Take 1"\ntook t p.clip p\nok'];
+        const hub = new WebHub(engine({ takes: () => takes.shift() ?? 'ok' }), 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        hub.settle();
+        expect(kept).toEqual([{ patch: [], layout: [], song: ['node p midi name="Take 1"'] }]);
+        hub.settle();
+        expect(kept).toHaveLength(1);
+    });
+
     it('does not go back while the song records, or while a pass it recorded is open, and puts what ended in the song first', () => {
         const kept: Stamped[] = [];
         let record = 'record on\nok';
@@ -265,7 +275,10 @@ describe('WebHub', () => {
         expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
         expect(table.asked.filter((l) => l.startsWith('load'))).toEqual([]);
         expect(a.heard.slice(1)).toEqual([]);
-        // The pass ended: it is in the song and kept before the step back.
+        // The pass ended: it is in the song and kept, and the step back is asked again,
+        // since the version taken before it does not hold the take.
+        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
+        expect(table.asked.filter((l) => l.startsWith('load'))).toEqual([]);
         expect(hub.restore('', '', 'node t track\n')).toBeNull();
         expect(kept[0]).toEqual({ patch: [], layout: [], song: ['node p midi name="Take 1"', 'node p.clip clip track="t" source="p"'] });
         expect(a.heard.slice(1, 4)).toEqual(['song node p midi name="Take 1"', 'song node p.clip clip track="t" source="p"', 'took t p.clip p']);

@@ -242,10 +242,21 @@ export class WebHub {
         // A pass of another transport ends in a block after the stop: asked for until it is in the song.
         const pending = lines.some((l) => l.startsWith('pending '));
         if (this.stopping && !pending) this.recording = this.stopping = false;
-        return pending;
+        return pending || ops.length > 0;
     }
 
-    /** Whether the song records, or a pass it recorded is still open; what ended goes into the song first. */
+    /**
+     * Put what the armed tracks recorded into the song now, so a snapshot
+     * taken next holds it.
+     */
+    settle(): void {
+        this.collectTakes();
+    }
+
+    /**
+     * Whether the song records, a pass it recorded is still open, or one went
+     * into the song just now: a snapshot taken before this does not hold it.
+     */
     private taking(): boolean {
         const { lines } = body(this.engine.say('record'));
         return lines.some((l) => l.startsWith('record on')) || this.collectTakes();
@@ -503,11 +514,13 @@ export class WebHub {
      * Put the patch, its layout and its song back as a version holds them, as one edit:
      * the engine stamps what changed, and every client is told to read the
      * patch again (`reloaded`). Returns why it could not, or null: refused
-     * while the song records, or a pass it recorded is still open.
+     * while the song records, a pass it recorded is still open, or one went
+     * into the song in this very call.
      */
     restore(patch: string, layout: string, song = ''): string | null {
         if (this.options.readOnly) return READ_ONLY;
-        // A pass still open would go into the song put back, as notes it never had.
+        // A pass still open would go into the song put back, as notes it never had;
+        // one that ended just now is in no version yet, so the step back is asked again.
         if (this.taking()) return RECORDING;
         const loaded = this.engine.say(`load\n${patch}`);
         const lines = loaded.split('\n');
