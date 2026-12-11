@@ -1071,7 +1071,8 @@ test.describe('W6-E2E — touch parity (core)', () => {
      * The declarations are pinned in
      * `src/components/Arrangement/__tests__/touchAction.test.ts`.
      */
-    test('T39 — Touch parity', async ({ page }) => {
+    test('T39 — Touch parity', async ({ page, browserName }) => {
+        test.skip(browserName !== 'chromium', 'the touch stream goes through CDP, which only Chromium has');
         await openCorePaperSketch(page);
         await zoomIn(page, 4);
         const scrollTop = () => page.evaluate(() => document.querySelector('.arrangement-scroll')!.scrollTop);
@@ -1109,7 +1110,8 @@ test.describe('W6-E2E §1/§2 — teardown and transactions (core)', () => {
         await expect(page.locator('[data-surface-root="canvas"]')).not.toHaveAttribute('inert');
     });
 
-    test('T44 — Gesture transaction (BC-01)', async ({ page }) => {
+    test('T44 — Gesture transaction (BC-01)', async ({ page, browserName }) => {
+        test.skip(browserName !== 'chromium', 'the touch stream goes through CDP, which only Chromium has');
         await openCorePaperSketch(page);
         await zoomIn(page, 4);
         await page.getByRole('button', { name: 'Mix', exact: true }).click();
