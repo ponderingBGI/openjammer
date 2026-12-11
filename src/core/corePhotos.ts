@@ -239,15 +239,32 @@ export async function addReference(binding: CoreGraphBinding, gen: string, gener
         id = photo.id;
         return photo.lines;
     }, label, { record: false, holder });
+    /**
+     * Why the photo, not wired, could not be taken away, added to what is said: it stays on the canvas, in sight.
+     * The card waits for that a few seconds at most (the taking back waits its turn behind what was asked
+     * before it, a read that is never answered too); then it says the photo may stay, and the taking back goes on.
+     */
+    const takeBack = async (why: string): Promise<string> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const later = new Promise<'later'>((resolve) => {
+            timer = setTimeout(() => resolve('later'), TAKE_BACK_WAIT_MS);
+        });
+        const gone = await Promise.race([takeBackPhoto(binding, holder, id, sent.constant, made.undo, label), later]);
+        clearTimeout(timer);
+        if (gone === 'later') return `${why}; the photo may stay on the canvas`;
+        return gone ? why : `${why}; the photo stays on the canvas`;
+    };
     if (!made.ok || !id) {
         stopHearing();
-        return { ok: false, why: made.reasons.join('; ') || 'the engine refused the photo' };
+        const why = made.reasons.join('; ') || 'the engine refused the photo';
+        // The photo was taken, and the connection went before the rest was answered: it may be in the patch,
+        // with no step of undo. It is taken back once the patch is read again, if it is still the photo this page left.
+        if (id && made.unknown && made.took?.length) return { ok: false, why: await takeBack(why) };
+        return { ok: false, why };
     }
     const photoId = storeIdOf(holder, id);
     // The card says what the photo could not be: no toast.
     const release = claimFailures(photoId);
-    /** Why the photo, not wired, could not be taken away, added to what is said: it stays on the canvas, in sight. */
-    const takeBack = async (why: string): Promise<string> => ((await takeBackPhoto(binding, holder, id, sent.constant, made.undo, label)) ? why : `${why}; the photo stays on the canvas`);
     try {
         const read = await photoRead(binding, photoId, READ_AT_MOST_MS, heard);
         stopHearing();
@@ -270,6 +287,8 @@ export async function addReference(binding: CoreGraphBinding, gen: string, gener
 
 /** How long a photo not taken away because the connection went is waited for to be taken away once it is back. */
 const TAKE_BACK_AFTER_MS = 30_000;
+/** How long the card waits for a photo it did not wire to be taken away before it says what came of it. */
+const TAKE_BACK_WAIT_MS = 5_000;
 
 /**
  * Take back, unrecorded, a photo node this page added and never wired (`id`

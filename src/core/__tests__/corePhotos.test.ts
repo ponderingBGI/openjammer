@@ -39,7 +39,7 @@ const EMPTY = ok([{ head: 'pixels', rest: 'gen_ref.picture 0x0' }]);
 
 interface Asked { lines: string[]; label: string; options?: Parameters<CoreGraphBinding['applyEdit']>[2] }
 /** What the fake's `applyEdit` answers, as the binding's does. */
-interface Answered { ok: boolean; undo: string[]; reasons: string[]; lines: string[]; noted?: Map<string, string>; gone?: boolean; unsent?: boolean }
+interface Answered { ok: boolean; undo: string[]; reasons: string[]; lines: string[]; noted?: Map<string, string>; gone?: boolean; unsent?: boolean; unknown?: boolean; took?: string[] }
 
 /** A binding whose edits are kept as asked, with a patch (and layout) the test sets. */
 function fakeBinding(patch: string[], answer: (line: string) => CoreAnswer = () => PIXELS, layoutLines: string[] = []) {
@@ -505,6 +505,50 @@ describe('a photo read, and one not taken', () => {
         expect(await adding).toEqual({ ok: false, why: 'this PNG is damaged' });
         // Asked for nothing: another page reads it now.
         expect(taken.asked[1]!.lines).toEqual([]);
+    });
+
+    it('a photo the engine took before the connection went, with no step of undo: taken back once the patch is read again, if it is still the one this page left', async () => {
+        const fake = fakeBinding(['node gen picture.codex'], () => EMPTY);
+        const real = fake.raw.applyEdit.getMockImplementation()!;
+        let calls = 0;
+        fake.raw.applyEdit.mockImplementation(async (build, label, options) => {
+            calls += 1;
+            // The node line was taken, then the connection went before the place line was answered.
+            if (calls === 1) {
+                const made = await real(build, label, options);
+                return { ok: false, undo: made.undo.slice(0, 1), reasons: ['the connection to the engine went away while the edit was being asked for'], lines: made.lines, gone: true, unknown: true, took: made.lines.slice(0, 1) };
+            }
+            // Asked while the connection is still gone.
+            if (calls === 2) return { ok: false, undo: [], reasons: [], lines: [], gone: true, unsent: true };
+            return real(build, label, options);
+        });
+        const going = addReference(fake.binding, 'gen', codex, photo());
+        await vi.waitFor(() => expect(calls).toBe(2));
+        fake.say('loaded', {});
+        expect(await going).toEqual({ ok: false, why: 'the connection to the engine went away while the edit was being asked for' });
+        expect(fake.asked[1]!.lines).toEqual([`undo ${fake.asked[0]!.lines[0]}`]);
+        expect(fake.asked[1]!.options).toMatchObject({ record: false });
+    });
+
+    it('a photo whose taking back is not answered (a read never answered holds the queue): the card hears in a few seconds that it may stay, and the taking back goes on', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const fake = fakeBinding(['node gen picture.codex'], () => EMPTY);
+        const real = fake.raw.applyEdit.getMockImplementation()!;
+        let hung = false;
+        fake.raw.applyEdit.mockImplementation((build, label, options) => {
+            if (!fake.asked.length) return real(build, label, options);
+            hung = true;
+            return new Promise<Answered>(() => {});
+        });
+        let said: unknown = 'waiting';
+        const going = addReference(fake.binding, 'gen', codex, photo()).then((outcome) => (said = outcome));
+        await vi.waitFor(() => expect(fake.asked).toHaveLength(1));
+        fake.notice({ level: 'failed', text: "node 'gen_ref' cannot read its file: this PNG is damaged", node: 'gen_ref' });
+        await vi.waitFor(() => expect(hung).toBe(true));
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(said).toBe('waiting');
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await going).toEqual({ ok: false, why: 'this PNG is damaged; the photo may stay on the canvas' });
     });
 
     it('a replacement chosen later wins: an older one still being sent is never set after it', async () => {
