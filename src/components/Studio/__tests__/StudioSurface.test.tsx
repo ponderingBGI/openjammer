@@ -664,6 +664,17 @@ describe('Studio on ComfyUI and the images API', () => {
         }
     });
 
+    it('on a workflow that binds neither width nor height shows no shapes, as the card', async () => {
+        const withWorkflows = () => new Map([...ALLOWED()].map(([id, kind]) => [id,
+            id === 'picture.comfyui' ? { ...kind, workflows: { upscaler: ['image'], wide: ['prompt', 'width'] } } : kind]));
+        await studio(['node comfy picture.comfyui prompt="a red kite" workflow="upscaler"'], withWorkflows());
+        expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'More settings' })).toBeTruthy();
+        cleanup();
+        await studio(['node comfy picture.comfyui prompt="a red kite" workflow="wide"'], withWorkflows());
+        expect(screen.getByRole('group', { name: 'Shape' })).toBeTruthy();
+    });
+
     it('with no exact size, the shape already shown asks for no edit: Make is another take', async () => {
         await studio(['node gen picture.openai prompt="a quiet harbour" take=4'], ALLOWED());
         expect(pressed()).toEqual(['Square']);

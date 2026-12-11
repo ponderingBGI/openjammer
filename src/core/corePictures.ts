@@ -186,6 +186,17 @@ export function workflowBinds(kind: Kind, values: Readonly<Record<string, unknow
     return Array.isArray(said) ? new Set(said) : null;
 }
 
+/**
+ * Whether a card offers the three shapes: a generator with a shape or a
+ * size, unless the workflow its node names binds neither `$width` nor
+ * `$height`, when a shape would change nothing (and More has no size row).
+ */
+export function takesShape(kind: Kind, generator: Generator, values: Readonly<Record<string, unknown>>): boolean {
+    if (!generator.shape && !(generator.width && generator.height)) return false;
+    const bound = workflowBinds(kind, values);
+    return !bound || !unboundInput('size', bound);
+}
+
 /** Whether an input only fills `$` names a workflow does not say: then More has no row for it. Inputs that fill none (server, wait, workflow) always have one. */
 function unboundInput(port: string, bound: ReadonlySet<string>): boolean {
     const fills = WORKFLOW_INPUTS[port];

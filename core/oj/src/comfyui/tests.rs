@@ -584,3 +584,200 @@ fn a_link_in_the_way_is_never_written_through() {
     assert!(add(&project.join("kinds"), &shipped(), "x", file.as_bytes()).is_err());
     assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
 }
+
+/// A workflow whose sampler takes `positive` and `negative` from the
+/// links given, with `encoders` as its nodes 6 and 7 (or one node 6).
+fn encoded(encoders: Value, positive: Value, negative: Value) -> Value {
+    let mut g = json!({
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "m.safetensors"}},
+        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": 1024, "height": 1024, "batch_size": 1}},
+        "3": {"class_type": "KSampler", "inputs": {"seed": 1, "steps": 20, "cfg": 4.5, "sampler_name": "euler", "scheduler": "normal", "denoise": 1,
+              "model": ["4", 0], "positive": positive, "negative": negative, "latent_image": ["5", 0]}},
+        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
+        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "x", "images": ["8", 0]}}
+    });
+    for (id, node) in encoders.as_object().unwrap() {
+        g[id] = node.clone();
+    }
+    g
+}
+
+#[test]
+fn an_sd3_workflow_binds_all_three_texts_on_both_sides() {
+    let g = encoded(
+        json!({
+            "6": {"class_type": "CLIPTextEncodeSD3", "inputs": {"clip_l": "a heron", "clip_g": "a heron", "t5xxl": "a heron in reeds",
+                  "empty_padding": "none", "clip": ["4", 1]}},
+            "7": {"class_type": "CLIPTextEncodeSD3", "inputs": {"clip_l": "blurry", "clip_g": "blurry", "t5xxl": "blurry",
+                  "empty_padding": "none", "clip": ["4", 1]}}
+        }),
+        json!(["6", 0]),
+        json!(["7", 0]),
+    );
+    let c = converted(&g);
+    let out = value(&c);
+    for (node, text) in [("6", "$prompt"), ("7", "$negative")] {
+        for field in ["clip_l", "clip_g", "t5xxl"] {
+            assert_eq!(
+                out[node]["inputs"][field],
+                json!(text),
+                "node {node} {field}"
+            );
+        }
+        // A choice from a list is a word in the file, and no prompt.
+        assert_eq!(out[node]["inputs"]["empty_padding"], json!("none"));
+    }
+    assert!(c.bound.contains("prompt") && c.bound.contains("negative"));
+}
+
+/// Each stock encoder of ComfyUI (master, 2026-12-11) that encodes a
+/// person's words for a picture: its class, the inputs that are those
+/// words, and inputs of its own that must stay as they are.
+fn stock_encoders() -> Vec<(&'static str, Vec<&'static str>, Value)> {
+    vec![
+        ("CLIPTextEncode", vec!["text"], json!({})),
+        (
+            "CLIPTextEncodeSDXL",
+            vec!["text_g", "text_l"],
+            json!({"width": 4096, "height": 4096, "crop_w": 0, "crop_h": 0, "target_width": 4096, "target_height": 4096}),
+        ),
+        (
+            "CLIPTextEncodeSDXLRefiner",
+            vec!["text"],
+            json!({"ascore": 6.0, "width": 1024, "height": 1024}),
+        ),
+        (
+            "CLIPTextEncodeSD3",
+            vec!["clip_l", "clip_g", "t5xxl"],
+            json!({"empty_padding": "empty_prompt"}),
+        ),
+        (
+            "CLIPTextEncodeFlux",
+            vec!["clip_l", "t5xxl"],
+            json!({"guidance": 3.5}),
+        ),
+        (
+            "CLIPTextEncodeHiDream",
+            vec!["clip_l", "clip_g", "t5xxl", "llama"],
+            json!({}),
+        ),
+        ("CLIPTextEncodeHunyuanDiT", vec!["bert", "mt5xl"], json!({})),
+        (
+            "CLIPTextEncodePixArtAlpha",
+            vec!["text"],
+            json!({"width": 1024, "height": 1024}),
+        ),
+        (
+            "CLIPTextEncodeLumina2",
+            vec!["user_prompt"],
+            json!({"system_prompt": "superior"}),
+        ),
+        (
+            "CLIPTextEncodeKandinsky5",
+            vec!["clip_l", "qwen25_7b"],
+            json!({}),
+        ),
+        (
+            "CLIPTextEncodeControlnet",
+            vec!["text"],
+            json!({"conditioning": ["30", 0]}),
+        ),
+        (
+            "TextEncodeQwenImageEdit",
+            vec!["prompt"],
+            json!({"image": ["31", 0]}),
+        ),
+        (
+            "TextEncodeQwenImageEditPlus",
+            vec!["prompt"],
+            json!({"image1": ["31", 0]}),
+        ),
+        (
+            "TextEncodeZImageOmni",
+            vec!["prompt"],
+            json!({"auto_resize_images": true}),
+        ),
+        ("TextEncodeMingImageEdit", vec!["prompt"], json!({})),
+        ("TextEncodeJoyImageEdit", vec!["prompt"], json!({})),
+        (
+            "TextEncodeMOSSImageEdit",
+            vec!["prompt"],
+            json!({"edit_format": "moss-image-edit", "image_strength": 1.0}),
+        ),
+        (
+            "PhotoMakerEncode",
+            vec!["text"],
+            json!({"image": ["31", 0]}),
+        ),
+    ]
+}
+
+#[test]
+fn every_stock_text_encoder_binds_each_of_its_texts_on_both_sides_and_nothing_else() {
+    for (class, texts, own) in stock_encoders() {
+        let node = |words: &str| {
+            let mut inputs = own.clone();
+            inputs["clip"] = json!(["4", 1]);
+            for t in &texts {
+                inputs[*t] = json!(words);
+            }
+            json!({"class_type": class, "inputs": inputs})
+        };
+        let mut g = encoded(
+            json!({"6": node("a heron"), "7": node("blurry")}),
+            json!(["6", 0]),
+            json!(["7", 0]),
+        );
+        g["30"] =
+            json!({"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["7", 0]}});
+        g["31"] = json!({"class_type": "LoadImage", "inputs": {"image": "ref.png"}});
+        let c = converted(&g);
+        let out = value(&c);
+        for (id, text) in [("6", "$prompt"), ("7", "$negative")] {
+            for t in &texts {
+                assert_eq!(out[id]["inputs"][*t], json!(text), "{class} node {id} {t}");
+            }
+            for (name, kept) in own.as_object().unwrap() {
+                assert_eq!(&out[id]["inputs"][name], kept, "{class} node {id} {name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_encoder_that_gives_both_sides_binds_its_prompt_and_its_negative_by_slot() {
+    for class in [
+        "TextEncodeQwenImage21",
+        "TextEncodeBooguEdit",
+        "TextEncodeMageFlowEdit",
+        "TextEncodeFibo2",
+    ] {
+        let node = json!({"6": {"class_type": class, "inputs": {"prompt": "a heron", "negative_prompt": "blurry",
+            "width": 0, "height": 0, "batch_size": 1, "clip": ["4", 1]}}});
+        let c = converted(&encoded(node.clone(), json!(["6", 0]), json!(["6", 1])));
+        let out = value(&c);
+        assert_eq!(out["6"]["inputs"]["prompt"], json!("$prompt"), "{class}");
+        assert_eq!(
+            out["6"]["inputs"]["negative_prompt"],
+            json!("$negative"),
+            "{class}"
+        );
+        assert!(
+            !c.notes.iter().any(|n| n.contains("same text")),
+            "{class}: {:?}",
+            c.notes
+        );
+        // Its negative unused, it is kept; the sampler's negative is another node's.
+        let mut g = encoded(node, json!(["6", 0]), json!(["7", 0]));
+        g["7"] =
+            json!({"class_type": "CLIPTextEncode", "inputs": {"text": "dull", "clip": ["4", 1]}});
+        let out = value(&converted(&g));
+        assert_eq!(out["6"]["inputs"]["prompt"], json!("$prompt"), "{class}");
+        assert_eq!(
+            out["6"]["inputs"]["negative_prompt"],
+            json!("blurry"),
+            "{class}"
+        );
+        assert_eq!(out["7"]["inputs"]["text"], json!("$negative"), "{class}");
+    }
+}

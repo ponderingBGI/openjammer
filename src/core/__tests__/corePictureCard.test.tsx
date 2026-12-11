@@ -989,6 +989,17 @@ describe('a ComfyUI card on a workflow of your own', () => {
         }
     }));
 
+    it('shows no shapes for a workflow that binds neither width nor height, and shows them for one that binds either', () => withWorkflows({ upscaler: ['image'], tall: ['height', 'prompt'], mine: ['prompt', 'width'] }, async () => {
+        await card(['node gen picture.comfyui prompt="a red kite" workflow="upscaler"']);
+        expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'More settings' })).toBeTruthy();
+        for (const name of ['tall', 'mine', 'upscale']) {
+            cleanup();
+            await card([`node gen picture.comfyui prompt="a red kite" workflow="${name}"`]);
+            expect(screen.getByRole('group', { name: 'Shape' }), name).toBeTruthy();
+        }
+    }));
+
     it('takes the keys in its prompt field when it was just made from a dropped workflow, once', async () => {
         askPromptFocus('gen');
         await card(['node gen picture.comfyui workflow="mine"']);

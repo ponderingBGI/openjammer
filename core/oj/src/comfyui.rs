@@ -56,9 +56,38 @@ pub const NAMES: [&str; 14] = [
     "image4",
 ];
 
-/// The texts of a node that encodes words: `text` (CLIPTextEncode), the two
-/// of SDXL, the two of Flux and the third of SD3.
-const TEXTS: [&str; 5] = ["text", "text_g", "text_l", "clip_l", "t5xxl"];
+/// The inputs of an encoder that hold a person's words, by the names stock
+/// ComfyUI gives them. A file in the API format keeps no input's type: a
+/// choice from a list (SD3's `empty_padding`, Lumina 2's `system_prompt`,
+/// MOSS's `edit_format`) is a string there like any words, so the words
+/// are known by name, in the three ways ComfyUI names them:
+/// - the plain names: `text` (CLIPTextEncode, the SDXL refiner, PixArt,
+///   PhotoMaker), `prompt` (Qwen, Z-Image and the other edit encoders) and
+///   `user_prompt` (Lumina 2, beside its system template, which is not);
+/// - SDXL's two halves, `text_g` and `text_l`;
+/// - the text model the words go to, on an encoder that feeds more than
+///   one: `clip_l`, `clip_g`, `t5xxl` (SD3, Flux, HiDream), `llama`
+///   (HiDream), `bert`, `mt5xl` (Hunyuan-DiT) and `qwen25_7b` (Kandinsky 5).
+const TEXTS: [&str; 13] = [
+    "text",
+    "prompt",
+    "user_prompt",
+    "text_g",
+    "text_l",
+    "clip_l",
+    "clip_g",
+    "t5xxl",
+    "llama",
+    "bert",
+    "mt5xl",
+    "qwen25_7b",
+    NEGATIVE_TEXT,
+];
+
+/// The negative words of an encoder that gives both sides, positive at
+/// slot 0 and negative at slot 1 (Qwen Image 2.1, Fibo 2, Boogu, Mage):
+/// only its slot 1 takes them, and its slot 1 takes nothing else.
+const NEGATIVE_TEXT: &str = "negative_prompt";
 
 /// The samplers whose inputs are followed.
 const SAMPLERS: [&str; 4] = [
@@ -260,7 +289,11 @@ fn texts<'a>(
         return;
     };
     let mut any = false;
-    for (name, value) in inputs.iter().filter(|(k, _)| TEXTS.contains(&k.as_str())) {
+    let both_sides = inputs.contains_key(NEGATIVE_TEXT);
+    let words = |name: &str| {
+        TEXTS.contains(&name) && (!both_sides || (name == NEGATIVE_TEXT) == (slot == 1))
+    };
+    for (name, value) in inputs.iter().filter(|(k, _)| words(k)) {
         match value {
             Value::String(_) => {
                 out.found.insert((id, name.as_str()));

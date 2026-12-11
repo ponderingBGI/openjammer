@@ -34,6 +34,7 @@ import {
     shapeSize,
     SHAPES,
     takePromptFocus,
+    takesShape,
     type CorePicture,
     type FailureKind,
     type Generator,
@@ -181,7 +182,8 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     // An exact size set makes a shape chosen here an edit, even the shape its sides already have: Make sets it back to 0.
     const exactSet = exactSize(generator, data).some((side) => side > 0);
     const shape = chosenShape ?? engineShape;
-    const canShape = Boolean(generator.shape || (generator.width && generator.height));
+    // No shapes for a workflow of the person's own that takes no size: they would change nothing.
+    const canShape = takesShape(kind, generator, data);
 
     // ---- running and failing
     const [making, setMaking] = useState<number | null>(null);
