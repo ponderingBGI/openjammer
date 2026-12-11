@@ -6,7 +6,8 @@
  * generator in place. Few words on the card, no native tooltips.
  */
 
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CorePictureCard } from '../../components/Nodes/CorePictureCard';
 import { manifestForDynamic } from '../../engine/manifest';
@@ -14,19 +15,21 @@ import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import type { CoreNotice } from '../coreGraph';
 import { generatorOf } from '../corePictures';
+import { _forgetPicturesForTests } from '../corePictureFeed';
+import { useCorePicture } from '../useCorePicture';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 
-async function card(lines: string[], id = 'gen') {
+async function card(lines: string[], id = 'gen', sockets?: ReactNode) {
     const model: CoreModel = { kinds: KINDS, patch: docFromLines(lines), layout: docFromLines([]) };
     const node = projectGraph(model, emptyOverlay()).nodes.get(id)!;
     const kind = KINDS.get(model.patch.nodes.get(id)!.kind)!;
     const manifest = manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind));
     session.patch = model.patch;
-    const shown = render(<CorePictureCard node={node} kind={kind} generator={generatorOf(kind)!} manifest={manifest} />);
+    const shown = render(<CorePictureCard node={node} kind={kind} generator={generatorOf(kind)!} manifest={manifest} sockets={sockets} />);
     // The first picture is asked for at once; its answer lands before the test looks.
     await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -48,6 +51,7 @@ const session = {
     unwatch: async () => ({ ok: true, lines: [], reasons: [] }),
     request: vi.fn(async (line: string) => ({ ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 0x0` }], reasons: [] })),
 };
+const emptyPixels = session.request.getMockImplementation()!;
 
 beforeEach(() => {
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], () => {});
@@ -68,6 +72,9 @@ afterEach(() => {
     setInput.mockClear();
     swapKind.mockClear();
     notices.clear();
+    session.values.clear();
+    session.request.mockImplementation(emptyPixels);
+    _forgetPicturesForTests(session);
     useCoreRuntime.setState({ hub: null, binding: null, status: 'idle', engine: undefined });
 });
 
@@ -147,7 +154,8 @@ describe('the Picture card', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Generator: Images API' }));
         const menu = screen.getByRole('menu', { name: 'Generators' });
         expect(within(menu).getByText('ComfyUI')).toBeTruthy();
-        expect(within(menu).getByText('Not allowed')).toBeTruthy();
+        // ComfyUI and ChatGPT are not allowed on this computer yet.
+        expect(within(menu).getAllByText('Not allowed')).toHaveLength(2);
         fireEvent.click(within(menu).getByText('ComfyUI'));
         expect(swapKind).toHaveBeenCalledWith('gen', 'picture.comfyui', 'Change generator');
         const pill = await screen.findByRole('button', { name: 'gen: Not allowed yet' });
@@ -171,5 +179,97 @@ describe('the Picture card', () => {
         fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
         expect(screen.getByRole('textbox', { name: 'gen model' })).toBeTruthy();
         expect(screen.getByRole('textbox', { name: 'gen url' })).toBeTruthy();
+    });
+
+    it('does not offer Make as ready with no words: it stays focusable and says why', async () => {
+        await card(['node gen picture.openai']);
+        const make = screen.getByRole('button', { name: 'Make' });
+        expect(make.getAttribute('aria-disabled')).toBe('true');
+        expect(make.hasAttribute('disabled')).toBe(false);
+        const described = make.getAttribute('aria-describedby')!.split(' ');
+        expect(described.map((id) => document.getElementById(id)?.textContent).join(' ')).toContain('Type what to make');
+        fireEvent.click(make);
+        expect(setInput).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(prompt());
+        // Words make it ready.
+        fireEvent.change(prompt(), { target: { value: 'a kite' } });
+        expect(screen.getByRole('button', { name: 'Make' }).getAttribute('aria-disabled')).toBe('false');
+    });
+
+    it('makes another take when a wire gives the words', async () => {
+        await card(['node words text.join', 'node gen picture.openai take=2', 'wire words.text -> gen.prompt']);
+        const make = screen.getByRole('button', { name: 'Make' });
+        expect(make.getAttribute('aria-disabled')).toBe('false');
+        fireEvent.click(make);
+        expect(setInput).toHaveBeenCalledWith('gen', 'take', '3', 'Another take');
+    });
+
+    it('draws a small picture in the empty frame, with no words in it', async () => {
+        const { container } = await card(['node gen picture.openai']);
+        const frame = container.querySelector<HTMLElement>('.core-picture-card__frame')!;
+        expect(frame.querySelector('svg[data-picture-empty-glyph]')).not.toBeNull();
+        expect(visibleWords(frame)).toEqual([]);
+    });
+
+    it('puts the picture\'s sockets on the picture\'s own row', async () => {
+        const { container } = await card(OPENAI, 'gen', <span data-port-id="picture">socket</span>);
+        const row = container.querySelector('.core-picture-card__row')!;
+        expect(row.querySelector('.core-picture-card__frame')).not.toBeNull();
+        expect(row.querySelector('[data-picture-sockets] [data-port-id="picture"]')).not.toBeNull();
+        // The card starts with the picture.
+        expect(container.querySelector('[data-picture-card]')!.firstElementChild).toBe(row);
+    });
+
+    it('works for the contract kind: shape as text, take, and what it said as the picture\'s hint', async () => {
+        const pixels = Buffer.from(new Uint8Array(2 * 2 * 4).fill(90)).toString('base64');
+        session.request.mockImplementation(async (line: string) => ({ ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 2x2 ${pixels}` }], reasons: [] }));
+        session.values.set('gen.said', 'gpt-image-2 · 1024x1024');
+        await card(['node gen picture.codex prompt="a red kite" take=7']);
+        const shown = await screen.findByRole('img', { name: 'gpt-image-2 · 1024x1024' });
+        const hinted = shown.closest('[aria-describedby]')!;
+        expect(hinted.getAttribute('tabindex')).toBe('0');
+        expect(hinted.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.textContent).join(' ')).toContain('gpt-image-2 · 1024x1024');
+        expect(screen.getByRole('button', { name: 'Generator: ChatGPT' })).toBeTruthy();
+        // Shape is the text input: Wide with the same words sets it alone.
+        fireEvent.click(screen.getByRole('button', { name: 'Wide' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        expect(setInput).toHaveBeenCalledWith('gen', 'shape', '"wide"', 'Make picture', {});
+        setInput.mockClear();
+        // The first Make settles (the same picture: asked once more, a moment later) before Make is ready again.
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        expect(setInput).toHaveBeenCalledWith('gen', 'take', '8', 'Another take');
+    });
+});
+
+describe('a picture that nothing says changed', () => {
+    it('is polled only while on screen, and asked for again when it comes back', async () => {
+        vi.useFakeTimers();
+        try {
+            session.request.mockClear();
+            const { rerender, unmount } = renderHook(({ visible }) => useCorePicture('plasma.picture', { side: 256, poll: 500, visible }), { initialProps: { visible: false } });
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(2000);
+            });
+            // Once on mount, and nothing more while off screen.
+            expect(session.request).toHaveBeenCalledTimes(1);
+            rerender({ visible: true });
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(1100);
+            });
+            // At once on coming back, then each 500 ms.
+            expect(session.request.mock.calls.length).toBeGreaterThanOrEqual(3);
+            const seen = session.request.mock.calls.length;
+            rerender({ visible: false });
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(2000);
+            });
+            expect(session.request).toHaveBeenCalledTimes(seen);
+            unmount();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

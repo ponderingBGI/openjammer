@@ -5,6 +5,7 @@
 import { useCallback, useRef, useState, useMemo, useEffect, memo, type ReactNode } from 'react';
 import { HINTS } from '../../hints';
 import type { GraphNode, Position } from '../../engine/types';
+import { CATEGORY_CHIP } from '../../engine/nodeStandards';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useIsAgentPending } from '../../store/agentSessionStore';
@@ -421,7 +422,10 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         return !isPluginParam(port) || faceParams.has(port.name);
     };
     const inputPorts = node.ports.filter(p => p.direction === 'input' && onFace(p.id));
-    const outputPorts = node.ports.filter(p => p.direction === 'output');
+    // A Picture card draws its picture's sockets (the picture, `said`) on the picture's own row, not above it.
+    const pictureGenerator = coreKind && node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) && getDynamicPlugin(node.pluginId) && coreParts() ? generatorOf(coreKind) : null;
+    const onPictureRow = (portId: string) => pictureGenerator !== null && (portId === pictureGenerator.picture.name || portId === pictureGenerator.said?.name);
+    const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id));
 
     // M5: resolve the DISPLAY definition — prefers the OPEN dynamic plugin (set via
     // node.pluginId) so an AI-authored node shows its own name; falls back to the
@@ -484,7 +488,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         const generator = generatorOf(coreKind);
         if (dynamic && node.pluginId && generator) {
             const shownOutputs = outputs.filter((port) => port.name !== generator.picture.name && port.name !== generator.said?.name && !JOB_OUTPUTS.has(port.name));
-            return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={manifestForDynamic(node.pluginId, dynamic)} /><CoreDrivenList node={node} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
+            const sockets = node.ports.filter((port) => port.direction === 'output' && onPictureRow(port.id)).map((port) => renderPort({ ...port, hideExternalLabel: true }, 'output'));
+            return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={manifestForDynamic(node.pluginId, dynamic)} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
         }
         if (dynamic && node.pluginId) {
             return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
@@ -623,7 +628,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         >
             <NodeShell
                 title={headerTitleNode}
-                nodeType={hosted?.vendor || hostedDescriptor?.vendor || node.category}
+                nodeType={hosted?.vendor || hostedDescriptor?.vendor || (CATEGORY_CHIP[node.category] === false ? undefined : node.category)}
                 headerAction={hosted ? <Hint {...HINTS.pluginWindow} hint={corePlugin?.editor ? 'Close plugin window' : 'Open plugin window'}><button
                     type="button"
                     className="oj-node__window"

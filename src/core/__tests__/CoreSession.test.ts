@@ -166,6 +166,26 @@ describe('CoreSession', () => {
         expect(door.heard).toEqual(['set lfo.rate 7', 'set out.audio 1', 'set lfo.depth 9', 'unset lfo.depth', 'unset lfo.rate']);
     });
 
+    it('keeps what was taken of an edit sent together when the connection goes away part way, and says so', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });
+        await session.connect();
+        const door = engine.doors[0]!;
+        door.heard.length = 0;
+        // The first line is answered; the engine goes away before it answers the second.
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line === 'set lfo.depth 3' || line === 'set lfo.shape 1' ? [] : answer(line));
+        const taken: string[] = [];
+        const asking = session.edit(['set lfo.rate 2', 'set lfo.depth 3', 'set lfo.shape 1'], (line) => taken.push(line), { together: true });
+        await settle();
+        door.close();
+        const result = await asking;
+        expect(result).toMatchObject({ ok: false, gone: true, unknown: true, took: ['set lfo.rate 2'], undo: ['unset lfo.rate'] });
+        expect(taken).toEqual(['set lfo.rate 2']);
+        // Nothing was asked to take it back on a connection that is gone.
+        expect(door.heard).toEqual(['set lfo.rate 2', 'set lfo.depth 3', 'set lfo.shape 1']);
+    });
+
     it('hands on what the engine says to everyone', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });

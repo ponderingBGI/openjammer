@@ -156,11 +156,12 @@ describe.skipIf(SKIP)('pictures on a served patch', () => {
         expect(feed.get().picture!.mark).toBe(first);
 
         // Another client's edit: its `ok` comes at once, then the job holds the
-        // engine, and a picture asked for meanwhile waits. That wait is what
-        // the card shows as the wash when the edit was not its own.
+        // engine, and a picture asked for meanwhile waits. The card hears the
+        // op and settles: that watched wait is what it shows as the wash when
+        // the edit was not its own.
         void session.request('set gen.take 3');
         await wait(150);
-        const fetching = feed.refresh();
+        const fetching = feed.settle();
         await wait(400);
         expect(feed.get().waitingSince).not.toBeNull();
         await fetching;

@@ -21,7 +21,7 @@ import { SAFE_MODE_HINT, desktopEngineView, noticeToast, parseDoor, statusView }
 import { restartDesktopEngine } from '../../core/desktopEngine';
 import { inWebCore } from '../../core/coreSwitch';
 import { READ_ONLY } from '../../core/web/webDoor';
-import { FAILURE_WORDS, failureKind, failuresClaimed, grantCommand } from '../../core/corePictures';
+import { FAILURE_WORDS, failureKind, failuresClaimed, grantCommand, swapping } from '../../core/corePictures';
 import './CoreStatusHost.css';
 
 export function CoreStatusHost() {
@@ -37,7 +37,7 @@ export function CoreStatusHost() {
         return binding.onNotice((notice) => {
             if (notice.level === 'refused' && notice.text.includes(READ_ONLY)) return;
             // A Picture card on screen says its node's failures, and a refused generator, itself.
-            if (failuresClaimed(notice.node) && (notice.level === 'failed' || (notice.level === 'refused' && failureKind(notice.text) === 'grant'))) return;
+            if (failuresClaimed(notice.node) && (notice.level === 'failed' || (notice.level === 'refused' && (failureKind(notice.text) === 'grant' || swapping(notice.node))))) return;
             const shown = noticeToast(notice);
             if (!shown) return;
             const show = shown.kind === 'error' ? toast.error : toast.warning;

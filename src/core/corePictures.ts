@@ -175,6 +175,16 @@ export function shapeRatio(shape: Shape): number {
     return shape === 'wide' ? 3 / 2 : shape === 'tall' ? 2 / 3 : 1;
 }
 
+/** The seconds a job has run, as its pill says them: `42 s`, then `1:05` from a minute on. */
+export function formatSeconds(seconds: number): string {
+    const whole = Math.max(0, Math.floor(seconds));
+    if (whole < 60) return `${whole} s`;
+    const hours = Math.floor(whole / 3600);
+    const minutes = Math.floor((whole % 3600) / 60);
+    const rest = String(whole % 60).padStart(2, '0');
+    return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
+}
+
 // ---- failure ----------------------------------------------------------------------
 
 export type FailureKind = 'grant' | 'signin' | 'limit' | 'failed';
@@ -305,6 +315,20 @@ export function claimFailures(node: string): () => void {
         if (left > 0) SAYS_ITS_FAILURES.set(node, left);
         else SAYS_ITS_FAILURES.delete(node);
     };
+}
+
+/** The nodes whose card is swapping their generator now: the card says a refusal of it itself. */
+const SWAPPING = new Set<string>();
+
+/** Note that a card swaps a node's kind until the returned function is called. */
+export function claimSwap(node: string): () => void {
+    SWAPPING.add(node);
+    return () => SWAPPING.delete(node);
+}
+
+/** Whether a card is swapping a node's kind now (`CoreStatusHost` then shows no toast for its refusal). */
+export function swapping(node: string | undefined): boolean {
+    return node !== undefined && SWAPPING.has(node);
 }
 
 /** Whether a card on screen says a node's failures. */

@@ -8,7 +8,7 @@ import { memo, useEffect, useRef } from 'react';
 import { Hint } from '@openjammer/oj-ui';
 import type { CorePicture } from '../../core/corePictures';
 import { THUMB_SIDE } from '../../core/corePictures';
-import { useCorePicture } from '../../core/useCorePicture';
+import { useCorePicture, useOnScreen } from '../../core/useCorePicture';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { CORE_DRIVEN_KEY } from '../../core/projection';
 import { splitRef } from '../../core/protocol';
@@ -56,9 +56,14 @@ export const PICTURE_POLL_MS = 500;
 export const PictureThumb = memo(function PictureThumb({ refName }: { refName: string }) {
     const [node] = splitRef(refName);
     const job = useIsJob(node);
-    const { state } = useCorePicture(refName, { side: THUMB_SIDE, node, job, poll: job ? 0 : PICTURE_POLL_MS });
-    if (!state.picture) return <span className="core-picture__thumb core-picture__thumb--empty" aria-label={`${refName}: no picture`} />;
-    return <PictureCanvas picture={state.picture} label={refName} className="core-picture__thumb" />;
+    const box = useRef<HTMLSpanElement>(null);
+    const visible = useOnScreen(box);
+    const { state } = useCorePicture(refName, { side: THUMB_SIDE, node, job, poll: job ? 0 : PICTURE_POLL_MS, visible });
+    return <span ref={box} className="core-picture__thumb-box">
+        {state.picture
+            ? <PictureCanvas picture={state.picture} label={refName} className="core-picture__thumb" />
+            : <span className="core-picture__thumb core-picture__thumb--empty" aria-label={`${refName}: no picture`} />}
+    </span>;
 });
 
 /** What a `picture.out` shows: the picture wired into it, or an empty frame. */
@@ -67,8 +72,10 @@ export function PictureOutPanel({ node }: { node: GraphNode }) {
     const from = driven.picture ?? null;
     const source = from ? splitRef(from)[0] : undefined;
     const job = useIsJob(source);
-    const { state } = useCorePicture(from, { side: THUMB_SIDE, node: source, job, poll: job ? 0 : PICTURE_POLL_MS });
-    return <div className="core-picture-out" data-picture-out={node.id}>
+    const box = useRef<HTMLDivElement>(null);
+    const visible = useOnScreen(box);
+    const { state } = useCorePicture(from, { side: THUMB_SIDE, node: source, job, poll: job ? 0 : PICTURE_POLL_MS, visible });
+    return <div ref={box} className="core-picture-out" data-picture-out={node.id}>
         {state.picture && from
             ? <Hint hint={from}><PictureCanvas picture={state.picture} label={`${node.id}: ${from}`} /></Hint>
             : <div className="core-picture-out__empty"><EmptyCue glyph="▢" words={HINTS.pictureOut}>No picture</EmptyCue></div>}

@@ -275,6 +275,8 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
     // A control kind gives numbers and triggers: the transport's `phase` is a
     // stream, but it is a clock to follow, not a sound to hear.
     if (kind.id.startsWith('ctl.')) return 'utility';
+    // A generator is a Picture; `picture.out` and the other picture kinds stay utilities.
+    if (generatorOf(kind)) return 'picture';
     const streamIn = kind.in.some((p) => p.flow === 'stream');
     const streamOut = kind.out.some((p) => p.flow === 'stream');
     if (kind.converts) return 'routing';
@@ -379,13 +381,17 @@ function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
 
 /**
  * About how big the Picture card draws (`CorePictureCard.tsx`): a square
- * frame 296 px wide, the words and Make, the shapes and More, and the
- * sockets of the reference pictures and of what a wire drives.
+ * frame 296 px wide, the words and Make, the shapes and More, and above the
+ * frame the sockets of the reference pictures and of what a wire drives. The
+ * picture's own sockets (`picture`, `said`) sit on the frame's right edge and
+ * take no row.
  */
 function pictureCardSize(kind: Kind, wired: readonly string[]): { width: number; height: number } {
     const generator = generatorOf(kind)!;
-    const sockets = Math.max(generator.images.length + wired.filter((port) => !generator.images.some((image) => image.name === port)).length, kind.out.filter((port) => !JOB_OUTPUTS.has(port.name)).length);
-    return { width: 320, height: 40 + Math.round(296 / shapeRatio('square')) + 40 + 36 + 32 * sockets + 22 * wired.length + 24 };
+    const sockets = generator.images.length + wired.filter((port) => !generator.images.some((image) => image.name === port)).length;
+    // A row of sockets is 32 px a socket, and the 12 px gap under it.
+    const socketRows = sockets ? 32 * sockets + 12 : 0;
+    return { width: 320, height: 40 + Math.round(296 / shapeRatio('square')) + 40 + 36 + socketRows + 22 * wired.length + 24 };
 }
 
 function sizeOf(model: CoreModel, id: string): { width: number; height: number } {

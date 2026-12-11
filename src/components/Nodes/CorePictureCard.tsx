@@ -27,16 +27,18 @@ import type { GraphNode } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreValue } from '../../core/useCoreValue';
-import { useCorePicture } from '../../core/useCorePicture';
+import { useCorePicture, useOnScreen } from '../../core/useCorePicture';
 import {
     allowWorkerFromApp,
     CARD_SIDE,
     claimFailures,
+    claimSwap,
     FAILURE_WORDS,
     failureKind,
     failureOf,
     failureReason,
     familyOf,
+    formatSeconds,
     generatorKinds,
     grantCommand,
     moreInputs,
@@ -82,8 +84,12 @@ const SHAPE_HINTS = { square: HINTS.pictureSquare, wide: HINTS.pictureWide, tall
 
 const MORE_GLYPH = svg(<><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" /><path d="M5.5 3v3M10.5 6.5v3M7 10v3" /></>);
 
-/** The empty frame's glyph: a picture frame drawn in text, quiet. */
-const EMPTY_GLYPH = '◇';
+/** The empty frame's glyph: a small picture, a frame with a sun and a hill line, stroke only. */
+const EMPTY_GLYPH = <svg className="core-picture-card__empty-glyph" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" data-picture-empty-glyph>
+    <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+    <circle cx="15.5" cy="9.5" r="1.8" />
+    <path d="M3.5 17l5-5.2 4 4 2.4-2.3 5.6 5.3" />
+</svg>;
 
 // ---- reading the node ---------------------------------------------------------------
 
@@ -119,8 +125,12 @@ function useTicking(on: boolean, every = 250): number {
     return now;
 }
 
-/** How long a `pixels` request may wait before the card takes it for a job that holds the engine. */
-const HELD_AFTER_MS = 300;
+/**
+ * How long a `pixels` request asked after a change of the job's inputs may
+ * wait before the card takes it for a job that holds the engine. Only such a
+ * request counts (`corePictureFeed.ts`): a slow poll is never a job.
+ */
+export const HELD_AFTER_MS = 500;
 
 interface Failure {
     kind: FailureKind;
@@ -262,8 +272,14 @@ function MoreSettings({ node, manifest, kind, generator, driven }: { node: Graph
 
 // ---- the card ---------------------------------------------------------------------------
 
-export const CorePictureCard = memo(function CorePictureCard({ node, kind, generator, manifest }: { node: GraphNode; kind: Kind; generator: Generator; manifest: PluginManifest }) {
+export const CorePictureCard = memo(function CorePictureCard({ node, kind, generator, manifest, sockets }: {
+    node: GraphNode; kind: Kind; generator: Generator; manifest: PluginManifest;
+    /** The output sockets (the picture, `said`), drawn on the picture's own row at the frame's right edge. */
+    sockets?: ReactNode;
+}) {
     const binding = useCoreRuntime((state) => state.binding);
+    const root = useRef<HTMLDivElement>(null);
+    const onScreen = useOnScreen(root);
     const data = node.data as Record<string, unknown>;
     const driven = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const prompt = textOf(data[generator.prompt.name]);
@@ -275,6 +291,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         job: generator.job,
         // A job's picture changes only with its inputs: ops say so. One whose inputs come from wires may change with no op.
         poll: generator.job && !wired ? 0 : 1000,
+        visible: onScreen,
     });
     const busyOut = useCoreValue(generator.job ? `${node.id}.busy` : null);
     const said = useCoreValue(generator.said ? `${node.id}.${generator.said.name}` : null);
@@ -327,7 +344,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     const engineHeld = waiting !== null && tick - waiting > HELD_AFTER_MS;
     const busy = making !== null || engineHeld || Number(busyOut) >= 0.5;
     const since = making ?? waiting ?? tick;
-    const seconds = Math.max(0, Math.floor((tick - since) / 1000));
+    const elapsed = formatSeconds(Math.max(0, Math.floor((tick - since) / 1000)));
 
     const run = useCallback(async (edit: () => Promise<boolean>) => {
         setFailure(null);
@@ -339,10 +356,12 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         }
     }, [feed]);
 
+    // A wire gives the words; else what is typed. With none, Make has nothing to make.
+    const words = promptFrom ? prompt : draft.replace(/\s+$/, '');
+    const hasWords = Boolean(promptFrom) || words.trim() !== '';
     const make = () => {
         if (!binding || busy) return;
-        const words = promptFrom ? prompt : draft.replace(/\s+$/, '');
-        if (!words.trim()) {
+        if (!hasWords) {
             field.current?.focus();
             return;
         }
@@ -373,7 +392,8 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     const swap = (to: string) => {
         if (!binding) return;
         void run(async () => {
-            const result = await binding.swapKind(node.id, to, 'Change generator');
+            const release = claimSwap(node.id);
+            const result = await binding.swapKind(node.id, to, 'Change generator').finally(release);
             if (!result.ok && !result.gone) {
                 const reason = result.reasons.join('; ') || `the engine refused ${to}`;
                 setFailure({ kind: failureKind(reason), reason, about: to });
@@ -403,7 +423,9 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     const status = busy ? 'busy' : shownFailure ? 'failed' : picture ? 'done' : 'empty';
     const showSaid = said && said.trim() ? said : null;
 
-    return <div className="core-picture-card" data-picture-card={node.id} data-picture-state={status} onMouseDown={(event) => event.stopPropagation()}>
+    const makeReady = Boolean(binding) && !busy && hasWords;
+    return <div ref={root} className="core-picture-card" data-picture-card={node.id} data-picture-state={status} onMouseDown={(event) => event.stopPropagation()}>
+        <div className="core-picture-card__row">
         <div className="core-picture-card__frame" style={{ aspectRatio: `${Math.max(0.5, Math.min(2, ratio))}` }} data-busy={busy || undefined}>
             {picture
                 ? <Hint hint={showSaid}><span className="core-picture-card__picture" tabIndex={showSaid ? 0 : undefined}><PictureCanvas picture={picture} label={showSaid ?? (prompt || 'Picture')} /></span></Hint>
@@ -414,10 +436,12 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                 {busy
                     ? <StatusPill status="info" hint={HINTS.pictureBusy} className="core-picture-card__pill" data-picture-busy>
                         {/* Said once to a screen reader, not every second. */}
-                        <span aria-hidden="true">{seconds} s</span><span className="sr-only">Making</span>
+                        <span aria-hidden="true">{elapsed}</span><span className="sr-only">Making</span>
                     </StatusPill>
                     : shownFailure && <FailurePill failure={shownFailure} nodeId={node.id} />}
             </div>
+        </div>
+        {sockets && <div className="core-picture-card__sockets" data-picture-sockets>{sockets}</div>}
         </div>
         <div className="core-picture-card__ask">
             <Hint {...HINTS.picturePrompt}>
@@ -433,7 +457,15 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                     onKeyDown={onKey}
                 />
             </Hint>
-            <Button variant="primary" className="core-picture-card__make" hint={HINTS.pictureMake} disabled={busy || !binding} onClick={make} data-picture-make>
+            {/* Not ready, it stays focusable (aria-disabled), so a keyboard user hears why. */}
+            <Button
+                variant="primary"
+                className="core-picture-card__make"
+                hint={busy ? HINTS.pictureBusy : hasWords ? HINTS.pictureMake : HINTS.pictureNoWords}
+                aria-disabled={!makeReady}
+                onClick={make}
+                data-picture-make
+            >
                 Make
             </Button>
         </div>

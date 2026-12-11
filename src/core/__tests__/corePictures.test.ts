@@ -7,6 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
     familyOf,
+    formatSeconds,
     failureKind,
     failureOf,
     failureReason,
@@ -22,27 +23,18 @@ import {
     shapeSize,
     upstreamOf,
 } from '../corePictures';
-import { PictureFeed, SETTLE_AGAIN_MS } from '../corePictureFeed';
+import { KEPT_PICTURES, PictureFeed, PROBE_SIDE, SETTLE_AGAIN_MS } from '../corePictureFeed';
+import { categoryOf, genericDefinition, kindTitle } from '../projection';
+import { CATEGORY_CHIP } from '../../engine/nodeStandards';
 import { hiddenInputCount, inputShown } from '../shownInputs';
-import { docFromLines, type Kind, type KindPort } from '../protocol';
+import { docFromLines, type Kind } from '../protocol';
 import type { CoreAnswer } from '../CoreSession';
 import shipped from './fixtures/kinds.json';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
-const text = (name: string, value = ''): KindPort => ({ name, flow: 'value', type: 'text', default: value });
-const picture = (name: string): KindPort => ({ name, flow: 'value', type: 'picture', default: null });
-const number = (name: string, value = 0): KindPort => ({ name, flow: 'value', type: 'number', default: value });
 
-/** A kind on the generator contract (plan section 1), as `picture.codex` will be. */
-const CODEX: Kind = {
-    id: 'picture.codex',
-    dir: null,
-    clock: 'job',
-    worker: 'python3 worker.py',
-    allowed: true,
-    in: [text('prompt'), picture('image'), picture('image2'), picture('image3'), picture('image4'), text('shape', 'square'), number('take', 1), text('model', 'gpt-image-2')],
-    out: [picture('picture'), text('said'), number('busy'), number('progress')],
-};
+/** The kind on the generator contract (plan section 1), as the engine says it (`picture.codex`, from its own branch). */
+const CODEX: Kind = KINDS.get('picture.codex')!;
 
 const pixelsOf = (width: number, height: number, fill: number) => Buffer.from(new Uint8Array(width * height * 4).fill(fill)).toString('base64');
 
@@ -82,7 +74,7 @@ describe('generators, by their ports', () => {
     it('keeps under More what the card does not draw', () => {
         const openai = KINDS.get('picture.openai')!;
         expect(moreInputs(openai, generatorOf(openai)!).map((port) => port.name)).toEqual(['model', 'url', 'wait']);
-        expect(moreInputs(CODEX, generatorOf(CODEX)!).map((port) => port.name)).toEqual(['model']);
+        expect(moreInputs(CODEX, generatorOf(CODEX)!).map((port) => port.name)).toEqual(['model', 'wait']);
     });
 
     it('shows only the reference pictures as sockets until one is wired', () => {
@@ -99,12 +91,36 @@ describe('generators, by their ports', () => {
     });
 
     it('lists the generators by family, and names each as a person knows it', () => {
-        expect(generatorKinds([...KINDS.values(), CODEX]).map((kind) => kind.id)).toEqual(['picture.codex', 'picture.comfyui', 'picture.openai']);
+        expect(generatorKinds(KINDS.values()).map((kind) => kind.id)).toEqual(['picture.codex', 'picture.comfyui', 'picture.openai']);
         expect(familyOf('picture.codex').name).toBe('ChatGPT');
         expect(familyOf('picture.banana').name).toBe('Gemini');
         expect(familyOf('picture.comfyui').name).toBe('ComfyUI');
         expect(familyOf('picture.openai').name).toBe('Images API');
         expect(familyOf('my.painter')).toEqual({ name: 'Painter', glyph: 'frame' });
+        // In menus a generator is a Picture, by its family; on the canvas, "Picture" alone.
+        expect(kindTitle(CODEX)).toBe('Picture · ChatGPT');
+        expect(kindTitle({ ...CODEX, id: 'picture.banana' })).toBe('Picture · Gemini');
+        expect(genericDefinition(CODEX).name).toBe('Picture');
+    });
+
+    it('puts a generator in the picture category, which shows no chip; other picture kinds keep theirs', () => {
+        expect(categoryOf(CODEX)).toBe('picture');
+        expect(categoryOf(KINDS.get('picture.openai'))).toBe('picture');
+        expect(CATEGORY_CHIP.picture).toBe(false);
+        for (const id of ['picture.out', 'picture.plasma', 'picture.fill']) {
+            const category = categoryOf(KINDS.get(id));
+            expect(category).toBe('utility');
+            expect(CATEGORY_CHIP[category]).toBe(true);
+        }
+    });
+
+    it('reads the contract kind as the engine gives it: shape as text, take, four pictures, said', () => {
+        const codex = generatorOf(CODEX)!;
+        expect(codex).toMatchObject({ job: true, shape: { name: 'shape', type: 'text', default: 'square' }, take: { name: 'take' }, again: { name: 'take' }, said: { name: 'said' } });
+        expect(shapeOfText(String(codex.shape!.default))).toBe('square');
+        expect(['square', 'wide', 'tall'].map(shapeOfText)).toEqual(['square', 'wide', 'tall']);
+        // Only the four pictures show as sockets; the rest is on the card or under More.
+        expect(CODEX.in.filter((port) => inputShown(CODEX.id, 'gen', port.name, () => undefined, CODEX)).map((port) => port.name)).toEqual(['image', 'image2', 'image3', 'image4']);
     });
 });
 
@@ -212,7 +228,7 @@ describe('the picture feed', () => {
             release = () => resolve({ ok: true, lines: [{ head: 'pixels', rest: 'gen.picture 0x0' }], reasons: [] });
         }));
         const feed = new PictureFeed({ request }, 'gen.picture', 256);
-        const first = feed.refresh();
+        const first = feed.refresh({ watch: true });
         await Promise.resolve();
         expect(feed.get().waitingSince).not.toBeNull();
         const second = feed.refresh();
@@ -225,6 +241,80 @@ describe('the picture feed', () => {
         await second;
         expect(request).toHaveBeenCalledTimes(2);
         expect(feed.get().waitingSince).toBeNull();
+    });
+
+    it('never takes a slow answer it was not watching for as a job: only one asked after a change says it waits', async () => {
+        let release: () => void = () => {};
+        const request = vi.fn((): Promise<CoreAnswer> => new Promise((resolve) => {
+            release = () => resolve({ ok: true, lines: [{ head: 'pixels', rest: `gen.picture 1x1 ${pixelsOf(1, 1, 3)}` }], reasons: [] });
+        }));
+        const feed = new PictureFeed({ request }, 'gen.picture', 640);
+        const poll = feed.refresh();
+        await Promise.resolve();
+        expect(feed.get().waitingSince).toBeNull();
+        release();
+        await poll;
+        const settled = feed.settle();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(feed.get().waitingSince).not.toBeNull();
+        // The echo of the card's own op settles too: it shares the settle on its way.
+        expect(feed.settle()).toBe(settled);
+        release();
+        // The old picture again: asked once more, a moment later, still watched.
+        await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+        expect(feed.get().waitingSince).not.toBeNull();
+        release();
+        expect(await settled).toBe('same');
+        expect(feed.get().waitingSince).toBeNull();
+    });
+
+    it('polls with a tiny picture first, and fetches the full one only when it changed', async () => {
+        let colour = 1;
+        const asked: string[] = [];
+        const request = vi.fn(async (line: string): Promise<CoreAnswer> => {
+            asked.push(line);
+            const side = Number(line.split(' ')[2]);
+            return { ok: true, lines: [{ head: 'pixels', rest: `gen.picture ${side}x1 ${pixelsOf(side, 1, colour)}` }], reasons: [] };
+        });
+        const feed = new PictureFeed({ request }, 'gen.picture', 640);
+        // Nothing shown yet: the full picture at once.
+        expect(await feed.refresh({ probe: true })).toBe('changed');
+        expect(asked).toEqual(['pixels gen.picture 640']);
+        // The first probe has nothing to compare with: probe and full.
+        expect(await feed.refresh({ probe: true })).toBe('same');
+        expect(asked.slice(1)).toEqual([`pixels gen.picture ${PROBE_SIDE}`, 'pixels gen.picture 640']);
+        // The same probe again: no full picture.
+        expect(await feed.refresh({ probe: true })).toBe('same');
+        expect(asked.slice(3)).toEqual([`pixels gen.picture ${PROBE_SIDE}`]);
+        colour = 2;
+        expect(await feed.refresh({ probe: true })).toBe('changed');
+        expect(asked.slice(4)).toEqual([`pixels gen.picture ${PROBE_SIDE}`, 'pixels gen.picture 640']);
+    });
+
+    it('after a reconnect or a reload, an empty answer empties the frame', async () => {
+        const session = fakeSession([`gen.picture 1x1 ${pixelsOf(1, 1, 4)}`, 'gen.picture 0x0', 'gen.picture 0x0']);
+        const feed = new PictureFeed(session, 'gen.picture', 640);
+        await feed.refresh();
+        expect(await feed.refresh()).toBe('empty');
+        expect(feed.get().picture).not.toBeNull();
+        expect(await feed.refresh({ fresh: true })).toBe('empty');
+        expect(feed.get()).toMatchObject({ picture: null, holds: 'empty' });
+        expect(new PictureFeed(session, 'gen.picture', 640).get().picture).toBeNull();
+    });
+
+    it('keeps at most a few pictures for a session, by output and side, the least recently used forgotten first', async () => {
+        const session = fakeSession([]);
+        session.request.mockImplementation(async (line: string) => ({ ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 1x1 ${pixelsOf(1, 1, 8)}` }], reasons: [] }));
+        for (let at = 0; at <= KEPT_PICTURES; at++) await new PictureFeed(session, `n${at}.picture`, 640).refresh();
+        expect(new PictureFeed(session, 'n0.picture', 640).get().picture).toBeNull();
+        expect(new PictureFeed(session, `n${KEPT_PICTURES}.picture`, 640).get().picture).not.toBeNull();
+        // A thumbnail of the same output is another picture.
+        expect(new PictureFeed(session, `n${KEPT_PICTURES}.picture`, 256).get().picture).toBeNull();
+    });
+
+    it('says the seconds, then minutes and seconds from a minute on', () => {
+        expect([0, 9, 59, 60, 65, 600, 3725].map(formatSeconds)).toEqual(['0 s', '9 s', '59 s', '1:00', '1:05', '10:00', '1:02:05']);
     });
 
     it('shows a picture a face had before at once, from what the session kept', async () => {

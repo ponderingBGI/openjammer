@@ -113,6 +113,7 @@ export const HINTS = {
     pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },
     picturePrompt: { hint: 'What to make', keys: 'Enter', explain: 'Enter makes the picture. Shift+Enter starts a new line.' },
     pictureMake: { hint: 'Make', keys: 'Enter', explain: 'Makes the picture. With the same words, it makes another take.' },
+    pictureNoWords: { hint: 'Describe a picture first', explain: 'Type what to make, then press Make.' },
     pictureBusy: { hint: 'Making', explain: 'Seconds so far. The last picture stays until the new one comes.' },
     pictureSquare: { hint: 'Square', explain: 'The next picture is square.' },
     pictureWide: { hint: 'Wide', explain: 'The next picture is wider than tall.' },

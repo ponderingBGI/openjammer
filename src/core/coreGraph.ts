@@ -1294,13 +1294,19 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         swapKind(nodeId, kind, label = 'Change kind') {
             const { holder, local } = splitStoreId(nodeId);
             return new Promise<CoreEditResult>((resolve) => {
+                // Refused here (no such node, a kind the engine does not have): said as refused, not as done.
+                let refusedHere: string | null = null;
                 const build = () => {
                     const level = scope(holder);
-                    if (!level) return [];
+                    if (!level) {
+                        refusedHere = `there is no node '${nodeId}'`;
+                        return [];
+                    }
                     const lines = swapLines(level.model, local, kind);
+                    if ('refused' in lines) refusedHere = lines.refused;
                     return 'refused' in lines ? [] : scopedLines(level.kind, lines);
                 };
-                enqueue({ build, record: true, label, answered: (result) => resolve(result) });
+                enqueue({ build, record: true, label, answered: (result) => resolve(refusedHere === null ? result : { ok: false, undo: [], reasons: [refusedHere] }) });
             });
         },
         async groupSelected() {

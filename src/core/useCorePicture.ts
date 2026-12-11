@@ -4,9 +4,9 @@
  * on screen.
  */
 
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react';
 import { useCoreRuntime } from './coreRuntime';
-import { PictureFeed, type FeedState } from './corePictureFeed';
+import { forgetPictures, PictureFeed, type FeedState } from './corePictureFeed';
 import { nodeOfOp, upstreamOf } from './corePictures';
 
 export interface PictureOptions {
@@ -18,6 +18,28 @@ export interface PictureOptions {
     job?: boolean;
     /** Ask again this often (ms) while on screen, for a picture nothing says changed (0: never). */
     poll?: number;
+    /** Whether the face is on screen ({@link useOnScreen}): a poll runs only then, and coming back asks again. */
+    visible?: boolean;
+}
+
+/**
+ * Whether an element is in the window now. The canvas keeps every card
+ * mounted, so a card scrolled or zoomed away is still there: this is what
+ * stops its poll. Without an `IntersectionObserver` (a test's DOM) it is.
+ */
+export function useOnScreen(element: RefObject<Element | null>): boolean {
+    const [shown, setShown] = useState(true);
+    useEffect(() => {
+        const target = element.current;
+        if (!target || typeof IntersectionObserver === 'undefined') return undefined;
+        const observer = new IntersectionObserver((entries) => {
+            const last = entries[entries.length - 1];
+            if (last) setShown(last.isIntersecting);
+        });
+        observer.observe(target);
+        return () => observer.disconnect();
+    }, [element]);
+    return shown;
 }
 
 const NONE: FeedState = { picture: null, holds: 'unknown', waitingSince: null, version: 0 };
@@ -33,7 +55,7 @@ const OPS_SETTLE_MS = 120;
 export function useCorePicture(ref: string | null, options: PictureOptions): { state: FeedState; feed: PictureFeed | null } {
     const session = useCoreRuntime((state) => state.binding?.session ?? null);
     const hub = useCoreRuntime((state) => state.hub);
-    const { side, node, job = false, poll = 0 } = options;
+    const { side, node, job = false, poll = 0, visible = true } = options;
     // Not closed when the face leaves: an effect may be cleaned up and run
     // again on the same feed (React's strict mode), and a feed nobody listens
     // to costs nothing. Its last picture is kept for the session either way.
@@ -45,6 +67,11 @@ export function useCorePicture(ref: string | null, options: PictureOptions): { s
         if (!feed || !session) return undefined;
         const offs: Array<() => void> = [];
         void feed.refresh();
+        // A reconnect or a reload: what was kept may be another engine's, or another patch's.
+        offs.push(session.on('loaded', () => {
+            forgetPictures(session);
+            void feed.refresh({ fresh: true });
+        }));
         // The size the output says: a picture made, emptied, or of another shape.
         if (hub) offs.push(hub.subscribe(feed.ref, () => void feed.refresh()));
         // An edit on the node or upstream of it: the picture once the engine ran it.
@@ -71,14 +98,18 @@ export function useCorePicture(ref: string | null, options: PictureOptions): { s
                 }));
             }
         }
-        if (poll > 0) {
-            const timer = setInterval(() => {
-                if (typeof document === 'undefined' || !document.hidden) void feed.refresh();
-            }, poll);
-            offs.push(() => clearInterval(timer));
-        }
         return () => offs.forEach((off) => off());
-    }, [feed, session, hub, node, job, poll]);
+    }, [feed, session, hub, node, job]);
+
+    // A poll, only while on screen: a tiny picture first, the full one only when it changed.
+    useEffect(() => {
+        if (!feed || poll <= 0 || !visible) return undefined;
+        void feed.refresh({ probe: true });
+        const timer = setInterval(() => {
+            if (typeof document === 'undefined' || !document.hidden) void feed.refresh({ probe: true });
+        }, poll);
+        return () => clearInterval(timer);
+    }, [feed, poll, visible]);
 
     return { state, feed };
 }

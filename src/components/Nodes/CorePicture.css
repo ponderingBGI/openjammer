@@ -9,6 +9,11 @@
 }
 
 /* The thumbnail beside a picture output's name, under a generic face. */
+.core-picture__thumb-box {
+    display: flex;
+    margin-left: auto;
+}
+
 .core-picture__thumb {
     width: auto;
     max-width: 120px;
