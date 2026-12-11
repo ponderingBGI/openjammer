@@ -6,7 +6,7 @@ import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { arrangementLengthTicks, formatBarBeat, timebase } from '../../song/time';
 import { buildTempoMap, sampleToTick } from '../../song/tempoMap';
-import { buildPaperSketch } from '../../song/songs/paperSketch';
+import { buildPaperSketch, buildPaperSketchForCore } from '../../song/songs/paperSketch';
 import { buildFirstLight } from '../../song/songs/firstLight';
 import { SkyBand } from './SkyBand';
 import { RulerStack } from './RulerStack';
@@ -295,7 +295,7 @@ export function ArrangementSurface({ active, visible = active, transition, songN
                          * are the product.
                          */}
                         <div className="arrangement-empty-starters">
-                            <Button variant="primary" onClick={() => useArrangementStore.getState().setArrangement({ ...buildPaperSketch(), codeNodes: undefined })}>Start from 'Paper Sketch'</Button>
+                            <Button variant="primary" onClick={() => useArrangementStore.getState().setArrangement(isCoreMode() ? buildPaperSketchForCore() : { ...buildPaperSketch(), codeNodes: undefined })}>Start from 'Paper Sketch'</Button>
                             <Button onClick={() => useArrangementStore.getState().setArrangement(buildFirstLight())}>Start from 'First Light'</Button>
                             {<Button onClick={() => {
                                 const store = useArrangementStore.getState();

@@ -70,6 +70,8 @@ export const TRACK_KIND = 'timeline.track';
 /** The voice and the output a track added on the core gets. */
 export const TRACK_VOICE_KIND = 'audio.poly';
 export const TRACK_OUT_KIND = 'audio.out';
+/** The filter a lane of a track's own strip may ask for (see `trackPatchLines`). */
+export const STRIP_FILTER_KIND = 'audio.filter';
 /** What records a track's sound. */
 export const RECORDER_KIND = 'audio.recorder';
 /** What a recorder hears: the sound card's input. */
@@ -569,6 +571,12 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
         const voice = freeId(patch, `${id}-voice`, taken);
         const pan = freeId(patch, `${id}-pan`, taken);
         const out = freeId(patch, `${id}-out`, taken);
+        // A lane of the track on `<track>-filter.<input>` asks for that filter
+        // on its strip, after the voice (a starter's lift: Paper Sketch).
+        const filter = `${id}-filter`;
+        const filtered = !patch.nodes.has(filter) && !taken.has(filter)
+            && (track.automation ?? []).some((lane) => lane.ref.startsWith(`${filter}.`));
+        if (filtered) taken.add(filter);
         lines.push(
             `node ${id} ${TRACK_KIND}`,
             `node ${voice} ${TRACK_VOICE_KIND}`,
@@ -576,7 +584,9 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             `node ${out} ${TRACK_OUT_KIND}`,
             `wire ${transport}.beat -> ${id}.clock`,
             `wire ${id}.notes -> ${voice}.notes`,
-            `wire ${voice}.audio -> ${pan}.audio`,
+            ...(filtered
+                ? [`node ${filter} ${STRIP_FILTER_KIND}`, `wire ${voice}.audio -> ${filter}.audio`, `wire ${filter}.audio -> ${pan}.audio`]
+                : [`wire ${voice}.audio -> ${pan}.audio`]),
             `wire ${pan}.audio -> ${out}.audio`,
             `wire ${id}.gain -> ${out}.volume`,
             `wire ${id}.muted -> ${out}.mute`,

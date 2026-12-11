@@ -2,6 +2,8 @@ import { test, expect, type Page } from '@playwright/test';
 import type { Arrangement } from '../src/song/types';
 import { askEngine, needsPageCore, openCoreStarter, snapshot } from './journeys/coreSupport';
 
+const openCorePaperSketch = (page: Page) => openCoreStarter(page, 'Paper Sketch');
+
 /**
  * `timeline-preview.spec.ts` on the new core, in a page. The old spec
  * watched what the page posted to the old worklet; here the page talks to
@@ -137,10 +139,24 @@ test.describe('Timeline live preview on the core', () => {
     });
 
     test("the starter's own automation lane shows, and can be moved, on the core", async ({ page }) => {
-        test.fixme(true, "Product gap: Paper Sketch's first lane names a node of the old engine (lpfChords, param 1), which the core never makes: on the core it shows as an empty band, with no curve and nothing to point it at");
-        await openCoreStarter(page, 'Paper Sketch');
+        await openCorePaperSketch(page);
         await page.getByRole('button', { name: /Show automation for/i }).first().click();
-        await expect(page.locator('.arrangement-automation__field').first()).toBeVisible();
-        await expect(page.locator('.arrangement-automation__point').first()).toBeVisible();
+        const field = page.locator('.arrangement-automation__field').first();
+        await expect(field).toBeVisible();
+        const points = field.locator('.arrangement-automation__point');
+        await expect(points.first()).toBeVisible();
+        await expect(field.locator('.arrangement-automation__curve path')).toHaveAttribute('d', /^M /);
+        // It is heard: the lift moves the cutoff of a filter on the chords' own strip.
+        await expect(page.locator('.arrangement-automation__status')).toHaveCount(0);
+        await expect.poll(async () => (await askEngine(page, 'song')).some((l) => / automation\b.*target="\S+-filter\.cutoff"/.test(l)), { timeout: 10_000 }).toBe(true);
+        await expect.poll(async () => (await askEngine(page, 'patch')).some((l) => /\bnode \S+-filter audio\.filter\b/.test(l)), { timeout: 10_000 }).toBe(true);
+        // And moved: a point drawn on it is the engine's.
+        const before = await points.count();
+        await field.dblclick({ position: { x: 60, y: 20 } });
+        await expect(points).toHaveCount(before + 1);
+        await expect.poll(async () => {
+            const lane = (await askEngine(page, 'song')).find((l) => /-filter\.cutoff/.test(l)) ?? '';
+            return (/points="([^"]*)"/.exec(lane)?.[1] ?? '').split(/\s+/).filter(Boolean).length;
+        }, { timeout: 10_000 }).toBe(before + 1);
     });
 });
