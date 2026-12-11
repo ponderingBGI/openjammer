@@ -105,38 +105,38 @@ describe('the old song, before the page opens a project', () => {
     });
 });
 
-describe('an old song that comes in after the page opened', () => {
-    /** An import held until the test lets it go, and a wait that is over at once. */
-    async function late(acted: boolean) {
-        localStorage.setItem(OLD, kept);
-        const store = memory();
-        let go: () => void = () => {};
-        const held = new Promise<void>((resolve) => (go = resolve));
-        const waits: number[] = [];
-        let page: (open: OpenPage) => void = () => {};
-        const opened = new Promise<OpenPage>((resolve) => (page = resolve));
-        const said = await carryOldSong(kinds, opened, parts(store.storage, {
-            bring: async (into, known) => {
-                await held;
-                return importOldSong(into, known);
-            },
-            wait: async (ms) => void waits.push(ms),
-        }));
-        expect(said).toBe('later');
-        expect(waits).toEqual([CARRY_WAIT_MS]);
-        // The page opened what it had: the example.
-        const first = await choose(store.storage);
-        expect(first.meta?.name).toBe('Wobble');
-        show(store.storage, first.meta!);
-        expect(useWebProject.getState().oldSong).toBe(true);
-        page({ acted: () => acted });
-        go();
-        await vi.waitFor(() => expect(localStorage.getItem(CARRIED) ?? localStorage.getItem(IMPORTED)).not.toBeNull());
-        // Whatever it does next, it has done it once the import is kept.
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        return { store, first: first.meta! };
-    }
+/** An import held until the test lets it go, and a wait that is over at once. */
+async function late(acted: boolean) {
+    localStorage.setItem(OLD, kept);
+    const store = memory();
+    let go: () => void = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    const waits: number[] = [];
+    let page: (open: OpenPage) => void = () => {};
+    const opened = new Promise<OpenPage>((resolve) => (page = resolve));
+    const said = await carryOldSong(kinds, opened, parts(store.storage, {
+        bring: async (into, known) => {
+            await held;
+            return importOldSong(into, known);
+        },
+        wait: async (ms) => void waits.push(ms),
+    }));
+    expect(said).toBe('later');
+    expect(waits).toEqual([CARRY_WAIT_MS]);
+    // The page opened what it had: the example.
+    const first = await choose(store.storage);
+    expect(first.meta?.name).toBe('Wobble');
+    show(store.storage, first.meta!);
+    expect(useWebProject.getState().oldSong).toBe(true);
+    page({ acted: () => acted });
+    go();
+    await vi.waitFor(() => expect(localStorage.getItem(CARRIED) ?? localStorage.getItem(IMPORTED)).not.toBeNull());
+    // Whatever it does next, it has done it once the import is kept.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return { store, first: first.meta! };
+}
 
+describe('an old song that comes in after the page opened', () => {
     it('never switches once the person heard or changed something; the Old song chip opens it, and no second is made', async () => {
         const { store, first } = await late(true);
         expect(reload).not.toHaveBeenCalled();
@@ -154,6 +154,19 @@ describe('an old song that comes in after the page opened', () => {
         expect(localStorage.getItem(IMPORTED)).not.toBeNull();
         expect(localStorage.getItem(CARRIED)).toBeNull();
         expect(localStorage.getItem(OLD)).toBe(kept);
+    });
+
+    it('a song kept unopened on an earlier open opens on the next one, and is not made again', async () => {
+        const { store } = await late(true);
+        const made = (await store.storage.list()).find((p) => p.name === 'Old song')!;
+        expect(localStorage.getItem(CARRIED)).toBe(made.id);
+
+        // The next open: it opens on that project, before the page shows one.
+        expect(await carryOldSong(kinds, never, parts(store.storage))).toBe('opened');
+        expect((await choose(store.storage)).meta?.id).toBe(made.id);
+        expect((await store.storage.list()).map((p) => p.name).sort()).toEqual(['Old song', 'Wobble']);
+        expect(localStorage.getItem(IMPORTED)).not.toBeNull();
+        expect(localStorage.getItem(CARRIED)).toBeNull();
     });
 
     it('is not listed until it is whole, so a page that opens meanwhile opens the example, not half of it', async () => {

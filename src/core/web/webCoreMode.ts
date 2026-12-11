@@ -9,7 +9,7 @@ import { logger } from '../../utils/log';
 import { openCoreMode, type CoreGraphBinding } from '../coreGraph';
 import type { Kind } from '../protocol';
 import { startWebCore, type WebCore } from './webCore';
-import { importOldSong, keepCarried, markImported, oldSongWaiting } from './webImportOld';
+import { carriedProject, importOldSong, keepCarried, markImported, oldSongWaiting } from './webImportOld';
 import { useWebProject } from './webProjectStore';
 import { rememberProject } from './webProjects';
 import { opfsStorage, type ProjectMeta, type ProjectStorage } from './webStorage';
@@ -77,7 +77,8 @@ const pageParts: CarryParts = {
  * the page opens what it has and the import goes on. When it ends, the page
  * switches to it only if the person neither heard nor changed anything yet;
  * else nothing moves under their hands: the project stays made, unopened, and
- * the `Old song` chip opens it when they choose. The old data is only read.
+ * the `Old song` chip opens it when they choose (and the next open opens it,
+ * rather than making another). The old data is only read.
  * When another tab is bringing it in, when the page may keep no files, or
  * when it fails, nothing changes and the chip stays, to try again.
  *
@@ -92,7 +93,15 @@ export async function carryOldSong(kinds: () => Promise<ReadonlyMap<string, Kind
             // Another tab may be bringing it in, or have brought it in already.
             if (!held || !parts.waiting()) return;
             try {
-                made = await parts.bring(await parts.storage(), await kinds());
+                const into = await parts.storage();
+                // Made on an earlier open while the person played: that one opens, no second is made.
+                const carried = carriedProject();
+                const kept = carried ? (await into.list()).find((p) => p.id === carried) : undefined;
+                if (kept) {
+                    made = kept;
+                    return;
+                }
+                made = await parts.bring(into, await kinds());
             } catch (error) {
                 log.warn(`the old song was not brought in: ${error instanceof Error ? error.message : String(error)}`);
             }
