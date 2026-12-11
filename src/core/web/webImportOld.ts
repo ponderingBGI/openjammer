@@ -23,8 +23,10 @@ import { reportHasGaps } from '../../components/Dialogs/importReportStore';
 import { startText } from './webProjects';
 import type { ProjectMeta, ProjectStorage } from './webStorage';
 
-/** Set once the old song was brought in, so it is offered once. */
+/** Set once the old song was brought in and opened, so it is offered once. */
 export const IMPORTED = 'openjammer:core-web-imported';
+/** The project the old song was made into but not opened, since the person was playing: the `Old song` chip opens it. */
+export const CARRIED = 'openjammer:core-web-carried';
 const GRAPH = 'openjammer-graph-v2';
 const EMERGENCY = 'openjammer-emergency-backup';
 
@@ -103,12 +105,36 @@ export interface OldSongSource {
     tab?: TabStore | null;
 }
 
+/** The old song is brought in, as the project the page opens now: it is not offered again. */
+export function markImported(): void {
+    try {
+        localStorage.setItem(IMPORTED, String(Date.now()));
+        localStorage.removeItem(CARRIED);
+    } catch {
+        // Offered again next time; bringing it in twice makes a second project, nothing is lost.
+    }
+}
+
+/** The old song was made into project `id`, which is not open: the chip opens it rather than making another. */
+export function keepCarried(id: string): void {
+    try {
+        localStorage.setItem(CARRIED, id);
+    } catch {
+        // The chip brings it in again: a second project, nothing lost.
+    }
+}
+
+/** The project the old song was made into and not opened, if any. */
+export function carriedProject(get: (key: string) => string | null = read): string | null {
+    return get(CARRIED);
+}
+
 /**
  * Make a new project of the old song: its patch, layout and song as the
  * project's start (`start.json`), its samples and takes in the project's
- * folder. Resolves to the new project; the caller opens it. Marks the old
- * song brought in. What could not come is kept in the tab for the project
- * to show when it opens (`importReportFor`).
+ * folder. Resolves to the new project; the caller opens it, and marks the
+ * old song brought in once it does (`markImported`). What could not come is
+ * kept in the tab for the project to show when it opens (`importReportFor`).
  */
 export async function importOldSong(storage: ProjectStorage, kinds: ReadonlyMap<string, Kind>, from: OldSongSource = {}): Promise<ProjectMeta> {
     const old = oldSong(from.get);
@@ -118,15 +144,12 @@ export async function importOldSong(storage: ProjectStorage, kinds: ReadonlyMap<
     const sample = from.sample ?? library!.librarySample;
     const sound = from.sound ?? library!.librarySound;
     const made = await importOldProject(old, kinds, { sample, sound });
-    const meta = await storage.create(old.name);
-    for (const blob of made.blobs) await storage.writeBlob(meta.id, blob.hash, blob.bytes);
     const text = (lines: readonly string[]) => (lines.length ? `${lines.join('\n')}\n` : '');
-    await storage.writeNote(meta.id, 'start.json', startText({ patch: text(made.patch), layout: text(made.layout), summary: 'Imported', ...(made.song.length ? { song: text(made.song) } : {}) }));
-    try {
-        localStorage.setItem(IMPORTED, String(Date.now()));
-    } catch {
-        // Offered again next time; bringing it in twice makes a second project, nothing is lost.
-    }
+    // Listed once whole: a tab that opens meanwhile never opens it without its start, nor starts its log.
+    const meta = await storage.create(old.name, async (id) => {
+        for (const blob of made.blobs) await storage.writeBlob(id, blob.hash, blob.bytes);
+        await storage.writeNote(id, 'start.json', startText({ patch: text(made.patch), layout: text(made.layout), summary: 'Imported', ...(made.song.length ? { song: text(made.song) } : {}) }));
+    });
     // What did not come is said once the project opens (`importReportFor`), as the File menu's import says it.
     if (reportHasGaps(made.report)) {
         try {

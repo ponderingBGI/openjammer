@@ -19,7 +19,7 @@ import type { Stamped } from './webLog';
 import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
 import { useWebProject } from './webProjectStore';
 import { opfsStorage, type ProjectMeta } from './webStorage';
-import { importOldSong, importReportFor, oldSongWaiting } from './webImportOld';
+import { carriedProject, importOldSong, importReportFor, markImported, oldSongWaiting } from './webImportOld';
 import { useImportReport } from '../../components/Dialogs/importReportStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
@@ -29,7 +29,8 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { SongStart } from './webSongStart';
 import { songBeingRead } from '../coreSong';
 import { setRenderSource } from './webRender';
-import { soundDecoder } from './webDecode';
+import { engineKinds, soundDecoder } from './webDecode';
+import type { Kind } from '../protocol';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
 
 /** The patch a page's first project starts with, and that project's name. */
@@ -50,6 +51,8 @@ export interface WebCore {
     drained(): Promise<void>;
     /** Whether the page's audio runs (a browser waits for a touch on the page). */
     running(): boolean;
+    /** Whether the person may have heard it or changed it: its audio ran, or an edit was taken. */
+    acted(): boolean;
     close(): void;
 }
 
@@ -71,11 +74,20 @@ function folder(): string {
     return new URL('core-web/', base).href;
 }
 
-export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
+/**
+ * What runs before the project is chosen, while the page still shows the
+ * engine starting: given a way to ask the engine's kinds, it may make a
+ * project and remember it, and that one opens (`webCoreMode.ts`).
+ */
+export type BeforeOpen = (kinds: () => Promise<Map<string, Kind>>) => Promise<unknown>;
+
+export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen): Promise<WebCore> {
     const bundle: WebBundle = await loadBundle(folder(), example, undefined, corePin());
     // Copies for the second engine, which decodes sounds (`webDecode.ts`) and renders (`webRender.ts`): the first ones go to the audio thread.
     const engineBytes = bundle.engine.slice(0);
     const kindsKept = bundle.kinds.map((kind) => (kind.module ? { ...kind, module: kind.module.slice(0) } : kind));
+    // Before any sound or project: nothing plays yet, so nothing is cut. The kinds are asked of the kept copy, which stays whole.
+    await before?.(() => engineKinds(engineBytes, kindsKept));
     const decoder = soundDecoder(engineBytes);
     const context = new AudioContext({ latencyHint: 'interactive' });
     await context.audioWorklet.addModule(processorUrl);
@@ -86,6 +98,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     const ended = new Promise<string>((resolve) => (endEngine = resolve));
     const latencyMs = () => ((context.baseLatency ?? 0) + (context.outputLatency ?? 0)) * 1000;
     const word = makeWord();
+    let acted = false;
 
     const project = await chooseProject({
         storage: opfsStorage,
@@ -186,6 +199,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
                 answers.get(said.ask)?.(said);
                 answers.delete(said.ask);
             } else if (said.type === 'keep' && said.stamped) {
+                acted = true;
                 writer?.keep(said.stamped);
                 keeper?.edited(said.stamped.song?.length ? songStart.take() : undefined);
             } else if (said.type === 'snapshot' && said.patch !== undefined && said.layout !== undefined) {
@@ -221,6 +235,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
 
     const tell = () => {
         const running = context.state === 'running';
+        if (running) acted = true;
         node.port.postMessage({ type: 'sound', running, latencyMs: latencyMs() });
         // The page's own sound: an update must not reload a page that plays (`PwaUpdatePrompt`).
         useWebProject.setState({ sounding: running });
@@ -263,6 +278,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
         project,
         drained: () => writer?.drained() ?? Promise.resolve(),
         running: () => context.state === 'running',
+        acted: () => acted,
         close() {
             window.removeEventListener('pagehide', spill);
             keeper?.stop();
@@ -442,9 +458,17 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
                   back: (id) => (keeper ? keeper.back(id) : readOnly()),
                   createFrom: async (name) => go((await projectFromExample(storage, await loadExample(folder(), name, undefined, corePin()))).id),
                   importOld: async () => {
+                      // Made already while the person played (`webCoreMode.ts`): that one opens, no second is made.
+                      const carried = carriedProject();
+                      if (carried && (await storage.list()).some((p) => p.id === carried)) {
+                          markImported();
+                          return go(carried);
+                      }
                       const kinds = useCoreRuntime.getState().binding?.session.kinds;
                       if (!kinds?.size) throw new Error('the engine has not said its kinds yet');
-                      await go((await importOldSong(storage, kinds)).id);
+                      const made = await importOldSong(storage, kinds);
+                      markImported();
+                      await go(made.id);
                   },
               }
             : null,

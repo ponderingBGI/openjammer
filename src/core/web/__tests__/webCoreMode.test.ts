@@ -1,6 +1,8 @@
 /**
  * A returning visitor's work on the page's engine: the song this browser kept
- * on the old engine comes in by itself, once, and the old data is only read.
+ * on the old engine comes in by itself, once, before the page opens a
+ * project, so it opens on it; one that comes late never moves the page under
+ * the person's hands. The old data is only read.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,22 +11,40 @@ import { useCoreRuntime } from '../../coreRuntime';
 import { useLogStore } from '../../../store/logStore';
 import type { CoreGraphBinding } from '../../coreGraph';
 import { showProject } from '../webCore';
-import { carryOldSong } from '../webCoreMode';
-import { IMPORTED } from '../webImportOld';
+import { carryOldSong, CARRY_WAIT_MS, type CarryParts, type OpenPage } from '../webCoreMode';
+import { CARRIED, IMPORTED, importOldSong, oldSongWaiting } from '../webImportOld';
 import { useWebProject } from '../webProjectStore';
-import type { ProjectChoice } from '../webProjects';
+import { REMEMBERED, chooseProject, rememberProject, rememberedProject, type ProjectChoice } from '../webProjects';
+import type { ProjectMeta, ProjectStorage } from '../webStorage';
 import { memory } from './memoryStorage';
 
 const OLD = 'openjammer-graph-v2';
 const kept = JSON.stringify({ state: { nodes: [['a', { id: 'a', type: 'oscillator', position: { x: 0, y: 0 }, data: {} }]], connections: [] }, version: 2 });
-const free = (_name: string, then: (held: boolean) => Promise<void>) => then(true);
+const KINDS = new Map<string, Kind>([['audio.out', { id: 'audio.out', dir: null, in: [], out: [] }]]);
+const kinds = async () => KINDS;
+const never = new Promise<never>(() => {});
 
-async function opened(readOnly = false) {
-    const store = memory();
-    const meta = await store.storage.create('Song 1');
-    const project: ProjectChoice = { storage: store.storage, meta, start: { log: { patch: [], layout: [] } }, readOnly, recent: [meta], versions: '', logBytes: 0 };
+/** This browser's parts, on a storage in memory; the wait for the old song never ends unless a test says so. */
+function parts(storage: ProjectStorage, more: Partial<CarryParts> = {}): CarryParts {
+    return {
+        waiting: () => oldSongWaiting(),
+        storage: async () => storage,
+        bring: (into, known) => importOldSong(into, known),
+        lock: (_name, then) => then(true),
+        remember: rememberProject,
+        wait: () => never,
+        ...more,
+    };
+}
+
+/** The page's engine start, choosing its project as `startWebCore` does: the example only when there is none. */
+const choose = (storage: ProjectStorage) =>
+    chooseProject({ storage: async () => storage, example: { name: 'Wobble', patch: '' }, remembered: rememberedProject, remember: rememberProject, lock: async () => true });
+
+/** The page with a project open, as `startWebCore` shows it. */
+function show(storage: ProjectStorage, meta: ProjectMeta) {
+    const project: ProjectChoice = { storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [], versions: '', logBytes: 0 };
     showProject(project, null, null, [], []);
-    return store;
 }
 
 let reload: ReturnType<typeof vi.fn>;
@@ -33,8 +53,7 @@ beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
     useWebProject.setState({ name: null, save: null, actions: null, oldSong: false });
-    const kinds = new Map<string, Kind>([['audio.out', { id: 'audio.out', dir: null, in: [], out: [] }]]);
-    useCoreRuntime.setState({ binding: { session: { kinds } } as unknown as CoreGraphBinding });
+    useCoreRuntime.setState({ binding: { session: { kinds: KINDS } } as unknown as CoreGraphBinding });
     reload = vi.fn();
     vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, reload } as Location);
 });
@@ -44,53 +63,119 @@ afterEach(() => {
     useCoreRuntime.setState({ binding: null });
 });
 
-describe('the old song on the first open', () => {
-    it('comes in by itself as a project of its own, once, and opens; the old data is left as it was', async () => {
+describe('the old song, before the page opens a project', () => {
+    it('is brought in first, so the page opens on it: no example made, no reload; once; the old data left as it was', async () => {
         localStorage.setItem(OLD, kept);
-        const store = await opened();
-        expect(useWebProject.getState().oldSong).toBe(true);
+        const store = memory();
 
-        expect(await carryOldSong(false, free)).toBe(true);
-        const projects = await store.storage.list();
-        expect(projects.map((p) => p.name).sort()).toEqual(['Old song', 'Song 1']);
-        const made = projects.find((p) => p.name === 'Old song')!;
-        expect(JSON.parse(store.notes.get(`${made.id}/start.json`)!).summary).toBe('Imported');
-        // The page opens it: the new project is the one remembered, by a reload.
-        expect(reload).toHaveBeenCalledOnce();
+        expect(await carryOldSong(kinds, never, parts(store.storage))).toBe('opened');
+        const choice = await choose(store.storage);
+        expect(choice.meta?.name).toBe('Old song');
+        expect(choice.firstSummary).toBe('Imported');
+        // The only project: the example was never made for this visitor, so it is in no list.
+        expect((await store.storage.list()).map((p) => p.name)).toEqual(['Old song']);
+        expect(reload).not.toHaveBeenCalled();
         expect(localStorage.getItem(OLD)).toBe(kept);
         expect(localStorage.getItem(IMPORTED)).not.toBeNull();
 
         // The next open does not bring it again.
-        await opened();
-        expect(useWebProject.getState().oldSong).toBe(false);
-        expect(await carryOldSong(false, free)).toBe(false);
-        expect(reload).toHaveBeenCalledOnce();
+        expect(await carryOldSong(kinds, never, parts(store.storage))).toBe('none');
+        expect((await store.storage.list()).map((p) => p.name)).toEqual(['Old song']);
     });
 
-    it('does nothing with no old song, in a read-only tab, or when another tab holds the lock', async () => {
-        const store = await opened();
-        expect(await carryOldSong(false, free)).toBe(false);
+    it('does nothing with no old song, when another tab holds the lock or brought it in, or when storage is refused or the kinds cannot be read', async () => {
+        const store = memory();
+        expect(await carryOldSong(kinds, never, parts(store.storage))).toBe('none');
 
         localStorage.setItem(OLD, kept);
-        await opened(true);
-        expect(await carryOldSong(true, free)).toBe(false);
-        await opened();
-        expect(await carryOldSong(false, (_name, then) => then(false))).toBe(false);
-        // Brought in by another tab since this one opened.
-        expect(await carryOldSong(false, free, () => false)).toBe(false);
-        expect(reload).not.toHaveBeenCalled();
-        expect((await store.storage.list()).map((p) => p.name)).toEqual(['Song 1']);
-        expect(localStorage.getItem(IMPORTED)).toBeNull();
-    });
+        expect(await carryOldSong(kinds, never, parts(store.storage, { lock: (_name, then) => then(false) }))).toBe('none');
+        let asked = 0;
+        // Brought in by another tab while this one waited for the lock.
+        expect(await carryOldSong(kinds, never, parts(store.storage, { waiting: () => ++asked === 1 }))).toBe('none');
+        expect(await carryOldSong(kinds, never, parts(store.storage, { storage: () => Promise.reject(new Error('no storage in a private window')) }))).toBe('none');
+        expect(await carryOldSong(() => Promise.reject(new Error('no worker')), never, parts(store.storage))).toBe('none');
 
-    it('leaves the Old song chip to try again when it fails', async () => {
-        localStorage.setItem(OLD, kept);
-        await opened();
-        useCoreRuntime.setState({ binding: null });
-        expect(await carryOldSong(false, free)).toBe(false);
-        expect(useWebProject.getState().oldSong).toBe(true);
+        // The page then opens as it would have: the example, usable, and the chip to try again.
+        expect((await store.storage.list()).map((p) => p.name)).toEqual([]);
+        expect((await choose(store.storage)).meta?.name).toBe('Wobble');
         expect(localStorage.getItem(IMPORTED)).toBeNull();
         expect(localStorage.getItem(OLD)).toBe(kept);
-        expect(useLogStore.getState().entries.some((e) => e.scope === 'core' && e.message.startsWith('the old song was not brought in'))).toBe(true);
+        expect(useLogStore.getState().entries.some((e) => e.scope === 'core' && e.message.startsWith('the old song was not brought in: no storage'))).toBe(true);
+        expect(reload).not.toHaveBeenCalled();
+    });
+});
+
+describe('an old song that comes in after the page opened', () => {
+    /** An import held until the test lets it go, and a wait that is over at once. */
+    async function late(acted: boolean) {
+        localStorage.setItem(OLD, kept);
+        const store = memory();
+        let go: () => void = () => {};
+        const held = new Promise<void>((resolve) => (go = resolve));
+        const waits: number[] = [];
+        let page: (open: OpenPage) => void = () => {};
+        const opened = new Promise<OpenPage>((resolve) => (page = resolve));
+        const said = await carryOldSong(kinds, opened, parts(store.storage, {
+            bring: async (into, known) => {
+                await held;
+                return importOldSong(into, known);
+            },
+            wait: async (ms) => void waits.push(ms),
+        }));
+        expect(said).toBe('later');
+        expect(waits).toEqual([CARRY_WAIT_MS]);
+        // The page opened what it had: the example.
+        const first = await choose(store.storage);
+        expect(first.meta?.name).toBe('Wobble');
+        show(store.storage, first.meta!);
+        expect(useWebProject.getState().oldSong).toBe(true);
+        page({ acted: () => acted });
+        go();
+        await vi.waitFor(() => expect(localStorage.getItem(CARRIED) ?? localStorage.getItem(IMPORTED)).not.toBeNull());
+        // Whatever it does next, it has done it once the import is kept.
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return { store, first: first.meta! };
+    }
+
+    it('never switches once the person heard or changed something; the Old song chip opens it, and no second is made', async () => {
+        const { store, first } = await late(true);
+        expect(reload).not.toHaveBeenCalled();
+        expect(sessionStorage.getItem(REMEMBERED)).toBe(first.id);
+        // Not done: the chip stays, and opens the project already made.
+        expect(localStorage.getItem(IMPORTED)).toBeNull();
+        expect(useWebProject.getState().oldSong).toBe(true);
+        const made = (await store.storage.list()).find((p) => p.name === 'Old song')!;
+        expect(localStorage.getItem(CARRIED)).toBe(made.id);
+
+        await useWebProject.getState().actions!.importOld();
+        expect(reload).toHaveBeenCalledOnce();
+        expect(sessionStorage.getItem(REMEMBERED)).toBe(made.id);
+        expect((await store.storage.list()).map((p) => p.name).sort()).toEqual(['Old song', 'Wobble']);
+        expect(localStorage.getItem(IMPORTED)).not.toBeNull();
+        expect(localStorage.getItem(CARRIED)).toBeNull();
+        expect(localStorage.getItem(OLD)).toBe(kept);
+    });
+
+    it('is not listed until it is whole, so a page that opens meanwhile opens the example, not half of it', async () => {
+        localStorage.setItem(OLD, kept);
+        const store = memory();
+        const write = store.storage.writeNote.bind(store.storage);
+        const listed: string[][] = [];
+        store.storage.writeNote = async (id, name, text) => {
+            listed.push((await store.storage.list()).map((p) => p.name));
+            return write(id, name, text);
+        };
+        const made = await importOldSong(store.storage, KINDS);
+        expect(listed).toEqual([[]]);
+        expect((await store.storage.list()).map((p) => p.id)).toEqual([made.id]);
+    });
+
+    it('opens it when the person has not heard or changed anything yet', async () => {
+        const { store } = await late(false);
+        const made = (await store.storage.list()).find((p) => p.name === 'Old song')!;
+        expect(reload).toHaveBeenCalledOnce();
+        expect(sessionStorage.getItem(REMEMBERED)).toBe(made.id);
+        expect(localStorage.getItem(IMPORTED)).not.toBeNull();
+        expect(localStorage.getItem(OLD)).toBe(kept);
     });
 });

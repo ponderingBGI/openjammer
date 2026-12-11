@@ -7,20 +7,25 @@
 
 import { logger } from '../../utils/log';
 import { openCoreMode, type CoreGraphBinding } from '../coreGraph';
+import type { Kind } from '../protocol';
 import { startWebCore, type WebCore } from './webCore';
-import { oldSongWaiting } from './webImportOld';
+import { importOldSong, keepCarried, markImported, oldSongWaiting } from './webImportOld';
 import { useWebProject } from './webProjectStore';
+import { rememberProject } from './webProjects';
+import { opfsStorage, type ProjectMeta, type ProjectStorage } from './webStorage';
 
 const log = logger('core');
 
 /** The page's engine and the binding on it, once both are up. */
 export async function startWebCoreMode(): Promise<{ core: WebCore; binding: CoreGraphBinding }> {
-    const core = await startWebCore();
+    let up: (page: OpenPage) => void = () => {};
+    const opened = new Promise<OpenPage>((resolve) => (up = resolve));
+    const core = await startWebCore(undefined, (kinds) => carryOldSong(kinds, opened));
     for (const problem of core.problems) log.warn(`the engine in this page left something out: ${problem}`);
     // `url` names no address: the engine is reached through `socket`.
     const { binding, connected } = openCoreMode({ url: 'page:', word: core.word }, core.socket);
     await connected;
-    void carryOldSong(core.project.readOnly);
+    up(core);
     return { core, binding };
 }
 
@@ -34,28 +39,84 @@ const pageLock: OneAtATime = async (name, then) => {
     await locks.request(name, { ifAvailable: true }, (lock) => then(lock !== null));
 };
 
+/** How long the engine's start waits for the old song before it opens what it has. */
+export const CARRY_WAIT_MS = 3000;
+
+/** The page once its project is open: whether the person may have heard it or changed it. */
+export type OpenPage = Pick<WebCore, 'acted'>;
+
+/** What the carry-over is made of: this browser's, unless a test says otherwise. */
+export interface CarryParts {
+    waiting(): boolean;
+    storage(): Promise<ProjectStorage>;
+    bring(storage: ProjectStorage, kinds: ReadonlyMap<string, Kind>): Promise<ProjectMeta>;
+    lock: OneAtATime;
+    /** The project the engine's start opens. */
+    remember(id: string): void;
+    /** Resolves after `ms`. */
+    wait(ms: number): Promise<void>;
+}
+
+const pageParts: CarryParts = {
+    waiting: () => oldSongWaiting(),
+    storage: opfsStorage,
+    bring: (storage, kinds) => importOldSong(storage, kinds),
+    lock: pageLock,
+    remember: rememberProject,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
+
 /**
  * A returning visitor's work: the song this browser kept on the old engine is
  * brought in by itself the first time the page's engine opens, once, with the
- * importer of Import Old Song (`webImportOld.ts`); the page then opens it, and
- * says what did not come. The old data is only read. Not in a read-only tab
- * (the tab that holds the project did it), nor where the page may keep no
- * files; when it fails the `Old song` chip stays, to try again. Resolves to
- * whether it was brought in. Exported for its tests.
+ * importer of Import Old Song (`webImportOld.ts`). It runs before the project
+ * is chosen (`startWebCore`'s `before`), so the page opens on it: no example
+ * first, no reload, and no first project made of the example.
+ *
+ * When it takes longer than {@link CARRY_WAIT_MS} (slow storage, many sounds)
+ * the page opens what it has and the import goes on. When it ends, the page
+ * switches to it only if the person neither heard nor changed anything yet;
+ * else nothing moves under their hands: the project stays made, unopened, and
+ * the `Old song` chip opens it when they choose. The old data is only read.
+ * When another tab is bringing it in, when the page may keep no files, or
+ * when it fails, nothing changes and the chip stays, to try again.
+ *
+ * Resolves, for the start, to `opened` (the page opens the old song),
+ * `later` (it may still come), or `none`.
  */
-export async function carryOldSong(readOnly: boolean, lock: OneAtATime = pageLock, waiting: () => boolean = oldSongWaiting): Promise<boolean> {
-    const { oldSong, actions } = useWebProject.getState();
-    if (readOnly || !oldSong || !actions) return false;
-    let brought = false;
-    await lock('openjammer:core-web-old-song', async (held) => {
-        // Another tab may have brought it in since this one opened.
-        if (!held || !waiting()) return;
-        try {
-            await actions.importOld();
-            brought = true;
-        } catch (error) {
-            log.warn(`the old song was not brought in: ${error instanceof Error ? error.message : String(error)}`);
+export async function carryOldSong(kinds: () => Promise<ReadonlyMap<string, Kind>>, opened: Promise<OpenPage>, parts: CarryParts = pageParts): Promise<'opened' | 'later' | 'none'> {
+    if (!parts.waiting()) return 'none';
+    const brought = (async () => {
+        let made: ProjectMeta | null = null;
+        await parts.lock('openjammer:core-web-old-song', async (held) => {
+            // Another tab may be bringing it in, or have brought it in already.
+            if (!held || !parts.waiting()) return;
+            try {
+                made = await parts.bring(await parts.storage(), await kinds());
+            } catch (error) {
+                log.warn(`the old song was not brought in: ${error instanceof Error ? error.message : String(error)}`);
+            }
+        });
+        return made as ProjectMeta | null;
+    })();
+    const first = await Promise.race([brought, parts.wait(CARRY_WAIT_MS).then(() => 'late' as const)]);
+    if (first === null) return 'none';
+    if (first !== 'late') {
+        parts.remember(first.id);
+        markImported();
+        return 'opened';
+    }
+    void brought.then(async (made) => {
+        if (!made) return;
+        keepCarried(made.id);
+        const page = await opened;
+        const open = useWebProject.getState().actions?.open;
+        if (page.acted() || !open) {
+            log.info('the old song was brought in while the page played: the Old song chip opens it');
+            return;
         }
+        markImported();
+        await open(made.id).catch((error: unknown) => log.warn(`the old song was brought in but not opened: ${error instanceof Error ? error.message : String(error)}`));
     });
-    return brought;
+    return 'later';
 }
