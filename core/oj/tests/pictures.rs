@@ -3023,7 +3023,8 @@ fn agy_ended(what: &str, started: &[u32], homes: &[String]) {
 }
 
 #[test]
-fn picture_banana_in_a_served_patch_ends_agy_on_cancel_and_on_new_inputs() {
+fn picture_banana_in_a_served_patch_ends_agy_on_cancel_and_when_its_node_goes_never_on_new_inputs()
+{
     let person = AgyHome::new(
         "banana-serve",
         &std::fs::read(jpeg_fixtures().join("grey.jpg")).unwrap(),
@@ -3088,20 +3089,30 @@ fn picture_banana_in_a_served_patch_ends_agy_on_cancel_and_on_new_inputs() {
     assert_eq!(started.len(), 2, "{started:?}");
     agy_ended("cancel", &started, &homes);
 
-    // New inputs while it works: the job for the old ones ends the same way,
-    // and the job for the new ones starts once pressed.
+    // New inputs while it works: a pressed job runs on (the person paid
+    // for it), and none starts for the new ones. A cancel then ends it the
+    // same way.
     assert!(tell("set gen.take 2").ok);
     assert!(tell("make gen").ok);
     both_started(2);
     let (first, first_homes) = agy_pids(&person);
     assert!(tell("set gen.take 3").ok);
-    agy_ended("new inputs", &first[2..], &first_homes[2..]);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(
+        first[2..].iter().all(|pid| running(*pid)),
+        "new inputs stopped a pressed job: {first:?}"
+    );
+    assert!(tell("jobs").out.contains("running gen"));
     assert_eq!(agy_pids(&person).0.len(), 4, "a job ran with no press");
+    assert!(tell("cancel gen").ok);
+    agy_ended("cancel after new inputs", &first[2..], &first_homes[2..]);
+    assert_eq!(agy_pids(&person).0.len(), 4, "a job ran with no press");
+    // The node taken away while its job runs: it ends the same way.
     assert!(tell("make gen").ok);
     both_started(4);
     let (all, all_homes) = agy_pids(&person);
-    assert!(tell("cancel gen").ok);
-    agy_ended("the last cancel", &all[4..], &all_homes[4..]);
+    assert!(tell("del gen").ok);
+    agy_ended("the node taken away", &all[4..], &all_homes[4..]);
 }
 
 /// A worker that uses `group.py`, ended at once after its program started
