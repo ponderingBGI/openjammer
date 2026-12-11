@@ -15,8 +15,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The engine for a page, staged once as ci.yml's "App on the core" job stages
+  # it (`bun run build:core-web --debug`, then `check:core-web`), with the
+  # toolchain of rust-toolchain.toml and the core's cache as the Core job has
+  # them. The browser jobs below run in the Playwright image, which has no
+  # Rust: they take the staged folder as an artifact and check it again.
+  stage-core:
+    name: Stage the core for a page
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup web (Bun + install)
+        uses: ./.github/actions/setup-web
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install || rustup show
+          rustup target list --installed
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: core
+      - name: Stage the core for a page
+        run: bun run build:core-web --debug
+      - name: Check the staged core against its index
+        run: bun run check:core-web
+      - name: Hand the staged core to the browser jobs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: core-web
+          path: public/core-web/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Every journey twice: the old engine's specs (`?core=old`, e2e/journeys/J*.spec.ts)
+  # and their versions on the engine in the page (`*.core.spec.ts`, the default
+  # page of a build that holds it), in the same shards, on all three browsers.
   journeys:
     name: Journeys (${{ matrix.engine }}, shard ${{ matrix.shard }}/3)
+    needs: stage-core
     runs-on: ubuntu-latest
     # Match the Playwright package exactly and give every engine its supported,
     # reproducible Linux runtime. J7 also uses the container's ordinary eth0
@@ -52,6 +90,18 @@ jobs:
             PATH="/tmp/openjammer-bun/bin:$PATH" \
             npm_execpath=/tmp/openjammer-bun/bin/bun \
             /tmp/openjammer-bun/bin/bun install --frozen-lockfile
+      - name: Take the staged core for a page
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: core-web
+          path: public/core-web
+      # The site is built after this (playwright.config.ts's web server), so it
+      # holds the engine and its default page opens on it.
+      - name: Check the staged core against its index
+        run: |
+          env \
+            PATH="/tmp/openjammer-bun/bin:$PATH" \
+            /tmp/openjammer-bun/bin/bun run check:core-web
       - name: Run journey shard
         # Measured locally on 2026-08-17 before sharding (production build
         # included): Chromium 36.0s and Firefox 36.5s. WebKit is CI-measured
@@ -61,7 +111,7 @@ jobs:
         run: |
           env \
             PATH="/tmp/openjammer-bun/bin:$PATH" \
-            /tmp/openjammer-bun/bin/bun run test:e2e -- e2e/journeys --project=${{ matrix.engine }} --shard=${{ matrix.shard }}/3
+            /tmp/openjammer-bun/bin/bun run test:e2e -- e2e/journeys/ '\.core\.spec\.ts$' --project=${{ matrix.engine }} --shard=${{ matrix.shard }}/3
       - name: Upload traces on failure
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
