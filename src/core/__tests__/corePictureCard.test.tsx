@@ -3,7 +3,9 @@
  * step), the same words ask again through `take`, the shape goes with the
  * words, a failure is a pill of a few words with the reason on hover, a
  * generator not allowed shows the command with Copy, and the mark swaps the
- * generator in place. Few words on the card, no native tooltips.
+ * generator in place. On an engine that runs only what is pressed, Make and
+ * Enter send the words and then one press (`make <node>`), and a picture
+ * already made for the words turns take and presses again. Few words on the card, no native tooltips.
  */
 
 import type { ReactNode } from 'react';
@@ -16,7 +18,7 @@ import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import type { CoreNotice } from '../coreGraph';
 import { generatorOf } from '../corePictures';
-import { _forgetPicturesForTests } from '../corePictureFeed';
+import { _forgetPicturesForTests, SETTLE_AGAIN_MS } from '../corePictureFeed';
 import { _forgetJobsForTests, parseJobNews } from '../coreJobs';
 import { useCoreJob, useCorePicture } from '../useCorePicture';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
@@ -420,6 +422,110 @@ describe('the Picture card on an engine that says its jobs', () => {
         expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
         expect(container.querySelector('[data-picture-stop]')).toBeNull();
         expect(screen.getByRole('button', { name: 'Make' }).getAttribute('aria-disabled')).toBe('true');
+    });
+});
+
+describe('the Picture card on an engine that runs only what is pressed', () => {
+    const wait = (ms: number) => act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+    });
+    /** An engine that knows `make`: it answers each press with `making gen <what>`. */
+    function pressing(...answers: string[]) {
+        liveEngine();
+        const said = [...answers];
+        session.request.mockImplementation(async (line: string) => {
+            if (line === 'jobs') return jobsAnswer;
+            if (line.startsWith('make ')) return { ok: true, lines: [{ head: 'making', rest: `gen ${said.shift() ?? 'started'}` }], reasons: [] };
+            return emptyPixels(line);
+        });
+    }
+    // A press is followed by a settle of the picture, which asks once more a moment later: let it end here.
+    afterEach(() => wait(SETTLE_AGAIN_MS * 2));
+    const presses = () => session.request.mock.calls.filter(([line]) => line === 'make gen');
+    /** Whether every edit came before the first press. */
+    const editsFirst = () => {
+        const first = session.request.mock.calls.findIndex(([line]) => line === 'make gen');
+        const pressedAt = session.request.mock.invocationCallOrder[first]!;
+        return setInput.mock.invocationCallOrder.every((at) => at < pressedAt);
+    };
+
+    it('Make sends the words, then one press', async () => {
+        pressing('started');
+        await card(OPENAI);
+        fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        await wait(0);
+        expect(setInput).toHaveBeenCalledTimes(1);
+        expect(setInput).toHaveBeenCalledWith('gen', 'prompt', '"a lighthouse"', 'Make picture', {});
+        expect(presses()).toHaveLength(1);
+        expect(editsFirst()).toBe(true);
+    });
+
+    it('Enter does the same', async () => {
+        pressing('started');
+        await card(OPENAI);
+        fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+        fireEvent.keyDown(prompt(), { key: 'Enter' });
+        await wait(0);
+        expect(setInput).toHaveBeenCalledTimes(1);
+        expect(presses()).toHaveLength(1);
+        expect(editsFirst()).toBe(true);
+    });
+
+    it('presses with the words it has when they wait for a press, and turns no take', async () => {
+        pressing('started');
+        await card(OPENAI);
+        tell('job gen waiting press');
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        await wait(0);
+        expect(setInput).not.toHaveBeenCalled();
+        expect(presses()).toHaveLength(1);
+    });
+
+    it('turns take and presses again when the picture is for these words already', async () => {
+        pressing('done', 'started');
+        await card([...OPENAI.map((line) => `${line} take=4`)]);
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        await wait(0);
+        expect(setInput).toHaveBeenCalledTimes(1);
+        expect(setInput).toHaveBeenCalledWith('gen', 'take', '5', 'Another take');
+        expect(presses()).toHaveLength(2);
+        const [, second] = session.request.mock.calls.map(([line], at) => (line === 'make gen' ? session.request.mock.invocationCallOrder[at]! : -1)).filter((at) => at >= 0);
+        expect(setInput.mock.invocationCallOrder[0]!).toBeLessThan(second!);
+    });
+
+    it('presses once for a click that comes while the press is answered', async () => {
+        pressing('started');
+        await card(OPENAI);
+        fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        fireEvent.keyDown(prompt(), { key: 'Enter' });
+        await wait(0);
+        expect(setInput).toHaveBeenCalledTimes(1);
+        expect(presses()).toHaveLength(1);
+    });
+
+    it('turns take on an engine from before presses, which runs a job when its inputs change', async () => {
+        liveEngine();
+        session.request.mockImplementation(async (line: string) => (line === 'jobs' ? jobsAnswer
+            : line.startsWith('make ') ? { ok: false, lines: [], reasons: ["unknown request 'make' (an op, ...)"] } : emptyPixels(line)));
+        await card([...OPENAI.map((line) => `${line} take=4`)]);
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        await wait(0);
+        expect(setInput).toHaveBeenCalledWith('gen', 'take', '5', 'Another take');
+    });
+
+    it('rests while it waits for a press: no pill, no failure, Make ready, the state not busy', async () => {
+        pressing();
+        const { container } = await card(OPENAI);
+        tell('job gen waiting press');
+        await wait(0);
+        expect(container.querySelector('[data-picture-busy]')).toBeNull();
+        expect(container.querySelector('[data-picture-failure]')).toBeNull();
+        expect(container.querySelector<HTMLElement>('[data-picture-card="gen"]')!.dataset.pictureState).not.toBe('busy');
+        expect(screen.getByRole('button', { name: 'Make' }).getAttribute('aria-disabled')).toBe('false');
+        expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
     });
 });
 

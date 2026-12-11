@@ -21,7 +21,9 @@
  * what was parsed, never the line as it came. A line of any other shape, a
  * request the engine knows (`stop`, `audio mute`, `inside ...`, `keep ...`,
  * an op without a stamp), a line too long, or one with a control character,
- * is dropped and counted.
+ * is dropped and counted. Among those requests is `make <node>`, the press
+ * that runs a job which may cost this side's plan: only this side's person
+ * presses, never the other page (`core/README.md`, Jobs).
  *
  * Pure: no socket, no channel, no store. `coreRemote.ts` keeps the rates and
  * the byte counts; this module says what a line is.

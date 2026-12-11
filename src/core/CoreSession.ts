@@ -293,6 +293,8 @@ const ANSWER_HEADS = new Set([
     'rendering', 'cancelling',
     // `results <node>` answers a `result` line a kept result, `jobs` a `running` or `waiting` line a job.
     'result', 'running', 'waiting',
+    // `make <node>` answers what the press came to.
+    'making',
 ]);
 
 interface Waiting {

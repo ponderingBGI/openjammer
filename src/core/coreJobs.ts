@@ -5,6 +5,13 @@
  * that comes in while they run (`running <node> <n> [<word>]`, `waiting
  * <node>`). A node's job is stopped with `cancel <node>`.
  *
+ * **Pressed.** A kind that costs a run (`costs attempt`) runs in a served
+ * patch only when a person presses: `make <node>` ({@link CoreJobs.make}).
+ * Until then a node whose inputs no kept result answers says `job <node>
+ * waiting press` (`jobs`: `waiting <node> press`) and keeps its picture.
+ * That is a resting state, not a job: {@link CoreJobs.waitsForPress} says it,
+ * and the node has no {@link Job}.
+ *
  * **Which engine.** An engine that runs jobs beside the patch knows `jobs`;
  * an older one, which holds everything while a job runs and says no `job`
  * news, refuses it. {@link CoreJobs.live} says which (null until known): a
@@ -21,6 +28,8 @@ import { unquoteText } from './protocol';
 /** One line of `job` news, the node taken off. */
 export type JobNews =
     | { what: 'waiting' }
+    /** Its kind costs a run and nothing kept answers its inputs: it waits for `make <node>`. */
+    | { what: 'press' }
     | { what: 'started' }
     | { what: 'progress'; amount: number; word: string | null }
     | { what: 'done'; kept: boolean; seconds: number }
@@ -36,6 +45,7 @@ export function parseJobNews(rest: string): { node: string; news: JobNews } | nu
     if (!node || !what) return null;
     switch (what) {
         case 'waiting':
+            return { node, news: more[0] === 'press' ? { what: 'press' } : { what } };
         case 'started':
         case 'stopped':
             return { node, news: { what } };
@@ -65,6 +75,16 @@ export interface Job {
     word: string | null;
 }
 
+/**
+ * What a press came to (`making <node> <what>`): a job `started`, it is
+ * `waiting` for its worker or `waiting missing` for bytes, a `kept` result
+ * answered, a job for these inputs is `running` already, the picture is
+ * `done` for them already, or the inputs changed first (`waiting press`).
+ * `refused` when the engine took no press (no such job, not allowed, or an
+ * engine from before presses); `gone` without a connection.
+ */
+export type MakeOutcome = 'started' | 'waiting' | 'waiting missing' | 'kept' | 'running' | 'done' | 'waiting press' | 'failed' | 'stopped' | 'refused' | 'gone';
+
 /** What the board needs of a session. */
 export type JobsSession = Pick<CoreSession, 'request' | 'on'>;
 
@@ -73,6 +93,8 @@ const now = () => (typeof performance !== 'undefined' ? performance.now() : Date
 export class CoreJobs {
     private readonly session: JobsSession;
     private readonly jobs = new Map<string, Job>();
+    /** The nodes that wait for a press. */
+    private readonly held = new Set<string>();
     private readonly listeners = new Set<() => void>();
     private readonly ends = new Set<(node: string, end: JobEnd) => void>();
     private readonly offs: Array<() => void> = [];
@@ -111,6 +133,22 @@ export class CoreJobs {
         return () => this.ends.delete(listener);
     }
 
+    /** Whether a node waits for a press: its inputs changed, and nothing kept answers them. */
+    waitsForPress(node: string): boolean {
+        return this.held.has(node);
+    }
+
+    /** Press a node (`make <node>`): its job runs for the inputs it has once every edit asked before is in. */
+    async make(node: string): Promise<{ outcome: MakeOutcome; answer: CoreAnswer }> {
+        const answer = await this.session.request(`make ${node}`);
+        if (answer.gone) return { outcome: 'gone', answer };
+        if (!answer.ok) return { outcome: 'refused', answer };
+        const making = answer.lines.find((line) => line.head === 'making');
+        const said = making?.rest.split(' ').slice(1).join(' ') ?? '';
+        const known: readonly MakeOutcome[] = ['started', 'waiting', 'waiting missing', 'kept', 'running', 'done', 'waiting press', 'failed', 'stopped'];
+        return { outcome: known.includes(said as MakeOutcome) ? (said as MakeOutcome) : 'started', answer };
+    }
+
     /** Stop a node's job, or take it out of the line (`cancel <node>`). */
     cancel(node: string): Promise<CoreAnswer> {
         return this.session.request(`cancel ${node}`);
@@ -139,11 +177,14 @@ export class CoreJobs {
         }
         const at = now();
         const heard = new Map<string, Job>();
+        this.held.clear();
         for (const line of answer.lines) {
             const [node, amount, word] = line.rest.split(' ');
             if (!node) continue;
             const was = this.jobs.get(node);
-            if (line.head === 'waiting') {
+            if (line.head === 'waiting' && amount === 'press') {
+                this.held.add(node);
+            } else if (line.head === 'waiting') {
                 heard.set(node, { phase: 'waiting', since: was?.phase === 'waiting' ? was.since : at, amount: 0, word: null });
             } else if (line.head === 'running') {
                 heard.set(node, { phase: 'running', since: was?.phase === 'running' ? was.since : at, amount: Number(amount) || 0, word: word || null });
@@ -157,7 +198,13 @@ export class CoreJobs {
     private hear(node: string, news: JobNews): void {
         const at = now();
         const was = this.jobs.get(node);
+        if (news.what === 'press') this.held.add(node);
+        else this.held.delete(node);
         switch (news.what) {
+            case 'press':
+                // A resting state: whatever it waited for, it waits for a person now.
+                this.jobs.delete(node);
+                break;
             case 'waiting':
                 this.jobs.set(node, { phase: 'waiting', since: at, amount: 0, word: null });
                 break;

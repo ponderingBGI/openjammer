@@ -5,9 +5,15 @@
  * - The picture fills the card and keeps its shape; `said` is its hover hint.
  *   Empty, the frame shows a glyph.
  * - One field for the words and Make. Typing runs nothing; Enter or Make sets
- *   `prompt` (and the shape chosen, in the same step of undo). A job runs when
- *   its inputs change, so Make with the same words bumps `take` (or `seed`)
- *   to ask again. Shift+Enter is a new line.
+ *   `prompt` (and the shape chosen, in the same step of undo), then presses
+ *   (`make <node>`): a kind that costs a run runs only when pressed, and an
+ *   undo or a change upstream runs nothing (a kept picture still answers at
+ *   once). When the picture is for these inputs already, Make bumps `take`
+ *   (or `seed`) and presses again, for another take. An engine from before
+ *   presses runs a job when its inputs change, so there Make only edits.
+ *   Shift+Enter is a new line. Waiting for a press is a resting state: the
+ *   picture stays, Make is ready, and the takes strip rings no take while
+ *   the inputs are not those of a take.
  * - While the job runs: a soft wash over the picture and one pill with the
  *   worker's word (`asking`, `making`) beside the seconds, or "Queued" while
  *   it waits for its kind's worker. An engine that runs jobs beside the patch
@@ -419,16 +425,31 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
             }))
             : {};
         setChosenShape(null);
-        void run(async () => {
-            if (!promptFrom && words !== prompt) return binding.setInput(node.id, generator.prompt.name, quoteText(words), 'Make picture', sets);
-            const [first, ...rest] = Object.entries(sets);
-            if (first) return binding.setInput(node.id, first[0], first[1], 'Make picture', Object.fromEntries(rest));
-            // The same words and shape: the same inputs would answer the kept picture, so ask again.
+        const [first, ...rest] = Object.entries(sets);
+        const edit = !promptFrom && words !== prompt
+            ? () => binding.setInput(node.id, generator.prompt.name, quoteText(words), 'Make picture', sets)
+            : first ? () => binding.setInput(node.id, first[0], first[1], 'Make picture', Object.fromEntries(rest)) : null;
+        // The same words and shape: the same inputs would answer the kept picture, so ask again.
+        const anotherTake = () => {
             const again = generator.again;
-            if (!again) return true;
+            if (!again) return Promise.resolve(true);
             const now = numberOf(data[again.name], Number(again.default) || 0);
             const next = now + 1 > (again.max ?? Infinity) ? (again.min ?? 0) : now + 1;
             return binding.setInput(node.id, again.name, formatNumber(next), 'Another take');
+        };
+        void run(async () => {
+            if (live !== true || !jobs) return edit ? edit() : anotherTake();
+            // The edit, then one press: a kind that costs a run runs only when pressed.
+            if (edit && !(await edit())) return false;
+            const pressed = await jobs.make(node.id);
+            // An engine from before presses ran the job when its inputs changed.
+            const unknown = pressed.outcome === 'refused' && pressed.answer.reasons.some((why) => why.startsWith("unknown request 'make'"));
+            if (unknown) return edit ? true : anotherTake();
+            if (edit || pressed.outcome !== 'done') return pressed.outcome !== 'refused' && pressed.outcome !== 'gone';
+            // The picture is for these inputs already: another take, pressed.
+            if (!(await anotherTake())) return false;
+            const again = await jobs.make(node.id);
+            return again.outcome !== 'refused' && again.outcome !== 'gone';
         });
     };
 

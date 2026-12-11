@@ -98,7 +98,7 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
             throw new Error(`${error.message}\n${engineLog}`);
         });
         page = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
-        page.on('job', (node: string, heard: JobNews) => news.push(`${node} ${heard.what}${heard.what === 'progress' && heard.word ? ` ${heard.word}` : ''}`));
+        page.on('job', (node: string, heard: JobNews) => news.push(`${node} ${heard.what}${heard.what === 'progress' && heard.word ? ` ${heard.word}` : ''}${heard.what === 'done' && heard.kept ? ' kept' : ''}`));
         binding = attachCoreGraph(page);
         binding.onNotice((notice) => notices.push(notice));
         useHistoryStore.getState().clear();
@@ -124,8 +124,16 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
         render(createElement(Card, { id: 'gen' }));
         // The engine says its jobs: the card knows it from `jobs`.
         await until('the engine known to say its jobs', () => jobsOf(page).live === true);
-        // The first picture, made when the patch was opened.
+        // Its kind costs a run: opening the patch ran nothing, and the card rests, Make ready.
+        await until('it waits for a press', () => jobsOf(page).waitsForPress('gen'));
+        expect(news).not.toContain('gen started');
+        expect(pill('gen')).toBeNull();
+        expect(root('gen')!.querySelector('[data-picture-failure]')).toBeNull();
+        // Make with the words it has: one press, the first picture.
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
         await until('the first picture', () => root('gen')?.dataset.pictureState === 'done' && screen.queryByRole('img'));
+        expect(news.filter((heard) => heard === 'gen started')).toHaveLength(1);
+        expect(jobsOf(page).waitsForPress('gen')).toBe(false);
         const before = await pixels('gen.picture');
         expect(before).toMatch(/^gen\.picture 8x\d /);
 
@@ -176,6 +184,8 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
         await until('the engine known to say its jobs', () => jobsOf(page).live === true);
         // Another client's node of the same kind takes the worker first.
         expect((await page.request(`node other ${STAND_IN_KIND} prompt="a kite, slowly"`)).ok).toBe(true);
+        // Its kind costs a run: it runs once pressed.
+        expect((await page.request('make other')).ok).toBe(true);
         await until('the other job runs', () => jobsOf(page).get('other')?.phase === 'running');
         news.length = 0;
         fireEvent.change(screen.getByRole('textbox', { name: 'gen prompt' }), { target: { value: 'a lighthouse' } });
@@ -191,5 +201,52 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
         expect((await page.request('cancel other')).ok).toBe(true);
         await until('the other stopped', () => news.includes('other stopped'));
         expect(root('gen')!.querySelector('[data-picture-failure]')).toBeNull();
+    }, 90_000);
+
+    it('runs nothing when the person types, undoes or changes the words upstream; Make runs one job', async () => {
+        render(createElement(Card, { id: 'gen' }));
+        await until('the engine known to say its jobs', () => jobsOf(page).live === true);
+        await until('no job of its own', () => jobsOf(page).get('gen') === null && screen.queryByRole('button', { name: 'Make' }));
+        const field = () => screen.getByRole('textbox', { name: 'gen prompt' });
+        const started = () => news.filter((heard) => heard === 'gen started').length;
+
+        // A first picture, to come back to.
+        fireEvent.change(field(), { target: { value: 'a green field' } });
+        news.length = 0;
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        await until('the green field', () => news.includes('gen done'));
+        expect(started()).toBe(1);
+        await until('Make again', () => screen.queryByRole('button', { name: 'Make' }));
+
+        // Typing sends nothing and runs nothing.
+        news.length = 0;
+        fireEvent.change(field(), { target: { value: 'a red kite' } });
+        await act(() => wait(600));
+        expect(news.filter((heard) => heard.startsWith('gen '))).toEqual([]);
+        // Make: the words, then one press, one job.
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        await until('the red kite', () => news.includes('gen done'));
+        expect(started()).toBe(1);
+        await until('Make again', () => screen.queryByRole('button', { name: 'Make' }));
+
+        // An undo goes back to the green field, whose picture is kept: answered at once, no job.
+        news.length = 0;
+        useHistoryStore.getState().undo();
+        await until('answered from the kept picture', () => news.includes('gen done kept'));
+        expect(started()).toBe(0);
+        expect(page.patch.nodes.get('gen')!.sets.get('prompt')).toBe('"a green field"');
+
+        // Words from a text node upstream: wired, then changed there. Nothing runs; the card rests.
+        expect((await page.request('node words text.join a="a blue sea" b=""')).ok).toBe(true);
+        expect((await page.request('wire words.text -> gen.prompt')).ok).toBe(true);
+        await until('it waits for a press', () => jobsOf(page).waitsForPress('gen'));
+        expect((await page.request('set words.a "a grey sky"')).ok).toBe(true);
+        await act(() => wait(800));
+        expect(started()).toBe(0);
+        expect(jobsOf(page).waitsForPress('gen')).toBe(true);
+        expect(pill('gen')).toBeNull();
+        expect(root('gen')!.querySelector('[data-picture-failure]')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Make' }).getAttribute('aria-disabled')).not.toBe('true');
+        expect((await page.request('del words')).ok).toBe(true);
     }, 90_000);
 });

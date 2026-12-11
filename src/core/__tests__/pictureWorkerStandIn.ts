@@ -6,7 +6,12 @@
  * generator says (`starting`, `asking`, `making`, `fetching`) a quarter of
  * `pause` apart, and draws a 96 x 64 picture whose colour follows the words
  * and the take. It says `sends example` and `costs attempt`, as a paid kind
- * would, so the card's hover has something to say.
+ * would, so the card's hover has something to say and a served patch runs it
+ * only when pressed (`make <node>`).
+ *
+ * `test.refs` says neither: a kind that costs nothing, which a served patch
+ * runs whenever its inputs change, as before presses. The two keep both
+ * behaviours under test.
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -14,15 +19,14 @@ import { join } from 'node:path';
 
 export const STAND_IN_KIND = 'test.picture';
 
-/** The same stand-in with reference pictures, `image` and `image2`, which tint what it draws. */
+/** The same stand-in with reference pictures, `image` and `image2`, which tint what it draws; it costs nothing. */
 export const STAND_IN_REFS_KIND = 'test.refs';
 
-const manifest = (kind: string, images: number) => [
+const manifest = (kind: string, images: number, costs: boolean) => [
     `kind ${kind}`,
     'clock job',
     'worker python3 -B -E -s worker.py',
-    'sends example',
-    'costs attempt',
+    ...(costs ? ['sends example', 'costs attempt'] : []),
     'in  prompt value text default=""',
     'in  take   value default=1 min=0 max=1000',
     'in  pause  value default=0.4 min=0 max=60 unit=s',
@@ -82,7 +86,7 @@ export function writeStandInKind(dir: string, refs = false): string {
     const kind = refs ? STAND_IN_REFS_KIND : STAND_IN_KIND;
     const folder = join(dir, 'kinds', kind);
     mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, 'kind.oj'), manifest(kind, refs ? 2 : 0));
+    writeFileSync(join(folder, 'kind.oj'), manifest(kind, refs ? 2 : 0, !refs));
     writeFileSync(join(folder, 'worker.py'), WORKER);
     writeFileSync(join(folder, 'README.md'), 'A stand-in generator for the tests: it draws a gradient, slowly, and reaches nothing outside.\n');
     return folder;
