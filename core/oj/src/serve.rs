@@ -1260,17 +1260,6 @@ pub fn serve(
         }
     };
     player.prime();
-    // The input starts once the slow work of starting is done, so that it
-    // is not heard from a backlog, and before anything listens.
-    if let Some(Err(e)) = input.as_mut().map(crate::input::Input::start) {
-        if !lenient {
-            return Err(vec![e]);
-        }
-        let line = format!("problem the sound input: {e}: the patch hears no input");
-        eprintln!("note: {}", &line["problem ".len()..]);
-        gave_way.push(line);
-        input = None;
-    }
 
     let at = meeting_point(path);
     let secret = if options.tcp.is_some() || cfg!(not(unix)) {
@@ -1387,9 +1376,29 @@ pub fn serve(
         _serving: serving,
     };
     service.want_midi();
+    sound::start_as_tests_ask();
     // The ring is filled before the device starts, so that it starts with
     // sound and not with an underrun.
     service.play(None);
+    // The input starts once that fill is made, just before the device
+    // starts. The fill is made at once, far faster than any input takes,
+    // so one started earlier would be read dry by it, a block short at
+    // start-up; started here the fill hears silence, and the input is
+    // heard from its first frame at the pace the device plays. Nothing
+    // was heard from it yet if it cannot start.
+    if let Some(Err(e)) = service.input.as_mut().map(crate::input::Input::start) {
+        if !lenient {
+            let _ = std::fs::remove_file(&at);
+            if options.ws.is_some() {
+                let _ = std::fs::remove_file(&web);
+            }
+            return Err(vec![e]);
+        }
+        let line = format!("problem the sound input: {e}: the patch hears no input");
+        eprintln!("note: {}", &line["problem ".len()..]);
+        service.gave_way.push(line);
+        service.input = None;
+    }
     if let Some(sound) = &mut service.sound {
         if !sound.waiting() {
             // Started before the ring was filled.
