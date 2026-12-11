@@ -798,6 +798,42 @@ fn a_served_worker_runs_one_job_at_a_time_and_a_waiting_job_can_be_stopped() {
 }
 
 #[test]
+fn a_job_inside_a_group_is_named_as_the_canvas_names_it() {
+    // The Picture card of `gen` inside the node `box` is `box/gen`: the
+    // engine's news, its `jobs` and `cancel` name it the same way.
+    let place = Place::new("group");
+    place.write(
+        "kinds/group.box/kind.oj",
+        "kind group.box\nin words value text default=\"\" -> gen.prompt\n",
+    );
+    place.write("kinds/group.box/patch.oj", "node gen test.paint pause=20\n");
+    place.write("kinds/group.box/README.md", "A group for the tests.\n");
+    let patch = place.write("g.oj", "node box group.box words=\"boat\"\n");
+    let serving = Serving::start(&place, &patch);
+    // Allowed once the patch runs, so the listener hears the job from its start.
+    let listening = serving.listen(&place, "jobs", 6.0);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(place.oj(&["grant", "test.paint", &patch]).ok);
+    until("the job inside runs", || {
+        serving
+            .tell(&place, "jobs")
+            .out
+            .contains("running box/gen 0.100 asking")
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let stopped = serving.tell(&place, "cancel box/gen");
+    assert!(stopped.ok, "{}", stopped.out);
+    let said = heard(listening);
+    for part in [
+        "job box/gen started",
+        "job box/gen progress 0.100 asking",
+        "job box/gen stopped",
+    ] {
+        assert!(said.contains(part), "{part} is not in {said}");
+    }
+}
+
+#[test]
 fn inputs_that_change_while_a_job_runs_ask_once_and_going_back_asks_nothing() {
     let place = Place::new("back");
     let patch = place.write("s.oj", "node gen test.paint prompt=\"boat\" pause=0.1\n");
