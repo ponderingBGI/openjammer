@@ -61,7 +61,9 @@ jobs:
     # interface, exposed by the explicit preview host in playwright.config.ts.
     container:
       image: mcr.microsoft.com/playwright@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a # v1.61.0-noble
-      options: --user pwuser
+      # Root only for the one step that installs a sound server; every other
+      # step runs as the image's pwuser, as before.
+      options: --user root
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +73,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The container has no sound card. Chromium plays into nothing; Firefox
+      # does not: its AudioContext stays suspended and resume() never settles
+      # (Mozilla bug 1928019), so the engine in the page never runs. A
+      # PulseAudio server with no hardware gives a null sink, which is enough.
+      - name: Give the browsers a sound server
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends pulseaudio
+          chown -R pwuser:pwuser "$GITHUB_WORKSPACE" "$HOME"
       - name: Setup web (Bun + install)
+        shell: runuser -u pwuser -- bash -e {0}
         env:
           # npm registry integrity for @oven/bun-linux-x64@1.3.14, decoded to hex.
           BUN_TARBALL_SHA512: ece55300abf07cf9926c85751e974ea15571e5545ce36ec6b8f3e77bddcdeaf93879004f21df675e664387dff319a28f75b56356d41265a7d6428523c77f14b7
@@ -98,6 +110,7 @@ jobs:
       # The site is built after this (playwright.config.ts's web server), so it
       # holds the engine and its default page opens on it.
       - name: Check the staged core against its index
+        shell: runuser -u pwuser -- bash -e {0}
         run: |
           env \
             PATH="/tmp/openjammer-bun/bin:$PATH" \
@@ -106,9 +119,12 @@ jobs:
         # Measured locally on 2026-08-17 before sharding (production build
         # included): Chromium 36.0s and Firefox 36.5s. WebKit is CI-measured
         # because this workstation lacks libwoff2dec.so.1.0.2.
+        shell: runuser -u pwuser -- bash -e {0}
         env:
           OJ_E2E_ALL_BROWSERS: '1'
         run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl info | grep -E 'Server Name|Default Sink'
           env \
             PATH="/tmp/openjammer-bun/bin:$PATH" \
             /tmp/openjammer-bun/bin/bun run test:e2e -- e2e/journeys/ '\.core\.spec\.ts$' --project=${{ matrix.engine }} --shard=${{ matrix.shard }}/3

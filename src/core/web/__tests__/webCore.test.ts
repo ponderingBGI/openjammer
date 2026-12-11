@@ -6,7 +6,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { projectSavers, showProject } from '../webCore';
+import { projectSavers, showProject, startOnTouch } from '../webCore';
 import { useWebProject } from '../webProjectStore';
 import { ProjectWriter, spilledProject, unspillProject, type ProjectChoice, type SaveState } from '../webProjects';
 import { memory } from './memoryStorage';
@@ -112,5 +112,37 @@ describe('projectSavers', () => {
         expect(writer).toBeNull();
         await desk.put('ab'.repeat(32), new Uint8Array(4));
         expect(store.blobsOf(meta.id).size).toBe(0);
+    });
+});
+
+describe('startOnTouch', () => {
+    function suspended() {
+        const context = { state: 'suspended' as AudioContextState, resume: vi.fn(() => Promise.resolve()) };
+        return context;
+    }
+
+    it('asks for the sound at once, and again on a tap\'s pointerup, touchend and click, where a finger gives the page activation', () => {
+        const context = suspended();
+        const target = new EventTarget();
+        const stop = startOnTouch(context, () => undefined, target as unknown as Window);
+        expect(context.resume).toHaveBeenCalledTimes(1);
+        for (const name of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) target.dispatchEvent(new Event(name));
+        expect(context.resume).toHaveBeenCalledTimes(6);
+        stop();
+        target.dispatchEvent(new Event('pointerup'));
+        expect(context.resume).toHaveBeenCalledTimes(6);
+    });
+
+    it('asks nothing of a context that already plays, and says when the browser answered', async () => {
+        const context = suspended();
+        const said = vi.fn();
+        const target = new EventTarget();
+        startOnTouch(context, said, target as unknown as Window);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(said).toHaveBeenCalledTimes(1);
+        context.state = 'running';
+        target.dispatchEvent(new Event('click'));
+        expect(context.resume).toHaveBeenCalledTimes(1);
     });
 });

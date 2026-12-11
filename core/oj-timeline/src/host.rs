@@ -21,7 +21,7 @@ use crate::take::{peaks, Kept};
 use oj_core::{
     Engine, Event, Io, KindSpec, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The `timeline.track` nodes of a program, each with the transport it
 /// follows, and whether its `notes` output leads anywhere. `is_track` and
@@ -35,26 +35,29 @@ pub fn tracks(
     is_track: &dyn Fn(u32) -> bool,
     is_transport: &dyn Fn(u32) -> bool,
 ) -> Vec<(String, Option<String>, bool)> {
-    let read = |slot: Slot| {
-        slot != Slot::Event(NO_EVENTS)
-            && program
-                .all_steps()
-                .any(|step| step.ins.iter().any(|input| input.slot == slot))
-    };
+    // Looked up once for all tracks, so that a patch of many tracks is
+    // planned in a time in proportion to it.
+    let read: HashSet<Slot> = (program.all_steps())
+        .flat_map(|step| step.ins.iter().map(|input| input.slot))
+        .filter(|slot| *slot != Slot::Event(NO_EVENTS))
+        .collect();
+    let mut beats: HashMap<Slot, u32> = HashMap::new();
+    for t in program.all_steps().filter(|t| is_transport(t.kind)) {
+        if let Some(&beat) = t.outs.first() {
+            // The first transport of a beat, as it is found in order.
+            beats.entry(beat).or_insert(t.node);
+        }
+    }
     program
         .all_steps()
         .filter(|step| is_track(step.kind))
         .map(|step| {
             let clock = step.ins.first().map(|input| input.slot);
-            let transport = program
-                .all_steps()
-                .filter(|t| is_transport(t.kind))
-                .find(|t| {
-                    clock.is_some_and(|c| c != Slot::Event(NO_EVENTS))
-                        && t.outs.first().copied() == clock
-                })
-                .map(|t| program.nodes[t.node as usize].clone());
-            let connected = step.outs.first().is_some_and(|&out| read(out));
+            let transport = clock
+                .filter(|c| *c != Slot::Event(NO_EVENTS))
+                .and_then(|c| beats.get(&c))
+                .map(|&node| program.nodes[node as usize].clone());
+            let connected = step.outs.first().is_some_and(|out| read.contains(out));
             (
                 program.nodes[step.node as usize].clone(),
                 transport,
@@ -68,29 +71,47 @@ pub fn tracks(
 /// each as the node, its kind and the input's place among its kind's
 /// inputs. Empty when the node is not there or leads nowhere.
 pub fn feeds(program: &Program, track: &str) -> Vec<(String, String, usize)> {
-    let Some(out) = program
-        .all_steps()
-        .find(|step| program.nodes[step.node as usize] == track)
-        .and_then(|step| step.outs.first().copied())
-    else {
-        return Vec::new();
-    };
-    if out == Slot::Event(NO_EVENTS) {
-        return Vec::new();
+    all_feeds(program, [track])
+        .remove(track)
+        .unwrap_or_default()
+}
+
+/// [`feeds`] of each of `tracks`, found in one pass over the program.
+fn all_feeds<'a>(
+    program: &Program,
+    tracks: impl IntoIterator<Item = &'a str>,
+) -> HashMap<String, Vec<(String, String, usize)>> {
+    let tracks: HashSet<&str> = tracks.into_iter().collect();
+    let mut found: HashMap<String, Vec<(String, String, usize)>> = (tracks.iter())
+        .map(|t| (t.to_string(), Vec::new()))
+        .collect();
+    // The `notes` output of each track: of the first node of its id.
+    let mut outs: HashMap<Slot, Vec<&str>> = HashMap::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for step in program.all_steps() {
+        let node = program.nodes[step.node as usize].as_str();
+        if !tracks.contains(node) || !seen.insert(node) {
+            continue;
+        }
+        match step.outs.first().copied() {
+            Some(out) if out != Slot::Event(NO_EVENTS) => outs.entry(out).or_default().push(node),
+            _ => {}
+        }
     }
-    let mut feeds = Vec::new();
     for step in program.all_steps() {
         for (at, input) in step.ins.iter().enumerate() {
-            if input.slot == out {
-                feeds.push((
-                    program.nodes[step.node as usize].clone(),
-                    program.kinds[step.kind as usize].clone(),
-                    at,
-                ));
+            for track in outs.get(&input.slot).into_iter().flatten() {
+                if let Some(feeds) = found.get_mut(*track) {
+                    feeds.push((
+                        program.nodes[step.node as usize].clone(),
+                        program.kinds[step.kind as usize].clone(),
+                        at,
+                    ));
+                }
             }
         }
     }
-    feeds
+    found
 }
 
 /// Every number value input of `program` that nothing is wired to, by
@@ -284,12 +305,36 @@ pub fn run_track(
             io.emit(slot, event);
         }
     }
-    // Its recorded sound, on both sides of `audio`.
-    let rate = io.sample_rate;
-    let mut sides = [[0.0f32; MOST_FRAMES]; 2];
+    // Its recorded sound, on both sides of `audio`. A block is most often
+    // short: only as much room as it needs is cleared, every block, for
+    // every track.
     let frames = io.frames.min(MOST_FRAMES);
+    match frames <= SHORT {
+        true => give_sound::<SHORT>(conductor, node, step, io, frames),
+        false => give_sound::<MOST_FRAMES>(conductor, node, step, io, frames),
+    }
+}
+
+/// The frames of a block short enough to make its sound on a small stack.
+const SHORT: usize = 256;
+
+/// A track's recorded sound for `frames` frames, made in room for `N`, on
+/// both sides of its `audio` output.
+fn give_sound<const N: usize>(
+    conductor: &mut Conductor,
+    node: &str,
+    step: &Step,
+    io: &mut Io<'_>,
+    frames: usize,
+) {
+    let mut sides = [[0.0f32; N]; 2];
     let [left, right] = &mut sides;
-    conductor.sound(node, rate, &mut left[..frames], &mut right[..frames]);
+    conductor.sound(
+        node,
+        io.sample_rate,
+        &mut left[..frames],
+        &mut right[..frames],
+    );
     for (channel, side) in sides.iter().enumerate() {
         let out = io.channel_out(step, 4, channel);
         let n = out.len().min(frames);
@@ -398,9 +443,7 @@ impl Left {
         conductor: &Conductor,
         tracks: impl IntoIterator<Item = &'a str>,
     ) {
-        let feeds: HashMap<_, _> = (tracks.into_iter())
-            .map(|node| (node.to_string(), feeds(program, node)))
-            .collect();
+        let feeds = all_feeds(program, tracks);
         if std::mem::take(&mut self.released) {
             self.releases.clear();
         }

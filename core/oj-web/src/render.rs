@@ -12,7 +12,6 @@
 //! the end of a render may fall inside the last block run.
 
 use crate::{Answer, Session};
-use oj_core::compile;
 use oj_render::course::Course;
 use oj_render::stream::Writer;
 use oj_render::{Settings, BLOCK};
@@ -68,8 +67,7 @@ impl Session {
         }
         settings.check().map_err(|e| vec![e])?;
         let mut course = Course::new(&settings, BLOCK)?;
-        let program = compile(&self.main.patch, &self.kinds)
-            .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let program = self.program()?;
         // A song that cannot be read has no length: a render of it is
         // refused. A render of seconds plays the patch with what there is.
         let follow = match settings.length {
@@ -81,8 +79,8 @@ impl Session {
         };
         // A page runs no plugin: its sound is never late.
         course.follow(follow, 0)?;
-        self.stage
-            .start(&self.main.patch, &self.kinds, settings.rate)?;
+        self.stage.start(program, &self.kinds, settings.rate);
+        self.changed = false;
         course.play_from_start(self.stage.transports())?;
         self.render = Some(Render {
             settings,
