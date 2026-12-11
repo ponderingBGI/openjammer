@@ -1,8 +1,6 @@
 """picture.codex: makes a picture with the image tool of Codex, the command-line
 agent of OpenAI, on the person's own ChatGPT sign-in (`codex exec`)."""
 
-import ctypes
-import errno
 import json
 import math
 import os
@@ -11,16 +9,15 @@ import re
 import secrets
 import shlex
 import shutil
-import signal
 import stat
 import subprocess
-import sys
 import tempfile
 import threading
 import time
 
 import png
-from talk import Failed, answer, fail, number, progress, requests, text
+from group import Group, failing, shown
+from talk import Failed, answer, number, progress, requests, text
 
 # The proportions the image tool makes, and how the instruction names them.
 SHAPES = {
@@ -34,35 +31,11 @@ LONGEST_PROMPT = 8000
 LARGEST_FILE = 64 << 20
 INSTALL = "install it with `bun add -g @openai/codex`, sign in with `codex login`, then run the patch again"
 
-# The longest line the engine reads, its new line included.
-LINE = 4096
-# How long Codex has to stop when it is told to, before it is killed.
-GRACE = 5
-# The same when the engine is ending this worker, which waits 3 s for it.
-GRACE_ENDING = 1
-
 # Codex's tools that are not image generation, switched off for the run. A
 # name this version of Codex does not know is ignored, with a warning.
 OFF = ("shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "multi_agent",
        "browser_use", "browser_use_external", "computer_use", "in_app_browser", "hooks",
        "goals", "memories", "skill_mcp_dependency_install", "tool_suggest")
-
-
-def shown(words, longest=100):
-    """A value the person gave, echoed in a failure line: at most `longest`
-    characters, so that the line says what went wrong whatever was given."""
-    return words if len(words) <= longest else words[:longest] + "..."
-
-
-def failing(reason):
-    """Send `fail` with `reason` on one line that fits the engine's limit,
-    counted in bytes and cut where a character ends. (The shared `talk.py`
-    counts characters; it gets this limit when the other kinds change.)"""
-    words = " ".join(str(reason).split()).encode()
-    room = LINE - len(b"fail \n")
-    if len(words) > room:
-        words = words[:room - 3].decode("utf-8", "ignore").encode() + b"..."
-    fail(words.decode())
 
 
 def shape_of(word):
@@ -222,58 +195,13 @@ def why(words, final=True):
     return None
 
 
-def parent_death_signal():
-    """A function that asks the system to kill the calling process when its
-    parent ends (Linux's PR_SET_PDEATHSIG), or None where there is none. It
-    is looked up here, before a child is forked, and only called in it."""
-    if not sys.platform.startswith("linux"):
-        return None
-    try:
-        prctl = ctypes.CDLL(None, use_errno=True).prctl
-    except (OSError, AttributeError):
-        return None
-    prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
-    pdeathsig = 1  # PR_SET_PDEATHSIG
-    return lambda: prctl(pdeathsig, signal.SIGKILL, 0, 0, 0)
-
-
-DIE_WITH_WORKER = parent_death_signal()
-
-
-def group_alive(group):
-    if not hasattr(os, "killpg"):  # Windows: no process groups to look at
-        return False
-    try:
-        os.killpg(group, 0)
-    except OSError as e:
-        return e.errno == errno.EPERM
-    return True
-
-
-class Run:
-    """One `codex exec`, read event by event. Codex runs in a process group
-    of its own, with what it starts, so that the whole of it can be ended
-    without ending this worker: when its time is up, when its answer is
-    already clear, and when the engine ends this worker (SIGTERM). Should
-    this worker be killed outright, the system kills Codex's first process."""
-
-    current = None
+class Run(Group):
+    """One `codex exec`, read event by event, in a process group of its own
+    (`group.py`)."""
 
     def __init__(self, words, folder, wait):
         env = {k: v for k, v in os.environ.items() if not k.startswith("OJ_")}
-        try:
-            # Read only: a confined worker may not write /dev/null, which
-            # subprocess.DEVNULL would open for both.
-            with open(os.devnull, "rb") as nothing:
-                self.process = subprocess.Popen(
-                    words, cwd=folder, env=env, stdin=nothing,
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
-                    preexec_fn=DIE_WITH_WORKER)
-        except (OSError, subprocess.SubprocessError) as e:
-            raise Failed(f"cannot start {words[0]}: {getattr(e, 'strerror', None) or e}. The worker "
-                         "starts only the programs its kind names in 'needs program' lines")
-        self.group = self.process.pid
-        Run.current = self
+        super().__init__(words, folder, env)
         self.until = time.monotonic() + wait
         self.wait = wait
         self.lines = queue.Queue()
@@ -312,52 +240,6 @@ class Run:
             except ValueError:
                 event = line
             yield event if isinstance(event, dict) else {"type": "text", "text": str(event)}
-
-    def stop(self, grace=GRACE):
-        """End Codex's whole group: ask it to stop, and kill what is left of
-        it after `grace` seconds. The first process ending is not taken as
-        the group ending: a wrapper may end and leave Codex running."""
-        self.end_group(signal.SIGTERM)
-        until = time.monotonic() + grace
-        while time.monotonic() < until:
-            # Reaped first, so that a first process that ended is not
-            # counted as one of the group still there.
-            if self.process.poll() is not None and not group_alive(self.group):
-                break
-            time.sleep(0.05)
-        else:
-            self.end_group(getattr(signal, "SIGKILL", signal.SIGTERM))
-        self.process.wait()
-        if Run.current is self:
-            Run.current = None
-
-    def end_group(self, sign):
-        try:
-            if hasattr(os, "killpg"):
-                os.killpg(self.group, sign)
-            else:  # Windows: its first process only
-                self.process.kill()
-        except OSError:
-            pass
-
-    def finished(self):
-        """Codex's first process ended by itself: end what it left running."""
-        if group_alive(self.group):
-            self.stop()
-        elif Run.current is self:
-            Run.current = None
-
-
-def ending(sign, _frame):
-    """The engine ends this worker: end Codex first, then this worker."""
-    run = Run.current
-    if run is not None:
-        run.stop(GRACE_ENDING)
-    os._exit(128 + sign)
-
-
-signal.signal(signal.SIGTERM, ending)
-
 
 def make(inputs):
     prompt = clean(text(inputs, "prompt"))

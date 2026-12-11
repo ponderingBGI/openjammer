@@ -9,9 +9,17 @@ Speed matters more than the last bit of accuracy: the inverse transform is
 the floating point one of libjpeg (`jidctflt`), and colours that were stored
 at half size are widened by repeating them. A picture of 1024 by 1024 is
 read in a few seconds.
+
+A damaged or hostile file fails with NotJpeg and one line, in bounded time
+and memory: a file of at most 20 MB, at most 8192 pixels a side and 16
+megapixels, a limited number of segments, tables and scans, and, when
+asked, a limit on the time taken. At those limits a decode takes up to
+about 500 MB.
 """
 
 import operator
+import time
+from array import array
 
 # The place in the 8 by 8 block of each coefficient, in the order they are
 # stored (the zig-zag).
@@ -23,12 +31,27 @@ ZIGZAG = (
 )
 # The scale of each row and column in the fast inverse transform.
 AAN = (1.0, 1.387039845, 1.306562965, 1.175875602, 1.0, 0.785694958, 0.541196100, 0.275899379)
-# lim[v] is v held to 0..255, for v from -512 to 511: a negative index
-# counts from the end, where the zeros are.
-LIM = bytes(min(i, 255) for i in range(512)) + bytes(512)
+# lim[v] is v held to 0..255, for v from -1024 to 1023: a negative index
+# counts from the end, where the zeros are. (libjpeg holds -384 to 639 so;
+# a sample beyond what this holds comes only from damaged data.)
+LIM = bytes(min(i, 255) for i in range(1024)) + bytes(1024)
 # For reading a number of `size` bits: below half of its range it is negative.
 HALF = [0] + [1 << (s - 1) for s in range(1, 17)]
 LESS = [0] + [(1 << s) - 1 for s in range(1, 17)]
+# The largest picture read: a side, and the pixels. The image services make
+# 1 to 4 megapixels; the pixels bound the memory the blocks take.
+LONGEST_SIDE = 8192
+MOST_PIXELS = 1 << 24
+# The largest file read. Coded data is read as a string of bits, 8 bytes for
+# each byte of the file; a 4096 by 4096 picture of noise at the highest
+# quality is 18 MB.
+MOST_BYTES = 20 << 20
+# The most segments, Huffman or quantisation tables, and scans in one file.
+# Real files have tens of segments, at most a few tens of tables and ten or
+# so scans; each scan goes over the whole picture again.
+MOST_SEGMENTS = 2000
+MOST_TABLES = 64
+MOST_SCANS = 100
 # The markers of frames this decoder does not read, and what they are.
 OTHER_FRAMES = {
     0xC3: "lossless", 0xC5: "hierarchical", 0xC6: "hierarchical", 0xC7: "hierarchical",
@@ -37,8 +60,25 @@ OTHER_FRAMES = {
 }
 
 
+# A block of coefficients is kept as 16-bit numbers, as libjpeg keeps them:
+# a coefficient that does not fit comes only from damaged data.
+ZEROS = array("h", [0]) * 64
+
+
 class NotJpeg(Exception):
     """The bytes are not a JPEG this decoder reads."""
+
+
+class Clock:
+    """The time a decode may take: `check` fails it once that has passed."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.until = None if seconds is None else time.monotonic() + seconds
+
+    def check(self):
+        if self.until is not None and time.monotonic() > self.until:
+            raise NotJpeg(f"the JPEG takes longer than {self.seconds:g} s to read")
 
 
 class Huffman:
@@ -47,6 +87,16 @@ class Huffman:
 
     def __init__(self, counts, symbols, ac):
         self.fast, self.slow = {}, {}
+        # As libjpeg checks: no more codes of a length than fit in it, the
+        # code of all ones left free, and no DC size above 15.
+        code = 0
+        for length in range(1, 17):
+            code += counts[length - 1]
+            if code >= 1 << length:
+                raise NotJpeg("the JPEG's Huffman table is damaged")
+            code <<= 1
+        if not ac and any(symbol > 15 for symbol in symbols):
+            raise NotJpeg("the JPEG's Huffman table is damaged")
         code, at = 0, 0
         for length in range(1, 17):
             for _ in range(counts[length - 1]):
@@ -79,11 +129,24 @@ class Component:
         self.used_per_line = self.used_lines = 0  # blocks that hold the picture
 
 
-def decode(data):
-    """Read a JPEG file into (width, height, RGBA bytes)."""
-    data = bytes(data)
+def decode(data, seconds=None):
+    """Read a JPEG file into (width, height, RGBA bytes), in at most
+    `seconds` when it is given."""
+    try:
+        return read(bytes(data), Clock(seconds))
+    except NotJpeg:
+        raise
+    except (IndexError, KeyError, ValueError, TypeError, ZeroDivisionError, OverflowError,
+            RecursionError, MemoryError):
+        # Whatever else damaged data leads to.
+        raise NotJpeg("the JPEG is damaged")
+
+
+def read(data, clock):
     if data[:2] != b"\xff\xd8":
         raise NotJpeg("it is not a JPEG")
+    if len(data) > MOST_BYTES:
+        raise NotJpeg(f"a JPEG of {len(data) >> 20} MB is not read here: at most {MOST_BYTES >> 20} MB")
     quant = {}
     tables = {}
     frame = None
@@ -91,11 +154,12 @@ def decode(data):
     adobe = None
     jfif = False
     progressive = False
+    segments = scans = defined = 0
     at = 2
     while True:
         at = data.find(b"\xff", at)
         if at < 0 or at + 1 >= len(data):
-            break
+            raise NotJpeg("the JPEG is cut short")
         marker = data[at + 1]
         if marker in (0xFF, 0x00) or 0xD0 <= marker <= 0xD7 or marker == 0x01:
             at += 1
@@ -109,10 +173,14 @@ def decode(data):
         if len(body) != length - 2 or length < 2:
             raise NotJpeg("the JPEG is cut short")
         at += 2 + length
+        segments += 1
+        if segments > MOST_SEGMENTS:
+            raise NotJpeg(f"the JPEG has more than {MOST_SEGMENTS} segments")
+        clock.check()
         if marker == 0xDB:
-            read_quant(body, quant)
+            defined += read_quant(body, quant)
         elif marker == 0xC4:
-            read_huffman(body, tables)
+            defined += read_huffman(body, tables)
         elif marker == 0xDD:
             restart = (body[0] << 8) | body[1] if len(body) >= 2 else 0
         elif marker == 0xE0 and body[:5] == b"JFIF\x00":
@@ -129,44 +197,63 @@ def decode(data):
         elif marker == 0xDA:
             if frame is None:
                 raise NotJpeg("the JPEG's data comes before its frame")
-            at = read_scan(data, at, body, frame, tables, restart, progressive)
+            scans += 1
+            if scans > MOST_SCANS:
+                raise NotJpeg(f"the JPEG has more than {MOST_SCANS} scans")
+            at = read_scan(data, at, body, frame, tables, restart, progressive, clock)
+        if defined > MOST_TABLES:
+            raise NotJpeg(f"the JPEG has more than {MOST_TABLES} tables")
     if frame is None:
         raise NotJpeg("the JPEG has no frame")
+    if not scans:
+        raise NotJpeg("the JPEG has no picture data")
     width, height, components = frame
-    planes = [to_plane(c, quant) for c in components]
+    planes = [to_plane(c, quant, clock) for c in components]
     return width, height, to_rgba(width, height, components, planes, adobe, jfif)
 
 
 def read_quant(body, quant):
-    at = 0
+    """Read the quantisation tables of a segment; how many there were."""
+    at = count = 0
     while at < len(body):
         precision, ident = body[at] >> 4, body[at] & 15
         at += 1
+        if precision > 1:
+            raise NotJpeg("the JPEG's quantisation table is damaged")
+        size = 128 if precision else 64
+        if at + size > len(body):
+            raise NotJpeg("the JPEG's quantisation table is cut short")
         if precision:
             values = [(body[at + 2 * i] << 8) | body[at + 2 * i + 1] for i in range(64)]
-            at += 128
         else:
             values = list(body[at:at + 64])
-            at += 64
-        if len(values) != 64:
-            raise NotJpeg("the JPEG's quantisation table is cut short")
+        at += size
         natural = [0] * 64
         for k, value in enumerate(values):
             natural[ZIGZAG[k]] = value
         quant[ident] = natural
+        count += 1
+    return count
 
 
 def read_huffman(body, tables):
-    at = 0
-    while at + 17 <= len(body):
+    """Read the Huffman tables of a segment; how many there were."""
+    at = count = 0
+    while at < len(body):
+        if at + 17 > len(body):
+            raise NotJpeg("the JPEG's Huffman table is cut short")
         kind, ident = body[at] >> 4, body[at] & 15
         counts = body[at + 1:at + 17]
         total = sum(counts)
+        if kind > 1 or ident > 3 or total > 256:
+            raise NotJpeg("the JPEG's Huffman table is damaged")
         symbols = body[at + 17:at + 17 + total]
         if len(symbols) != total:
             raise NotJpeg("the JPEG's Huffman table is cut short")
         tables[(kind, ident)] = Huffman(counts, symbols, kind == 1)
         at += 17 + total
+        count += 1
+    return count
 
 
 def read_frame(body):
@@ -178,8 +265,11 @@ def read_frame(body):
     count = body[5]
     if precision != 8:
         raise NotJpeg(f"{precision}-bit JPEGs are not read here")
-    if width == 0 or height == 0 or width * height > 1 << 26:
-        raise NotJpeg(f"a JPEG of {width} by {height} is not read here")
+    if width == 0 or height == 0:
+        raise NotJpeg("the JPEG's frame has no size (or gives it later, which is not read here)")
+    if width > LONGEST_SIDE or height > LONGEST_SIDE or width * height > MOST_PIXELS:
+        raise NotJpeg(f"a JPEG of {width} by {height} is not read here: at most {LONGEST_SIDE} "
+                      f"pixels a side and {MOST_PIXELS >> 20} megapixels")
     if count not in (1, 3):
         raise NotJpeg(f"JPEGs of {count} colour channels (such as CMYK) are not read here")
     if len(body) < 6 + 3 * count:
@@ -190,6 +280,8 @@ def read_frame(body):
         h, v = sampling >> 4, sampling & 15
         if not (1 <= h <= 4 and 1 <= v <= 4):
             raise NotJpeg("the JPEG's colour sampling is damaged")
+        if any(c.ident == ident for c in components):
+            raise NotJpeg("the JPEG's frame names a channel twice")
         components.append(Component(ident, h, v, table))
     hmax = max(c.h for c in components)
     vmax = max(c.v for c in components)
@@ -203,49 +295,57 @@ def read_frame(body):
     return width, height, components
 
 
-def coded_data(data, at):
-    """The coded data that starts at `at`, as one string of bits for each
-    restart interval, and where it ends."""
-    pieces, start, find = [], at, data.find
+def coded_data(data, at, most):
+    """The coded data that starts at `at`: the byte ranges of its restart
+    intervals (the first `most` of them: no more are read), and where it
+    ends."""
+    ranges, start, find = [], at, data.find
     while True:
         at = find(b"\xff", at)
         if at < 0 or at + 1 >= len(data):
-            pieces.append(data[start:])
+            ranges.append((start, len(data)))
             at = len(data)
             break
         after = data[at + 1]
         if after == 0x00:
             at += 2
         elif 0xD0 <= after <= 0xD7:
-            pieces.append(data[start:at])
+            if len(ranges) < most:
+                ranges.append((start, at))
             at += 2
             start = at
         elif after == 0xFF:
             at += 1
         else:
-            pieces.append(data[start:at])
+            ranges.append((start, at))
             break
-    strings = []
-    for piece in pieces:
-        piece = piece.replace(b"\xff\x00", b"\xff")
-        bits = format(int.from_bytes(piece, "big"), f"0{len(piece) * 8}b") if piece else ""
-        strings.append(bits + "0" * 64)
-    return strings, at
+    return ranges[:most], at
 
 
-def read_scan(data, at, body, frame, tables, restart, progressive):
+def bits_of(piece):
+    """One restart interval's coded data as a string of bits, then 64 bits
+    of padding that no whole file reaches into."""
+    piece = piece.replace(b"\xff\x00", b"\xff")
+    bits = format(int.from_bytes(piece, "big"), f"0{len(piece) * 8}b") if piece else ""
+    return bits + "0" * 64
+
+
+def read_scan(data, at, body, frame, tables, restart, progressive, clock):
     width, height, components = frame
-    count = body[0]
+    count = body[0] if body else 0
+    if not 1 <= count <= 4 or len(body) != 4 + 2 * count:
+        raise NotJpeg("the JPEG's scan header is damaged")
     by_id = {c.ident: c for c in components}
     chosen = []
     for i in range(count):
         ident, which = body[1 + 2 * i], body[2 + 2 * i]
         if ident not in by_id:
             raise NotJpeg("the JPEG's scan names a channel its frame does not have")
+        if any(c is by_id[ident] for c, _, _ in chosen):
+            raise NotJpeg("the JPEG's scan names a channel twice")
         chosen.append((by_id[ident], tables.get((0, which >> 4)), tables.get((1, which & 15))))
     start, end = body[1 + 2 * count], body[2 + 2 * count]
     high, low = body[3 + 2 * count] >> 4, body[3 + 2 * count] & 15
-    strings, at = coded_data(data, at)
     if not progressive:
         start, end, high, low = 0, 63, 0, 0
     if start == 0:
@@ -255,56 +355,71 @@ def read_scan(data, at, body, frame, tables, restart, progressive):
             raise NotJpeg("the JPEG's scan uses a Huffman table it does not have")
     elif chosen[0][2] is None:
         raise NotJpeg("the JPEG's scan uses a Huffman table it does not have")
-    if end > 63 or start > end or (start == 0 and end != 0 and progressive):
+    if end > 63 or start > end or low > 13 or (progressive and start == 0 and end != 0) \
+            or (progressive and start > 0 and count != 1):
         raise NotJpeg("the JPEG's progressive scan is damaged")
 
-    # Where each block of the scan is, in the order of the data.
+    # Where each block of the scan is, in the order of the data: a unit
+    # (one block, or an MCU of blocks of each channel) at a time.
     if len(chosen) == 1:
         c = chosen[0][0]
-        order = [[(0, y * c.per_line + x)] for y in range(c.used_lines) for x in range(c.used_per_line)]
+        total = c.used_lines * c.used_per_line
+        who = (0,)
+
+        def units(first, last, used=c.used_per_line, per_line=c.per_line):
+            for u in range(first, last):
+                y, x = divmod(u, used)
+                yield (y * per_line + x,)
     else:
         hmax = max(c.h for c in components)
         vmax = max(c.v for c in components)
         across = -(-width // (8 * hmax))
-        down = -(-height // (8 * vmax))
-        order = []
-        for my in range(down):
-            for mx in range(across):
-                unit = []
-                for n, (c, _, _) in enumerate(chosen):
-                    for v in range(c.v):
-                        row = (my * c.v + v) * c.per_line + mx * c.h
-                        for h in range(c.h):
-                            unit.append((n, row + h))
-                order.append(unit)
-    interval = restart or len(order)
-    for n, first in enumerate(range(0, len(order), interval)):
-        bits = strings[n] if n < len(strings) else "0" * 64
-        units = order[first:first + interval]
+        total = across * -(-height // (8 * vmax))
+        who = tuple(n for n, (c, _, _) in enumerate(chosen) for _ in range(c.v * c.h))
+        places = tuple((c.v * c.per_line, c.h, v * c.per_line + h)
+                       for c, _, _ in chosen for v in range(c.v) for h in range(c.h))
+
+        def units(first, last):
+            for u in range(first, last):
+                my, mx = divmod(u, across)
+                yield tuple(my * down + mx * right + at for down, right, at in places)
+    interval = max(1, restart or total)
+    ranges, at = coded_data(data, at, -(-total // interval))
+    for n, first in enumerate(range(0, total, interval)):
+        clock.check()
+        if n >= len(ranges):
+            raise NotJpeg("the JPEG is cut short")
+        bits = bits_of(data[ranges[n][0]:ranges[n][1]])
+        part = units(first, min(total, first + interval))
         try:
             if not progressive:
-                baseline(bits, units, chosen)
+                used = baseline(bits, part, who, chosen, clock)
             elif start == 0 and high == 0:
-                dc_first(bits, units, chosen, low)
+                used = dc_first(bits, part, who, chosen, low, clock)
             elif start == 0:
-                dc_refine(bits, units, chosen, low)
+                used = dc_refine(bits, part, who, chosen, low, clock)
             elif high == 0:
-                ac_first(bits, units, chosen[0], start, end, low)
+                used = ac_first(bits, part, chosen[0], start, end, low, clock)
             else:
-                ac_refine(bits, units, chosen[0], start, end, low)
-        except (KeyError, IndexError, ValueError, TypeError):
+                used = ac_refine(bits, part, chosen[0], start, end, low, clock)
+        except (KeyError, IndexError, ValueError, TypeError, OverflowError):
             raise NotJpeg("the JPEG's coded data is damaged")
+        if used > len(bits) - 64:
+            # It read into the padding: the data ended before the blocks.
+            raise NotJpeg("the JPEG is cut short")
     return at
 
 
-def baseline(bits, units, chosen):
+def baseline(bits, units, who, chosen, clock):
     """One restart interval of a baseline scan: every coefficient at once."""
     preds = [0] * len(chosen)
     parts = [(c.blocks, dc.fast, dc, ac.fast, ac) for c, dc, ac in chosen]
     zigzag, half, less = ZIGZAG, HALF, LESS
     p = 0
-    for unit in units:
-        for n, index in unit:
+    for u, unit in enumerate(units):
+        if not u & 255:
+            clock.check()
+        for n, index in zip(who, unit):
             blocks, dcfast, dc, acfast, ac = parts[n]
             entry = dcfast.get(bits[p:p + 9]) or dc.long_code(bits, p)
             p += entry[0]
@@ -334,15 +449,18 @@ def baseline(bits, units, chosen):
                     k += 16
                 else:
                     break
-            blocks[index] = block
+            blocks[index] = array("h", block)
+    return p
 
 
-def dc_first(bits, units, chosen, low):
+def dc_first(bits, units, who, chosen, low, clock):
     preds = [0] * len(chosen)
     half, less = HALF, LESS
     p = 0
-    for unit in units:
-        for n, index in unit:
+    for u, unit in enumerate(units):
+        if not u & 255:
+            clock.check()
+        for n, index in zip(who, unit):
             c, dc, _ = chosen[n]
             entry = dc.fast.get(bits[p:p + 9]) or dc.long_code(bits, p)
             p += entry[0]
@@ -355,38 +473,44 @@ def dc_first(bits, units, chosen, low):
                 preds[n] += value
             block = c.blocks[index]
             if block is None:
-                block = c.blocks[index] = [0] * 64
+                block = c.blocks[index] = ZEROS[:]
             block[0] = preds[n] << low
+    return p
 
 
-def dc_refine(bits, units, chosen, low):
+def dc_refine(bits, units, who, chosen, low, clock):
     p = 0
     bit = 1 << low
-    for unit in units:
-        for n, index in unit:
+    for u, unit in enumerate(units):
+        if not u & 255:
+            clock.check()
+        for n, index in zip(who, unit):
             c = chosen[n][0]
             if bits[p] == "1":
                 block = c.blocks[index]
                 if block is None:
-                    block = c.blocks[index] = [0] * 64
+                    block = c.blocks[index] = ZEROS[:]
                 block[0] |= bit
             p += 1
+    return p
 
 
-def ac_first(bits, units, chosen, start, end, low):
+def ac_first(bits, units, chosen, start, end, low, clock):
     c, _, ac = chosen
     fast, blocks = ac.fast, c.blocks
     zigzag, half, less = ZIGZAG, HALF, LESS
     p = 0
     run = 0  # blocks left that have no more coefficients in this band
-    for unit in units:
-        index = unit[0][1]
+    for u, unit in enumerate(units):
+        if not u & 255:
+            clock.check()
+        index = unit[0]
         if run:
             run -= 1
             continue
         block = blocks[index]
         if block is None:
-            block = blocks[index] = [0] * 64
+            block = blocks[index] = ZEROS[:]
         k = start
         while k <= end:
             entry = fast.get(bits[p:p + 9]) or ac.long_code(bits, p)
@@ -408,20 +532,23 @@ def ac_first(bits, units, chosen, start, end, low):
                     run += int(bits[p:p + r], 2)
                     p += r
                 break
+    return p
 
 
-def ac_refine(bits, units, chosen, start, end, low):
+def ac_refine(bits, units, chosen, start, end, low, clock):
     c, _, ac = chosen
     fast, blocks = ac.fast, c.blocks
     zigzag = ZIGZAG
     bit = 1 << low
     p = 0
     run = 0
-    for unit in units:
-        index = unit[0][1]
+    for u, unit in enumerate(units):
+        if not u & 255:
+            clock.check()
+        index = unit[0]
         block = blocks[index]
         if block is None:
-            block = blocks[index] = [0] * 64
+            block = blocks[index] = ZEROS[:]
         if run:
             run -= 1
             for k in range(start, end + 1):
@@ -459,9 +586,10 @@ def ac_refine(bits, units, chosen, start, end, low):
                     break
                 else:
                     r -= 1
+    return p
 
 
-def to_plane(c, quant):
+def to_plane(c, quant, clock):
     """The samples of one channel, from its blocks, as rows of
     `per_line * 8` bytes."""
     table = quant.get(c.table)
@@ -473,6 +601,8 @@ def to_plane(c, quant):
     lim = LIM
     ws = [0.0] * 64
     for index, b in enumerate(c.blocks):
+        if not index & 255:
+            clock.check()
         if b is None:
             continue
         base = (index // c.per_line) * 8 * stride + (index % c.per_line) * 8

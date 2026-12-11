@@ -15,7 +15,7 @@ wire gen.picture -> show.picture
 - `shape` is `square`, `wide` (3:2), `tall` (2:3), or two numbers. The tool makes 1:1, 2:3, 3:2, 3:4, 4:3, 9:16 and 16:9, so other numbers get the nearest one. `said` says what was asked and what the tool was asked for.
 - `take` is not sent. Change it to ask again with the same prompt: the same inputs give the kept picture.
 - `wait` is how long to wait for agy, 300 seconds unless you say otherwise.
-- The tool saves a JPEG (1024x1024 for a square). `jpeg.py` reads it, in plain Python: baseline and progressive JPEG, any colour sampling, restart markers. A PNG is read too.
+- The tool saves a JPEG (1024x1024 for a square). `jpeg.py` reads it, in plain Python: baseline and progressive JPEG, any colour sampling, restart markers. A PNG is read too. A damaged or hostile file fails with one line: at most 20 MB, 8192 pixels a side and 16 megapixels, a limited number of tables and scans, and 60 seconds to decode.
 
 ## Sign in and allow it
 
@@ -28,21 +28,25 @@ oj grant picture.banana song.oj
 
 It asks for `needs net`, `needs program agy`, `needs files read ~/.gemini/antigravity-cli/antigravity-oauth-token` and `needs env OJ_AGY`. On Linux it is confined to that: it starts `agy` from your path and reads the folder agy was installed in, reads the one file that holds your sign-in, and reaches the network. It writes no file of yours.
 
-agy runs with a home folder of its own in the scratch folder, which holds a copy of that sign-in and nothing else. So it reads none of your agy settings, MCP servers, plugins, hooks or skills, and what it writes (its conversation, the picture) is removed with the scratch folder.
+agy runs with a home folder of its own in the scratch folder, which holds a copy of that sign-in and nothing else (the folders are yours only, `0700`, the copy `0600`). So it reads none of your agy settings, MCP servers, plugins, hooks or skills, and what it writes (its conversation, the picture) is removed with the scratch folder when the job ends, however it ends: done, failed, out of time, or the engine ending the worker. Neither a failure line nor `said` ever holds your sign-in: whatever agy prints, it is taken out first.
 
 `OJ_AGY` is a command to run instead of `agy`, split like a shell would but run without one. Under the confinement it must still be a program the kind may start. A command that needs more, such as a wrapper that fetches the sign-in, needs a copy of the kind with more `needs` lines.
 
 ## What agy may do
 
-Your prompt is text other people may have written, so agy is held to making one picture:
+Your prompt is text other people may have written. What holds agy, and what does not:
 
-- The prompt goes to agy between two lines with a word made for each job, and the instruction says it is a description and nothing else.
-- agy runs with `--sandbox` (its commands restricted), `--disable-slash-commands`, and settings for this session only that refuse every tool but the image subagent (`run_command(*)`, `write_file(*)`, `read_file(*)`, `search_web(*)` and the others) and any file outside the scratch folder. A tool that would ask for permission is refused, since nobody can be asked. A run that tries one stops without a picture and says so.
-- Only a picture saved in agy's own `brain` folder for this run is read. A path to anything else is ignored.
-- A hostile prompt can still change the picture, make agy refuse, spend your plan's limits, and put words into `said`.
+- **Settings on agy's command line**, for this session only, which a prompt cannot change: every tool of agy's but the image subagent is refused (`run_command(*)`, `write_file(*)`, `read_file(*)`, `search_web(*)` and the others), and so is any file outside the scratch folder (`allowNonWorkspaceAccess: false`). A tool that would ask for permission is refused too, since nobody can be asked. Also `--sandbox` (its commands restricted) and `--disable-slash-commands`.
+- **A tool the list does not name**, which a newer agy may have, is not refused by those settings. The worker watches agy's events: a step that uses any tool but the image subagent, its image tool and its report stops agy at once and fails the job. That is after the step began.
+- **The home folder** of its own, above: none of your agy settings, MCP servers or hooks are loaded.
+- **Landlock, where the system has it** (Linux 6.2 or newer): agy runs inside the worker's confinement, so whatever it does can write only the scratch folder, read only what the worker reads, and start no program the kind did not name.
+- **The prompt** goes to agy between two lines with a word made for each job, and the instruction says it is a description. That is a request to the model, not a lock: the items above are the locks.
+- Only a picture saved in agy's own `brain` folder for this run is read, opened without following a link. A path to anything else is ignored.
+- When the job ends, by its `wait` or because the engine ends the worker, agy and everything it started are ended with it.
+- A hostile prompt can still change the picture, make agy refuse or stop, spend your plan's limits, and put words into `said`.
 
 ## What to watch for
 
 - Not signed in, a limit reached, a model agy does not know, a refusal by the service (its own words), no picture, and agy not installed each fail the job with one line that says what to do. The node keeps the picture it last had.
 - If your sign-in is not in `~/.gemini/antigravity-cli/antigravity-oauth-token` (agy may keep it in the system's key store on some computers), the kind says agy is not signed in.
-- `png.py` and `talk.py` are the same files as in `picture.comfyui`, `picture.openai` and `picture.codex`.
+- `png.py` and `talk.py` are the same files as in `picture.comfyui`, `picture.openai` and `picture.codex`, and `group.py` (the program it starts, in a process group of its own, and the failure line) the same as in `picture.codex`.

@@ -908,6 +908,13 @@ fn the_image_kinds_share_one_copy_of_their_helpers() {
             );
         }
     }
+    // The program a worker starts and the failure line, shared by the kinds
+    // that start an agent of the person's.
+    assert!(
+        std::fs::read(kinds.join("picture.codex/group.py")).unwrap()
+            == std::fs::read(kinds.join("picture.banana/group.py")).unwrap(),
+        "group.py differs between picture.codex and picture.banana"
+    );
 }
 
 /// A stand-in for the `codex` program, in Python like the worker. It
@@ -1447,7 +1454,7 @@ fn needs_program_opens_one_program_and_no_other() {
     let person = CodexHome::new("codex-program", &png(4, 4, 2, 3, &rgb));
     // The shipped kind without its `needs program` line, beside the patch.
     let shipped = core_dir().join("kinds/picture.codex");
-    for file in ["worker.py", "png.py", "talk.py", "README.md"] {
+    for file in ["worker.py", "group.py", "png.py", "talk.py", "README.md"] {
         let text = std::fs::read_to_string(shipped.join(file)).unwrap();
         person
             .scratch
@@ -1762,7 +1769,7 @@ fn jpeg_py_reads_baseline_and_progressive_jpegs() {
         [
             "it is not a JPEG",
             "it is not a JPEG",
-            "the JPEG has no frame",
+            "the JPEG is cut short",
             "the JPEG is cut short",
             "the JPEG's coded data is damaged",
             "arithmetic-coded JPEGs are not read here",
@@ -1770,6 +1777,33 @@ fn jpeg_py_reads_baseline_and_progressive_jpegs() {
         ],
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn jpeg_py_ends_in_time_on_damaged_and_hostile_files() {
+    // Random corruptions of every fixture, made the same way each time, and
+    // files made to cost time or memory (a 64 KB file of 4096 by 4096, too
+    // many tables, scans, segments or restart markers, a frame of 65535
+    // pixels): each ends in time with a picture or NotJpeg and one line.
+    let output = Command::new("python3")
+        .args(["-B"])
+        .arg(jpeg_fixtures().join("fuzz.py"))
+        .arg(core_dir().join("kinds/picture.banana"))
+        .arg(jpeg_fixtures())
+        .arg("150")
+        .output()
+        .expect("python3 runs");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let last = text.lines().last().unwrap_or("");
+    assert!(
+        text.lines().count() == 1 && last.starts_with("cases ") && last.contains(" failures 0 "),
+        "{text}"
     );
 }
 
@@ -1783,7 +1817,7 @@ fn jpeg_py_reads_baseline_and_progressive_jpegs() {
 /// sees what the confinement let it do: `tools/share/where.json` says where
 /// the person's home and the log are.
 const STAND_IN_AGY: &str = r##"#!/usr/bin/env python3
-import json, os, re, shutil, sys, time, uuid
+import ctypes, json, os, re, select, shutil, signal, stat, sys, time, uuid
 
 args = sys.argv[1:]
 here = os.path.dirname(os.path.realpath(__file__))
@@ -1811,6 +1845,24 @@ def reach(try_it):
         return type(e).__name__
 
 
+def mode(path):
+    try:
+        return oct(stat.S_IMODE(os.lstat(path).st_mode))
+    except OSError as e:
+        return type(e).__name__
+
+
+def wait_until_read(path, seconds=20):
+    """Wait until another process has opened the file at `path` to read it
+    and closed it again (inotify), so that a test does not hang on time."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.inotify_init1(os.O_CLOEXEC)
+    if fd < 0 or libc.inotify_add_watch(fd, path.encode(), 0x10) < 0:  # IN_CLOSE_NOWRITE
+        raise SystemExit("the stand-in cannot watch the picture")
+    select.select([fd], [], [], seconds)
+    os.close(fd)
+
+
 said = flag("-p") or ""
 lines = said.split("\n")
 begin = next((i for i, l in enumerate(lines) if l.startswith("BEGIN DESCRIPTION-")), 0)
@@ -1823,6 +1875,8 @@ ratio = re.search(r'AspectRatio is "(\d+:\d+)"', said)
 token = os.path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
 person = where["home"]
 record = json.dumps({
+    "home": home,
+    "modes": [mode(home), mode(os.path.join(home, ".gemini")), mode(os.path.dirname(token)), mode(token)],
     "args": args,
     "description": description,
     "ratio": ratio[1] if ratio else None,
@@ -1833,6 +1887,7 @@ record = json.dumps({
     "read_secret": reach(lambda: open(os.path.join(person, "secret.txt")).read()),
     "read_settings": reach(lambda: open(os.path.join(person, ".gemini", "config", "mcp_config.json")).read()),
     "write_token": reach(lambda: open(os.path.join(person, ".gemini", "antigravity-cli", "antigravity-oauth-token"), "a")),
+    "read_beside_token": reach(lambda: open(os.path.join(person, ".gemini", "antigravity-cli", "installation_id")).read()),
     "write_home": reach(lambda: open(os.path.join(person, "written.txt"), "w").write("x")),
     "other_on_path": shutil.which("other"),
     "env": sorted(os.environ),
@@ -1887,6 +1942,44 @@ def result(response, status="SUCCESS", error=None):
     say({"event": "result", "result": body})
 
 
+sign_in = open(token).read() if os.path.exists(token) else ""
+if "stubborn" in description or "orphan" in description:
+    # An agy that does not stop when it is told to, or a wrapper that stops
+    # and leaves such an agy behind: each writes its number down.
+    def stay(why):
+        with open(os.path.join(where["log"], "pids"), "a") as pids:
+            pids.write(f"{os.getpid()} {why} {home}\n")
+        time.sleep(60)
+        os._exit(0)
+    if "orphan" in description and os.fork() == 0:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        stay("left behind")
+    if "stubborn" in description:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    stay("first")
+if "tool step" in description:
+    # A step that uses a tool the kind does not allow, which a newer agy
+    # might have and the deny list not name: the worker stops it at once.
+    say({"event": "step_update", "step_update": {"conversation_id": conversation, "step_index": 3,
+                                                  "state": "RUNNING", "step_type": "tool_call",
+                                                  "tool_call": {"tool_name": "open_browser_url"}}})
+    time.sleep(30)
+if "new event" in description:
+    # What a newer agy might print: events and steps of kinds not known.
+    say({"event": "telemetry", "telemetry": {"conversation_id": conversation, "tokens": 5}})
+    say({"event": "step_update", "step_update": {"conversation_id": conversation, "step_index": 3,
+                                                  "state": "DONE", "step_type": "planner_response"}})
+    print("not json at all", flush=True)
+if "leak" in description:
+    # An agy that prints its sign-in, and a token of the same shape.
+    shaped = "ya29" + "." + "a0AfB_byExampleOnly" + "0123456789"
+    print("debug: signed in with " + sign_in.strip() + " " + shaped, file=sys.stderr, flush=True)
+    if "said" in description:
+        result(save(made) + "\nUsed " + sign_in.strip() + " and " + shaped + "\n")
+    else:
+        result("", "ERROR", "request failed for " + sign_in.strip())
+        sys.exit(1)
+    sys.exit(0)
 if "limit" in description:
     result("", "ERROR", "RESOURCE_EXHAUSTED: You have reached the image generation limit of your plan. "
                         "It resets at 3:05 PM.")
@@ -1904,6 +1997,9 @@ elif "tool" in description:
     result("")
 elif "webp" in description:
     result(save(b"RIFF\x10\x00\x00\x00WEBPVP8 not a picture") + "\n")
+elif "huge png" in description:
+    head = (13).to_bytes(4, "big") + b"IHDR" + (10000).to_bytes(4, "big") + (10).to_bytes(4, "big")
+    result(save(b"\x89PNG\r\n\x1a\n" + head + bytes([8, 6, 0, 0, 0]) + bytes(4), suffix=".png") + "\n")
 elif "elsewhere" in description:
     result(os.path.join(share, "picture.jpg") + "\n")
 elif "subfolder" in description:
@@ -1912,11 +2008,24 @@ elif "other conversation" in description:
     other = os.path.join(os.environ["TMPDIR"], "other", "brain", str(uuid.uuid4()))
     result(save(made, other) + "\n")
 elif "vanish" in description:
-    # A command that wraps agy, with a home of its own that it removes.
+    # A command that wraps agy, with a home of its own that it removes as
+    # soon as the worker has read the picture, and before agy ends.
     wrapped = os.path.join(os.environ["TMPDIR"], "wrapped")
-    result("Generating the picture...\n" + save(made, os.path.join(wrapped, "brain", conversation)) + "\n")
-    time.sleep(0.3)
+    path = save(made, os.path.join(wrapped, "brain", conversation))
+    result("Generating the picture...\n" + path + "\n")
+    wait_until_read(path)
     shutil.rmtree(wrapped)
+elif "link" in description:
+    # A link in the conversation's folder to a picture elsewhere.
+    os.symlink(os.path.join(share, "picture.jpg"), os.path.join(brain, "picture_1.jpg"))
+    result(os.path.join(brain, "picture_1.jpg") + "\n")
+elif "pipe" in description:
+    # A pipe named like a picture: opening it to read would wait forever.
+    os.mkfifo(os.path.join(brain, "picture_1.jpg"))
+    result(os.path.join(brain, "picture_1.jpg") + "\n")
+elif "climb" in description:
+    # A path that climbs out of the conversation's folder.
+    result(brain + "/.." * 30 + os.path.realpath(os.path.join(share, "picture.jpg")) + "\n")
 elif "silent" in description:
     save(made)
     result("Done, the picture is ready.\n")
@@ -1940,11 +2049,39 @@ struct AgyHome {
 
 const TOKEN: &str = "home/.gemini/antigravity-cli/antigravity-oauth-token";
 
+/// `text` as a JSON string, as Python's `json.dumps` writes it.
+fn json_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A sign-in shaped like agy's, made of pieces so that it reads as no real
+/// one: a refresh token and an access token.
+fn sign_in() -> (String, String, String) {
+    let refresh = ["1", "//", "0gExampleOnly", "-NotARealRefresh"].concat();
+    let access = ["ya29", ".", "a0ExampleOnly", "_NotARealAccess"].concat();
+    let file = format!("{{\"refresh_token\": \"{refresh}\", \"access_token\": \"{access}\"}}\n");
+    (file, refresh, access)
+}
+
 impl AgyHome {
     fn new(name: &str, picture: &[u8]) -> AgyHome {
         use std::os::unix::fs::PermissionsExt;
         let scratch = Scratch::new(name);
-        scratch.write(TOKEN, "{\"refresh_token\": \"the person's\"}\n");
+        scratch.write(TOKEN, &sign_in().0);
+        scratch.write(
+            "home/.gemini/antigravity-cli/installation_id",
+            "beside the sign-in\n",
+        );
         scratch.write(
             "home/.gemini/config/mcp_config.json",
             "{\"mcpServers\": {}}\n",
@@ -1968,8 +2105,12 @@ impl AgyHome {
         );
         std::fs::write(scratch.0.join("tools/share/picture.jpg"), picture).unwrap();
         let shipped = core_dir().join("kinds/picture.banana");
-        for file in ["worker.py", "jpeg.py", "png.py", "talk.py", "README.md"] {
-            let text = std::fs::read_to_string(shipped.join(file)).unwrap();
+        for entry in std::fs::read_dir(&shipped).unwrap() {
+            let file = entry.unwrap().file_name().into_string().unwrap();
+            if file == "kind.oj" || file.starts_with('.') || file == "__pycache__" {
+                continue;
+            }
+            let text = std::fs::read_to_string(shipped.join(&file)).unwrap();
             scratch.write(&format!("logged/kinds/picture.banana/{file}"), &text);
         }
         let manifest = std::fs::read_to_string(shipped.join("kind.oj")).unwrap();
@@ -2124,11 +2265,14 @@ fn picture_banana_makes_a_picture_with_the_persons_agy() {
         r#""ratio": "3:2""#,
         r#""description": "a lighthouse at dusk, gouache""#,
         r#""home_is_scratch": true"#,
-        r#""token": "{\"refresh_token\": \"the person's\"}\n""#,
+        r#""modes": ["0o700", "0o700", "0o700", "0o600"]"#,
         r#""cwd": []"#,
     ] {
         assert!(call.contains(part), "{part} is not in {call}");
     }
+    let (file, _, _) = sign_in();
+    let copied = format!("\"token\": {}", json_string(&file));
+    assert!(call.contains(&copied), "{copied} is not in {call}");
     assert!(!call.contains("ImagePaths"), "{call}");
     assert!(
         !call.contains("OJ_") && !call.contains("SECRET_TOKEN"),
@@ -2143,6 +2287,9 @@ fn picture_banana_makes_a_picture_with_the_persons_agy() {
             r#""read_settings": "PermissionError""#,
             r#""write_token": "PermissionError""#,
             r#""write_home": "PermissionError""#,
+            // `needs files read <one file>` opens that file and not the
+            // folder that holds it.
+            r#""read_beside_token": "PermissionError""#,
         ] {
             assert!(call.contains(part), "{part} is not in {call}");
         }
@@ -2297,6 +2444,11 @@ fn picture_banana_says_what_went_wrong_in_one_line() {
         "agy's picture could not be read: it is a WebP",
     );
     fails(
+        "prompt=\"huge png\"",
+        &[],
+        "agy's picture could not be read: a PNG of 10000 by 10 is not read here: at most 8192 pixels a side and 16 megapixels",
+    );
+    fails(
         "prompt=\"slow\" wait=2",
         &[],
         "agy did not finish in 2 s (wait)",
@@ -2316,6 +2468,55 @@ fn picture_banana_says_what_went_wrong_in_one_line() {
         "prompt=\"x\" model=\"Gemini 9\"",
         &[],
         "agy does not know the model 'Gemini 9'. Its models: Gemini 4 Neon (High), Gemini 4 Neon (Low), Gemini 4 Carbon (Medium). Set 'model' to one of them",
+    );
+    // A tool the kind does not allow, which a newer agy may have and the
+    // deny list not name: the run is stopped when a step names it.
+    let started = std::time::Instant::now();
+    fails(
+        "prompt=\"tool step\"",
+        &[],
+        "agy stopped: it began to use its tool open_browser_url, which this kind does not allow (only the image subagent is)",
+    );
+    assert!(
+        started.elapsed().as_secs_f32() < 8.0,
+        "the worker stopped agy when the step came"
+    );
+    // Events and steps of kinds it does not know are let through.
+    let ran = person.render(&[], &person.patch("prompt=\"new event\""));
+    assert!(ran.ok, "{}", ran.err);
+    // The sign-in never reaches what the person is told, whatever agy
+    // prints: not in a failure line, not in `said`.
+    let (_, refresh, access) = sign_in();
+    let ran = person.render(&[], &person.patch("prompt=\"leak\""));
+    assert!(!ran.ok);
+    assert!(
+        ran.err.contains("agy stopped (exit 1) without a picture: ")
+            && ran.err.contains("***")
+            && !ran.err.contains(&refresh)
+            && !ran.err.contains(&access),
+        "{}",
+        ran.err
+    );
+    let ran = person.render(&[], &person.patch("prompt=\"leak said\""));
+    assert!(ran.ok, "{}", ran.err);
+    assert!(
+        ran.out.contains("it said: Used *** and ***")
+            && !ran.out.contains(&refresh)
+            && !ran.out.contains(&access),
+        "{}",
+        ran.out
+    );
+    // A failure line is cut to the engine's limit in bytes, where a
+    // character ends.
+    let wide = "\u{5931}".repeat(1500);
+    let ran = person.render(
+        &[],
+        &person.patch(&format!("prompt=\"x\" shape=\"{wide}\"")),
+    );
+    assert!(
+        ran.err.contains("found '\u{5931}") && !ran.err.contains("longer than 4096 bytes"),
+        "{}",
+        ran.err
     );
     let calls = person.calls().len();
     // No sign-in at all: agy is not started.
@@ -2354,7 +2555,7 @@ fn picture_banana_says_what_went_wrong_in_one_line() {
     assert!(ran.ok, "{}", ran.err);
     assert!(person
         .last_call()
-        .starts_with(r#"{"args": ["a word", "--output-format""#));
+        .contains(r#""args": ["a word", "--output-format""#));
     // A program the kind does not name cannot be started that way.
     let ran = person.render(&[("OJ_AGY", "other")], &person.patch("prompt=\"x\" take=5"));
     assert!(
@@ -2394,6 +2595,14 @@ fn picture_banana_takes_only_the_picture_agy_saved_for_the_job() {
         ("elsewhere", "a picture outside agy's brain folder"),
         ("subfolder", "a file below a conversation's folder"),
         ("other conversation", "a picture of another conversation"),
+        (
+            "link",
+            "a link in the conversation's folder to a picture elsewhere",
+        ),
+        (
+            "climb",
+            "a path that climbs out of the conversation's folder",
+        ),
     ] {
         let ran = person.render(&[], &person.patch(&format!("prompt=\"{prompt}\"")));
         assert!(
@@ -2402,6 +2611,44 @@ fn picture_banana_takes_only_the_picture_agy_saved_for_the_job() {
             ran.err
         );
     }
+    // What is read is what was checked: should a file or a folder be
+    // swapped for a link, or a file for a pipe, after the path was checked,
+    // the worker reads nothing rather than what the link leads to, and does
+    // not wait on the pipe.
+    let script = "import os, sys, time; sys.path.insert(0, sys.argv[1]); import worker\n\
+                  top = sys.argv[2]; brain = os.path.join(top, 'brain'); c = os.path.join(brain, 'c')\n\
+                  os.makedirs(c); os.makedirs(os.path.join(top, 'elsewhere'))\n\
+                  open(os.path.join(c, 'real.jpg'), 'wb').write(b'picture')\n\
+                  open(os.path.join(top, 'elsewhere', 'x.jpg'), 'wb').write(b'secret')\n\
+                  os.symlink(os.path.join(top, 'elsewhere', 'x.jpg'), os.path.join(c, 'link.jpg'))\n\
+                  os.mkfifo(os.path.join(c, 'pipe.jpg'))\n\
+                  os.symlink(os.path.join(top, 'elsewhere'), os.path.join(brain, 'd'))\n\
+                  started = time.monotonic()\n\
+                  for name in ('c/real.jpg', 'c/link.jpg', 'c/pipe.jpg', 'd/x.jpg'):\n\
+                  \x20   print(name, worker.read_saved(os.path.join(brain, name)))\n\
+                  print('quick', time.monotonic() - started < 2)";
+    let top = person.scratch.path("swapped");
+    let output = Command::new("python3")
+        .args(["-B", "-c", script])
+        .arg(core_dir().join("kinds/picture.banana"))
+        .arg(&top)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("python3 runs");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "c/real.jpg b'picture'\nc/link.jpg None\nc/pipe.jpg None\nd/x.jpg None\nquick True\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // A pipe named like a picture is not opened to wait on.
+    let started = std::time::Instant::now();
+    let ran = person.render(&[], &person.patch("prompt=\"pipe\""));
+    assert!(ran.err.contains("no picture came back"), "{}", ran.err);
+    assert!(
+        started.elapsed().as_secs_f32() < 8.0,
+        "it waited on the pipe"
+    );
     // The file is read as soon as the answer names it, so a command that
     // wraps agy with a home of its own and removes it at the end does not
     // lose it.
@@ -2446,4 +2693,113 @@ fn picture_banana_starts_agy_only_when_its_kind_names_it() {
         );
         assert!(person.calls().is_empty(), "agy ran: {:?}", person.calls());
     }
+}
+
+#[test]
+fn picture_banana_ends_agy_and_what_it_started_with_the_job() {
+    let person = AgyHome::new(
+        "banana-ends",
+        &std::fs::read(jpeg_fixtures().join("grey.jpg")).unwrap(),
+    );
+    person.allow();
+    let pids = person.scratch.0.join("log/pids");
+    // The processes the stand-in started, and the home folder it was given
+    // (with the copy of the sign-in in it).
+    let read = || -> (Vec<u32>, Vec<String>) {
+        let text = std::fs::read_to_string(&pids).unwrap_or_default();
+        let pids = text
+            .lines()
+            .filter_map(|line| line.split(' ').next()?.parse().ok());
+        let homes = text.lines().filter_map(|line| line.rsplit(' ').next());
+        (pids.collect(), homes.map(str::to_string).collect())
+    };
+    let ended = |what: &str, started: &[u32], homes: &[String]| {
+        // The worker removes the home right after it ended agy: both are
+        // waited for.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while (started.iter().any(|pid| running(*pid))
+            || homes.iter().any(|h| Path::new(h).exists()))
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let left: Vec<&u32> = started.iter().filter(|pid| running(**pid)).collect();
+        for pid in &left {
+            let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+        }
+        assert!(left.is_empty(), "{what}: still running: {left:?}");
+        for home in homes {
+            assert!(
+                !Path::new(home).exists(),
+                "{what}: the home with the copy of the sign-in is still there: {home}"
+            );
+        }
+    };
+    // An agy that ignores SIGTERM, and a wrapper that ends and leaves such
+    // an agy behind; each ended by the worker's own `wait`, and by the
+    // engine ending the worker at the job's deadline.
+    let mut take = 0;
+    for (settings, more, says) in [
+        (
+            "prompt=\"stubborn\" wait=2",
+            None,
+            "agy did not finish in 2 s (wait)",
+        ),
+        (
+            "prompt=\"orphan\" wait=2",
+            None,
+            "agy did not finish in 2 s (wait)",
+        ),
+        (
+            "prompt=\"stubborn\"",
+            Some("2"),
+            "the worker did not finish in 2 s",
+        ),
+        (
+            "prompt=\"orphan\"",
+            Some("2"),
+            "the worker did not finish in 2 s",
+        ),
+    ] {
+        take += 1;
+        let _ = std::fs::remove_file(&pids);
+        let patch = person.patch(&format!("{settings} take={take}"));
+        let more: Vec<(&str, &str)> = more.map(|s| ("OJ_JOB_SECONDS", s)).into_iter().collect();
+        let ran = person.render(&more, &patch);
+        assert!(!ran.ok, "{settings}: {}", ran.out);
+        assert!(ran.err.contains(says), "{settings}: {}", ran.err);
+        let (started, homes) = read();
+        let expected = if settings.contains("orphan") { 2 } else { 1 };
+        assert_eq!(started.len(), expected, "{settings}: {started:?}");
+        ended(settings, &started, &homes);
+    }
+
+    // The engine itself killed in the middle of the job: the worker is told
+    // to stop, ends agy and what it left behind, and removes the copy of
+    // the sign-in, which the engine no longer can.
+    let _ = std::fs::remove_file(&pids);
+    let patch = person.patch("prompt=\"orphan\" take=99");
+    let home = person.scratch.path("home");
+    let mut engine = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["render", &patch, "--seconds", "0.2"])
+        .env("OJ_STORE", "")
+        .env_remove("OJ_AGY")
+        .envs([
+            ("HOME", home.as_str()),
+            ("PATH", person.path.as_str()),
+            ("OJ_GRANTS", person.grants.as_str()),
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while read().0.len() < 2 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let (started, homes) = read();
+    engine.kill().unwrap();
+    engine.wait().unwrap();
+    assert_eq!(started.len(), 2, "{started:?}");
+    ended("the engine killed", &started, &homes);
 }

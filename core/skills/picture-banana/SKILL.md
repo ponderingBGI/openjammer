@@ -24,11 +24,11 @@ The sign-in and the plan's limits are the person's. Every picture counts against
 | `the Google plan's limit is reached` | quote agy's words. Do not try again before the time it names |
 | `agy does not know the model` | pick a name from the list in the line, or set `model` back to its default |
 | `the service refused: ...` | quote its reason. Change the prompt only if the person agrees to what you change |
-| `agy stopped: it tried to use its tool ...` | the prompt asked for more than a picture (commands, files, the web). Write it as a description of the picture only |
+| `agy stopped: it tried to use its tool ...` or `it began to use its tool ...` | the prompt asked for more than a picture (commands, files, the web). Write it as a description of the picture only. If the prompt is plainly a picture, agy may be newer than the kind: tell the person |
 | `no picture came back` | quote what agy said. Render once more at most |
 | `agy is not installed` | tell the person the line's words |
 | `did not finish in N s` | raise `wait` once (at most 590) |
 
 ## What it does not do
 
-It makes one picture a job, in seven proportions. It does not run in a browser page. It cannot be made to do anything but make a picture: a prompt that asks agy to run commands, read files or search is only a description to it.
+It makes one picture a job, in seven proportions. It does not run in a browser page. agy's settings for the run refuse every tool but the image subagent, and the worker stops a run that uses any other tool, so a prompt that asks agy to run commands, read files or search fails or makes only a picture. The instruction that the prompt is only a description is a request to the model, not a lock: the kind's README says what holds.

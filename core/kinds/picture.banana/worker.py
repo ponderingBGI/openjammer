@@ -1,6 +1,7 @@
 """picture.banana: makes a picture with the image tool of the Antigravity CLI
 (`agy`), Google's command-line agent, on the person's own Google sign-in."""
 
+import collections
 import json
 import math
 import os
@@ -9,7 +10,6 @@ import re
 import secrets
 import shlex
 import shutil
-import signal
 import stat
 import subprocess
 import tempfile
@@ -18,7 +18,8 @@ import time
 
 import jpeg
 import png
-from talk import Failed, answer, fail, number, progress, requests, text
+from group import LEAVING, Group, failing, shown
+from talk import Failed, answer, number, progress, requests, text
 
 # The proportions the image tool makes. `wide` and `tall` are 3:2 and 2:3,
 # as for the other generators, so that a node keeps its shape when it
@@ -29,6 +30,11 @@ REFERENCES = ("image", "image2", "image3", "image4")
 LONGEST_PROMPT = 8000
 # A picture file larger than this is not read.
 LARGEST_FILE = 64 << 20
+# How long the saved picture may take to decode: a damaged or hostile file
+# fails with a line instead of holding the job.
+JPEG_SECONDS = 60
+# A line of agy's output longer than this is read in pieces.
+LONGEST_LINE = 1 << 20
 PICTURE_FILES = (".jpg", ".jpeg", ".png")
 # Where agy keeps its sign-in, below the home folder.
 TOKEN = os.path.join(".gemini", "antigravity-cli", "antigravity-oauth-token")
@@ -47,6 +53,17 @@ SETTINGS = {
     "allowNonWorkspaceAccess": False,
     "permissions": {"deny": [f"{tool}(*)" for tool in OFF]},
 }
+# The tools a run may be seen to use, by the name agy gives in its events:
+# the image subagent, its image tool and the message it reports with. A
+# newer agy may have tools the deny list does not name: a step that uses
+# any other tool stops the run.
+TOOLS = {"invoke_subagent", "generate_image", "send_message"}
+
+# The sign-in agy is given this job, in pieces: taken out of anything agy
+# wrote before it is said to the person (a failure line, `said`).
+SIGN_IN = []
+# The shapes of Google's access and refresh tokens, taken out as well.
+TOKEN_SHAPES = re.compile(r"ya29\.[0-9A-Za-z_\-.]{8,}|1//[0-9A-Za-z_\-]{8,}")
 
 
 def shape_of(word):
@@ -57,7 +74,7 @@ def shape_of(word):
         return word, SHAPES[word], ""
     found = re.fullmatch(r"(\d{1,5})\s*[:x/]\s*(\d{1,5})", word)
     if not found or 0 in (int(found[1]), int(found[2])):
-        raise Failed(f"shape is square, wide, tall or two numbers such as 16:9, found '{word}'")
+        raise Failed(f"shape is square, wide, tall or two numbers such as 16:9, found '{shown(word)}'")
     w, h = int(found[1]), int(found[2])
     asked = math.log(w / h)
     used = min(RATIOS, key=lambda r: abs(math.log(r[0] / r[1]) - asked))
@@ -74,7 +91,7 @@ def command():
     try:
         words = shlex.split(given)
     except ValueError as e:
-        raise Failed(f"OJ_AGY could not be read as a command ({e}): '{given}'")
+        raise Failed(f"OJ_AGY could not be read as a command ({e}): '{shown(given)}'")
     return words or ["agy"], True
 
 
@@ -132,7 +149,8 @@ def clean(prompt):
 def model_of(inputs):
     model = text(inputs, "model").strip()
     if model and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._:()/-]{0,99}", model):
-        raise Failed(f"model is the name of one of agy's models such as gemini-4-neon-low, found '{model}'")
+        raise Failed("model is the name of one of agy's models such as gemini-4-neon-low, "
+                     f"found '{shown(model)}'")
     return model
 
 
@@ -149,9 +167,14 @@ def home_for_agy(folder, chosen):
     """A home folder for agy inside the scratch folder, holding a copy of the
     person's sign-in and nothing else: so agy reads none of the person's
     settings, MCP servers, plugins, hooks or skills, and keeps what it writes
-    (its conversations, the picture) in the scratch folder."""
+    (its conversations, the picture) in the scratch folder. The folders are
+    the person's only (0700), the copy too (0600), and the scratch folder
+    goes when the job ends."""
     home = os.path.join(folder, "home")
-    os.makedirs(os.path.join(home, os.path.dirname(TOKEN)), mode=0o700)
+    made = home
+    for part in [None] + TOKEN.split(os.sep)[:-1]:
+        made = os.path.join(made, part) if part else made
+        os.mkdir(made, 0o700)
     try:
         with open(os.path.join(os.path.expanduser("~"), TOKEN), "rb") as f:
             token = f.read(1 << 20)
@@ -162,64 +185,132 @@ def home_for_agy(folder, chosen):
     if token is None and not chosen:
         raise Failed(NOT_SIGNED_IN)
     if token is not None:
+        SIGN_IN[:] = pieces_of(token)
         copy = os.path.join(home, TOKEN)
         with open(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
             f.write(token)
     return home
 
 
+def pieces_of(token):
+    """The parts of a sign-in file that must never be said: the whole of it,
+    and each value in it long enough to be a secret."""
+    words = token.decode("utf-8", "replace")
+    pieces = {words.strip()}
+    try:
+        found = [json.loads(words)]
+    except ValueError:
+        found = []
+    while found:
+        value = found.pop()
+        if isinstance(value, dict):
+            found += value.values()
+        elif isinstance(value, list):
+            found += value
+        elif isinstance(value, str) and len(value) >= 8:
+            pieces.add(value)
+    return sorted((p for p in pieces if len(p) >= 8), key=len, reverse=True)
+
+
+def scrub(words):
+    """`words` without the sign-in or anything shaped like a Google token."""
+    words = str(words)
+    for piece in SIGN_IN:
+        words = words.replace(piece, "***")
+    return TOKEN_SHAPES.sub("***", words)
+
+
 def saved_file(path, brain, conversations):
-    """The real file at `path` when it is one agy's image tool saved for this
-    job: a picture file directly in a conversation's folder of agy's `brain`
-    folder in the scratch home, or, for a command that wraps agy and keeps
-    its own home, in the folder of a conversation of this run. A path is
-    taken from agy's answer, so it is held to that before anything is read."""
+    """The real path of `path` when it is a file agy's image tool saved for
+    this job: a picture file directly in a conversation's folder of agy's
+    `brain` folder in the scratch home, or, for a command that wraps agy and
+    keeps its own home, in the folder of a conversation of this run. A path
+    is taken from agy's answer, so it is held to that before anything is
+    read, and read with `read_saved`."""
     if not path.startswith("/"):
         return None
     real = os.path.realpath(path)
     parts = real.split(os.sep)
-    if len(parts) < 3 or not parts[-1].lower().endswith(PICTURE_FILES):
+    if len(parts) < 4 or not parts[-1].lower().endswith(PICTURE_FILES):
         return None
     ours = os.path.dirname(os.path.dirname(real)) == brain
     theirs = parts[-3] == "brain" and parts[-2] in conversations
-    if not (ours or theirs):
-        return None
+    return real if ours or theirs else None
+
+
+# Opened without following a link, and without waiting on a pipe.
+NO_LINK = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) \
+    | getattr(os, "O_CLOEXEC", 0)
+FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
+
+
+def read_saved(real):
+    """The bytes of the picture file at `real`, a path `saved_file` gave.
+    Its folder's folder is opened, then the conversation's folder and the
+    file in it, neither of them through a link: what was checked is what is
+    read, even when something changes the folders in between. A file that
+    is not a plain file of at most LARGEST_FILE bytes is not read."""
+    folder, name = os.path.split(real)
+    above, conversation = os.path.split(folder)
+    opened = []
     try:
-        info = os.stat(real)
+        if os.open in os.supports_dir_fd:
+            opened.append(os.open(above, FOLDER))
+            opened.append(os.open(conversation, FOLDER | getattr(os, "O_NOFOLLOW", 0), dir_fd=opened[-1]))
+            fd = os.open(name, NO_LINK, dir_fd=opened[-1])
+        else:  # Windows: no folder handles, and no worker confinement either
+            fd = os.open(real, NO_LINK | getattr(os, "O_BINARY", 0))
+        opened.append(fd)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > LARGEST_FILE:
+            return None
+        with os.fdopen(os.dup(fd), "rb") as f:
+            data = f.read(LARGEST_FILE + 1)
+        return data if len(data) <= LARGEST_FILE else None
     except OSError:
         return None
-    if not stat.S_ISREG(info.st_mode) or info.st_size > LARGEST_FILE:
-        return None
-    return real
+    finally:
+        for fd in opened:
+            os.close(fd)
 
 
 def newest_saved(brain):
     """The newest picture agy saved in the scratch home, when it is there:
-    a file directly in a conversation's folder of `brain`."""
+    a plain file directly in a conversation's folder of `brain`."""
     found = []
     try:
-        conversations = os.listdir(brain)
+        conversations = list(os.scandir(brain))
     except OSError:
         return None
     for conversation in conversations:
-        folder = os.path.join(brain, conversation)
+        if not conversation.is_dir(follow_symlinks=False):
+            continue
         try:
-            names = os.listdir(folder)
+            entries = list(os.scandir(conversation.path))
         except OSError:
             continue
-        for name in names:
-            path = saved_file(os.path.join(folder, name), brain, ())
-            if path:
-                found.append(path)
-    return max(found, key=os.path.getmtime) if found else None
+        for entry in entries:
+            try:
+                if entry.is_file(follow_symlinks=False) and entry.name.lower().endswith(PICTURE_FILES):
+                    found.append((entry.stat(follow_symlinks=False).st_mtime, entry.path))
+            except OSError:
+                continue
+    return read_saved(max(found)[1]) if found else None
 
 
-def read_file(path):
-    try:
-        with open(path, "rb") as f:
-            return f.read(LARGEST_FILE + 1)
-    except OSError:
-        return None
+def tools_in(value, depth=0):
+    """The names of the tools a step of agy's events says it uses."""
+    if depth > 8:
+        return
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if key == "tool_name" and isinstance(inner, str):
+                yield inner
+            else:
+                yield from tools_in(inner, depth + 1)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from tools_in(inner, depth + 1)
 
 
 PATHS = re.compile(r"/[^\s`'\"<>()\[\]]+")
@@ -245,7 +336,7 @@ def why(words):
     if "resource_exhausted" in low or "resource exhausted" in low or "quota" in low \
             or "rate limit" in low or "usage limit" in low or "limit reached" in low \
             or "reached your limit" in low or " 429" in low:
-        return "the Google plan's limit is reached. agy says: " + " ".join(words.split())[:600]
+        return "the Google plan's limit is reached. agy says: " + shown(" ".join(words.split()), 600)
     found = re.search(r'a tool required the "([a-z_]+)" permission', words)
     if found:
         return (f"agy stopped: it tried to use its tool {found[1]}, which this kind does not allow "
@@ -253,42 +344,35 @@ def why(words):
     return None
 
 
-class Run:
-    """One `agy -p`, read event by event."""
+class Run(Group):
+    """One `agy -p`, read event by event, in a process group of its own
+    (`group.py`): agy and everything it starts end with the job, when its
+    time is up, when the engine ends this worker, and when the engine ends."""
 
     def __init__(self, words, folder, home, wait):
         env = {k: v for k, v in os.environ.items() if not k.startswith("OJ_")}
         env["HOME"] = home
-        try:
-            # Read only: a confined worker may not write /dev/null, which
-            # subprocess.DEVNULL would open for both.
-            with open(os.devnull, "rb") as nothing:
-                self.process = subprocess.Popen(
-                    words, cwd=folder, env=env, stdin=nothing,
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        except OSError as e:
-            raise Failed(f"cannot start {words[0]}: {e.strerror or e}. The worker starts only "
-                         "the programs its kind names in 'needs program' lines")
+        super().__init__(words, folder, env)
         # agy stops by itself at --print-timeout; this is in case it does not.
-        self.until = time.monotonic() + wait + 15
+        self.until = time.monotonic() + wait + 5
         self.wait = wait
         self.lines = queue.Queue()
-        self.said_last = []  # the end of what it wrote to its error output
+        self.said_last = collections.deque(maxlen=60)  # the end of its error output
         self.drained = threading.Event()
         self.unsigned = False
         threading.Thread(target=self.pump, daemon=True).start()
         threading.Thread(target=self.drain, daemon=True).start()
 
     def pump(self):
-        for line in self.process.stdout:
+        for line in iter(lambda: self.process.stdout.readline(LONGEST_LINE), b""):
             self.lines.put(line)
         self.lines.put(None)
 
     def drain(self):
-        for line in self.process.stderr:
+        for line in iter(lambda: self.process.stderr.readline(LONGEST_LINE), b""):
             line = line.decode("utf-8", "replace").rstrip()
             if line.strip():
-                self.said_last = (self.said_last + [line])[-60:]
+                self.said_last.append(line[:2000])
             if not self.unsigned and why(line) == NOT_SIGNED_IN:
                 # agy waits a minute for a sign-in that cannot come here.
                 self.unsigned = True
@@ -320,20 +404,6 @@ class Run:
         self.drained.wait(timeout=2)
         return "\n".join(self.said_last)
 
-    def stop(self):
-        try:
-            os.killpg(self.process.pid, signal.SIGTERM)
-        except OSError:
-            pass
-        try:
-            self.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(self.process.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.process.wait()
-
 
 def make(inputs):
     prompt = clean(text(inputs, "prompt"))
@@ -343,16 +413,22 @@ def make(inputs):
     words, chosen = command()
     if shutil.which(words[0]) is None:
         if chosen:
-            raise Failed(f"OJ_AGY starts '{words[0]}', which the worker cannot find: it starts "
+            raise Failed(f"OJ_AGY starts '{shown(words[0])}', which the worker cannot find: it starts "
                          "only the programs its kind names in 'needs program' lines (agy), "
                          "unless a copy of the kind names more")
         raise Failed("agy is not installed here, or not on the path oj was started with: " + INSTALL)
     progress(0.05)
     folder = tempfile.mkdtemp(prefix="agy-job-")
+
+    def leave():
+        # The copy of the sign-in goes with the folder, whatever ended the job.
+        shutil.rmtree(folder, ignore_errors=True)
+
+    LEAVING.append(leave)
     try:
         home = home_for_agy(folder, chosen)
         work = os.path.join(folder, "work")
-        os.mkdir(work)
+        os.mkdir(work, 0o700)
         references = {}
         for port in REFERENCES:
             data = inputs[port][1]
@@ -369,13 +445,21 @@ def make(inputs):
         said = instruction(prompt, ratio, references, "DESCRIPTION-" + secrets.token_hex(8).upper())
         run = Run(words + arguments(model, said, wait), work, home, wait)
         brain = os.path.realpath(os.path.join(home, ".gemini", "antigravity-cli", "brain"))
-        return answer_of(run, brain, shape, ratio, note, model, list(references.values()))
+        try:
+            return answer_of(run, brain, shape, ratio, note, model, list(references.values()))
+        finally:
+            # However the answer ended, nothing of this run is left running
+            # before its folder goes.
+            if Group.current is run:
+                run.stop()
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        leave()
+        LEAVING.remove(leave)
 
 
 def answer_of(run, brain, shape, ratio, note, model, attached):
-    conversations, result, picture, plain = set(), None, None, []
+    conversations, result, picture = set(), None, None
+    plain = collections.deque(maxlen=20)  # lines that were not events
     reached = [0.05]
 
     def forward(amount):
@@ -395,6 +479,12 @@ def answer_of(run, brain, shape, ratio, note, model, attached):
             forward(0.1)
         elif kind == "step_update":
             forward(0.4 if detail.get("step_type") == "subagent" else 0.2)
+            other = next((name for name in tools_in(detail) if name not in TOOLS), None)
+            if other:
+                run.stop()
+                raise Failed(f"agy stopped: it began to use its tool {shown(other)}, which this kind "
+                             "does not allow (only the image subagent is). A prompt that asks for more "
+                             "than a picture does this, or a newer agy with a tool this kind does not know")
         elif kind == "result" or "status" in event:
             result = detail or event
             forward(0.8)
@@ -403,7 +493,7 @@ def answer_of(run, brain, shape, ratio, note, model, attached):
             for path in PATHS.findall(str(result.get("response", ""))):
                 found = saved_file(path.rstrip(".,;:"), brain, conversations)
                 if found:
-                    picture = read_file(found) or picture
+                    picture = read_saved(found) or picture
         elif kind == "text" and event["text"]:
             plain.append(event["text"])
             reason = why(event["text"])
@@ -415,21 +505,21 @@ def answer_of(run, brain, shape, ratio, note, model, attached):
         raise Failed(NOT_SIGNED_IN)
     try:
         code = run.process.wait(timeout=max(1.0, run.until - time.monotonic()))
+        run.finished()
     except subprocess.TimeoutExpired:
         run.stop()
         code = run.process.returncode
     if picture is None:
-        newest = newest_saved(brain)
-        if newest:
-            picture = read_file(newest)
-    response = str((result or {}).get("response", "")).strip()
+        picture = newest_saved(brain)
+    # What agy said, without the sign-in, before any of it is read.
+    response = scrub(str((result or {}).get("response", "")).strip())
     error = str((result or {}).get("error", "") or "").strip()
-    told = "\n".join(plain[-20:] + [error, run.errors()]).strip()
+    told = scrub("\n".join(list(plain) + [error, run.errors()]).strip())
     if picture is None:
         refused = next((line for line in response.splitlines()
                         if line.strip().upper().startswith("REFUSED:")), None)
         if refused:
-            raise Failed("the service refused: " + refused.strip()[len("REFUSED:"):].strip()[:600])
+            raise Failed("the service refused: " + shown(refused.strip()[len("REFUSED:"):].strip(), 600))
         reason = why(told) or why(response)
         if reason:
             raise Failed(reason)
@@ -438,21 +528,34 @@ def answer_of(run, brain, shape, ratio, note, model, attached):
         if result is None or code != 0 or str(result.get("status", "")).upper() not in ("SUCCESS", ""):
             raise Failed(f"agy stopped (exit {code}) without a picture: "
                          + (" ".join(told.split())[-600:] or "it said nothing"))
-        raise Failed("no picture came back. agy said: " + (" ".join(response.split())[:600] or "nothing"))
+        raise Failed("no picture came back. agy said: " + (shown(" ".join(response.split()), 600) or "nothing"))
     width, height, rgba = picture_of(picture)
     return [
         ("picture", "picture", png.picture(width, height, rgba)),
-        ("said", "text", report(model, width, height, shape, ratio, note, attached, response).encode()),
+        ("said", "text", scrub(report(model, width, height, shape, ratio, note, attached, response)).encode()),
     ]
 
 
 def picture_of(data):
-    """(width, height, RGBA) of the file agy saved: JPEG, or PNG."""
+    """(width, height, RGBA) of the file agy saved: JPEG, or PNG. A PNG is
+    held to the size a JPEG is (the shared png.py allows more) before it is
+    unpacked."""
     try:
         if data.startswith(png.SIGNATURE):
-            return png.decode(data)
+            width, height = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+            if data[12:16] != b"IHDR" or width > jpeg.LONGEST_SIDE or height > jpeg.LONGEST_SIDE \
+                    or width * height > jpeg.MOST_PIXELS:
+                raise png.NotPicture(f"a PNG of {width} by {height} is not read here: at most "
+                                     f"{jpeg.LONGEST_SIDE} pixels a side and "
+                                     f"{jpeg.MOST_PIXELS >> 20} megapixels")
+            try:
+                return png.decode(data)
+            except png.NotPicture:
+                raise
+            except Exception:
+                raise png.NotPicture("the PNG is damaged")
         if data[:3] == b"\xff\xd8\xff":
-            return jpeg.decode(data)
+            return jpeg.decode(data, JPEG_SECONDS)
     except (png.NotPicture, jpeg.NotJpeg) as e:
         raise Failed(f"agy's picture could not be read: {e}")
     kind = "a WebP" if data[8:12] == b"WEBP" else "neither JPEG nor PNG"
@@ -479,7 +582,7 @@ def report(model, width, height, shape, ratio, note, attached, response):
     words = [PATHS.sub("", line).strip(" ​`[]()<>.:") for line in response.splitlines()]
     words = " ".join(w for w in words if len(w) > 2 and not BUSY.search(w))
     if words:
-        lines.append("it said: " + " ".join(words.split())[:600])
+        lines.append("it said: " + shown(" ".join(words.split()), 600))
     return "\n".join(lines)
 
 
@@ -487,6 +590,8 @@ for request in requests():
     try:
         answer(make(request))
     except Failed as e:
-        fail(e)
+        failing(scrub(e))
     except Exception as e:  # anything else is a bug here, said plainly
-        fail(f"picture.banana went wrong: {type(e).__name__}: {e}")
+        failing(scrub(f"picture.banana went wrong: {type(e).__name__}: {e}"))
+    finally:
+        SIGN_IN.clear()
