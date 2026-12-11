@@ -17,7 +17,9 @@ const flows = vi.hoisted(() => ({
     goBackToTake: vi.fn(async (..._args: unknown[]) => 'changed' as string),
     takeToReference: vi.fn(async (..._args: unknown[]) => true),
     wireReference: vi.fn(async (..._args: unknown[]) => true),
-    replacePhoto: vi.fn(async (..._args: unknown[]) => ({ ok: true })),
+    replacePhoto: vi.fn(async (..._args: unknown[]) => ({ ok: true }) as { ok: true } | { ok: false; why: string; stale?: true }),
+    // Each take judged free unless a test says otherwise (`corePhotos.test.ts` judges for real).
+    judgeTakes: vi.fn(async (..._args: unknown[]) => new Map<string, 'photo' | 'changed' | null>()),
 }));
 vi.mock('../corePhotos', async (original) => ({ ...(await original<typeof import('../corePhotos')>()), ...flows }));
 
@@ -113,6 +115,9 @@ afterEach(() => {
     cleanup();
     Object.values(flows).forEach((flow) => flow.mockClear());
     flows.addReference.mockImplementation(async () => ({ ok: true }));
+    flows.judgeTakes.mockImplementation(async () => new Map());
+    flows.goBackToTake.mockImplementation(async () => 'changed');
+    flows.replacePhoto.mockImplementation(async () => ({ ok: true }));
     socket.mockClear();
     session.request.mockClear();
     session.values.clear();
@@ -366,24 +371,53 @@ describe('the takes strip', () => {
         flows.goBackToTake.mockImplementationOnce(async () => 'refused');
         await act(async () => fireEvent.click(screen.getAllByRole('option')[2]!));
         expect(field.value).toBe('something typed');
-        // Its picture is not the one wired in now: dimmed, and not asked again.
+        // Found not free on the way back: the words stay.
         flows.goBackToTake.mockImplementationOnce(async () => 'gone');
         await act(async () => fireEvent.click(screen.getAllByRole('option')[0]!));
         expect(field.value).toBe('something typed');
+    });
+
+    it('dims a take judged changed (what is wired in holds something else now), and judges again on news: it comes back', async () => {
+        results = [result(2, 'a cloud'), result(1, 'a kite'), result(0, 'a boat')];
+        flows.judgeTakes.mockImplementation(async () => new Map([['k2', 'changed']]));
+        await card([GEN]);
+        await vi.waitFor(() => expect(screen.getAllByRole('option')[0]!.dataset.takeState).toBe('gone'));
         const gone = screen.getAllByRole('option')[0]!;
-        expect(gone.dataset.takeState).toBe('gone');
         fireEvent.click(gone);
-        expect(flows.goBackToTake).toHaveBeenCalledTimes(2);
+        expect(flows.goBackToTake).not.toHaveBeenCalled();
         const described = document.getElementById(gone.getAttribute('aria-describedby')!.split(' ').pop()!);
-        expect(described?.textContent).toContain('no longer the one wired in');
+        expect(described?.textContent).toContain('holds something else now');
+        // The picture wired in is back to what the take was made from: an upstream job done, judged again, free.
+        flows.judgeTakes.mockImplementation(async () => new Map([['k2', null]]));
+        act(() => heard.get('job')?.forEach((listener) => listener('up', { what: 'done', kept: false, seconds: 1 })));
+        await vi.waitFor(() => expect(screen.getAllByRole('option')[0]!.dataset.takeState).toBe('take'));
+        await act(async () => fireEvent.click(screen.getAllByRole('option')[0]!));
+        expect(flows.goBackToTake).toHaveBeenCalledTimes(1);
+    });
+
+    it('dims a take whose going back started a job after all (the backstop said so), and keeps it dimmed', async () => {
+        results = [result(2, 'a cloud'), result(1, 'a kite'), result(0, 'a boat')];
+        flows.goBackToTake.mockImplementationOnce(async (...args: unknown[]) => {
+            (args[5] as () => void)();
+            return 'changed';
+        });
+        await card([GEN]);
+        await vi.waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(3));
+        await act(async () => fireEvent.click(screen.getAllByRole('option')[2]!));
+        await vi.waitFor(() => expect(screen.getAllByRole('option')[2]!.dataset.takeState).toBe('gone'));
+        fireEvent.click(screen.getAllByRole('option')[2]!);
+        expect(flows.goBackToTake).toHaveBeenCalledTimes(1);
     });
 
     it('a card inside a group reads its own level: the photo\'s words on its slot, and the ring', async () => {
-        const inside = { kinds: KINDS, patch: docFromLines([GEN, 'node gen_ref picture.file', 'wire gen_ref.picture -> gen.image']), layout: docFromLines([]) };
+        const inside = { kinds: KINDS, patch: docFromLines([GEN, `node gen_ref picture.file file=blob:${H1}:a.png`, 'wire gen_ref.picture -> gen.image']), layout: docFromLines([]) };
         (session as unknown as { insides: Map<string, unknown> }).insides = new Map([['group.box', { patch: inside.patch, layout: inside.layout }]]);
         session.patch = docFromLines(['node g group.box']);
         session.values.set('g/gen_ref.said', '"PNG 9x9"');
-        results = [result(1, 'a kite'), result(0, 'a boat')];
+        // Made from the photo inside the group, which the engine names from the top (`g/gen_ref`).
+        const fromPhoto = (n: number, prompt: string) => result(n, prompt, `via.image=g/gen_ref.file:blob:${H1}`).replace('in.image=picture:-', `in.image=picture:${H2}:9x9`);
+        results = [fromPhoto(1, 'a kite'), fromPhoto(0, 'a boat')];
+        blobs = [{ hash: H1, size: 9, where: 'here', name: 'a.png', readers: ['g/gen_ref.file'] }];
         const local = projectGraph(inside, emptyOverlay()).nodes.get('gen')!;
         const kind = KINDS.get('picture.codex')!;
         const manifest = manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind));
@@ -518,6 +552,36 @@ describe('a Photo', () => {
         await photoCard(['node p picture.file']);
         fireEvent.drop(document.querySelector('[data-photo-card="p"]')!, { dataTransfer: { types: ['Files'], files: [photo()] } });
         await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[data-photo-card="p"]')!.dataset.photoState).toBe('failed'));
+    });
+
+    it('a file not taken is said only while the photo holds what it held then: an undo that brings another file back clears it', async () => {
+        flows.replacePhoto.mockImplementationOnce(async () => ({ ok: false, why: 'larger than a photo may be (256 MiB)' }));
+        const before = cardOf([`node p picture.file file=blob:${H1}:a.png`], 'p').node;
+        const shown = render(<CorePhotoCard node={before} />);
+        fireEvent.drop(document.querySelector('[data-photo-card="p"]')!, { dataTransfer: { types: ['Files'], files: [photo()] } });
+        await vi.waitFor(() => expect(document.querySelector<HTMLElement>('[data-photo-card="p"]')!.dataset.photoState).toBe('failed'));
+        // The same file still: the failure stays.
+        shown.rerender(<CorePhotoCard node={{ ...before }} />);
+        expect(document.querySelector<HTMLElement>('[data-photo-card="p"]')!.dataset.photoState).toBe('failed');
+        // Another file now (an undo, another page): what was said of the attempt is not this photo's.
+        shown.rerender(<CorePhotoCard node={cardOf([`node p picture.file file=blob:${H2}:b.png`], 'p').node} />);
+        expect(document.querySelector<HTMLElement>('[data-photo-card="p"]')!.dataset.photoState).not.toBe('failed');
+        expect(screen.getByRole('button').getAttribute('aria-label')).not.toContain('256 MiB');
+    });
+
+    it('only the newest file chosen says what came of it: an older one answered late changes nothing', async () => {
+        let first: (outcome: { ok: false; why: string }) => void = () => {};
+        flows.replacePhoto.mockImplementationOnce(() => new Promise((resolve) => {
+            first = resolve;
+        }));
+        flows.replacePhoto.mockImplementationOnce(async () => ({ ok: true }));
+        await photoCard([`node p picture.file file=blob:${H1}:a.png`]);
+        const card = document.querySelector<HTMLElement>('[data-photo-card="p"]')!;
+        fireEvent.drop(card, { dataTransfer: { types: ['Files'], files: [photo('big.png')] } });
+        fireEvent.drop(card, { dataTransfer: { types: ['Files'], files: [photo('small.png')] } });
+        await vi.waitFor(() => expect(flows.replacePhoto).toHaveBeenCalledTimes(2));
+        await act(async () => first({ ok: false, why: 'the engine refused the photo' }));
+        expect(card.dataset.photoState).not.toBe('failed');
     });
 
     it('says what the engine said of the file on hover only, and to a screen reader; a file it cannot read tints the frame', async () => {

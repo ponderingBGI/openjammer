@@ -98,7 +98,7 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
             throw new Error(`${error.message}\n${engineLog}`);
         });
         page = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
-        page.on('job', (node: string, heard: JobNews) => news.push(`${node} ${heard.what}${heard.what === 'progress' && heard.word ? ` ${heard.word}` : ''}${heard.what === 'done' && heard.kept ? ' kept' : ''}`));
+        page.on('job', (node: string, heard: JobNews) => news.push(`${node} ${heard.what}${heard.what === 'waiting' ? ` ${heard.waits}` : ''}${heard.what === 'progress' && heard.word ? ` ${heard.word}` : ''}${heard.what === 'done' && heard.kept ? ' kept' : ''}`));
         binding = attachCoreGraph(page);
         binding.onNotice((notice) => notices.push(notice));
         useHistoryStore.getState().clear();
@@ -191,7 +191,7 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
         fireEvent.change(screen.getByRole('textbox', { name: 'gen prompt' }), { target: { value: 'a lighthouse' } });
         fireEvent.click(screen.getByRole('button', { name: 'Make' }));
         await until('Queued in the pill', () => pill('gen')?.textContent === 'Queued');
-        expect(news).toContain('gen waiting');
+        expect(news).toContain('gen waiting worker');
         expect(news).not.toContain('gen started');
         fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
         await until('out of the line', () => news.includes('gen stopped'));

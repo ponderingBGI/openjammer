@@ -27,14 +27,23 @@ import { unquoteText } from './protocol';
 
 /** One line of `job` news, the node taken off. */
 export type JobNews =
-    | { what: 'waiting' }
-    /** Its kind costs a run and nothing kept answers its inputs: it waits for `make <node>`. */
-    | { what: 'press' }
+    /**
+     * Waiting, and for what (the engine's `job <node> waiting [missing|press]`):
+     * `worker`, its kind's worker is busy with another node's job and it runs
+     * next; `missing`, the bytes of a blob it is made from are not here (no
+     * worker asked yet); `press`, its kind costs a run and nothing kept
+     * answers its inputs, so it waits for `make <node>` (a resting state, not
+     * a job).
+     */
+    | { what: 'waiting'; waits: JobWaits }
     | { what: 'started' }
     | { what: 'progress'; amount: number; word: string | null }
     | { what: 'done'; kept: boolean; seconds: number }
     | { what: 'failed'; reason: string }
     | { what: 'stopped' };
+
+/** What a waiting node waits for: its worker, missing bytes, or a press. */
+export type JobWaits = 'worker' | 'missing' | 'press';
 
 /** How a job ended. */
 export type JobEnd = 'done' | 'failed' | 'stopped';
@@ -45,7 +54,7 @@ export function parseJobNews(rest: string): { node: string; news: JobNews } | nu
     if (!node || !what) return null;
     switch (what) {
         case 'waiting':
-            return { node, news: more[0] === 'press' ? { what: 'press' } : { what } };
+            return { node, news: { what, waits: more[0] === 'missing' || more[0] === 'press' ? more[0] : 'worker' } };
         case 'started':
         case 'stopped':
             return { node, news: { what } };
@@ -198,15 +207,14 @@ export class CoreJobs {
     private hear(node: string, news: JobNews): void {
         const at = now();
         const was = this.jobs.get(node);
-        if (news.what === 'press') this.held.add(node);
+        const press = news.what === 'waiting' && news.waits === 'press';
+        if (press) this.held.add(node);
         else this.held.delete(node);
         switch (news.what) {
-            case 'press':
-                // A resting state: whatever it waited for, it waits for a person now.
-                this.jobs.delete(node);
-                break;
             case 'waiting':
-                this.jobs.set(node, { phase: 'waiting', since: at, amount: 0, word: null });
+                // Waiting for a press is a resting state, not a job: whatever it waited for, it waits for a person now.
+                if (press) this.jobs.delete(node);
+                else this.jobs.set(node, { phase: 'waiting', since: at, amount: 0, word: null });
                 break;
             case 'started':
                 this.jobs.set(node, { phase: 'running', since: at, amount: 0, word: null });

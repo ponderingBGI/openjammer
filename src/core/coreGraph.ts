@@ -163,7 +163,22 @@ interface Item {
     /** What the lines taken so far left, noted as each was answered (`coreUndoGuard.ts`). */
     noted?: Map<string, string>;
     /** An edit asked for before without a record: this one's step of undo takes it back too (`applyEdit`). */
-    prior?: { lines: readonly string[]; undo: readonly string[] };
+    prior?: Prior;
+    /** Unrecorded, but what its lines leave is noted as they are answered: it becomes another edit's `prior`. */
+    noting?: boolean;
+    /** Why `build` made nothing because the level it was asked at is gone: the edit is refused with it, not an empty success. */
+    nowhere?: () => string | undefined;
+}
+
+/**
+ * An edit asked for before with `record: false`, folded into the next one's
+ * step: its lines, their undo, and what it left as each line was answered
+ * (`noted`), so that what another page changed between the two is still seen.
+ */
+export interface Prior {
+    lines: readonly string[];
+    undo: readonly string[];
+    noted?: ReadonlyMap<string, string>;
 }
 
 /** Something the engine or this binding said a person should know. */
@@ -242,13 +257,16 @@ export interface CoreGraphBinding {
      * undo recorded for this one takes it back too, so two edits a moment
      * apart (a photo added, then wired once it is read) are ONE step. When
      * this edit asks for nothing, or is refused, nothing is recorded: the
-     * prior is the caller's to take back.
+     * prior is the caller's to take back. An unrecorded edit answers with
+     * what it left (`noted`), noted line by line as it was answered: passed
+     * on in `prior`, the step expects what this page left, not what another
+     * page changed between the two edits.
      */
     applyEdit(
         build: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null,
         label: string,
-        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: { lines: readonly string[]; undo: readonly string[] } },
-    ): Promise<CoreEditResult & { lines: string[] }>;
+        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior },
+    ): Promise<CoreEditResult & { lines: string[]; noted?: Map<string, string> }>;
     /**
      * Bind the next controller moved or key pressed that a `midi.in` hears to
      * one of its mapped outputs (`bind <node.output>`), or take the wait back.
@@ -578,9 +596,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
     /** A line of this page's answered: noted into what its step will expect, now. */
     const taken = (item: Item, line: string, undo: string[]) => {
-        if (!item.record && !item.history) return;
-        // On top of what the gesture's lines before left; the gesture takes it once this edit is kept.
-        const noted = (item.noted ??= new Map(item.record && item.batch ? item.batch.noted : []));
+        if (!item.record && !item.history && !item.noting) return;
+        // On top of what the gesture's lines before left (or the prior edit's); the gesture takes it once this edit is kept.
+        const noted = (item.noted ??= new Map(item.record && item.batch ? item.batch.noted : item.prior?.noted ?? []));
         noteTaken(guardModel(), noted, line, undo);
         if (unsettled(noted)) waitingToSettle.add(noted);
     };
@@ -605,7 +623,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     ? await editEach(item, asked, item.each)
                     : asked.length
                       ? await session.edit(asked, (line, undo) => taken(item, line, undo), { together: item.together })
-                      : { ok: true, undo: [], reasons: [] };
+                      : item.nowhere?.()
+                        ? { ok: false, undo: [], reasons: [item.nowhere()!] }
+                        : { ok: true, undo: [], reasons: [] };
                 if (detached) return;
                 // An import keeps the lines the engine took.
                 const lines = item.lines ?? asked;
@@ -629,9 +649,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         const noted = keep(item.noted, [...item.batch.doLines, ...item.batch.undoLines]);
                         if (noted) item.batch.noted = noted;
                     } else if (item.record && item.prior) {
-                        // One step for both edits: what it expects is read now, with both in the patch. An edit that
-                        // asked for nothing records nothing: the flow that asked for the prior takes it back itself.
-                        if (result.ok && kept.length) recordEntry([...item.prior.lines, ...kept], [...result.undo, ...item.prior.undo], item.label);
+                        // One step for both edits: it expects what the prior left as it was answered, and what this
+                        // one's lines wrote on top (another page's edit between the two stays out of it); a prior
+                        // with nothing noted is read now. An edit that asked for nothing records nothing: the flow
+                        // that asked for the prior takes it back itself.
+                        if (result.ok && kept.length) recordEntry([...item.prior.lines, ...kept], [...result.undo, ...item.prior.undo], item.label, item.prior.noted ? item.noted : undefined);
                     } else if (item.record && result.undo.length) {
                         recordEntry(kept, result.undo, item.label, keep(item.noted, [...kept, ...result.undo]));
                     }
@@ -1401,11 +1423,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         applyEdit(build, label, options) {
             const holder = options?.holder ?? null;
             return new Promise((resolve) => {
+                let nowhere: string | undefined;
                 enqueue({
                     build: () => {
+                        nowhere = undefined;
                         if (holder === null) return build(model(), reserved) ?? [];
                         const level = scope(holder);
-                        if (!level) return [];
+                        // The group it was asked in is gone (deleted, ungrouped): refused, not a success that did nothing.
+                        if (!level) {
+                            nowhere = `${holder} is no longer there`;
+                            return [];
+                        }
                         const lines = build(level.model, reservedOf(levelOf(level))) ?? [];
                         return lines.length ? scopedLines(level.kind, keepPlaces(level, lines)) : [];
                     },
@@ -1414,7 +1442,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     label,
                     together: options?.together,
                     prior: options?.prior,
-                    answered: (result, lines) => resolve({ ...result, lines }),
+                    noting: options?.record === false,
+                    nowhere: () => nowhere,
+                    answered: (result, lines, noted) => resolve({ ...result, lines, ...(options?.record === false && noted ? { noted } : {}) }),
                 });
             });
         },

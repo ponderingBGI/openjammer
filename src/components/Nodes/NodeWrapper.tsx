@@ -417,7 +417,15 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // A wire that carries a picture: a hidden input opens for it only when it takes a picture. A Picture card's
     // words and numbers, or a Photo's file, could not, and opening them grew the card under the cable.
     const pictureWire = isConnecting && Boolean(coreKind) && Boolean(connectingFrom?.length) && connectingFrom!.every((from) => {
-        const kind = (useGraphStore.getState().nodes.get(from.nodeId)?.data as Record<string, unknown> | undefined)?.[CORE_KIND_KEY];
+        const nodes = useGraphStore.getState().nodes;
+        const source = nodes.get(from.nodeId);
+        const kindOf = (id: string | null | undefined) => (id ? (nodes.get(id)?.data as Record<string, unknown> | undefined)?.[CORE_KIND_KEY] : undefined);
+        // Inside a group, its Inputs panel gives what the group's port takes: that port's type, in the group's kind.
+        if (source?.type === 'input-panel') {
+            const group = kindOf(source.parentId);
+            return typeof group === 'string' && coreBinding?.session.kinds.get(group)?.in.find((port) => port.name === from.portId)?.type === 'picture';
+        }
+        const kind = kindOf(from.nodeId);
         return typeof kind === 'string' && coreBinding?.session.kinds.get(kind)?.out.find((port) => port.name === from.portId)?.type === 'picture';
     });
     const onFace = (portId: string) => {

@@ -669,8 +669,10 @@ export function NodeCanvas() {
             const hash = (JSON.parse(take) as { picture?: string }).picture;
             if (!binding || !dropTake || !hash) return;
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
-            const id = await dropTake(binding, hash, at);
-            if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+            // The level the take was let go at, with where: the canvas may show another by the time it is kept.
+            const holder = useCanvasNavigationStore.getState().currentViewNodeId;
+            const id = await dropTake(binding, hash, at, holder);
+            if (id && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             return;
         }
         // On the core: photos dropped from the computer, a Photo node each.
@@ -680,8 +682,10 @@ export function NodeCanvas() {
             const dropPhotos = coreParts()?.dropPhotosOnCanvas;
             if (!binding || !dropPhotos) return;
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
-            const ids = await dropPhotos(binding, e.dataTransfer.files, at);
-            if (ids.length) useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
+            // The level the photos were let go at, with where: the canvas may show another by the time they are sent.
+            const holder = useCanvasNavigationStore.getState().currentViewNodeId;
+            const { ids } = await dropPhotos(binding, e.dataTransfer.files, at, holder);
+            if (ids.length && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
             return;
         }
         const itemDataStr = e.dataTransfer.getData('application/library-item');

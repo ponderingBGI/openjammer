@@ -88,6 +88,12 @@ class GroupEngine extends HeldEngine {
 
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** Whether `done` comes true within a bounded number of turns (never a loop that outlives its test). */
+async function until(done: () => boolean, turns = 200): Promise<boolean> {
+    for (let n = 0; n < turns && !done(); n++) await turn();
+    return done();
+}
+
 let binding: CoreGraphBinding | null = null;
 
 async function attach<E extends HeldEngine = HeldEngine>(engine: E = new HeldEngine() as E) {
@@ -238,7 +244,7 @@ describe('the graph binding', () => {
             send(line);
         };
         const asking = b.applyEdit(() => ['set lfo.rate 2', 'set lfo.rate 3'], 'Agent: two');
-        while (!engine.sent.includes('set lfo.rate 3')) await turn();
+        expect(await until(() => engine.sent.includes('set lfo.rate 3'))).toBe(true);
         engine.readyState = 3;
         engine.onclose?.({});
         expect(await asking).toMatchObject({ ok: false, unknown: true, undo: ['set lfo.rate 0.5'] });
@@ -265,6 +271,29 @@ describe('the graph binding', () => {
         expect(engine.sets.get('lfo.rate')).toBe('0.5');
     });
 
+    it('keeps what the prior edit left as its step expects it, so an edit by another page between the two is not undone', async () => {
+        const { engine, binding: b } = await attach();
+        const notices: CoreNotice[] = [];
+        b.onNotice((notice) => notices.push(notice));
+        // The photo is made (unrecorded), and what it left is noted as it is answered.
+        const first = await b.applyEdit(() => ['set lfo.depth 2'], 'Add reference', { record: false });
+        expect(first.ok).toBe(true);
+        // Another page changes what the first edit wrote, while the photo is read.
+        engine.say(['op set lfo.depth 7']);
+        engine.sets.set('lfo.depth', '7');
+        await turn();
+        await b.applyEdit(() => ['set lfo.rate 3'], 'Add reference', { prior: { lines: first.lines, undo: first.undo, noted: first.noted } });
+        expect(useHistoryStore.getState().entries).toHaveLength(1);
+        engine.sent.length = 0;
+        useHistoryStore.getState().undo();
+        await b.idle();
+        await turn();
+        // The undo sees the other page's 7 and stops: nothing of it is taken back.
+        expect(notices.some((notice) => notice.level === 'conflict')).toBe(true);
+        expect(engine.sent.filter((line) => /^(set|unset) /.test(line))).toEqual([]);
+        expect(engine.sets.get('lfo.depth')).toBe('7');
+    });
+
     it('records no step for a prior edit when the edit after it asks for nothing: the flow takes the prior back itself', async () => {
         const { binding: b } = await attach();
         const first = await b.applyEdit(() => ['set lfo.rate 2'], 'Add reference', { record: false });
@@ -273,15 +302,34 @@ describe('the graph binding', () => {
         expect(useHistoryStore.getState().entries).toHaveLength(0);
     });
 
+    it('refuses an edit asked inside a group that is no longer there, rather than answer it as done', async () => {
+        const { engine, binding: b } = await attach(new GroupEngine());
+        let built = false;
+        const result = await b.applyEdit(() => {
+            built = true;
+            return ['set gen.rate 2'];
+        }, 'Back to a take', { holder: 'gone' });
+        expect(built).toBe(false);
+        expect(result.ok).toBe(false);
+        expect(result.reasons.join(' ')).toContain('gone');
+        expect(engine.sent.filter((line) => line.includes('set '))).toEqual([]);
+        // A builder that runs and asks for nothing is still a success.
+        expect(await b.applyEdit(() => null, 'Nothing', { holder: 'box' })).toMatchObject({ ok: true, lines: [] });
+    });
+
     it('sends the lines of an edit asked together before any is answered', async () => {
         const { engine, binding: b } = await attach();
         engine.held = true;
-        const asking = b.applyEdit(() => ['set lfo.rate 2', 'set lfo.rate 3'], 'Back to a take', { together: true });
-        while (!engine.sent.includes('set lfo.rate 2')) await turn();
-        await turn();
-        expect(engine.sent.filter((line) => line.startsWith('set '))).toEqual(['set lfo.rate 2', 'set lfo.rate 3']);
-        engine.release();
-        expect((await asking).ok).toBe(true);
-        expect(useHistoryStore.getState().entries).toHaveLength(1);
+        try {
+            const asking = b.applyEdit(() => ['set lfo.rate 2', 'set lfo.rate 3'], 'Back to a take', { together: true });
+            expect(await until(() => engine.sent.includes('set lfo.rate 2'))).toBe(true);
+            await turn();
+            expect(engine.sent.filter((line) => line.startsWith('set '))).toEqual(['set lfo.rate 2', 'set lfo.rate 3']);
+            engine.release();
+            expect((await asking).ok).toBe(true);
+            expect(useHistoryStore.getState().entries).toHaveLength(1);
+        } finally {
+            engine.release();
+        }
     });
 });

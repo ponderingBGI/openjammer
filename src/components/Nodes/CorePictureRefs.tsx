@@ -25,8 +25,8 @@ import { splitRef, unquoteText, type Kind } from '../../core/protocol';
 import { scopeOf, splitStoreId } from '../../core/coreGroups';
 import type { CoreSession } from '../../core/CoreSession';
 import type { CoreModel } from '../../core/projection';
-import { SLOT_DRAG_TYPE, TAKE_DRAG_TYPE, takeThumb } from '../../core/corePhotos';
-import { PHOTO_KIND, PHOTO_SAID, referenceSlots, takeGone, takeIsCurrent, type ReferenceSlot, type Take } from '../../core/pictureRefs';
+import { goBackFed, SLOT_DRAG_TYPE, TAKE_DRAG_TYPE, takeThumb } from '../../core/corePhotos';
+import { localTake, PHOTO_KIND, PHOTO_SAID, referenceSlots, takeGone, takeIsCurrent, type ReferenceSlot, type Take, type TakeGone } from '../../core/pictureRefs';
 import { HINTS } from '../../hints';
 import { PictureCanvas } from './CorePicture';
 
@@ -226,14 +226,16 @@ const TakeThumb = memo(function TakeThumb({ hash }: { hash: string }) {
 });
 
 /** The strip: shown from the second take on. `onBack` goes back to a take. */
-export function TakesStrip({ nodeId, generator, kind, takes, here, gone: found, more, onBack, busy }: {
+export function TakesStrip({ nodeId, generator, kind, takes, here, judged, costly, more, onBack, busy }: {
     nodeId: string;
     generator: Pick<Generator, 'prompt'>;
     kind: Kind;
     takes: Take[];
     here: Map<string, string>;
-    /** Takes found, on the way back, to hold another picture now than they were made from: dimmed too. */
-    gone?: ReadonlySet<string>;
+    /** Whether each take comes back for free, by key (`useTakeJudgement`); a take not judged yet is dimmed only for a photo gone. */
+    judged?: ReadonlyMap<string, TakeGone>;
+    /** Takes that started a job after all when gone back to: dimmed. */
+    costly?: ReadonlySet<string>;
     more: () => void;
     onBack: (take: Take) => void;
     busy: boolean;
@@ -250,13 +252,17 @@ export function TakesStrip({ nodeId, generator, kind, takes, here, gone: found, 
         return () => offs.forEach((off) => off());
     }, [session]);
     const hereSet = useMemo(() => new Set(here.keys()), [here]);
+    /** Why a take does not come back for free, or null: judged, else a photo gone at least. */
+    const goneOf = (take: Take): TakeGone => (costly?.has(take.key) ? 'changed' : judged?.has(take.key) ? judged.get(take.key)! : takeGone(localTake(take, holder), hereSet, kind));
     const current = useMemo(() => {
         // The node's own level: a card inside a group reads the group's inside.
         const model = levelOf(session ?? undefined, holder);
-        if (!model) return -1;
-        return takes.findIndex((take) => takeIsCurrent(take, model, local, kind));
+        if (!model || !session) return -1;
+        const fed = goBackFed(session, nodeId, kind);
+        // What going back cannot set decides too: a take made from another picture than the one wired in now is not shown.
+        return takes.findIndex((take) => judged?.get(take.key) !== 'changed' && !costly?.has(take.key) && takeIsCurrent(localTake(take, holder), model, local, kind, fed));
         // eslint-disable-next-line react-hooks/exhaustive-deps -- `version` is the patch's
-    }, [session, takes, holder, local, kind, version]);
+    }, [session, takes, holder, local, kind, version, judged, costly, nodeId]);
     const [focused, setFocused] = useState(0);
     const list = useRef<HTMLDivElement>(null);
     if (takes.length < 2) return null;
@@ -268,7 +274,7 @@ export function TakesStrip({ nodeId, generator, kind, takes, here, gone: found, 
         list.current?.querySelectorAll<HTMLElement>('[data-take]')[next]?.focus();
     };
     const choose = (take: Take, at: number) => {
-        if (busy || at === current || takeGone(take, hereSet) || found?.has(take.key)) return;
+        if (busy || at === current || goneOf(take)) return;
         onBack(take);
     };
     const onKey = (event: KeyboardEvent<HTMLDivElement>, at: number) => {
@@ -295,8 +301,9 @@ export function TakesStrip({ nodeId, generator, kind, takes, here, gone: found, 
         }}
     >
         {takes.map((take, at) => {
-            const changed = !takeGone(take, hereSet) && Boolean(found?.has(take.key));
-            const gone = changed || takeGone(take, hereSet) !== null;
+            const why = goneOf(take);
+            const changed = why === 'changed';
+            const gone = why !== null;
             const shown = at === current;
             const hint = changed ? HINTS.pictureTakeChanged : gone ? HINTS.pictureTakeGone : shown ? HINTS.pictureTakeShown : HINTS.pictureTake;
             const words = take.inputs.get(generator.prompt.name);

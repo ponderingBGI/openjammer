@@ -30,7 +30,7 @@ import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { jobsOf, type JobNews } from '../coreJobs';
 import { generatorOf } from '../corePictures';
-import { dropTakeOnCanvas } from '../corePhotos';
+import { dropTakeOnCanvas, fetchTakes, filesHere, goBackToTake } from '../corePhotos';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
 import { _resetCoreModeForTests } from '../coreSwitch';
@@ -248,5 +248,27 @@ describe.skipIf(SKIP)('references and takes on a real engine', () => {
             await wait(50);
         }
         expect(read).toMatch(/^\S+ 8x\d+ /);
+    }, 180_000);
+
+    it('going back that the kept results cannot answer after all (a result let go) is stopped at once, and its step undone', async () => {
+        render(createElement(Card, { id: 'gen' }));
+        await until('the card', () => root()?.dataset.pictureState === 'done');
+        const before = page.patch.nodes.get('gen')!.sets.get('prompt');
+        // A take as the strip shows one, whose result no longer is kept: its inputs ask for a new job.
+        const [newest] = (await fetchTakes(page, 'gen', 1))!;
+        const take = { ...newest!, key: 'let-go', inputs: new Map(newest!.inputs).set('prompt', '"slowly, a boat no longer kept"') };
+        news.length = 0;
+        const steps = useHistoryStore.getState().cursor;
+        let costly = false;
+        const outcome = await goBackToTake(binding, 'gen', page.kinds.get(STAND_IN_REFS_KIND), take, await filesHere(page), () => {
+            costly = true;
+        });
+        expect(outcome).toBe('changed');
+        await until('the job stopped', () => news.includes('gen stopped'), 30_000);
+        await until('the take told costly', () => costly);
+        await until('the step undone, the words back', () => page.patch.nodes.get('gen')!.sets.get('prompt') === before, 30_000);
+        expect(news.slice(0, 2)).toEqual(['gen started', 'gen stopped']);
+        expect(news).not.toContain('gen done ran');
+        expect(useHistoryStore.getState().cursor).toBe(steps);
     }, 180_000);
 });
