@@ -9,6 +9,12 @@
  * every changed output, to imperative listeners (a {@link Meter}'s `setSignal`)
  * and to `useSyncExternalStore` readers alike. An output is watched while
  * something listens to it, and unwatched once nothing has for a frame.
+ *
+ * A watch the engine refuses while something still listens is asked again a
+ * few times, a moment later each time ({@link WATCH_RETRY_MS}): an output of a
+ * node just made is in the patch before it runs (a page's engine runs it from
+ * its next block), and a face that showed it at once would otherwise never
+ * hear it.
  */
 
 import type { CoreSession } from './CoreSession';
@@ -39,11 +45,19 @@ const defaultScheduler: FrameScheduler = (flush) => {
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
+/** The first wait before a refused watch is asked again; each next one waits twice as long. */
+export const WATCH_RETRY_MS = 50;
+/** How many times a refused watch is asked again (about 6 s of waits in all) before it is left refused. */
+export const WATCH_RETRIES = 7;
+
 export class CoreValueHub {
     private readonly listeners = new Map<string, Set<Listener>>();
     private readonly changed = new Set<string>();
     private readonly leaving = new Set<string>();
     private scheduled = false;
+    private detached = false;
+    /** The waits before refused watches are asked again, by output. */
+    private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
     private readonly off: () => void;
     readonly stats: CoreValueStats = { lines: 0, flushes: 0, delivered: 0, flushMs: 0, maxFlushMs: 0 };
 
@@ -72,7 +86,7 @@ export class CoreValueHub {
         if (!set) {
             set = new Set();
             this.listeners.set(ref, set);
-            if (!this.leaving.delete(ref)) void this.session.watch(ref);
+            if (!this.leaving.delete(ref)) this.watch(ref, 0);
         }
         set.add(listener);
         return () => {
@@ -87,9 +101,23 @@ export class CoreValueHub {
 
     /** Stop listening to the session. */
     detach(): void {
+        this.detached = true;
         this.off();
         this.listeners.clear();
         this.changed.clear();
+        for (const timer of this.retries.values()) clearTimeout(timer);
+        this.retries.clear();
+    }
+
+    /** Ask the engine to watch `ref`; refused while it is still listened to, ask again later (`tries` asked before). */
+    private watch(ref: string, tries: number): void {
+        void Promise.resolve(this.session.watch(ref)).then((answer) => {
+            if (!answer || answer.ok || answer.gone || tries >= WATCH_RETRIES || this.detached || !this.listeners.has(ref) || this.retries.has(ref)) return;
+            this.retries.set(ref, setTimeout(() => {
+                this.retries.delete(ref);
+                if (!this.detached && this.listeners.has(ref)) this.watch(ref, tries + 1);
+            }, WATCH_RETRY_MS * 2 ** tries));
+        });
     }
 
     private wake(): void {
