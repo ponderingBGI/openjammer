@@ -484,9 +484,9 @@ fn number(node: &oj_core::Node, port: &str) -> Option<f64> {
 }
 
 /// The transport a render of the song follows, and the beat the song ends
-/// on: the transport the first of the song's tracks follows, or the
-/// patch's one transport. Refused with why when the song has no clip or
-/// the patch no transport.
+/// on: the one transport the song's tracks follow, or the patch's one
+/// transport. Refused with why when the song has no clip, the patch no
+/// transport, or the song's tracks follow more than one.
 pub fn followed(program: &Program, song: &Patch) -> Result<(String, f64), Vec<String>> {
     let end = end(song).ok_or_else(|| {
         vec!["the song has no clip, so it has no length: render a length in seconds".to_string()]
@@ -498,9 +498,20 @@ pub fn followed(program: &Program, song: &Patch) -> Result<(String, f64), Vec<St
     // Only a track of the song counts: another timeline.track in the patch
     // plays nothing of it.
     let in_song = |node: &str| (song.nodes.iter()).any(|n| n.kind == "track" && n.id == node);
-    let followed = (tracks.into_iter())
+    let mut followed: Vec<String> = (tracks.into_iter())
         .filter(|(node, _, _)| in_song(node))
-        .find_map(|(_, transport, _)| transport);
+        .filter_map(|(_, transport, _)| transport)
+        .collect();
+    followed.sort();
+    followed.dedup();
+    // A render follows one transport to the song's end: tracks on another
+    // would be left where they stand, or cut off before their last clip.
+    if let [first, second, ..] = followed.as_slice() {
+        return Err(vec![format!(
+            "the song's tracks follow more than one transport ({first} and {second}), so the song has no one end: render a length in seconds"
+        )]);
+    }
+    let followed = followed.pop();
     let transports: Vec<&String> = program
         .all_steps()
         .filter(|step| kind(step.kind) == "ctl.transport")

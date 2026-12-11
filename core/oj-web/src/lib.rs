@@ -2022,6 +2022,31 @@ mod tests {
     }
 
     #[test]
+    fn a_song_whose_tracks_follow_two_transports_is_not_rendered_in_a_page() {
+        let mut s = Session::new();
+        for manifest in [
+            include_str!("../../oj-transport/kind.oj"),
+            oj_timeline::KIND,
+            "kind audio.out\nin audio stream formats=1,2",
+        ] {
+            assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
+        }
+        let patch = "node t ctl.transport autoplay=0\nnode a timeline.track\n\
+                     node t2 ctl.transport autoplay=0\nnode b timeline.track\n\
+                     node out audio.out\nnode out2 audio.out\n\
+                     wire t.beat -> a.clock\nwire t2.beat -> b.clock\n\
+                     wire a.audio -> out.audio\nwire b.audio -> out2.audio";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        let song = "node song song ppq=960\nnode m midi len=960\nnode a track\nnode b track\n\
+                    node c clip track=\"a\" source=\"m\" at=0 len=960\n\
+                    node d clip track=\"b\" source=\"m\" at=0 len=960";
+        assert!(s.say(&format!("song load\n{song}"), 0).ends_with("ok"));
+        let why = render(&mut s, "render song").unwrap_err();
+        assert!(why.contains("more than one transport"), "{why}");
+        assert!(why.contains("render a length in seconds"), "{why}");
+    }
+
+    #[test]
     fn a_render_with_no_output_says_there_is_no_sound_to_write() {
         let mut s = Session::new();
         assert_eq!(
