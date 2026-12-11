@@ -1708,6 +1708,15 @@ fn a_slow_listing_holds_up_no_request_and_is_given_up_in_time() {
         "p.oj",
         "node osc audio.sine freq=220 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
     );
+    // A song of many notes, for a listing longer than may wait (below).
+    // Written before the service starts, so that no `song reloaded` is
+    // said to anyone while it waits.
+    let notes = 1100;
+    let mut song = String::from("node song song ppq=960\nnode m midi len=3840\n");
+    for n in 0..notes {
+        song.push_str(&format!("node m.n{n} note of=\"m\" at=0 key=40\n"));
+    }
+    scratch.write("p.oj.song", &song);
     let serving = Serving::start_testing(&patch, &["--device", "null"], "slow");
     let (heard, mut write) = client(&patch);
     let asked = Instant::now();
@@ -1756,6 +1765,25 @@ fn a_slow_listing_holds_up_no_request_and_is_given_up_in_time() {
     assert!(asked.elapsed() < Duration::from_secs(2));
     assert_eq!(next(), "refused");
     assert!(next().starts_with("audio device="));
+    // So is it for one answer of more lines than may wait, said at once:
+    // the listing is given up first, and the answer said whole after.
+    let (heard, mut write) = client(&patch);
+    let asked = Instant::now();
+    writeln!(write, "devices").unwrap();
+    writeln!(write, "song").unwrap();
+    write.flush().unwrap();
+    let next = || answer(&heard);
+    let why = next();
+    assert!(why.contains("too much"), "{why}");
+    assert!(asked.elapsed() < Duration::from_secs(2));
+    assert_eq!(next(), "refused");
+    let listed = (0..notes + 3).map(|_| next()).collect::<Vec<_>>();
+    assert!(
+        listed.iter().take(notes + 2).all(|l| l.starts_with("at ")),
+        "{:?}",
+        &listed[..3]
+    );
+    assert_eq!(listed.last().map(String::as_str), Some("ok"));
     // The first listing is still under way, the sound system hanging: the
     // second shared it, and no second thread asks the sound system.
     #[cfg(target_os = "linux")]

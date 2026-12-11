@@ -3871,14 +3871,17 @@ impl Service {
                 .flat_map(|w| &w.held)
                 .map(|held| held.lines)
                 .sum();
-            if held < LISTING_HOLDS {
+            // The message counts with what waits: at most LISTING_HOLDS
+            // lines wait, however they were said.
+            if held + message.lines <= LISTING_HOLDS {
                 if let Some(last) = found.waiting.back_mut() {
                     last.held.push(message);
                 }
                 return;
             }
-            // Too much waits behind the answers: they are given up, so
-            // that the client hears on.
+            // Too much would wait behind the answers: they are given up,
+            // and what was held is said, then this message, whole, so that
+            // the client hears on.
             self.give_up_waits(client, "too much was said to it meanwhile");
         }
         self.send_owned(client, message);
