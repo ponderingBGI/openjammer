@@ -17,7 +17,7 @@ import { useCoreRuntime } from '../coreRuntime';
 import { desktopEngineView, patchName, statusView } from '../coreStatusView';
 import { isDesktopCore, type CoreTarget } from '../coreSwitch';
 import { askDesktopProject, tauriBridge, type DesktopBridge } from '../desktopBridge';
-import { followDesktopEngine, type DesktopEngineStatus, type StampedEngineStatus } from '../desktopEngine';
+import { followDesktopEngine, NO_ENGINE_STARTED, type DesktopEngineStatus, type StampedEngineStatus } from '../desktopEngine';
 
 afterEach(() => {
     cleanup();
@@ -130,10 +130,19 @@ describe('following the app’s engine', () => {
     });
 
     it('says so when the app cannot say where its engine is', async () => {
-        const app = fakeApp(new Error('state not managed'));
+        const app = fakeApp(new Error('the IPC channel closed'));
         const page = fakeOpen();
         await followDesktopEngine(app.bridge, { open: page.open });
-        expect(useCoreRuntime.getState()).toMatchObject({ status: 'closed', detail: expect.stringContaining('state not managed') });
+        expect(useCoreRuntime.getState()).toMatchObject({ status: 'closed', detail: expect.stringContaining('the IPC channel closed') });
+    });
+
+    it('says how to start it again when the app was started without its engine (OPENJAMMER_CORE=0, --no-core)', async () => {
+        // What the app answers when it built no engine for its page: the command's state is not managed.
+        const app = fakeApp(new Error('state not managed for field `state` on command `core_engine_status`. You must call `.manage()` before using this command'));
+        const page = fakeOpen();
+        await followDesktopEngine(app.bridge, { open: page.open });
+        expect(useCoreRuntime.getState()).toMatchObject({ status: 'closed', detail: NO_ENGINE_STARTED });
+        expect(page.open).not.toHaveBeenCalled();
     });
 
     it('stops listening when asked', async () => {
@@ -148,7 +157,7 @@ describe('following the app’s engine', () => {
 });
 
 describe('the desktop switch and bridge', () => {
-    it('is ?core=1&desktop=1, and nothing else', () => {
+    it('is ?core=1&desktop=1 in a browser, and nothing else', () => {
         expect(isDesktopCore({ search: '?core=1&desktop=1' })).toBe(true);
         expect(isDesktopCore({ search: '?desktop=1' })).toBe(false);
         expect(isDesktopCore({ search: '?core=1&engine=127.0.0.1:1' })).toBe(false);
@@ -194,12 +203,13 @@ describe('what the screen says about the app’s engine', () => {
         expect(invoke).toHaveBeenCalledWith('core_engine_restart', undefined);
     });
 
-    it('says plainly when the app has no engine, offers no start that cannot work, and names the way back', () => {
+    it('says plainly when the app has no engine, and offers no start that cannot work', () => {
         const reason = 'the core engine (oj) was not found; looked at /opt/OpenJammer/openjammer-oj';
         const view = desktopEngineView({ state: 'missing', patch: '', reason });
         expect(view).toMatchObject({ tone: 'danger', title: 'The engine is missing', message: 'Reinstall OpenJammer to bring it back.', offerRestart: false, offerSafeMode: false });
         expect(view?.hint).toContain('The core engine (oj) was not found');
-        expect(view?.hint).toContain('OPENJAMMER_CORE=0');
+        // There is no other engine to go back to.
+        expect(view?.hint).not.toContain('OPENJAMMER_CORE');
         // Before the page ever connects: never a blank app.
         useCoreRuntime.setState({ status: 'idle', engine: { state: 'missing', patch: '', reason } });
         render(<CoreStatusHost />);

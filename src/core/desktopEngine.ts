@@ -37,6 +37,9 @@ export type StampedEngineStatus = DesktopEngineStatus & { seq?: number };
 /** The event the app sends each status on. */
 export const ENGINE_EVENT = 'core-engine';
 
+/** What the page says when the app was started without its engine (`OPENJAMMER_CORE=0`, `--no-core`). */
+export const NO_ENGINE_STARTED = 'the app was started without its engine: quit it and start it again without OPENJAMMER_CORE=0 or --no-core';
+
 export interface DesktopFollowOptions {
     /**
      * Attach the interface to a door and start connecting in the background
@@ -117,7 +120,13 @@ export async function followDesktopEngine(bridge: DesktopBridge, options: Deskto
     try {
         apply(await bridge.invoke<StampedEngineStatus>('core_engine_status'));
     } catch (error) {
-        useCoreRuntime.setState({ status: 'closed', detail: `the app did not say where its engine is: ${error instanceof Error ? error.message : String(error)}` });
+        const why = error instanceof Error ? error.message : String(error);
+        // An app started with `OPENJAMMER_CORE=0` or `--no-core` runs no engine for its page,
+        // and there is no other engine a page can run on.
+        const detail = /not managed/i.test(why)
+            ? NO_ENGINE_STARTED
+            : `the app did not say where its engine is: ${why}`;
+        useCoreRuntime.setState({ status: 'closed', detail });
     }
     return {
         stop: () => {
