@@ -2441,6 +2441,34 @@ fn a_press_above_a_chain_runs_each_job_once_in_order_and_lets_go_below_a_job_tha
 }
 
 #[test]
+fn a_press_follows_the_wires_through_sound_whose_buffers_are_used_again() {
+    let place = Place::new("streams");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    // `two`'s sound goes in the buffer the sine's sound was in once `one`
+    // had read it: the envelope reads `two`, not the sine.
+    let patch = place.write(
+        "s.oj",
+        "node sine audio.sine\nnode one audio.gain\nnode two audio.gain\n\
+         node env audio.envelope\nnode num text.number\nnode gen test.paint pause=0.1\n\
+         wire sine.audio -> one.audio\nwire one.audio -> two.audio\n\
+         wire two.audio -> env.audio\nwire env.level -> num.value\n\
+         wire num.text -> gen.prompt\n",
+    );
+    let serving = Serving::start(&place, &patch);
+    until("gen waits for a press", || {
+        serving
+            .tell(&place, "jobs")
+            .out
+            .contains("waiting gen press")
+    });
+    for at in ["two", "one", "sine", "env"] {
+        let made = serving.tell(&place, &format!("make {at}"));
+        assert!(made.ok, "{at}: {}", made.out);
+        assert!(made.out.contains("making gen "), "{at}: {}", made.out);
+    }
+}
+
+#[test]
 fn a_job_that_waited_behind_one_above_hears_its_wait_end_when_its_inputs_did_not_change() {
     let place = Place::new("waitend");
     assert!(place.oj(&["grant", "test.paint"]).ok);

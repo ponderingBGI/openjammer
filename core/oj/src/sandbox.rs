@@ -1930,28 +1930,16 @@ impl Sandbox {
     /// Which node reads which: [`Sandbox::feeds`] and [`Sandbox::given_by`].
     fn wires(&mut self, program: &Program) {
         let count = program.nodes.len();
-        let mut gives: Vec<(Slot, u32)> = Vec::new();
-        for step in program.all_steps() {
-            gives.extend(step.outs.iter().map(|slot| (*slot, step.node)));
-        }
         self.feeds = vec![Vec::new(); count];
         self.given_by = vec![Vec::new(); count];
         for step in program.all_steps() {
-            let from: Vec<Option<u32>> = (step.ins.iter())
-                .map(|input| {
-                    let giver = gives.iter().find(|(slot, _)| *slot == input.slot);
-                    giver
-                        .map(|(_, node)| *node)
-                        .filter(|node| *node != step.node)
-                })
-                .collect();
-            for giver in from.iter().flatten() {
+            for giver in step.from.iter().flatten() {
                 let readers = &mut self.feeds[*giver as usize];
                 if !readers.contains(&step.node) {
                     readers.push(step.node);
                 }
             }
-            self.given_by[step.node as usize] = from;
+            self.given_by[step.node as usize] = step.from.clone();
         }
         self.jobs_above = vec![Vec::new(); count];
         let jobs: Vec<usize> = (0..count).filter(|at| self.worker_job(*at)).collect();
