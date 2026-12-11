@@ -19,7 +19,7 @@ import type { Stamped } from './webLog';
 import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
 import { useWebProject } from './webProjectStore';
 import { opfsStorage, type ProjectMeta } from './webStorage';
-import { bringOldSong, bringOldSongOnce, importOldSong, importReportFor, markImported, oldSongIn, oldSongWaiting } from './webImportOld';
+import { OLD_SONG_LOCK, bringOldSong, bringOldSongOnce, importOldSong, importReportFor, markImported, oldSongIn, oldSongWaiting, pageLock } from './webImportOld';
 import { useImportReport } from '../../components/Dialogs/importReportStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
@@ -430,10 +430,12 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
     let meta = project.meta;
     // Another project is opened by a reload, once this one's edits are written, or kept for the next tab
     // as when the page goes; when neither can be, this page stays, its edits waiting for the next write.
-    const go = async (id: string) => {
+    // `commit` is asked once they are, right before the reload: false keeps this page as it is.
+    const go = async (id: string, commit?: () => boolean) => {
         if (writer && project.meta && !(await writer.flush()) && !spillProject(project.meta.id, writer.unwritten())) {
             throw new Error('the last edits could not be written, so this project stays open');
         }
+        if (commit && !commit()) return;
         keeper?.stop();
         rememberProject(id);
         window.location.reload();
@@ -471,8 +473,11 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
                       const made = (await bringOldSongOnce(ask)) ?? (await bringOldSongOnce(ask));
                       // Brought in and opened elsewhere since this page opened: nothing more to bring.
                       if (!made) return void useWebProject.setState({ oldSong: false });
-                      markImported();
-                      await go(made.id);
+                      // Done only once the page can go: when the edits cannot be written, the chip opens it again.
+                      await go(made.id, () => {
+                          markImported();
+                          return true;
+                      });
                   },
               }
             : null,
@@ -480,13 +485,16 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
         examples,
     });
     // Local storage is the quick half: the projects say whether one was made of the old song already, and whether it is this one.
+    // Asked under the imports' lock, so a project an import (here or in another tab) is making is read once it is kept as unopened.
     if (storage && oldSongWaiting()) {
-        void oldSongIn(storage).then(
-            (state) => {
+        void pageLock(
+            OLD_SONG_LOCK,
+            async () => {
+                const state = await oldSongIn(storage);
                 if (!state || state.kept?.id === meta?.id) useWebProject.setState({ oldSong: false });
             },
-            () => undefined,
-        );
+            true,
+        ).catch(() => undefined);
     }
     if (project.unsaved) setSave('unsaved', project.unsaved);
     else if (project.readOnly) setSave('readonly');

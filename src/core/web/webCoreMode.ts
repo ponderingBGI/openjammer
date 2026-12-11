@@ -124,12 +124,20 @@ export async function carryOldSong(kinds: () => Promise<ReadonlyMap<string, Kind
             log.info('the old song was brought in while the page played: the Old song chip opens it');
             return;
         }
-        // The page moves only once it is kept that the song came in, else it would come again on the next open.
-        if (!markImported()) {
-            log.warn('the old song was brought in, but this page could not keep that it was: the Old song chip opens it');
-            return;
-        }
-        await open(made.id).catch((error: unknown) => log.warn(`the old song was brought in but not opened: ${error instanceof Error ? error.message : String(error)}`));
+        // Asked again once the edits are written, right before the reload: the person may have started playing
+        // meanwhile. The page moves only once it is kept that the song came in, else it would come again on the next open.
+        const commit = () => {
+            if (page.acted()) {
+                log.info('the old song was brought in while the page played: the Old song chip opens it');
+                return false;
+            }
+            if (!markImported(true)) {
+                log.warn('the old song was brought in, but this page could not keep that it was: the Old song chip opens it');
+                return false;
+            }
+            return true;
+        };
+        await open(made.id, commit).catch((error: unknown) => log.warn(`the old song was brought in but not opened: ${error instanceof Error ? error.message : String(error)}`));
     });
     return 'later';
 }

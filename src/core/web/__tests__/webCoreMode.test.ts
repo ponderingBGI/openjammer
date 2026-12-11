@@ -14,7 +14,7 @@ import { showProject } from '../webCore';
 import { carryOldSong, CARRY_WAIT_MS, type CarryParts, type OpenPage } from '../webCoreMode';
 import { CARRIED, IMPORTED, bringOldSongOnce, importOldSong, oldSongWaiting } from '../webImportOld';
 import { useWebProject } from '../webProjectStore';
-import { REMEMBERED, chooseProject, rememberProject, rememberedProject, type ProjectChoice } from '../webProjects';
+import { REMEMBERED, chooseProject, rememberProject, rememberedProject, type ProjectChoice, type ProjectWriter } from '../webProjects';
 import type { ProjectMeta, ProjectStorage } from '../webStorage';
 import { memory } from './memoryStorage';
 
@@ -428,5 +428,145 @@ describe('two tabs', () => {
         expect(sessionStorage.getItem(REMEMBERED)).toBe(projects.find((p) => p.name === 'Old song')!.id);
         expect(localStorage.getItem(IMPORTED)).not.toBeNull();
         expect(localStorage.getItem(OLD)).toBe(kept);
+    });
+});
+
+/** The page with a project open and its edits written by `writer`, as `startWebCore` shows it. */
+function showWriting(storage: ProjectStorage, meta: ProjectMeta, writer: Pick<ProjectWriter, 'flush' | 'unwritten'>) {
+    const project: ProjectChoice = { storage, meta, start: { log: { patch: [], layout: [] } }, readOnly: false, recent: [], versions: '', logBytes: 0 };
+    showProject(project, writer as ProjectWriter, null, [], []);
+}
+
+/** A late import held until `go()`, the page opened on the example. */
+async function lateOnExample(storage: ProjectStorage) {
+    let go: () => void = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    let page: (open: OpenPage) => void = () => {};
+    const opened = new Promise<OpenPage>((resolve) => (page = resolve));
+    const bring = async (into: ProjectStorage, known: ReadonlyMap<string, Kind>) => {
+        await held;
+        return importOldSong(into, known);
+    };
+    expect(await carryOldSong(kinds, opened, parts(storage, { bring, wait: async () => {} }))).toBe('later');
+    const first = (await choose(storage)).meta!;
+    return { first, go, page };
+}
+
+describe('a late old song, and the page that must go to open it', () => {
+    it('stays when the person starts playing while its edits are written: no reload, the chip opens it', async () => {
+        localStorage.setItem(OLD, kept);
+        const store = memory();
+        const { first, go, page } = await lateOnExample(store.storage);
+        // The page's edits (its boot stamp) are still being written when the import ends.
+        let written: (ok: boolean) => void = () => {};
+        const flush = vi.fn(() => new Promise<boolean>((resolve) => (written = resolve)));
+        showWriting(store.storage, first, { flush, unwritten: () => '' });
+        let playing = false;
+        page({ acted: () => playing });
+        go();
+        await vi.waitFor(() => expect(flush).toHaveBeenCalledOnce());
+        // Sound starts while the page waits for that write.
+        playing = true;
+        written(true);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+
+        expect(reload).not.toHaveBeenCalled();
+        expect(sessionStorage.getItem(REMEMBERED)).toBe(first.id);
+        expect(localStorage.getItem(IMPORTED)).toBeNull();
+        const made = (await store.storage.list()).find((p) => p.name === 'Old song')!;
+        expect(localStorage.getItem(CARRIED)).toBe(made.id);
+        expect(useWebProject.getState().oldSong).toBe(true);
+
+        // The chip opens it when they choose.
+        flush.mockResolvedValue(true);
+        await useWebProject.getState().actions!.importOld();
+        expect(reload).toHaveBeenCalledOnce();
+        expect(sessionStorage.getItem(REMEMBERED)).toBe(made.id);
+        expect(localStorage.getItem(IMPORTED)).not.toBeNull();
+    });
+
+    it('the chip keeps it to open again when the edits cannot be written: done only once the page can go', async () => {
+        localStorage.setItem(OLD, kept);
+        const store = memory();
+        const { first, go, page } = await lateOnExample(store.storage);
+        // Nothing can be written: not the log, not the spill in local storage.
+        const flush = vi.fn(async () => false);
+        showWriting(store.storage, first, { flush, unwritten: () => 'edit\n' });
+        page({ acted: () => true });
+        go();
+        await vi.waitFor(() => expect(localStorage.getItem(CARRIED)).not.toBeNull());
+        const made = (await store.storage.list()).find((p) => p.name === 'Old song')!;
+        full((key) => key.startsWith('openjammer:core-web-unwritten:'));
+
+        await expect(useWebProject.getState().actions!.importOld()).rejects.toThrow(/could not be written/);
+        expect(reload).not.toHaveBeenCalled();
+        expect(localStorage.getItem(IMPORTED)).toBeNull();
+        expect(localStorage.getItem(CARRIED)).toBe(made.id);
+        expect(useWebProject.getState().oldSong).toBe(true);
+
+        // Storage answers again: the next click opens it, and makes no second.
+        flush.mockResolvedValue(true);
+        await useWebProject.getState().actions!.importOld();
+        expect(reload).toHaveBeenCalledOnce();
+        expect(sessionStorage.getItem(REMEMBERED)).toBe(made.id);
+        expect((await store.storage.list()).map((p) => p.name).sort()).toEqual(['Old song', 'Wobble']);
+    });
+
+    it('where local storage keeps neither mark, the page still knows the project is unopened: the chip opens it', async () => {
+        localStorage.setItem(OLD, kept);
+        const store = memory();
+        full((key) => key === IMPORTED || key === CARRIED);
+        const { first, go, page } = await lateOnExample(store.storage);
+        show(store.storage, first);
+        page({ acted: () => false });
+        go();
+        await vi.waitFor(() => expect(useLogStore.getState().entries.some((e) => e.scope === 'core' && /could not keep that it was: the Old song chip/.test(e.message))).toBe(true));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(reload).not.toHaveBeenCalled();
+        const made = (await store.storage.list()).find((p) => p.name === 'Old song')!;
+        expect(useWebProject.getState().oldSong).toBe(true);
+
+        await useWebProject.getState().actions!.importOld();
+        expect(reload).toHaveBeenCalledOnce();
+        expect(sessionStorage.getItem(REMEMBERED)).toBe(made.id);
+        expect((await store.storage.list()).filter((p) => p.name === 'Old song')).toHaveLength(1);
+    });
+});
+
+describe('the chip, while another import is making the project', () => {
+    it('is asked under the imports\' lock, so it is not taken away between the project being listed and kept as unopened', async () => {
+        localStorage.setItem(OLD, kept);
+        const store = memory();
+        const locks = sharedLocks();
+        let go: () => void = () => {};
+        const held = new Promise<void>((resolve) => (go = resolve));
+        // Tab A: the song comes in by itself, late, under the lock; it stops once its project is listed, before it is kept as unopened.
+        const brought = vi.fn(async (into: ProjectStorage, known: ReadonlyMap<string, Kind>) => {
+            const meta = await importOldSong(into, known);
+            await held;
+            return meta;
+        });
+        let page: (open: OpenPage) => void = () => {};
+        const opened = new Promise<OpenPage>((resolve) => (page = resolve));
+        const lock: CarryParts['lock'] = (name, then) => locks.request(name, { ifAvailable: true }, (got: unknown) => then(got !== null)) as Promise<void>;
+        expect(await carryOldSong(kinds, opened, parts(store.storage, { bring: brought, wait: async () => {}, lock }))).toBe('later');
+        const first = await choose(store.storage);
+        page({ acted: () => true });
+        await vi.waitFor(async () => expect((await store.storage.list()).map((p) => p.name)).toContain('Old song'));
+        expect(localStorage.getItem(CARRIED)).toBeNull();
+
+        // Tab B opens now and asks whether the song waits.
+        vi.resetModules();
+        const tabB = { core: await import('../webCore'), store: await import('../webProjectStore') };
+        tabB.core.showProject({ storage: store.storage, meta: first.meta!, start: { log: { patch: [], layout: [] } }, readOnly: true, recent: [], versions: '', logBytes: 0 }, null, null, [], []);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        go();
+        await vi.waitFor(() => expect(localStorage.getItem(CARRIED)).not.toBeNull());
+        await new Promise((resolve) => setTimeout(resolve, 10));
+
+        // The project waits unopened, so both chips still offer it.
+        expect(reload).not.toHaveBeenCalled();
+        expect(tabB.store.useWebProject.getState().oldSong).toBe(true);
+        expect(brought).toHaveBeenCalledOnce();
     });
 });

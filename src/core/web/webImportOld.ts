@@ -110,16 +110,21 @@ export interface OldSongSource {
  * offered again. Resolves to whether that is kept; when it is not (local
  * storage full), the project's own start still says it (`broughtProject`), so
  * none is made again: this mark only spares the page asking its projects.
+ * `stays`: the page does not open it unless the mark is kept (a late import),
+ * so when it is not, this page still knows the project as the unopened one,
+ * and the chip opens it.
  */
-export function markImported(): boolean {
-    carriedHere = null;
+export function markImported(stays = false): boolean {
+    let kept = false;
     try {
         localStorage.setItem(IMPORTED, String(Date.now()));
         localStorage.removeItem(CARRIED);
-        return localStorage.getItem(IMPORTED) !== null;
+        kept = localStorage.getItem(IMPORTED) !== null;
     } catch {
-        return false;
+        // Refused (local storage full): not kept.
     }
+    if (kept || !stays) carriedHere = null;
+    return kept;
 }
 
 /**
