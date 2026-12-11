@@ -5,6 +5,8 @@ needs net
 needs program codex
 needs files write ~/.codex
 needs env OJ_CODEX
+sends openai
+costs attempt
 in  prompt  value text default=""
 in  image   value picture
 in  image2  value picture

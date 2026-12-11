@@ -1184,7 +1184,7 @@ fn picture_codex_makes_a_picture_with_the_persons_codex() {
     // settings and with no tool but image generation.
     let call = person.last_call();
     for part in [
-        r#""exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "--json""#,
+        r#""exec", "--skip-git-repo-check", "--sandbox", "read-only", "--json""#,
         r#""--ignore-user-config", "--ignore-rules""#,
         r#""features.shell_tool=false""#,
         r#""web_search=\"disabled\"""#,
@@ -1501,6 +1501,132 @@ fn needs_program_opens_one_program_and_no_other() {
         assert!(!ran.ok, "{line}");
         assert!(ran.err.contains(says), "{line}: {}", ran.err);
     }
+}
+
+/// How many processes run a command that names each of `texts`.
+fn running_named(texts: &[&str]) -> usize {
+    let Ok(all) = std::fs::read_dir("/proc") else {
+        return 0;
+    };
+    all.flatten()
+        .filter(|p| p.file_name().to_string_lossy().parse::<u32>().is_ok())
+        .filter(|p| {
+            std::fs::read(p.path().join("cmdline")).is_ok_and(|line| {
+                let line = String::from_utf8_lossy(&line);
+                texts.iter().all(|text| line.contains(text))
+            })
+        })
+        .count()
+}
+
+#[test]
+fn picture_codex_says_what_it_does_where_it_sends_and_stops_with_codex() {
+    let rgb = samples(6, 4, 3, 2);
+    let person = CodexHome::new("codex-make", &png(6, 4, 2, 3, &rgb));
+    // Where its inputs go and what a run costs, for the person and for
+    // whoever admits a run.
+    let kinds = person.oj(&[], &["kinds", "--json"]);
+    let entry = kinds
+        .out
+        .lines()
+        .find(|l| l.contains(r#""id":"picture.codex""#))
+        .unwrap();
+    assert!(
+        entry.contains(r#""sends":["openai"],"costs":"attempt""#),
+        "{entry}"
+    );
+    let plan = person.oj(&[], &["make", "picture.codex", "prompt=a boat", "--plan"]);
+    assert!(plan.ok, "{}", plan.err);
+    assert!(
+        plan.out.contains("sends its inputs to openai") && plan.out.contains("costs an attempt")
+    );
+    let ran = person.oj(&[], &["grant", "picture.codex"]);
+    assert!(
+        ran.out.contains("sends its inputs to openai"),
+        "{}",
+        ran.out
+    );
+
+    // Made with oj make: the words it says on the way, and the picture.
+    let out = person.scratch.path("made");
+    let ran = person.oj(
+        &[],
+        &[
+            "make",
+            "picture.codex",
+            "prompt=a boat",
+            "shape=wide",
+            "--out",
+            &out,
+            "--json",
+        ],
+    );
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    let words: Vec<&str> = ran
+        .out
+        .lines()
+        .filter_map(|l| l.split(r#""word":""#).nth(1))
+        .map(|w| w.split('"').next().unwrap())
+        .collect();
+    assert_eq!(
+        words,
+        ["starting", "asking", "making", "fetching", "fetching"],
+        "{}",
+        ran.out
+    );
+    shows(&format!("{out}/picture.png"), 6, 4, &rgb_to_rgba(&rgb));
+    let report = ran.out.lines().last().unwrap();
+    assert!(
+        report.contains(r#""said":"Codex, with the model it chose\u000asize 6x4 (wide)"#),
+        "{report}"
+    );
+
+    // Stopped while Codex works: Codex is ended with the worker, at once.
+    // Codex's command holds the description, between its own lines.
+    let codex = ["BEGIN DESCRIPTION-", "slow, please"];
+    let home = person.scratch.path("home");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args([
+            "make",
+            "picture.codex",
+            "prompt=slow, please",
+            "--out",
+            &out,
+            "--json",
+        ])
+        .env("OJ_STORE", "")
+        .env("HOME", &home)
+        .env("PATH", &person.path)
+        .env("OJ_GRANTS", &person.grants)
+        .env_remove("OJ_CODEX")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = BufReader::new(child.stdout.take().unwrap());
+    let mut heard = String::new();
+    while !heard.contains(r#""word":"making""#) {
+        let mut line = String::new();
+        assert!(said.read_line(&mut line).unwrap() > 0, "{heard}");
+        heard.push_str(&line);
+    }
+    assert_eq!(running_named(&codex), 1, "codex is at work");
+    let started = std::time::Instant::now();
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    let mut rest = String::new();
+    said.read_to_string(&mut rest).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(130), "{rest}");
+    assert!(started.elapsed().as_secs() < 10, "it ended at once");
+    assert!(
+        rest.lines()
+            .last()
+            .unwrap()
+            .contains(r#""status":"stopped""#),
+        "{rest}"
+    );
+    assert_eq!(running_named(&codex), 0, "codex was left running");
 }
 
 /// Whether the process `pid` is still there: not gone, and not a zombie

@@ -13,7 +13,8 @@
 //! end
 //! ```
 //!
-//! and the answer is any number of `progress <0 to 1>` lines, then
+//! and the answer is any number of `progress <0 to 1> [<word>]` lines (the
+//! word, letters only and at most 16 of them, says what it is doing), then
 //!
 //! ```text
 //! out <port> <type> <bytes>
@@ -286,7 +287,6 @@ fn worker_path(_: &Path, _: &[Program]) -> Result<std::ffi::OsString, String> {
 
 /// How long a worker that is ended has to end what it started, after it is
 /// told to stop (`SIGTERM`) and before everything left of it is killed.
-#[cfg(unix)]
 const GRACE: Duration = Duration::from_secs(3);
 
 /// Start a worker's command from one thread that lasts as long as the
@@ -344,19 +344,37 @@ const REPLIES: usize = 64;
 /// The longest line a worker may send. The bytes of an output are not a line.
 const LINE: usize = 4096;
 
+/// The most letters a word beside a `progress` line may have.
+pub const PROGRESS_WORD: usize = 16;
+
 enum Reply {
-    Progress,
+    Progress(f32, Option<String>),
     Out(Item),
     Done,
     Fail(String),
 }
 
+/// What a worker said while a job runs.
+pub enum Heard {
+    /// How far it is, from 0 to 1, and a word for what it is doing.
+    Progress(f32, Option<String>),
+    /// The job is done: every output it sent.
+    Done(Vec<Item>),
+    /// The job failed, with the reason. The next job needs a fresh program.
+    Failed(String),
+    /// Nothing yet.
+    Nothing,
+}
+
 /// A running worker program.
 pub struct Worker {
-    child: Child,
+    child: Option<Child>,
     requests: std::sync::mpsc::Sender<Vec<u8>>,
     replies: Receiver<Reply>,
     scratch: PathBuf,
+    /// The job under way: the outputs sent so far, when its time is up, and
+    /// how long it was given.
+    job: Option<(Vec<Item>, Instant, Duration)>,
 }
 
 impl Worker {
@@ -461,12 +479,17 @@ impl Worker {
         }
         // The worker leads a process group of its own, which every program
         // it starts joins unless it leaves it, so that ending the worker
-        // ends them too (see `Drop`). The helper keeps the group when it
-        // becomes the program.
+        // ends them too (see `Worker::end`), and a Ctrl-C in the terminal
+        // reaches the engine, which ends its workers, and not them. The
+        // helper keeps the group when it becomes the program.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut run, 0);
-        let mut child =
-            spawn(run).map_err(|e| format!("cannot start {}: {e}", program.display()))?;
+        let mut child = spawn(run).map_err(|e| {
+            let _ = std::fs::remove_dir_all(&scratch);
+            format!("cannot start {}: {e}", program.display())
+        })?;
+        // A second Ctrl-C kills its group before the engine ends.
+        crate::worker_group(child.id(), true);
         let mut stdin = child.stdin.take().ok_or("the worker has no input")?;
         let stdout = child.stdout.take().ok_or("the worker has no output")?;
         // The worker waits when it says more than the engine has read, so
@@ -496,16 +519,30 @@ impl Worker {
             }
         });
         Ok(Worker {
-            child,
+            child: Some(child),
             requests,
             replies,
             scratch,
+            job: None,
         })
     }
 
     /// Run one job: send the inputs and wait up to `patience` for the
     /// outputs.
     pub fn run(&mut self, inputs: &[Item], patience: Duration) -> Result<Vec<Item>, String> {
+        self.begin(inputs, patience)?;
+        loop {
+            match self.hear(patience) {
+                Heard::Done(outs) => return Ok(outs),
+                Heard::Failed(reason) => return Err(reason),
+                Heard::Progress(..) | Heard::Nothing => {}
+            }
+        }
+    }
+
+    /// Start one job: send the inputs. Its time, `patience`, runs from now.
+    /// What the worker answers is heard with [`Worker::hear`].
+    pub fn begin(&mut self, inputs: &[Item], patience: Duration) -> Result<(), String> {
         // Whatever the worker said since its last answer was not asked for.
         match self.replies.try_recv() {
             Ok(Reply::Fail(reason)) => return Err(reason),
@@ -524,24 +561,190 @@ impl Worker {
         self.requests
             .send(request)
             .map_err(|_| "the worker stopped reading".to_string())?;
-        let until = Instant::now() + patience;
-        let mut outs = Vec::new();
+        self.job = Some((Vec::new(), Instant::now() + patience, patience));
+        Ok(())
+    }
+
+    /// Hear what the worker says about the job under way, waiting up to
+    /// `wait` for something to happen (no longer than the job's time).
+    /// Outputs are gathered until it is done; a job whose time is up has
+    /// failed.
+    pub fn hear(&mut self, wait: Duration) -> Heard {
+        let Some((outs, until, patience)) = &mut self.job else {
+            return Heard::Nothing;
+        };
+        let end = (Instant::now() + wait).min(*until);
         loop {
-            let left = until.saturating_duration_since(Instant::now());
-            match self.replies.recv_timeout(left) {
-                Ok(Reply::Progress) => {}
-                Ok(Reply::Out(item)) => outs.push(item),
-                Ok(Reply::Done) => return Ok(outs),
-                Ok(Reply::Fail(reason)) => return Err(reason),
-                Err(RecvTimeoutError::Timeout) => {
-                    return Err(format!(
-                        "the worker did not finish in {} s",
-                        patience.as_secs()
-                    ))
+            let left = end.saturating_duration_since(Instant::now());
+            let reply = match left.is_zero() {
+                true => self.replies.try_recv().map_err(|e| match e {
+                    std::sync::mpsc::TryRecvError::Empty => RecvTimeoutError::Timeout,
+                    std::sync::mpsc::TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+                }),
+                false => self.replies.recv_timeout(left),
+            };
+            let heard = match reply {
+                Ok(Reply::Progress(amount, word)) => Heard::Progress(amount, word),
+                Ok(Reply::Out(item)) => {
+                    outs.push(item);
+                    continue;
                 }
-                Err(RecvTimeoutError::Disconnected) => return Err("the worker stopped".to_string()),
+                Ok(Reply::Done) => Heard::Done(std::mem::take(outs)),
+                Ok(Reply::Fail(reason)) => Heard::Failed(reason),
+                Err(RecvTimeoutError::Timeout) if Instant::now() >= *until => Heard::Failed(
+                    format!("the worker did not finish in {} s", patience.as_secs()),
+                ),
+                Err(RecvTimeoutError::Timeout) => Heard::Nothing,
+                Err(RecvTimeoutError::Disconnected) => {
+                    Heard::Failed("the worker stopped".to_string())
+                }
+            };
+            if matches!(heard, Heard::Done(_) | Heard::Failed(_)) {
+                self.job = None;
             }
+            return heard;
         }
+    }
+
+    /// End the worker: it and the programs it started are asked to stop
+    /// (SIGTERM to its process group), and killed when they have not after
+    /// a grace of a few seconds. Nothing here waits: they are seen to on a
+    /// thread of their own, which also removes the scratch folder.
+    pub fn end(mut self) {
+        self.let_go();
+    }
+
+    fn let_go(&mut self) {
+        #[cfg_attr(unix, allow(unused_mut))]
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let scratch = std::mem::take(&mut self.scratch);
+        // Elsewhere there are no groups to tell: the worker alone is killed.
+        #[cfg(not(unix))]
+        let _ = child.kill();
+        #[cfg(unix)]
+        let _ = rustix::process::kill_process_group(
+            rustix::process::Pid::from_child(&child),
+            rustix::process::Signal::TERM,
+        );
+        ENDING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let ending = Ending {
+            child,
+            scratch,
+            until: Instant::now() + GRACE,
+        };
+        // Seen to by the thread that ends workers, so that the engine never
+        // waits here.
+        let sent = match ender() {
+            Some(ender) => ender.send(ending).map_err(|e| e.0),
+            None => Err(ending),
+        };
+        // Without that thread the worker is not given its grace: waiting
+        // here would hold up the engine, so what is left of it is killed.
+        if let Err(ending) = sent {
+            ending.finish();
+        }
+    }
+}
+
+/// A worker that was told to stop, and when what is left of it is killed.
+struct Ending {
+    child: Child,
+    scratch: PathBuf,
+    until: Instant,
+}
+
+impl Ending {
+    /// Whether the worker has ended. It is not reaped here, so its number
+    /// cannot be given to another process, and so to another group, before
+    /// its group is killed in [`Ending::finish`].
+    fn over(&mut self) -> bool {
+        #[cfg(unix)]
+        {
+            use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
+            let ended = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+            !matches!(
+                waitid(WaitId::Pid(Pid::from_child(&self.child)), ended),
+                Ok(None)
+            )
+        }
+        #[cfg(not(unix))]
+        {
+            !matches!(self.child.try_wait(), Ok(None))
+        }
+    }
+
+    /// Kill whatever is left of the worker's group, the programs it started
+    /// too, reap the worker and remove its scratch folder.
+    fn finish(mut self) {
+        #[cfg(unix)]
+        let _ = rustix::process::kill_process_group(
+            rustix::process::Pid::from_child(&self.child),
+            rustix::process::Signal::KILL,
+        );
+        // Before it is reaped: its number is not anyone else's yet.
+        crate::worker_group(self.child.id(), false);
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if !self.scratch.as_os_str().is_empty() {
+            let _ = std::fs::remove_dir_all(&self.scratch);
+        }
+        ENDING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The one thread that sees to the workers that were ended: each is given
+/// [`GRACE`] from when it was told to stop, and the thread waits for none
+/// of them in turn, so two workers ended together are both killed after
+/// their grace, not one after the other.
+fn ender() -> Option<&'static std::sync::mpsc::Sender<Ending>> {
+    static ENDER: std::sync::OnceLock<Option<std::sync::mpsc::Sender<Ending>>> =
+        std::sync::OnceLock::new();
+    ENDER
+        .get_or_init(|| {
+            let (send, asked) = channel::<Ending>();
+            std::thread::Builder::new()
+                .name("oj-worker-ender".to_string())
+                .spawn(move || {
+                    let mut ending: Vec<Ending> = Vec::new();
+                    loop {
+                        let next = match ending.is_empty() {
+                            true => asked.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                            false => asked.recv_timeout(Duration::from_millis(10)),
+                        };
+                        match next {
+                            Ok(one) => ending.push(one),
+                            Err(RecvTimeoutError::Timeout) => {}
+                            Err(RecvTimeoutError::Disconnected) => return,
+                        }
+                        let now = Instant::now();
+                        let mut at = 0;
+                        while at < ending.len() {
+                            if ending[at].over() || now >= ending[at].until {
+                                ending.swap_remove(at).finish();
+                            } else {
+                                at += 1;
+                            }
+                        }
+                    }
+                })
+                .ok()
+                .map(|_| send)
+        })
+        .as_ref()
+}
+
+/// How many ended workers are still being seen to.
+static ENDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Wait until every worker that was ended has stopped (at most the grace
+/// they are given, and a little more), so that a command that ends does not
+/// leave one running.
+pub fn settle() {
+    let until = Instant::now() + GRACE + Duration::from_secs(1);
+    while ENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -549,35 +752,16 @@ impl Drop for Worker {
     /// Ending a worker ends everything it started: its process group is told
     /// to stop, the worker has [`GRACE`] to end the programs it put in groups
     /// of their own (as `picture.codex` does with Codex), and then whatever
-    /// is left of its group is killed.
+    /// is left of its group is killed. Nothing here waits for it.
     fn drop(&mut self) {
-        #[cfg(unix)]
-        end_group(&self.child);
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.scratch);
+        self.let_go();
     }
 }
 
-/// Tell the group `child` leads to stop, wait up to [`GRACE`] for `child`
-/// to end, then kill the group. `child` is not reaped here, so its number
-/// cannot be given to another group while this runs.
-#[cfg(unix)]
-fn end_group(child: &Child) {
-    use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
-    let group = Pid::from_child(child);
-    if kill_process_group(group, Signal::TERM).is_err() {
-        return;
-    }
-    let ended = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
-    let until = Instant::now() + GRACE;
-    while Instant::now() < until {
-        match waitid(WaitId::Pid(group), ended) {
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            _ => break,
-        }
-    }
-    let _ = kill_process_group(group, Signal::KILL);
+/// Whether `word` may stand beside a `progress` line: letters only, at most
+/// [`PROGRESS_WORD`] of them.
+pub fn is_progress_word(word: &str) -> bool {
+    (1..=PROGRESS_WORD).contains(&word.chars().count()) && word.chars().all(char::is_alphabetic)
 }
 
 /// Read one line of the worker's answer, with the bytes that follow an
@@ -592,9 +776,28 @@ fn read_reply(from: &mut impl BufRead) -> Result<Reply, String> {
         Ok(_) => {}
         Err(e) => return Err(format!("the worker's answer could not be read ({e})")),
     }
+    // The helper that confines the worker could not start its program.
+    let refused = format!("{}\t", crate::confine::WORKER_REFUSED);
+    if let Some(why) = line.strip_prefix(&refused) {
+        return Ok(Reply::Fail(why.trim().to_string()));
+    }
     let words: Vec<&str> = line.split_whitespace().collect();
     match words.as_slice() {
-        ["progress", amount] if amount.parse::<f32>().is_ok() => Ok(Reply::Progress),
+        ["progress", amount] if amount.parse::<f32>().is_ok_and(f32::is_finite) => Ok(
+            Reply::Progress(amount.parse::<f32>().unwrap_or(0.0).clamp(0.0, 1.0), None),
+        ),
+        ["progress", amount, word]
+            if amount.parse::<f32>().is_ok_and(f32::is_finite) && is_progress_word(word) =>
+        {
+            Ok(Reply::Progress(
+                amount.parse::<f32>().unwrap_or(0.0).clamp(0.0, 1.0),
+                Some(word.to_string()),
+            ))
+        }
+        ["progress", ..] => Err(format!(
+            "the worker sent '{}': a progress line is a number from 0 to 1 and at most one word of letters only, at most {PROGRESS_WORD} of them",
+            line.trim()
+        )),
         ["done"] => Ok(Reply::Done),
         ["fail", ..] => {
             let reason = line.trim().strip_prefix("fail").unwrap_or("").trim();
@@ -705,6 +908,38 @@ mod tests {
         );
         assert_eq!(home_folder(Some("".into())), None);
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn a_progress_line_may_carry_one_word() {
+        let read = |line: &str| read_reply(&mut std::io::Cursor::new(line.as_bytes()));
+        // An old worker's line still reads.
+        assert!(matches!(read("progress 0.5\n"), Ok(Reply::Progress(a, None)) if a == 0.5));
+        assert!(matches!(
+            read("progress 0.25 making\n"),
+            Ok(Reply::Progress(a, Some(w))) if a == 0.25 && w == "making"
+        ));
+        // Held to 0 to 1.
+        assert!(matches!(read("progress 7 fetching\n"), Ok(Reply::Progress(a, _)) if a == 1.0));
+        for wrong in [
+            "progress 0.5 two words\n",
+            "progress 0.5 step2\n",
+            "progress 0.5 abcdefghijklmnopq\n",
+            "progress 0.5 with-dash\n",
+            "progress NaN\n",
+            "progress soon\n",
+        ] {
+            assert!(read(wrong).is_err(), "{wrong}");
+        }
+        assert!(is_progress_word("abcdefghijklmnop") && !is_progress_word(""));
+        // The helper's own refusal is said as it is.
+        let refused = format!(
+            "{}\tcannot run nosuch: not found\n",
+            crate::confine::WORKER_REFUSED
+        );
+        assert!(
+            matches!(read(&refused), Ok(Reply::Fail(why)) if why == "cannot run nosuch: not found")
+        );
     }
 
     #[test]

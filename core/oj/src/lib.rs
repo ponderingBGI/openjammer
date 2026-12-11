@@ -13,9 +13,11 @@ pub mod flac;
 pub mod freeze;
 pub mod group;
 pub mod hash;
+pub mod history;
 pub mod input;
 pub mod kinds;
 pub mod layout;
+pub mod make;
 pub mod midi;
 /// Notes played live (`keys.in`, `midi.in`): shared with the core in a page.
 pub use oj_notes as notes;
@@ -63,6 +65,100 @@ pub fn native_code_held_back() -> bool {
 
 /// Why a plugin or a worker does not run in Safe Mode, as clients hear it.
 pub const HELD_BACK_WHY: &str = "held back in Safe Mode";
+
+/// Set when this process was asked to stop by Ctrl-C (SIGINT) or SIGTERM,
+/// once [`catch_stop_signals`] was called.
+static STOP_ASKED: std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
+    std::sync::OnceLock::new();
+
+/// The process groups of the workers running now, which a second Ctrl-C
+/// kills before the process ends.
+static WORKER_GROUPS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// What a second Ctrl-C prints before the process ends: a line on the
+/// standard output (`oj make --json`'s report), or on the error output.
+static LAST_WORDS: std::sync::OnceLock<(String, bool)> = std::sync::OnceLock::new();
+
+/// A worker leading the process group `group` started (`true`) or ended.
+pub(crate) fn worker_group(group: u32, running: bool) {
+    let mut groups = WORKER_GROUPS.lock().unwrap_or_else(|e| e.into_inner());
+    match running {
+        true => groups.push(group),
+        false => groups.retain(|g| *g != group),
+    }
+}
+
+/// Say `line` if a second Ctrl-C ends the process (on the standard output
+/// when `out`). Only the first line given is kept.
+pub fn last_words(line: String, out: bool) {
+    let _ = LAST_WORDS.set((line, out));
+}
+
+/// From now on Ctrl-C and SIGTERM do not end this process at once: they set
+/// a flag that `oj serve` and `oj make` look at, so that they end their
+/// workers' jobs and say what they did before they end. A second one ends
+/// the process at once, with exit code 130: every worker's process group
+/// is killed first, so nothing it started runs on, and the
+/// [`last_words`] are said. Returns the flag.
+pub fn catch_stop_signals() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let flag = STOP_ASKED.get_or_init(Default::default).clone();
+    #[cfg(unix)]
+    {
+        static WATCHING: std::sync::Once = std::sync::Once::new();
+        let asked = flag.clone();
+        WATCHING.call_once(move || {
+            use signal_hook::consts::{SIGINT, SIGTERM};
+            let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM]) else {
+                return;
+            };
+            let _ = std::thread::Builder::new()
+                .name("oj-stop-signals".to_string())
+                .spawn(move || {
+                    for _ in signals.forever() {
+                        if !asked.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                            continue;
+                        }
+                        let groups = WORKER_GROUPS.lock().unwrap_or_else(|e| e.into_inner());
+                        for group in groups.iter() {
+                            if let Some(pid) = rustix::process::Pid::from_raw(*group as i32) {
+                                let _ = rustix::process::kill_process_group(
+                                    pid,
+                                    rustix::process::Signal::KILL,
+                                );
+                            }
+                        }
+                        if let Some((line, out)) = LAST_WORDS.get() {
+                            use std::io::Write;
+                            match out {
+                                true => {
+                                    let mut out = std::io::stdout().lock();
+                                    let _ = writeln!(out, "{line}");
+                                    let _ = out.flush();
+                                }
+                                false => eprintln!("{line}"),
+                            }
+                        }
+                        std::process::exit(130);
+                    }
+                });
+        });
+    }
+    flag
+}
+
+/// The flag [`catch_stop_signals`] sets, or a flag of its own that nothing
+/// sets when it was not called.
+pub fn stop_flag() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    STOP_ASKED.get().cloned().unwrap_or_default()
+}
+
+/// Whether Ctrl-C or SIGTERM asked this process to stop (see
+/// [`catch_stop_signals`]).
+pub fn stop_asked() -> bool {
+    STOP_ASKED
+        .get()
+        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
+}
 
 /// Frames per block on the offline clock.
 pub const BLOCK: usize = 64;

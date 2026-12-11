@@ -181,6 +181,12 @@
 .core-picture-card__pill.oj-status-pill--info { --pill-tint: color-mix(in oklab, var(--audio-ink) 14%, transparent); }
 .core-picture-card__pill.oj-status-pill--bad { --pill-tint: color-mix(in oklab, var(--accent-danger) 16%, transparent); }
 .core-picture-card__pill.oj-status-pill--warn { --pill-tint: color-mix(in oklab, var(--accent-warning) 24%, transparent); }
+.core-picture-card__pill.oj-status-pill--idle { --pill-tint: color-mix(in oklab, var(--text-secondary) 10%, transparent); }
+
+/* The worker's word, then the seconds: one pill. */
+.core-picture-card__word {
+    margin-right: 0.45em;
+}
 
 .core-picture-card__pill:focus-visible {
     outline: 2px solid var(--focus-ring);
@@ -255,7 +261,10 @@
 .core-picture-card__make.oj-btn {
     flex: none;
     height: 32px;
+    /* Make and Stop take the same place: one width for both. */
+    min-width: 66px;
     padding: 0 14px;
+    justify-content: center;
 }
 
 /* The shapes and More: quiet icons. */
@@ -294,4 +303,9 @@
     background: var(--bg-tertiary);
     color: var(--text-primary);
     box-shadow: var(--shadow-pressed);
+}
+
+/* Stop, where Make was: the square in full ink, so it reads as a control at rest. */
+.core-picture-card__make--stop.oj-btn {
+    color: var(--text-primary);
 }

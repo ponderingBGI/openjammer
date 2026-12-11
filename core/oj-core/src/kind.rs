@@ -141,6 +141,14 @@ pub struct KindSpec {
     /// The program that runs the kind when it is not source, with its
     /// arguments, from a `worker` line. Empty for every other kind.
     pub worker: Vec<String>,
+    /// The outside services a worker sends its inputs to, one per `sends
+    /// <service>` line, such as `openai`. Said for the person and for whoever
+    /// admits a run; it changes nothing in how the kind runs.
+    pub sends: Vec<String>,
+    /// What a run of the kind costs, from a `costs <what>` line: `attempt`
+    /// says that each run is worth counting (a subscription's limit, or
+    /// money). It changes nothing in how the kind runs.
+    pub costs: Option<String>,
     /// The longest one run of a node may take, in seconds, from a
     /// `limit time` line. `None` leaves it to the host.
     pub time_limit: Option<f32>,
@@ -200,6 +208,8 @@ impl KindSpec {
             && !self.job
             && !self.host
             && self.needs.is_empty()
+            && self.sends.is_empty()
+            && self.costs.is_none()
             && self.converts.is_none()
             && !self.latency_said
             && self.time_limit.is_none()
@@ -217,6 +227,17 @@ impl KindSpec {
 /// The kinds a patch may use, by id.
 pub type Kinds = BTreeMap<String, KindSpec>;
 
+/// Whether `word` can name an outside service on a `sends` line: small
+/// letters, digits, `.` and `-`, starting with a letter, as `openai` or
+/// `google`.
+fn is_service(word: &str) -> bool {
+    word.len() <= 64
+        && word.starts_with(|c: char| c.is_ascii_lowercase())
+        && word
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-'))
+}
+
 /// Parse a manifest.
 ///
 /// ```text
@@ -231,7 +252,10 @@ pub type Kinds = BTreeMap<String, KindSpec>;
 /// kind, `worker <program> [argument ...]` names the program that runs it,
 /// `limit time <seconds>` and `limit memory <mebibytes>` bound it, and
 /// `latency <frames>` says how late its sound comes out, and `host` says
-/// that the program running the patch runs the kind itself.
+/// that the program running the patch runs the kind itself. A kind run by a
+/// worker may also say `sends <service>` (it sends its inputs to that
+/// outside service) and `costs attempt` (each run is worth counting); both
+/// are for people and for admission, and change nothing in how it runs.
 ///
 /// A port line is `in|out <name> <flow> [<type>] [key=value ...]`. The type
 /// may be left out for a stream (`audio`) and a value (`number`); a value
@@ -249,6 +273,8 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     let mut job = false;
     let mut needs: Vec<(String, String)> = Vec::new();
     let mut worker: Vec<String> = Vec::new();
+    let mut sends: Vec<String> = Vec::new();
+    let mut costs: Option<String> = None;
     let (mut time_limit, mut memory_limit) = (None, None);
     let mut converts = None;
     let mut latency = 0;
@@ -275,6 +301,25 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                     Ok(())
                 }
                 _ => Err(Error::new("expected: needs <capability> [detail]")),
+            },
+            "sends" => match w.as_slice() {
+                [_, service] if is_service(service) && !sends.iter().any(|s| s == service) => {
+                    sends.push(service.to_string());
+                    Ok(())
+                }
+                [_, service] if is_service(service) => {
+                    Err(Error::new(format!("'sends {service}' is said twice")))
+                }
+                _ => Err(Error::new(
+                    "expected: sends <service>, one service a line in small letters, digits, '.' or '-', such as sends openai",
+                )),
+            },
+            "costs" => match w.as_slice() {
+                [_, "attempt"] if costs.is_none() => {
+                    costs = Some("attempt".to_string());
+                    Ok(())
+                }
+                _ => Err(Error::new("expected once: costs attempt")),
             },
             "limit" => match w.as_slice() {
                 [_, "time", seconds] => match number(seconds).filter(|s| *s > 0.0) {
@@ -379,7 +424,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 Ok(())
             }),
             other => Err(Error::new(format!(
-                "unknown statement '{other}' (expected kind, clock, converts, host, latency, limit, needs, worker, in or out)"
+                "unknown statement '{other}' (expected kind, clock, converts, costs, host, latency, limit, needs, sends, worker, in or out)"
             ))),
         };
         if let Err(e) = result {
@@ -513,6 +558,13 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             "a kind that gives a text, picture or bytes has value ports only (streams and events run on the audio clock, where these cannot be made)",
         ));
     }
+    // Only a worker reaches outside: a kind in the sandbox can send nothing,
+    // and what a run costs is a worker's to say.
+    if worker.is_empty() && (!sends.is_empty() || costs.is_some()) {
+        errors.push(Error::new(
+            "only a kind run by a worker says 'sends' or 'costs': a kind in the sandbox reaches nothing outside",
+        ));
+    }
     if !worker.is_empty() && memory_limit.is_some() {
         errors.push(Error::new(
             "a kind run by a worker cannot have 'limit memory': the engine does not hold a program's memory to a limit yet",
@@ -527,6 +579,8 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             job,
             needs,
             worker,
+            sends,
+            costs,
             time_limit,
             memory_limit,
             patch: None,

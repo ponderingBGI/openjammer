@@ -37,14 +37,14 @@ afterEach(() => {
 const askToExport = () => act(() => { window.dispatchEvent(new Event('openjammer:export-song')); });
 
 describe('Export', () => {
-    it('opens in the desktop app on the core, where the engine renders the song', () => {
+    it('opens in the desktop app on the core, where the engine renders the song', async () => {
         _resetCoreModeForTests(true);
         window.history.replaceState(null, '', '/?core=1&desktop=1');
         useArrangementStore.setState({ arrangement, isPlaying: false });
         render(<ExportHost />);
         askToExport();
         expect(toast).not.toHaveBeenCalled();
-        expect(screen.getByRole('dialog')).toBeTruthy();
+        expect(await screen.findByRole('dialog')).toBeTruthy();
     });
 
     it('off the core, asks to stop playback first', () => {
@@ -55,11 +55,11 @@ describe('Export', () => {
         expect(screen.queryByRole('dialog')).toBeNull();
     });
 
-    it('opens its dialog everywhere else', () => {
+    it('opens its dialog everywhere else', async () => {
         useArrangementStore.setState({ arrangement, isPlaying: false });
         render(<ExportHost />);
         askToExport();
         expect(toast).not.toHaveBeenCalled();
-        expect(screen.getByRole('dialog')).toBeTruthy();
+        expect(await screen.findByRole('dialog')).toBeTruthy();
     });
 });

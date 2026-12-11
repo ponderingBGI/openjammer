@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react';
 import { useCoreRuntime } from './coreRuntime';
 import { forgetPictures, PictureFeed, type FeedState } from './corePictureFeed';
+import { jobsOf, type CoreJobs, type Job } from './coreJobs';
 import { insideReaches, opReaches, pictureLevels, type PictureLevel } from './corePictures';
 
 export interface PictureOptions {
@@ -98,7 +99,13 @@ export function useCorePicture(ref: string | null, options: PictureOptions): { s
             offs.push(() => {
                 if (timer) clearTimeout(timer);
             });
-            // An engine that runs jobs beside the patch says when one is done.
+            // An engine that runs jobs beside the patch says when one is done:
+            // in its news, and with `busy` going back to 0.
+            if (job) {
+                offs.push(jobsOf(session).onEnd((ended) => {
+                    if (ended === node) void feed.refresh();
+                }));
+            }
             if (job && hub) {
                 let was = hub.get(`${node}.busy`);
                 offs.push(hub.subscribe(`${node}.busy`, (value) => {
@@ -121,4 +128,19 @@ export function useCorePicture(ref: string | null, options: PictureOptions): { s
     }, [feed, poll, visible]);
 
     return { state, feed };
+}
+
+/**
+ * The job a node's worker runs or waits to run, from the engine's news
+ * (`coreJobs.ts`), and whether the engine says such news at all (`live`:
+ * null until known, false for an engine that holds everything while a job
+ * runs). `null` reads nothing.
+ */
+export function useCoreJob(node: string | null): { live: boolean | null; job: Job | null; jobs: CoreJobs | null } {
+    const session = useCoreRuntime((state) => state.binding?.session ?? null);
+    const jobs = useMemo(() => (session ? jobsOf(session) : null), [session]);
+    const subscribe = useCallback((changed: () => void) => (jobs ? jobs.subscribe(changed) : nothing()), [jobs]);
+    // The board's version: a new one for every change, so the job below is read again.
+    useSyncExternalStore(subscribe, () => jobs?.version ?? 0);
+    return { live: jobs?.live ?? null, job: node && jobs ? jobs.get(node) : null, jobs };
 }
