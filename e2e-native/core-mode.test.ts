@@ -120,7 +120,7 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
         await browser.quit();
     }, 240_000);
 
-    test('opens on the core by default, on the default project; OPENJAMMER_CORE=0 opens the old engine', async () => {
+    test('opens on the core by default, on the default project; OPENJAMMER_CORE=0 starts no engine, and the page says so', async () => {
         const home = await mkdtemp(join(tmpdir(), 'openjammer-core-default-'));
         const launch = async (env: Record<string, string>, args: string[] = []) => {
             await browser.quit();
@@ -155,15 +155,17 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
             expect(served.patch).toBe(join(home, 'Documents', 'OpenJammer', 'Untitled', 'Untitled.oj'));
             expect(await browser.execute<string>('return location.href')).toContain('core=1&desktop=1');
             const pid = served.pid!;
-            // The way back: the old engine, and no engine of the core.
+            // No way back: the app builds the old backend, which no page reaches any more, and
+            // no engine of the core. The page follows the app's engine and says it was not started.
+            const saysNoEngine = async () => ((await browser.execute<string>('return document.body.innerText')).includes('started without its engine') ? true : undefined);
             await launch({ OPENJAMMER_CORE: '0' });
-            await until('the old engine’s page', async () => ((await browser.execute<string>('return document.readyState')) === 'complete' ? true : undefined));
+            await until('the page to say the app started no engine', saysNoEngine);
             expect(await browser.execute<string>('return location.href')).not.toContain('core=');
             await expect(browser.invoke<Status>('core_engine_status')).rejects.toThrow();
             await until('the first engine to go', () => (alive(pid) ? undefined : true), 10_000);
             // `--no-core` says the same.
             await launch({}, ['--no-core']);
-            await until('the old engine’s page', async () => ((await browser.execute<string>('return document.readyState')) === 'complete' ? true : undefined));
+            await until('the page to say the app started no engine', saysNoEngine);
             await expect(browser.invoke<Status>('core_engine_status')).rejects.toThrow();
         } finally {
             await browser.quit();
