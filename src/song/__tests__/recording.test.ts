@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CaptureResult } from '../../core/wire';
 import type { Arrangement } from '../types';
-import { captureResultToVerbs, pairCapturedNotes, punchRecordState, wasmTapToCapturedNote } from '../recording';
+import { captureResultToVerbs, pairCapturedNotes, punchRecordState } from '../recording';
 
 const arrangement = (): Arrangement => ({
     name: 'Record test', tempoBpm: 120, sampleRate: 48_000,
@@ -58,11 +58,7 @@ describe('Wave 7b capture mapping', () => {
     });
 });
 
-describe('Wave 7b wasm and punch state', () => {
-    it('records the routed wasm tap at the honest block-quantized tick', () => {
-        expect(wasmTapToCapturedNote({ node: 3, note: 72, velocity: 99, on: true, atMs: 12.5 }, 480.49)).toEqual({ node: 3, note: 72, velocity: 99, on: true, tick: 480 });
-    });
-
+describe('Wave 7b punch state', () => {
     it('dims armed record outside an enabled punch range', () => {
         const range = { startTick: 100, endTick: 200 };
         expect(punchRecordState(false, range, 50)).toBe('off');

@@ -13,7 +13,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { bindTrackVerbs, trackIsBound, unboundTracks } from '../bindTrack';
+import { bindTrackVerbs } from '../bindTrack';
+import { trackIsBound, unboundTracks } from '../trackBinding';
 import { applyVerbs } from '../verbs';
 import type { Arrangement } from '../types';
 

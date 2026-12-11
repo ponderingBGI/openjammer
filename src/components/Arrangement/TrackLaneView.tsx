@@ -19,7 +19,7 @@ import { registerTimelineLevelWriter } from './timelineSignalLevels';
 import { usePluginFaultCards } from '../../store/pluginFaultStore';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { trackTint, trackTintHex, UNSET_SWATCH_HEX } from './trackTint';
-import { trackIsBound } from '../../song/bindTrack';
+import { trackIsBound } from '../../song/trackBinding';
 import { inWebCore } from '../../core/coreSwitch';
 import { CORE_SONG_LACKS, songId } from '../../core/coreSongNotes';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';

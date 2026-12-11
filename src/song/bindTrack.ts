@@ -68,19 +68,3 @@ export function bindTrackVerbs(arr: Arrangement, trackId: string, voice: TrackVo
     }
     return verbs;
 }
-
-/**
- * Is this track pointing at a node that will actually sound? The chip, the
- * transport's error message and the lane header all ask the same question of the
- * same field, so they can never disagree about which tracks are unbound.
- */
-export function trackIsBound(arr: Arrangement, track: { ref: string }): boolean {
-    return arr.graph.nodes.some((node) => node.ref === track.ref);
-}
-
-/** Every track in the song that has no voice yet, in song order. */
-export function unboundTracks(arr: Arrangement): { name: string; ref: string }[] {
-    return arr.tracks
-        .filter((track) => !trackIsBound(arr, track))
-        .map((track) => ({ name: track.name ?? track.ref, ref: track.ref }));
-}

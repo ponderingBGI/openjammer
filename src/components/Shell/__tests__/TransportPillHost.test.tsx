@@ -1,26 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const executor = {
-    pauseContinuousSources: vi.fn(),
-    resumeContinuousSources: vi.fn(),
-    setArrangementLoop: vi.fn(),
-    setArrangementPunch: vi.fn(),
-    setArrangementClick: vi.fn(),
-    setArrangementCountIn: vi.fn(),
-    subscribeSignalLevels: () => () => {},
-    subscribeTransport: () => () => {},
-    startArrangementPreview: vi.fn(),
-    updateArrangementPreview: vi.fn(),
-    stopArrangementPreview: vi.fn(),
-    seekArrangement: vi.fn(),
-    getTimelineBackend: () => 'wasm',
-};
-vi.mock('../../../audio/executor', () => ({ getExecutor: () => executor, isTauri: () => false }));
-
-const { useArrangementStore } = await import('../../../store/arrangementStore');
+const { setSongTransportDriver, useArrangementStore } = await import('../../../store/arrangementStore');
 const { useAudioStore } = await import('../../../store/audioStore');
-const { useTransportStore } = await import('../../../store/transportStore');
 const { useUiViewStore } = await import('../../../store/uiViewStore');
 const { TransportPillHost } = await import('../TransportPillHost');
 const { parseBarBeat } = await import('../barBeat');
@@ -51,7 +33,6 @@ describe('TransportPillHost', () => {
     beforeEach(() => {
         useArrangementStore.getState().setArrangement(null);
         useAudioStore.setState({ isAudioContextReady: false, currentMode: 1 });
-        useTransportStore.setState({ isGloballyPaused: false });
         useUiViewStore.setState({ surface: 'canvas' });
         useArrangementStore.setState({ transportAwaitedCommand: null, transportError: null, transportPending: null });
         vi.clearAllMocks();
@@ -95,9 +76,17 @@ describe('TransportPillHost', () => {
         });
 
         it('drives the loop toggle through the engine', () => {
-            render(<TransportPillHost />);
-            fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
-            expect(executor.setArrangementLoop).toHaveBeenCalled();
+            // The song's transport (the core's), asked to loop.
+            const loop = vi.fn();
+            setSongTransportDriver({ play: vi.fn(), pause: vi.fn(), seek: vi.fn(), loop, lacks: () => 'lacks' });
+            try {
+                render(<TransportPillHost />);
+                fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
+                expect(loop).toHaveBeenCalledWith(expect.anything(), true);
+                expect(useArrangementStore.getState().loopEnabled).toBe(true);
+            } finally {
+                setSongTransportDriver(null);
+            }
         });
 
         it('commits a clamped tempo through the arrangement store', () => {
