@@ -5,6 +5,8 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { Toaster, toast } from 'sonner';
 import { NodeCanvas } from './components/Canvas/NodeCanvas';
+import { CanvasActivity } from './components/Canvas/CanvasActivity';
+import { LiveAnnouncer } from './a11y/LiveAnnouncer';
 import { Topbar } from './components/Shell/Topbar';
 import { saveProjectNow } from './components/Shell/saveProjectNow';
 import { TransportPillHost } from './components/Shell/TransportPillHost';
@@ -635,8 +637,14 @@ function App() {
         inert={surface !== 'canvas' ? true : undefined}
         aria-hidden={surface !== 'canvas'}
       >
-        <NodeCanvas />
+        <CanvasActivity shown={surface === 'canvas' || exitingSurface === 'canvas'}>
+          <NodeCanvas />
+        </CanvasActivity>
       </div>
+      {/* The one polite live region for player verbs (U12), portalled to the
+          body. Outside the canvas, whose effects go while it is hidden: an
+          undo on the arrangement is spoken too. */}
+      <LiveAnnouncer />
 
       <ArrangementSurface
         active={surface === 'arrangement'}

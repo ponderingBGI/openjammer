@@ -16,7 +16,6 @@ import { getConnectionBundleCount } from '../../utils/portSync';
 import { getExecutor } from '../../audio/executor';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { ContextMenu, type CanvasVerbs, type ContextMenuTarget } from './ContextMenu';
-import { LiveAnnouncer } from '../../a11y/LiveAnnouncer';
 import { announce } from '../../a11y/announce';
 import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
@@ -122,7 +121,11 @@ export function NodeCanvas() {
         });
         return () => {
             unsubscribe();
+            // Cancelled, the frame resets nothing: the canvas hidden behind
+            // another surface (`CanvasActivity`) would ask for none when shown.
             if (signalUpdateFrame.current !== null) cancelAnimationFrame(signalUpdateFrame.current);
+            signalUpdateFrame.current = null;
+            signalUpdateScheduled.current = false;
         };
     }, []);
 
@@ -448,6 +451,8 @@ export function NodeCanvas() {
     const cursorPublishFrame = useRef<number | null>(null);
     useEffect(() => () => {
         if (cursorPublishFrame.current !== null) cancelAnimationFrame(cursorPublishFrame.current);
+        cursorPublishFrame.current = null;
+        cursorPublishScheduled.current = false;
     }, []);
 
     /** Where the pointer last was over the canvas (screen), for a paste where the pointer is. */
@@ -1949,11 +1954,6 @@ export function NodeCanvas() {
                     onOpenMIDIBrowser={handleOpenMIDIBrowser}
                 />
             )}
-
-            {/* The one polite live region for player verbs (U12). Portalled to
-                the body from here because this component is always mounted, and
-                a live region inside an `inert` surface goes quiet. */}
-            <LiveAnnouncer />
 
             {/* Audio Clip Drag Layer (portal) */}
             <ClipDragLayer />

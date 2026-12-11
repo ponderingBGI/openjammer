@@ -258,12 +258,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     };
     context.onstatechange = tell;
     // A browser starts a page's audio only after a person touched the page.
-    const start = () => {
-        if (context.state === 'suspended') void context.resume().then(tell, tell);
-    };
-    const events = ['pointerdown', 'keydown'] as const;
-    for (const name of events) window.addEventListener(name, start, { capture: true });
-    start();
+    const unlisten = startOnTouch(context, tell);
     tell();
 
     const problems = await booted;
@@ -299,7 +294,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         close() {
             window.removeEventListener('pagehide', spill);
             keeper?.stop();
-            for (const name of events) window.removeEventListener(name, start, { capture: true });
+            unlisten();
             endEngine('the engine in this page was closed');
             setRenderSource(null);
             decoder.close();
@@ -420,6 +415,32 @@ const songStart = new SongStart();
 /** The versions as the list shows them, newest first. */
 function rows(versions: readonly Version[]) {
     return [...versions].reverse().map(({ id, time, summary, more, name, to }) => ({ id, time, summary, more, ...(name ? { name } : {}), ...(to !== undefined ? { to } : {}) }));
+}
+
+/**
+ * The events a person's touch is made of, each a chance to start the page's
+ * audio. A browser lets a page start its sound only once the page has user
+ * activation (HTML, "activation-triggering input event"): `keydown`, and
+ * `pointerdown` of a mouse, give it; a finger or a pen gives it only on
+ * `pointerup` and `touchend`, so a tap's `pointerdown` comes too early and
+ * the sound would never start on a touch screen. `click` follows every one.
+ */
+export const TOUCH_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const;
+
+/**
+ * Resume `context` on each of a person's touches while it is suspended, and
+ * say so through `said` once the browser answers. The resume is asked in the
+ * event itself, as a browser requires. Returns what stops listening.
+ */
+export function startOnTouch(context: Pick<BaseAudioContext, 'state'> & { resume(): Promise<void> }, said: () => void, target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window): () => void {
+    const start = () => {
+        if (context.state === 'suspended') void context.resume().then(said, said);
+    };
+    for (const name of TOUCH_EVENTS) target.addEventListener(name, start, { capture: true });
+    start();
+    return () => {
+        for (const name of TOUCH_EVENTS) target.removeEventListener(name, start, { capture: true });
+    };
 }
 
 let warned = false;
