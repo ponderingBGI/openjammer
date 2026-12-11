@@ -8,7 +8,8 @@ import { CORE, OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 /**
  * Cropping a sample on a served patch: the kick's face draws its crop on the
  * waveform, dragging an edge writes the node's `start` or `end` into the
- * patch as one edit, the card says Cropped and the shorter length, and
+ * patch as one edit, the card tints its length as a pill and shows the
+ * shorter length (no word over the trace, nothing over a handle), and
  * Ctrl+Z puts the whole sample back.
  */
 
@@ -50,7 +51,18 @@ test('dragging the edges of a sample crops it, and undo puts it back', async ({ 
     const end = card.locator('[data-core-crop="end"]');
     await expect(end).toHaveAttribute('aria-valuenow', '1');
     await expect(card.locator('.oj-waveform-view__crop')).toHaveCount(0);
+    await expect(card.locator('.sampler-clip')).not.toHaveClass(/core-sample__clip--cropped/);
     const whole = await card.locator('.oj-waveform-view__duration').innerText();
+    /** Nothing covers a handle: down its whole bar, the topmost thing under its middle is the handle. */
+    const uncovered = (handle: typeof start) => handle.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return [0.04, 0.25, 0.5, 0.75, 0.96].every((f) => {
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height * f);
+            return hit !== null && (hit === el || el.contains(hit));
+        });
+    });
+    await expect.poll(() => uncovered(start)).toBe(true);
+    await expect.poll(() => uncovered(end)).toBe(true);
 
     // Drag the end to the middle of the waveform: one edit, when it lets go.
     const box = (await card.locator('.core-crop').boundingBox())!;
@@ -69,15 +81,24 @@ test('dragging the edges of a sample crops it, and undo puts it back', async ({ 
     await page.mouse.up();
     await expect.poll(() => kick('start') ?? -1).toBeCloseTo(0.25, 1);
     await expect(start).toHaveAttribute('aria-valuetext', /^2[456]%$/);
-    await expect(card.locator('.oj-waveform-view__crop')).toBeVisible();
+    await expect(card.locator('.sampler-clip')).toHaveClass(/core-sample__clip--cropped/);
+    await expect(card.locator('.oj-waveform-view__crop')).toHaveCount(0);
     await expect(card.locator('.oj-waveform-view__duration')).not.toHaveText(whole);
+    await expect.poll(() => uncovered(start)).toBe(true);
+    await expect.poll(() => uncovered(end)).toBe(true);
     await card.screenshot({ path: testInfo.outputPath('cropped.png') });
 
     // Undo twice: the whole sample again.
     await page.keyboard.press('Control+z');
     await expect.poll(() => kick('start') ?? 0).toBe(0);
+    await expect(start).toHaveAttribute('aria-valuenow', '0');
+    await expect.poll(() => uncovered(start)).toBe(true);
+    await expect.poll(() => uncovered(end)).toBe(true);
     await page.keyboard.press('Control+z');
     await expect.poll(() => kick('end') ?? 1).toBe(1);
     await expect(end).toHaveAttribute('aria-valuenow', '1');
     await expect(card.locator('.oj-waveform-view__crop')).toHaveCount(0);
+    await expect(card.locator('.sampler-clip')).not.toHaveClass(/core-sample__clip--cropped/);
+    await expect.poll(() => uncovered(start)).toBe(true);
+    await expect.poll(() => uncovered(end)).toBe(true);
 });

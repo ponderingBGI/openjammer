@@ -35,8 +35,9 @@
     cursor: ew-resize;
     pointer-events: auto;
     touch-action: none;
-    /* Over the card's badges, which sit in the corners of the trace. */
-    z-index: 1;
+    /* Over everything on the trace, the length pill in its corner too:
+       nothing may ever cover a handle. */
+    z-index: 2;
     /* A wider grip than it looks: a pointer finds it without hunting. */
     outline-offset: 2px;
 }

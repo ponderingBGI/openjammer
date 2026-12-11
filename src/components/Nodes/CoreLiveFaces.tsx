@@ -510,12 +510,11 @@ export function SamplePanel({ node }: { node: GraphNode }) {
             {shown && !missing ? (
                 <>
                     <Hint {...HINTS.samplerDrop} describe={false}><WaveformView
-                        className="sampler-clip"
+                        className={`sampler-clip${isCropped(crop) ? ' core-sample__clip--cropped' : ''}`}
                         peaks={shown.peaks}
                         durationLabel={`${(shown.seconds * Math.max(0, crop.end - crop.start)).toFixed(2)} s`}
                         name={ref?.name || 'sample'}
                         dropTarget={over}
-                        cropped={isCropped(crop)}
                         overlay={<SampleCrop crop={crop} onCrop={setCrop} label={node.id} />}
                     /></Hint>
                     {/* Dropping is not the only way: a key reaches the picker too. */}
