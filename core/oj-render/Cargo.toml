@@ -1,0 +1,16 @@
+[package]
+name = "oj-render"
+description = "Openjammer core: what a render is asked for, when it ends, and how its sound is written as WAV or FLAC, the same on the computer and in a page."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The transport a render of the song follows to the song's end.
+oj-transport = { path = "../oj-transport" }
+
+[dev-dependencies]
+# Decodes the FLAC files written here, so the tests hold the encoder to a
+# decoder written by someone else. Apache-2.0, no dependencies.
+claxon = "0.4.3"

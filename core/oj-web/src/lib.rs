@@ -46,6 +46,8 @@
 //! | `sound <hash>` with a sound file's bytes as its body | `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"`, and the samples decoded at [`oj_bytes`]: a page decodes off its audio thread |
 //! | `sound <hash> <rate> <channels>` with `f32` samples as its body | the song plays them; `missing` and `told` say `missing sound:<hash>` for those it lacks |
 //! | `sound <hash> unplayable` with why as its body | said once as a problem, and not asked for again |
+//! | `render <seconds>\|song [tail=] [rate=] [bits=] [format=]` | in a session that has not run: `rendering <settings>`, the patch and song rendered from the start as `oj render` does |
+//! | `render next` | after each block: `frames <n> made=<n> total=<n>` for the next block, its bytes so far at [`oj_bytes`]; at the end `rendered ...` with the head and the last bytes of the file at [`oj_bytes`] |
 //!
 //! An op that would break a patch that compiles is refused. A patch that a
 //! merge left broken takes any op that applies, so that it can be mended.
@@ -69,6 +71,7 @@ use oj_core::{
 };
 use std::cell::RefCell;
 
+mod render;
 mod run;
 pub use run::{Stage, Todo, BLOCK, MAIN_RATE};
 
@@ -91,8 +94,10 @@ pub struct Session {
     song: Patch,
     /// The passes being recorded, made once recording starts.
     takes: Option<oj_timeline::take::Takes>,
-    /// Bytes the last request left for the page: a sound decoded. At
-    /// [`oj_bytes`].
+    /// The render under way, in a session of its own.
+    render: Option<render::Render>,
+    /// Bytes the last request left for the page: a sound decoded, or a
+    /// render's file. At [`oj_bytes`].
     bytes: Vec<u8>,
 }
 
@@ -357,6 +362,8 @@ impl Session {
                 Ok(undo.iter().map(|op| format!("undo {op}")).collect())
             }
             ["record", rest @ ..] if !layout => self.record(rest, now),
+            ["render", "next"] if !layout => self.render_next(),
+            ["render", rest @ ..] if !layout => self.render_start(rest),
             ["takes"] if !layout => Ok(self.takes()),
             ["transport", rest @ ..] if !layout => self.transport(rest),
             ["news"] if !layout => {
@@ -947,7 +954,8 @@ pub extern "C" fn oj_pixels_len() -> usize {
 }
 
 /// Where the bytes the last request left are: the samples of a sound
-/// decoded (`sound <hash>`). [`oj_bytes_len`] says how many. They stay until the next request.
+/// decoded (`sound <hash>`), or a piece of a render's file (`render next`).
+/// [`oj_bytes_len`] says how many. They stay until the next request.
 #[no_mangle]
 pub extern "C" fn oj_bytes() -> *const u8 {
     SESSION.with_borrow(|session| session.bytes().as_ptr())
@@ -1897,5 +1905,189 @@ mod tests {
             wav.extend(16_384i16.to_le_bytes());
         }
         wav
+    }
+
+    /// Render in a session of its own as a page's worker does: run each
+    /// block `render next` asks for, and gather the file.
+    fn render(s: &mut Session, request: &str) -> Result<(String, Vec<u8>), String> {
+        let said = s.say(request, 0);
+        if !said.starts_with("rendering ") {
+            return Err(said);
+        }
+        let mut body = Vec::new();
+        loop {
+            let said = s.say("render next", 0);
+            if let Some(rest) = said.strip_prefix("frames ") {
+                body.extend_from_slice(s.bytes());
+                let frames: usize = rest.split(' ').next().unwrap().parse().unwrap();
+                s.run(frames);
+                while s.stage().todo().is_some() {}
+                continue;
+            }
+            if !said.starts_with("rendered ") {
+                return Err(said);
+            }
+            let head: usize = said
+                .split("head=")
+                .nth(1)
+                .unwrap()
+                .split(' ')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let last = s.bytes();
+            let mut file = last[..head].to_vec();
+            file.extend(body);
+            file.extend_from_slice(&last[head..]);
+            return Ok((said, file));
+        }
+    }
+
+    fn render_session(song_frames: usize) -> Session {
+        let mut s = Session::new();
+        for manifest in [
+            include_str!("../../oj-transport/kind.oj"),
+            oj_timeline::KIND,
+            "kind audio.out\nin audio stream formats=1,2",
+        ] {
+            assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
+        }
+        // The transport waits for play, as one the app makes: a render of
+        // the song plays it from the start.
+        let patch =
+            "node clock ctl.transport autoplay=0\nnode bass timeline.track\nnode out audio.out\n\
+                     wire clock.beat -> bass.clock\nwire bass.audio -> out.audio";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        let wav = tone_wav(song_frames);
+        let hex = oj_core::hash::hex(&oj_core::hash::of(&wav));
+        // One beat at 120 a minute: half a second, 24,000 frames.
+        let song = format!(
+            "node song song ppq=960\nnode a audio sound=blob:{hex}:a.wav\nnode bass track\n\
+             node c clip track=\"bass\" source=\"a\" at=0 start=0 len=960"
+        );
+        assert!(s.say(&format!("song load\n{song}"), 0).ends_with("ok"));
+        let mut worker = Session::new();
+        assert!(worker.sound(&[&hex], &wav).ends_with("ok"));
+        let samples = worker.bytes().to_vec();
+        assert_eq!(s.sound(&[&hex, "48000", "1"], &samples), "ok");
+        s
+    }
+
+    #[test]
+    fn a_render_runs_the_song_to_its_end_and_writes_the_file_a_piece_at_a_time() {
+        let mut s = render_session(48_000);
+        let (said, file) =
+            render(&mut s, "render song tail=0 rate=48000 bits=16 format=wav").unwrap();
+        assert!(said.contains(" frames=24000 "), "{said}");
+        assert!(said.contains(" channels=2 "), "{said}");
+        let bytes: usize = said
+            .split("bytes=")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(file.len(), bytes);
+        assert_eq!(file.len(), 44 + 24_000 * 2 * 2);
+        let sound = oj_timeline::wav::parse(&file).unwrap();
+        assert_eq!(sound.samples.len(), 48_000);
+        assert!(
+            sound.samples.iter().any(|s| s.abs() > 0.1),
+            "the song is heard"
+        );
+        // One render to a session, and only in a session that has not run.
+        assert!(s.say("render 1", 0).ends_with("refused"));
+        let mut played = song_session();
+        assert!(played.say("render 1", 0).ends_with("refused"));
+    }
+
+    #[test]
+    fn a_render_takes_the_settings_of_oj_render_and_names_no_file() {
+        let mut s = render_session(48_000);
+        assert!(s
+            .say("render 0.1 out=/tmp/x.wav", 0)
+            .contains("names no file"));
+        assert!(s
+            .say("render 0.1 bits=32f format=flac", 0)
+            .contains("FLAC holds 16 or 24 bits"));
+        let (said, file) = render(&mut s, "render 0.1 bits=24 format=flac").unwrap();
+        assert!(
+            said.contains(" frames=4800 ") && said.contains(" format=flac "),
+            "{said}"
+        );
+        assert_eq!(&file[..4], b"fLaC");
+    }
+
+    #[test]
+    fn a_wav_render_longer_than_its_file_holds_is_refused_once_its_channels_are_known() {
+        let mut s = render_session(48_000);
+        // Stereo 32-bit floats: 6,144,000,000 bytes, more than a WAV counts.
+        assert!(s
+            .say("render 2000 rate=384000 bits=32f format=wav", 0)
+            .starts_with("rendering "));
+        assert!(s.say("render next", 0).starts_with("frames 64 "));
+        s.run(64);
+        while s.stage().todo().is_some() {}
+        let why = s.say("render next", 0);
+        assert!(
+            why.contains("a WAV file of 2 channels of 32 bits holds at most 536870907 frames"),
+            "{why}"
+        );
+        assert!(s.say("render next", 0).contains("no render is under way"));
+        // As FLAC, or shorter, it is rendered.
+        let mut s = render_session(48_000);
+        assert!(s
+            .say("render 2000 rate=384000 bits=24 format=flac", 0)
+            .starts_with("rendering "));
+        assert!(s.say("render next", 0).starts_with("frames 64 "));
+        s.run(64);
+        while s.stage().todo().is_some() {}
+        assert!(s.say("render next", 0).starts_with("frames 64 "));
+    }
+
+    #[test]
+    fn a_song_whose_tracks_follow_two_transports_is_not_rendered_in_a_page() {
+        let mut s = Session::new();
+        for manifest in [
+            include_str!("../../oj-transport/kind.oj"),
+            oj_timeline::KIND,
+            "kind audio.out\nin audio stream formats=1,2",
+        ] {
+            assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
+        }
+        let patch = "node t ctl.transport autoplay=0\nnode a timeline.track\n\
+                     node t2 ctl.transport autoplay=0\nnode b timeline.track\n\
+                     node out audio.out\nnode out2 audio.out\n\
+                     wire t.beat -> a.clock\nwire t2.beat -> b.clock\n\
+                     wire a.audio -> out.audio\nwire b.audio -> out2.audio";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        let song = "node song song ppq=960\nnode m midi len=960\nnode a track\nnode b track\n\
+                    node c clip track=\"a\" source=\"m\" at=0 len=960\n\
+                    node d clip track=\"b\" source=\"m\" at=0 len=960";
+        assert!(s.say(&format!("song load\n{song}"), 0).ends_with("ok"));
+        let why = render(&mut s, "render song").unwrap_err();
+        assert!(why.contains("more than one transport"), "{why}");
+        assert!(why.contains("render a length in seconds"), "{why}");
+    }
+
+    #[test]
+    fn a_render_with_no_output_says_there_is_no_sound_to_write() {
+        let mut s = Session::new();
+        assert_eq!(
+            s.say(
+                &format!("kind\n{}", include_str!("../../oj-transport/kind.oj")),
+                0
+            ),
+            "ok"
+        );
+        assert_eq!(s.say("load\nnode clock ctl.transport", 0), "ok");
+        let why = render(&mut s, "render 0.01").unwrap_err();
+        assert!(why.contains("nothing reached an audio.out node"), "{why}");
+        assert!(render(&mut Session::new(), "render song")
+            .unwrap_err()
+            .contains("no clip"));
     }
 }

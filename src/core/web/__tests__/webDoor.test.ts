@@ -327,6 +327,20 @@ describe('WebHub', () => {
         expect(hub.restore('', '', 'node t track\n')).toBeNull();
     });
 
+    it('does not count a render\'s snapshot as the version that holds a take', () => {
+        const takes = ['pending 1\nok', 'record off\nsong node p midi name="Take 1"\ntook t p.clip p\nok'];
+        const table = engine({ load: 'ok', layout: 'ok', song: 'ok', record: 'record off\nok', takes: () => takes.shift() ?? 'ok', news: 'ok', transport: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND);
+        client(hub).say('transport main record on');
+        hub.settle();
+        hub.tick(SOUND.rate, SOUND.rate);
+        // An export between the take and the step back: its snapshot is kept by no version.
+        hub.settle(false);
+        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
+        hub.settle();
+        expect(hub.restore('', '', 'node t track\n')).toBeNull();
+    });
+
     it('does not go back while the song records, or while a pass it recorded is open, and puts what ended in the song first', () => {
         const kept: Stamped[] = [];
         let record = 'record on\nok';

@@ -19,3 +19,6 @@ oj-notes = { path = "../oj-notes" }
 # plays them. Its journal of takes writes files, which a page has none of:
 # it is not used here.
 oj-timeline = { path = "../oj-timeline" }
+# What a render is asked for, when it ends and how its file is written, as
+# `oj render` does: a page exports the same file as the computer.
+oj-render = { path = "../oj-render" }

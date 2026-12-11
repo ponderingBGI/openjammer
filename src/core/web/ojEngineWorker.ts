@@ -1,20 +1,25 @@
 /**
- * A second engine in a page, off the audio thread (plan step A13): it decodes
- * the sounds the song plays, with their peaks, for the engine that plays
- * (`webCore.ts` gives them to it decoded), so the audio thread never decodes.
+ * A second engine in a page, off the audio thread (plan step A13, step 7): it
+ * decodes the sounds the song plays, with their peaks, for the engine that
+ * plays (`webCore.ts` gives them to it decoded), and it renders the song to a
+ * file (`webRenderJob.ts`) as fast as it can, while the page plays on.
  *
- * Like the audio thread it reaches nothing outside the page: the engine is
- * made with no imports, and the few ways a worker has to the network are
- * taken away before any message is read. Its bytes come from the main
- * thread, which checked each against its hash.
+ * Like the audio thread it reaches nothing outside the page: the engine and
+ * the kinds are made with no imports, and the few ways a worker has to the
+ * network are taken away before any message is read. Its bytes come from
+ * the main thread, which checked each against its hash; a render's file goes
+ * back to the main thread, which hands it to the person as a download.
  *
  * Messages, from the main thread:
  *   { type: 'decode', id, engine, hash, bytes }    `engine` only with the first
+ *   { type: 'render', engine, job }                one render per worker; ended by terminate()
  * and to it:
  *   { type: 'decoded', id, line, sound } | { type: 'decoded', id, why }
+ *   RenderNews (`webRenderJob.ts`)
  */
 
 import { WebEngine, type DecodedSound } from './webEngine';
+import { runRender, type RenderJob, type RenderNews } from './webRenderJob';
 
 interface WorkerScope {
     onmessage: ((event: MessageEvent<Message>) => void) | null;
@@ -31,7 +36,7 @@ for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'WebSocketStream', '
     }
 }
 
-type Message = { type: 'decode'; id: number; engine?: ArrayBuffer; hash: string; bytes: Uint8Array };
+type Message = { type: 'decode'; id: number; engine?: ArrayBuffer; hash: string; bytes: Uint8Array } | { type: 'render'; engine: ArrayBuffer; job: RenderJob };
 
 export type Decoded = { type: 'decoded'; id: number; line: string; sound: DecodedSound } | { type: 'decoded'; id: number; why: string };
 
@@ -40,13 +45,19 @@ let engine: WebEngine | null = null;
 scope.onmessage = (event) => {
     const data = event.data;
     try {
-        if (data.engine) engine = new WebEngine(data.engine);
-        if (!engine) throw new Error('no engine was given to decode with');
-        const decoded = engine.decode(data.hash, data.bytes);
-        if ('why' in decoded) scope.postMessage({ type: 'decoded', id: data.id, why: decoded.why } satisfies Decoded);
-        else scope.postMessage({ type: 'decoded', id: data.id, ...decoded } satisfies Decoded, [decoded.sound.samples.buffer]);
+        if (data.type === 'decode') {
+            if (data.engine) engine = new WebEngine(data.engine);
+            if (!engine) throw new Error('no engine was given to decode with');
+            const decoded = engine.decode(data.hash, data.bytes);
+            if ('why' in decoded) scope.postMessage({ type: 'decoded', id: data.id, why: decoded.why } satisfies Decoded);
+            else scope.postMessage({ type: 'decoded', id: data.id, ...decoded } satisfies Decoded, [decoded.sound.samples.buffer]);
+        } else if (data.type === 'render') {
+            runRender(new WebEngine(data.engine), data.job, (news, transfer) => scope.postMessage(news, transfer ?? []));
+        }
     } catch (error) {
-        const why = error instanceof Error ? error.message : String(error);
-        scope.postMessage({ type: 'decoded', id: data.id, why } satisfies Decoded);
+        // A trap is most often memory the engine could not grow: a song's sounds, decoded, past what a page holds.
+        const why = error instanceof WebAssembly.RuntimeError ? `the engine stopped (${error.message}); a long song's sounds may need more memory than a page has` : error instanceof Error ? error.message : String(error);
+        if (data.type === 'decode') scope.postMessage({ type: 'decoded', id: data.id, why } satisfies Decoded);
+        else scope.postMessage({ type: 'failed', why, notes: [] } satisfies RenderNews);
     }
 };

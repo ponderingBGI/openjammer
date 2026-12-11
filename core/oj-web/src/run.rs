@@ -1160,6 +1160,11 @@ impl Stage {
         self.timeline.sounds_wanted()
     }
 
+    /// Whether the patch runs (`run` was said).
+    pub fn running(&self) -> bool {
+        self.going.is_some()
+    }
+
     /// Record from now on (inside `punch`, in beats, when one is given), or
     /// stop: the armed tracks record what is played into them while their
     /// transport plays.

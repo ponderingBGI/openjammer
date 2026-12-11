@@ -841,6 +841,14 @@ function sampleOf(arr: Arrangement, beats: number): number {
     return tickToSample(buildTempoMap(arr), Math.max(0, beats) * (arr.ppq ?? PPQ));
 }
 
+/** The arrangement is being set from the engine's song: a read, not a song started. */
+let readingSong = false;
+
+/** Whether the change to the arrangement under way is the engine's song read (on open, or a version put back), not an edit. */
+export function songBeingRead(): boolean {
+    return readingSong;
+}
+
 /**
  * Follow the song on one session: send what the arrangement changes, take
  * in what others change, and play the song on the patch's transport.
@@ -897,6 +905,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         const arr = arrangementFromSong(session.song, context());
         const state = store.getState();
         adopting = true;
+        readingSong = true;
         try {
             if (!loaded || !state.arrangement) {
                 // The first read is a document opened, not an edit: no undo across it.
@@ -909,6 +918,7 @@ export function attachCoreSong(session: CoreSession): () => void {
             if (!waiting) follow(cloneDoc(session.song));
         } finally {
             adopting = false;
+            readingSong = false;
         }
         if (!waiting) settleTakes();
     };

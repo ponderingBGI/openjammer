@@ -4,14 +4,14 @@ Plan step A13: Openjammer keeps playing in a browser with no desktop app, on the
 
 ## What `oj-web` can do today
 
-`core/oj-web` is the core as one WebAssembly module with no imports: 721 KB built at step 1 (`cargo build --release -p oj-web --target wasm32-unknown-unknown`), 261 KB gzipped; with the song (step 6, on the reviewed steps 1 to 5) 993,583 bytes, 365 KB gzipped; with notes let go when a track's wire goes and sounds decoded off the audio thread (step 6's review) 1,004,017 bytes, 368 KB gzipped. `oj/tests/web.rs` allows 1,500,000 bytes and 500,000 gzipped. It holds kinds, a patch and its layout, and answers requests in the lines of `oj serve`'s door:
+`core/oj-web` is the core as one WebAssembly module with no imports: 721 KB built at step 1 (`cargo build --release -p oj-web --target wasm32-unknown-unknown`), 261 KB gzipped; with the song (step 6, on the reviewed steps 1 to 5) 993,583 bytes, 365 KB gzipped; with notes let go when a track's wire goes and sounds decoded off the audio thread (step 6's review) 1,004,017 bytes, 368 KB gzipped; with renders and FLAC (step 7, after its review) 1,062,032 bytes, 391 KB gzipped. `oj/tests/web.rs` allows 1,500,000 bytes and 500,000 gzipped. It holds kinds, a patch and its layout, and answers requests in the lines of `oj serve`'s door:
 
 - ops of the patch and the layout, answered with `undo` lines (so undo works as on a served engine), `patch`, `layout`, `check`, `layout tidy`, `kinds` (added in this step: the same `kind <json>` lines as `oj serve`);
 - running: `run <rate>`, then `oj_run`/`oj_next` per block of at most 128 frames, with the page calling each kind's module; `watch`, `told`, `pixels`, `blob <hash>` (checked against the hash), `missing`;
 - merging: `peer`, `merge`, `log`, stamped ops;
-- off the audio thread, in a second module: `sound <hash>` decodes a sound file.
+- off the audio thread, in a second module: `sound <hash>` decodes a sound file (step 6), `render` and `render next` write a file a piece at a time (step 7).
 
-What a served engine does and `oj-web` does not: write files (patch, layout, log, song, recorder takes, blobs), sound takes, sound devices and MIDI devices by name, plugins (CLAP, VST3, AU), kinds run by a worker program, renders to a file, groups made from nodes (`group`, `inside <kind> <op>`), presence (`who`, `here`), sync with another engine, and building kinds from source. A page has no `rustc`, so every kind it runs is built ahead of time.
+What a served engine does and `oj-web` does not: write files (patch, layout, log, song, recorder takes, blobs, renders: a page's render is a download), sound takes, sound devices and MIDI devices by name, plugins (CLAP, VST3, AU), kinds run by a worker program, groups made from nodes (`group`, `inside <kind> <op>`), presence (`who`, `here`), sync with another engine, and building kinds from source. A page has no `rustc`, so every kind it runs is built ahead of time.
 
 ## Design
 
@@ -35,7 +35,7 @@ What a served engine does and `oj-web` does not: write files (patch, layout, log
 
 **The version list.** One button in the top bar (a clock arrow, "Versions") opens the list, newest first: time, the summary or the name. Selecting a row gives `Go back` and `Name`. A preview on the canvas when hovering a row is not built: the canvas draws the live engine's patch, and showing another one needs a second, read-only projection. It is listed as a follow-up.
 
-**Out of reach in a page, and how the interface says so.** Native plugins; sound and MIDI devices by name (the page plays on the browser's output, and the audio chip says `This browser`; Web MIDI feeds `note`, see the fifth step); `oj render` to a file path (a render can come back as bytes for a download instead); kinds run by a worker program; building or editing a kind's source; linking with an engine on another computer. Each is a request the door refuses with a reason, which the existing toasts and panels show.
+**Out of reach in a page, and how the interface says so.** Native plugins; sound and MIDI devices by name (the page plays on the browser's output, and the audio chip says `This browser`; Web MIDI feeds `note`, see the fifth step); `oj render` to a file path (a render comes back as a download instead, step 7); kinds run by a worker program; building or editing a kind's source; linking with an engine on another computer. Each is a request the door refuses with a reason, which the existing toasts and panels show.
 
 **Offline.** See step 4: the service worker precaches all of `core-web/` with the page it was built with.
 
@@ -79,7 +79,7 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 
 **What a page cannot do** is one hover hint, on the `In a browser` chip in the keys help: choosing a sound card, hearing an input or recording, opening MIDI devices itself, learning a control, plugins and kinds that reach the network, and making new kinds. Since step 6 the song plays in the page, and the hint no longer names it.
 
-## The sixth step (this pull request)
+## The sixth step
 
 **The song in the page.** `oj-web` plays `timeline.track` with the same code as the desktop core: the conductor, the song checks and the track host (`oj_timeline::host`: which inputs a lane may move, the mix a track gives, decoding a sound, applying song ops all or none) now live in `core/oj-timeline` and both `oj`'s sandbox and `oj-web` call them. The wasm still has no imports. `oj-web` answers `song`, `song load`, `song <op>`, `song sound <hash>` (decoded off the audio thread, below), `transport`, `news`, `time`, `record` and `takes`, as `oj serve` does. The Canvas / Arrangement switch and `timeline.track` are back in the page.
 
@@ -95,9 +95,19 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 
 **Left out.** Sound takes (above). An imported take has no waveform picture until it is brought in again. A transport is known to the door one block after the edit that made it.
 
-**For step 7 (render).** The Export button already shows on the arrangement; the door refuses `render`. `oj serve` renders off the engine, on a copy (`render_off_the_engine`); the page can do the same with a second `oj-web` in a worker, given the patch, the song and their bytes, running blocks as fast as it can and giving WAV bytes for a download. The worker that decodes sounds is that second `oj-web` already. The sounds a song names are in the project's `blobs/`, so the worker needs no network.
+## The seventh step (this pull request)
 
-**For step 8 (default).** Opening a project merges its log; with a long song log the `s ` lines are replayed each open, so shortening the log (start at the oldest kept version) matters more once the page is the default.
+**A second engine, in a worker.** `ojEngineWorker.ts` holds another `oj-web`, made from a copy of the bytes the page checked, with no imports; before it reads a message it takes away `fetch`, `XMLHttpRequest`, `WebSocket`, `WebSocketStream`, `WebTransport`, `EventSource` and `importScripts`. Step 6 made it to decode the song's sounds off the audio thread (`webDecode.ts`, above); this step gives it a second job, a render, each in a worker of its own (`webRender.ts`). A render decodes the sounds the song plays in its own worker the same way, and gives them to its engine decoded (`sound <hash> <rate> <channels>`).
+
+**Export.** The Export dialog under `?core=web` renders in a worker of its own: it is given the patch and the song as the engine that plays holds them (a snapshot, taken once the edits on their way have reached it) and the bytes they name from the project's storage; it runs `render song` with the dialog's tail, rate, bit depth and format (WAV 16, 24, 32-bit float; FLAC 16 and 24, the engine's own encoder) in 64-frame blocks, as `oj render` runs them, as fast as it can, while the page plays on. The settings, the course of a render (when a song ends, the automatic tail, progress) and the writers are the `oj-render` crate, which `oj` uses too. The dialog shows a bar and the time made, and `Stop export` ends the worker. The file is handed over as a download (the browser's Downloads folder); the page names no path and fetches nothing. A render of the song plays its transport from the start, whether its autoplay is on or not (a transport the app makes waits for play); this is in `oj-render`, so `oj render` and `oj serve` do the same now. The file is byte for byte the one `oj render` writes of the same patch, song and sounds (`webRender.integration.test.ts`, every format): both engines are the same Rust, the kinds the same modules, and the dither is seeded the same.
+
+**Memory.** The samples of a render are never held whole: the engine writes each block into the file as it goes and keeps one block back (the song's end can fall inside it). The worker sends the file in pieces of 1 MiB; the page joins them as one `Blob` (`new Blob([file, piece])`), which the browser keeps once and may keep on its disk. So a long song holds the file once, plus 1 MiB, plus the song's sounds: their files (sent to the worker, not copied again) and their samples decoded as 32-bit floats. The limits a person can meet: a file longer than its format can say (a WAV counts its bytes in 32 bits, about 4 GiB, so it holds fewer frames the more channels and the wider samples it has; any file at most `oj-render`'s `MAX_FRAMES`). A song's end is known only when its transport gets there, so a render of the song meets this while it runs: the engine stops before the block that would pass it and says why, after rendering up to there; the worker's memory (a 32-bit module, at most 4 GiB, holding the decoded sounds), which ends the render with "the engine stopped …; a long song's sounds may need more memory than a page has"; and what the browser lets one page keep in `Blob`s, which shows as a failed download. Each shows in the dialog as `Export stopped` with the reason, and nothing is saved.
+
+**Every state of the button.** No song, or a song with no clip: the engine's reason (`the song has no clip, so it has no length: render a length in seconds`). A song whose tracks follow more than one transport: the engine's reason, as `oj render` gives it (a render follows one transport to the song's end). A sound the project does not hold: the file is made with that track silent, as the page plays it, and the dialog lists it under `From the engine`. Storage refused: the project's bytes held in memory are used; the render needs no storage of its own.
+
+**Left out.** A render in a page runs no plugin and hears no input, as the page does not. Two renders do not run at once from one dialog; two tabs can each render.
+
+**For step 8 (default).** Opening a project merges its log; with a long song log the `s ` lines are replayed each open, so shortening the log (start at the oldest kept version) matters more once the page is the default. The old engine's browser export (`browserExport.ts`, 24-bit WAV only) is what `?core=1`-less pages still use; making `?core=web` the default makes this export the browser's, and the old one can go with the old engine (plan C2, C3). The e2e spec runs in Chromium only.
 
 ## Steps, each a pull request that leaves `canari` working
 
@@ -106,8 +116,8 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 3. **Blobs and samples** (done): the project's stored bytes in OPFS through the door, the old browser autosave imported once, the prebuilt deploy (inert until its token is set).
 4. **Offline** (done): precache `core-web/` pinned to the build, the `sampler` and `soundfont` examples, the J5 offline journey on the core.
 5. **Faces that ask the computer** (done): hide the device picker and other device controls on the page engine, Web MIDI into `midi.in` with `note`, an explicit list of what the page cannot do in the help.
-6. **The song in the page** (this one): the timeline and transport requests in `oj-web` or the door, arrangement and piano roll on the page engine.
-7. **Render to a download** (about 600): `render` answered with bytes the page saves, so export works in the browser on the core (plan L17).
+6. **The song in the page** (done): the timeline and transport requests in `oj-web` or the door, arrangement and piano roll on the page engine.
+7. **Render to a download** (this one): a second engine in a worker renders the song to WAV or FLAC for a download, so export works in the browser on the core (plan L17).
 8. **Default** (plan B3, about 300): `?core=web` becomes what the browser opens without `?core=1`; the old engine's browser path can then go (plan C2, C3).
 
 ## What the owner decided

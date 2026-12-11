@@ -25,6 +25,10 @@ import { useCoreRuntime } from '../coreRuntime';
 import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
 import { VersionKeeper, readVersions, type Snapshot, type Version } from '../versions';
 import { useHistoryStore } from '../../store/historyStore';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { SongStart } from './webSongStart';
+import { songBeingRead } from '../coreSong';
+import { setRenderSource } from './webRender';
 import { soundDecoder } from './webDecode';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
 
@@ -69,8 +73,9 @@ function folder(): string {
 
 export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     const bundle: WebBundle = await loadBundle(folder(), example, undefined, corePin());
-    // A copy for the second engine, which decodes sounds (`webDecode.ts`): the first one goes to the audio thread.
+    // Copies for the second engine, which decodes sounds (`webDecode.ts`) and renders (`webRender.ts`): the first ones go to the audio thread.
     const engineBytes = bundle.engine.slice(0);
+    const kindsKept = bundle.kinds.map((kind) => (kind.module ? { ...kind, module: kind.module.slice(0) } : kind));
     const decoder = soundDecoder(engineBytes);
     const context = new AudioContext({ latencyHint: 'interactive' });
     await context.audioWorklet.addModule(processorUrl);
@@ -182,7 +187,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
                 answers.delete(said.ask);
             } else if (said.type === 'keep' && said.stamped) {
                 writer?.keep(said.stamped);
-                keeper?.edited();
+                keeper?.edited(said.stamped.song?.length ? songStart.take() : undefined);
             } else if (said.type === 'snapshot' && said.patch !== undefined && said.layout !== undefined) {
                 // The project just before a destructive edit.
                 void keeper?.before({ patch: said.patch, layout: said.layout, song: said.song ?? '', at: writer?.accepted ?? 0 }).catch(() => undefined);
@@ -231,6 +236,19 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     tell();
 
     const problems = await booted;
+    // A render is made of what the page plays, in a worker of its own.
+    setRenderSource({
+        engine: engineBytes,
+        kinds: kindsKept,
+        snapshot: async () => {
+            // A render's snapshot is kept by no version: Back still waits for one that holds a take.
+            const said = await ask({ type: 'snapshot', render: true });
+            // As for a version: an engine that stopped gives no snapshot, and nothing is rendered of nothing.
+            if (said.patch === undefined) throw new Error(said.why ?? 'the engine gave no snapshot');
+            return { patch: said.patch, song: said.song ?? '' };
+        },
+        bytes: (hash) => desk.bytes(hash),
+    });
     // Once the project as it opened is a version, a sound no version, the patch nor the library names is let go.
     void keeper
         ?.opened(project.firstSummary)
@@ -250,6 +268,7 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
             keeper?.stop();
             for (const name of events) window.removeEventListener(name, start, { capture: true });
             endEngine('the engine in this page was closed');
+            setRenderSource(null);
             decoder.close();
             node.disconnect();
             void context.close();
@@ -355,8 +374,15 @@ function makeKeeper(
             if (entry) keeper.note(`Undo ${describeHistoryEntry(entry, () => undefined).name}`);
         }
     });
+    // A song started from nothing has no words in the history (`webSongStart.ts`);
+    // the engine's song read on open is no song started.
+    useArrangementStore.subscribe((state, before) => {
+        if (!before.arrangement && state.arrangement && !songBeingRead()) songStart.began(state.arrangement.name);
+    });
     return keeper;
 }
+
+const songStart = new SongStart();
 
 /** The versions as the list shows them, newest first. */
 function rows(versions: readonly Version[]) {
