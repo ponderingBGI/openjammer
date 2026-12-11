@@ -140,6 +140,40 @@
     background: var(--bg-primary);
 }
 
+/* Open in Studio: bottom right of the frame, shown while the card is pointed at or has the keyboard. */
+.core-picture-card__studio.oj-btn {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    z-index: 2;
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklab, var(--bg-primary) 88%, transparent);
+    color: var(--text-secondary);
+    box-shadow: var(--shadow-raised);
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.core-picture-card:hover .core-picture-card__studio.oj-btn,
+.core-picture-card:focus-within .core-picture-card__studio.oj-btn {
+    opacity: 1;
+}
+
+.core-picture-card__studio.oj-btn:hover {
+    color: var(--text-primary);
+    background: var(--bg-primary);
+}
+
+.core-picture-card__studio.oj-btn:focus-visible {
+    opacity: 1;
+    outline: 2px solid var(--picture-focus);
+    outline-offset: 1px;
+}
+
 .core-picture-card__menu {
     position: absolute;
     top: 30px;

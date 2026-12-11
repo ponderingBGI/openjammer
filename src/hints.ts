@@ -140,6 +140,17 @@ export const HINTS = {
     pictureTakeShown: { hint: 'Shown now', explain: 'The take the picture shows. Drag it out to start from it.' },
     pictureTakeGone: { hint: 'Its photo is gone', explain: 'The photo it was made from is no longer beside the patch, so it cannot come back for free.' },
     pictureTakeChanged: { hint: 'Its picture changed', explain: 'The picture it was made from is no longer the one wired in, so it cannot come back for free.' },
+    pictureStudio: { hint: 'Open in Studio', explain: 'This generator alone, as large as the window. What you make there is here too.' },
+    // Studio: one generator and its pictures, the same patch with no nodes shown.
+    studioEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make. Drop a photo anywhere to start from it.' },
+    studioCount: { hint: 'Takes per Make', keys: '↑ ↓', explain: 'Make makes this many takes, one after another. Stop ends the row.' },
+    studioComing: { hint: 'Coming', explain: 'A take of this row. It is made when the one before it is done.' },
+    studioDownload: { hint: 'Download', explain: 'Saves this take as a PNG file. It is kept beside the patch too.' },
+    studioGenerator: { hint: 'Show this generator', explain: 'Each generator of the patch, with the picture it shows now.' },
+    studioAdd: { hint: 'Another generator', explain: 'Adds a generator to the patch, beside the others. It makes nothing until you press Make.' },
+    studioWeb: { hint: 'Pictures need the desktop app', explain: 'The engine in a page runs no generator. The desktop app does.' },
+    studioWaiting: { hint: 'Waiting for the engine', explain: 'Studio shows the patch once the engine has said what it holds.' },
+    studioNone: { hint: 'No generator here', explain: 'This engine has no generator kind. The desktop app ships ChatGPT and Gemini.' },
     // A Photo node (`picture.file`).
     photoEmpty: { hint: 'Drop a photo', keys: 'Enter', explain: 'Drop, paste or choose a PNG or a JPEG. It is kept beside the patch.' },
     photoReplace: { hint: 'Replace', keys: 'Enter', explain: 'Drop, paste or choose another photo.' },

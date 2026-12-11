@@ -23,6 +23,9 @@ const SettingsPanel = lazy(() =>
         default: m.SettingsPanel,
     })),
 );
+// Studio (one generator and its pictures, on the core) is its own chunk, loaded
+// the first time it is opened: a page that never opens it never downloads it.
+const StudioSurface = lazy(() => import('./components/Studio/StudioSurface'));
 const SafeModeScreen = lazy(() =>
     import('./components/SafeMode/SafeModeScreen').then((m) => ({
         default: m.SafeModeScreen,
@@ -57,7 +60,8 @@ import { clearEmergencyBackup, registerEmergencyFlush, writeEmergencyBackup } fr
 import { collectSaveData } from './persistence/collectSaveData';
 import { useArrangementStore } from './store/arrangementStore';
 import { getSavedThemeId } from '@openjammer/oj-tokens';
-import { useUiViewStore, type SurfaceId } from './store/uiViewStore';
+import { nextSurface, useUiViewStore, type SurfaceId } from './store/uiViewStore';
+import { chromeHidden, useSurfaceMemory } from './components/Shell/surfaceMemory';
 import { useOnboardingStore } from './store/onboardingStore';
 import { useBindingSet, useKeymapArbiter, useModalKeymap } from './keymap/useKeymap';
 import { ArrangementSurface } from './components/Arrangement/ArrangementSurface';
@@ -159,7 +163,9 @@ function App() {
   // run adds its rig to that patch, so it opens there only while the patch is
   // empty, once the engine has said what the patch holds.
   const coreFirstRun = useCoreFirstRun(onboardingAnswers === null);
-  const showOnboarding = onboardingAnswers === null && (!isCoreMode() || coreFirstRun);
+  // Studio is for pictures: the music first run waits until the canvas or the arrangement is opened.
+  const inStudio = useUiViewStore((s) => s.surface === 'studio');
+  const showOnboarding = onboardingAnswers === null && (!isCoreMode() || coreFirstRun) && !inStudio;
   // The core's banner comes with its lazy chunk (`core/coreMode.ts`); `null` off the core.
   const CoreStatusHost = coreParts()?.CoreStatusHost;
   // On the core the engine opens the MIDI devices and keeps the samples: its own browser and library.
@@ -174,6 +180,13 @@ function App() {
   const surface = useUiViewStore((s) => s.surface);
   const songNodeId = useUiViewStore((s) => s.songNodeId);
   const previousSurface = useRef<SurfaceId>(surface);
+  // On the core: the surface the address asks for, else the one kept for the patch.
+  useSurfaceMemory();
+  // `?chrome=0`: no top bar and no transport pill, for a view that sits inside another product.
+  const [chromeless] = useState(() => chromeHidden(window.location.search));
+  // Studio mounts the first time it is opened and stays, so its field and takes are as they were.
+  const [studioOpened, setStudioOpened] = useState(surface === 'studio');
+  if (surface === 'studio' && !studioOpened) setStudioOpened(true);
   const [exitingSurface, setExitingSurface] = useState<SurfaceId | null>(null);
 
   useLayoutEffect(() => {
@@ -513,7 +526,7 @@ function App() {
         actionId: 'view.toggleArrangement',
         run: () => {
           const current = useUiViewStore.getState().surface;
-          const next = current === 'canvas' ? 'arrangement' : current === 'pianoroll' ? 'arrangement' : 'canvas';
+          const next = current === 'pianoroll' ? 'arrangement' : nextSurface(current);
           if (current === 'pianoroll') useUiViewStore.getState().closePianoRoll();
           else useUiViewStore.getState().toggle();
           requestAnimationFrame(() => {
@@ -625,7 +638,7 @@ function App() {
       {/* The first run: three taps over the REAL studio, blurred behind it.
           Suppressed in Safe Mode — two aria-modal dialogs must never co-render
           (a held note beats a glitch: one calm surface at a time). */}
-      {!recovery.safeMode && (!isCoreMode() || coreFirstRun) && <OnboardingHost onActivate={handleActivate} />}
+      {!recovery.safeMode && (!isCoreMode() || coreFirstRun) && !inStudio && <OnboardingHost onActivate={handleActivate} />}
 
       <div
         className={`surface-layer ${surface === 'canvas' ? 'surface-transition-in' : exitingSurface === 'canvas' ? 'surface-transition-out' : ''}`}
@@ -651,13 +664,23 @@ function App() {
         transition={surface === 'pianoroll' ? 'in' : exitingSurface === 'pianoroll' ? 'out' : undefined}
       />
 
+      {studioOpened && (
+        <Suspense fallback={null}>
+          <StudioSurface
+            active={surface === 'studio'}
+            visible={surface === 'studio' || exitingSurface === 'studio'}
+            transition={surface === 'studio' ? 'in' : exitingSurface === 'studio' ? 'out' : undefined}
+          />
+        </Suspense>
+      )}
+
       <div className="sr-only" aria-live="polite">
-        {surface === 'canvas' ? 'Canvas surface active' : surface === 'pianoroll' ? 'Piano roll surface active' : 'Arrangement surface active'}
+        {surface === 'canvas' ? 'Canvas surface active' : surface === 'pianoroll' ? 'Piano roll surface active' : surface === 'studio' ? 'Studio surface active' : 'Arrangement surface active'}
       </div>
 
-      {/* The app shell: one rule at the top, one transport floating under it. */}
-      <Topbar onOpenSettings={() => setShowSettings(true)} />
-      <TransportPillHost onRequestAudio={handleActivate} />
+      {/* The app shell: one rule at the top, one transport floating under it. Neither with `?chrome=0`. */}
+      {!chromeless && <Topbar onOpenSettings={() => setShowSettings(true)} />}
+      {!chromeless && <TransportPillHost onRequestAudio={handleActivate} />}
 
       {/* Settings Panel */}
       {showSettings && (

@@ -1,0 +1,464 @@
+/*
+ * Studio: one generator and its pictures, on a calm ground. The picture is
+ * the loudest thing on screen; the row under it is one quiet raised strip;
+ * the takes are a contact sheet beside it. No labels: everything is said in
+ * hints. The parts (pill, wash, slots, takes, Make) are the Picture card's,
+ * so their rules live in `Nodes/CorePictureCard.css`; this file lays them out.
+ */
+
+.studio {
+    /* The keyboard's ring, as on the card: the theme's `--focus-ring` is a whole shadow. */
+    --picture-focus: color-mix(in oklab, var(--accent-primary) 55%, transparent);
+    /* Room above the picture for the transport pill that floats under the top bar. */
+    --studio-top: 68px;
+    --studio-take: 120px;
+    position: fixed;
+    inset: var(--oj-topbar-height, 46px) 0 0 0;
+    z-index: 4;
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    outline: none;
+}
+
+:root.oj-chromeless .studio {
+    --studio-top: 20px;
+}
+
+.studio[hidden] {
+    display: none;
+}
+
+.studio__stage {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 16px;
+    padding: var(--studio-top) 24px 20px;
+}
+
+.studio__main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 20px;
+    min-height: 0;
+}
+
+/* ---- the picture: as large as the room allows, in its own shape ---------- */
+.studio__view {
+    container-type: size;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 0;
+}
+
+.studio__frame {
+    position: relative;
+    width: min(100cqw, calc(100cqh * var(--studio-ratio, 1)));
+    aspect-ratio: var(--studio-ratio, 1);
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    background: var(--bg-tertiary);
+    box-shadow: var(--shadow-inset);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: aspect-ratio 160ms ease;
+}
+
+/* A picture shown: it carries itself, a lift instead of a well. */
+.studio__stage:not([data-studio-state='empty']) .studio__frame:has(.studio__picture) {
+    background: var(--bg-primary);
+    box-shadow: var(--shadow-raised);
+}
+
+.studio__picture {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    outline: none;
+}
+
+.studio__picture:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--picture-focus);
+}
+
+.studio__picture .core-picture__canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.studio__empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+}
+
+.studio__empty .oj-empty-cue {
+    color: var(--text-muted);
+}
+
+.studio__empty .oj-empty-cue__glyph {
+    display: inline-flex;
+    color: var(--text-muted);
+    opacity: 0.8;
+}
+
+.studio__empty .oj-empty-cue__glyph svg {
+    width: 44px;
+    height: 44px;
+}
+
+/* A photo dragged over Studio: the frame says where it lands. */
+.studio__stage.is-drop-target .studio__frame {
+    box-shadow: inset 0 0 0 2px var(--picture-focus);
+}
+
+.studio__frame .core-picture-card__status {
+    top: 12px;
+    right: 12px;
+    max-width: calc(100% - 24px);
+}
+
+/* ---- the contact sheet ------------------------------------------------------- */
+.studio__sheet {
+    display: flex;
+    min-height: 0;
+    width: calc(var(--studio-take) + 16px);
+}
+
+.core-picture-takes--sheet {
+    flex-direction: column;
+    gap: 10px;
+    height: auto;
+    width: 100%;
+    padding: 4px 8px 8px;
+    margin: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.core-picture-takes--sheet .core-picture-take {
+    width: var(--studio-take);
+    height: var(--studio-take);
+    border-radius: var(--radius-md);
+}
+
+.core-picture-takes--sheet .core-picture-take__thumb.core-picture__canvas {
+    object-fit: contain;
+}
+
+/* An empty frame of a row of Makes: dashed until its take comes; the next one washes. */
+.core-picture-take--coming {
+    cursor: default;
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--text-muted) 45%, transparent);
+}
+
+.core-picture-take--coming .core-picture-take__thumb--empty {
+    background: transparent;
+}
+
+.core-picture-take__wash {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        100deg,
+        transparent 20%,
+        color-mix(in oklab, var(--audio-ink) 22%, transparent) 45%,
+        transparent 75%
+    );
+    background-size: 250% 100%;
+    animation: core-picture-wash 2.4s ease-in-out infinite;
+}
+
+/* Save a take: a small control in its corner, on hover or keyboard focus. */
+.core-picture-take__download {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklab, var(--bg-primary) 90%, transparent);
+    color: var(--text-secondary);
+    box-shadow: var(--shadow-raised);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.core-picture-take:hover .core-picture-take__download,
+.core-picture-take:focus-visible .core-picture-take__download {
+    opacity: 1;
+}
+
+.core-picture-take__download:hover {
+    color: var(--text-primary);
+}
+
+/* A narrow window: the takes run as one row under the picture. */
+.studio__stage.is-narrow {
+    --studio-take: 88px;
+    padding-inline: 16px;
+}
+
+.studio__stage.is-narrow .studio__main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 12px;
+}
+
+.studio__stage.is-narrow .studio__sheet {
+    width: 100%;
+}
+
+.studio__stage.is-narrow .core-picture-takes--sheet {
+    flex-direction: row;
+    justify-content: center;
+    padding: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.studio__stage.is-narrow .core-picture-takes--sheet:has(> :nth-child(6)) {
+    justify-content: flex-start;
+}
+
+/* ---- the row ------------------------------------------------------------------- */
+.studio__bar-box {
+    position: relative;
+    justify-self: center;
+    width: min(720px, 100%);
+}
+
+.studio__bar {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    padding: 8px;
+    border-radius: var(--radius-lg);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-raised);
+}
+
+.studio__bar > * {
+    flex: none;
+}
+
+.studio__bar .core-picture-slots {
+    height: 32px;
+}
+
+.studio__bar .studio__prompt.oj-input {
+    flex: 1 1 auto;
+    min-width: 120px;
+    min-height: 32px;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    font-size: var(--text-md);
+}
+
+.studio__bar .studio__prompt.oj-input:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
+/* The field's focus shows on the whole row: one ring around what is typed and pressed. */
+.studio__bar:has(.studio__prompt:focus-visible) {
+    border-color: var(--picture-focus);
+    box-shadow: var(--shadow-raised), 0 0 0 2px color-mix(in oklab, var(--accent-primary) 22%, transparent);
+}
+
+.studio__bar .core-picture-card__shapes,
+.studio__bar .core-picture-card__more,
+.studio__bar .studio__mark {
+    align-self: center;
+}
+
+.studio__bar .core-picture-card__more {
+    margin-left: 0;
+}
+
+.studio__bar .core-picture-card__shape.oj-btn:focus-visible,
+.studio__bar .core-picture-card__more.oj-btn:focus-visible,
+.studio__bar .core-picture-card__mark.oj-btn:focus-visible,
+.studio__bar .core-picture-card__make.oj-btn:focus-visible {
+    outline: 2px solid var(--picture-focus);
+    outline-offset: 2px;
+}
+
+/* The mark sits in the row here, not on the picture; its list opens upwards. */
+.studio__mark.core-picture-card__mark-box {
+    position: relative;
+    top: auto;
+    left: auto;
+}
+
+.studio__mark .core-picture-card__mark.oj-btn {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    background: transparent;
+    box-shadow: none;
+}
+
+.studio__mark .core-picture-card__menu {
+    top: auto;
+    bottom: 36px;
+    left: auto;
+    right: 0;
+}
+
+/* How many: a quiet count beside Make. */
+.studio__count {
+    align-self: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 32px;
+    height: 28px;
+    padding: 0 6px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+
+.studio__count:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+.studio__count:focus-visible {
+    outline: 2px solid var(--picture-focus);
+    outline-offset: 2px;
+}
+
+.studio__count[aria-disabled='true'] {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/* More: a panel above the row, at its right. */
+.studio__more {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    z-index: var(--z-popover, 30);
+    width: min(340px, 100%);
+    max-height: min(60vh, 520px);
+    overflow-y: auto;
+    padding: 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-overlay);
+}
+
+/* ---- the generators, top left ---------------------------------------------------- */
+.studio__generators {
+    position: absolute;
+    top: 14px;
+    left: 20px;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+:root.oj-chromeless .studio__generators {
+    top: 10px;
+}
+
+.studio__chip {
+    position: relative;
+    display: inline-flex;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: var(--bg-tertiary);
+    box-shadow: var(--shadow-inset);
+    cursor: pointer;
+    opacity: 0.72;
+    transition: opacity 120ms ease;
+}
+
+.studio__chip:hover,
+.studio__chip[aria-pressed='true'] {
+    opacity: 1;
+}
+
+.studio__chip[aria-pressed='true'] {
+    box-shadow: 0 0 0 2px var(--accent-ink);
+}
+
+.studio__chip:focus-visible {
+    outline: 2px solid var(--picture-focus);
+    outline-offset: 2px;
+}
+
+.studio__chip--new {
+    opacity: 1;
+    background: transparent;
+    box-shadow: 0 0 0 2px var(--accent-ink), inset 0 0 0 1.5px color-mix(in oklab, var(--text-muted) 45%, transparent);
+    cursor: default;
+}
+
+.studio__chip-picture.core-picture__canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.studio__chip-empty {
+    width: 100%;
+    height: 100%;
+}
+
+.studio__add.oj-btn {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    padding: 0;
+    color: var(--text-secondary);
+}
+
+.studio__add.oj-btn:focus-visible {
+    outline: 2px solid var(--picture-focus);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .core-picture-take__wash {
+        animation: none;
+        background: color-mix(in oklab, var(--audio-ink) 10%, transparent);
+    }
+
+    .studio__frame {
+        transition: none;
+    }
+}

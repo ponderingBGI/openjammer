@@ -30,268 +30,31 @@
  *   becomes a Photo node to the left of the card, wired in (`corePhotos.ts`).
  * - Takes: under the picture, what the node made before, from the second
  *   on. One goes back for free, words and all; one dragged out starts anew.
+ * - Open in Studio: a small control in the frame's corner, on hover or focus,
+ *   shows this generator alone (`Studio/StudioSurface.tsx`).
+ *
+ * What the card does lives in `usePictureMaker.ts` and its parts in
+ * `CorePictureParts.tsx`, shared with Studio: this file is the card's layout.
  */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { Button, Hint, IconButton, IconCheck, Menu, MenuItem, StatusPill } from '@openjammer/oj-ui';
+import { memo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Hint, IconButton } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
-import { useCoreRuntime } from '../../core/coreRuntime';
-import { useCoreValue } from '../../core/useCoreValue';
-import { useCoreJob, useCorePicture, useOnScreen } from '../../core/useCorePicture';
-import {
-    allowWorkerFromApp,
-    CARD_SIDE,
-    claimFailures,
-    claimSwap,
-    FAILURE_WORDS,
-    failureKind,
-    failureOf,
-    failureReason,
-    familyOf,
-    formatSeconds,
-    generatorKinds,
-    grantCommand,
-    moreInputs,
-    outsideOf,
-    SHAPES,
-    shapeOfSize,
-    shapeOfText,
-    shapeRatio,
-    shapeSize,
-    type FailureKind,
-    type FamilyGlyph,
-    type Generator,
-    type Shape,
-} from '../../core/corePictures';
-import { CORE_DRIVEN_KEY, isTextInput } from '../../core/projection';
-import { addReference, fedFromOutside, goBackToTake, removeReference, SLOT_DRAG_TYPE, TAKE_DRAG_TYPE, takeToReference, wireReference } from '../../core/corePhotos';
-import { photoFiles, takeWords, type Take } from '../../core/pictureRefs';
+import { useOnScreen } from '../../core/useCorePicture';
+import type { Generator } from '../../core/corePictures';
 import { splitStoreId } from '../../core/coreGroups';
-import { ReferenceSlots, TakesStrip, type SlotPending, type SocketProps } from './CorePictureRefs';
-import { useTakes } from '../../core/useCoreTakes';
-import { formatNumber, quoteText, unquoteText, type Kind } from '../../core/protocol';
+import { photoFiles } from '../../core/pictureRefs';
+import type { Kind } from '../../core/protocol';
+import { useUiViewStore } from '../../store/uiViewStore';
 import { HINTS } from '../../hints';
-import { AutoParamPanel } from '../params/AutoParamPanel';
-import { CopyButton } from '../Collab/CopyButton';
+import { ReferenceSlots, TakesStrip, type SocketProps } from './CorePictureRefs';
+import { GeneratorMark, MakeButton, MoreSettings, MoreToggle, PictureStatus, ShapeIcons } from './CorePictureParts';
+import { EMPTY_GLYPH, hasMore, STUDIO_GLYPH } from './corePictureGlyphs';
+import { usePictureMaker, type PictureMaker } from './usePictureMaker';
 import { EmptyCue } from './EmptyCue';
-import { TextRow } from './CoreFace';
 import { PictureCanvas } from './CorePicture';
 import './CorePictureCard.css';
-
-// ---- glyphs -----------------------------------------------------------------------
-
-const svg = (children: ReactNode, size = 14) => <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{children}</svg>;
-
-const FAMILY_GLYPHS: Readonly<Record<FamilyGlyph, ReactNode>> = {
-    chat: svg(<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z" />),
-    spark: svg(<path d="M8 1.8c.5 3.4 2.4 5.6 6.2 6.2-3.8.6-5.7 2.8-6.2 6.2-.5-3.4-2.4-5.6-6.2-6.2 3.8-.6 5.7-2.8 6.2-6.2z" />),
-    graph: svg(<><rect x="1.8" y="2.5" width="4.4" height="3.6" rx="1" /><rect x="9.8" y="9.9" width="4.4" height="3.6" rx="1" /><path d="M6.2 4.3h2.3a1.3 1.3 0 0 1 1.3 1.3v4.3" /></>),
-    cloud: svg(<path d="M4.6 12.5h7a2.9 2.9 0 0 0 .3-5.8 4 4 0 0 0-7.6-.9A3.4 3.4 0 0 0 4.6 12.5z" />),
-    frame: svg(<><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2.5 11.5l3.5-3.5 3 3 2-2 2.5 2.5" /></>),
-};
-
-const SHAPE_GLYPHS: Readonly<Record<Shape, ReactNode>> = {
-    square: svg(<rect x="3.5" y="3.5" width="9" height="9" rx="1.2" />),
-    wide: svg(<rect x="1.8" y="4.5" width="12.4" height="7" rx="1.2" />),
-    tall: svg(<rect x="4.5" y="1.8" width="7" height="12.4" rx="1.2" />),
-};
-
-const SHAPE_HINTS = { square: HINTS.pictureSquare, wide: HINTS.pictureWide, tall: HINTS.pictureTall } as const;
-
-/** Stop: a filled square, the one glyph every player knows. */
-const STOP_GLYPH = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor" /></svg>;
-
-const MORE_GLYPH = svg(<><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" /><path d="M5.5 3v3M10.5 6.5v3M7 10v3" /></>);
-
-/** The empty frame's glyph: a small picture, a frame with a sun and a hill line, stroke only. */
-const EMPTY_GLYPH = <svg className="core-picture-card__empty-glyph" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" data-picture-empty-glyph>
-    <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
-    <circle cx="15.5" cy="9.5" r="1.8" />
-    <path d="M3.5 17l5-5.2 4 4 2.4-2.3 5.6 5.3" />
-</svg>;
-
-// ---- reading the node ---------------------------------------------------------------
-
-const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
-const numberOf = (value: unknown, otherwise: number) => (typeof value === 'number' && Number.isFinite(value) ? value : otherwise);
-
-/** The shape the node's inputs hold now. */
-function heldShape(generator: Generator, data: Record<string, unknown>): Shape {
-    if (generator.shape) return shapeOfText(textOf(data[generator.shape.name]) || textOf(generator.shape.default)) ?? 'square';
-    if (generator.width && generator.height) {
-        return shapeOfSize(numberOf(data[generator.width.name], Number(generator.width.default) || 1), numberOf(data[generator.height.name], Number(generator.height.default) || 1));
-    }
-    return 'square';
-}
-
-/** The inputs a shape sets, as constants written in a patch. */
-function shapeSets(generator: Generator, shape: Shape): Record<string, string> {
-    if (generator.shape) return { [generator.shape.name]: quoteText(shape) };
-    const size = shapeSize(generator, shape);
-    return size && generator.width && generator.height
-        ? { [generator.width.name]: formatNumber(size.width), [generator.height.name]: formatNumber(size.height) }
-        : {};
-}
-
-/** A clock that ticks while `on`, for the seconds in the pill. */
-function useTicking(on: boolean, every = 250): number {
-    const [now, setNow] = useState(() => performance.now());
-    useEffect(() => {
-        if (!on) return undefined;
-        const timer = setInterval(() => setNow(performance.now()), every);
-        return () => clearInterval(timer);
-    }, [on, every]);
-    return now;
-}
-
-/**
- * How long a `pixels` request asked after a change of the job's inputs may
- * wait before the card takes it for a job that holds the engine. Only such a
- * request counts (`corePictureFeed.ts`): a slow poll is never a job.
- */
-export const HELD_AFTER_MS = 500;
-
-interface Failure {
-    kind: FailureKind;
-    reason: string;
-    /** The kind it was about (a swap refused names the kind asked for). */
-    about: string;
-}
-
-// ---- parts -----------------------------------------------------------------------------
-
-/** The pill a failure shows; "Not allowed yet" opens the command to allow it. */
-function FailurePill({ failure, nodeId }: { failure: Failure; nodeId: string }) {
-    const engine = useCoreRuntime((state) => state.engine);
-    const [open, setOpen] = useState(false);
-    const box = useRef<HTMLDivElement>(null);
-    const words = FAILURE_WORDS[failure.kind];
-    const command = failure.kind === 'grant' ? grantCommand(failure.reason, failure.about, engine?.patch) : null;
-    const allow = failure.kind === 'grant' ? allowWorkerFromApp() : null;
-    // The engine's reason names the command; one with the patch added is said after it.
-    const hint = command && !failure.reason.includes(command) ? `${failure.reason} ${command}` : failure.reason;
-    useEffect(() => {
-        if (!open) return undefined;
-        const away = (event: PointerEvent) => {
-            if (!box.current?.contains(event.target as Node)) setOpen(false);
-        };
-        document.addEventListener('pointerdown', away, true);
-        return () => document.removeEventListener('pointerdown', away, true);
-    }, [open]);
-    if (!command) {
-        return <StatusPill status="bad" hint={hint} className="core-picture-card__pill" data-picture-failure={failure.kind} tabIndex={0} aria-label={`${nodeId}: ${words}`}>{words}</StatusPill>;
-    }
-    return <div ref={box} className="core-picture-card__grant" onKeyDown={(event) => {
-        if (event.key === 'Escape' && open) {
-            event.stopPropagation();
-            setOpen(false);
-            box.current?.querySelector<HTMLButtonElement>('button')?.focus();
-        }
-    }}>
-        <Hint hint={hint} explain={HINTS.pictureGrant.explain}>
-            <button
-                type="button"
-                className="oj-status-pill oj-status-pill--warn core-picture-card__pill core-picture-card__pill--button"
-                data-status="warn"
-                data-picture-failure={failure.kind}
-                aria-expanded={open}
-                aria-label={`${nodeId}: ${words}`}
-                onClick={() => setOpen((was) => !was)}
-            >
-                {words}
-            </button>
-        </Hint>
-        {open && <div className="core-picture-card__grant-box" role="group" aria-label="Allow this generator">
-            {allow
-                ? <Button variant="primary" onClick={() => void allow(failure.about).then((ok) => ok && setOpen(false))}>Allow</Button>
-                : <>
-                    <code className="core-picture-card__command" data-grant-command>{command}</code>
-                    <Hint {...HINTS.pictureCopy}><span className="core-picture-card__copy"><CopyButton text={command} /></span></Hint>
-                </>}
-        </div>}
-    </div>;
-}
-
-/** The generator mark: which generator, and the others to choose from. */
-function GeneratorMark({ kind, kinds, onChoose }: { kind: Kind; kinds: Kind[]; onChoose: (kind: string) => void }) {
-    const [open, setOpen] = useState(false);
-    const trigger = useRef<HTMLButtonElement>(null);
-    const box = useRef<HTMLDivElement>(null);
-    const family = familyOf(kind.id);
-    // Where the words go and what a run uses: said here, on hover, and nowhere on the card.
-    const outside = outsideOf(kind);
-    useEffect(() => {
-        if (!open) return undefined;
-        const away = (event: PointerEvent) => {
-            if (!box.current?.contains(event.target as Node)) setOpen(false);
-        };
-        document.addEventListener('pointerdown', away, true);
-        // The list takes the keyboard: its first row is focused.
-        box.current?.querySelector<HTMLElement>('.oj-menu-item')?.focus();
-        return () => document.removeEventListener('pointerdown', away, true);
-    }, [open]);
-    const close = () => {
-        setOpen(false);
-        trigger.current?.focus();
-    };
-    return <div ref={box} className="core-picture-card__mark-box" onKeyDown={(event) => event.stopPropagation()}>
-        <IconButton
-            ref={trigger}
-            className="core-picture-card__mark"
-            label={`Generator: ${family.name}`}
-            hint={{ hint: outside ? `${family.name}. ${outside}` : `${family.name} · ${kind.id}`, explain: outside ? `${outside} ${HINTS.pictureGenerator.explain}` : HINTS.pictureGenerator.explain }}
-            data-outside={outside ?? undefined}
-            aria-expanded={open}
-            aria-haspopup="menu"
-            data-generator={kind.id}
-            onClick={() => setOpen((was) => !was)}
-        >
-            {FAMILY_GLYPHS[family.glyph]}
-        </IconButton>
-        {open && <Menu ariaLabel="Generators" className="core-picture-card__menu" onEscape={close}>
-            {kinds.map((other) => {
-                const named = familyOf(other.id);
-                const current = other.id === kind.id;
-                const refused = other.worker !== undefined && other.allowed === false;
-                return <MenuItem
-                    key={other.id}
-                    data-generator-choice={other.id}
-                    leadingIcon={FAMILY_GLYPHS[named.glyph]}
-                    label={<span className="core-picture-card__choice">
-                        <span>{named.name}</span>
-                        {current && <IconCheck size={14} aria-label="Chosen" />}
-                        {refused && !current && <StatusPill status="idle" className="core-picture-card__choice-pill">Not allowed</StatusPill>}
-                    </span>}
-                    aria-current={current || undefined}
-                    onSelect={() => {
-                        close();
-                        if (!current) onChoose(other.id);
-                    }}
-                />;
-            })}
-        </Menu>}
-    </div>;
-}
-
-/** Under More: everything the kind takes that the card does not draw. */
-function MoreSettings({ node, manifest, kind, generator, driven }: { node: GraphNode; manifest: PluginManifest; kind: Kind; generator: Generator; driven: Record<string, string> }) {
-    const ports = moreInputs(kind, generator).filter((port) => !(port.name in driven));
-    const names = new Set(ports.map((port) => port.name));
-    const inside = useMemo<PluginManifest>(
-        () => ({ ...manifest, params: manifest.params.map((param) => (names.has(param.name) ? param : { ...param, hidden: true })) }),
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- the names are the content of `ports`
-        [manifest, [...names].join(',')],
-    );
-    const data = node.data as Record<string, unknown>;
-    const texts = ports.filter(isTextInput);
-    return <div className="core-picture-card__more-panel" data-picture-more>
-        {inside.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={inside} />}
-        {texts.length > 0 && <div className="core-face__rows">
-            {texts.map((port) => <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} />)}
-        </div>}
-    </div>;
-}
 
 // ---- the card ---------------------------------------------------------------------------
 
@@ -302,274 +65,24 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     /** What makes a reference slot the socket of its input, for wires (`NodeWrapper`). */
     socket?: SocketProps;
 }) {
-    const binding = useCoreRuntime((state) => state.binding);
     const root = useRef<HTMLDivElement>(null);
     const onScreen = useOnScreen(root);
-    const data = node.data as Record<string, unknown>;
-    const driven = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
-    const prompt = textOf(data[generator.prompt.name]);
-    const promptFrom = driven[generator.prompt.name];
-    const wired = Object.keys(driven).length > 0;
-    const { state, feed } = useCorePicture(`${node.id}.${generator.picture.name}`, {
-        side: CARD_SIDE,
-        node: node.id,
-        job: generator.job,
-        // A job's picture changes only with its inputs: ops say so. One whose inputs come from wires may change with no op.
-        poll: generator.job && !wired ? 0 : 1000,
-        visible: onScreen,
-    });
-    const busyOut = useCoreValue(generator.job ? `${node.id}.busy` : null);
-    const { live, job, jobs } = useCoreJob(generator.job ? node.id : null);
-    const saidValue = useCoreValue(generator.said ? `${node.id}.${generator.said.name}` : null);
-    // A text output's value comes quoted, as a patch writes it.
-    const said = saidValue === undefined ? undefined : unquoteText(saidValue);
-
-    // ---- the words
-    const [draft, setDraft] = useState(prompt);
-    const [held, setHeld] = useState(prompt);
-    if (held !== prompt) {
-        // What the engine holds changed (an undo, another client): the field follows.
-        setHeld(prompt);
-        setDraft(prompt);
-    }
-    const field = useRef<HTMLTextAreaElement>(null);
-    useLayoutEffect(() => {
-        const element = field.current;
-        if (!element) return;
-        // The field grows with its words, to a few lines (the CSS caps it).
-        element.style.height = 'auto';
-        element.style.height = `${element.scrollHeight}px`;
-    }, [draft]);
-
-    // ---- shape: chosen here, set with the words on Make
-    const engineShape = heldShape(generator, data);
-    const [chosenShape, setChosenShape] = useState<Shape | null>(null);
-    const shape = chosenShape ?? engineShape;
-    const canShape = Boolean(generator.shape || (generator.width && generator.height));
-
-    // ---- running and failing
-    const [making, setMaking] = useState<number | null>(null);
-    const [failure, setFailure] = useState<Failure | null>(null);
-    useEffect(() => claimFailures(node.id), [node.id]);
-    useEffect(() => {
-        if (!binding) return undefined;
-        return binding.onNotice((notice) => {
-            if (notice.level === 'failed' && failureOf(notice.text, node.id)) {
-                const reason = failureReason(notice.text);
-                setFailure({ kind: failureKind(reason), reason, about: kind.id });
-            }
-        });
-    }, [binding, node.id, kind.id]);
-    // A new picture ends a failure.
-    const [seenVersion, setSeenVersion] = useState(state.version);
-    if (seenVersion !== state.version) {
-        setSeenVersion(state.version);
-        if (failure) setFailure(null);
-    }
-
-    // A job that begins ends a failure: the person allowed it, or asked again.
-    const [seenJob, setSeenJob] = useState(job);
-    if (seenJob !== job) {
-        setSeenJob(job);
-        if (job && failure) setFailure(null);
-    }
-
-    // An engine that says its jobs is believed: its news, not a watched `busy`
-    // a report behind, nor slow answers, which only an older engine's are read as a job.
-    const waiting = live === true ? null : state.waitingSince;
-    const busyWatched = live !== true && Number(busyOut) >= 0.5;
-    const tick = useTicking(making !== null || waiting !== null || job !== null || busyWatched);
-    const engineHeld = waiting !== null && tick - waiting > HELD_AFTER_MS;
-    const busy = making !== null || engineHeld || job !== null || busyWatched;
-    const queued = job?.phase === 'waiting';
-    const since = job?.since ?? making ?? waiting ?? tick;
-    const elapsed = formatSeconds(Math.max(0, Math.floor((tick - since) / 1000)));
-    // Stop, where the engine can: a job it says runs, or waits its turn.
-    const canStop = live === true && job !== null && jobs !== null;
-    const stop = () => {
-        if (!canStop) return;
-        void jobs.cancel(node.id);
-    };
-
-    const run = useCallback(async (edit: () => Promise<boolean>) => {
-        setFailure(null);
-        setMaking(performance.now());
-        try {
-            if (await edit()) await feed?.settle();
-        } finally {
-            setMaking(null);
-        }
-    }, [feed]);
-
-    // A wire gives the words; else what is typed. With none, Make has nothing to make.
-    const words = promptFrom ? prompt : draft.replace(/\s+$/, '');
-    const hasWords = Boolean(promptFrom) || words.trim() !== '';
-    const make = () => {
-        if (!binding || busy) return;
-        if (!hasWords) {
-            field.current?.focus();
-            return;
-        }
-        // Only what changes is sent: each op is a change of the job's inputs
-        // (square to wide on a width-and-height kind is one op, not two).
-        const sets: Record<string, string> = chosenShape && chosenShape !== engineShape
-            ? Object.fromEntries(Object.entries(shapeSets(generator, chosenShape)).filter(([port, value]) => {
-                const held = data[port];
-                return typeof held === 'number' ? formatNumber(held) !== value : held === undefined ? value !== formatNumber(Number(kind.in.find((p) => p.name === port)?.default)) : true;
-            }))
-            : {};
-        setChosenShape(null);
-        void run(async () => {
-            if (!promptFrom && words !== prompt) return binding.setInput(node.id, generator.prompt.name, quoteText(words), 'Make picture', sets);
-            const [first, ...rest] = Object.entries(sets);
-            if (first) return binding.setInput(node.id, first[0], first[1], 'Make picture', Object.fromEntries(rest));
-            // The same words and shape: the same inputs would answer the kept picture, so ask again.
-            const again = generator.again;
-            if (!again) return true;
-            const now = numberOf(data[again.name], Number(again.default) || 0);
-            const next = now + 1 > (again.max ?? Infinity) ? (again.min ?? 0) : now + 1;
-            return binding.setInput(node.id, again.name, formatNumber(next), 'Another take');
-        });
-    };
-
-    const kinds = useCoreRuntime((s) => s.binding?.session.kinds);
-    const generators = useMemo(() => generatorKinds(kinds?.values() ?? []), [kinds]);
-    const swap = (to: string) => {
-        if (!binding) return;
-        void run(async () => {
-            const release = claimSwap(node.id);
-            const result = await binding.swapKind(node.id, to, 'Change generator').finally(release);
-            if (!result.ok && !result.gone) {
-                const reason = result.reasons.join('; ') || `the engine refused ${to}`;
-                setFailure({ kind: failureKind(reason), reason, about: to });
-            }
-            return result.ok;
-        });
-    };
-
-    const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-        // Typing is not playing: keys stay in the field.
-        event.stopPropagation();
-        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            make();
-        } else if (event.key === 'Escape') {
-            setDraft(prompt);
-            event.currentTarget.blur();
-        }
-    };
-
-    const picture = state.picture;
-    const ratio = picture ? picture.width / picture.height : shapeRatio(shape);
+    const maker = usePictureMaker({ node, kind, generator, visible: onScreen });
+    const { picture, ratio, busy, showSaid, prompt, promptFrom, draft, field } = maker;
     const frameRatio = Math.max(0.5, Math.min(2, ratio));
-    // A generator with no words was asked for nothing: what it says then (a
-    // fresh node's job runs with an empty prompt) is not a failure to show.
-    // A swap the engine refused is, whatever the words.
-    const shownFailure = failure && (prompt.trim() || promptFrom || failure.about !== kind.id) ? failure : null;
-    const status = busy ? 'busy' : shownFailure ? 'failed' : picture ? 'done' : 'empty';
-    const showSaid = said && said.trim() ? said : null;
-
-    const makeReady = Boolean(binding) && !busy && hasWords;
-
-    // ---- references: dropped, pasted or chosen photos, and slots taken away
-    const [pending, setPending] = useState<SlotPending>(null);
-    const [over, setOver] = useState(false);
-    const picker = useRef<HTMLInputElement>(null);
-    const takesRefs = generator.images.length > 0;
-    // Inside a group: the picture inputs its ports feed, with what feeds each one level up.
-    const outside = useMemo(() => {
-        const { holder, local } = splitStoreId(node.id);
-        return binding && holder ? fedFromOutside(binding.session, holder, local, generator) : NO_OUTSIDE;
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- `driven` changes with the wires around the card
-    }, [binding, node.id, generator, driven]);
-    // How many photos the card can take now: one a free picture input.
-    const freeSlots = generator.images.filter((port) => !driven[port.name] && !outside.has(port.name)).length;
-    const addFiles = (files: File[]) => {
-        const taken = files.slice(0, freeSlots);
-        if (!binding || !takesRefs || !taken.length) return;
-        void (async () => {
-            for (const file of taken) {
-                setPending({ state: 'reading' });
-                // A flow that throws (no hashing on the page, the engine gone) is a photo not taken, not one read for ever.
-                const outcome = await addReference(binding, node.id, generator, file).catch(() => ({ ok: false as const, why: 'the photo could not be sent' }));
-                setPending(outcome.ok ? null : { state: 'failed', why: outcome.why });
-                if (!outcome.ok) break;
-            }
-        })();
-    };
-    const remove = (port: string) => {
-        if (!binding) return;
-        setPending(null);
-        void removeReference(binding, node.id, port);
-    };
-    /** Whether a drag carries what the slots take: photos, a slot of another Picture, a take. */
-    const carries = (types: readonly string[]) => takesRefs && freeSlots > 0 && (types.includes('Files') || types.includes(SLOT_DRAG_TYPE) || types.includes(TAKE_DRAG_TYPE));
-    const drop = (event: React.DragEvent) => {
-        if (!binding || !carries(event.dataTransfer.types)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        setOver(false);
-        const slot = event.dataTransfer.getData(SLOT_DRAG_TYPE);
-        const take = event.dataTransfer.getData(TAKE_DRAG_TYPE);
-        if (slot) {
-            const { from, node: other } = JSON.parse(slot) as { from: string; node: string };
-            // Another Picture at the same level: its reference, wired here too.
-            if (other !== node.id && splitStoreId(other).holder === splitStoreId(node.id).holder) void wireReference(binding, node.id, generator, from);
-        } else if (take) {
-            const { picture: hash } = JSON.parse(take) as { picture: string };
-            setPending({ state: 'reading' });
-            void takeToReference(binding, node.id, generator, hash).then(
-                (made) => setPending(made ? null : { state: 'failed', why: 'the take could not be kept' }),
-                () => setPending({ state: 'failed', why: 'the take could not be kept' }),
-            );
-        } else {
-            addFiles(photoFiles(event.dataTransfer.files));
-        }
-    };
-
-    // ---- takes
-    const { takes, here, more } = useTakes(node.id);
-    // Takes found not to come back for free (their picture input holds another picture now).
-    const [goneTakes, setGoneTakes] = useState<ReadonlySet<string>>(() => new Set());
-    const back = (take: Take) => {
-        if (!binding) return;
-        void goBackToTake(binding, node.id, kind, take, here).then((outcome) => {
-            if (outcome === 'gone') setGoneTakes((was) => new Set(was).add(take.key));
-            if (outcome !== 'changed' && outcome !== 'same') return;
-            // The field shows the take's words once the patch holds them: a refused edit leaves what was typed.
-            if (!promptFrom) setDraft(takeWords(take, generator.prompt.name));
-            setChosenShape(null);
-            if (outcome === 'changed') void feed?.settle();
-        });
-    };
+    // Studio shows the generators at the top of the patch: one inside a group opens nowhere.
+    const studio = splitStoreId(node.id).holder === null;
 
     return <div
         ref={root}
-        className={`core-picture-card${over ? ' is-drop-target' : ''}`}
+        className={`core-picture-card${maker.over ? ' is-drop-target' : ''}`}
         data-picture-card={node.id}
-        data-picture-state={status}
+        data-picture-state={maker.status}
         onMouseDown={(event) => event.stopPropagation()}
-        onDragOver={(event) => {
-            if (!carries(event.dataTransfer.types)) return;
-            event.preventDefault();
-            event.stopPropagation();
-            event.dataTransfer.dropEffect = event.dataTransfer.types.includes(SLOT_DRAG_TYPE) ? 'link' : 'copy';
-            if (!over) setOver(true);
-        }}
-        onDragLeave={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
-        }}
-        onDrop={drop}
-        onPaste={(event) => {
-            const files = photoFiles(event.clipboardData?.files);
-            if (!takesRefs || !files.length) return;
-            // In the field, words that come with a picture (a copy from an office program) are the field's.
-            if (event.target === field.current && event.clipboardData?.getData?.('text/plain')?.trim()) return;
-            if (!freeSlots) return;
-            event.preventDefault();
-            event.stopPropagation();
-            addFiles(files);
-        }}
+        onDragOver={maker.dragOver}
+        onDragLeave={maker.dragLeave}
+        onDrop={maker.drop}
+        onPaste={maker.paste}
     >
         <div className="core-picture-card__row">
         <div className="core-picture-card__frame" style={{ aspectRatio: `${frameRatio}`, '--picture-ratio': frameRatio } as CSSProperties} data-busy={busy || undefined}>
@@ -577,56 +90,38 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                 ? <Hint hint={showSaid}><span className="core-picture-card__picture" tabIndex={showSaid ? 0 : undefined}><PictureCanvas picture={picture} label={showSaid ?? (prompt || 'Picture')} /></span></Hint>
                 : <div className="core-picture-card__empty"><EmptyCue glyph={EMPTY_GLYPH} words={HINTS.pictureEmpty}>{null}</EmptyCue></div>}
             {busy && <div className="core-picture-card__wash" aria-hidden="true" />}
-            {generators.length > 0 && <GeneratorMark kind={kind} kinds={generators} onChoose={swap} />}
-            <div className="core-picture-card__status" role="status" aria-live="polite">
-                {busy && queued
-                    ? <StatusPill status="idle" hint={HINTS.pictureQueued} className="core-picture-card__pill" data-picture-busy="queued">
-                        {HINTS.pictureQueued.hint}
-                    </StatusPill>
-                    : busy
-                        ? <StatusPill status="info" hint={HINTS.pictureBusy} className="core-picture-card__pill" data-picture-busy={job?.word ?? ''}>
-                            {/* The worker's word changes rarely and is said; the seconds are not, every second. */}
-                            {job?.word && <span className="core-picture-card__word" data-picture-word>{job.word}</span>}
-                            <span aria-hidden="true">{elapsed}</span>
-                            {!job?.word && <span className="sr-only">Making</span>}
-                        </StatusPill>
-                        : shownFailure && <FailurePill failure={shownFailure} nodeId={node.id} />}
-            </div>
+            {maker.generators.length > 0 && <GeneratorMark kind={kind} kinds={maker.generators} onChoose={maker.swap} />}
+            <PictureStatus maker={maker} label={node.id} />
+            {studio && <IconButton
+                className="core-picture-card__studio"
+                label="Open in Studio"
+                hint={HINTS.pictureStudio}
+                data-picture-studio={node.id}
+                onClick={() => useUiViewStore.getState().openStudio(node.id)}
+            >
+                {STUDIO_GLYPH}
+            </IconButton>}
         </div>
         {sockets && <div className="core-picture-card__sockets" data-picture-sockets>{sockets}</div>}
         </div>
-        {generator.job && <TakesStrip nodeId={node.id} generator={generator} kind={kind} takes={takes} here={here} gone={goneTakes} more={more} onBack={back} busy={busy} />}
-        {takesRefs && <>
+        {generator.job && <TakesStrip nodeId={node.id} generator={generator} kind={kind} takes={maker.takes} here={maker.here} gone={maker.goneTakes} more={maker.more} onBack={maker.back} busy={busy} />}
+        {maker.takesRefs && <>
             <ReferenceSlots
                 nodeId={node.id}
                 generator={generator}
-                driven={driven}
-                outside={outside}
+                driven={maker.driven}
+                outside={maker.outside}
                 socket={socket}
-                pending={pending}
-                over={over}
-                onChoose={() => {
-                    setPending(null);
-                    picker.current?.click();
-                }}
-                onRemove={remove}
+                pending={maker.pending}
+                over={maker.over}
+                onChoose={maker.choosePhoto}
+                onRemove={maker.remove}
                 onRowMouseUp={(port, event) => {
                     const props = socket?.(port);
                     props?.onMouseUp?.(event);
                 }}
             />
-            <input
-                ref={picker}
-                type="file"
-                accept="image/png,image/jpeg,.png,.jpg,.jpeg"
-                multiple
-                hidden
-                data-picture-picker={node.id}
-                onChange={(event) => {
-                    addFiles(photoFiles(event.target.files));
-                    event.target.value = '';
-                }}
-            />
+            <PhotoPicker maker={maker} id={node.id} />
         </>}
         <div className="core-picture-card__ask">
             <Hint {...HINTS.picturePrompt}>
@@ -638,88 +133,48 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                     placeholder={promptFrom ? `← ${promptFrom}` : 'Describe a picture'}
                     value={promptFrom ? '' : draft}
                     disabled={Boolean(promptFrom)}
-                    onChange={(event) => setDraft(event.target.value)}
-                    onKeyDown={onKey}
+                    onChange={(event) => maker.setDraft(event.target.value)}
+                    onKeyDown={maker.onKey}
                 />
             </Hint>
-            {/* Not ready, it stays focusable (aria-disabled), so a keyboard user hears why. */}
-            {canStop
-                ? <Button
-                    variant="secondary"
-                    className="core-picture-card__make core-picture-card__make--stop"
-                    hint={HINTS.pictureStop}
-                    aria-label={HINTS.pictureStop.hint}
-                    onClick={stop}
-                    data-picture-stop
-                >
-                    {STOP_GLYPH}
-                </Button>
-                : <Button
-                    variant="primary"
-                    className="core-picture-card__make"
-                    hint={busy ? HINTS.pictureBusy : hasWords ? HINTS.pictureMake : HINTS.pictureNoWords}
-                    aria-disabled={!makeReady}
-                    onClick={make}
-                    data-picture-make
-                >
-                    Make
-                </Button>}
+            <MakeButton maker={maker} onMake={() => void maker.make()} onStop={maker.stop} />
         </div>
-        <PictureTools
-            node={node}
-            manifest={manifest}
-            kind={kind}
-            generator={generator}
-            driven={driven}
-            shape={shape}
-            canShape={canShape}
-            onShape={(next) => setChosenShape(next === engineShape ? null : next)}
-        />
+        <PictureTools node={node} manifest={manifest} kind={kind} generator={generator} maker={maker} />
     </div>;
 });
 
-/** No input fed from outside (a card at the top of the patch). */
-const NO_OUTSIDE: ReadonlyMap<string, string | null> = new Map();
+/** The hidden file input the plus opens: photos chosen become references. */
+export function PhotoPicker({ maker, id }: { maker: Pick<PictureMaker, 'picker' | 'addFiles'>; id: string }) {
+    const { picker, addFiles } = maker;
+    return <input
+        ref={picker}
+        type="file"
+        accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+        multiple
+        hidden
+        data-picture-picker={id}
+        onChange={(event) => {
+            addFiles(photoFiles(event.target.files));
+            event.target.value = '';
+        }}
+    />;
+}
 
 /** The row under the words: the three shapes, and More. */
-function PictureTools({ node, manifest, kind, generator, driven, shape, canShape, onShape }: {
-    node: GraphNode; manifest: PluginManifest; kind: Kind; generator: Generator; driven: Record<string, string>;
-    shape: Shape; canShape: boolean; onShape: (shape: Shape) => void;
+function PictureTools({ node, manifest, kind, generator, maker }: {
+    node: GraphNode; manifest: PluginManifest; kind: Kind; generator: Generator; maker: PictureMaker;
 }) {
     const [open, setOpen] = useState(false);
-    const hasMore = moreInputs(kind, generator).some((port) => !(port.name in driven));
-    if (!canShape && !hasMore) return null;
+    const more = hasMore(kind, generator, maker.driven);
+    if (!maker.canShape && !more) return null;
     return <>
         <div className="core-picture-card__tools" onKeyDown={(event) => {
             // Space and Enter press the focused icon; they reach no canvas shortcut.
             if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
         }}>
-            {canShape && <div className="core-picture-card__shapes" role="group" aria-label="Shape">
-                {SHAPES.map((each) => <IconButton
-                    key={each}
-                    className="core-picture-card__shape"
-                    label={SHAPE_HINTS[each].hint}
-                    hint={SHAPE_HINTS[each]}
-                    active={each === shape}
-                    aria-pressed={each === shape}
-                    data-shape={each}
-                    onClick={() => onShape(each)}
-                >
-                    {SHAPE_GLYPHS[each]}
-                </IconButton>)}
-            </div>}
-            {hasMore && <IconButton
-                className="core-picture-card__more"
-                label="More settings"
-                hint={HINTS.pictureMore}
-                active={open}
-                aria-expanded={open}
-                data-picture-more-toggle
-                onClick={() => setOpen((was) => !was)}
-            >
-                {MORE_GLYPH}
-            </IconButton>}
+            {maker.canShape && <ShapeIcons shape={maker.shape} onShape={maker.chooseShape} />}
+            {more && <MoreToggle open={open} onToggle={() => setOpen((was) => !was)} />}
         </div>
-        {open && <MoreSettings node={node} manifest={manifest} kind={kind} generator={generator} driven={driven} />}
+        {open && <MoreSettings node={node} manifest={manifest} kind={kind} generator={generator} driven={maker.driven} />}
     </>;
 }

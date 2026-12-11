@@ -1,0 +1,436 @@
+/**
+ * What a Picture face does, apart from how it is laid out: the words, the
+ * shape, Make and Stop, the wash and the pill, failures, the generator swap,
+ * references dropped, pasted or chosen, and the takes. The Picture card
+ * (`CorePictureCard.tsx`) and Studio (`Studio/StudioSurface.tsx`) are two
+ * layouts of this one hook, so a picture made, a reference added or a take
+ * brought back in one is the same edit, by the same code, as in the other.
+ *
+ * With no node yet (Studio on a patch with no generator), `create` makes one:
+ * Make asks for it with the words and shape set in the same edit, and a photo
+ * dropped asks for it with nothing set, so nothing runs that was not asked
+ * for (`studio.ts`).
+ */
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
+import type { GraphNode } from '../../engine/types';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { useCoreValue } from '../../core/useCoreValue';
+import { useCoreJob, useCorePicture } from '../../core/useCorePicture';
+import {
+    CARD_SIDE,
+    claimFailures,
+    claimSwap,
+    failureKind,
+    failureOf,
+    failureReason,
+    formatSeconds,
+    generatorKinds,
+    shapeOfSize,
+    shapeOfText,
+    shapeRatio,
+    shapeSize,
+    type CorePicture,
+    type FailureKind,
+    type Generator,
+    type Shape,
+} from '../../core/corePictures';
+import { CORE_DRIVEN_KEY } from '../../core/projection';
+import { addReference, fedFromOutside, goBackToTake, removeReference, SLOT_DRAG_TYPE, TAKE_DRAG_TYPE, takeToReference, wireReference } from '../../core/corePhotos';
+import { nextTake, photoFiles, takeWords, type Take } from '../../core/pictureRefs';
+import { splitStoreId } from '../../core/coreGroups';
+import type { SlotPending } from './CorePictureRefs';
+import { useTakes } from '../../core/useCoreTakes';
+import { formatNumber, quoteText, unquoteText, type Kind } from '../../core/protocol';
+
+const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
+const numberOf = (value: unknown, otherwise: number) => (typeof value === 'number' && Number.isFinite(value) ? value : otherwise);
+
+/** The shape the node's inputs hold now. */
+export function heldShape(generator: Generator, data: Record<string, unknown>): Shape {
+    if (generator.shape) return shapeOfText(textOf(data[generator.shape.name]) || textOf(generator.shape.default)) ?? 'square';
+    if (generator.width && generator.height) {
+        return shapeOfSize(numberOf(data[generator.width.name], Number(generator.width.default) || 1), numberOf(data[generator.height.name], Number(generator.height.default) || 1));
+    }
+    return 'square';
+}
+
+/** The inputs a shape sets, as constants written in a patch. */
+export function shapeSets(generator: Generator, shape: Shape): Record<string, string> {
+    if (generator.shape) return { [generator.shape.name]: quoteText(shape) };
+    const size = shapeSize(generator, shape);
+    return size && generator.width && generator.height
+        ? { [generator.width.name]: formatNumber(size.width), [generator.height.name]: formatNumber(size.height) }
+        : {};
+}
+
+/** A clock that ticks while `on`, for the seconds in the pill. */
+function useTicking(on: boolean, every = 250): number {
+    const [now, setNow] = useState(() => performance.now());
+    useEffect(() => {
+        if (!on) return undefined;
+        const timer = setInterval(() => setNow(performance.now()), every);
+        return () => clearInterval(timer);
+    }, [on, every]);
+    return now;
+}
+
+/**
+ * How long a `pixels` request asked after a change of the job's inputs may
+ * wait before the card takes it for a job that holds the engine. Only such a
+ * request counts (`corePictureFeed.ts`): a slow poll is never a job.
+ */
+export const HELD_AFTER_MS = 500;
+
+export interface Failure {
+    kind: FailureKind;
+    reason: string;
+    /** The kind it was about (a swap refused names the kind asked for). */
+    about: string;
+}
+
+/** No input fed from outside (a card at the top of the patch). */
+const NO_OUTSIDE: ReadonlyMap<string, string | null> = new Map();
+const NO_DATA: Record<string, unknown> = {};
+
+export interface PictureMakerOptions {
+    /** The generator node, or null when there is none yet (`create` makes it). */
+    node: GraphNode | null;
+    kind: Kind;
+    generator: Generator;
+    /** Whether the face is on screen: a poll runs only then. */
+    visible: boolean;
+    /** The longest side of the picture asked for. */
+    side?: number;
+    /** With no node: make one with these inputs set, resolving to its id (null when refused). */
+    create?: (sets: Record<string, string>) => Promise<string | null>;
+}
+
+export type PictureStatusWord = 'busy' | 'failed' | 'done' | 'empty';
+
+export function usePictureMaker({ node, kind, generator, visible, side = CARD_SIDE, create }: PictureMakerOptions) {
+    const binding = useCoreRuntime((state) => state.binding);
+    const nodeId = node?.id ?? null;
+    const data = (node?.data as Record<string, unknown> | undefined) ?? NO_DATA;
+    const driven = (data[CORE_DRIVEN_KEY] ?? NO_DATA) as Record<string, string>;
+    const prompt = textOf(data[generator.prompt.name]);
+    const promptFrom = driven[generator.prompt.name];
+    const wired = Object.keys(driven).length > 0;
+    const { state, feed } = useCorePicture(nodeId ? `${nodeId}.${generator.picture.name}` : null, {
+        side,
+        node: nodeId ?? undefined,
+        job: generator.job,
+        // A job's picture changes only with its inputs: ops say so. One whose inputs come from wires may change with no op.
+        poll: generator.job && !wired ? 0 : 1000,
+        visible,
+    });
+    const busyOut = useCoreValue(generator.job && nodeId ? `${nodeId}.busy` : null);
+    const { live, job, jobs } = useCoreJob(generator.job ? nodeId : null);
+    const saidValue = useCoreValue(generator.said && nodeId ? `${nodeId}.${generator.said.name}` : null);
+    // A text output's value comes quoted, as a patch writes it.
+    const said = saidValue === undefined ? undefined : unquoteText(saidValue);
+
+    // ---- the words
+    const [draft, setDraft] = useState(prompt);
+    const [held, setHeld] = useState(prompt);
+    if (held !== prompt) {
+        // What the engine holds changed (an undo, another client): the field follows.
+        setHeld(prompt);
+        setDraft(prompt);
+    }
+    const field = useRef<HTMLTextAreaElement>(null);
+    useLayoutEffect(() => {
+        const element = field.current;
+        if (!element) return;
+        // The field grows with its words, to a few lines (the CSS caps it).
+        element.style.height = 'auto';
+        element.style.height = `${element.scrollHeight}px`;
+    }, [draft]);
+
+    // ---- shape: chosen here, set with the words on Make
+    const engineShape = heldShape(generator, data);
+    const [chosenShape, setChosenShape] = useState<Shape | null>(null);
+    const shape = chosenShape ?? engineShape;
+    const canShape = Boolean(generator.shape || (generator.width && generator.height));
+
+    // ---- running and failing
+    const [making, setMaking] = useState<number | null>(null);
+    const [failure, setFailure] = useState<Failure | null>(null);
+    useEffect(() => (nodeId ? claimFailures(nodeId) : undefined), [nodeId]);
+    useEffect(() => {
+        if (!binding || !nodeId) return undefined;
+        return binding.onNotice((notice) => {
+            if (notice.level === 'failed' && failureOf(notice.text, nodeId)) {
+                const reason = failureReason(notice.text);
+                setFailure({ kind: failureKind(reason), reason, about: kind.id });
+            }
+        });
+    }, [binding, nodeId, kind.id]);
+    // A new picture ends a failure.
+    const [seenVersion, setSeenVersion] = useState(state.version);
+    if (seenVersion !== state.version) {
+        setSeenVersion(state.version);
+        if (failure) setFailure(null);
+    }
+
+    // A job that begins ends a failure: the person allowed it, or asked again.
+    const [seenJob, setSeenJob] = useState(job);
+    if (seenJob !== job) {
+        setSeenJob(job);
+        if (job && failure) setFailure(null);
+    }
+
+    // An engine that says its jobs is believed: its news, not a watched `busy`
+    // a report behind, nor slow answers, which only an older engine's are read as a job.
+    const waiting = live === true ? null : state.waitingSince;
+    const busyWatched = live !== true && Number(busyOut) >= 0.5;
+    const tick = useTicking(making !== null || waiting !== null || job !== null || busyWatched);
+    const engineHeld = waiting !== null && tick - waiting > HELD_AFTER_MS;
+    const busy = making !== null || engineHeld || job !== null || busyWatched;
+    const queued = job?.phase === 'waiting';
+    const since = job?.since ?? making ?? waiting ?? tick;
+    const elapsed = formatSeconds(Math.max(0, Math.floor((tick - since) / 1000)));
+    // Stop, where the engine can: a job it says runs, or waits its turn.
+    const canStop = live === true && job !== null && jobs !== null;
+    const stop = () => {
+        if (!canStop || !nodeId) return;
+        void jobs.cancel(nodeId);
+    };
+
+    /**
+     * Run an edit with the face "making" until the picture it asked for is
+     * there. Resolves as soon as the engine took the edit (or refused it):
+     * the picture is waited for after, so a row of takes hears its node at once.
+     */
+    const run = useCallback(<T,>(edit: () => Promise<T>): Promise<T> => {
+        setFailure(null);
+        setMaking(performance.now());
+        return new Promise<T>((answered, failed) => {
+            void (async () => {
+                try {
+                    const done = await edit();
+                    answered(done);
+                    if (done) await feed?.settle();
+                } catch (error) {
+                    failed(error);
+                } finally {
+                    setMaking(null);
+                }
+            })();
+        });
+    }, [feed]);
+
+    // ---- takes
+    const { takes, here, more } = useTakes(nodeId);
+
+    /** Ask again with the same words: the next take no take of this node has used yet. */
+    const another = (label = 'Another take'): Promise<boolean> => {
+        const again = generator.again;
+        if (!binding || !nodeId || !again) return Promise.resolve(false);
+        const now = numberOf(data[again.name], Number(again.default) || 0);
+        return binding.setInput(nodeId, again.name, formatNumber(nextTake(now, takes, again)), label);
+    };
+
+    // A wire gives the words; else what is typed. With none, Make has nothing to make.
+    const words = promptFrom ? prompt : draft.replace(/\s+$/, '');
+    const hasWords = Boolean(promptFrom) || words.trim() !== '';
+    /**
+     * Make: set the words (and the shape chosen) as one step, or ask for another
+     * take when they are the same. Resolves to the node the job runs on, or null
+     * when nothing was asked.
+     */
+    const make = (): Promise<string | null> => {
+        if (!binding || busy) return Promise.resolve(null);
+        if (!hasWords) {
+            field.current?.focus();
+            return Promise.resolve(null);
+        }
+        if (!nodeId) {
+            if (!create) return Promise.resolve(null);
+            const sets = { ...shapeSets(generator, shape), [generator.prompt.name]: quoteText(words) };
+            setChosenShape(null);
+            return run(() => create(sets));
+        }
+        // Only what changes is sent: each op is a change of the job's inputs
+        // (square to wide on a width-and-height kind is one op, not two).
+        const sets: Record<string, string> = chosenShape && chosenShape !== engineShape
+            ? Object.fromEntries(Object.entries(shapeSets(generator, chosenShape)).filter(([port, value]) => {
+                const held = data[port];
+                return typeof held === 'number' ? formatNumber(held) !== value : held === undefined ? value !== formatNumber(Number(kind.in.find((p) => p.name === port)?.default)) : true;
+            }))
+            : {};
+        setChosenShape(null);
+        return run(async () => {
+            let asked: boolean;
+            if (!promptFrom && words !== prompt) asked = await binding.setInput(nodeId, generator.prompt.name, quoteText(words), 'Make picture', sets);
+            else {
+                const [first, ...rest] = Object.entries(sets);
+                // The same words and shape: the same inputs would answer the kept picture, so ask again.
+                asked = first ? await binding.setInput(nodeId, first[0], first[1], 'Make picture', Object.fromEntries(rest)) : generator.again ? await another() : false;
+            }
+            return asked ? nodeId : null;
+        });
+    };
+
+    const kinds = useCoreRuntime((s) => s.binding?.session.kinds);
+    const generators = useMemo(() => generatorKinds(kinds?.values() ?? []), [kinds]);
+    const swap = (to: string) => {
+        if (!binding || !nodeId) return;
+        void run(async () => {
+            const release = claimSwap(nodeId);
+            const result = await binding.swapKind(nodeId, to, 'Change generator').finally(release);
+            if (!result.ok && !result.gone) {
+                const reason = result.reasons.join('; ') || `the engine refused ${to}`;
+                setFailure({ kind: failureKind(reason), reason, about: to });
+            }
+            return result.ok;
+        });
+    };
+
+    const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+        // Typing is not playing: keys stay in the field.
+        event.stopPropagation();
+        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            void make();
+        } else if (event.key === 'Escape') {
+            setDraft(prompt);
+            event.currentTarget.blur();
+        }
+    };
+
+    const picture: CorePicture | null = state.picture;
+    const ratio = picture ? picture.width / picture.height : shapeRatio(shape);
+    // A generator with no words was asked for nothing: what it says then (a
+    // fresh node's job runs with an empty prompt) is not a failure to show.
+    // A swap the engine refused is, whatever the words.
+    const shownFailure = failure && (prompt.trim() || promptFrom || failure.about !== kind.id) ? failure : null;
+    const status: PictureStatusWord = busy ? 'busy' : shownFailure ? 'failed' : picture ? 'done' : 'empty';
+    const showSaid = said && said.trim() ? said : null;
+    const makeReady = Boolean(binding) && !busy && hasWords;
+
+    // ---- references: dropped, pasted or chosen photos, and slots taken away
+    const [pending, setPending] = useState<SlotPending>(null);
+    const [over, setOver] = useState(false);
+    const picker = useRef<HTMLInputElement>(null);
+    const takesRefs = generator.images.length > 0;
+    // Inside a group: the picture inputs its ports feed, with what feeds each one level up.
+    const outside = useMemo(() => {
+        if (!nodeId) return NO_OUTSIDE;
+        const { holder, local } = splitStoreId(nodeId);
+        return binding && holder ? fedFromOutside(binding.session, holder, local, generator) : NO_OUTSIDE;
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `driven` changes with the wires around the card
+    }, [binding, nodeId, generator, driven]);
+    // How many photos the card can take now: one a free picture input.
+    const freeSlots = generator.images.filter((port) => !driven[port.name] && !outside.has(port.name)).length;
+    /** The node to wire a reference into: this one, or one made now (with nothing set, so nothing runs that was not asked for). */
+    const target = async (): Promise<string | null> => (nodeId ?? (create ? create({}) : null));
+    const addFiles = (files: File[]) => {
+        const taken = files.slice(0, freeSlots);
+        if (!binding || !takesRefs || !taken.length) return;
+        void (async () => {
+            let into = nodeId;
+            if (!into) {
+                setPending({ state: 'reading' });
+                into = await target().catch(() => null);
+                if (!into) {
+                    setPending({ state: 'failed', why: 'no generator to add it to' });
+                    return;
+                }
+            }
+            for (const file of taken) {
+                setPending({ state: 'reading' });
+                // A flow that throws (no hashing on the page, the engine gone) is a photo not taken, not one read for ever.
+                const outcome = await addReference(binding, into, generator, file).catch(() => ({ ok: false as const, why: 'the photo could not be sent' }));
+                setPending(outcome.ok ? null : { state: 'failed', why: outcome.why });
+                if (!outcome.ok) break;
+            }
+        })();
+    };
+    const remove = (port: string) => {
+        if (!binding || !nodeId) return;
+        setPending(null);
+        void removeReference(binding, nodeId, port);
+    };
+    /** Whether a drag carries what the slots take: photos, a slot of another Picture, a take. */
+    const carries = (types: readonly string[]) => takesRefs && freeSlots > 0 && (types.includes('Files') || types.includes(SLOT_DRAG_TYPE) || types.includes(TAKE_DRAG_TYPE));
+    const drop = (event: DragEvent) => {
+        if (!binding || !carries(event.dataTransfer.types)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setOver(false);
+        const slot = event.dataTransfer.getData(SLOT_DRAG_TYPE);
+        const take = event.dataTransfer.getData(TAKE_DRAG_TYPE);
+        if (slot) {
+            const { from, node: other } = JSON.parse(slot) as { from: string; node: string };
+            // Another Picture at the same level: its reference, wired here too.
+            if (nodeId && other !== nodeId && splitStoreId(other).holder === splitStoreId(nodeId).holder) void wireReference(binding, nodeId, generator, from);
+        } else if (take) {
+            const { picture: hash } = JSON.parse(take) as { picture: string };
+            setPending({ state: 'reading' });
+            const kept = nodeId ? takeToReference(binding, nodeId, generator, hash) : target().then((into) => (into ? takeToReference(binding, into, generator, hash) : false));
+            void kept.then(
+                (made) => setPending(made ? null : { state: 'failed', why: 'the take could not be kept' }),
+                () => setPending({ state: 'failed', why: 'the take could not be kept' }),
+            );
+        } else {
+            addFiles(photoFiles(event.dataTransfer.files));
+        }
+    };
+    const dragOver = (event: DragEvent) => {
+        if (!carries(event.dataTransfer.types)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = event.dataTransfer.types.includes(SLOT_DRAG_TYPE) ? 'link' : 'copy';
+        if (!over) setOver(true);
+    };
+    const dragLeave = (event: DragEvent) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+    };
+    const paste = (event: ClipboardEvent) => {
+        const files = photoFiles(event.clipboardData?.files);
+        if (!takesRefs || !files.length) return;
+        // In the field, words that come with a picture (a copy from an office program) are the field's.
+        if (event.target === field.current && event.clipboardData?.getData?.('text/plain')?.trim()) return;
+        if (!freeSlots) return;
+        event.preventDefault();
+        event.stopPropagation();
+        addFiles(files);
+    };
+    const choosePhoto = () => {
+        setPending(null);
+        picker.current?.click();
+    };
+
+    // Takes found not to come back for free (their picture input holds another picture now).
+    const [goneTakes, setGoneTakes] = useState<ReadonlySet<string>>(() => new Set());
+    const back = (take: Take) => {
+        if (!binding || !nodeId) return;
+        void goBackToTake(binding, nodeId, kind, take, here).then((outcome) => {
+            if (outcome === 'gone') setGoneTakes((was) => new Set(was).add(take.key));
+            if (outcome !== 'changed' && outcome !== 'same') return;
+            // The field shows the take's words once the patch holds them: a refused edit leaves what was typed.
+            if (!promptFrom) setDraft(takeWords(take, generator.prompt.name));
+            setChosenShape(null);
+            if (outcome === 'changed') void feed?.settle();
+        });
+    };
+
+    return {
+        binding, nodeId, data, driven, prompt, promptFrom,
+        // the words
+        draft, setDraft, field, onKey, hasWords, makeReady,
+        // the shape
+        shape, engineShape, canShape, chooseShape: (next: Shape) => setChosenShape(next === engineShape ? null : next),
+        // running
+        picture, ratio, status, busy, queued, job, live, elapsed, canStop, stop, make, another, showSaid, shownFailure,
+        // generators
+        generators, swap,
+        // references
+        takesRefs, outside, freeSlots, pending, over, picker, addFiles, remove, drop, dragOver, dragLeave, paste, choosePhoto,
+        // takes
+        takes, here, more, goneTakes, back,
+    };
+}
+
+export type PictureMaker = ReturnType<typeof usePictureMaker>;
