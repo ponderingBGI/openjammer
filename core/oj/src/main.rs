@@ -1060,6 +1060,38 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
     println!("  {}", found.spec.worker.join(" "));
     for (what, detail) in &found.spec.needs {
         println!("  needs {what} {detail}");
+        if what != "program" {
+            continue;
+        }
+        if cfg!(not(unix)) {
+            println!(
+                "    the worker is not confined on this system and keeps your PATH, where it finds {}",
+                detail.trim()
+            );
+            continue;
+        }
+        // The program is yours, found on your path each time the worker
+        // starts: what it is now is shown, and the yes is not tied to it.
+        let path = std::env::var_os("PATH");
+        match oj::worker::Program::find(detail.trim(), path.as_deref()) {
+            Some(program) => {
+                println!(
+                    "    now {} ({}), and the worker may read {}",
+                    program.found.display(),
+                    program.file.display(),
+                    program
+                        .folders
+                        .iter()
+                        .map(|f| f.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(" and ")
+                );
+                if let Some((name, file)) = &program.runner {
+                    println!("    it is a script run by {name} ({})", file.display());
+                }
+            }
+            None => println!("    not on your PATH now: the worker will say so when it runs"),
+        }
     }
     library.allow(kind).map_err(|e| vec![e])?;
     println!(

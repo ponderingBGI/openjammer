@@ -97,7 +97,18 @@ struct Client {
 
 impl Client {
     fn new(patch: &str) -> Client {
-        let mut write = std::os::unix::net::UnixStream::connect(format!("{patch}.sock")).unwrap();
+        // The engine's socket file is there a moment before it listens: a
+        // connection refused in that moment is asked again, for a second.
+        let asked = std::time::Instant::now();
+        let mut write = loop {
+            match std::os::unix::net::UnixStream::connect(format!("{patch}.sock")) {
+                Ok(stream) => break stream,
+                Err(_) if asked.elapsed() < std::time::Duration::from_secs(1) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(why) => panic!("{why}"),
+            }
+        };
         let read = std::io::BufReader::new(write.try_clone().unwrap());
         write.write_all(b"hello oj 1\n").unwrap();
         let (tx, heard) = std::sync::mpsc::channel();

@@ -5,15 +5,21 @@
  *
  * What is read: the old canvas the old app saved as it was edited
  * (`openjammer-graph-v2` in local storage), else the backup it wrote when its
- * tab closed (`openjammer-emergency-backup`). It is made into a patch by the
- * importer the File menu uses for old projects (`../importOld.ts`), with the
- * library's samples where this browser still has them.
+ * tab closed (`openjammer-emergency-backup`), and the old arrangement that
+ * backup holds. It is made into a patch and its song by the importer the File
+ * menu uses for old projects (`../importOld.ts`), with the library's samples
+ * and recorded takes where this browser still has them. As there, a path an
+ * old file names is never opened, and no input is opened or listened to.
  *
  * Not brought yet: old containers become plain nodes (the page does not make
- * groups); the old arrangement (the song) waits for the song in the page.
+ * groups), and an old take's picture is not drawn until it is brought into
+ * the song again: the page reads a sound's picture with the engine, which
+ * runs only once the project is open.
  */
 
 import type { Kind } from '../protocol';
+import type { ImportReport } from '../importOld';
+import { reportHasGaps } from '../../components/Dialogs/importReportStore';
 import { startText } from './webProjects';
 import type { ProjectMeta, ProjectStorage } from './webStorage';
 
@@ -21,6 +27,20 @@ import type { ProjectMeta, ProjectStorage } from './webStorage';
 export const IMPORTED = 'openjammer:core-web-imported';
 const GRAPH = 'openjammer-graph-v2';
 const EMERGENCY = 'openjammer-emergency-backup';
+
+/** What an import could not bring, kept in the tab across the reload that opens the new project. */
+export const IMPORT_REPORT = 'openjammer:core-web-import-report';
+
+/** A tab's own storage, as `sessionStorage` is. */
+export type TabStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+function tabStore(): TabStore | null {
+    try {
+        return sessionStorage;
+    } catch {
+        return null;
+    }
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -41,9 +61,9 @@ function values(list: unknown): unknown[] {
 /**
  * The old song, as an old project the importer reads (`graph.nodes`,
  * `graph.edges`), or null when this browser kept none with anything on it.
- * Reads only.
+ * An arrangement with tracks and an empty canvas counts as a song. Reads only.
  */
-export function oldSong(get: (key: string) => string | null = read): { name: string; graph: { nodes: unknown[]; edges: unknown[] } } | null {
+export function oldSong(get: (key: string) => string | null = read): { name: string; graph: { nodes: unknown[]; edges: unknown[] }; arrangement?: unknown } | null {
     const parse = (text: string | null): unknown => {
         if (!text) return null;
         try {
@@ -54,11 +74,15 @@ export function oldSong(get: (key: string) => string | null = read): { name: str
     };
     const backup = parse(get(EMERGENCY));
     const name = isRecord(backup) && typeof backup.projectName === 'string' && backup.projectName.trim() ? backup.projectName.trim() : 'Old song';
+    // The old app kept its arrangement only in the backup it wrote as its tab closed.
+    const arrangement = isRecord(backup) && isRecord(backup.arrangement) ? { arrangement: backup.arrangement } : {};
     const saved = parse(get(GRAPH));
     const state = isRecord(saved) && isRecord(saved.state) ? saved.state : null;
     const nodes = values(state?.nodes);
-    if (nodes.length) return { name, graph: { nodes, edges: values(state?.connections) } };
-    if (isRecord(backup) && Array.isArray(backup.nodes) && backup.nodes.length) return { name, graph: { nodes: backup.nodes, edges: Array.isArray(backup.edges) ? backup.edges : [] } };
+    if (nodes.length) return { name, graph: { nodes, edges: values(state?.connections) }, ...arrangement };
+    if (isRecord(backup) && Array.isArray(backup.nodes) && backup.nodes.length) return { name, graph: { nodes: backup.nodes, edges: Array.isArray(backup.edges) ? backup.edges : [] }, ...arrangement };
+    // A song with an empty canvas is a song too: the old app wrote its backup for it.
+    if (isRecord(arrangement.arrangement) && Array.isArray(arrangement.arrangement.tracks) && arrangement.arrangement.tracks.length) return { name, graph: { nodes: [], edges: [] }, ...arrangement };
     return null;
 }
 
@@ -73,29 +97,59 @@ export interface OldSongSource {
     get?: (key: string) => string | null;
     /** The bytes of a sample of the old library, by its id. */
     sample?: (sampleId: string) => Promise<{ name: string; bytes: Uint8Array } | null>;
+    /** The bytes of a sound of the old song (a recorded take), by its asset. */
+    sound?: (source: { assetId: string }) => Promise<{ name: string; bytes: Uint8Array } | null>;
+    /** Where the report goes for the reload: this tab's `sessionStorage`, unless a test says otherwise. */
+    tab?: TabStore | null;
 }
 
 /**
- * Make a new project of the old song: its patch and layout as the project's
- * start (`start.json`), its samples in the project's folder. Resolves to the
- * new project; the caller opens it. Marks the old song brought in.
+ * Make a new project of the old song: its patch, layout and song as the
+ * project's start (`start.json`), its samples and takes in the project's
+ * folder. Resolves to the new project; the caller opens it. Marks the old
+ * song brought in. What could not come is kept in the tab for the project
+ * to show when it opens (`importReportFor`).
  */
 export async function importOldSong(storage: ProjectStorage, kinds: ReadonlyMap<string, Kind>, from: OldSongSource = {}): Promise<ProjectMeta> {
     const old = oldSong(from.get);
     if (!old) throw new Error('this browser kept no old song');
     const { importOldProject } = await import('../importOld');
-    const sample = from.sample ?? (await import('../coreImport')).librarySample;
-    const made = await importOldProject(old, kinds, { sample });
+    const library = from.sample && from.sound ? null : await import('../coreImport');
+    const sample = from.sample ?? library!.librarySample;
+    const sound = from.sound ?? library!.librarySound;
+    const made = await importOldProject(old, kinds, { sample, sound });
     const meta = await storage.create(old.name);
     for (const blob of made.blobs) await storage.writeBlob(meta.id, blob.hash, blob.bytes);
     const text = (lines: readonly string[]) => (lines.length ? `${lines.join('\n')}\n` : '');
-    await storage.writeNote(meta.id, 'start.json', startText({ patch: text(made.patch), layout: text(made.layout), summary: 'Imported' }));
+    await storage.writeNote(meta.id, 'start.json', startText({ patch: text(made.patch), layout: text(made.layout), summary: 'Imported', ...(made.song.length ? { song: text(made.song) } : {}) }));
     try {
         localStorage.setItem(IMPORTED, String(Date.now()));
     } catch {
         // Offered again next time; bringing it in twice makes a second project, nothing is lost.
     }
+    // What did not come is said once the project opens (`importReportFor`), as the File menu's import says it.
+    if (reportHasGaps(made.report)) {
+        try {
+            (from.tab === undefined ? tabStore() : from.tab)?.setItem(IMPORT_REPORT, JSON.stringify({ id: meta.id, report: made.report }));
+        } catch {
+            console.warn('[core] what the import could not bring was not kept for the project:', made.report.lost.length + made.report.dropped.length + made.report.refused.length, 'parts');
+        }
+    }
     const left = made.groups.length;
     if (left) console.info(`[core] ${left} old container${left === 1 ? '' : 's'} came in as plain nodes: the page does not make groups yet`);
     return meta;
+}
+
+/** The report of the import that made project `id`, once: taken out of the tab as it is read. */
+export function importReportFor(id: string, tab: TabStore | null = tabStore()): ImportReport | null {
+    try {
+        const text = tab?.getItem(IMPORT_REPORT);
+        if (!text) return null;
+        const kept = JSON.parse(text) as { id?: unknown; report?: ImportReport };
+        if (kept.id !== id) return null;
+        tab?.removeItem(IMPORT_REPORT);
+        return kept.report ?? null;
+    } catch {
+        return null;
+    }
 }

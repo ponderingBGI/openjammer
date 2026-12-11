@@ -1,0 +1,480 @@
+//! What a host does to play a song on a patch, the same on every host: the
+//! `oj` engine on a computer and the engine in a page (`oj-web`) both call
+//! these, so a track, a lane and a recorded sound sound the same on both.
+//!
+//! - [`tracks`] and [`feeds`]: which `timeline.track` nodes a program runs,
+//!   the transport each follows, and what each plays into.
+//! - [`Aims`]: the value inputs the song's lanes move, set before each node
+//!   runs.
+//! - [`run_track`] and [`give_mix`]: one block of a `timeline.track` node.
+//! - [`decode`] and [`kept`]: a sound's bytes, as the conductor plays them
+//!   and as the song says them.
+//! - [`change`]: ops applied to a song, all or none.
+//! - [`Left`]: notes a track held on an instrument it no longer leads to,
+//!   let go of there when the track or its wire goes.
+
+use crate::conduct::{Conductor, Sound, MOST_FRAMES};
+use crate::song::{check, Lane, Target};
+use crate::take::{peaks, Kept};
+use oj_core::{
+    Engine, Event, Io, KindSpec, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS,
+};
+use std::collections::HashMap;
+
+/// The `timeline.track` nodes of a program, each with the transport it
+/// follows, and whether its `notes` output leads anywhere. `is_track` and
+/// `is_transport` say which kinds of the program those are, by index.
+///
+/// A track follows the transport whose `beat` its `clock` input reads: the
+/// wire the patch has, or the one the compiler implies when the patch has
+/// one transport. A track that reads no transport plays nothing.
+pub fn tracks(
+    program: &Program,
+    is_track: &dyn Fn(u32) -> bool,
+    is_transport: &dyn Fn(u32) -> bool,
+) -> Vec<(String, Option<String>, bool)> {
+    let read = |slot: Slot| {
+        slot != Slot::Event(NO_EVENTS)
+            && program
+                .all_steps()
+                .any(|step| step.ins.iter().any(|input| input.slot == slot))
+    };
+    program
+        .all_steps()
+        .filter(|step| is_track(step.kind))
+        .map(|step| {
+            let clock = step.ins.first().map(|input| input.slot);
+            let transport = program
+                .all_steps()
+                .filter(|t| is_transport(t.kind))
+                .find(|t| {
+                    clock.is_some_and(|c| c != Slot::Event(NO_EVENTS))
+                        && t.outs.first().copied() == clock
+                })
+                .map(|t| program.nodes[t.node as usize].clone());
+            let connected = step.outs.first().is_some_and(|&out| read(out));
+            (
+                program.nodes[step.node as usize].clone(),
+                transport,
+                connected,
+            )
+        })
+        .collect()
+}
+
+/// The inputs that the `notes` output of the track node `track` leads to,
+/// each as the node, its kind and the input's place among its kind's
+/// inputs. Empty when the node is not there or leads nowhere.
+pub fn feeds(program: &Program, track: &str) -> Vec<(String, String, usize)> {
+    let Some(out) = program
+        .all_steps()
+        .find(|step| program.nodes[step.node as usize] == track)
+        .and_then(|step| step.outs.first().copied())
+    else {
+        return Vec::new();
+    };
+    if out == Slot::Event(NO_EVENTS) {
+        return Vec::new();
+    }
+    let mut feeds = Vec::new();
+    for step in program.all_steps() {
+        for (at, input) in step.ins.iter().enumerate() {
+            if input.slot == out {
+                feeds.push((
+                    program.nodes[step.node as usize].clone(),
+                    program.kinds[step.kind as usize].clone(),
+                    at,
+                ));
+            }
+        }
+    }
+    feeds
+}
+
+/// Every number value input of `program` that nothing is wired to, by
+/// `node.port`: the node, where it is read and the constant it holds.
+/// `spec` gives the manifest of a kind by its id.
+pub fn movable<'k>(
+    program: &Program,
+    spec: impl Fn(&str) -> Option<&'k KindSpec>,
+) -> HashMap<String, (u32, Slot, f32)> {
+    let wired: std::collections::HashSet<u32> = (program.all_steps())
+        .flat_map(|step| step.outs.iter())
+        .filter_map(|slot| match slot {
+            Slot::Value(v) => Some(*v),
+            _ => None,
+        })
+        .collect();
+    let mut found = HashMap::new();
+    for step in program.all_steps() {
+        let Some(kind) = spec(&program.kinds[step.kind as usize]) else {
+            continue;
+        };
+        let node = &program.nodes[step.node as usize];
+        for (input, port) in step.ins.iter().zip(&kind.ins) {
+            let Slot::Value(v) = input.slot else { continue };
+            if wired.contains(&v) {
+                continue;
+            }
+            let constant = program.values.get(v as usize).copied().unwrap_or(0.0);
+            found.insert(
+                format!("{node}.{}", port.name),
+                (step.node, input.slot, constant),
+            );
+        }
+    }
+    found
+}
+
+/// A value input that a lane of the song moves.
+#[derive(Clone, Copy, Debug)]
+struct Aim {
+    node: u32,
+    slot: Slot,
+    /// What the patch sets it to: what it is given back while its lane
+    /// does not play.
+    constant: f32,
+    /// The lane, counted in the conductor's lanes; none once the lane is
+    /// gone, until the program is compiled again.
+    lane: Option<usize>,
+}
+
+/// The value inputs the song's lanes move, by node, for the program that
+/// runs.
+#[derive(Default)]
+pub struct Aims {
+    movable: HashMap<String, (u32, Slot, f32)>,
+    aims: Vec<Aim>,
+    /// For each node of the program, where its inputs start in `aims` and
+    /// how many there are.
+    aimed: Vec<(u32, u32)>,
+    nodes: usize,
+}
+
+impl Aims {
+    /// A program was compiled: what its lanes can move is found again, and
+    /// the lanes of the song are aimed at it.
+    pub fn prepare<'k>(
+        &mut self,
+        program: &Program,
+        spec: impl Fn(&str) -> Option<&'k KindSpec>,
+        lanes: &[Lane],
+    ) {
+        self.movable = movable(program, spec);
+        self.nodes = program.nodes.len();
+        self.aims.clear();
+        self.aim(lanes);
+    }
+
+    /// Work out which inputs the song's lanes move. An input whose lane is
+    /// gone is given its constant back on its next run, and kept so until
+    /// the program is compiled again.
+    pub fn aim(&mut self, lanes: &[Lane]) {
+        let mut aims: Vec<Aim> = (self.aims.iter())
+            .map(|aim| Aim { lane: None, ..*aim })
+            .collect();
+        for (i, lane) in lanes.iter().enumerate() {
+            let Target::Input(target) = &lane.target else {
+                continue;
+            };
+            let Some(&(node, slot, constant)) = self.movable.get(target) else {
+                continue;
+            };
+            match aims.iter_mut().find(|a| a.slot == slot) {
+                // The first lane of an input moves it.
+                Some(aim) if aim.lane.is_some() => {}
+                Some(aim) => aim.lane = Some(i),
+                None => aims.push(Aim {
+                    node,
+                    slot,
+                    constant,
+                    lane: Some(i),
+                }),
+            }
+        }
+        crate::sort_by(&mut aims, |a, b| a.node.cmp(&b.node));
+        let mut aimed = vec![(0, 0); self.nodes];
+        for (at, aim) in aims.iter().enumerate() {
+            if let Some(entry) = aimed.get_mut(aim.node as usize) {
+                if entry.1 == 0 {
+                    entry.0 = at as u32;
+                }
+                entry.1 += 1;
+            }
+        }
+        self.aims = aims;
+        self.aimed = aimed;
+    }
+
+    /// Before a node runs: the inputs the song's lanes move hold the lanes'
+    /// values for this block, or their own constants where a lane does not
+    /// play.
+    pub fn set(&self, node: u32, conductor: &Conductor, io: &mut Io<'_>) {
+        if let Some(&(start, count)) = self.aimed.get(node as usize) {
+            for aim in &self.aims[start as usize..(start + count) as usize] {
+                let lane = aim.lane.and_then(|lane| conductor.lane_value(lane));
+                io.set_value(aim.slot, lane.unwrap_or(aim.constant));
+            }
+        }
+    }
+}
+
+/// Give a `timeline.track` node's place in the mix, from the song, on its
+/// `gain`, `pan`, `muted` and `level` outputs.
+pub fn give_mix(conductor: &Conductor, node: &str, step: &Step, io: &mut Io<'_>) {
+    let mix = conductor.mix(node);
+    let values = [
+        (5, mix.gain),
+        (6, mix.pan),
+        (7, mix.muted as u8 as f32),
+        (8, mix.level()),
+    ];
+    for (at, value) in values {
+        if let Some(slot @ Slot::Value(_)) = step.outs.get(at).copied() {
+            io.set_value(slot, value);
+        }
+    }
+}
+
+/// Run a `timeline.track` node for a block: the notes of its track and
+/// what is played into it, whether it records, where its passes begin and
+/// end, its place in the mix, and its recorded sound. `connected` says
+/// whether its `notes` output leads anywhere ([`tracks`]). Before time
+/// starts (no frames) only its place in the mix is given, so that an output
+/// it leads to starts at its level.
+pub fn run_track(
+    conductor: &mut Conductor,
+    node: &str,
+    connected: bool,
+    step: &Step,
+    io: &mut Io<'_>,
+) {
+    if io.frames == 0 {
+        return give_mix(conductor, node, step, io);
+    }
+    // Inputs: clock, input, arm. Outputs: notes, recording, start, stop,
+    // audio, gain, pan, muted, level.
+    let input = step.ins.get(1).map_or(&[][..], |i| io.events(i));
+    // Copied, so that the output can be written while it is read: at most
+    // one block's events, on the stack.
+    let mut heard = [Event::default(); EVENTS_PER_BLOCK];
+    let count = input.len().min(heard.len());
+    heard[..count].copy_from_slice(&input[..count]);
+    let armed = step.ins.get(2).is_some_and(|i| io.value(i) >= 0.5);
+    let out = step.outs.first().copied();
+    let mut give = |event| out.is_some_and(|slot| io.emit(slot, event));
+    conductor.play(node, connected, &heard[..count], armed, &mut give);
+    if let Some(slot @ Slot::Value(_)) = step.outs.get(1).copied() {
+        io.set_value(slot, conductor.capturing(node) as u8 as f32);
+    }
+    give_mix(conductor, node, step, io);
+    // Where a pass began and ended, for a recorder of sound: a trigger of
+    // 1, which also carries the pass beside its number, so that a
+    // recorder's take is known for its pass.
+    let (start, stop) = (step.outs.get(2).copied(), step.outs.get(3).copied());
+    for &(frame, begins, pass) in conductor.edges(node) {
+        let slot = if begins { start } else { stop };
+        if let Some(slot) = slot {
+            let event = Event {
+                frame,
+                data: [1.0f32.to_bits(), pass, 0],
+            };
+            io.emit(slot, event);
+        }
+    }
+    // Its recorded sound, on both sides of `audio`.
+    let rate = io.sample_rate;
+    let mut sides = [[0.0f32; MOST_FRAMES]; 2];
+    let frames = io.frames.min(MOST_FRAMES);
+    let [left, right] = &mut sides;
+    conductor.sound(node, rate, &mut left[..frames], &mut right[..frames]);
+    for (channel, side) in sides.iter().enumerate() {
+        let out = io.channel_out(step, 4, channel);
+        let n = out.len().min(frames);
+        out[..n].copy_from_slice(&side[..n]);
+    }
+}
+
+/// What the song says of a recorded sound: its bytes, a WAV file named by
+/// `hash`, read for their length, rate, channels and picture.
+pub fn kept(hash: [u8; 32], file_name: &str, bytes: &[u8]) -> Result<Kept, String> {
+    let sound = crate::wav::parse(bytes)?;
+    let channels = sound.channels.max(1);
+    Ok(Kept {
+        hash,
+        file_name: file_name.to_string(),
+        frames: (sound.samples.len() / channels) as u64,
+        rate: sound.rate,
+        channels: channels as u16,
+        peaks: peaks(&sound.samples, channels),
+    })
+}
+
+/// A sound a song plays, decoded from its bytes for the conductor.
+pub fn decode(bytes: &[u8]) -> Result<Sound, String> {
+    let sound = crate::wav::parse(bytes)?;
+    Ok(Sound {
+        channels: sound.channels.clamp(1, 2),
+        samples: match sound.channels {
+            1 | 2 => sound.samples.into(),
+            // More than two channels: the first two are played.
+            n => (sound.samples.chunks(n))
+                .flat_map(|frame| [frame[0], frame[1]])
+                .collect::<Vec<f32>>()
+                .into(),
+        },
+        rate: sound.rate as f32,
+    })
+}
+
+/// Apply ops to `song`, all or none: the ops that undo them, last first. A
+/// song that was wrong before takes any op that applies, so that it can be
+/// mended one op at a time; ops that make a sound song wrong are refused
+/// and leave it as it was.
+pub fn change(song: &mut Patch, ops: &[Op]) -> Result<Vec<Op>, Vec<String>> {
+    let was_wrong = check(song).is_err();
+    let mut changed = song.clone();
+    let mut undo = Vec::new();
+    for op in ops {
+        let back = changed.apply(op).map_err(|e| vec![e.to_string()])?;
+        undo.splice(0..0, back);
+    }
+    if let Err(problems) = check(&changed) {
+        if !was_wrong {
+            return Err(problems);
+        }
+    }
+    *song = changed;
+    Ok(undo)
+}
+
+/// The name a pass gets in `song`: `Take <n>`, one more than the highest
+/// take its sources and clips are named after.
+pub fn take_name(song: &Patch) -> String {
+    let most = song
+        .nodes
+        .iter()
+        .filter(|n| matches!(n.kind.as_str(), "midi" | "audio" | "clip"))
+        .flat_map(|n| n.sets.iter())
+        .filter_map(|(port, value)| match value {
+            oj_core::Const::Text(t) if port == "name" => {
+                t.strip_prefix("Take ")?.parse::<u64>().ok()
+            }
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    // Counted in u64, so a take after `Take 4294967296` gets the next number too.
+    format!("Take {}", most.saturating_add(1))
+}
+
+/// What each `timeline.track` node led to, kept from one program to the
+/// next, and the notes let go of when that changed: a note a track holds on
+/// an instrument that stays is let go of there when the track or its wire to
+/// the instrument goes, or it would sound on.
+#[derive(Default)]
+pub struct Left {
+    feeds: HashMap<String, Vec<(String, String, usize)>>,
+    /// The notes let go of by swaps since the last block, each on the input
+    /// of the instrument it is for: a swap that follows before the block,
+    /// rewiring that input, gives them again when the engine it makes does
+    /// not carry them.
+    releases: Vec<(String, usize, Event)>,
+    /// Whether a block ran since: the releases were given, and are forgotten
+    /// at the next swap (not in the block, which frees nothing).
+    released: bool,
+}
+
+impl Left {
+    /// Take in the program to come, before the conductor forgets a track
+    /// that is gone: what each track holds on an instrument it no longer
+    /// leads to, where the instrument stays as the same kind, is let go of
+    /// at the next [`Left::give`]. `tracks` are its `timeline.track` nodes.
+    pub fn settle<'a>(
+        &mut self,
+        program: &Program,
+        conductor: &Conductor,
+        tracks: impl IntoIterator<Item = &'a str>,
+    ) {
+        let feeds: HashMap<_, _> = (tracks.into_iter())
+            .map(|node| (node.to_string(), feeds(program, node)))
+            .collect();
+        if std::mem::take(&mut self.released) {
+            self.releases.clear();
+        }
+        for (track, was) in &self.feeds {
+            let offs = conductor.held(track);
+            if offs.is_empty() {
+                continue;
+            }
+            let now = feeds.get(track);
+            for (node, kind, input) in was {
+                let fed = (node.clone(), kind.clone(), *input);
+                if now.is_some_and(|now| now.contains(&fed)) {
+                    continue;
+                }
+                let stays = program.all_steps().any(|step| {
+                    program.nodes[step.node as usize] == *node
+                        && program.kinds[step.kind as usize] == *kind
+                });
+                if !stays {
+                    continue;
+                }
+                for &off in &offs {
+                    self.releases.push((node.clone(), *input, off));
+                }
+            }
+        }
+        self.feeds = feeds;
+    }
+
+    /// Give the new `engine` the notes let go of, on the first frame of its
+    /// next block, after it carried what the engine before it held. Those of
+    /// a swap before this one that it dropped, its input being wired anew,
+    /// are given again: each as often as it was let go of.
+    pub fn give(&self, engine: &mut Engine) {
+        for (i, (node, input, off)) in self.releases.iter().enumerate() {
+            let Some(at) = engine.program().nodes.iter().position(|n| n == node) else {
+                continue;
+            };
+            let wanted = self.releases[..=i]
+                .iter()
+                .filter(|(n, k, e)| n == node && k == input && e == off)
+                .count();
+            let there = engine.due(at as u32, *input).filter(|e| e == off).count();
+            if there < wanted {
+                let _ = engine.give_event(at as u32, *input, *off);
+            }
+        }
+    }
+
+    /// Say a block ran: the notes let go of were given.
+    pub fn ran(&mut self) {
+        self.released = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_take_is_named_one_past_the_largest_take_even_the_largest_number() {
+        let song = |text: &str| Patch::parse(text).unwrap();
+        assert_eq!(take_name(&song("node a track")), "Take 1");
+        assert_eq!(
+            take_name(&song(
+                "node a midi name=\"Take 7\"\nnode b clip name=\"Take 3\""
+            )),
+            "Take 8"
+        );
+        assert_eq!(
+            take_name(&song("node a midi name=\"Take 4294967295\"")),
+            "Take 4294967296"
+        );
+        assert_eq!(
+            take_name(&song("node a midi name=\"Take 4294967296\"")),
+            "Take 4294967297"
+        );
+    }
+}

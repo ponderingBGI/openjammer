@@ -47,6 +47,8 @@ pub struct Allowed {
     pub write: Vec<PathBuf>,
     /// Environment variables it is given, such as the name of an API key.
     pub env: Vec<String>,
+    /// Programs it may start, each by its name on the person's path.
+    pub programs: Vec<String>,
 }
 
 impl Allowed {
@@ -74,16 +76,256 @@ impl Allowed {
                 ("files", ["read", path]) => allowed.read.push(folder(path)?),
                 ("files", ["write", path]) => allowed.write.push(folder(path)?),
                 ("env", [name]) => allowed.env.push(name.to_string()),
+                ("program", [name]) if is_program_name(name) => {
+                    allowed.programs.push(name.to_string())
+                }
+                ("program", _) => {
+                    return Err(format!(
+                        "'needs program' names one program as it is called on the path, \
+                         such as 'needs program codex', found 'needs program {detail}'"
+                    ))
+                }
                 _ => {
                     return Err(format!(
                         "unknown line 'needs {what} {detail}' (expected: needs net [host], \
-                         needs files read|write <folder>, needs env <NAME>)"
+                         needs files read|write <folder>, needs env <NAME>, \
+                         needs program <name>)"
                     ))
                 }
             }
         }
         Ok(allowed)
     }
+}
+
+/// Whether `name` can be a program's name on the path: a plain file name.
+fn is_program_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.starts_with('-')
+        && !name.contains(['/', '\\', '\0'])
+}
+
+/// A program a worker may start (`needs program <name>`), as it is found on
+/// the person's path now.
+///
+/// The worker is given a path that holds this program and nothing of the
+/// person's but it, and may read the folder the program was installed in:
+/// a program seldom works from its one file. When the program is a script
+/// (`#!`), the program that runs it is given and opened the same way, since
+/// the script cannot start without it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Program {
+    /// Its name, as the worker calls it.
+    pub name: String,
+    /// Where it was found on the path.
+    pub found: PathBuf,
+    /// The file that is, after following links.
+    pub file: PathBuf,
+    /// The program that runs it when it is a script: its name and file.
+    pub runner: Option<(String, PathBuf)>,
+    /// The folders the worker may read for it. When a program lies right in
+    /// the root or the home folder, it is that one file instead.
+    pub folders: Vec<PathBuf>,
+}
+
+impl Program {
+    /// Look `name` up on `path` (a value like `PATH`'s). `None` when it is
+    /// not there: the worker then finds no such program and says so itself.
+    pub fn find(name: &str, path: Option<&std::ffi::OsStr>) -> Option<Program> {
+        let found = on_path(name, path)?;
+        let file = std::fs::canonicalize(&found).ok()?;
+        let home = home_folder(std::env::var_os("HOME"));
+        let mut folders = vec![install_folder(&file, home.as_deref())];
+        let runner = runner_of(&file, path);
+        if let Some((_, runner)) = &runner {
+            let folder = install_folder(runner, home.as_deref());
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        Some(Program {
+            name: name.to_string(),
+            found,
+            file,
+            runner,
+            folders,
+        })
+    }
+}
+
+/// The first file called `name` on `path` that may be run.
+fn on_path(name: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    std::env::split_paths(path?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|file| runnable(file))
+}
+
+fn runnable(file: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        file.is_file()
+    }
+}
+
+/// The folder a program was installed in, from the file it is.
+///
+/// - A program a Node package manager installed (npm, pnpm, bun) loads its
+///   parts from beside its own package, so the outermost `node_modules`
+///   folder above it is its install folder.
+/// - A program in a `bin` folder outside the home folder (`/usr/local/bin`,
+///   a Homebrew cellar) reads what lies beside that folder, so it is the
+///   folder above `bin`. Inside the home folder it is the `bin` folder
+///   alone: `~/.cargo` and `~/.local` hold more than programs.
+/// - Otherwise it is the program's own folder.
+///
+/// `file` has its links followed, and `home` is the home folder in the same
+/// form ([`home_folder`]). The root, the home folder and a folder that holds
+/// it are never opened: a program in `/bin` or `~/bin` is given that folder
+/// alone, and one that lies right in `/` or `~` is given its one file.
+fn install_folder(file: &Path, home: Option<&Path>) -> PathBuf {
+    let forbidden = |dir: &Path| dir.parent().is_none() || home.is_some_and(|h| h.starts_with(dir));
+    let own = file.parent().unwrap_or(file);
+    let node = file
+        .ancestors()
+        .filter(|dir| dir.file_name().is_some_and(|n| n == "node_modules"))
+        .last();
+    // Inside the home folder, the folder above `bin` holds more than the
+    // program: `~/.cargo` has the registry's sign-in and `~/.local` the
+    // person's data. There the `bin` folder alone is opened.
+    let above_bin = own
+        .file_name()
+        .filter(|n| *n == "bin")
+        .and_then(|_| own.parent())
+        .filter(|dir| !home.is_some_and(|h| dir.starts_with(h)));
+    [node, above_bin, Some(own)]
+        .into_iter()
+        .flatten()
+        .find(|dir| !forbidden(dir))
+        .unwrap_or(file)
+        .to_path_buf()
+}
+
+/// The home folder from `HOME`'s value, with its links followed, so that it
+/// compares with the real file of a program. A home folder that cannot be
+/// resolved is taken as it is written.
+fn home_folder(home: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let home = PathBuf::from(home.filter(|h| !h.is_empty())?);
+    Some(std::fs::canonicalize(&home).unwrap_or(home))
+}
+
+/// The program named on a script's first line (`#!/usr/bin/env node` or
+/// `#!/opt/node/bin/node`): its name and the file it is.
+fn runner_of(file: &Path, path: Option<&std::ffi::OsStr>) -> Option<(String, PathBuf)> {
+    let mut head = [0u8; 256];
+    let read = std::io::Read::read(&mut std::fs::File::open(file).ok()?, &mut head).ok()?;
+    let line = head[..read].strip_prefix(b"#!")?;
+    let line = String::from_utf8_lossy(line.split(|b| *b == b'\n').next()?).into_owned();
+    let mut words = line.split_whitespace();
+    let first = words.next()?;
+    let found = if Path::new(first).file_name().is_some_and(|n| n == "env") {
+        // `env -S node --flag` or `env NAME=value node`: the first word that
+        // is neither a flag nor a setting is the program.
+        let name = words.find(|w| !w.starts_with('-') && !w.contains('='))?;
+        on_path(name, path)?
+    } else {
+        PathBuf::from(first)
+    };
+    let name = found.file_name()?.to_string_lossy().into_owned();
+    Some((name, std::fs::canonicalize(&found).ok()?))
+}
+
+/// Whether a folder on the person's path is one of the system's, which a
+/// worker that names its programs keeps on its own path.
+#[cfg(unix)]
+fn system_folder(dir: &Path) -> bool {
+    ["/usr", "/bin", "/sbin", "/nix/store", "/run/current-system"]
+        .iter()
+        .any(|system| dir.starts_with(system))
+}
+
+/// The path of a worker that names its programs: a folder in its scratch
+/// folder that holds a link to each of them and to what runs them, then the
+/// system's folders of the person's path. A program it did not name is not
+/// on it, unless the system has it.
+#[cfg(unix)]
+fn worker_path(scratch: &Path, programs: &[Program]) -> Result<std::ffi::OsString, String> {
+    let own = scratch.join("programs");
+    std::fs::create_dir_all(&own).map_err(|e| format!("cannot create {}: {e}", own.display()))?;
+    for program in programs {
+        let runner = program.runner.iter().map(|(n, f)| (n.as_str(), f));
+        for (name, file) in std::iter::once((program.name.as_str(), &program.file)).chain(runner) {
+            let link = own.join(name);
+            if !link.exists() {
+                std::os::unix::fs::symlink(file, &link)
+                    .map_err(|e| format!("cannot link {}: {e}", link.display()))?;
+            }
+        }
+    }
+    let system = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let folders = std::iter::once(own).chain(system.into_iter().filter(|d| system_folder(d)));
+    std::env::join_paths(folders).map_err(|e| format!("cannot make the worker's path: {e}"))
+}
+
+/// Elsewhere a worker is not confined, so a path of its own would hold
+/// nothing back: it keeps the person's path, where its programs are found
+/// as they are in a terminal (`codex.cmd` too).
+#[cfg(not(unix))]
+fn worker_path(_: &Path, _: &[Program]) -> Result<std::ffi::OsString, String> {
+    Ok(std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// How long a worker that is ended has to end what it started, after it is
+/// told to stop (`SIGTERM`) and before everything left of it is killed.
+#[cfg(unix)]
+const GRACE: Duration = Duration::from_secs(3);
+
+/// Start a worker's command from one thread that lasts as long as the
+/// engine. A confined worker asks the system to tell it to stop when the
+/// thread that started it ends (Linux's parent-death signal), and that is
+/// meant to be when the engine ends, not when a thread that ran a job does.
+fn spawn(mut command: Command) -> std::io::Result<Child> {
+    type Ask = (Command, std::sync::mpsc::Sender<std::io::Result<Child>>);
+    type Starter = std::sync::Mutex<std::sync::mpsc::Sender<Ask>>;
+    static STARTER: std::sync::OnceLock<Option<Starter>> = std::sync::OnceLock::new();
+    let starter = STARTER.get_or_init(|| {
+        let (ask, asked) = channel::<Ask>();
+        std::thread::Builder::new()
+            .name("oj-worker-starter".to_string())
+            .spawn(move || {
+                for (mut command, answer) in asked {
+                    let _ = answer.send(command.spawn());
+                }
+            })
+            .ok()
+            .map(|_| std::sync::Mutex::new(ask))
+    });
+    if let Some(starter) = starter {
+        let (answer, answered) = channel();
+        let sent = starter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send((command, answer));
+        match sent {
+            Ok(()) => {
+                return answered
+                    .recv()
+                    .unwrap_or_else(|_| Err(std::io::Error::other("the worker starter stopped")))
+            }
+            Err(back) => command = back.0 .0,
+        }
+    }
+    // No thread could be made for it: started from this one.
+    command.spawn()
 }
 
 /// One value on its way to or from a worker.
@@ -136,10 +378,30 @@ impl Worker {
         std::fs::create_dir_all(&scratch)
             .map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;
         let (program, arguments) = command.split_first().ok_or("the worker has no program")?;
+        // A kind that names the programs it starts gets a path of its own,
+        // with those programs on it, and may read the folders they were
+        // installed in. Its own program is found on the person's path first.
+        let person = std::env::var_os("PATH");
+        let programs: Vec<Program> = allowed
+            .programs
+            .iter()
+            .filter_map(|name| Program::find(name, person.as_deref()))
+            .collect();
+        let path = match allowed.programs.is_empty() || cfg!(not(unix)) {
+            true => person.clone(),
+            false => Some(worker_path(&scratch, &programs).inspect_err(|_| {
+                let _ = std::fs::remove_dir_all(&scratch);
+            })?),
+        };
+        let mut read = allowed.read.clone();
+        read.extend(programs.iter().flat_map(|p| p.folders.iter().cloned()));
         // `./name` is a file in the kind's folder; a bare name is found on
         // the path, like `python3`.
         let program = match program.strip_prefix("./") {
             Some(file) => dir.join(file),
+            None if !allowed.programs.is_empty() => {
+                on_path(program, person.as_deref()).unwrap_or_else(|| PathBuf::from(program))
+            }
             None => PathBuf::from(program),
         };
         // Only Linux can confine a worker, so only there is the helper used.
@@ -165,7 +427,10 @@ impl Worker {
                 // program only when its kind asked for it.
                 let must = std::env::var_os(crate::confine::REQUIRE).is_some();
                 run.arg(if must { "must" } else { "may" });
-                for (flag, paths) in [("--read", &allowed.read), ("--write", &allowed.write)] {
+                // The helper asks to be told to stop when the engine ends,
+                // unless the engine has already ended by then.
+                run.arg("--parent").arg(std::process::id().to_string());
+                for (flag, paths) in [("--read", &read), ("--write", &allowed.write)] {
                     for path in paths {
                         run.arg(flag).arg(path);
                     }
@@ -181,18 +446,27 @@ impl Worker {
             .env("TMPDIR", &scratch)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
-        for name in ["PATH", "HOME", "LANG"]
+        if let Some(path) = path {
+            run.env("PATH", path);
+        }
+        for name in ["HOME", "LANG"]
             .iter()
             .copied()
             .chain(allowed.env.iter().map(String::as_str))
+            .filter(|name| *name != "PATH")
         {
             if let Some(value) = std::env::var_os(name) {
                 run.env(name, value);
             }
         }
-        let mut child = run
-            .spawn()
-            .map_err(|e| format!("cannot start {}: {e}", program.display()))?;
+        // The worker leads a process group of its own, which every program
+        // it starts joins unless it leaves it, so that ending the worker
+        // ends them too (see `Drop`). The helper keeps the group when it
+        // becomes the program.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut run, 0);
+        let mut child =
+            spawn(run).map_err(|e| format!("cannot start {}: {e}", program.display()))?;
         let mut stdin = child.stdin.take().ok_or("the worker has no input")?;
         let stdout = child.stdout.take().ok_or("the worker has no output")?;
         // The worker waits when it says more than the engine has read, so
@@ -272,11 +546,38 @@ impl Worker {
 }
 
 impl Drop for Worker {
+    /// Ending a worker ends everything it started: its process group is told
+    /// to stop, the worker has [`GRACE`] to end the programs it put in groups
+    /// of their own (as `picture.codex` does with Codex), and then whatever
+    /// is left of its group is killed.
     fn drop(&mut self) {
+        #[cfg(unix)]
+        end_group(&self.child);
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.scratch);
     }
+}
+
+/// Tell the group `child` leads to stop, wait up to [`GRACE`] for `child`
+/// to end, then kill the group. `child` is not reaped here, so its number
+/// cannot be given to another group while this runs.
+#[cfg(unix)]
+fn end_group(child: &Child) {
+    use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
+    let group = Pid::from_child(child);
+    if kill_process_group(group, Signal::TERM).is_err() {
+        return;
+    }
+    let ended = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    let until = Instant::now() + GRACE;
+    while Instant::now() < until {
+        match waitid(WaitId::Pid(group), ended) {
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            _ => break,
+        }
+    }
+    let _ = kill_process_group(group, Signal::KILL);
 }
 
 /// Read one line of the worker's answer, with the bytes that follow an
@@ -323,5 +624,95 @@ fn read_reply(from: &mut impl BufRead) -> Result<Reply, String> {
             "the worker sent a line that is not part of the conversation: '{}'",
             line.trim()
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_is_read_from_the_folder_it_was_installed_in() {
+        let home = Path::new("/home/a");
+        let folder = |file: &str| install_folder(Path::new(file), Some(home));
+        // A Node package loads its parts from beside it.
+        assert_eq!(
+            folder("/home/a/.bun/install/global/node_modules/@openai/codex/bin/codex.js"),
+            Path::new("/home/a/.bun/install/global/node_modules")
+        );
+        assert_eq!(
+            folder("/p/global/5/node_modules/.pnpm/x@1/node_modules/@openai/codex/bin/codex.js"),
+            Path::new("/p/global/5/node_modules")
+        );
+        // A program in a bin folder reads what lies beside it.
+        assert_eq!(folder("/usr/local/bin/codex"), Path::new("/usr/local"));
+        assert_eq!(
+            folder("/opt/homebrew/bin/codex"),
+            Path::new("/opt/homebrew")
+        );
+        assert_eq!(folder("/opt/codex/codex"), Path::new("/opt/codex"));
+        // Never the root: a bin folder right under it alone, and a program
+        // right in it is its one file.
+        assert_eq!(folder("/bin/codex"), Path::new("/bin"));
+        assert_eq!(folder("/codex"), Path::new("/codex"));
+        // Never the home folder, nor a folder that holds it.
+        assert_eq!(folder("/home/a/bin/codex"), Path::new("/home/a/bin"));
+        assert_eq!(folder("/home/a/codex"), Path::new("/home/a/codex"));
+        assert_eq!(folder("/home/codex"), Path::new("/home/codex"));
+        assert_eq!(folder("/home/bin/codex"), Path::new("/home/bin"));
+        // Nor what lies beside a bin folder inside it: `~/.cargo` holds a
+        // sign-in, `~/.local` the person's data.
+        for inside in [".cargo/bin", ".local/bin"] {
+            let file = home.join(inside).join("codex");
+            assert_eq!(install_folder(&file, Some(home)), home.join(inside));
+        }
+        // Without a home folder, only the root is held back.
+        assert_eq!(
+            install_folder(Path::new("/home/a/bin/codex"), None),
+            Path::new("/home/a")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_home_folder_is_compared_as_the_folder_it_is() {
+        // A program's file has its links followed, so the home folder is
+        // too: `HOME=/tmp/link` to `/tmp/real` holds back `/tmp/real`.
+        let scratch = std::env::temp_dir().join(format!("oj-home-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let real = scratch.join("real");
+        std::fs::create_dir_all(real.join(".local/bin")).unwrap();
+        std::fs::create_dir_all(real.join("bin")).unwrap();
+        let link = scratch.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let home = home_folder(Some(link.clone().into_os_string())).unwrap();
+        let real = std::fs::canonicalize(&real).unwrap();
+        assert_eq!(home, real);
+        let folder = |file: &str| install_folder(&real.join(file), Some(&home));
+        assert_eq!(folder(".local/bin/codex"), real.join(".local/bin"));
+        assert_eq!(folder("bin/codex"), real.join("bin"));
+        assert_eq!(folder("codex"), real.join("codex"));
+        // Taken as it was written, the link would let these through.
+        assert_eq!(
+            install_folder(&real.join(".local/bin/codex"), Some(&link)),
+            real.join(".local")
+        );
+        assert_eq!(install_folder(&real.join("codex"), Some(&link)), real);
+        // A HOME that names nothing is taken as written; an empty one is none.
+        assert_eq!(
+            home_folder(Some("/no/such/home".into())),
+            Some(PathBuf::from("/no/such/home"))
+        );
+        assert_eq!(home_folder(Some("".into())), None);
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn a_program_is_named_as_it_is_on_the_path() {
+        let needs = |detail: &str| Allowed::from_needs(&[("program".into(), detail.into())]);
+        assert_eq!(needs("codex").unwrap().programs, ["codex"]);
+        for wrong in ["", "../codex", "/usr/bin/codex", "codex node", "-x", ".."] {
+            assert!(needs(wrong).is_err(), "{wrong}");
+        }
     }
 }
