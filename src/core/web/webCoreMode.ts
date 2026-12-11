@@ -9,7 +9,7 @@ import { logger } from '../../utils/log';
 import { openCoreMode, type CoreGraphBinding } from '../coreGraph';
 import type { Kind } from '../protocol';
 import { startWebCore, type WebCore } from './webCore';
-import { carriedProject, importOldSong, keepCarried, markImported, oldSongWaiting } from './webImportOld';
+import { canMarkImported, carriedProject, importOldSong, keepCarried, markImported, oldSongWaiting } from './webImportOld';
 import { useWebProject } from './webProjectStore';
 import { rememberProject } from './webProjects';
 import { opfsStorage, type ProjectMeta, type ProjectStorage } from './webStorage';
@@ -79,8 +79,11 @@ const pageParts: CarryParts = {
  * else nothing moves under their hands: the project stays made, unopened, and
  * the `Old song` chip opens it when they choose (and the next open opens it,
  * rather than making another). The old data is only read.
- * When another tab is bringing it in, when the page may keep no files, or
- * when it fails, nothing changes and the chip stays, to try again.
+ *
+ * It is not brought in by itself when the page cannot keep that it was
+ * (local storage full: it would come again on every open), when another tab
+ * is bringing it in, when the page may keep no files, or when it fails:
+ * nothing changes and the chip stays, to try again.
  *
  * Resolves, for the start, to `opened` (the page opens the old song),
  * `later` (it may still come), or `none`.
@@ -101,6 +104,11 @@ export async function carryOldSong(kinds: () => Promise<ReadonlyMap<string, Kind
                     made = kept;
                     return;
                 }
+                // Unless the page can keep that it was brought in, it would be brought in again on every open.
+                if (!canMarkImported()) {
+                    log.warn('the old song was not brought in by itself: this page cannot keep that it was (its local storage is full); the Old song chip brings it in');
+                    return;
+                }
                 made = await parts.bring(into, await kinds());
             } catch (error) {
                 log.warn(`the old song was not brought in: ${error instanceof Error ? error.message : String(error)}`);
@@ -112,7 +120,7 @@ export async function carryOldSong(kinds: () => Promise<ReadonlyMap<string, Kind
     if (first === null) return 'none';
     if (first !== 'late') {
         parts.remember(first.id);
-        markImported();
+        if (!markImported()) log.warn('the old song is open, but this page could not keep that it was brought in');
         return 'opened';
     }
     void brought.then(async (made) => {
@@ -124,7 +132,11 @@ export async function carryOldSong(kinds: () => Promise<ReadonlyMap<string, Kind
             log.info('the old song was brought in while the page played: the Old song chip opens it');
             return;
         }
-        markImported();
+        // The page moves only once it is kept that the song came in, else it would come again on the next open.
+        if (!markImported()) {
+            log.warn('the old song was brought in, but this page could not keep that it was: the Old song chip opens it');
+            return;
+        }
         await open(made.id).catch((error: unknown) => log.warn(`the old song was brought in but not opened: ${error instanceof Error ? error.message : String(error)}`));
     });
     return 'later';

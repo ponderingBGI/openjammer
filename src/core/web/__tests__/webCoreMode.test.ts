@@ -5,7 +5,7 @@
  * the person's hands. The old data is only read.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Kind } from '../../protocol';
 import { useCoreRuntime } from '../../coreRuntime';
 import { useLogStore } from '../../../store/logStore';
@@ -190,5 +190,45 @@ describe('an old song that comes in after the page opened', () => {
         expect(sessionStorage.getItem(REMEMBERED)).toBe(made.id);
         expect(localStorage.getItem(IMPORTED)).not.toBeNull();
         expect(localStorage.getItem(OLD)).toBe(kept);
+    });
+});
+
+/** Local storage that refuses to keep `refused` keys, as a full one does. */
+function full(refused: (key: string) => boolean = () => true) {
+    // The test setup's local storage is a mock already (`setupTests.ts`): its own way of keeping is put back after the test.
+    const setItem = vi.mocked(localStorage.setItem);
+    const keep = setItem.getMockImplementation()!;
+    setItem.mockImplementation((key, value) => {
+        if (refused(key)) throw new DOMException('the quota has been exceeded', 'QuotaExceededError');
+        keep(key, value);
+    });
+    onTestFinished(() => void setItem.mockImplementation(keep));
+}
+
+describe('when the page cannot keep that the old song came in', () => {
+    it('is not brought in by itself, so it is not brought in again on every open; the chip stays', async () => {
+        localStorage.setItem(OLD, kept);
+        const store = memory();
+        full();
+        expect(await carryOldSong(kinds, never, parts(store.storage))).toBe('none');
+        expect(await carryOldSong(kinds, never, parts(store.storage))).toBe('none');
+        expect(await store.storage.list()).toEqual([]);
+        expect(reload).not.toHaveBeenCalled();
+        expect(useLogStore.getState().entries.some((e) => e.scope === 'core' && /local storage is full/.test(e.message))).toBe(true);
+
+        // The page opens as before, usable, with the chip to bring it in when they choose.
+        const first = await choose(store.storage);
+        show(store.storage, first.meta!);
+        expect(useWebProject.getState().oldSong).toBe(true);
+        expect(localStorage.getItem(OLD)).toBe(kept);
+    });
+
+    it('a late one never moves the page by itself, even when the person did nothing yet', async () => {
+        full((key) => key === IMPORTED);
+        const { store } = await late(false);
+        expect(reload).not.toHaveBeenCalled();
+        expect(localStorage.getItem(IMPORTED)).toBeNull();
+        expect(useWebProject.getState().oldSong).toBe(true);
+        expect((await store.storage.list()).filter((p) => p.name === 'Old song')).toHaveLength(1);
     });
 });

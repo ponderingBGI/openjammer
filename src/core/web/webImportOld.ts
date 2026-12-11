@@ -105,13 +105,35 @@ export interface OldSongSource {
     tab?: TabStore | null;
 }
 
-/** The old song is brought in, as the project the page opens now: it is not offered again. */
-export function markImported(): void {
+/**
+ * The old song is brought in, as the project the page opens now: it is not
+ * offered again. Resolves to whether that is kept; when it is not (local
+ * storage full), it is offered again next time, and a second import makes a
+ * second project, nothing lost.
+ */
+export function markImported(): boolean {
     try {
         localStorage.setItem(IMPORTED, String(Date.now()));
         localStorage.removeItem(CARRIED);
+        return localStorage.getItem(IMPORTED) !== null;
     } catch {
-        // Offered again next time; bringing it in twice makes a second project, nothing is lost.
+        return false;
+    }
+}
+
+/**
+ * Whether this page can keep that the old song was brought in: a write of the
+ * same size as `markImported`'s, taken back at once. Without it a song brought
+ * in by itself would be brought in again on every open.
+ */
+export function canMarkImported(): boolean {
+    const probe = `${IMPORTED}?`;
+    try {
+        localStorage.setItem(probe, String(Date.now()));
+        localStorage.removeItem(probe);
+        return true;
+    } catch {
+        return false;
     }
 }
 
