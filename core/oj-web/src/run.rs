@@ -217,6 +217,9 @@ pub struct Stage {
     absent: BTreeMap<String, String>,
     /// Clocks still to run in this call: the clock and its frames.
     clocks: VecDeque<(u32, usize)>,
+    /// Clocks an edit made new, in the order they tick in: each runs once
+    /// for no frames before the next block, and a block let go keeps them.
+    unprimed: Vec<u32>,
     /// The clock being run: its number, its frames and the node it is at.
     at: Option<(u32, usize, usize)>,
     audio_done: bool,
@@ -358,6 +361,7 @@ impl Stage {
     pub fn start(&mut self, program: Program, kinds: &Kinds, sample_rate: u32) {
         self.sample_rate = sample_rate;
         self.going = None;
+        self.unprimed.clear();
         self.states.clear();
         self.seen.clear();
         self.shown.clear();
@@ -618,9 +622,7 @@ impl Stage {
                 self.left.give(&mut engine);
                 // A clock that is new has not run yet: like at the start, it
                 // runs once for no frames so that its rate is known.
-                for clock in fresh.into_iter().rev() {
-                    self.clocks.push_front((clock, 0));
-                }
+                self.unprimed.extend(fresh);
                 self.going = Some(Box::new(Going {
                     engine,
                     beat: going.beat,
@@ -688,10 +690,14 @@ impl Stage {
         self.stop_block();
         let Some(going) = &mut self.going else { return };
         // Before time starts, every node on the main clock or on a clock of
-        // its own runs once for no frames, so its values exist.
+        // its own runs once for no frames, so its values exist. So does a
+        // clock an edit made new, before the block that may hear it.
+        let unprimed = self.unprimed.drain(..).map(|c| (c, 0));
         if !going.primed {
             going.primed = true;
             self.clocks = going.beat.clocks().into_iter().map(|c| (c, 0)).collect();
+        } else {
+            self.clocks.extend(unprimed);
         }
         self.clocks.push_back((AUDIO, frames.min(BLOCK)));
         self.audio_done = false;
