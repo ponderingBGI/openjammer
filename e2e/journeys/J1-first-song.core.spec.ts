@@ -23,7 +23,8 @@ test('@journey J1 First Song on the core — start, play, mix, export, and hear 
     await expect(transport.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
     await expect.poll(() => position.getAttribute('aria-label'), { timeout: 10_000 }).not.toBe(parked);
     await transport.getByRole('button', { name: 'Pause', exact: true }).click();
-    await expect(transport.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+    // Paused away from where it started: the next press would go back there.
+    await expect(transport.getByRole('button', { name: 'Return to where playback started', exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: 'Mix', exact: true }).click();
     const fader = page.getByRole('region', { name: /mixer/i }).getByRole('slider', { name: /gain/i }).first();
