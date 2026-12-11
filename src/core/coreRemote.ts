@@ -106,7 +106,7 @@ export interface RemoteLinkOptions {
     /** This page's person, and a way to hear when they change. */
     self: () => PeerPresence;
     onSelf?: (listener: () => void) => () => void;
-    /** Whether to hold back edits that bring in a kind not shipped or pinned (read as each edit comes). */
+    /** Whether to hold back edits that bring in a kind not shipped or pinned, or one that sends or costs (read as each edit comes). */
     hold: () => boolean;
     /** Told whenever the state changes. */
     onState?: (state: LinkState) => void;

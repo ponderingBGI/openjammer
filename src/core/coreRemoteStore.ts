@@ -30,7 +30,8 @@ export interface RemoteSettings {
     /**
      * Hold back an edit from the other computer that adds a node of a kind, or
      * gives a node a kind, which is neither shipped with Openjammer nor pinned
-     * by this patch, until the person here lets that kind through. On by default.
+     * by this patch, or which sends to an outside service or costs an attempt
+     * (shipped or not), until the person here lets that kind through. On by default.
      */
     holdUnpinnedKinds: boolean;
 }

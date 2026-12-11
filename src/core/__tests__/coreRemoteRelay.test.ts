@@ -208,6 +208,8 @@ describe('the trust rule for edits from another computer', () => {
         ['my.tone', { id: 'my.tone', dir: '/song/kinds/my.tone', in: [], out: [] }],
         ['clap.com.acme.verb', { id: 'clap.com.acme.verb', dir: null, in: [], out: [], plugin: { format: 'clap', id: 'com.acme.verb', name: 'Verb', vendor: 'Acme', instrument: false, installed: true } }],
         ['old.kind', { id: 'old.kind', dir: '/x', in: [], out: [] }],
+        ['picture.codex', { id: 'picture.codex', dir: '/oj/kinds/picture.codex', in: [], out: [], worker: 'python3 worker.py', sends: ['openai'], costs: 'attempt', shipped: true }],
+        ['picture.local', { id: 'picture.local', dir: '/song/kinds/picture.local', in: [], out: [], worker: './w', sends: ['example'], pinned: true }],
     ]);
     const edit = (op: string, layout = false) => {
         const read = readPeerMessage(`${layout ? 'layout ' : ''}stamped ${op}`);
@@ -225,6 +227,13 @@ describe('the trust rule for edits from another computer', () => {
         expect(heldKind(edit('1.0@b node x vst3.evil.synth'), kinds, on)).toBe('vst3.evil.synth');
         // An engine too old to say where a kind comes from is read the strict way.
         expect(kindTrusted('old.kind', kinds)).toBe(false);
+    });
+
+    it('holds a kind that sends to a service or costs an attempt, even shipped or pinned', () => {
+        expect(heldKind(edit('1.0@b node x picture.codex'), kinds, on)).toBe('picture.codex');
+        expect(heldKind(edit('1.0@b - kind x picture.codex'), kinds, on)).toBe('picture.codex');
+        expect(heldKind(edit('1.0@b node x picture.local'), kinds, on)).toBe('picture.local');
+        expect(heldKind(edit('1.0@b node x picture.codex'), kinds, { hold: true, allowed: new Set(['picture.codex']) })).toBeNull();
     });
 
     it('never holds what brings in no kind, nor the layout, which is drawn and not run', () => {

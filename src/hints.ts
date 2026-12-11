@@ -145,7 +145,7 @@ export const HINTS = {
     remoteLost: { hint: 'Link lost', explain: 'The other page left or the connection dropped. Invite again to relink.' },
     remoteHold: {
         hint: 'Hold unpinned kinds',
-        explain: 'Keeps the other computer from running plugin code on yours until you let that kind through.',
+        explain: 'Keeps the other computer from running plugin code on yours, or a kind that sends to an outside service or counts against your plan, until you let that kind through.',
     },
     remoteTravels: {
         hint: 'What travels',

@@ -403,10 +403,15 @@ export function kindBrought(edit: StampedEdit): string | null {
  * computer: it is shipped with Openjammer, or this patch pins it (the engine
  * says both in `kinds`, as `"shipped"` and `"pinned"`). A kind this engine
  * does not list, or lists without saying either, is not: an engine too old
- * to say is read the strict way.
+ * to say is read the strict way. A kind that sends what it is given to an
+ * outside service, or whose runs count against the person's plan
+ * (`"sends"`, `"costs"`), is never let in by this rule alone, shipped or
+ * not: someone on another computer must not spend this person's limit or
+ * send their words away, so the person lets it through first.
  */
 export function kindTrusted(kind: string, kinds: ReadonlyMap<string, Kind>): boolean {
     const found = kinds.get(kind);
+    if (found?.costs !== undefined || (found?.sends?.length ?? 0) > 0) return false;
     return found?.shipped === true || found?.pinned === true;
 }
 
