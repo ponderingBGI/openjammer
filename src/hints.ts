@@ -164,6 +164,7 @@ export const HINTS = {
     pageRename: { hint: 'Rename', explain: 'The project in this browser. Every edit is kept as you make it, with its versions.' },
     pageVersions: { hint: 'Versions', explain: 'Every edit is kept. Choose a version to go back to it, or to name it.' },
     pageReadOnly: { hint: 'Open in another tab', explain: 'Another tab has this project open: edit it there.' },
+    pageRecording: { hint: 'Recording', explain: 'Stop recording to go back to a version.' },
     pageNotSaved: { hint: 'Not saved', explain: 'This browser keeps no files for the page, so edits last until it closes.' },
     pageNoEngine: { hint: 'No engine', explain: 'The engine in this page did not start.' },
     pageReload: { hint: 'Reload', explain: 'This page and its engine are of different builds. A reload brings both of one build.' },

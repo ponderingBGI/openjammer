@@ -39,7 +39,7 @@
 //! | `song <op>` | the op applied to the song, as on `oj serve`: `undo <op>` lines |
 //! | `song sound <hash>` | `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"` for given bytes that are a WAV file |
 //! | `record`, `record on [punch=<from>-<to>]`, `record off` | `record on\|off [punch=<from>-<to>]`: the armed tracks record what is played into them |
-//! | `takes` | what the armed tracks recorded since it was last asked, put in the song: `song <op>` and `took <track> <clip> <source>` lines, `record off` when a transport stopped the recording, `problem <reason>` |
+//! | `takes` | what the armed tracks recorded since it was last asked, put in the song: `song <op>` and `took <track> <clip> <source>` lines, `record off` when a transport stopped the recording, `problem <reason>`, then `pending <n>` while n passes are still being recorded |
 //! | `transport [<node>] [play\|continue\|pause\|stop\|seek <beat>\|...]` | a transport's status as `transport <node> <status>` lines, or the command taken; a change of tempo, meter, loop or count-in is `edit <op>` lines for the page to make as edits |
 //! | `news` | `transport <node> <status>` for each transport that changed, and `problem <reason>` |
 //! | `time` | `time <made> <made> <rate>`: the frames made and the sample rate |
@@ -600,6 +600,12 @@ impl Session {
         if lines.iter().any(|l| l.starts_with("song ")) {
             self.stage
                 .set_song(oj_timeline::Song::from_patch(&self.song));
+        }
+        // A pass still open ends in a block to come: the page keeps asking,
+        // and does not replace the song under it.
+        let open = self.takes.as_ref().map_or(0, |takes| takes.open());
+        if open > 0 {
+            lines.push(format!("pending {open}"));
         }
         lines
     }
@@ -1689,6 +1695,8 @@ mod tests {
         for _ in 0..4 {
             block(&mut s);
         }
+        // The pass is open: said, so that the page does not replace the song under it.
+        assert_eq!(s.say("takes", 0), "pending 1\nok");
         assert_eq!(s.say("record off", 0), "record off\nok");
         let took = s.say("takes", 0);
         assert!(

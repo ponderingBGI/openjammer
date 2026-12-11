@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { READ_ONLY, TOLD_HZ, WATCH_HZ, WebHub, snapshotOf, type Engine, type WebSound } from '../webDoor';
+import { READ_ONLY, RECORDING, TOLD_HZ, WATCH_HZ, WebHub, snapshotOf, type Engine, type WebSound } from '../webDoor';
 import type { BlobAnswer, BlobContext } from '../webBlobs';
 import type { Stamped } from '../webLog';
 
@@ -216,25 +216,45 @@ describe('WebHub', () => {
 
     it('goes back to a snapshot as an edit, and tells everyone to read the patch again', () => {
         const kept: Stamped[] = [];
-        const table = engine({ load: 'stamped 1@p set osc.level 0.4\nok', layout: 'layout stamped 2@p node osc place x=0 y=0\nok', song: 'ok' });
+        const table = engine({ load: 'stamped 1@p set osc.level 0.4\nok', layout: 'layout stamped 2@p node osc place x=0 y=0\nok', song: 'ok', record: 'record off\nok', takes: 'ok' });
         const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
         const a = client(hub);
         expect(hub.restore('node osc audio.saw level=0.4\n', 'node osc place x=0 y=0\n')).toBeNull();
         // A snapshot with no song goes back to none.
-        expect(table.asked).toEqual(['load\nnode osc audio.saw level=0.4\n', 'layout load\nnode osc place x=0 y=0\n', 'song load\n']);
+        expect(table.asked).toEqual(['record', 'takes', 'load\nnode osc audio.saw level=0.4\n', 'layout load\nnode osc place x=0 y=0\n', 'song load\n']);
         expect(a.heard.slice(1)).toEqual(['reloaded']);
         expect(kept).toEqual([{ patch: ['1@p set osc.level 0.4'], layout: ['2@p node osc place x=0 y=0'] }]);
     });
 
     it('goes back to the song a snapshot holds, keeps what changed as ops of the song, and tells everyone to read it again', () => {
         const kept: Stamped[] = [];
-        const table = engine({ load: 'ok', layout: 'ok', song: 'song del b\nsong node a track\nok' });
+        const table = engine({ load: 'ok', layout: 'ok', song: 'song del b\nsong node a track\nok', record: 'record off\nok', takes: 'ok' });
         const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
         const a = client(hub);
         expect(hub.restore('', '', 'node a track\n')).toBeNull();
-        expect(table.asked[2]).toBe('song load\nnode a track\n');
+        expect(table.asked[4]).toBe('song load\nnode a track\n');
         expect(kept).toEqual([{ patch: [], layout: [], song: ['del b', 'node a track'] }]);
         expect(a.heard.slice(1)).toEqual(['reloaded', 'song reloaded']);
+    });
+
+    it('does not go back while the song records, or while a pass it recorded is open, and puts what ended in the song first', () => {
+        const kept: Stamped[] = [];
+        let record = 'record on\nok';
+        const takes = ['pending 1\nok', 'song node p midi name="Take 1"\nsong node p.clip clip track="t" source="p"\ntook t p.clip p\nok'];
+        const table = engine({ load: 'ok', layout: 'ok', song: 'ok', record: () => record, takes: () => takes.shift() ?? 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
+        // Stopped, with a pass of another transport still open until its next block.
+        record = 'record off\nok';
+        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
+        expect(table.asked.filter((l) => l.startsWith('load'))).toEqual([]);
+        expect(a.heard.slice(1)).toEqual([]);
+        // The pass ended: it is in the song and kept before the step back.
+        expect(hub.restore('', '', 'node t track\n')).toBeNull();
+        expect(kept[0]).toEqual({ patch: [], layout: [], song: ['node p midi name="Take 1"', 'node p.clip clip track="t" source="p"'] });
+        expect(a.heard.slice(1, 4)).toEqual(['song node p midi name="Take 1"', 'song node p.clip clip track="t" source="p"', 'took t p.clip p']);
+        expect(a.heard).toContain('reloaded');
     });
 
     it('says why a snapshot was not taken back, and keeps nothing', () => {

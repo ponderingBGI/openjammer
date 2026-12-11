@@ -60,6 +60,9 @@ export const TOLD_HZ = 10;
 /** What a project open in another tab answers to an edit. */
 export const READ_ONLY = 'read only: this project is open in another tab';
 
+/** What a step back answers while the song records, or a pass it recorded is still open. */
+export const RECORDING = 'recording: stop recording first';
+
 /** How a hub keeps its project. */
 export interface HubOptions {
     /** The project is open in another tab: every edit is refused. */
@@ -222,10 +225,10 @@ export class WebHub {
      * What the armed tracks recorded: each pass that ended is in the song now,
      * and is told and kept as the ops that put it there, with a `took` line.
      */
-    private collectTakes(): void {
+    private collectTakes(): boolean {
         const answer = this.engine.say('takes');
         const { lines, ok } = body(answer);
-        if (!ok) return;
+        if (!ok) return false;
         const ops = lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length));
         if (lines.includes('record off')) this.recording = false;
         this.passOn(answer);
@@ -234,6 +237,13 @@ export class WebHub {
             this.options.edited?.();
             if (ops.some((op) => op.includes('blob:'))) this.lookForLacking();
         }
+        return lines.some((l) => l.startsWith('pending '));
+    }
+
+    /** Whether the song records, or a pass it recorded is still open; what ended goes into the song first. */
+    private taking(): boolean {
+        const { lines } = body(this.engine.say('record'));
+        return lines.some((l) => l.startsWith('record on')) || this.collectTakes();
     }
 
     private tellAll(line: string): void {
@@ -470,10 +480,13 @@ export class WebHub {
     /**
      * Put the patch, its layout and its song back as a version holds them, as one edit:
      * the engine stamps what changed, and every client is told to read the
-     * patch again (`reloaded`). Returns why it could not, or null.
+     * patch again (`reloaded`). Returns why it could not, or null: refused
+     * while the song records, or a pass it recorded is still open.
      */
     restore(patch: string, layout: string, song = ''): string | null {
         if (this.options.readOnly) return READ_ONLY;
+        // A pass still open would go into the song put back, as notes it never had.
+        if (this.taking()) return RECORDING;
         const loaded = this.engine.say(`load\n${patch}`);
         const lines = loaded.split('\n');
         if (lines[lines.length - 1] !== 'ok') return lines.filter((l) => l.startsWith('why ')).map((l) => l.slice(4)).join('; ') || 'the engine refused it';

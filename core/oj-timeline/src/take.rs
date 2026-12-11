@@ -133,6 +133,11 @@ impl Takes {
         !self.open.is_empty()
     }
 
+    /// How many passes are being recorded.
+    pub fn open(&self) -> usize {
+        self.open.len()
+    }
+
     /// The name of the pass `track` is recording, if it is recording one.
     pub fn open_id(&self, track: &str) -> Option<&str> {
         self.open.get(track).map(|o| o.id.as_str())
