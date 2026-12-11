@@ -146,18 +146,15 @@ impl Store {
             return Ok(blob.clone());
         }
         let (file, _) = self.locate(hash).ok_or(Lack::Missing)?;
-        let damaged = || Lack::Damaged(file.clone());
-        let size = std::fs::metadata(&file).map_err(|_| damaged())?.len();
-        if size > MAX_BLOB as u64 {
-            return Err(damaged());
-        }
-        let bytes = std::fs::read(&file).map_err(|_| damaged())?;
-        if hash::of(&bytes) != *hash {
-            return Err(damaged());
-        }
-        let blob = Blob::from(bytes);
+        let blob = read_checked(&file, hash)?;
         self.read.insert(*hash, blob.clone());
         Ok(blob)
+    }
+
+    /// Hold bytes read and checked elsewhere ([`read_checked`]), as
+    /// [`Store::get`] holds what it read.
+    pub fn remember(&mut self, hash: [u8; 32], blob: Blob) {
+        self.read.insert(hash, blob);
     }
 
     /// The bytes a hash names when they were read already; nothing is
@@ -187,6 +184,22 @@ impl Store {
     }
 }
 
+/// The bytes of the file `file`, checked against `hash`: what
+/// [`Store::get`] does once it has found the file. A served patch does it on
+/// a thread of its own: a blob may be 256 MiB.
+pub fn read_checked(file: &Path, hash: &[u8; 32]) -> Result<Blob, Lack> {
+    let damaged = || Lack::Damaged(file.to_path_buf());
+    let size = std::fs::metadata(file).map_err(|_| damaged())?.len();
+    if size > MAX_BLOB as u64 {
+        return Err(damaged());
+    }
+    let bytes = std::fs::read(file).map_err(|_| damaged())?;
+    if hash::of(&bytes) != *hash {
+        return Err(damaged());
+    }
+    Ok(Blob::from(bytes))
+}
+
 /// Keep `bytes` in `dir` under their hash. Bytes that are there already are
 /// not written again. Returns their hash.
 pub fn put_in(dir: &Path, bytes: &[u8]) -> Result<[u8; 32], String> {
@@ -212,18 +225,37 @@ fn write_in(dir: &Path, bytes: &[u8]) -> Result<[u8; 32], String> {
     let file = dir.join(hash::hex(&hash));
     let there = std::fs::read(&file).is_ok_and(|was| hash::of(&was) == hash);
     if !there {
-        // Written beside its name and moved into place, so that a reader
-        // never finds half a blob.
-        let beside = dir.join(format!("{}.{}.tmp", hash::hex(&hash), std::process::id()));
-        let written = std::fs::create_dir_all(dir)
-            .and_then(|()| std::fs::write(&beside, bytes))
-            .and_then(|()| std::fs::rename(&beside, &file));
+        let written = std::fs::create_dir_all(dir).and_then(|()| write_beside(dir, &file, bytes));
         if let Err(e) = written {
-            let _ = std::fs::remove_file(&beside);
             return Err(format!("{}: {e}", file.display()));
         }
     }
     Ok(hash)
+}
+
+/// Write `bytes` to `file` in `dir`: into a new file of a name no one else
+/// writes (made only if nothing lies at that name, so never through a link
+/// someone left there), moved into place, so that a reader never finds half
+/// of it and two writers never write into one file.
+pub(crate) fn write_beside(dir: &Path, file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+        .map_or(0, |d| d.as_nanos());
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let fresh = hash::of(format!("{}.{nanos}.{n}", std::process::id()).as_bytes());
+    let beside = dir.join(format!(".oj-{}.tmp", &hash::hex(&fresh)[..24]));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&beside)
+        .and_then(|mut f| f.write_all(bytes))
+        .and_then(|()| std::fs::rename(&beside, file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
 }
 
 /// The hashes whose files lie in `dir`, whatever they hold.
@@ -252,7 +284,7 @@ pub fn used(path: &Path, patch: &Patch) -> Result<BTreeSet<[u8; 32]>, String> {
     all.extend(named(&song).into_keys());
     // The files the history's results were made from: going back to a
     // result sets a `picture.file` to one of them again.
-    all.extend(crate::history::sources(path));
+    all.extend(crate::history::sources(path)?);
     let file = crate::sync::log_file(path);
     let log = match std::fs::read_to_string(&file) {
         Ok(log) => log,
@@ -361,5 +393,56 @@ pub fn say_lack(
             path.display(),
             file.display()
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bytes_are_written_beside_their_name_never_through_a_link_left_there() {
+        let scratch = std::env::temp_dir().join(format!("oj-blobs-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let dir = scratch.join("song.oj.blobs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let outside = scratch.join("outside");
+        std::fs::write(&outside, "not to be written").unwrap();
+        let bytes = b"a picture kept beside the patch";
+        let name = dir.join(hash::hex(&hash::of(bytes)));
+        // A link at the blob's own name, to a file elsewhere.
+        std::os::unix::fs::symlink(&outside, &name).unwrap();
+        assert_eq!(put_in(&dir, bytes).unwrap(), hash::of(bytes));
+        assert_eq!(
+            std::fs::read_to_string(&outside).unwrap(),
+            "not to be written"
+        );
+        let m = std::fs::symlink_metadata(&name).unwrap();
+        assert!(m.is_file(), "the link is replaced by the file");
+        assert_eq!(std::fs::read(&name).unwrap(), bytes);
+        // Two writers of the same bytes at once each write a file of their
+        // own: the one in place is whole.
+        let big: Vec<u8> = (0..4u32 << 20).map(|i| (i % 253) as u8).collect();
+        let writers: Vec<_> = (0..4)
+            .map(|_| {
+                let (dir, big) = (dir.clone(), big.clone());
+                std::thread::spawn(move || {
+                    let file = dir.join(hash::hex(&hash::of(&big)));
+                    write_beside(&dir, &file, &big)
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap().unwrap();
+        }
+        let kept = std::fs::read(dir.join(hash::hex(&hash::of(&big)))).unwrap();
+        assert_eq!(kept, big);
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "no file is left half written");
+        let _ = std::fs::remove_dir_all(&scratch);
     }
 }

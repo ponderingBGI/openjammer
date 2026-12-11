@@ -13,12 +13,15 @@
 //! large is made: at most [`MOST_BYTES`] of file, at most [`MOST_SIDE`]
 //! pixels a side and at most [`MOST_PIXELS`] in all, both read from the
 //! file's header before its pixels are. A file that breaks a limit, is cut
-//! short or is damaged gives one line that says so, never a part of a
-//! picture.
+//! short or whose structure is damaged gives one line that says so. One
+//! thing the decoder cannot tell: a JPEG whose pixel data was cut and that
+//! was given its end marker again reads whole, its missing part filled in
+//! (as most readers do). Colour profiles and gamma are not read: the
+//! samples are taken as sRGB.
 //!
-//! Reading a large photo takes a while (about a second for 48 million
-//! pixels), so a served patch reads it on a thread of its own
-//! ([`Reader`]), never on the engine's.
+//! Reading a large photo takes a while (a 48 MP JPEG: 0.6 s baseline, 1.1
+//! s progressive, in a release build), so a served patch reads it on a
+//! thread of its own ([`Reader`]), never on the engine's.
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -28,9 +31,10 @@ pub const MOST_BYTES: usize = crate::sandbox::MAX_BLOB;
 /// The longest side a file may have, in pixels: what a JPEG can say.
 pub const MOST_SIDE: u32 = 65_535;
 
-/// The most pixels a file may have: what a picture may hold, as for a PNG
-/// `oj make` reads (about 67 million).
-pub const MOST_PIXELS: u64 = crate::png::MOST_PIXELS;
+/// The most pixels a file may have: 8192 by 8192, about 67 million (a 48
+/// MP camera photo, an 8K square texture). The picture made from it is
+/// smaller ([`LONGEST`]), so this is not held to what a picture may hold.
+pub const MOST_PIXELS: u64 = 8192 * 8192;
 
 /// The longest side of the picture made from a file. A larger one is made
 /// smaller to fit: a 48 MP photo becomes 4096 by 2731, 64 MiB of pixels,
@@ -65,7 +69,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
     let (format, width, height, rgba, orientation) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         let (w, h) = crate::png::size(bytes).ok_or("the PNG file is cut short")?;
         within(w, h)?;
-        let (w, h, mut picture) = crate::png::read_picture(bytes)?;
+        let (w, h, mut picture) = crate::png::read_picture_of(bytes, MOST_PIXELS)?;
         picture.drain(..crate::sandbox::PICTURE_HEAD);
         let orientation = crate::png::exif(bytes).map_or(1, orientation);
         ("PNG", w, h, Pixels::Rgba(picture), orientation)
@@ -80,10 +84,10 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
         said.push_str(&format!(", turned upright (EXIF {orientation})"));
     }
     let (fit_w, fit_h) = fit(width, height);
-    let small = scale(&rgba, width, height, fit_w, fit_h);
-    drop(rgba);
-    let (out_w, out_h, upright) = orient(&small, fit_w, fit_h, orientation);
-    drop(small);
+    // Each step takes the pixels before it and lets them go: a picture
+    // that is not turned or made smaller is not copied on the way.
+    let small = scale(rgba, width, height, fit_w, fit_h);
+    let (out_w, out_h, upright) = orient(small, fit_w, fit_h, orientation);
     if (fit_w, fit_h) != (width, height) {
         said.push_str(&format!(", made {out_w}x{out_h} to fit {LONGEST}"));
     }
@@ -92,6 +96,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
         picture.extend_from_slice(&word.to_le_bytes());
     }
     picture.extend_from_slice(&upright);
+    drop(upright);
     Ok(Read {
         picture,
         width: out_w,
@@ -123,7 +128,8 @@ fn jpeg(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>, u8), String> {
     let options = DecoderOptions::default()
         .set_max_width(MOST_SIDE as usize)
         .set_max_height(MOST_SIDE as usize)
-        // A file cut short is refused, not filled in with grey.
+        // A file cut short is refused, not filled in with grey (one cut
+        // and given its end marker again is not: see the module's words).
         .set_strict_mode(true)
         .jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
@@ -206,8 +212,20 @@ fn fit(width: u32, height: u32) -> (u32, u32) {
 /// The pixels at `to_w` by `to_h`, four bytes each: each new pixel the
 /// average of the ones it covers, weighed by their alpha so that a clear
 /// pixel lends no colour. At the same size they are only copied.
-fn scale(pixels: &Pixels, width: u32, height: u32, to_w: u32, to_h: u32) -> Vec<u8> {
-    let (bytes, step) = match pixels {
+fn scale(pixels: Pixels, width: u32, height: u32, to_w: u32, to_h: u32) -> Vec<u8> {
+    if (to_w, to_h) == (width, height) {
+        return match pixels {
+            Pixels::Rgba(b) => b,
+            Pixels::Rgb(b) => {
+                let mut out = Vec::with_capacity(b.len() / 3 * 4);
+                for [r, g, b] in b.as_chunks::<3>().0 {
+                    out.extend_from_slice(&[*r, *g, *b, 255]);
+                }
+                out
+            }
+        };
+    }
+    let (bytes, step) = match &pixels {
         Pixels::Rgb(b) => (b.as_slice(), 3),
         Pixels::Rgba(b) => (b.as_slice(), 4),
     };
@@ -219,17 +237,6 @@ fn scale(pixels: &Pixels, width: u32, height: u32, to_w: u32, to_h: u32) -> Vec<
         }
     };
     let mut out = Vec::with_capacity(to_w as usize * to_h as usize * 4);
-    if (to_w, to_h) == (width, height) {
-        match pixels {
-            Pixels::Rgba(b) => out.extend_from_slice(b),
-            Pixels::Rgb(b) => {
-                for [r, g, b] in b.as_chunks::<3>().0 {
-                    out.extend_from_slice(&[*r, *g, *b, 255]);
-                }
-            }
-        }
-        return out;
-    }
     let span = |o: u32, to: u32, from: u32| {
         let start = (o as u64 * from as u64 / to as u64) as usize;
         let end = ((o as u64 + 1) * from as u64 / to as u64) as usize;
@@ -270,9 +277,9 @@ fn scale(pixels: &Pixels, width: u32, height: u32, to_w: u32, to_h: u32) -> Vec<
 /// height: 2 is mirrored, 3 turned half round, 4 flipped, 5 mirrored
 /// across the diagonal, 6 turned a quarter clockwise, 7 across the other
 /// diagonal, 8 a quarter anticlockwise.
-fn orient(rgba: &[u8], w: u32, h: u32, orientation: u8) -> (u32, u32, Vec<u8>) {
+fn orient(rgba: Vec<u8>, w: u32, h: u32, orientation: u8) -> (u32, u32, Vec<u8>) {
     if orientation == 1 || orientation > 8 {
-        return (w, h, rgba.to_vec());
+        return (w, h, rgba);
     }
     let (w, h) = (w as usize, h as usize);
     let (out_w, out_h) = match orientation {
@@ -298,16 +305,32 @@ fn orient(rgba: &[u8], w: u32, h: u32, orientation: u8) -> (u32, u32, Vec<u8>) {
     (out_w as u32, out_h as u32, out)
 }
 
-/// What [`Reader`] is asked: read these bytes for this node.
-type Ask = (String, oj_core::Blob);
+/// What [`Reader`] is asked: read these bytes for this node, as its read
+/// number `serial`, unless they are the file of this hash (the one the
+/// node shows already).
+type Ask = (String, u64, oj_core::Blob, Option<[u8; 32]>);
 
-/// What it answers: the node, the bytes it read, their hash, and the
-/// picture or why there is none.
-pub type Answer = (String, oj_core::Blob, [u8; 32], Result<Read, String>);
+/// What [`Reader`] made of a file.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Made {
+    /// The very file the node shows already: nothing changes.
+    Same,
+    /// Its picture, as the engine holds one, and what it was read from in
+    /// a few words ([`Read::said`]).
+    Picture(oj_core::Blob, String),
+    /// Why it cannot be read, in one line.
+    Failed(String),
+}
+
+/// What it answers: the node, the read number it was asked with, the
+/// file's hash, and what was made of it.
+pub type Answer = (String, u64, [u8; 32], Made);
 
 /// Reads picture files on a thread of its own, one at a time, in the order
 /// they are asked: a served patch's engine hands a file over and takes the
-/// picture when it is ready, and is never held up by it.
+/// picture when it is ready, and is never held up by it. Everything that
+/// takes time is done here: the hash, the decoding, and the making of the
+/// picture the engine shares (a copy of 64 MiB is tens of milliseconds).
 pub struct Reader {
     ask: Sender<Ask>,
     answers: Receiver<Answer>,
@@ -321,10 +344,19 @@ impl Reader {
         std::thread::Builder::new()
             .name("oj-picture-files".to_string())
             .spawn(move || {
-                for (node, bytes) in asked {
+                for (node, serial, bytes, shown) in asked {
                     let hash = crate::hash::of(&bytes);
-                    let read = read(&bytes);
-                    if answer.send((node, bytes, hash, read)).is_err() {
+                    let made = if shown == Some(hash) {
+                        Made::Same
+                    } else {
+                        match read(&bytes) {
+                            Ok(read) => Made::Picture(oj_core::Blob::from(read.picture), read.said),
+                            Err(why) => Made::Failed(why),
+                        }
+                    };
+                    // The bytes are let go here, not on the engine's thread.
+                    drop(bytes);
+                    if answer.send((node, serial, hash, made)).is_err() {
                         break;
                     }
                 }
@@ -334,8 +366,16 @@ impl Reader {
     }
 
     /// Ask for a file to be read. False when the thread is gone.
-    pub fn ask(&self, node: &str, bytes: oj_core::Blob) -> bool {
-        self.ask.send((node.to_string(), bytes)).is_ok()
+    pub fn ask(
+        &self,
+        node: &str,
+        serial: u64,
+        bytes: oj_core::Blob,
+        shown: Option<[u8; 32]>,
+    ) -> bool {
+        self.ask
+            .send((node.to_string(), serial, bytes, shown))
+            .is_ok()
     }
 
     /// The files read since, without waiting.
@@ -401,7 +441,7 @@ mod tests {
         // 3 by 2: a b c / d e f, each pixel its letter in red.
         let pixels: Vec<u8> = b"abcdef".iter().flat_map(|&c| [c, 0, 0, 255]).collect();
         let letters = |o: u8| {
-            let (w, h, out) = orient(&pixels, 3, 2, o);
+            let (w, h, out) = orient(pixels.clone(), 3, 2, o);
             let s: String = out.chunks(4).map(|p| p[0] as char).collect();
             (w, h, s)
         };
@@ -427,7 +467,7 @@ mod tests {
             200, 0, 0, 255, 100, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, //
             200, 0, 0, 255, 100, 0, 0, 255, 0, 0, 0, 0, 0, 90, 0, 255,
         ]);
-        assert_eq!(scale(&rgba, 4, 2, 2, 1), vec![150, 0, 0, 255, 0, 90, 0, 64]);
+        assert_eq!(scale(rgba, 4, 2, 2, 1), vec![150, 0, 0, 255, 0, 90, 0, 64]);
     }
 
     #[test]
@@ -442,6 +482,10 @@ mod tests {
             .unwrap_err()
             .contains("more than a picture file may be"));
         assert!(within(65_535, 1000).is_ok());
+        // An 8K square texture is read (and made smaller); one more row is
+        // not.
+        assert!(within(8192, 8192).is_ok());
+        assert!(within(8192, 8193).is_err());
     }
 
     /// The file with EXIF data saying this orientation, put right after
@@ -615,19 +659,26 @@ mod tests {
     fn the_reader_reads_beside_whoever_asks_in_the_order_asked() {
         let reader = Reader::start().unwrap();
         let photo = oj_core::Blob::from(BASELINE);
-        assert!(reader.ask("a", photo.clone()));
-        assert!(reader.ask("b", oj_core::Blob::from(&b"junk"[..])));
+        let hash = crate::hash::of(BASELINE);
+        assert!(reader.ask("a", 1, photo.clone(), None));
+        assert!(reader.ask("b", 2, oj_core::Blob::from(&b"junk"[..]), None));
+        // The file the node shows already: not read again.
+        assert!(reader.ask("a", 3, photo.clone(), Some(hash)));
         let mut answers = Vec::new();
         let started = std::time::Instant::now();
-        while answers.len() < 2 && started.elapsed().as_secs() < 10 {
+        while answers.len() < 3 && started.elapsed().as_secs() < 10 {
             answers.extend(reader.answers());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert_eq!(answers[0].0, "a");
-        assert!(oj_core::Blob::ptr_eq(&answers[0].1, &photo));
-        assert_eq!(answers[0].2, crate::hash::of(BASELINE));
-        assert_eq!(answers[0].3.as_ref().unwrap().width, 32);
-        assert_eq!(answers[1].0, "b");
-        assert!(answers[1].3.is_err());
+        assert_eq!((answers[0].0.as_str(), answers[0].1), ("a", 1));
+        assert_eq!(answers[0].2, hash);
+        let Made::Picture(picture, said) = &answers[0].3 else {
+            panic!("{:?}", answers[0].3);
+        };
+        assert_eq!(said, "JPEG 32x16");
+        assert_eq!(crate::sandbox::picture_size(picture), Some((32, 16)));
+        assert_eq!((answers[1].0.as_str(), answers[1].1), ("b", 2));
+        assert!(matches!(&answers[1].3, Made::Failed(why) if why.contains("not a PNG or JPEG")));
+        assert_eq!((answers[2].1, &answers[2].3), (3, &Made::Same));
     }
 }

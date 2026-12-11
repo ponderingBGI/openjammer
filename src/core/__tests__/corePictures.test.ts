@@ -398,6 +398,8 @@ describe('the jobs an engine says', () => {
         expect(parseJobNews('gen done ran 12.500')).toEqual({ node: 'gen', news: { what: 'done', kept: false, seconds: 12.5 } });
         expect(parseJobNews('gen failed "no key, set it"')).toEqual({ node: 'gen', news: { what: 'failed', reason: 'no key, set it' } });
         expect(parseJobNews('gen stopped')).toEqual({ node: 'gen', news: { what: 'stopped' } });
+        // A job that waits for the bytes of a photo that are not here yet says why in one more word.
+        expect(parseJobNews('gen waiting missing')).toEqual({ node: 'gen', news: { what: 'waiting' } });
         for (const bad of ['', 'gen', 'gen progress x', 'gen sings']) expect(parseJobNews(bad), bad).toBeNull();
     });
 
@@ -453,6 +455,16 @@ describe('the jobs an engine says', () => {
         news('two failed "HTTP 429"');
         expect(board.get('two')).toBeNull();
         expect(ended).toEqual(['one done', 'two failed']);
+    });
+
+    it('reads a job that waits for missing bytes as one that waits', async () => {
+        const { session, news } = fakeSession({ ok: true, lines: [{ head: 'waiting', rest: 'gen missing' }], reasons: [] });
+        const board = new CoreJobs(session);
+        await flush();
+        expect(board.get('gen')).toMatchObject({ phase: 'waiting', word: null });
+        expect(board.get('gen missing')).toBeNull();
+        news('gen started');
+        expect(board.get('gen')).toMatchObject({ phase: 'running' });
     });
 
     it('asks again after a reconnect or a reload, and forgets what ran before', async () => {

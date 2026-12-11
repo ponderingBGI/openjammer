@@ -192,6 +192,13 @@ pub fn read(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
 /// with its width and height. At most the inflated pixels and the picture
 /// are held at once.
 pub fn read_picture(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    read_picture_of(bytes, MOST_PIXELS)
+}
+
+/// [`read_picture`], for a picture of at most `most` pixels (the bytes it
+/// gives are not a picture the engine holds when there are more than
+/// [`MOST_PIXELS`]: a caller makes it smaller first).
+pub fn read_picture_of(bytes: &[u8], most: u64) -> Result<(u32, u32, Vec<u8>), String> {
     let found = chunks(bytes)?;
     let get = |name: &[u8; 4]| found.iter().find(|(n, _)| n == name).map(|(_, b)| *b);
     let head = get(b"IHDR").ok_or("the PNG file has no header")?;
@@ -220,7 +227,7 @@ pub fn read_picture(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     if interlace != 0 {
         return Err("interlaced PNG files are not read here: save it without interlacing".into());
     }
-    if width == 0 || height == 0 || width as u64 * height as u64 > MOST_PIXELS {
+    if width == 0 || height == 0 || width as u64 * height as u64 > most {
         return Err(format!("a PNG of {width} by {height} is not read here"));
     }
     if colour == 3 && palette.is_empty() {

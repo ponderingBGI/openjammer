@@ -678,13 +678,19 @@ pub fn recall(dir: &Path, key: &[u8; 32], types: &[&str]) -> Option<Vec<Kept>> {
 
 /// The files a history's results came from (`via.<port>=<node>.file:blob:<hash>`):
 /// blobs beside the patch that going back to a result needs, so `oj blob
-/// gc` keeps them.
-pub fn sources(patch: &Path) -> BTreeSet<[u8; 32]> {
+/// gc` keeps them. A history that is there but cannot be read is an error,
+/// as a merge log is: what it names is not known, so nothing may be taken
+/// for unused.
+pub fn sources(patch: &Path) -> Result<BTreeSet<[u8; 32]>, String> {
     let dir = dir(patch);
-    if folder(&dir) != Ok(true) {
-        return BTreeSet::new();
+    if !folder(&dir)? {
+        return Ok(BTreeSet::new());
     }
-    let index = read_regular(&dir.join("index"), LARGEST_INDEX).unwrap_or_default();
+    let file = dir.join("index");
+    let index = match std::fs::symlink_metadata(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        _ => read_regular(&file, LARGEST_INDEX).map_err(|e| format!("{}: {e}", file.display()))?,
+    };
     let index = String::from_utf8_lossy(&index);
     let mut found = BTreeSet::new();
     for line in index.lines() {
@@ -696,7 +702,7 @@ pub fn sources(patch: &Path) -> BTreeSet<[u8; 32]> {
             found.extend(hash);
         }
     }
-    found
+    Ok(found)
 }
 
 /// The words of a line, a quoted text (with its escapes) kept whole.
@@ -851,7 +857,15 @@ mod tests {
         let via = format!(" via.image=photo.file:blob:{}", hash::hex(&[7; 32]));
         assert!(line.ends_with(&via), "{line}");
         drop(history);
-        assert_eq!(sources(&patch), BTreeSet::from([[7; 32]]));
+        assert_eq!(sources(&patch), Ok(BTreeSet::from([[7; 32]])));
+        // A history that cannot be read keeps everything from `oj blob gc`.
+        let index = dir(&patch).join("index");
+        let kept = std::fs::read(&index).unwrap();
+        std::fs::remove_file(&index).unwrap();
+        std::os::unix::fs::symlink("/etc/hostname", &index).unwrap();
+        assert!(sources(&patch).is_err());
+        std::fs::remove_file(&index).unwrap();
+        std::fs::write(&index, kept).unwrap();
         // Given back as the shared results give one, for the job's key.
         let types = ["picture", "text", "number", "text"];
         let kept = recall(&dir(&patch), &made.key, &types).unwrap();
