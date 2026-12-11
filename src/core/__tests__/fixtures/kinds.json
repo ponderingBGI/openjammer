@@ -2874,6 +2874,134 @@
     "shipped": true
   },
   {
+    "id": "picture.banana",
+    "dir": "core/kinds/picture.banana",
+    "in": [
+      {
+        "name": "prompt",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "image",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image2",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image3",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image4",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "shape",
+        "flow": "value",
+        "type": "text",
+        "default": "square"
+      },
+      {
+        "name": "take",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 16777215
+      },
+      {
+        "name": "model",
+        "flow": "value",
+        "type": "text",
+        "default": "gemini-4-neon-low"
+      },
+      {
+        "name": "wait",
+        "flow": "value",
+        "type": "number",
+        "default": 300,
+        "min": 1,
+        "max": 590,
+        "unit": "s"
+      }
+    ],
+    "out": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ],
+        "fail": "hold"
+      },
+      {
+        "name": "said",
+        "flow": "value",
+        "type": "text",
+        "default": "",
+        "fail": "hold"
+      },
+      {
+        "name": "busy",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "fail": "zero"
+      },
+      {
+        "name": "progress",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "fail": "zero"
+      }
+    ],
+    "clock": "job",
+    "sends": [
+      "google"
+    ],
+    "costs": "attempt",
+    "worker": "python3 -B -E -s worker.py",
+    "needs": [
+      "net",
+      "program agy",
+      "files read ~/.gemini/antigravity-cli/antigravity-oauth-token",
+      "env OJ_AGY"
+    ],
+    "allowed": false,
+    "shipped": true
+  },
+  {
     "id": "picture.blend",
     "dir": "core/kinds/picture.blend",
     "in": [
