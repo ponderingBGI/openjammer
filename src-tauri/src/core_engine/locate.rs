@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn core_mode_is_on_unless_turned_off() {
-        assert!(CORE_BY_DEFAULT);
+        const _: () = assert!(CORE_BY_DEFAULT, "the app starts on the core");
         let default = Some(Launch { patch: None });
         assert_eq!(launch_from(&args(&[]), None), default);
         assert_eq!(launch_from(&args(&["--other"]), None), default);
