@@ -1,6 +1,6 @@
-//! Writing a picture as a PNG file.
+//! Writing a picture as a PNG file, and reading one (`oj make key=@file.png`).
 //!
-//! The pixels are stored without compression, which every reader accepts and
+//! The pixels are written without compression, which every reader accepts and
 //! needs no library here. Smaller files are a job for a codec kind.
 
 use std::io::Write;
@@ -47,53 +47,120 @@ pub fn write(path: &Path, width: u32, height: u32, rgba: &[u8]) -> std::io::Resu
         file.write_all(&(body.len() as u32).to_be_bytes())?;
         file.write_all(name)?;
         file.write_all(body)?;
-        let mut crc = !0u32;
-        for byte in name.iter().chain(body.iter()) {
-            crc ^= *byte as u32;
-            for _ in 0..8 {
-                crc = if crc & 1 == 1 {
-                    crc >> 1 ^ 0xedb8_8320
-                } else {
-                    crc >> 1
-                };
-            }
-        }
-        file.write_all(&(!crc).to_be_bytes())?;
+        file.write_all(&crc(name, body).to_be_bytes())?;
     }
     file.flush()
+}
+
+/// The CRC-32 a PNG chunk ends with, over its name and its body.
+fn crc(name: &[u8], body: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for byte in name.iter().chain(body.iter()) {
+        crc ^= *byte as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                crc >> 1 ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
 }
 
 /// The most pixels a PNG file read here may have: what a picture may hold.
 const MOST_PIXELS: u64 = (crate::sandbox::MAX_BLOB as u64 - 16) / 4;
 
+/// The largest PNG file read here: an uncompressed one of [`MOST_PIXELS`]
+/// at 16 bits a sample and four samples, with room for its chunks.
+pub const LARGEST_FILE: u64 = MOST_PIXELS * 8 + (64 << 20);
+
+/// A PNG file's chunks, each checked: its name and its body. The header
+/// comes first and once, the pixel data in one run, and a chunk the reader
+/// must understand and does not is refused.
+fn chunks(bytes: &[u8]) -> Result<Vec<([u8; 4], &[u8])>, String> {
+    let mut rest = bytes
+        .strip_prefix(b"\x89PNG\r\n\x1a\n")
+        .ok_or("it is not a PNG file")?;
+    let mut found: Vec<([u8; 4], &[u8])> = Vec::new();
+    loop {
+        let (Some(length), Some(name)) = (rest.get(..4), rest.get(4..8)) else {
+            return Err("the PNG file is cut short".into());
+        };
+        let length = u32::from_be_bytes(length.try_into().unwrap_or_default()) as usize;
+        let name: [u8; 4] = name.try_into().unwrap_or_default();
+        let end = length
+            .checked_add(12)
+            .filter(|end| *end <= rest.len())
+            .ok_or("the PNG file is cut short")?;
+        let body = &rest[8..8 + length];
+        let said = u32::from_be_bytes(rest[8 + length..end].try_into().unwrap_or_default());
+        let named = String::from_utf8_lossy(&name).into_owned();
+        if said != crc(&name, body) {
+            return Err(format!("the PNG file's {named} chunk is damaged"));
+        }
+        rest = &rest[end..];
+        match (&name, found.last().map(|(n, _)| n)) {
+            (b"IHDR", None) if length == 13 => {}
+            (b"IHDR", None) => return Err("the PNG file's header is not 13 bytes".into()),
+            (_, None) => return Err("the PNG file does not start with its header".into()),
+            (b"IHDR", _) => return Err("the PNG file has two headers".into()),
+            (b"IDAT", Some(last)) if last != b"IDAT" && found.iter().any(|(n, _)| n == b"IDAT") => {
+                return Err("the PNG file's pixel data is not in one run".into())
+            }
+            (b"PLTE" | b"tRNS", _) if found.iter().any(|(n, _)| *n == name) => {
+                return Err(format!("the PNG file has two {named} chunks"))
+            }
+            (b"IEND", _) => return Ok(found),
+            (b"PLTE" | b"tRNS" | b"IDAT", _) => {}
+            // A small first letter: a chunk a reader may pass over.
+            _ if name[0].is_ascii_lowercase() => continue,
+            _ => {
+                return Err(format!(
+                    "the PNG file has a chunk {named} that is not read here"
+                ))
+            }
+        }
+        found.push((name, body));
+    }
+}
+
+/// A PNG file's width and height, from its header alone.
+pub fn size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let head = bytes.get(16..24)?;
+    if bytes.get(..8)? != b"\x89PNG\r\n\x1a\n" || bytes.get(12..16)? != b"IHDR" {
+        return None;
+    }
+    let word = |at: usize| u32::from_be_bytes(head[at..at + 4].try_into().unwrap_or_default());
+    Some((word(0), word(4)))
+}
+
 /// Read a PNG file's bytes as a picture: its width, its height, and 8-bit
 /// sRGB pixels with straight alpha, four bytes each, rows from the top.
 /// Every colour type is read at 8 and 16 bits (16 is cut to 8), with the
 /// palette's or the file's transparency. Pictures of fewer bits, and
-/// interlaced ones, are not read here; the error says so.
+/// interlaced ones, are not read here; the error says so. Colour profiles
+/// and gamma are not read: the samples are taken as sRGB.
 pub fn read(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
-    let rest = bytes
-        .strip_prefix(b"\x89PNG\r\n\x1a\n")
-        .ok_or("it is not a PNG file")?;
-    let mut at = 0;
-    let (mut head, mut palette, mut alpha, mut data) = (None, Vec::new(), Vec::new(), Vec::new());
-    while at + 8 <= rest.len() {
-        let length = u32::from_be_bytes(rest[at..at + 4].try_into().unwrap_or_default()) as usize;
-        let name = &rest[at + 4..at + 8];
-        let body = rest
-            .get(at + 8..at + 8 + length)
-            .ok_or("the PNG file is cut short")?;
-        match name {
-            b"IHDR" if body.len() == 13 => head = Some(body.to_vec()),
-            b"PLTE" => palette = body.to_vec(),
-            b"tRNS" => alpha = body.to_vec(),
-            b"IDAT" => data.extend_from_slice(body),
-            b"IEND" => break,
-            _ => {}
-        }
-        at += 12 + length;
-    }
-    let head = head.ok_or("the PNG file has no header")?;
+    let (width, height, mut picture) = read_picture(bytes)?;
+    picture.drain(..crate::sandbox::PICTURE_HEAD);
+    Ok((width, height, picture))
+}
+
+/// Read a PNG file's bytes as the engine holds a picture (see [`picture`]),
+/// with its width and height. At most the inflated pixels and the picture
+/// are held at once.
+pub fn read_picture(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let found = chunks(bytes)?;
+    let get = |name: &[u8; 4]| found.iter().find(|(n, _)| n == name).map(|(_, b)| *b);
+    let head = get(b"IHDR").ok_or("the PNG file has no header")?;
+    let palette = get(b"PLTE").unwrap_or_default();
+    let alpha = get(b"tRNS").unwrap_or_default();
+    let data: Vec<u8> = (found.iter())
+        .filter(|(n, _)| n == b"IDAT")
+        .flat_map(|(_, b)| b.iter().copied())
+        .collect();
+    drop(found);
     let word = |at: usize| u32::from_be_bytes(head[at..at + 4].try_into().unwrap_or_default());
     let (width, height, depth, colour, interlace) = (word(0), word(4), head[8], head[9], head[12]);
     let channels: usize = match colour {
@@ -115,57 +182,57 @@ pub fn read(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     if width == 0 || height == 0 || width as u64 * height as u64 > MOST_PIXELS {
         return Err(format!("a PNG of {width} by {height} is not read here"));
     }
+    if colour == 3 && palette.is_empty() {
+        return Err("the PNG file has colours from a palette but no palette".into());
+    }
     let step = channels * depth as usize / 8;
     let stride = width as usize * step;
-    let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
-        &data,
-        (stride + 1) * height as usize,
-    )
-    .map_err(|e| format!("the PNG file's pixels are damaged ({:?})", e.status))?;
-    if raw.len() < (stride + 1) * height as usize {
+    let line = stride + 1;
+    // Inflated to at most what the header says: a small file that would
+    // inflate to more is refused, not held.
+    let mut raw =
+        miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&data, line * height as usize)
+            .map_err(|e| format!("the PNG file's pixels are damaged ({:?})", e.status))?;
+    drop(data);
+    if raw.len() < line * height as usize {
         return Err("the PNG file has fewer pixels than its header says".into());
     }
-    // Undo each row's filter, from the row above.
-    let mut rows = vec![0u8; stride * height as usize];
+    // Undo each row's filter in place, from the row above, already undone.
     for y in 0..height as usize {
-        let line = &raw[y * (stride + 1)..(y + 1) * (stride + 1)];
-        let (kind, line) = (line[0], &line[1..]);
-        let (done, row) = rows.split_at_mut(y * stride);
+        let (done, rest) = raw.split_at_mut(y * line);
+        let (kind, row) = (rest[0], &mut rest[1..line]);
         let up = match y {
             0 => None,
-            _ => Some(&done[(y - 1) * stride..]),
+            _ => Some(&done[(y - 1) * line + 1..]),
         };
-        let row = &mut row[..stride];
-        for x in 0..stride {
-            let a = if x >= step { row[x - step] } else { 0 } as i16;
-            let b = up.map_or(0, |up| up[x]) as i16;
-            let c = match (up, x >= step) {
-                (Some(up), true) => up[x - step],
-                _ => 0,
-            } as i16;
-            let add = match kind {
-                0 => 0,
-                1 => a,
-                2 => b,
-                3 => (a + b) / 2,
-                4 => {
-                    let p = a + b - c;
-                    let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
-                    if pa <= pb && pa <= pc {
-                        a
-                    } else if pb <= pc {
-                        b
-                    } else {
-                        c
-                    }
-                }
-                _ => {
-                    return Err(format!(
-                        "the PNG file has a row with the unknown filter {kind}"
-                    ))
-                }
-            };
-            row[x] = line[x].wrapping_add(add as u8);
+        let up = |x: usize| up.map_or(0, |up| up[x]) as i16;
+        match kind {
+            0 => {}
+            1 => (step..stride).for_each(|x| row[x] = row[x].wrapping_add(row[x - step])),
+            2 => (0..stride).for_each(|x| row[x] = row[x].wrapping_add(up(x) as u8)),
+            3 => (0..stride).for_each(|x| {
+                let a = if x >= step { row[x - step] as i16 } else { 0 };
+                row[x] = row[x].wrapping_add(((a + up(x)) / 2) as u8)
+            }),
+            4 => (0..stride).for_each(|x| {
+                let a = if x >= step { row[x - step] as i16 } else { 0 };
+                let (b, c) = (up(x), if x >= step { up(x - step) } else { 0 });
+                let p = a + b - c;
+                let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
+                let add = if pa <= pb && pa <= pc {
+                    a
+                } else if pb <= pc {
+                    b
+                } else {
+                    c
+                };
+                row[x] = row[x].wrapping_add(add as u8)
+            }),
+            _ => {
+                return Err(format!(
+                    "the PNG file has a row with the unknown filter {kind}"
+                ))
+            }
         }
     }
     // Samples of 8 bits: a 16-bit one keeps its high byte. The colour that
@@ -183,40 +250,46 @@ pub fn read(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
             && (0..n)
                 .all(|i| full(pixel, i) == u16::from_be_bytes([alpha[i * 2], alpha[i * 2 + 1]]))
     };
-    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
-    for pixel in rows.chunks_exact(step) {
-        let out = match colour {
-            0 => {
-                let g = sample(pixel, 0);
-                [g, g, g, if clear(pixel, 1) { 0 } else { 255 }]
-            }
-            2 => [
-                sample(pixel, 0),
-                sample(pixel, 1),
-                sample(pixel, 2),
-                if clear(pixel, 3) { 0 } else { 255 },
-            ],
-            3 => {
-                let i = pixel[0] as usize;
-                let rgb = palette
-                    .get(i * 3..i * 3 + 3)
-                    .ok_or("the PNG file names a colour its palette does not have")?;
-                [rgb[0], rgb[1], rgb[2], alpha.get(i).copied().unwrap_or(255)]
-            }
-            4 => {
-                let g = sample(pixel, 0);
-                [g, g, g, sample(pixel, 1)]
-            }
-            _ => [
-                sample(pixel, 0),
-                sample(pixel, 1),
-                sample(pixel, 2),
-                sample(pixel, 3),
-            ],
-        };
-        rgba.extend_from_slice(&out);
+    let pixels = width as usize * height as usize;
+    let mut out = Vec::with_capacity(crate::sandbox::PICTURE_HEAD + pixels * 4);
+    for word in [width, height, crate::sandbox::RGBA8, 0] {
+        out.extend_from_slice(&word.to_le_bytes());
     }
-    Ok((width, height, rgba))
+    for row in raw.chunks_exact(line) {
+        for pixel in row[1..].chunks_exact(step) {
+            let rgba = match colour {
+                0 => {
+                    let g = sample(pixel, 0);
+                    [g, g, g, if clear(pixel, 1) { 0 } else { 255 }]
+                }
+                2 => [
+                    sample(pixel, 0),
+                    sample(pixel, 1),
+                    sample(pixel, 2),
+                    if clear(pixel, 3) { 0 } else { 255 },
+                ],
+                3 => {
+                    let i = pixel[0] as usize;
+                    let rgb = palette
+                        .get(i * 3..i * 3 + 3)
+                        .ok_or("the PNG file names a colour its palette does not have")?;
+                    [rgb[0], rgb[1], rgb[2], alpha.get(i).copied().unwrap_or(255)]
+                }
+                4 => {
+                    let g = sample(pixel, 0);
+                    [g, g, g, sample(pixel, 1)]
+                }
+                _ => [
+                    sample(pixel, 0),
+                    sample(pixel, 1),
+                    sample(pixel, 2),
+                    sample(pixel, 3),
+                ],
+            };
+            out.extend_from_slice(&rgba);
+        }
+    }
+    Ok((width, height, out))
 }
 
 /// A picture as the engine holds it: width, height, the format word and a
@@ -245,5 +318,197 @@ mod tests {
         assert_eq!(read(&bytes).unwrap(), (width, height, rgba));
         assert!(read(b"GIF89a").is_err());
         assert!(read(&bytes[..40]).is_err());
+        assert_eq!(size(&bytes), Some((width, height)));
+        assert_eq!(size(b"GIF89a"), None);
+    }
+
+    /// A PNG file of these chunks, each with its right CRC.
+    fn file(chunks: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        for (name, body) in chunks {
+            out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+            out.extend_from_slice(*name);
+            out.extend_from_slice(body);
+            out.extend_from_slice(&crc(*name, body).to_be_bytes());
+        }
+        out
+    }
+
+    fn header(width: u32, height: u32, depth: u8, colour: u8) -> Vec<u8> {
+        let mut h = width.to_be_bytes().to_vec();
+        h.extend_from_slice(&height.to_be_bytes());
+        h.extend_from_slice(&[depth, colour, 0, 0, 0]);
+        h
+    }
+
+    /// Rows already filtered, each with its filter byte, made into a file.
+    fn png_of(width: u32, height: u32, depth: u8, colour: u8, rows: &[u8]) -> Vec<u8> {
+        let data = miniz_oxide::deflate::compress_to_vec_zlib(rows, 6);
+        file(&[
+            (b"IHDR", header(width, height, depth, colour)),
+            (b"IDAT", data),
+            (b"IEND", Vec::new()),
+        ])
+    }
+
+    #[test]
+    fn every_filter_and_sixteen_bits_read_as_they_were_meant() {
+        // Two pixels a row of RGB at 16 bits (step 6), three rows, one
+        // filter a row: the same picture each way.
+        let want: [[u16; 6]; 3] = [
+            [100, 200, 300, 40000, 5, 65535],
+            [7, 65535, 1, 300, 200, 100],
+            [256, 512, 1024, 2048, 4096, 8192],
+        ];
+        let bytes: Vec<Vec<u8>> = want
+            .iter()
+            .map(|row| row.iter().flat_map(|v| v.to_be_bytes()).collect())
+            .collect();
+        let paeth = |a: i16, b: i16, c: i16| {
+            let p = a + b - c;
+            let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
+            if pa <= pb && pa <= pc {
+                a
+            } else if pb <= pc {
+                b
+            } else {
+                c
+            }
+        };
+        for kind in 0..=4u8 {
+            let mut rows = Vec::new();
+            for (y, row) in bytes.iter().enumerate() {
+                rows.push(kind);
+                for x in 0..row.len() {
+                    let a = if x >= 6 { row[x - 6] as i16 } else { 0 };
+                    let b = if y > 0 { bytes[y - 1][x] as i16 } else { 0 };
+                    let c = if y > 0 && x >= 6 {
+                        bytes[y - 1][x - 6] as i16
+                    } else {
+                        0
+                    };
+                    let take = match kind {
+                        0 => 0,
+                        1 => a,
+                        2 => b,
+                        3 => (a + b) / 2,
+                        _ => paeth(a, b, c),
+                    };
+                    rows.push(row[x].wrapping_sub(take as u8));
+                }
+            }
+            let (w, h, rgba) = read(&png_of(2, 3, 16, 2, &rows)).unwrap();
+            assert_eq!((w, h), (2, 3));
+            let expect: Vec<u8> = want
+                .iter()
+                .flat_map(|row| {
+                    row.chunks(3).flat_map(|p| {
+                        [(p[0] >> 8) as u8, (p[1] >> 8) as u8, (p[2] >> 8) as u8, 255]
+                    })
+                })
+                .collect();
+            assert_eq!(rgba, expect, "filter {kind}");
+        }
+    }
+
+    #[test]
+    fn a_palette_with_transparency_reads_and_a_missing_one_is_refused() {
+        let rows = [0, 0, 1, 2];
+        let data = miniz_oxide::deflate::compress_to_vec_zlib(&rows, 6);
+        let with = |palette: bool| {
+            let mut chunks = vec![(b"IHDR", header(3, 1, 8, 3))];
+            if palette {
+                chunks.push((b"PLTE", vec![1, 2, 3, 4, 5, 6, 7, 8, 9]));
+                chunks.push((b"tRNS", vec![0]));
+            }
+            chunks.push((b"IDAT", data.clone()));
+            chunks.push((b"IEND", Vec::new()));
+            file(&chunks)
+        };
+        let (_, _, rgba) = read(&with(true)).unwrap();
+        assert_eq!(rgba, [1, 2, 3, 0, 4, 5, 6, 255, 7, 8, 9, 255]);
+        assert!(read(&with(false)).unwrap_err().contains("no palette"));
+    }
+
+    #[test]
+    fn a_damaged_or_out_of_order_file_is_refused() {
+        let good = png_of(1, 1, 8, 6, &[0, 1, 2, 3, 4]);
+        assert!(read(&good).is_ok());
+        let (_, _, picture) = read_picture(&good).unwrap();
+        assert_eq!(picture, super::picture(1, 1, &[1, 2, 3, 4]));
+        // A byte changed in the header: its CRC no longer fits.
+        let mut bad = good.clone();
+        bad[20] ^= 1;
+        assert!(read(&bad).unwrap_err().contains("IHDR chunk is damaged"));
+        let data = miniz_oxide::deflate::compress_to_vec_zlib(&[0, 1, 2, 3, 4], 6);
+        let refused = |chunks: &[(&[u8; 4], Vec<u8>)], says: &str| {
+            let why = read(&file(chunks)).unwrap_err();
+            assert!(why.contains(says), "{why}");
+        };
+        let ihdr = header(1, 1, 8, 6);
+        let end = (b"IEND", Vec::new());
+        refused(
+            &[
+                (b"IDAT", data.clone()),
+                (b"IHDR", ihdr.clone()),
+                end.clone(),
+            ],
+            "does not start with its header",
+        );
+        refused(
+            &[
+                (b"IHDR", ihdr.clone()),
+                (b"IHDR", ihdr.clone()),
+                end.clone(),
+            ],
+            "two headers",
+        );
+        refused(
+            &[
+                (b"IHDR", ihdr.clone()),
+                (b"IDAT", data.clone()),
+                (b"PLTE", vec![0; 3]),
+                (b"IDAT", vec![]),
+                end.clone(),
+            ],
+            "not in one run",
+        );
+        refused(
+            &[
+                (b"IHDR", ihdr.clone()),
+                (b"ABCD", vec![]),
+                (b"IDAT", data.clone()),
+                end.clone(),
+            ],
+            "chunk ABCD",
+        );
+        refused(
+            &[(b"IHDR", ihdr[..12].to_vec()), end.clone()],
+            "not 13 bytes",
+        );
+        // A chunk a reader may pass over is passed over.
+        assert!(read(&file(&[
+            (b"IHDR", ihdr),
+            (b"tEXt", b"a\0b".to_vec()),
+            (b"IDAT", data),
+            end
+        ]))
+        .is_ok());
+        // A length that runs past the end, even the largest one.
+        let mut long = good.clone();
+        long[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(read(&long).unwrap_err().contains("cut short"));
+    }
+
+    #[test]
+    fn a_small_file_that_inflates_to_more_than_its_header_says_is_refused() {
+        // 1 by 1 pixel, and a megabyte of zeros behind it.
+        let bomb = png_of(1, 1, 8, 6, &vec![0u8; 1 << 20]);
+        assert!(bomb.len() < 8 << 10);
+        assert!(read(&bomb).unwrap_err().contains("damaged"));
+        // A header that asks for more pixels than a picture holds is refused
+        // before anything is inflated.
+        let huge = png_of(65_535, 65_535, 8, 6, &[0]);
+        assert!(read(&huge).unwrap_err().contains("is not read here"));
     }
 }
