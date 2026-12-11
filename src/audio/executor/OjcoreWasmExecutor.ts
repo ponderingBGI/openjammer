@@ -143,6 +143,12 @@ export class OjcoreWasmExecutor implements Executor {
     private ready = false;
     /** Graphs requested before the worklet was ready are coalesced to the last. */
     private pendingGraph: OjGraph | null = null;
+    /**
+     * A preview started before the worklet was ready (Play pressed while the
+     * engine's wasm still compiles): started once it is, with the latest song.
+     * Dropped, it left the transport waiting for an answer that never came.
+     */
+    private pendingStart: { playback: ArrangementPlayback; startSample: number; options: ArrangementStartOptions } | null = null;
     /** Last audio IR sent/queued; canvas-only state must never repush audio. */
     private lastPushedGraph: string | null = null;
     private index: NodeIdxMap = new Map();
@@ -313,6 +319,11 @@ export class OjcoreWasmExecutor implements Executor {
                     // Now that the worklet can receive PCM, give instrument nodes
                     // their built-in default voice (was a no-op while not ready).
                     this.loadDefaultInstrumentVoices();
+                    if (this.pendingStart) {
+                        const { playback, startSample, options } = this.pendingStart;
+                        this.pendingStart = null;
+                        this.startArrangementPreview(playback, startSample, options);
+                    }
                     break;
                 case 'graph-ack':
                     // Invariant #4a: badge the nodes that degraded to a passthrough
@@ -434,6 +445,7 @@ export class OjcoreWasmExecutor implements Executor {
         this.ready = false;
         this.lastPushedGraph = null;
         this.pendingGraph = null;
+        this.pendingStart = null;
         this.transportCallbacks.clear();
         this.liveNoteCallbacks.clear();
         this.signalCallbacks.clear();
@@ -820,8 +832,11 @@ export class OjcoreWasmExecutor implements Executor {
     }
 
     startArrangementPreview(playback: ArrangementPlayback, startSample: number, options: ArrangementStartOptions = {}): void {
+        if (!this.node || !this.ready) {
+            this.pendingStart = { playback, startSample, options };
+            return;
+        }
         this.publishArrangement(playback);
-        if (!this.node || !this.ready) return;
         if (startSample > 0) this.send({ Seek: { samples: Math.round(startSample) } });
         for (const [flag, on] of [[0, options.loop], [1, options.punch], [3, options.click], [4, options.countIn], [2, options.record]] as const) {
             if (on !== undefined) this.send({ TransportSet: { flag, on } });
@@ -830,10 +845,15 @@ export class OjcoreWasmExecutor implements Executor {
     }
 
     updateArrangementPreview(playback: ArrangementPlayback): void {
+        if (this.pendingStart) {
+            this.pendingStart = { ...this.pendingStart, playback };
+            return;
+        }
         this.publishArrangement(playback);
     }
 
     stopArrangementPreview(): void {
+        this.pendingStart = null;
         this.send('TransportPause');
         if (this.ready && this.node) this.resync();
     }
