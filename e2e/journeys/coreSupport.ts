@@ -32,7 +32,7 @@ export function needsPageCore(): void {
 interface PageSession {
     hasSnapshot: boolean;
     patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }> };
-    request(line: string): Promise<{ ok: boolean; lines: Array<{ head: string; rest: string }> }>;
+    request(line: string): Promise<{ ok: boolean; lines: Array<{ head: string; rest: string }>; reasons?: string[]; gone?: boolean }>;
     edit(lines: string[]): Promise<{ ok: boolean }>;
 }
 
@@ -134,7 +134,10 @@ export async function askEngine(page: Page, line: string): Promise<string[]> {
     return page.evaluate(async (line) => {
         const session = (window as unknown as { __ojCore?: { session: PageSession } }).__ojCore?.session;
         if (!session) throw new Error('no engine session in this page');
-        return (await session.request(line)).lines.map((l) => `${l.head} ${l.rest}`);
+        const answer = await session.request(line);
+        // A refusal or a session gone is no answer: its lines (none, or some) must not read as one.
+        if (!answer.ok) throw new Error(`the engine did not answer \`${line}\`: ${(answer.reasons ?? []).join('; ') || (answer.gone ? 'the session is gone' : 'refused')}`);
+        return answer.lines.map((l) => `${l.head} ${l.rest}`);
     }, line);
 }
 
