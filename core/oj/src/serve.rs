@@ -435,6 +435,10 @@ enum Said {
     /// A `fetch` answered off the engine's thread: for which client, which
     /// fetch, and the `blob` lines or why not.
     Fetched(u64, u64, Result<Vec<String>, Vec<String>>),
+    /// A `hash` made off the engine's thread: for which client, which ask,
+    /// and the hash of the bytes the output held when it was asked, or why
+    /// not.
+    Hashed(u64, u64, Result<[u8; 32], Vec<String>>),
     /// What a render on a thread of its own did: which render, and what.
     Render(u64, Box<RenderNews>),
 }
@@ -608,21 +612,39 @@ enum Wait {
 
 /// A `fetch` the fetching thread answers: for whom, which, and the bytes.
 /// A `song sound` is answered there too, in the same turn and order: its
-/// bytes are read, checked and decoded off the engine's thread.
+/// bytes are read, checked and decoded off the engine's thread. So is a
+/// `hash`: the bytes of a 4096 square picture take a quarter of a second
+/// to hash, which the sound cannot wait for.
 struct Fetch {
     client: u64,
     id: u64,
     hex: String,
     hash: [u8; 32],
     bytes: Fetched,
-    /// Whether it is a `song sound`, answered with what the song says of
-    /// the sound, not with the bytes.
-    sound: bool,
+    /// What it is answered with.
+    asked: Asked,
     /// How many bytes it reads, as far as is known when it is asked for.
     cost: usize,
     /// Cleared when nobody waits for its answer any more.
     wanted: Arc<std::sync::atomic::AtomicBool>,
 }
+
+/// What a [`Fetch`] is answered with.
+#[derive(Clone, PartialEq, Eq)]
+enum Asked {
+    /// The bytes, as `blob` lines.
+    Bytes,
+    /// What the song says of the sound (`song sound`).
+    Sound,
+    /// The hash of the bytes an output held (`hash <node.port>`): which.
+    Hash(String),
+}
+
+/// The bytes of the outputs that `hash` asks not answered yet hold, all
+/// clients together, counting each output's bytes once: past that a
+/// `hash` is refused until they are answered. Each holds the bytes the
+/// output had when it was asked, which the engine may have let go since.
+const HASHING: usize = oj_core::abi::MAX_BLOB;
 
 /// The fetches asked for that the fetching thread has not been given, in
 /// the order they were asked for, and the bytes of those it was given
@@ -632,6 +654,11 @@ struct FetchQueue {
     waiting: std::collections::VecDeque<Fetch>,
     given: HashMap<u64, usize>,
     bytes: usize,
+    /// The `hash` asks not answered yet, by fetch: the port asked for and
+    /// the bytes it held then.
+    hashing: Vec<(u64, String, oj_core::Blob)>,
+    /// The bytes they hold, each output's bytes counted once.
+    hashing_bytes: usize,
 }
 
 impl FetchQueue {
@@ -642,7 +669,9 @@ impl FetchQueue {
         loop {
             let front = self.waiting.front()?;
             if !front.wanted.load(Ordering::SeqCst) {
-                self.waiting.pop_front();
+                if let Some(passed) = self.waiting.pop_front() {
+                    self.unhash(passed.id);
+                }
                 continue;
             }
             if self.bytes > 0 && self.bytes + front.cost > FETCH_BYTES {
@@ -659,6 +688,38 @@ impl FetchQueue {
     fn done(&mut self, id: u64) {
         if let Some(cost) = self.given.remove(&id) {
             self.bytes -= cost;
+        }
+        self.unhash(id);
+    }
+
+    /// Hold the bytes of `blob` for the `hash` ask `id` of `port`, unless
+    /// that would hold more than [`HASHING`] bytes: whether it was taken.
+    /// Bytes a `hash` ask holds already cost nothing more.
+    fn hash(&mut self, id: u64, port: &str, blob: oj_core::Blob) -> bool {
+        let held = (self.hashing.iter()).any(|(_, _, b)| oj_core::Blob::ptr_eq(b, &blob));
+        let cost = if held { 0 } else { blob.len() };
+        if self.hashing_bytes > 0 && self.hashing_bytes + cost > HASHING {
+            return false;
+        }
+        self.hashing_bytes += cost;
+        self.hashing.push((id, port.to_string(), blob));
+        true
+    }
+
+    /// The port and the bytes of the `hash` ask `id`, while it is not done.
+    fn hashed(&self, id: u64) -> Option<(String, oj_core::Blob)> {
+        let found = self.hashing.iter().find(|(asked, ..)| *asked == id);
+        found.map(|(_, port, blob)| (port.clone(), blob.clone()))
+    }
+
+    /// The `hash` ask `id` holds no bytes any more.
+    fn unhash(&mut self, id: u64) {
+        let Some(at) = self.hashing.iter().position(|(asked, ..)| *asked == id) else {
+            return;
+        };
+        let (_, _, blob) = self.hashing.swap_remove(at);
+        if !(self.hashing.iter()).any(|(_, _, b)| oj_core::Blob::ptr_eq(b, &blob)) {
+            self.hashing_bytes -= blob.len();
         }
     }
 }
@@ -3916,6 +3977,10 @@ impl Service {
         for what in open {
             let lines = match what {
                 Wait::Devices(_) => Self::listed_lines(None, None, Err(why.to_string())),
+                Wait::Fetch(id) if self.fetch_queue.hashed(id).is_some() => vec![
+                    format!("why the hash was not made: {why}"),
+                    "refused".to_string(),
+                ],
                 Wait::Fetch(_) => vec![
                     format!("why the blob was not fetched: {why}"),
                     "refused".to_string(),
@@ -3948,11 +4013,11 @@ impl Service {
                 .name("oj fetch".into())
                 .spawn(move || {
                     for fetch in from {
-                        let answer = fetched(&fetch);
-                        if back
-                            .send(Said::Fetched(fetch.client, fetch.id, answer))
-                            .is_err()
-                        {
+                        let said = match fetch.asked {
+                            Asked::Hash(_) => Said::Hashed(fetch.client, fetch.id, hashed(&fetch)),
+                            _ => Said::Fetched(fetch.client, fetch.id, fetched(&fetch)),
+                        };
+                        if back.send(said).is_err() {
                             return;
                         }
                     }
@@ -4177,6 +4242,24 @@ impl Service {
                 };
                 // Nobody waits for it any more: it is dropped, and its room
                 // given to the fetches after it.
+                if !self.answer_wait(client, |w| *w == Wait::Fetch(id), lines) {
+                    self.fetch_queue.done(id);
+                    self.give_fetches();
+                }
+            }
+            Said::Hashed(client, id, made) => {
+                let asked = self.fetch_queue.hashed(id);
+                let lines = match (made, asked) {
+                    (Ok(hash), Some((port, blob))) => {
+                        self.remember_hash(blob, hash);
+                        vec![
+                            format!("hash {port} {}", crate::hash::hex(&hash)),
+                            "ok".into(),
+                        ]
+                    }
+                    (Err(reasons), _) => refusal(reasons),
+                    (Ok(_), None) => refusal(vec!["nobody waits for that hash any more".into()]),
+                };
                 if !self.answer_wait(client, |w| *w == Wait::Fetch(id), lines) {
                     self.fetch_queue.done(id);
                     self.give_fetches();
@@ -4480,12 +4563,12 @@ impl Service {
                 (Fetched::File(file), cost)
             }
         };
-        self.wait_for_bytes(client, hex, hash, bytes, cost, false)
+        self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Bytes)
     }
 
     /// Have the fetching thread read the bytes of `hash` for `client`, and
-    /// answer with them (`sound` false) or with what the song says of them,
-    /// when the answers it asked for before have been said.
+    /// answer with them, with what the song says of them, or with their
+    /// hash, as `asked`, when the answers it asked for before have been said.
     fn wait_for_bytes(
         &mut self,
         client: u64,
@@ -4493,7 +4576,7 @@ impl Service {
         hash: [u8; 32],
         bytes: Fetched,
         cost: usize,
-        sound: bool,
+        asked: Asked,
     ) -> Result<(), Vec<String>> {
         let found = self.clients.get(&client).ok_or_else(Vec::new)?;
         let fetching = found
@@ -4505,8 +4588,17 @@ impl Service {
                 "{FETCHES} fetches wait for their answer already: ask again once they have it"
             )]);
         }
-        self.fetches += 1;
-        let id = self.fetches;
+        let id = self.fetches + 1;
+        // A hash holds the bytes the output has now until it is made.
+        if let (Asked::Hash(port), Fetched::Read(blob)) = (&asked, &bytes) {
+            if !self.fetch_queue.hash(id, port, blob.clone()) {
+                return Err(vec![format!(
+                    "the hashes asked for hold {} MiB that wait to be made: ask again once they are answered",
+                    HASHING >> 20
+                )]);
+            }
+        }
+        self.fetches = id;
         let wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
         if let Some(found) = self.clients.get_mut(&client) {
             found.waiting.push_back(Waiting {
@@ -4523,7 +4615,7 @@ impl Service {
             hex: hex.to_string(),
             hash,
             bytes,
-            sound,
+            asked,
             cost,
             wanted,
         });
@@ -5027,7 +5119,13 @@ impl Service {
             }
             ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),
             ["pixels", port, most] => self.pixels(port, Some(most)).map(|line| vec![line]),
-            ["hash", port] => self.hash_of(port).map(|line| vec![line]),
+            // Made on the fetching thread when it is not known, answered in
+            // its turn.
+            ["hash", port] => match self.hash_of(client, port) {
+                Ok(Some(line)) => Ok(vec![line]),
+                Ok(None) => return,
+                Err(why) => Err(why),
+            },
             ["cancel", node] => self.cancel_job(node),
             // Answered once the node ran with the inputs it was pressed for.
             ["make", node] => match self.press(client, node) {
@@ -5383,7 +5481,7 @@ impl Service {
                 (Fetched::File(file), cost)
             }
         };
-        self.wait_for_bytes(client, hex, hash, bytes, cost, true)
+        self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Sound)
     }
 
     /// Apply one op from a client to the song file, play the song as it
@@ -6833,28 +6931,44 @@ impl Service {
     /// bytes output holds now, as a result's line names an input it came
     /// from (`picture:<hash>:...`), or `-` when it holds none. A client
     /// compares it with a take's input to know that going back costs nothing.
-    fn hash_of(&self, port: &str) -> Result<String, Vec<String>> {
+    ///
+    /// The answer is said at once when the bytes are none or were hashed
+    /// already (Some). Otherwise they are hashed on the fetching thread, as
+    /// they are now (the engine never changes bytes it holds, it replaces
+    /// them), and the answer is said in its turn (None): a picture 4096
+    /// square is 64 MiB, a quarter of a second to hash, which the sound
+    /// cannot wait for.
+    fn hash_of(&mut self, client: u64, port: &str) -> Result<Option<String>, Vec<String>> {
         let (slot, ty) = self.output(port)?;
         let engine = self.player.engine();
         let Some(blob) = engine.blob(slot) else {
             return Err(vec![format!("{port} has the type '{ty}', not bytes")]);
         };
         if blob.is_empty() {
-            return Ok(format!("hash {port} -"));
+            return Ok(Some(format!("hash {port} -")));
         }
+        let known = self.hashes.borrow();
+        if let Some((_, hash)) = known.iter().find(|(held, _)| Arc::ptr_eq(held, blob)) {
+            return Ok(Some(format!("hash {port} {}", crate::hash::hex(hash))));
+        }
+        drop(known);
+        let blob = blob.clone();
+        let asked = Asked::Hash(port.to_string());
+        let wait = self.wait_for_bytes(client, port, [0; 32], Fetched::Read(blob), 0, asked);
+        wait.map(|()| None)
+    }
+
+    /// Keep the hash made of `blob` for the next `hash` of the same bytes.
+    /// At most four are kept, the oldest let go first.
+    fn remember_hash(&mut self, blob: oj_core::Blob, hash: [u8; 32]) {
         let mut known = self.hashes.borrow_mut();
-        let hash = match known.iter().find(|(held, _)| Arc::ptr_eq(held, blob)) {
-            Some((_, hash)) => *hash,
-            None => {
-                let hash = crate::hash::of(blob);
-                if known.len() >= 4 {
-                    known.remove(0);
-                }
-                known.push((blob.clone(), hash));
-                hash
-            }
-        };
-        Ok(format!("hash {port} {}", crate::hash::hex(&hash)))
+        if known.iter().any(|(held, _)| Arc::ptr_eq(held, &blob)) {
+            return;
+        }
+        if known.len() >= 4 {
+            known.remove(0);
+        }
+        known.push((blob, hash));
     }
 
     /// What an output holds now, as it is written in a `value` line.
@@ -6991,12 +7105,24 @@ fn refusal(reasons: Vec<String>) -> Vec<String> {
     lines
 }
 
+/// The answer to a `hash`, made on the fetching thread: the hash of the
+/// bytes the output held when it was asked, unless nobody waits for it.
+fn hashed(fetch: &Fetch) -> Result<[u8; 32], Vec<String>> {
+    if !fetch.wanted.load(Ordering::SeqCst) {
+        return Err(vec!["nobody waits for that hash any more".to_string()]);
+    }
+    match &fetch.bytes {
+        Fetched::Read(blob) => Ok(crate::hash::of(blob)),
+        Fetched::File(_) => Err(vec!["only bytes an output holds are hashed".to_string()]),
+    }
+}
+
 /// The answer to a fetch, made on the fetching thread: the bytes read from
 /// their file and checked against their hash when they were not read
 /// already, as `blob <hash> <size> <offset> <base64>` lines of
 /// [`crate::blobs::PIECE`] bytes each.
 fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
-    if fetch.sound {
+    if fetch.asked == Asked::Sound {
         return sound_of(fetch);
     }
     let hex = &fetch.hex;
@@ -7134,6 +7260,44 @@ mod tests {
     }
 
     #[test]
+    fn hashes_not_made_yet_hold_bounded_bytes_each_output_counted_once() {
+        let mut queue = FetchQueue::default();
+        let big = oj_core::Blob::from(vec![0u8; 200 << 20]);
+        let other = oj_core::Blob::from(vec![1u8; 100 << 20]);
+        // The first is taken whatever its size; the same bytes again cost
+        // nothing more.
+        assert!(queue.hash(1, "a.picture", big.clone()));
+        assert!(queue.hash(2, "a.picture", big.clone()));
+        assert_eq!(queue.hashing_bytes, 200 << 20);
+        // 300 MiB would be more than is held at once: refused.
+        assert!(!queue.hash(3, "b.picture", other.clone()));
+        assert_eq!(
+            queue.hashed(2).map(|(port, _)| port).as_deref(),
+            Some("a.picture")
+        );
+        // The bytes are held until the last ask that holds them is done.
+        queue.done(1);
+        assert_eq!(queue.hashing_bytes, 200 << 20);
+        queue.done(2);
+        assert_eq!((queue.hashing_bytes, queue.hashing.len()), (0, 0));
+        assert!(queue.hash(3, "b.picture", other));
+        // One nobody waits for any more is passed over and lets its bytes go.
+        let wanted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        queue.waiting.push_back(Fetch {
+            client: 7,
+            id: 3,
+            hex: "b.picture".into(),
+            hash: [0; 32],
+            bytes: Fetched::Read(big),
+            asked: Asked::Hash("b.picture".into()),
+            cost: 0,
+            wanted,
+        });
+        assert!(queue.next().is_none());
+        assert_eq!((queue.hashing_bytes, queue.hashed(3).is_none()), (0, true));
+    }
+
+    #[test]
     fn the_fetching_thread_is_given_as_many_bytes_as_there_is_room_for() {
         let mut queue = FetchQueue::default();
         let mut wanted = Vec::new();
@@ -7146,7 +7310,7 @@ mod tests {
                 hex: String::new(),
                 hash: [0; 32],
                 bytes: Fetched::Read(oj_core::Blob::from(Vec::new())),
-                sound: false,
+                asked: Asked::Bytes,
                 cost,
                 wanted: flag,
             });

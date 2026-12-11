@@ -166,6 +166,10 @@ interface Item {
     prior?: Prior;
     /** Unrecorded, but what its lines leave is noted as they are answered: it becomes another edit's `prior`. */
     noting?: boolean;
+    /** Called at once when the last of its lines is answered taken (`applyEdit`'s `landed`). */
+    landed?: () => void;
+    /** How many of its lines were answered taken. */
+    takenCount?: number;
     /** Why `build` made nothing because the level it was asked at is gone: the edit is refused with it, not an empty success. */
     nowhere?: () => string | undefined;
 }
@@ -269,13 +273,23 @@ export interface CoreGraphBinding {
      * prior is the caller's to take back. An unrecorded edit answers with
      * what it left (`noted`), noted line by line as it was answered: passed
      * on in `prior`, the step expects what this page left, not what another
-     * page changed between the two edits.
+     * page changed between the two edits. `landed` is called the moment the
+     * engine has taken the last of its lines, before anything it says after
+     * them is heard: what is heard from then on came after the edit.
      */
     applyEdit(
         build: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null,
         label: string,
-        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior },
+        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void },
     ): Promise<CoreEditResult & { lines: string[]; noted?: Map<string, string> }>;
+    /**
+     * Take back one step of this page's history (`entry`), as any undo is
+     * (held back when another page changed what it would take back), only
+     * while it is the newest step; once the engine took it back it is gone
+     * from the history, so that no redo asks for it again. Resolves to
+     * whether it was taken back.
+     */
+    takeBackStep(entry: HistoryEntry): Promise<boolean>;
     /**
      * Bind the next controller moved or key pressed that a `midi.in` hears to
      * one of its mapped outputs (`bind <node.output>`), or take the wait back.
@@ -605,6 +619,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
     /** A line of this page's answered: noted into what its step will expect, now. */
     const taken = (item: Item, line: string, undo: string[]) => {
+        item.takenCount = (item.takenCount ?? 0) + 1;
+        if (item.takenCount === item.lines?.length) item.landed?.();
         if (!item.record && !item.history && !item.noting) return;
         // On top of what the gesture's lines before left (or the prior edit's); the gesture takes it once this edit is kept.
         const noted = (item.noted ??= new Map(item.record && item.batch ? item.batch.noted : item.prior?.noted ?? []));
@@ -750,12 +766,18 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * undid out of the history, while its inverse still ran after the edit.
      */
     const historyActions = { undo: useHistoryStore.getState().undo, redo: useHistoryStore.getState().redo };
-    const waitingMoves: Array<'undo' | 'redo'> = [];
+    /** A move asked for: undo or redo the step at the cursor, or take back one step only while it is the newest (`takeBackStep`). */
+    type Move = 'undo' | 'redo' | { only: HistoryEntry; done: (taken: boolean) => void };
+    const waitingMoves: Move[] = [];
+    /** Tell every `takeBackStep` among `moves` that its step was not taken back. */
+    const notTaken = (moves: readonly Move[]) => {
+        for (const move of moves) if (typeof move !== 'string') move.done(false);
+    };
     // An undo or redo also waits for the one before it to be answered: it is
     // checked against the patch that one leaves.
     const recordPending = () => batch !== null || queue.some((item) => item.record || item.history);
     /** The step being handed to the history's drivers, so the driver knows which entry it applies. */
-    let moving: { entry: HistoryEntry; move: 'undo' | 'redo' } | null = null;
+    let moving: { entry: HistoryEntry; move: 'undo' | 'redo'; done?: (taken: boolean) => void } | null = null;
     /*
      * A step that touched the kinds or an inside waits for them to be read
      * again when more was told of them since (its own last step, often): once,
@@ -777,10 +799,19 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
     const moveHistoryWhenRecorded = () => {
         while (waitingMoves.length && !recordPending() && !readingFirst) {
-            const move = waitingMoves[0]!;
+            const next = waitingMoves[0]!;
+            const only = typeof next === 'string' ? null : next;
+            const move = only ? 'undo' : (next as 'undo' | 'redo');
             const history = useHistoryStore.getState();
             const entry = history.open ? undefined : history.entries[move === 'undo' ? history.cursor - 1 : history.cursor];
             const verbs = entry ? coreVerbs(move === 'undo' ? entry.inverse : entry.verbs) : [];
+            // A step to take back that is no longer the newest (another step came after it, and it stays), or
+            // that holds nothing of the patch's to ask the engine for: left as it is.
+            if (only && (entry !== only.only || !verbs.length)) {
+                waitingMoves.shift();
+                only.done(false);
+                continue;
+            }
             const reads = readFirst ? [] : verbs.flatMap((verb) => {
                 const noted = expected.get(verb);
                 return noted ? unreadSince(guardModel(), noted) : [];
@@ -796,7 +827,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const changed = noted ? changedSince(guardModel(), noted) : null;
                 if (!changed) continue;
                 // Refused, and the presses queued behind it with it: the history stays where it is.
-                waitingMoves.length = 0;
+                only?.done(false);
+                notTaken(waitingMoves.splice(0));
                 const why = changed.unread
                     ? 'could not be read from the engine to check that nobody changed it since'
                     : 'was changed elsewhere since (another page, an agent or the file)';
@@ -806,7 +838,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 });
                 return;
             }
-            moving = entry ? { entry, move } : null;
+            moving = entry ? { entry, move, ...(only ? { done: only.done } : {}) } : null;
             try {
                 historyActions[move]();
             } finally {
@@ -815,13 +847,24 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }
     };
     /** An undo or redo was answered: what the step back expects is noted, or a refused one leaves the history as it was. */
-    const moved = (step: { entry: HistoryEntry; move: 'undo' | 'redo' } | null, result: CoreEditResult, noted: Map<string, string> | undefined) => {
-        if (!step || detached) return;
+    const moved = (step: { entry: HistoryEntry; move: 'undo' | 'redo'; done?: (taken: boolean) => void } | null, result: CoreEditResult, noted: Map<string, string> | undefined) => {
+        if (!step) return;
+        if (detached) return step.done?.(false);
         const { entry, move } = step;
         if (result.ok) {
             expect(move === 'undo' ? entry.verbs : entry.inverse, noted ?? new Map());
+            if (step.done) {
+                // Taken back for good: it is no step to redo.
+                const history = useHistoryStore.getState();
+                const at = history.entries.indexOf(entry);
+                if (at >= 0 && at === history.cursor) {
+                    useHistoryStore.setState({ entries: history.entries.filter((e) => e !== entry), ...(history.cleanCursor > at ? { cleanCursor: -1 } : {}) });
+                }
+                step.done(true);
+            }
             return;
         }
+        step.done?.(false);
         // The connection went away part way: nobody can say what the patch holds.
         if (result.unknown) return;
         const history = useHistoryStore.getState();
@@ -1479,9 +1522,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     together: options?.together,
                     prior: options?.prior,
                     noting: options?.record === false,
+                    landed: options?.landed,
                     nowhere: () => nowhere,
                     answered: (result, lines, noted) => resolve({ ...result, lines, ...(options?.record === false && noted ? { noted } : {}) }),
                 });
+            });
+        },
+        takeBackStep(entry) {
+            return new Promise<boolean>((done) => {
+                if (detached) return done(false);
+                waitingMoves.push({ only: entry, done });
+                moveHistoryWhenRecorded();
             });
         },
         async bindControl(ref, on = true) {
@@ -1498,7 +1549,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         detach() {
             detached = true;
             waitingToSettle.clear();
-            waitingMoves.length = 0;
+            notTaken(waitingMoves.splice(0));
             useHistoryStore.setState(historyActions);
             for (const off of offs) off();
             unregisterDriver();

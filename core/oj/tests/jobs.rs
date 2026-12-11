@@ -1825,6 +1825,125 @@ fn a_served_patch_plays_on_while_a_large_photo_is_read_and_its_job_is_asked() {
 }
 
 #[test]
+fn the_hash_of_a_large_photo_is_made_beside_the_engine_and_said_in_its_turn() {
+    use std::io::Write;
+    let place = Place::new("hash-large");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    // A photo 4096 pixels square: 64 MiB of pixels, a quarter of a second
+    // to hash in a release build and seconds in a debug one.
+    let side = 4096u32;
+    let rgba: Vec<u8> = (0..side * side * 4)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 11) as u8)
+        .collect();
+    let file = place.dir.join("big.png");
+    oj::png::write(&file, side, side, &rgba).unwrap();
+    drop(rgba);
+    let bytes = std::fs::read(&file).unwrap();
+    let hex = keep_beside(&place, "big.oj", &bytes);
+    drop(bytes);
+    let wide = include_str!("../../examples/wide.oj");
+    let patch = place.write(
+        "big.oj",
+        &format!(
+            "{wide}\nnode photo picture.file file=blob:{hex}:big.png\n\
+             node gen test.paint prompt=\"boat\" pause=0\nwire photo.picture -> gen.image\n"
+        ),
+    );
+    let child = place
+        .command(&["serve", &patch, "--device", "null"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let serving = Serving {
+        child,
+        patch: patch.clone(),
+    };
+    until("the engine's socket", || {
+        Path::new(&format!("{patch}.sock")).exists() && serving.tell(&place, "check").ok
+    });
+    let underruns = || -> u64 {
+        let said = serving.tell(&place, "audio").out;
+        let line = said.lines().find(|l| l.starts_with("audio ")).unwrap();
+        let word = line.split(' ').find_map(|w| w.strip_prefix("underruns="));
+        word.unwrap().parse().unwrap()
+    };
+    // The take from the photo names the hash of its picture.
+    let take = || {
+        let out = serving.tell(&place, "results gen 1").out;
+        out.lines()
+            .find(|l| l.starts_with("result gen ") && l.contains("from a picture of 4096x4096"))
+            .map(str::to_string)
+    };
+    until("the take from the large photo", || take().is_some());
+    let line = take().unwrap();
+    let was = (line.split(" in.image=picture:").nth(1).unwrap())
+        .split(':')
+        .next()
+        .unwrap()
+        .to_string();
+    std::thread::sleep(Duration::from_millis(500));
+    let before = underruns();
+    // One client asks the hash, then watches a port: the answers come in
+    // the order they were asked for.
+    let mut stream = std::os::unix::net::UnixStream::connect(format!("{patch}.sock")).unwrap();
+    let read = std::io::BufReader::new(stream.try_clone().unwrap());
+    let (tx, heard) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in read.lines() {
+            let Ok(line) = line else { return };
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let next = |heard: &std::sync::mpsc::Receiver<String>| {
+        heard
+            .recv_timeout(Duration::from_secs(60))
+            .expect("an answer")
+    };
+    stream.write_all(b"hello oj 1\n").unwrap();
+    assert_eq!(next(&heard), "ok oj 1");
+    stream
+        .write_all(b"hash photo.picture\nwatch gen.busy\n")
+        .unwrap();
+    // Meanwhile the engine answers others at once.
+    let mut slowest = Duration::ZERO;
+    let mut first = None;
+    while first.is_none() {
+        let at = Instant::now();
+        assert!(serving.tell(&place, "check").ok);
+        slowest = slowest.max(at.elapsed());
+        first = heard.try_recv().ok();
+    }
+    let said = [first.unwrap(), next(&heard), next(&heard), next(&heard)];
+    assert_eq!(
+        said,
+        [
+            format!("hash photo.picture {was}"),
+            "ok".to_string(),
+            "value gen.busy 0".to_string(),
+            "ok".to_string()
+        ]
+    );
+    assert_eq!(underruns(), before, "the card was given silence");
+    assert!(
+        slowest < Duration::from_millis(1500),
+        "an answer took {slowest:?} while the photo was hashed"
+    );
+    // Asked again, it is known: the same, at once.
+    let at = Instant::now();
+    let again = serving.tell(&place, "hash photo.picture");
+    assert!(again.ok, "{}", again.err);
+    assert_eq!(
+        again.out.lines().next().unwrap(),
+        format!("hash photo.picture {was}")
+    );
+    assert!(at.elapsed() < Duration::from_millis(1500));
+    assert_eq!(underruns(), before, "the card was given silence");
+}
+
+#[test]
 fn a_large_file_read_beside_the_engine_that_is_damaged_is_said_missing_and_holds_its_job() {
     let place = Place::new("photo-damaged");
     assert!(place.oj(&["grant", "test.free"]).ok);

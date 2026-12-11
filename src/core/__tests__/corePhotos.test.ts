@@ -40,7 +40,7 @@ const EMPTY = ok([{ head: 'pixels', rest: 'gen_ref.picture 0x0' }]);
 
 interface Asked { lines: string[]; label: string; options?: Parameters<CoreGraphBinding['applyEdit']>[2] }
 /** What the fake's `applyEdit` answers, as the binding's does. */
-interface Answered { ok: boolean; undo: string[]; reasons: string[]; lines: string[]; noted?: Map<string, string>; gone?: boolean; unsent?: boolean }
+interface Answered { ok: boolean; undo: string[]; reasons: string[]; lines: string[]; noted?: Map<string, string>; gone?: boolean; unsent?: boolean; unknown?: boolean; took?: string[] }
 
 /** A binding whose edits are kept as asked, with a patch (and layout) the test sets. */
 function fakeBinding(patch: string[], answer: (line: string) => CoreAnswer = () => PIXELS, layoutLines: string[] = []) {
@@ -81,8 +81,10 @@ function fakeBinding(patch: string[], answer: (line: string) => CoreAnswer = () 
                 const op = /^(layout |undo )/.test(line) ? null : parseOp(line);
                 if (op) applyOp(doc, op);
             }
+            if (lines.length) options?.landed?.();
             return { ok: true, undo: lines.map((line) => `undo ${line}`), reasons: [], lines, ...(options?.record === false ? { noted: NOTED } : {}) };
         }),
+        takeBackStep: vi.fn(async (_entry: unknown) => true),
         setInput: vi.fn(async (..._args: unknown[]) => true),
         addKind: vi.fn(async () => 'photo'),
     };
@@ -261,7 +263,7 @@ describe('takes', () => {
         const fake = fakeBinding(['node gen picture.codex prompt="a ship"', `node gen_ref picture.file file=blob:${'a'.repeat(64)}`, 'wire gen_ref.picture -> gen.image']);
         const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:${H}:9x9 out.picture=picture:${PIC}:9x9 via.image=gen_ref.file:blob:${H}`)!;
         expect(await goBackToTake(fake.binding, 'gen', KINDS.get('picture.codex'), take, new Map([[H, 'boat.png']]))).toBe('changed');
-        expect(fake.asked).toEqual([{ lines: ['set gen.prompt "a boat"', `set gen_ref.file blob:${H}:boat.png`], label: 'Back to a take', options: { holder: null, together: true } }]);
+        expect(fake.asked).toEqual([{ lines: ['set gen.prompt "a boat"', `set gen_ref.file blob:${H}:boat.png`], label: 'Back to a take', options: { holder: null, together: true, landed: expect.any(Function) } }]);
     });
 
     /** An engine that says the hash of what each output holds (`hash <ref>`), and its value (`watch <ref>`). */
@@ -320,43 +322,113 @@ describe('takes', () => {
         expect(fake.asked).toEqual([]);
     });
 
-    it('stops a job that starts after going back after all, and undoes its own step; a job answered from what was kept is left', async () => {
+    it('stops a job that starts after going back after all, and takes its own step back for good; a job answered from what was kept is left', async () => {
         const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:- out.picture=picture:${PIC}:9x9`)!;
         const mine = { verbs: [], inverse: [], label: 'Back to a take', scope: 'graph' };
-        const undo = vi.fn();
-        // [what is heard, whether it is stopped, whether the step is undone and the take dimmed]
+        // [what is heard once the edit landed, whether it is stopped, whether the step is taken back and the take dimmed]
         const cases: ReadonlyArray<readonly [readonly JobNews[], boolean, boolean]> = [
             [[{ what: 'started' }], true, true],
             [[{ what: 'waiting', waits: 'worker' }], true, true],
             [[{ what: 'done', kept: true, seconds: 0 }], false, false],
             [[{ what: 'waiting', waits: 'missing' }], false, false],
-            // A kind that costs a run starts nothing: it waits for a press. Nothing to stop; the step is undone all the same.
+            // Every worker's kind starts nothing: it waits for a press. Nothing to stop; the step is taken back all the same.
             [[{ what: 'waiting', waits: 'press' }], false, true],
-            // A job pressed for before going back runs to its end; only what comes after it answers.
+            // A job pressed for before going back runs to its end; its progress and its end are not this edit's, only what comes after it answers.
+            [[{ what: 'progress', amount: 0.5, word: 'making' }], false, false],
             [[{ what: 'progress', amount: 0.5, word: 'making' }, { what: 'done', kept: false, seconds: 3 }, { what: 'waiting', waits: 'press' }], false, true],
             [[{ what: 'progress', amount: 0.5, word: 'making' }, { what: 'done', kept: false, seconds: 3 }, { what: 'done', kept: true, seconds: 0 }], false, false],
         ];
-        for (const [heard, stopped, undone] of cases) {
-            useHistoryStore.setState({ entries: [], cursor: 0, undo });
-            undo.mockClear();
+        for (const [heard, stopped, takenBack] of cases) {
+            useHistoryStore.setState({ entries: [], cursor: 0 });
             const fake = fakeBinding(['node gen picture.codex prompt="a ship"'], () => ok());
             fake.raw.applyEdit.mockImplementationOnce(async (build, label, options) => {
                 const lines = build(fake.raw.model(), new Set()) ?? [];
                 fake.asked.push({ lines, label, options });
+                // Said while the edit waited its turn: another page's job, or an earlier one. Not this edit's.
+                fake.say('job', 'gen', { what: 'started' });
+                fake.say('job', 'gen', { what: 'done', kept: true, seconds: 0 });
                 useHistoryStore.setState({ entries: [mine as never], cursor: 1 });
+                options?.landed?.();
                 return { ok: true, undo: ['set gen.prompt "a ship"'], reasons: [], lines };
             });
             const costly = vi.fn();
             expect(await goBackToTake(fake.binding, 'gen', KINDS.get('picture.codex'), take, new Map(), costly)).toBe('changed');
             fake.say('job', 'other', { what: 'started' });
+            // The job the edit stopped as it landed says so: nothing is settled by it.
+            fake.say('job', 'gen', { what: 'stopped' });
             for (const news of heard) fake.say('job', 'gen', news);
             await new Promise((resolve) => setTimeout(resolve, 0));
             await new Promise((resolve) => setTimeout(resolve, 0));
             expect(fake.requests.includes('cancel gen'), JSON.stringify(heard)).toBe(stopped);
-            expect(undo, JSON.stringify(heard)).toHaveBeenCalledTimes(undone ? 1 : 0);
-            expect(costly, JSON.stringify(heard)).toHaveBeenCalledTimes(undone ? 1 : 0);
+            expect(fake.raw.takeBackStep.mock.calls, JSON.stringify(heard)).toEqual(takenBack ? [[mine]] : []);
+            expect(costly, JSON.stringify(heard)).toHaveBeenCalledTimes(takenBack ? 1 : 0);
         }
         useHistoryStore.getState().clear();
+    });
+
+    it('acts on no job after an edit of the patch heard once it landed: whose job comes next can no longer be told', async () => {
+        const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:- out.picture=picture:${PIC}:9x9`)!;
+        for (const event of ['op', 'inside'] as const) {
+            const fake = fakeBinding(['node gen picture.codex prompt="a ship"'], () => ok());
+            const costly = vi.fn();
+            expect(await goBackToTake(fake.binding, 'gen', KINDS.get('picture.codex'), take, new Map(), costly)).toBe('changed');
+            // A node inside a group moved first: where it is drawn starts no job, and the watch goes on.
+            fake.say('inside', 'group.box', 'layout node gen place x=1 y=2');
+            if (event === 'op') fake.say('op', parseOp('set gen.prompt "a ship on fire"'), 'set gen.prompt "a ship on fire"');
+            else fake.say('inside', 'group.box', 'set gen.prompt "a ship on fire"');
+            fake.say('job', 'gen', { what: 'started' });
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(fake.requests).not.toContain('cancel gen');
+            expect(fake.raw.takeBackStep).not.toHaveBeenCalled();
+            expect(costly).not.toHaveBeenCalled();
+        }
+        // Only a node drawn elsewhere: the job after it is still this edit's, and is stopped.
+        const moved = fakeBinding(['node gen picture.codex prompt="a ship"'], () => ok());
+        expect(await goBackToTake(moved.binding, 'gen', KINDS.get('picture.codex'), take, new Map())).toBe('changed');
+        moved.say('inside', 'group.box', 'layout node gen place x=1 y=2');
+        moved.say('job', 'gen', { what: 'started' });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(moved.requests).toContain('cancel gen');
+    });
+
+    it('watches from when the edit lands, however long it waited its turn behind other edits', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:- out.picture=picture:${PIC}:9x9`)!;
+        const fake = fakeBinding(['node gen picture.codex prompt="a ship"'], () => ok());
+        const real = fake.raw.applyEdit.getMockImplementation()!;
+        let turn: () => void = () => {};
+        fake.raw.applyEdit.mockImplementationOnce(async (build, label, options) => {
+            await new Promise<void>((resolve) => {
+                turn = resolve;
+            });
+            return real(build, label, options);
+        });
+        const costly = vi.fn();
+        const going = goBackToTake(fake.binding, 'gen', KINDS.get('picture.codex'), take, new Map(), costly);
+        await vi.waitFor(() => expect(fake.raw.applyEdit).toHaveBeenCalled());
+        // Thirty seconds behind an edit asked before it.
+        await vi.advanceTimersByTimeAsync(30_000);
+        turn();
+        expect(await going).toBe('changed');
+        await vi.advanceTimersByTimeAsync(1_000);
+        fake.say('job', 'gen', { what: 'started' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fake.requests).toContain('cancel gen');
+        await vi.waitFor(() => expect(costly).toHaveBeenCalledTimes(1));
+    });
+
+    it('reads a wired value afresh just before going back, also one the page watches (whose last word may be old), and keeps the page\'s watch', async () => {
+        const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.take=2 in.image=picture:- out.picture=picture:${PIC}:9x9`)!;
+        const fake = fakeBinding(['node gen picture.codex prompt="a ship"', 'node knob ctl.lfo', 'wire knob.value -> gen.take'], engine({}, { 'knob.value': '7' }));
+        // The page watches it, and the last it heard was 2.
+        Object.assign(fake.raw.session, { watched: new Set(['knob.value']), values: new Map([['knob.value', '2']]) });
+        // The strip judges by what the page heard last, asking nothing.
+        expect(await judgeTakes(fake.binding, 'gen', KINDS.get('picture.codex'), [take], new Set())).toEqual(new Map([['k', null]]));
+        expect(fake.requests).toEqual([]);
+        // Going back asks: 7 now.
+        expect(await goBackToTake(fake.binding, 'gen', KINDS.get('picture.codex'), take, new Map())).toBe('gone');
+        expect(fake.asked).toEqual([]);
+        expect(fake.requests).toEqual(['watch knob.value']);
     });
 
     it('judges every take at once, reading each output once: a take whose input changed, one whose photo is gone, and a free one', async () => {
@@ -469,6 +541,30 @@ describe('inside groups', () => {
     });
 });
 
+describe('a photo an output of the group shows', () => {
+    it('keeps its file when going back inside the group: a new photo is made for the take, as for one another wire reads', async () => {
+        const H = 'd'.repeat(64);
+        const PIC = 'e'.repeat(64);
+        const group: Kind = { ...(KINDS.get('picture.fill') as Kind), id: 'group.box', in: [], out: [{ name: 'shown', flow: 'value', type: 'picture', inside: ['photo.picture'] }] };
+        const kinds = new Map([...KINDS, ['group.box', group]]);
+        const inside = { patch: docFromLines(['node gen picture.codex prompt="a boat"', `node photo picture.file file=blob:${'a'.repeat(64)}:b.png`, 'wire photo.picture -> gen.image']), layout: docFromLines([]) };
+        const take = parseTake(`g/gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:${'1'.repeat(64)}:9x9 out.picture=picture:${PIC}:9x9 via.image=g/photo.file:blob:${H}`)!;
+        const fake = fakeBinding(['node g group.box'], () => ok());
+        Object.assign(fake.raw.session, { kinds, insides: new Map([['group.box', inside]]) });
+        fake.raw.model = () => ({ kinds, patch: fake.raw.session.patch, layout: fake.raw.session.layout });
+        fake.raw.applyEdit.mockImplementationOnce(async (build, label, options) => {
+            const lines = build({ kinds, patch: inside.patch, layout: inside.layout }, new Set()) ?? [];
+            fake.asked.push({ lines, label, options });
+            return { ok: true, undo: [], reasons: [], lines };
+        });
+        expect(await goBackToTake(fake.binding, 'g/gen', KINDS.get('picture.codex'), take, new Map([[H, 'boat.png']]))).toBe('changed');
+        const lines = fake.asked[0]!.lines;
+        expect(lines.some((line) => line.startsWith('set photo.file'))).toBe(false);
+        expect(lines[0]).toBe(`node gen_ref picture.file file=blob:${H}:boat.png`);
+        expect(lines.at(-1)).toBe('wire gen_ref.picture -> gen.image');
+    });
+});
+
 describe('a photo read, and one not taken', () => {
     it('gives up at its deadline also while a pixels asked is not answered, and lets the late answer go', async () => {
         let answer: (value: CoreAnswer) => void = () => {};
@@ -518,6 +614,50 @@ describe('a photo read, and one not taken', () => {
         expect(await adding).toEqual({ ok: false, why: 'this PNG is damaged' });
         // Asked for nothing: another page reads it now.
         expect(taken.asked[1]!.lines).toEqual([]);
+    });
+
+    it('a photo the engine took before the connection went, with no step of undo: taken back once the patch is read again, if it is still the one this page left', async () => {
+        const fake = fakeBinding(['node gen picture.codex'], () => EMPTY);
+        const real = fake.raw.applyEdit.getMockImplementation()!;
+        let calls = 0;
+        fake.raw.applyEdit.mockImplementation(async (build, label, options) => {
+            calls += 1;
+            // The node line was taken, then the connection went before the place line was answered.
+            if (calls === 1) {
+                const made = await real(build, label, options);
+                return { ok: false, undo: made.undo.slice(0, 1), reasons: ['the connection to the engine went away while the edit was being asked for'], lines: made.lines, gone: true, unknown: true, took: made.lines.slice(0, 1) };
+            }
+            // Asked while the connection is still gone.
+            if (calls === 2) return { ok: false, undo: [], reasons: [], lines: [], gone: true, unsent: true };
+            return real(build, label, options);
+        });
+        const going = addReference(fake.binding, 'gen', codex, photo());
+        await vi.waitFor(() => expect(calls).toBe(2));
+        fake.say('loaded', {});
+        expect(await going).toEqual({ ok: false, why: 'the connection to the engine went away while the edit was being asked for' });
+        expect(fake.asked[1]!.lines).toEqual([`undo ${fake.asked[0]!.lines[0]}`]);
+        expect(fake.asked[1]!.options).toMatchObject({ record: false });
+    });
+
+    it('a photo whose taking back is not answered (a read never answered holds the queue): the card hears in a few seconds that it may stay, and the taking back goes on', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const fake = fakeBinding(['node gen picture.codex'], () => EMPTY);
+        const real = fake.raw.applyEdit.getMockImplementation()!;
+        let hung = false;
+        fake.raw.applyEdit.mockImplementation((build, label, options) => {
+            if (!fake.asked.length) return real(build, label, options);
+            hung = true;
+            return new Promise<Answered>(() => {});
+        });
+        let said: unknown = 'waiting';
+        const going = addReference(fake.binding, 'gen', codex, photo()).then((outcome) => (said = outcome));
+        await vi.waitFor(() => expect(fake.asked).toHaveLength(1));
+        fake.notice({ level: 'failed', text: "node 'gen_ref' cannot read its file: this PNG is damaged", node: 'gen_ref' });
+        await vi.waitFor(() => expect(hung).toBe(true));
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(said).toBe('waiting');
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await going).toEqual({ ok: false, why: 'this PNG is damaged; the photo may stay on the canvas' });
     });
 
     it('a replacement chosen later wins: an older one still being sent is never set after it', async () => {
