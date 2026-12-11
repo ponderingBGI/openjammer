@@ -13,6 +13,7 @@ import { CoreStatusHost } from '../../components/CoreStatus/CoreStatusHost';
 import type { CoreGraphBinding, CoreNotice } from '../coreGraph';
 import { useCoreRuntime } from '../coreRuntime';
 import { noticeToast, parseDoor, statusView } from '../coreStatusView';
+import { claimFailures, claimSwap } from '../corePictures';
 
 afterEach(() => {
     cleanup();
@@ -67,6 +68,23 @@ describe('CoreStatusHost', () => {
         expect(screen.queryByRole('complementary', { name: 'Engine connection' })).toBeNull();
         fake.say({ level: 'refused', text: 'osc.level must be at most 1', node: 'osc' });
         expect(toasts.error).toHaveBeenCalledWith('The engine refused that edit (osc)', expect.objectContaining({ id: 'core-refused:osc.level must be at most 1' }));
+    });
+
+    it('leaves a Picture card\'s failures and its refused swap to the card, and toasts the rest', () => {
+        const fake = fakeBinding();
+        useCoreRuntime.setState({ binding: fake.binding, status: 'live' });
+        render(<CoreStatusHost />);
+        const unclaim = claimFailures('gen');
+        const unswap = claimSwap('gen');
+        fake.say({ level: 'failed', text: "node 'gen' failed a job: the worker failed: HTTP 429", node: 'gen' });
+        fake.say({ level: 'refused', text: "the engine does not know the kind 'picture.nothing'", node: 'gen' });
+        expect(toasts.error).not.toHaveBeenCalled();
+        expect(toasts.warning).not.toHaveBeenCalled();
+        unswap();
+        // Another refusal on that node, not a swap: a toast, as for any node.
+        fake.say({ level: 'refused', text: 'gen.wait must be at most 590', node: 'gen' });
+        expect(toasts.error).toHaveBeenCalledTimes(1);
+        unclaim();
     });
 
     it('asks for the new door after a restart, and reconnects to it', () => {

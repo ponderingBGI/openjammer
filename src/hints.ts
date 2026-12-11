@@ -109,6 +109,21 @@ export const HINTS = {
         explain: 'Connected: play the keys. Per-row tuning appears when a Keyboard’s rows arrive as a group.',
     },
 
+    // ── The Picture card (generator kinds) ──────────────────────────────────
+    pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },
+    picturePrompt: { hint: 'What to make', keys: 'Enter', explain: 'Enter makes the picture. Shift+Enter starts a new line.' },
+    pictureMake: { hint: 'Make', keys: 'Enter', explain: 'Makes the picture. With the same words, it makes another take.' },
+    pictureNoWords: { hint: 'Describe a picture first', explain: 'Type what to make, then press Make.' },
+    pictureBusy: { hint: 'Making', explain: 'Seconds so far. The last picture stays until the new one comes.' },
+    pictureSquare: { hint: 'Square', explain: 'The next picture is square.' },
+    pictureWide: { hint: 'Wide', explain: 'The next picture is wider than tall.' },
+    pictureTall: { hint: 'Tall', explain: 'The next picture is taller than wide.' },
+    pictureMore: { hint: 'More settings', explain: 'Model, seed and everything else this generator takes.' },
+    pictureGenerator: { hint: 'Generator', explain: 'Choose another generator. The words and wires stay.' },
+    pictureGrant: { hint: 'Not allowed yet', explain: 'This generator runs a program on this computer. Allow it once with the command, then press Make.' },
+    pictureCopy: { hint: 'Copy the command' },
+    pictureOut: { hint: 'No picture', explain: 'Wire a picture into it.' },
+
     // ── Export ──────────────────────────────────────────────────────────────
     exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },
 
@@ -149,9 +164,10 @@ export const HINTS = {
     },
     remoteTravels: {
         hint: 'What travels',
-        explain: 'Only edits, who is here and missing samples travel; what you take is saved on this computer.',
+        explain: 'Only edits, who is here and missing samples travel; what you take is saved on this computer. Generators stay each person’s own.',
     },
-    remoteDropped: { hint: 'Dropped', explain: 'Only edits, presence and missing samples are taken; anything else is dropped.' },
+    remoteDropped: { hint: 'Dropped', explain: 'Only edits, presence and missing samples are taken; anything else is dropped, and so is an edit of a generator: only you change those.' },
+    remoteHostOnly: { hint: 'Not taken', explain: 'A generator runs with the keys and plan of the computer it is on, so each person adds and changes only their own. Your edit stays in your copy.' },
     remoteRefused: { hint: 'Refused', explain: 'A refused edit is not sent again. A sample is asked for again a few times.' },
     remoteUnsent: { hint: 'Not sent', explain: 'An edit with a line break or another control character, or a very long one, cannot travel.' },
 

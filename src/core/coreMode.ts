@@ -11,6 +11,7 @@ import { CoreStatusHost } from '../components/CoreStatus/CoreStatusHost';
 import { CoreDrivenList, CoreFace } from '../components/Nodes/CoreFace';
 import { CoreLivePanel } from '../components/Nodes/CoreLiveFaces';
 import { CoreOutputs } from '../components/Nodes/CoreOutputs';
+import { CorePictureCard } from '../components/Nodes/CorePictureCard';
 import { CoreLibraryHost } from '../components/Library/CoreLibraryPanel';
 import { CoreMIDIHost } from '../components/MIDI/CoreMIDIHost';
 import { dropOnCanvas } from './coreLibrary';
@@ -25,6 +26,6 @@ export { tauriBridge } from './desktopBridge';
 const transport = { usePillTransport, toggleCoreTransport };
 
 /** The parts the always-loaded app shows on the core, handed over through `coreParts.ts`. */
-export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreLivePanel, CoreOutputs, CoreLibraryHost, CoreMIDIHost, dropOnCanvas, transport };
+export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreLivePanel, CoreOutputs, CorePictureCard, CoreLibraryHost, CoreMIDIHost, dropOnCanvas, transport };
 
 export type CoreParts = typeof CORE_PARTS;

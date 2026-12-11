@@ -25,6 +25,8 @@ export interface OjWebExports {
     oj_heard_len(): number;
     oj_bytes(): number;
     oj_bytes_len(): number;
+    oj_pixels(): number;
+    oj_pixels_len(): number;
 }
 
 /** A sound of the song, decoded: for each frame one sample per channel. */
@@ -123,6 +125,12 @@ export class WebEngine {
     /** The bytes the last request left (`oj_bytes`): a copy. */
     bytes(): Uint8Array {
         return this.bytesView().slice();
+    }
+
+    /** The pixels of the picture the last `pixels` request held (`oj_pixels`), as a view into the engine's memory: good until the next call. */
+    pixels(): Uint8Array {
+        const wasm = this.wasm;
+        return new Uint8Array(wasm.memory.buffer, wasm.oj_pixels(), wasm.oj_pixels_len());
     }
 
     /** The bytes the last request left, as a view into the engine's memory: good until the next call. */

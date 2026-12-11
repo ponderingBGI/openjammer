@@ -47,7 +47,7 @@ const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { node
     </li>;
 });
 
-function TextRow({ node, port, value }: { node: GraphNode; port: KindPort; value: string }) {
+export function TextRow({ node, port, value }: { node: GraphNode; port: KindPort; value: string }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const [draft, setDraft] = useState(value);
     // What the engine holds changed (an undo, another client): the field follows.
