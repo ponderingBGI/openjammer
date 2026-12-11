@@ -380,6 +380,22 @@ describe('intents become ops', () => {
         ]);
     });
 
+    it('gives a keys.in added or pasted the next free number key, and writes a number shown but not kept when its place is', () => {
+        const m = model(['node keys keys.in', 'node lead keys.in', 'node o audio.out'], ['node keys place x=0 y=0 key=2']);
+        // `lead` has no number kept: it is shown under 3, so a new one takes 4.
+        expect(addNodeLines(m, 'keys.in', { x: 1, y: 2 }).lines).toEqual(['node in keys.in', 'layout node in place x=1 y=2 key=4']);
+        expect(addNodeLines(m, 'audio.out', { x: 1, y: 2 }).lines[1]).toBe('layout node out place x=1 y=2');
+        const clip = takeCopy(m, emptyOverlay(), ['keys', 'lead'])!;
+        const pasted = againLines(m, clip, 10, 10).lines.filter((line) => line.startsWith('layout'));
+        expect(pasted).toEqual(['layout node keys2 place x=10 y=10 key=4', expect.stringMatching(/^layout node lead2 place .* key=5$/)]);
+        const overlay = emptyOverlay();
+        projectGraph(m, overlay);
+        const lines = moveLines(m, overlay, new Map([['keys', { x: 5, y: 5 }]]));
+        expect(lines).toContain('layout set keys.x 5');
+        expect(lines.find((line) => line.startsWith('layout node lead place'))).toMatch(/ key=3$/);
+        expect(lines.find((line) => line.startsWith('layout node o place'))).not.toMatch(/key=/);
+    });
+
     it('sets what a face turns, clamped to the input, and keeps the face fields with no input on screen', () => {
         const m = model(['node f audio.filter', 'node o audio.out', 'node g audio.saw']);
         const overlay = emptyOverlay();

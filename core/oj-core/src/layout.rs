@@ -30,6 +30,7 @@ in w value default=0 min=0 max=100000
 in h value default=0 min=0 max=100000
 in colour value colour default=0,0,0,0
 in folded value default=0 min=0 max=1
+in key value default=0 min=0 max=9
 in text value text",
     "kind draw.rect
 in x value default=0 min=-1000000 max=1000000
@@ -222,6 +223,15 @@ mod tests {
             layout.apply(&op).unwrap();
         }
         check_layout(&layout).unwrap();
+    }
+
+    #[test]
+    fn a_place_keeps_the_number_key_that_plays_its_node() {
+        check_layout(
+            &Patch::parse("node keys place x=0 y=0 key=2\nnode lead place key=9").unwrap(),
+        )
+        .unwrap();
+        assert!(check_layout(&Patch::parse("node keys place key=10").unwrap()).is_err());
     }
 
     #[test]

@@ -2,8 +2,14 @@
  * Playing a served patch: the keys of the computer, the on-screen piano and
  * Web MIDI, sent as `note` requests to one `keys.in` or `midi.in` node.
  *
- * - **Which node.** While exactly one `keys.in` node is chosen it is played;
- *   `Play` on a face plays that node until `Esc` or `Play` again.
+ * - **Which node.** `Play` on a face plays that node until `Esc` or `Play`
+ *   again. Else the number keys choose, as in the old app (`keysModes.ts`):
+ *   `2` to `9` play the `keys.in` of that number wherever the eyes are, until
+ *   `1` or `Esc`; in mode `1` the `keys.in` chosen alone is played.
+ * - **Numbers while playing.** `2 3 5 6 7 9 0` are black keys of the upper
+ *   row, so while a node is played they play, `4` and `8` (between them) do
+ *   nothing, `1` is mode 1 again, and `Shift` with a number changes the mode
+ *   at once.
  * - **Which keys.** Found by where they lie (`event.code`), as a tracker does:
  *   `Z S X D C ...` from C3 and `Q 2 W 3 E ...` an octave up; `-` and `=` move
  *   the octave. Only those keys are taken; everything else keeps its meaning.
@@ -17,6 +23,8 @@ import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
 import { midiLine, noteLine } from './coreLive';
 import { getBindingSets } from '../keymap/registry';
+import { useAudioStore } from '../store/audioStore';
+import { FIRST_KEYS_MODE, LAST_KEYS_MODE, nodeOfMode } from './keysModes';
 
 /** Kinds a person plays into. */
 export const PLAYABLE_KINDS: ReadonlySet<string> = new Set(['keys.in', 'midi.in']);
@@ -62,9 +70,50 @@ export interface CoreKeysState {
     midi: Readonly<Record<string, readonly string[]>>;
     /** Why Web MIDI could not be used, by node. */
     midiProblem: Readonly<Record<string, string>>;
+    /** The number key of each `keys.in` of the top level (`keysModes.ts`). */
+    modes: ReadonlyMap<string, number>;
 }
 
-export const useCoreKeys = create<CoreKeysState>(() => ({ playing: null, octave: 0, down: {}, midi: {}, midiProblem: {} }));
+const NO_MODES: ReadonlyMap<string, number> = new Map();
+
+export const useCoreKeys = create<CoreKeysState>(() => ({ playing: null, octave: 0, down: {}, midi: {}, midiProblem: {}, modes: NO_MODES }));
+
+/** The mode the number keys chose: 1, or 2 to 9 (`audioStore.currentMode`, shared with the help panel). */
+export function currentKeysMode(): number {
+    return useAudioStore.getState().currentMode;
+}
+
+/** The `keys.in` the current mode plays, or null in mode 1 or a mode no node holds. */
+export function modeNode(): string | null {
+    const mode = currentKeysMode();
+    return mode >= FIRST_KEYS_MODE && mode <= LAST_KEYS_MODE ? nodeOfMode(useCoreKeys.getState().modes, mode) : null;
+}
+
+/** Whether the current mode is a number no `keys.in` holds: the help panel's `!`. */
+function settleUnassigned(): void {
+    const mode = currentKeysMode();
+    const unassigned = mode >= FIRST_KEYS_MODE && mode <= LAST_KEYS_MODE && modeNode() === null;
+    if (useAudioStore.getState().isModeUnassigned !== unassigned) useAudioStore.setState({ isModeUnassigned: unassigned });
+}
+
+/** Take the numbers of the `keys.in` nodes as the patch now gives them. */
+export function setKeysModes(modes: ReadonlyMap<string, number>): void {
+    // In order: where two share a number, the first plays it (`nodeOfMode`).
+    const had = [...useCoreKeys.getState().modes];
+    if (had.length === modes.size && [...modes].every(([id, n], i) => had[i]?.[0] === id && had[i]?.[1] === n)) return;
+    useCoreKeys.setState({ modes });
+    settleUnassigned();
+}
+
+/** Change mode: the keys held are let go, and `Play` gives way to the number. */
+export function setKeysMode(mode: number): void {
+    if (useCoreKeys.getState().playing !== null) {
+        releaseAll();
+        useCoreKeys.setState({ playing: null });
+    }
+    useAudioStore.getState().setCurrentMode(mode);
+    settleUnassigned();
+}
 
 /** The default velocity of a key of the computer, which has no touch. */
 export const KEY_VELOCITY = 0.8;
@@ -112,10 +161,14 @@ export function togglePlaying(node: string): void {
     useCoreKeys.setState({ playing });
 }
 
-/** The node the keys of the computer play now. */
+/** The node the keys of the computer play now: `Play`'s, the mode's, or the `keys.in` chosen alone in mode 1. */
 export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) => string | undefined): string | null {
     const playing = useCoreKeys.getState().playing;
     if (playing && kindOf(playing) && PLAYABLE_KINDS.has(kindOf(playing)!)) return playing;
+    const moded = modeNode();
+    if (moded && kindOf(moded) === 'keys.in') return moded;
+    // A number no keyboard holds plays nothing, as in the old app: press 1.
+    if (currentKeysMode() !== 1) return null;
     if (selected.size !== 1) return null;
     const [only] = selected;
     return only && kindOf(only) === 'keys.in' ? only : null;
@@ -209,13 +262,30 @@ export function installCoreKeys(
     const down = (event: KeyboardEvent) => {
         // A key let go is always heard (`up`), so a note held before is never stuck.
         if (event.ctrlKey || event.metaKey || event.altKey || typing(event) || heldByModal()) return;
-        const node = chosen();
-        if (!node) return;
-        if (event.code === 'Escape' && useCoreKeys.getState().playing) {
-            releaseAll();
-            useCoreKeys.setState({ playing: null });
+        const take = () => {
             event.preventDefault();
             event.stopImmediatePropagation();
+        };
+        const number = /^Digit([1-9])$/.exec(event.code);
+        // Shift and a number: that mode at once, even with the hands on the notes.
+        if (number && event.shiftKey) {
+            take();
+            if (!event.repeat) setKeysMode(Number(number[1]));
+            return;
+        }
+        // Esc is mode 1 again, even from a number no keyboard holds.
+        if (event.code === 'Escape' && (useCoreKeys.getState().playing || currentKeysMode() !== 1)) {
+            setKeysMode(1);
+            take();
+            return;
+        }
+        const node = chosen();
+        if (!node) return;
+        // The numbers that are not notes: 1 is mode 1 again; 4 and 8 lie
+        // between black keys, so a slip there changes nothing.
+        if (number && keyForCode(event.code) === undefined) {
+            take();
+            if (number[1] === '1' && !event.repeat) setKeysMode(1);
             return;
         }
         if (event.code === 'Minus' || event.code === 'Equal') {
@@ -266,10 +336,17 @@ export function installCoreKeys(
     };
     const offChoice = onChoiceChange(follow);
     const offPlaying = useCoreKeys.subscribe(follow);
+    // A number pressed when no node is played reaches the app's `mode.<n>` binding.
+    const offMode = useAudioStore.subscribe((state, before) => {
+        if (state.currentMode === before.currentMode) return;
+        settleUnassigned();
+        follow();
+    });
     return () => {
         letGo();
         offChoice();
         offPlaying();
+        offMode();
         for (const node of [...passing.keys()]) void toggleWebMidi(node);
         window.removeEventListener('keydown', down, true);
         window.removeEventListener('keyup', up, true);
@@ -277,6 +354,6 @@ export function installCoreKeys(
         window.removeEventListener('pagehide', letGo);
         document.removeEventListener('visibilitychange', hidden);
         if (target === session) target = null;
-        useCoreKeys.setState({ playing: null, octave: 0, down: {}, midi: {}, midiProblem: {} });
+        useCoreKeys.setState({ playing: null, octave: 0, down: {}, midi: {}, midiProblem: {}, modes: NO_MODES });
     };
 }

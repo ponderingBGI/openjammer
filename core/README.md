@@ -165,7 +165,7 @@ oj blob gc song.oj                         # remove the files beside the patch t
 
 `audio.recorder` makes them: a served patch keeps each take in `song.oj.blobs` as it is made and says `recorded <node> blob:<hash>:<node>.wav <seconds>`, and `oj render --takes DIR` writes them out. A take is made off the audio clock, which is why that host kind may give bytes from a node with a stream port: its manifest says `host`, which only the kinds `oj` runs itself may say.
 
-`audio.sample` is the shipped kind that reads them: it plays a WAV of 16-bit whole numbers or 32-bit floats, mono or stereo, from the start each time a trigger arrives. `examples/kick.oj` plays a kick drum kept in `examples/kick.oj.blobs`. `audio.convolution` reads an impulse response the same way (`examples/room.oj`).
+`audio.sample` is the shipped kind that reads them: it plays a WAV of 16-bit whole numbers or 32-bit floats, mono or stereo, from its `start` to its `end` (parts of its length; the whole by default) each time a trigger arrives. `examples/kick.oj` plays a kick drum kept in `examples/kick.oj.blobs`. `audio.convolution` reads an impulse response the same way (`examples/room.oj`).
 
 ### Events
 
@@ -215,7 +215,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | Kinds | What they do |
 |---|---|
 | `audio.sine`, `audio.saw`, `audio.pluck`, `audio.poly` | make sound; `audio.pluck` plays notes, `audio.poly` holds up to eight voices while their keys are down (see [Playing live](#playing-live)) |
-| `audio.sample` | plays a WAV kept as a blob, from the start on each trigger (see [Stored bytes](#stored-bytes-blob-constants)) |
+| `audio.sample` | plays a WAV kept as a blob, from `start` to `end` (a crop) on each trigger (see [Stored bytes](#stored-bytes-blob-constants)) |
 | `audio.sampler` | plays notes on up to eight WAV blobs spread across the keyboard: pitch from a root note, loops, an envelope, sixteen voices (the old app's Sampler) |
 | `audio.soundfont` | plays notes on a SoundFont 2 blob, a preset of a bank: zones, loops, envelopes, LFOs, filter (the old app's SoundFont node) |
 | `audio.voice` | the old app's drawn instrument voices (keys, piano, strings, reed, ...) in sixteen families, played across the keyboard with no sample file (the old keys, strings and winds nodes) |
@@ -847,7 +847,7 @@ oj tell song.oj layout set lp.y 200        # or through the engine, which tells 
 
 | Kind | What it is | Inputs |
 |---|---|---|
-| `place` | where the patch node of the same id is drawn | `x`, `y`, `z`, `w`, `h` (0 lets the canvas choose), `colour`, `folded`, `text` (a name the canvas shows for the node, such as a group's) |
+| `place` | where the patch node of the same id is drawn | `x`, `y`, `z`, `w`, `h` (0 lets the canvas choose), `colour`, `folded`, `key` (the number key, 2 to 9, that plays a `keys.in` on the React canvas; 0 for none), `text` (a name the canvas shows for the node, such as a group's) |
 | `draw.rect` | a box, to frame a group | `x`, `y`, `z`, `w`, `h`, `colour`, `fill`, `line`, `round`, `text` |
 | `draw.text` | a note | `x`, `y`, `z`, `w`, `text`, `size`, `colour` |
 | `draw.arrow` | an arrow from `x`,`y` to `x2`,`y2`; `from` and `to` name items its ends follow | `x`, `y`, `z`, `x2`, `y2`, `from`, `to`, `colour`, `line`, `text` |

@@ -63,14 +63,15 @@ const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root
  * face below gives them no dial, well or button of their own: a voice's
  * family by name, a sampler's zones, roots, gain and
  * envelope as the old Sampler card drew them, a recorder's start and stop
- * and its gate by its Record button, a looper's mutes by its layers.
+ * and its gate by its Record button, a looper's mutes by its layers, a
+ * sample's crop by the handles on its waveform.
  */
 export const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.voice': new Set(['family']),
     'audio.sampler': new Set([...SAMPLER_PORTS, 'level', 'attack', 'decay', 'sustain', 'release']),
     'audio.recorder': new Set(['gate', 'start', 'stop']),
     'audio.looper': new Set(Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))),
-    'audio.sample': new Set(['sample']),
+    'audio.sample': new Set(['sample', 'start', 'end']),
 };
 
 /** Whether a kind's live panel draws an input itself. */

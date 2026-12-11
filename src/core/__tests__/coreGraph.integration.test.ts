@@ -331,6 +331,18 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(store().connections.get('out.audio')).toMatchObject({ sourceNodeId: fx, sourcePortId: output.id });
     });
 
+    it('gives two keyboards added before the engine answers two numbers', async () => {
+        const a = store().addNode('keyboard', { x: 0, y: 1800 });
+        const b = store().addNode('keyboard', { x: 300, y: 1800 });
+        await settle();
+        const keyOf = (id: string) => layout().nodes.get(id)?.sets.get('key');
+        expect(patch().nodes.get(a)?.kind).toBe('keys.in');
+        expect(patch().nodes.get(b)?.kind).toBe('keys.in');
+        expect(keyOf(a)).toBeDefined();
+        expect(keyOf(b)).toBeDefined();
+        expect(keyOf(a)).not.toBe(keyOf(b));
+    });
+
     it('puts two effects inserted on one wire at once one after the other, both in the sound', async () => {
         const from = patch().wires.get('out.audio');
         expect(from).toBeTruthy();
