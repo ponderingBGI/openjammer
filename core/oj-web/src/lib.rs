@@ -543,10 +543,18 @@ impl Session {
                         }
                     }
                 }
-                // Passes are named from the time recording starts, so that
-                // no song has them yet.
+                // Passes are named from the time recording starts, past any
+                // name the song has already: a second start in the same
+                // millisecond, or a clock set back, would name a pass the
+                // song holds, and that pass would be dropped.
                 if self.takes.as_ref().is_none_or(|takes| !takes.busy()) {
-                    self.takes = Some(oj_timeline::take::Takes::new(&format!("take{now}")));
+                    let mut stamp = now;
+                    while (self.song.nodes.iter())
+                        .any(|n| n.id.starts_with(&format!("take{stamp}-")))
+                    {
+                        stamp += 1;
+                    }
+                    self.takes = Some(oj_timeline::take::Takes::new(&format!("take{stamp}")));
                 }
                 self.stage.record(true, punch);
             }
@@ -1717,6 +1725,21 @@ mod tests {
             .contains("at node take1000-1.clip clip track=\"bass\""));
         assert_eq!(s.say("takes", 0), "ok");
         assert!(s.say("record on punch=4-2", 0).ends_with("refused"));
+        // Recording again from the same millisecond names its pass anew: the
+        // first pass's name is the song's, and it would be dropped.
+        assert_eq!(s.say("record on", 1_000), "record on\nok");
+        assert_eq!(s.say("note k on 62 0.8", 0), "ok");
+        for _ in 0..40 {
+            block(&mut s);
+        }
+        assert_eq!(s.say("note k off 62", 0), "ok");
+        block(&mut s);
+        assert_eq!(s.say("record off", 0), "record off\nok");
+        let again = s.say("takes", 0);
+        assert!(
+            again.contains("took bass take1001-1.clip take1001-1"),
+            "{again}"
+        );
     }
 
     #[test]
