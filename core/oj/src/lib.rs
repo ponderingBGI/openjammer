@@ -430,6 +430,24 @@ enum Said {
 /// The problem a render that was cancelled ends with.
 pub const CANCELLED: &str = "the render was cancelled";
 
+/// The frames of the next block of a render, `done` having run: none once
+/// it is done. A render asked to stop before then ends [`CANCELLED`], even
+/// when it could not have gone on.
+fn next_block(
+    course: &render::course::Course,
+    done: usize,
+    watch: &Watch<'_>,
+) -> Result<Option<usize>, Vec<String>> {
+    let next = course.next(done);
+    if matches!(next, Ok(None)) {
+        return next;
+    }
+    if (watch.cancel).is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+        return Err(vec![CANCELLED.to_string()]);
+    }
+    next
+}
+
 /// Run a patch on the offline clock as `settings` ask: for a length in
 /// seconds, or until the transport reaches the end of the song, and then
 /// the tail. `song` is the text of the song file as it is to be played; with
@@ -515,13 +533,7 @@ pub fn render_as(
     let started = std::time::Instant::now();
     let followed = course.followed().map(str::to_string);
     player.prime();
-    while let Some(frames) = course.next(player.done())? {
-        if watch
-            .cancel
-            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
-        {
-            return Err(vec![CANCELLED.to_string()]);
-        }
+    while let Some(frames) = next_block(&course, player.done(), watch)? {
         if let Some(sound) = heard {
             let channels = sound.channels;
             let start = (player.done() * channels).min(sound.samples.len());
@@ -633,6 +645,41 @@ pub fn render_as(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_render_stopped_at_the_most_its_file_holds_ends_cancelled() {
+        use render::course::Course;
+        use std::sync::atomic::AtomicBool;
+        // A song, so its end is not known, written as a WAV file wide enough
+        // to hold only 1,073 frames.
+        let mut settings = render::Settings::new(8000);
+        settings.length = render::Length::Song;
+        let mut course = Course::new(&settings, render::BLOCK).unwrap();
+        course.fit(&settings, 1_000_000).unwrap();
+        let cancel = AtomicBool::new(true);
+        let stopped = Watch {
+            cancel: Some(&cancel),
+            progress: None,
+        };
+        let running = Watch::default();
+        assert_eq!(next_block(&course, 960, &running), Ok(Some(64)));
+        let full = next_block(&course, 1024, &running).unwrap_err();
+        assert!(full[0].contains("the most its file holds"), "{full:?}");
+        // Asked to stop, it ends cancelled, and not with why it could not
+        // have gone on.
+        assert_eq!(
+            next_block(&course, 1024, &stopped),
+            Err(vec![CANCELLED.to_string()])
+        );
+        assert_eq!(
+            next_block(&course, 960, &stopped),
+            Err(vec![CANCELLED.to_string()])
+        );
+        // A render already done is done, even asked to stop.
+        settings.length = render::Length::Seconds(0.01);
+        let course = Course::new(&settings, render::BLOCK).unwrap();
+        assert_eq!(next_block(&course, 80, &stopped), Ok(None));
+    }
 
     #[test]
     fn a_value_that_is_turned_leaves_one_line() {
