@@ -25,12 +25,12 @@ import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, looperMute } from '../../core/liveFaces';
 import type { GraphNode } from '../../engine/types';
-import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY } from '../../core/coreKeys';
+import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY, PLAYABLE_KINDS } from '../../core/coreKeys';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
-import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, CORE_KIND_KEY, isBlobConstant } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, type SampleLoad } from '../../core/coreSamples';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
@@ -124,7 +124,14 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
     const number = useCoreKeys((state) => (kind === 'keys.in' ? state.modes.get(node.id) : undefined));
     const mode = useAudioStore((state) => state.currentMode);
     const moded = number !== undefined && mode === number;
-    const live = playing || moded || (mode === 1 && selected && kind === 'keys.in');
+    // Play pressed on another node that can play takes the keys first (`playedNode`).
+    const played = useCoreKeys((state) => state.playing);
+    const elsewhere = useGraphStore((state) => {
+        if (played === null || played === node.id) return false;
+        const other = state.nodes.get(played)?.data as Record<string, unknown> | undefined;
+        return PLAYABLE_KINDS.has(String(other?.[CORE_KIND_KEY] ?? ''));
+    });
+    const live = playing || (!elsewhere && (moded || (mode === 1 && selected && kind === 'keys.in')));
     // In a page, a midi.in plays what the browser's devices play once MIDI is pressed.
     const page = inWebCore();
     const state = live ? `Keys play · octave ${octave >= 0 ? '+' : ''}${octave}` : kind === 'keys.in' || page ? 'Choose it to play' : 'Plays its devices';
