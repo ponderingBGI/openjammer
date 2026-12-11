@@ -3,12 +3,14 @@
  * connect to one `oj serve`: ops on the patch and the layout are applied with
  * the engine's rules for what they need (a node to set, an input not yet
  * wired, an id not taken), answered with the ops that undo them and told to
- * every client as `op` and `layout` lines; `here` and `who` relay presence as
+ * every client as `op` and `layout` lines; a `merge` of a stamped op is
+ * applied the same way, its stamp let go; `here` and `who` relay presence as
  * the engine does. Enough of the engine for the collaboration tests, not more.
  */
 
 import { applyOp, docFromLines, emptyDoc, parseOp, printOp, splitRef, type CoreDoc, type CoreOp } from '../protocol';
 import type { SocketLike } from '../CoreSession';
+import { parseStamped } from '../coreRemoteRelay';
 
 /** The test kind every node is: an `ctl.lfo` with a `rate` input and a `value` output. */
 export const LFO = '{"id":"ctl.lfo","dir":null,"in":[{"name":"rate","flow":"value","type":"number","default":1,"min":0.001,"max":100}],"out":[{"name":"value","flow":"value","type":"number","default":0,"fail":"hold"}]}';
@@ -16,6 +18,8 @@ export const LFO = '{"id":"ctl.lfo","dir":null,"in":[{"name":"rate","flow":"valu
 export class FakeEngine {
     patch: CoreDoc;
     layout: CoreDoc = emptyDoc();
+    /** What `kinds` says, one `kind <json>` line each without the word. */
+    kinds: string[] = [LFO];
     readonly clients = new Set<FakeSocket>();
     /** Every line any client sent, with its client's number. */
     readonly heard: Array<{ client: number; line: string }> = [];
@@ -51,7 +55,7 @@ export class FakeEngine {
         }
         const replied = this.reply?.(line) ?? null;
         if (replied !== null) return answer([...replied, 'ok']);
-        if (line === 'kinds') return answer([`kind ${LFO}`, 'ok']);
+        if (line === 'kinds') return answer([...this.kinds.map((k) => `kind ${k}`), 'ok']);
         if (line === 'patch') return answer([...docLines(this.patch).map((l) => `is ${l}`), 'ok']);
         if (line === 'layout') return answer([...docLines(this.layout).map((l) => `at ${l}`), 'ok']);
         if (line === 'bye') return this.leave(from);
@@ -65,13 +69,17 @@ export class FakeEngine {
             return answer(['ok']);
         }
         const layout = line.startsWith('layout ');
-        const text = layout ? line.slice('layout '.length) : line;
+        let text = layout ? line.slice('layout '.length) : line;
+        const merge = text.startsWith('merge ');
+        if (merge) text = printOp(parseStamped(text.slice('merge '.length))!.op);
         let op: CoreOp | null = null;
         try {
             op = parseOp(text);
         } catch {
             op = null;
         }
+        // A merge the patch cannot take has no effect, as in the engine: it is logged and taken.
+        if (op && merge && typeof undoOf(layout ? this.layout : this.patch, op) === 'string') return answer(['ok']);
         if (!op) return answer(['ok']);
         const doc = layout ? this.layout : this.patch;
         const undo = undoOf(doc, op);

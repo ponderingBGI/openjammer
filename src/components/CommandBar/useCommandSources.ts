@@ -49,6 +49,7 @@ const CATEGORY_LABEL: Record<NodeCategory, string> = {
   routing: "Routing",
   output: "Output",
   utility: "Utility",
+  picture: "Pictures",
 };
 
 /**

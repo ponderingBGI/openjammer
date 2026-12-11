@@ -294,7 +294,10 @@ pub fn results_dir() -> Option<PathBuf> {
 }
 
 /// The longest render, in frames: what a WAV file's 32-bit sizes can hold.
-pub const MAX_FRAMES: usize = (u32::MAX as usize - 36) / 4;
+pub const MAX_FRAMES: usize = oj_render::MAX_FRAMES;
+
+// A render runs in the engine's blocks, here as in a page.
+const _: () = assert!(BLOCK == oj_render::BLOCK);
 
 /// What a render produced.
 pub struct Rendered {
@@ -427,6 +430,24 @@ enum Said {
 /// The problem a render that was cancelled ends with.
 pub const CANCELLED: &str = "the render was cancelled";
 
+/// The frames of the next block of a render, `done` having run: none once
+/// it is done. A render asked to stop before then ends [`CANCELLED`], even
+/// when it could not have gone on.
+fn next_block(
+    course: &render::course::Course,
+    done: usize,
+    watch: &Watch<'_>,
+) -> Result<Option<usize>, Vec<String>> {
+    let next = course.next(done);
+    if matches!(next, Ok(None)) {
+        return next;
+    }
+    if (watch.cancel).is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+        return Err(vec![CANCELLED.to_string()]);
+    }
+    next
+}
+
 /// Run a patch on the offline clock as `settings` ask: for a length in
 /// seconds, or until the transport reaches the end of the song, and then
 /// the tail. `song` is the text of the song file as it is to be played; with
@@ -454,38 +475,8 @@ pub fn render_as(
             sound.rate
         )]);
     }
-    let frames_of = |seconds: f64| (seconds * sample_rate as f64).round();
-    let most = |seconds: f64| {
-        format!(
-            "cannot render {seconds} s at {sample_rate} Hz: a render is at most {MAX_FRAMES} frames"
-        )
-    };
-    let (main_end, tail) = (settings.length, settings.tail);
-    let asked = match main_end {
-        render::Length::Seconds(seconds) => {
-            let frames = frames_of(seconds);
-            if !(frames >= 0.0 && frames <= MAX_FRAMES as f64) {
-                return Err(vec![most(seconds)]);
-            }
-            if frames < 1.0 {
-                return Err(vec![format!(
-                    "{seconds} s at {sample_rate} Hz is less than a frame: there is nothing to render"
-                )]);
-            }
-            Some(frames as usize)
-        }
-        render::Length::Song => None,
-    };
-    let tail_frames = match tail {
-        render::Tail::Seconds(seconds) => {
-            let frames = frames_of(seconds);
-            if !(frames >= 0.0 && frames <= MAX_FRAMES as f64) {
-                return Err(vec![most(seconds)]);
-            }
-            frames as usize
-        }
-        render::Tail::Auto => frames_of(render::TAIL_MOST) as usize,
-    };
+    // When it ends, as in a page (`oj-render`).
+    let mut course = render::course::Course::new(settings, render::BLOCK)?;
     let program = compile(&loaded.patch, &loaded.library.specs())
         .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
     let nodes = program.nodes.clone();
@@ -504,10 +495,10 @@ pub fn render_as(
     // A render of the song follows the transport its tracks follow. A song
     // that cannot be read has no length: that is why it is refused. A render
     // of seconds plays the patch without it, and says so.
-    let follow = match main_end {
+    let follow = match settings.length {
         render::Length::Seconds(_) => None,
         render::Length::Song if !problems.is_empty() => return Err(problems),
-        render::Length::Song => Some(song_follows(&program, &song)?),
+        render::Length::Song => Some(timeline::followed(&program, &song)?),
     };
     notes.extend(problems);
     let mut player =
@@ -532,54 +523,17 @@ pub fn render_as(
     // much longer and leaves it out at the start.
     let late = player.latency() as usize;
     player.sandbox.recorders.pre_roll = late;
-    // Where the sound asked for ends, in frames of the file: known at once
-    // for a length in seconds, and when the transport gets there for a song.
-    let mut main = asked;
-    // Where the file ends: known once the main part is, for a tail of
-    // seconds, and when the sound has died away for an automatic one.
-    let fixed_tail = matches!(tail, render::Tail::Seconds(_));
-    let mut stop = main.filter(|_| fixed_tail).map(|m| m + tail_frames);
-    // A length and tail that are both known and too long together are
-    // refused before anything is run.
-    if stop.is_some_and(|stop| stop + late > MAX_FRAMES) {
-        return Err(vec![format!(
-            "the render with its tail reaches more than {MAX_FRAMES} frames, the most a file holds"
-        )]);
-    }
-    let quiet_needed = frames_of(render::QUIET_SECONDS) as usize;
-    let quiet_level = render::QUIET_LEVEL;
-    let mut quiet = 0usize;
-    let mut looked = 0usize;
-    let mut last_beat = f64::NEG_INFINITY;
+    course.follow(follow, late)?;
+    course.fit(settings, player.sandbox.channels)?;
+    course.play_from_start(&mut player.sandbox.transports)?;
     let mut probes = Vec::new();
     let mut prints: Vec<Print> = Vec::new();
     let mut shown: std::collections::HashMap<u32, oj_core::Blob> = Default::default();
     let mut seen: std::collections::BTreeMap<u32, (oj_core::Blob, usize)> = Default::default();
     let started = std::time::Instant::now();
+    let followed = course.followed().map(str::to_string);
     player.prime();
-    loop {
-        // Frames of the file made so far: the first `late` frames run are
-        // left out of it.
-        let made = player.done().saturating_sub(late);
-        if stop.is_some_and(|stop| made >= stop) {
-            break;
-        }
-        if watch
-            .cancel
-            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
-        {
-            return Err(vec![CANCELLED.to_string()]);
-        }
-        let room = match stop {
-            Some(stop) => stop + late - player.done(),
-            None => BLOCK,
-        };
-        let frames = room.min(BLOCK);
-        if player.done() + frames > MAX_FRAMES {
-            return Err(vec![format!(
-                "the render reached {MAX_FRAMES} frames, the most a file holds, before its end"
-            )]);
-        }
+    while let Some(frames) = next_block(&course, player.done(), watch)? {
         if let Some(sound) = heard {
             let channels = sound.channels;
             let start = (player.done() * channels).min(sound.samples.len());
@@ -599,43 +553,14 @@ pub fn render_as(
             let pictured = sandbox.pictured.drain(..).map(|(n, b)| Said::Picture(n, b));
             said.extend(probed.chain(printed).chain(pictured).map(|s| (seconds, s)));
         });
-        // A song ends where its transport reaches the end of its last clip,
-        // on the frame the transport plays that beat on.
-        if let (None, Some((transport, end))) = (main, &follow) {
-            let found = player.sandbox.transports.get(transport).ok_or_else(|| {
-                vec![format!(
-                    "the transport {transport} does not run, so the song has no time"
-                )]
-            })?;
-            {
-                let beat = found.position();
-                let playing = matches!(
-                    found.motion(),
-                    transport::Motion::Playing | transport::Motion::Counting { .. }
-                );
-                if beat < last_beat - 1e-9 {
-                    return Err(vec![format!(
-                        "the transport {transport} went back to beat {beat:.3} before the song's end at beat {end:.3} (a loop or a seek): turn its loop off, or render a length in seconds"
-                    )]);
-                }
-                last_beat = beat;
-                if beat >= *end {
-                    let map = found.map();
-                    let over = (map.frame_at(beat) - map.frame_at(*end)).clamp(0, frames as i64);
-                    let at = player.done() - over as usize;
-                    main = Some(at);
-                    if fixed_tail {
-                        stop = Some(at + tail_frames);
-                    }
-                } else if !playing {
-                    return Err(vec![format!(
-                        "the transport {transport} stands still at beat {beat:.3}, before the song's end at beat {end:.3}: a render plays it from the start only when its autoplay is on"
-                    )]);
-                }
-            }
-        }
+        let sandbox = &player.sandbox;
+        let transport = followed.as_deref().and_then(|t| sandbox.transports.get(t));
+        let channels = sandbox.channels.max(1);
+        let block = &sandbox.output[sandbox.output.len().saturating_sub(frames * channels)..];
+        course.ran(player.done(), frames, transport, block, sandbox.channels)?;
         // Past the end asked for, the other clocks are not kept: the frames
         // run on for latency and the tail give sound only.
+        let main = course.main();
         for (seconds, what) in said {
             if main.is_some_and(|m| (seconds * sample_rate as f64).round() >= m as f64) {
                 continue;
@@ -663,49 +588,12 @@ pub fn render_as(
                 },
             }
         }
-        // An automatic tail ends once the sound past the main part has been
-        // quiet long enough, or at its longest.
-        if let (Some(m), false) = (main, fixed_tail) {
-            let made = player.done().saturating_sub(late);
-            let channels = player.sandbox.channels.max(1);
-            let from = (late + m.max(looked)) * channels;
-            let to = player.sandbox.output.len();
-            if from < to {
-                let peak = player.sandbox.output[from..to]
-                    .iter()
-                    .fold(0f32, |p, s| p.max(s.abs()));
-                if peak < quiet_level {
-                    quiet += (to - from) / channels;
-                } else {
-                    quiet = 0;
-                }
-                looked = made;
-            }
-            if made >= m && (quiet >= quiet_needed || made >= m + tail_frames) {
-                stop = Some(made.min(m + tail_frames));
-            }
-        }
         if let Some(progress) = watch.progress.as_mut() {
-            let made = player.done().saturating_sub(late);
-            let guess = match (stop, main, &follow) {
-                (Some(stop), _, _) => stop,
-                (None, Some(m), _) => m + tail_frames.min(frames_of(2.0) as usize),
-                (None, None, Some((transport, end))) => {
-                    let beat = player
-                        .sandbox
-                        .transports
-                        .get(transport)
-                        .map_or(0.0, |t| t.position());
-                    let more = if fixed_tail { tail_frames } else { 0 };
-                    if beat > 0.0 {
-                        (player.done() as f64 * end / beat) as usize + more
-                    } else {
-                        made + more + 1
-                    }
-                }
-                (None, None, None) => made + 1,
-            };
-            progress(made, guess.max(made));
+            let transport = followed
+                .as_deref()
+                .and_then(|t| player.sandbox.transports.get(t));
+            let (made, total) = course.progress(player.done(), transport);
+            progress(made, total);
         }
     }
     let sandbox = &mut player.sandbox;
@@ -733,7 +621,7 @@ pub fn render_as(
         .collect();
     let mut samples = std::mem::take(&mut sandbox.output);
     samples.drain(..(late * sandbox.channels).min(samples.len()));
-    let length = stop.unwrap_or(0);
+    let length = course.length();
     samples.truncate(length * sandbox.channels);
     Ok(Rendered {
         probes,
@@ -750,55 +638,48 @@ pub fn render_as(
         notes,
         takes: std::mem::take(&mut sandbox.recorders.made),
         frames: length,
-        main: main.unwrap_or(length),
+        main: course.main().unwrap_or(length),
     })
-}
-
-/// The transport a render of the song follows, and the beat the song ends
-/// on: the transport the first of the song's tracks follows, or the
-/// patch's one transport. Refused with why when the song has no clip or
-/// the patch no transport.
-fn song_follows(program: &oj_core::Program, song: &Patch) -> Result<(String, f64), Vec<String>> {
-    let end = timeline::end(song).ok_or_else(|| {
-        vec!["the song has no clip, so it has no length: render a length in seconds".to_string()]
-    })?;
-    let kind = |k: u32| program.kinds[k as usize].as_str();
-    let tracks = timeline::tracks(program, &|k| kind(k) == timeline::TRACK_KIND, &|k| {
-        kind(k) == "ctl.transport"
-    });
-    // Only a track of the song counts: another timeline.track in the patch
-    // plays nothing of it.
-    let in_song = |node: &str| (song.nodes.iter()).any(|n| n.kind == "track" && n.id == node);
-    let followed = (tracks.into_iter())
-        .filter(|(node, _, _)| in_song(node))
-        .find_map(|(_, transport, _)| transport);
-    let transports: Vec<&String> = program
-        .all_steps()
-        .filter(|step| kind(step.kind) == "ctl.transport")
-        .map(|step| &program.nodes[step.node as usize])
-        .collect();
-    let transport = match (followed, transports.as_slice()) {
-        (Some(t), _) => t,
-        (None, [one]) => (*one).clone(),
-        (None, []) => {
-            return Err(vec![
-                "the patch has no ctl.transport, so the song has no time: render a length in seconds"
-                    .to_string(),
-            ])
-        }
-        (None, _) => {
-            return Err(vec![
-                "the patch has several transports and no timeline.track follows one: render a length in seconds"
-                    .to_string(),
-            ])
-        }
-    };
-    Ok((transport, end))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_render_stopped_at_the_most_its_file_holds_ends_cancelled() {
+        use render::course::Course;
+        use std::sync::atomic::AtomicBool;
+        // A song, so its end is not known, written as a WAV file wide enough
+        // to hold only 1,073 frames.
+        let mut settings = render::Settings::new(8000);
+        settings.length = render::Length::Song;
+        let mut course = Course::new(&settings, render::BLOCK).unwrap();
+        course.fit(&settings, 1_000_000).unwrap();
+        let cancel = AtomicBool::new(true);
+        let stopped = Watch {
+            cancel: Some(&cancel),
+            progress: None,
+        };
+        let running = Watch::default();
+        assert_eq!(next_block(&course, 960, &running), Ok(Some(64)));
+        let full = next_block(&course, 1024, &running).unwrap_err();
+        assert!(full[0].contains("the most its file holds"), "{full:?}");
+        // Asked to stop, it ends cancelled, and not with why it could not
+        // have gone on.
+        assert_eq!(
+            next_block(&course, 1024, &stopped),
+            Err(vec![CANCELLED.to_string()])
+        );
+        assert_eq!(
+            next_block(&course, 960, &stopped),
+            Err(vec![CANCELLED.to_string()])
+        );
+        // A render already done is done, even asked to stop.
+        settings.length = render::Length::Seconds(0.01);
+        let course = Course::new(&settings, render::BLOCK).unwrap();
+        assert_eq!(next_block(&course, 80, &stopped), Ok(None));
+    }
 
     #[test]
     fn a_value_that_is_turned_leaves_one_line() {

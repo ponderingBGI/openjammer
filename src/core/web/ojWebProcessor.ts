@@ -15,7 +15,7 @@
  *   { type: 'boot', engine, kinds, start, peer, readOnly, word, latencyMs }
  *   { type: 'connect', port }    a client's port; its lines go through a door
  *   { type: 'sound', running, latencyMs }
- *   { type: 'snapshot', ask }    the patch, layout and song now, for a version
+ *   { type: 'snapshot', ask, render? }    the patch, layout and song now, for a version, or for a render (kept by no version)
  *   { type: 'restore', ask, patch, layout, song }    go back to a version, as an edit
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
@@ -66,7 +66,7 @@ type Message =
     | Boot
     | { type: 'connect'; port: MessagePort }
     | { type: 'sound'; running: boolean; latencyMs: number }
-    | { type: 'snapshot'; ask: number }
+    | { type: 'snapshot'; ask: number; render?: boolean }
     | { type: 'restore'; ask: number; patch: string; layout: string; song?: string }
     | { type: 'give'; hash: string; bytes: Uint8Array }
     | { type: 'answered'; ask: number; answer: BlobAnswer }
@@ -127,7 +127,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         } else if (data.type === 'snapshot') {
             // Taken first, then checked: a snapshot of an engine that stopped while saying it is no snapshot.
             // A pass that ended is put in the song first, so the version holds it.
-            if (this.why === null) this.hub?.settle();
+            if (this.why === null) this.hub?.settle(!data.render);
             const taken = this.engine && this.why === null ? snapshotOf(this.engine) : null;
             if (taken && this.why === null) this.port.postMessage({ type: 'snapshot', ask: data.ask, ...taken });
             else this.port.postMessage({ type: 'snapshot', ask: data.ask, why: this.why ?? 'the engine is not up' });

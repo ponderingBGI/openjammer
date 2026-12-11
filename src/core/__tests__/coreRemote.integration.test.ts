@@ -5,7 +5,9 @@
  * a WebRTC data channel. Edits made on either side reach the other, the layout
  * too; a sample one side lacks comes from the other; an edit that brings in a
  * kind neither shipped nor pinned is held back until it is let through; an
- * undo of an edit the other person changed since is refused; two copies that
+ * undo of an edit the other person changed since is refused; a generator stays
+ * each side's own (the other's edits of it never reach the engine, and they
+ * are told); two copies that
  * share no history are not linked; and a peer that sends requests the engine
  * knows (`stop`, `audio mute`, `inside ...`) gets none of them to the engine.
  *
@@ -59,8 +61,11 @@ function project(root: string, name: string): string {
 }
 
 function env(root: string, peer: string): NodeJS.ProcessEnv {
-    // Each computer its own name to sign with and its own shared blob folder (none).
-    return engineEnv({ OJ_PEER: peer, OJ_BLOBS: '', OJ_TRUST: 'open', HOME: join(root, `home-${peer}`) });
+    // Each computer its own name to sign with, its own shared blob folder (none), and its own grants.
+    // No key for a generator: one allowed here fails before it reaches the network.
+    const environment = engineEnv({ OJ_PEER: peer, OJ_BLOBS: '', OJ_TRUST: 'open', HOME: join(root, `home-${peer}`), OPENAI_API_KEY: '' });
+    delete environment.OJ_GRANTS;
+    return environment;
 }
 
 /** Serve a patch; the engine goes into `engines` as soon as it is started, so it is stopped even if it never opens its door. */
@@ -135,6 +140,12 @@ describe.skipIf(SKIP)('two engines on two computers, linked page to page', () =>
             expect(ran.status, ran.stderr).toBe(0);
         }
         for (const name of readdirSync(dirA).filter((n) => n.startsWith('wobble.oj'))) copyFileSync(join(dirA, name), join(dirB, name));
+        // Each allows a generator on its own computer, so either can add one.
+        for (const [file, environment] of [[fileA, envA], [fileB, envB]] as const) {
+            mkdirSync(environment.HOME!, { recursive: true });
+            const granted = spawnSync(OJ!, ['grant', 'picture.openai', file], { env: environment, input: 'y\n', encoding: 'utf8' });
+            expect(granted.status, granted.stderr).toBe(0);
+        }
         // Only A has the kick drum's bytes.
         mkdirSync(`${fileA}.blobs`, { recursive: true });
         copyFileSync(join(CORE, `examples/kick.oj.blobs/${KICK}`), join(`${fileA}.blobs`, KICK));
@@ -215,7 +226,8 @@ describe.skipIf(SKIP)('two engines on two computers, linked page to page', () =>
         await until('B holds it back', () => linkB.current.held.some((h) => h.kind === 'my.tone'));
         await wait(300);
         expect(b.patch.nodes.has('tone')).toBe(false);
-        expect(linkB.current.held).toEqual([{ kind: 'my.tone', count: 1 }]);
+        // The set on the held node waits with it.
+        expect(linkB.current.held).toEqual([{ kind: 'my.tone', count: 2 }]);
 
         linkB.letThrough('my.tone');
         await until('B takes it once let through', () => b.patch.nodes.get('tone')?.sets.get('level') === '0.3');
@@ -243,6 +255,40 @@ describe.skipIf(SKIP)('two engines on two computers, linked page to page', () =>
         await settle();
         expect(freqA()).toBe('440');
         expect(notices.at(-1)?.text).toContain('Not undone: osc.freq was changed elsewhere');
+    });
+
+    it('keeps a generator each side\'s own: the other\'s edits of it never reach the engine, and they are told', async () => {
+        // Each engine may run the worker, but has no key: nothing is made, nothing reaches the network.
+        expect((await b.edit(['node gen picture.openai prompt="a fox"'])).ok).toBe(true);
+        await until('A does not take it, and says so', () => linkB.current.notTaken === 1);
+        expect(a.patch.nodes.has('gen')).toBe(false);
+        expect(linkA.current.dropped['host-only']).toBe(1);
+
+        // A makes one of the same name, points it elsewhere, words it, and wires words into it.
+        expect((await a.edit(['node gen picture.openai'])).ok).toBe(true);
+        expect((await a.edit(['set gen.url "http://127.0.0.1:9/v1"', 'set gen.prompt "a cat"'])).ok).toBe(true);
+        expect((await a.edit(['node words text.join a="a cat"', 'wire words.text -> gen.prompt'])).ok).toBe(true);
+        // The ordinary node passes; every edit of the generator is told back.
+        await until('B takes the words node', () => b.patch.nodes.has('words'));
+        await until('A is told of four', () => linkA.current.notTaken === 4);
+        const gen = b.patch.nodes.get('gen');
+        expect(gen?.sets.get('prompt')).toBe('"a fox"');
+        expect(gen?.sets.has('url')).toBe(false);
+        expect(b.patch.wires.has('gen.prompt')).toBe(false);
+        expect(patchOf(fileB).nodes.get('gen')?.sets.has('url')).toBe(false);
+
+        // B's own edits of its generator are its own; an ordinary edit of A's still passes.
+        expect((await b.edit(['set gen.prompt "a dog"'])).ok).toBe(true);
+        expect(b.patch.nodes.get('gen')?.sets.get('prompt')).toBe('"a dog"');
+        expect((await a.edit(['set words.a "a bird"'])).ok).toBe(true);
+        await until('B takes it', () => b.patch.nodes.get('words')?.sets.get('a') === '"a bird"');
+        await until('B is told of its own edit too', () => linkB.current.notTaken === 2);
+        expect(a.patch.nodes.get('gen')?.sets.get('prompt')).toBe('"a cat"');
+
+        // Each takes its own away; a removal passes, and removes only what its author had seen.
+        expect((await b.edit(['del gen'])).ok).toBe(true);
+        expect((await a.edit(['del gen', 'del words'])).ok).toBe(true);
+        await until('B has neither', () => !b.patch.nodes.has('gen') && !b.patch.nodes.has('words'));
     });
 
     it('lets nothing but edits, presence and blobs from a peer reach the engine', async () => {

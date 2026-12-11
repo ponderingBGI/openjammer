@@ -117,6 +117,55 @@ describe('WebHub', () => {
         expect(fake.asked).toEqual([]);
     });
 
+    it('answers pixels as a served engine does: the picture made smaller by leaving pixels out, in base64', () => {
+        // A 7x4 picture whose every pixel says where it is: x, y, x+y, 255.
+        const picture = (width: number, height: number) =>
+            Uint8Array.from({ length: width * height * 4 }, (_, i) => {
+                const at = Math.floor(i / 4);
+                return [at % width, Math.floor(at / width), (at % width) + Math.floor(at / width), 255][i % 4]!;
+            });
+        let held = picture(7, 4);
+        let size = '7x4';
+        const fake = engine({ 'pixels gen.picture': () => `pixels gen.picture ${size}\nok`, 'pixels saw.audio': "why saw.audio has the type 'audio', not picture\nrefused" });
+        const hub = new WebHub({ ...fake, pixels: () => held }, 'w', () => SOUND);
+        const a = client(hub);
+        const b64 = (pixels: number[][]) => Buffer.from(pixels.flat()).toString('base64');
+        // Longest side 3: one pixel in every 3 (7 / 3 up), from the top left: x 0, 3, 6 and y 0, 3.
+        a.say('pixels gen.picture 3');
+        const three = [[0, 0, 0, 255], [3, 0, 3, 255], [6, 0, 6, 255], [0, 3, 3, 255], [3, 3, 6, 255], [6, 3, 9, 255]];
+        expect(a.heard.slice(1)).toEqual([`pixels gen.picture 3x2 ${b64(three)}`, 'ok']);
+        // No side: 256 at most, so the whole of it, as it is.
+        a.heard.length = 1;
+        a.say('pixels gen.picture');
+        expect(a.heard.slice(1)).toEqual([`pixels gen.picture 7x4 ${Buffer.from(held).toString('base64')}`, 'ok']);
+        // One whose length is no multiple of three, and a side of 1: its first pixel.
+        a.heard.length = 1;
+        held = picture(5, 1);
+        size = '5x1';
+        a.say('pixels gen.picture 1');
+        expect(a.heard.slice(1)).toEqual([`pixels gen.picture 1x1 ${b64([[0, 0, 0, 255]])}`, 'ok']);
+        a.heard.length = 1;
+        a.say('pixels gen.picture 5');
+        expect(a.heard.slice(1)).toEqual([`pixels gen.picture 5x1 ${Buffer.from(held).toString('base64')}`, 'ok']);
+        // A picture never made: its size alone.
+        a.heard.length = 1;
+        held = new Uint8Array(0);
+        size = '0x0';
+        a.say('pixels gen.picture 16');
+        expect(a.heard.slice(1)).toEqual(['pixels gen.picture 0x0', 'ok']);
+        // What the engine refuses, and a side out of range, which it is not asked.
+        a.heard.length = 1;
+        a.say('pixels saw.audio');
+        expect(a.heard.slice(1)).toEqual(["why saw.audio has the type 'audio', not picture", 'refused']);
+        const asked = fake.asked.length;
+        for (const side of ['0', '1025', 'big', '-3']) {
+            a.heard.length = 1;
+            a.say(`pixels gen.picture ${side}`);
+            expect(a.heard.slice(1)).toEqual(['why the longest side is a number from 1 to 1024', 'refused']);
+        }
+        expect(fake.asked.length).toBe(asked);
+    });
+
     it('says the page’s sound for audio, held while the page has not started it', () => {
         let sound = { ...SOUND, running: false };
         const hub = new WebHub(engine({}), 'w', () => sound);
@@ -274,6 +323,20 @@ describe('WebHub', () => {
         hub.tick(SOUND.rate, SOUND.rate);
         expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
         expect(table.asked.filter((l) => l.startsWith('load'))).toEqual([]);
+        hub.settle();
+        expect(hub.restore('', '', 'node t track\n')).toBeNull();
+    });
+
+    it('does not count a render\'s snapshot as the version that holds a take', () => {
+        const takes = ['pending 1\nok', 'record off\nsong node p midi name="Take 1"\ntook t p.clip p\nok'];
+        const table = engine({ load: 'ok', layout: 'ok', song: 'ok', record: 'record off\nok', takes: () => takes.shift() ?? 'ok', news: 'ok', transport: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND);
+        client(hub).say('transport main record on');
+        hub.settle();
+        hub.tick(SOUND.rate, SOUND.rate);
+        // An export between the take and the step back: its snapshot is kept by no version.
+        hub.settle(false);
+        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
         hub.settle();
         expect(hub.restore('', '', 'node t track\n')).toBeNull();
     });

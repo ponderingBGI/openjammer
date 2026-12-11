@@ -15,7 +15,11 @@
  *   engine said it lacks as `blob` pieces. Nothing else they send reaches the
  *   engine: they can edit the patch, and cannot stop the engine, change its
  *   devices or mute, scan for plugins, open an editor, keep bytes, or write a
- *   kind's files.
+ *   kind's files. Nor can they touch a node that runs a worker here (a
+ *   generator, which reaches the network with this computer's keys and
+ *   plan): an edit that adds one, swaps one in, or sets, wires into,
+ *   unwires or swaps one is not given to the engine, and their page is told
+ *   (`hostOnly` in `coreRemoteRelay.ts`).
  *
  * The link talks to the engine over a second connection of its own, not the
  * page's: the engine passes a merged edit on as `op` lines to every other
@@ -50,12 +54,17 @@ import {
     LINK_VERSION,
     engineLine,
     heldKind,
+    hostOnly,
+    kindBrought,
+    opTarget,
     parseStamped,
     printPeerMessage,
+    printStamp,
     printStamped,
     readPeerMessage,
     stampKey,
     type DropReason,
+    type HostOnly,
     type PeerMessage,
 } from './coreRemoteRelay';
 import { useCoreRemote, writeRemoteSettings, type CoreRemoteStore, type RemoteStatus } from './coreRemoteStore';
@@ -94,6 +103,8 @@ export interface LinkState {
     sent: number;
     /** Edits of this side that could not be sent: a character or a length the link does not carry. */
     unsent: number;
+    /** Edits of this side their engine was not given: only they may make them (a generator of theirs). */
+    notTaken: number;
 }
 
 export interface RemoteLinkOptions {
@@ -119,7 +130,7 @@ export class RemoteLink {
     private readonly options: RemoteLinkOptions;
     private readonly session: CoreSession;
     private readonly channel: PeerChannel;
-    private state: LinkState = { status: 'connecting', detail: null, peerName: null, held: [], dropped: {}, received: 0, sent: 0, unsent: 0 };
+    private state: LinkState = { status: 'connecting', detail: null, peerName: null, held: [], dropped: {}, received: 0, sent: 0, unsent: 0, notTaken: 0 };
     private ended = false;
     /**
      * Every edit seen either way, by document and stamp, as written: an edit
@@ -139,6 +150,11 @@ export class RemoteLink {
     /** Their edits held back, by kind, in the order they came. */
     private readonly heldEdits = new Map<string, Array<Extract<PeerMessage, { type: 'edit' }>>>();
     private readonly allowed = new Set<string>();
+    /** Their nodes whose kind is held back, by id: what they write on one waits with it. */
+    private readonly heldNodes = new Map<string, string>();
+    /** The stamps of this side's edits sent to them, and of those they said they did not take. */
+    private readonly sentStamps = new Set<string>();
+    private readonly notTaken = new Set<string>();
     private kindsAt = 0;
     /** One thing at a time is said to the engine, in the order it came. */
     private queue: Promise<void> = Promise.resolve();
@@ -228,6 +244,7 @@ export class RemoteLink {
             return;
         }
         this.known.set(editKey(layout, edit), written);
+        if (!layout) this.sentStamps.add(stampKey(edit));
         if (!layout && !this.ourHistoryDone) this.ourStamps.add(stampKey(edit));
         this.send({ type: 'edit', layout, edit });
         this.set({ sent: this.state.sent + 1 });
@@ -315,6 +332,14 @@ export class RemoteLink {
                 // Served only if the link is made; nothing is fetched before.
                 else this.earlyAsks.add(message.hash);
                 return;
+            case 'refused': {
+                // Counted once, and only for an edit this side sent them.
+                const stamp = printStamp(message.stamp);
+                if (!this.sentStamps.has(stamp) || this.notTaken.has(stamp)) return;
+                this.notTaken.add(stamp);
+                this.set({ notTaken: this.notTaken.size });
+                return;
+            }
             case 'blob':
                 this.piece(message);
                 return;
@@ -364,6 +389,17 @@ export class RemoteLink {
             return;
         }
         this.later(async () => {
+            const refusal = await this.judge(message);
+            // A write on a node of theirs that waits for its kind to be let through waits with it.
+            const waiting = refusal === 'dormant' ? this.heldNodes.get(opTarget(message.edit.op)?.id ?? '') : undefined;
+            if (waiting) {
+                this.hold(waiting, message);
+                return;
+            }
+            if (refusal) {
+                this.refuse(message, refusal);
+                return;
+            }
             if (this.held(message) && Date.now() - this.kindsAt > KINDS_FRESH_MS) {
                 // A pin made since the kinds were read lets it pass.
                 this.kindsAt = Date.now();
@@ -371,15 +407,62 @@ export class RemoteLink {
             }
             const kind = this.held(message);
             if (kind) {
-                const list = this.heldEdits.get(kind) ?? [];
-                if (list.some((other) => editKey(other.layout, other.edit) === key)) return;
-                list.push(message);
-                this.heldEdits.set(kind, list);
-                this.set({ held: this.heldList() });
+                this.heldNodes.set(opTarget(message.edit.op)!.id, kind);
+                this.hold(kind, message);
                 return;
             }
             await this.merge(message);
         });
+    }
+
+    private hold(kind: string, message: Extract<PeerMessage, { type: 'edit' }>): void {
+        const key = editKey(message.layout, message.edit);
+        const list = this.heldEdits.get(kind) ?? [];
+        if (list.some((other) => editKey(other.layout, other.edit) === key)) return;
+        list.push(message);
+        this.heldEdits.set(kind, list);
+        this.set({ held: this.heldList() });
+    }
+
+    /**
+     * Whether an edit of theirs is this side's person's alone (`hostOnly`),
+     * on this engine's patch as it is now: every edit said before it has been
+     * answered, and the engine tells this connection each op it makes. The
+     * kinds are read again when the edit names one or a port they did not
+     * list, and the inside of a kind made of a patch is read once.
+     */
+    private async judge(message: Extract<PeerMessage, { type: 'edit' }>): Promise<HostOnly | null> {
+        if (message.layout) return null;
+        const op = message.edit.op;
+        const target = opTarget(op);
+        const brought = kindBrought(message.edit);
+        const node = target ? this.session.patch.nodes.get(target.id) : undefined;
+        // The kinds as read may lack a kind added since, or a port shown since (a plugin's, say).
+        const kind = brought ?? node?.kind;
+        const listed = kind === undefined ? undefined : this.session.kinds.get(kind);
+        const ports = op.op === 'node' ? op.sets.map(([port]) => port) : target?.port ? [target.port] : [];
+        const unknown = kind !== undefined && (!listed || ports.some((name) => !listed.in.some((port) => port.name === name)));
+        if (unknown && Date.now() - this.kindsAt > KINDS_FRESH_MS) {
+            this.kindsAt = Date.now();
+            await this.session.loadKinds();
+        }
+        for (const kind of [brought, node?.kind]) if (kind) await this.readInsides(kind, new Set());
+        return hostOnly(message, { patch: this.session.patch, kinds: this.session.kinds, insides: this.session.insides });
+    }
+
+    /** Read the inside of a kind made of a patch, and of the kinds made of a patch in it, that this session has not read. */
+    private async readInsides(kind: string, seen: Set<string>): Promise<void> {
+        if (!this.session.kinds.get(kind)?.patch || seen.has(kind)) return;
+        seen.add(kind);
+        const inside = this.session.insides.get(kind) ?? (await this.session.readInside(kind));
+        for (const node of inside?.patch.nodes.values() ?? []) await this.readInsides(node.kind, seen);
+    }
+
+    /** Keep an edit of theirs from the engine for good, and tell them when it touches a worker. */
+    private refuse(message: Extract<PeerMessage, { type: 'edit' }>, why: HostOnly): void {
+        this.known.set(editKey(message.layout, message.edit), printStamped(message.edit));
+        this.dropped('host-only');
+        if (why === 'worker') this.send({ type: 'refused', stamp: message.edit.stamp, why: 'host-only' });
     }
 
     private held(message: Extract<PeerMessage, { type: 'edit' }>): string | null {
@@ -394,6 +477,12 @@ export class RemoteLink {
         const key = editKey(message.layout, message.edit);
         const written = printStamped(message.edit);
         if (this.known.has(key)) return;
+        // Judged again as it goes: a held edit let through meets the patch as it is now.
+        const refusal = await this.judge(message);
+        if (refusal) {
+            this.refuse(message, refusal);
+            return;
+        }
         this.known.set(key, written);
         const line = engineLine(message);
         if (!line) return;
@@ -409,6 +498,7 @@ export class RemoteLink {
         this.allowed.add(kind);
         const list = this.heldEdits.get(kind) ?? [];
         this.heldEdits.delete(kind);
+        for (const [id, held] of this.heldNodes) if (held === kind) this.heldNodes.delete(id);
         this.set({ held: this.heldList() });
         for (const message of list) this.later(() => this.merge(message));
     }
@@ -631,7 +721,7 @@ export function attachCoreRemote(session: CoreSession, options: AttachRemoteOpti
             (error: unknown) => fail(error, mine),
         );
     };
-    const fresh = () => ({ detail: null, invitation: '', answer: '', peerName: null, held: [], dropped: {}, received: 0, sent: 0, unsent: 0 });
+    const fresh = () => ({ detail: null, invitation: '', answer: '', peerName: null, held: [], dropped: {}, received: 0, sent: 0, unsent: 0, notTaken: 0 });
 
     store.setState({
         invite: async () => {
