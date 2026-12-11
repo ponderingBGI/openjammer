@@ -1827,6 +1827,25 @@ mod tests {
         assert!(told.contains("cannot be played: no RIFF"), "{told}");
     }
 
+    #[test]
+    fn a_sound_of_a_clip_muted_at_load_is_asked_for_when_the_clip_is_unmuted() {
+        let mut s = song_session();
+        let hex = oj_core::hash::hex(&oj_core::hash::of(&tone_wav(1)));
+        let song = format!(
+            "node a audio sound=blob:{hex}:a.wav\nnode bass track\nnode c clip track=\"bass\" source=\"a\" mute=1"
+        );
+        assert!(s.say(&format!("song load\n{song}"), 0).ends_with("ok"));
+        // Muted, it plays nothing, and its sound is not asked for.
+        assert_eq!(s.say("missing", 0), "ok");
+        block(&mut s);
+        assert!(!s.say("told", 0).contains("missing sound:"));
+        // Unmuted, the page is told, and decodes it from the project's own copy.
+        assert!(s.say("song unset c.mute", 0).ends_with("ok"));
+        assert_eq!(s.say("missing", 0), format!("missing sound:{hex}\nok"));
+        block(&mut s);
+        assert!(s.say("told", 0).contains(&format!("missing sound:{hex}")));
+    }
+
     /// A WAV file of `frames` frames of mono 16-bit sound at 48 kHz, each
     /// at half of full scale.
     fn tone_wav(frames: usize) -> Vec<u8> {
