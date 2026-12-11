@@ -10,9 +10,16 @@
  * Make asks for it with the words and shape set in the same edit, and a photo
  * dropped asks for it with nothing set, so nothing runs that was not asked
  * for (`studio.ts`).
+ *
+ * A generator the person has not allowed yet (a worker kind, `"allowed": false`
+ * in the kinds listing) shows Allow where Make is, before anything is pressed,
+ * and nothing is pressed while it is not allowed. In the desktop app Allow asks
+ * the app, which asks the person in the system's own dialog; a yes given to an
+ * Allow pressed with words typed makes the picture at once, as Make would have.
+ * Elsewhere the same place copies the `oj grant` command.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import type { GraphNode } from '../../engine/types';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreValue } from '../../core/useCoreValue';
@@ -20,6 +27,7 @@ import { useCoreJob, useCorePicture } from '../../core/useCorePicture';
 import type { MakeOutcome, Reached } from '../../core/coreJobs';
 import type { Asked } from '../../core/pictureSeries';
 import {
+    allowWorkerFromApp,
     CARD_SIDE,
     claimFailures,
     claimSwap,
@@ -28,6 +36,7 @@ import {
     failureReason,
     formatSeconds,
     generatorKinds,
+    grantCommand,
     shapeOfSize,
     shapeOfText,
     shapeRatio,
@@ -47,6 +56,7 @@ import { splitStoreId } from '../../core/coreGroups';
 import type { SlotPending } from './CorePictureRefs';
 import { useTakeJudgement, useTakes } from '../../core/useCoreTakes';
 import { formatNumber, quoteText, unquoteText, type Kind } from '../../core/protocol';
+import { kindAllowed } from '../../core/studio';
 
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 const numberOf = (value: unknown, otherwise: number) => (typeof value === 'number' && Number.isFinite(value) ? value : otherwise);
@@ -185,6 +195,26 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     // No shapes for a workflow of the person's own that takes no size: they would change nothing.
     const canShape = takesShape(kind, generator, data);
 
+    // ---- allowed: a worker kind runs once the person allowed it
+    const engine = useCoreRuntime((s) => s.engine);
+    // The kinds read again (the engine said `allowed <kind>`) say so at once: a face whose node did not change is not drawn again by itself.
+    const session = binding?.session;
+    const subscribeKinds = useCallback((changed: () => void) => session?.on('kinds', changed) ?? (() => {}), [session]);
+    const listedAllowed = useSyncExternalStore(subscribeKinds, () => session?.kinds.get(kind.id)?.allowed);
+    const notAllowed = !kindAllowed(kind) && listedAllowed !== true;
+    const allowFromApp = notAllowed ? allowWorkerFromApp() : null;
+    // Outside the desktop app: the command that allows it, to copy.
+    const grantLine = notAllowed && !allowFromApp ? grantCommand('', kind.id, engine?.patch) : null;
+    const [allowing, setAllowing] = useState(false);
+    /** The Allow that was pressed with words typed: once allowed, that press makes the picture. */
+    const makeOnAllowed = useRef(false);
+    /** What that press is, when the face presses its own way (Studio's row of takes); else Make. */
+    const afterAllowRef = useRef<(() => void) | null>(null);
+    /** Name the press a yes to Allow makes, for a face that presses its own way (Studio's row of takes). */
+    const pressAfterAllow = useCallback((press: (() => void) | null) => {
+        afterAllowRef.current = press;
+    }, []);
+
     // ---- running and failing
     const [making, setMaking] = useState<number | null>(null);
     const [failure, setFailure] = useState<Failure | null>(null);
@@ -291,7 +321,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
      * asked for (`'answered'` when something kept answered at once, no job).
      */
     const another = async (label = 'Another take'): Promise<boolean | 'answered'> => {
-        if (!binding || !nodeId || !generator.again) return false;
+        if (!binding || !nodeId || !generator.again || notAllowed) return false;
         const edited = bumpTake(label);
         // `if-ok`: when the engine refused the new take, the take before it is not pressed.
         const pressed = press(nodeId, true);
@@ -322,7 +352,8 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     }));
 
     const make = (): Promise<Asked | null> => {
-        if (!binding) return Promise.resolve(null);
+        // Not allowed yet: nothing is pressed (Allow is in Make's place).
+        if (!binding || notAllowed) return Promise.resolve(null);
         if (!hasWords) {
             field.current?.focus();
             return Promise.resolve(null);
@@ -376,6 +407,39 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         });
     };
 
+    /**
+     * Allow, in the desktop app: the app asks the person in the system's own
+     * dialog. With words typed, the yes is the press too: once the kinds say
+     * allowed, the picture is made, with no second press.
+     */
+    const allow = () => {
+        const patch = engine?.patch;
+        if (!allowFromApp || allowing || !patch) return;
+        setAllowing(true);
+        setFailure(null);
+        makeOnAllowed.current = hasWords;
+        void allowFromApp(kind.id, patch)
+            .then(
+                (yes) => {
+                    if (!yes) makeOnAllowed.current = false;
+                },
+                (error: unknown) => {
+                    makeOnAllowed.current = false;
+                    const reason = error instanceof Error ? error.message : String(error);
+                    setFailure({ kind: failureKind(reason), reason, about: kind.id });
+                },
+            )
+            .finally(() => setAllowing(false));
+    };
+    // Allowed now (the engine said so and the kinds were read again): the press that asked for it makes.
+    useEffect(() => {
+        if (notAllowed || !makeOnAllowed.current) return;
+        makeOnAllowed.current = false;
+        if (afterAllowRef.current) afterAllowRef.current();
+        else void make();
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the kind becomes allowed
+    }, [notAllowed]);
+
     const kinds = useCoreRuntime((s) => s.binding?.session.kinds);
     const generators = useMemo(() => generatorKinds(kinds?.values() ?? []), [kinds]);
     const swap = (to: string) => {
@@ -396,7 +460,9 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         event.stopPropagation();
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
-            void make();
+            // Not allowed yet: Enter is Allow, as it is Make once allowed.
+            if (notAllowed) allow();
+            else void make();
         } else if (event.key === 'Escape') {
             setDraft(prompt);
             event.currentTarget.blur();
@@ -540,6 +606,8 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         binding, nodeId, data, driven, prompt, promptFrom, wiredWords,
         // the words
         draft, setDraft, field, onKey, hasWords, makeReady, changed, canReplace,
+        // allowed
+        notAllowed, allow: allowFromApp ? allow : null, allowing, grantLine, pressAfterAllow,
         // the shape
         shape, engineShape, canShape, chooseShape: (next: Shape) => setChosenShape(next === engineShape && !exactSet ? null : next),
         // running

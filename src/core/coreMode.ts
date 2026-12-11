@@ -22,7 +22,7 @@ import { toggleCoreTransport, usePillTransport } from './coreTransport';
 
 export { openCoreMode, startCoreMode } from './coreGraph';
 export { startWebCoreMode } from './web/webCoreMode';
-export { followDesktopEngine } from './desktopEngine';
+export { allowWorkersThroughApp, followDesktopEngine } from './desktopEngine';
 export { carryOldSongWhenLive } from './desktopOldSong';
 export { tauriBridge } from './desktopBridge';
 

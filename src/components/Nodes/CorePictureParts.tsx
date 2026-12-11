@@ -11,8 +11,8 @@ import { Button, dismissHint, getHintState, Hint, IconButton, IconCheck, Menu, M
 import type { GraphNode } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { allowWorkerFromApp, FAILURE_WORDS, familyOf, grantCommand, moreInputs, outsideOf, SHAPES, type Generator, type Shape } from '../../core/corePictures';
-import { FAMILY_GLYPHS, LIVE_GLYPH, MORE_GLYPH, SHAPE_GLYPHS, STOP_GLYPH } from './corePictureGlyphs';
+import { allowHint, allowWorkerFromApp, FAILURE_WORDS, familyOf, grantCommand, moreInputs, outsideOf, SHAPES, type Generator, type Shape } from '../../core/corePictures';
+import { COPY_GLYPH, FAMILY_GLYPHS, LIVE_GLYPH, MORE_GLYPH, SHAPE_GLYPHS, STOP_GLYPH } from './corePictureGlyphs';
 import { isTextInput } from '../../core/projection';
 import type { Kind } from '../../core/protocol';
 import { HINTS, PICTURE_INPUT_HINTS } from '../../hints';
@@ -34,7 +34,9 @@ export function FailurePill({ failure, nodeId }: { failure: Failure; nodeId: str
     const box = useRef<HTMLDivElement>(null);
     const words = FAILURE_WORDS[failure.kind];
     const command = failure.kind === 'grant' ? grantCommand(failure.reason, failure.about, engine?.patch) : null;
-    const allow = failure.kind === 'grant' ? allowWorkerFromApp() : null;
+    const allowWorker = failure.kind === 'grant' ? allowWorkerFromApp() : null;
+    const patch = engine?.patch;
+    const allow = allowWorker && patch ? (kind: string) => allowWorker(kind, patch) : null;
     // The engine's reason names the command; one with the patch added is said after it.
     const hint = command && !failure.reason.includes(command) ? `${failure.reason} ${command}` : failure.reason;
     useEffect(() => {
@@ -171,20 +173,59 @@ export function GeneratorMark({ kind, kinds, onChoose, className }: { kind: Kind
 
 // ---- Make, the shapes, More ----------------------------------------------------------------
 
+/** Outside the desktop app: the command that allows the generator, copied on a click. */
+function CopyGrant({ command }: { command: string }) {
+    const [copied, setCopied] = useState(false);
+    useEffect(() => {
+        if (!copied) return undefined;
+        const timer = setTimeout(() => setCopied(false), 1500);
+        return () => clearTimeout(timer);
+    }, [copied]);
+    return <IconButton
+        className="core-picture-card__make core-picture-card__make--copy"
+        label={HINTS.pictureCopyGrant.hint}
+        hint={{ hint: copied ? 'Copied' : command, explain: HINTS.pictureCopyGrant.explain }}
+        data-picture-copy-grant={command}
+        onClick={() => {
+            void navigator.clipboard?.writeText(command).then(() => setCopied(true), () => undefined);
+        }}
+    >
+        {copied ? <IconCheck size={14} /> : COPY_GLYPH}
+    </IconButton>;
+}
+
 /**
  * Make, or Stop while a job the engine can stop runs (or `stopping` says a
  * row of takes runs), with its live latch at its end where the node can be
  * latched. Not ready, Make stays focusable (aria-disabled), so a keyboard
- * user hears why.
+ * user hears why. A generator not allowed yet shows Allow in Make's place (in
+ * the desktop app), or the command to copy (elsewhere): nothing is pressed.
  */
-export function MakeButton({ maker, onMake, onStop, stopping }: {
-    maker: Pick<PictureMaker, 'canStop' | 'busy' | 'hasWords' | 'makeReady' | 'behind' | 'latched' | 'liveUnkept' | 'canLatch' | 'toggleLive'>;
+export function MakeButton({ maker, kind, onMake, onStop, stopping }: {
+    maker: Pick<PictureMaker, 'canStop' | 'busy' | 'hasWords' | 'makeReady' | 'behind' | 'latched' | 'liveUnkept' | 'canLatch' | 'toggleLive' | 'notAllowed' | 'allow' | 'allowing' | 'grantLine'>;
+    kind: Pick<Kind, 'id' | 'needs' | 'sends' | 'costs'>;
     onMake: () => void;
     onStop: () => void;
     /** Stop shows whatever the job board says: a row of takes between two jobs is still running. */
     stopping?: boolean;
 }) {
-    const { canStop, busy, hasWords, makeReady, behind, latched, liveUnkept, canLatch, toggleLive } = maker;
+    const { canStop, busy, hasWords, makeReady, behind, latched, liveUnkept, canLatch, toggleLive, notAllowed, allow, allowing, grantLine } = maker;
+    if (notAllowed && !canStop && !stopping) {
+        return <div className="core-picture-card__make-group" data-picture-not-allowed>
+            {allow
+                ? <Button
+                    variant="primary"
+                    className="core-picture-card__make"
+                    hint={{ hint: allowHint(kind), keys: 'Enter' }}
+                    aria-disabled={allowing}
+                    onClick={allow}
+                    data-picture-allow
+                >
+                    Allow
+                </Button>
+                : grantLine && <CopyGrant command={grantLine} />}
+        </div>;
+    }
     return <div className="core-picture-card__make-group" data-live={latched || undefined}>
         {canStop || stopping
             ? <Button

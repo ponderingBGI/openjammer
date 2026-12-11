@@ -110,6 +110,18 @@ describe('CoreSession', () => {
         expect(loaded.mock.calls[0]![0].patch.nodes.get('lfo').sets.get('rate')).toBe('2');
     });
 
+    it('reads the kinds again when the engine says a worker was allowed', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'secret', socket: engine.open });
+        await session.connect();
+        const asked = () => engine.doors[0]!.heard.filter((line) => line === 'kinds').length;
+        expect(asked()).toBe(1);
+        // `oj grant` in a terminal, or the desktop app for the person.
+        engine.doors[0]!.say('allowed picture.codex');
+        await settle();
+        expect(asked()).toBe(2);
+    });
+
     it('is turned away with a wrong word and does not knock again', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'wrong', socket: engine.open, maxBackoffMs: 1 });

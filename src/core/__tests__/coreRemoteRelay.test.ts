@@ -7,6 +7,8 @@
  * here (a generator) is the host's alone to add or change.
  */
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
     LIMITS,
@@ -107,6 +109,28 @@ describe('what the other page may send', () => {
         expect(readPeerMessage('live gen on')).toEqual({ ok: false, reason: 'not-allowed' });
         expect(readPeerMessage('stamped 1.0@b - live gen on').ok).toBe(false);
         expect(readPeerMessage('layout stamped 1.0@b - live gen on').ok).toBe(false);
+    });
+
+    it('never passes on anything that could allow a generator here: only this side\'s person allows, in the app\'s own dialog', () => {
+        const patch = '/home/me/Songs/one.oj';
+        for (const line of [
+            'allow picture.codex',
+            `grant picture.codex ${patch}`,
+            `oj grant picture.codex ${patch}`,
+            'allowed picture.codex',
+            `core_allow_worker picture.codex ${patch}`,
+            JSON.stringify({ cmd: 'core_allow_worker', kind: 'picture.codex', patch }),
+        ]) {
+            expect(readPeerMessage(line).ok, line).toBe(false);
+        }
+        expect(readPeerMessage('allow picture.codex')).toEqual({ ok: false, reason: 'not-allowed' });
+        expect(readPeerMessage(`stamped 1.0@b - grant picture.codex ${patch}`).ok).toBe(false);
+        expect(readPeerMessage({ kind: 'picture.codex', patch }).ok).toBe(false);
+        // The link's modules never reach the way the app allows a worker.
+        for (const file of ['coreRemote.ts', 'coreRemoteRelay.ts']) {
+            const source = readFileSync(join(__dirname, '..', file), 'utf8');
+            expect(source, file).not.toMatch(/allowWorkerFromApp|setAllowWorker|core_allow_worker|allowWorkersThroughApp/);
+        }
     });
 
     it('never passes on a workflow import: only this side\'s person adds a kind beside the patch', () => {

@@ -137,6 +137,8 @@ export const HINTS = {
     pictureGenerator: { hint: 'Generator', explain: 'Choose another generator. The words and wires stay.' },
     pictureGrant: { hint: 'Not allowed yet', explain: 'This generator runs a program on this computer. Allow it once with the command, then press Make.' },
     pictureCopy: { hint: 'Copy the command' },
+    pictureAllow: { hint: 'Runs {program} on this computer.' },
+    pictureCopyGrant: { hint: 'Copy the command that allows it', explain: 'This generator runs a program on this computer. Paste the command in a terminal once, then press Enter here.' },
     pictureOut: { hint: 'No picture', explain: 'Wire a picture into it.' },
     // Reference slots, above the words: each is the input socket of one reference.
     pictureRefAdd: { hint: 'Add a reference', keys: 'Enter', explain: 'Drop or paste a photo on the card, or press to choose one. It becomes a Photo node, wired in here.' },

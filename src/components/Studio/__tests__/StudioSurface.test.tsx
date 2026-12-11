@@ -24,6 +24,7 @@ import { useCoreRuntime } from '../../../core/coreRuntime';
 import { CoreValueHub } from '../../../core/coreValues';
 import type { CoreNotice } from '../../../core/coreGraph';
 import { _forgetPicturesForTests } from '../../../core/corePictureFeed';
+import { setAllowWorker } from '../../../core/corePictures';
 import { _forgetJobsForTests, parseJobNews } from '../../../core/coreJobs';
 import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { emptyOverlay, projectGraph, type CoreModel } from '../../../core/projection';
@@ -223,13 +224,48 @@ describe('Studio with no generator yet', () => {
         expect(edits[0]!.lines[0]).toMatch(/^node banana picture\.banana /);
     });
 
-    it('with none allowed, shows the card\'s Allow in the centre before anything is asked', async () => {
+    it('with none allowed, outside the desktop app: the command to copy in Make\'s place, before anything is asked', async () => {
         await studio([], kindsWith({}));
-        const pill = screen.getByRole('button', { name: /Not allowed yet/ });
-        expect(pill.dataset.pictureFailure).toBe('grant');
-        fireEvent.click(pill);
-        expect(document.querySelector('[data-grant-command]')!.textContent).toBe('oj grant picture.codex');
+        expect(screen.queryByRole('button', { name: 'Make' })).toBeNull();
+        const copy = screen.getByRole('button', { name: 'Copy the command that allows it' });
+        expect(copy.dataset.pictureCopyGrant).toBe('oj grant picture.codex');
+        expect(screen.queryByRole('button', { name: /Not allowed yet/ })).toBeNull();
+        fireEvent.change(field(), { target: { value: 'a red boat' } });
+        await act(async () => {
+            fireEvent.keyDown(field(), { key: 'Enter' });
+        });
         expect(applyEdit).not.toHaveBeenCalled();
+    });
+
+    it('with none allowed, in the desktop app: Allow in Make\'s place; after a yes, the Enter that asked adds and makes', async () => {
+        let yes: (allowed: boolean) => void = () => {};
+        const allowWorker = vi.fn(() => new Promise<boolean>((resolve) => {
+            yes = resolve;
+        }));
+        setAllowWorker(allowWorker);
+        useCoreRuntime.setState({ engine: { state: 'running', patch: '/home/me/Songs/one.oj', door: { url: 'ws://127.0.0.1:1', word: 'w' }, pid: 1, restarts: 0 } as never });
+        try {
+            await studio([], kindsWith({}));
+            expect(screen.queryByRole('button', { name: 'Make' })).toBeNull();
+            expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy();
+            fireEvent.change(field(), { target: { value: 'a red boat' } });
+            await act(async () => {
+                fireEvent.keyDown(field(), { key: 'Enter' });
+            });
+            expect(allowWorker).toHaveBeenCalledWith('picture.codex', '/home/me/Songs/one.oj');
+            await act(async () => yes(true));
+            expect(applyEdit).not.toHaveBeenCalled();
+            // The engine says `allowed picture.codex`, and the session reads the kinds again (`kinds`).
+            await act(async () => {
+                serve([], kindsWith({ codex: true }));
+                heard.get('kinds')?.forEach((listener) => listener(session.kinds));
+            });
+            await settle();
+            expect(edits).toHaveLength(1);
+            expect(edits[0]!.lines[0]).toMatch(/^node codex picture\.codex .*prompt="a red boat"/);
+        } finally {
+            setAllowWorker(null);
+        }
     });
 
     it('with no words, Make keeps the keyboard in the field and asks for nothing', async () => {

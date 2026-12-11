@@ -17,7 +17,8 @@ import { useCoreRuntime } from '../coreRuntime';
 import { desktopEngineView, patchName, statusView } from '../coreStatusView';
 import { isDesktopCore, type CoreTarget } from '../coreSwitch';
 import { askDesktopProject, tauriBridge, type DesktopBridge } from '../desktopBridge';
-import { followDesktopEngine, type DesktopEngineStatus, type StampedEngineStatus } from '../desktopEngine';
+import { allowWorkersThroughApp, followDesktopEngine, type DesktopEngineStatus, type StampedEngineStatus } from '../desktopEngine';
+import { allowWorkerFromApp, setAllowWorker } from '../corePictures';
 
 afterEach(() => {
     cleanup();
@@ -161,6 +162,18 @@ describe('the desktop switch and bridge', () => {
         (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen: vi.fn(async () => () => {}) } };
         expect(await askDesktopProject('open')).toBe('/music/set/set.oj');
         expect(invoke).toHaveBeenCalledWith('core_project', { choice: 'open' });
+    });
+
+    it('lets the cards allow a generator through the app, naming only the kind and the patch', async () => {
+        expect(allowWorkerFromApp()).toBeNull();
+        const invoke = vi.fn(async (_command: string, _args?: Record<string, unknown>) => true as unknown);
+        allowWorkersThroughApp({ invoke: invoke as DesktopBridge['invoke'], listen: vi.fn() });
+        try {
+            expect(await allowWorkerFromApp()!('picture.codex', '/music/set/set.oj')).toBe(true);
+            expect(invoke).toHaveBeenCalledWith('core_allow_worker', { kind: 'picture.codex', patch: '/music/set/set.oj' });
+        } finally {
+            setAllowWorker(null);
+        }
     });
 });
 

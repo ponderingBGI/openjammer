@@ -8,8 +8,10 @@
 //! the new door after a restart. The engine stops when the app does.
 //!
 //! The page can ask to open or start a project, which the person chooses in the
-//! system's folder chooser; it never names a path itself.
+//! system's folder chooser; it never names a path itself. It can ask to allow a
+//! generator, which the person answers in the system's own dialog ([`allow`]).
 
+pub mod allow;
 pub mod audio;
 pub mod locate;
 pub mod process;
@@ -781,6 +783,72 @@ fn copy_render(from: &Path, to: &Path) -> Result<(), String> {
     }
     std::fs::copy(from, to).map_err(|e| format!("could not copy to {}: {e}", to.display()))?;
     Ok(())
+}
+
+/// The system's own dialog: drawn by the system, over the app's window, where
+/// no script in the webview can draw or click.
+struct NativeAsk {
+    app: tauri::AppHandle,
+}
+
+impl allow::Ask for NativeAsk {
+    fn ask(&self, dialog: &allow::Dialog) -> bool {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+        let mut shown = self
+            .app
+            .dialog()
+            .message(dialog.message())
+            .title(&dialog.title)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Allow".into(),
+                "Not now".into(),
+            ));
+        if let Some(window) = self.app.get_webview_window("main") {
+            shown = shown.parent(&window);
+        }
+        shown.blocking_show()
+    }
+}
+
+/// Allow a generator (a worker kind) the served engine has, after the person
+/// said yes in the system's dialog. The page names only the kind and the
+/// patch its engine serves; both are checked against the engine this app
+/// started, and the dialog's words come from `oj grant --show --json`. The
+/// answer is whether the kind is allowed now (`false`: the person said no).
+#[tauri::command]
+pub async fn core_allow_worker(
+    app: tauri::AppHandle,
+    kind: String,
+    patch: String,
+) -> Result<bool, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let files = state
+        .files
+        .clone()
+        .ok_or_else(|| state.unavailable.clone().unwrap_or_default())?;
+    let served = state.served();
+    // The environment the engine is started with: the same kinds, the same grants.
+    let env = spec(&files, PathBuf::new(), None, None).env;
+    let ask = NativeAsk { app: app.clone() };
+    tauri::async_runtime::spawn_blocking(move || {
+        let oj = allow::Oj {
+            program: &files.oj,
+            env: &env,
+        };
+        allow::allow(
+            &oj,
+            served.as_deref(),
+            &patch,
+            &kind,
+            &ask,
+            allow::QUICKEST_YES,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Which project to serve next, as the page asks for it.
