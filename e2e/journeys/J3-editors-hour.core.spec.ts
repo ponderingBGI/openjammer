@@ -148,7 +148,7 @@ test('@journey J3 Editor\'s Hour on the core — every edit family converges wit
     await expect.poll(async () => {
         const selection = await page.evaluate(() => (window as unknown as { __openjammerE2E: Bridge }).__openjammerE2E.selection());
         return selection.clipIds;
-    }).toContain(selectedId);
+    }).toEqual([selectedId]);
     const beforeObjectUndo = await snapshot(page);
     await page.keyboard.press('Control+z');
     expect(await snapshot(page)).not.toEqual(beforeObjectUndo);
