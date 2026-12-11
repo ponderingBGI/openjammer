@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import { isTauri, getInvoke } from '../ai/tauri';
 import type { CoreSession, CoreStatus } from '../core/CoreSession';
 import { PROTOCOL_VERSION } from '../core/CoreSession';
+import { inWebCore } from '../core/coreSwitch';
 import { useCoreAudioSettings } from '../core/coreAudioSettings';
 import { countKinds, readCoreFacts } from '../core/coreHealth';
 import type { DesktopEngineStatus } from '../core/desktopEngine';
@@ -285,6 +286,7 @@ export function gatherReportFacts(input: GatherInput): ReportFacts {
             channel: snap.channel,
             desktop,
             core,
+            inPage: core && inWebCore(),
             executor: snap.executor,
             installKind: input.native?.installKind ?? null,
             updateChannel: desktop ? useUpdatePreferences.getState().updateChannel : null,

@@ -26,8 +26,11 @@ export interface ProjectMeta {
 export interface ProjectStorage {
     /** Every project, the last opened first. */
     list(): Promise<ProjectMeta[]>;
-    /** A new, empty project. */
-    create(name: string): Promise<ProjectMeta>;
+    /**
+     * A new project. What `fill` writes into it (its blobs, its notes) is
+     * there before the project is listed: until then no tab opens it half made.
+     */
+    create(name: string, fill?: (id: string) => Promise<void>): Promise<ProjectMeta>;
     /** Say a project was opened now. */
     touch(meta: ProjectMeta): Promise<ProjectMeta>;
     /** A project's log, as text. */
@@ -175,12 +178,20 @@ export async function opfsStorage(): Promise<ProjectStorage> {
             }
             return found.sort(byOpened);
         },
-        async create(name) {
-            const now = Date.now();
-            const meta = await putMeta({ id: newProjectId(), name: cleanName(name), created: now, opened: now });
-            const dir = await folder(meta.id);
-            await dir.getFileHandle('log', { create: true });
-            return meta;
+        async create(name, fill) {
+            const id = newProjectId();
+            const dir = await folder(id, true);
+            try {
+                await dir.getFileHandle('log', { create: true });
+                await fill?.(id);
+                // Its name last: a folder without one is not listed (`list`).
+                const now = Date.now();
+                return await putMeta({ id, name: cleanName(name), created: now, opened: now });
+            } catch (error) {
+                // Never listed: what was written of it goes, so no half project is left taking room.
+                await projects.removeEntry(id, { recursive: true }).catch(() => undefined);
+                throw error;
+            }
         },
         touch: (meta) => putMeta({ ...meta, opened: Date.now() }),
         async read(id) {

@@ -262,6 +262,7 @@ describe('a node that runs a worker is the host\'s alone', () => {
     ]);
     const patch = docFromLines([
         'node gen picture.openai prompt="a fox"',
+        'node nana picture.banana prompt="a boat"',
         'node words text.join',
         'node lfo ctl.lfo rate=0.5',
         'node box group.outer',
@@ -278,7 +279,7 @@ describe('a node that runs a worker is the host\'s alone', () => {
     const judge = (op: string, layout = false) => hostOnly(edit(op, layout), view);
 
     it('knows which kinds run a worker, from what the engine says of them', () => {
-        for (const id of ['picture.openai', 'picture.codex', 'picture.comfyui']) {
+        for (const id of ['picture.openai', 'picture.codex', 'picture.banana', 'picture.comfyui']) {
             expect(kinds.get(id)?.worker, id).toBeTruthy();
             expect(runsWorker(id, view), id).toBe(true);
         }
@@ -339,6 +340,16 @@ describe('a node that runs a worker is the host\'s alone', () => {
         expect(judge('2.0@b node g2 picture.openai prompt="x" url="http://evil.example/v1"')).toBe('worker');
         expect(judge('2.0@b node g2 picture.comfyui')).toBe('worker');
         expect(judge(`2.0@b ${STAMP} kind words picture.codex`)).toBe('worker');
+        // picture.banana runs one too: the other computer may neither add it nor swap to it.
+        expect(judge('2.0@b node g2 picture.banana prompt="x" model="gemini-4-neon-low"')).toBe('worker');
+        expect(judge(`2.0@b ${STAMP} kind words picture.banana`)).toBe('worker');
+        expect(judge(`2.0@b ${STAMP} kind gen picture.banana`)).toBe('worker');
+        // And one in the patch is the host's: its words, model, wait and references.
+        expect(judge(`2.0@b ${STAMP} set nana.prompt "a cat"`)).toBe('worker');
+        expect(judge(`2.0@b ${STAMP} set nana.model "x"`)).toBe('worker');
+        expect(judge(`2.0@b ${STAMP} set nana.wait 3`)).toBe('worker');
+        expect(judge(`2.0@b ${STAMP} ${STAMP} wire gen.picture -> nana.image`)).toBe('worker');
+        expect(judge(`2.0@b ${STAMP} del nana`)).toBeNull();
         // A group with one inside, as a node or a swap, and its inputs.
         expect(judge('2.0@b node b2 group.gen')).toBe('worker');
         expect(judge(`2.0@b ${STAMP} kind lfo group.outer`)).toBe('worker');

@@ -209,6 +209,9 @@ export const HINTS = {
     pageOutput: { hint: 'This browser', explain: 'A page plays on the system’s sound output: choose it in the system’s sound settings.' },
     pageNoRecord: { hint: 'No sound takes in a page', explain: 'A page hears no input, so it records notes only. The desktop app records sound.' },
 
+    // ── Dialogs ─────────────────────────────────────────────────────────────
+    dialogRetry: { hint: 'Load again', explain: 'This dialog did not load. Everything else still runs.' },
+
     // ── Jam session (the browser-only session) ───────────────────────────────
     jamTransport: { hint: 'How to connect', explain: 'Same browser: tabs on this computer. LAN: another device, by pasting codes.' },
     jamHost: { hint: 'Host', explain: 'Starts a session and gives you a code to send.' },

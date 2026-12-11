@@ -1696,3 +1696,52 @@ fn a_large_file_read_beside_the_engine_that_is_damaged_is_said_missing_and_holds
     );
     assert_eq!(takes(), 1);
 }
+
+/// The line of `kinds` for one kind, as the served engine answers it.
+fn kind_line(serving: &Serving, place: &Place, id: &str) -> String {
+    let said = serving.tell(place, "kinds");
+    assert!(said.ok, "{}", said.err);
+    let wanted = format!("kind {{\"id\":\"{id}\",");
+    (said.out.lines())
+        .find(|l| l.starts_with(&wanted))
+        .unwrap_or_else(|| panic!("{id} is not in {}", said.out))
+        .to_string()
+}
+
+#[test]
+fn the_kinds_a_served_engine_keeps_follow_a_grant_a_pin_and_an_edit() {
+    let place = Place::new("kept-kinds");
+    let patch = place.write("k.oj", "node gen test.paint prompt=\"boat\"\n");
+    let serving = Serving::start(&place, &patch);
+    let line = kind_line(&serving, &place, "test.paint");
+    assert_eq!(field(&line, "allowed"), "false", "{line}");
+    assert!(!line.contains("\"pinned\":true"), "{line}");
+    // The answer is kept between requests, and is the same each time.
+    for _ in 0..3 {
+        assert_eq!(kind_line(&serving, &place, "test.paint"), line);
+    }
+
+    // Allowed while it is served: the kept answer says so.
+    assert!(place.oj(&["grant", "test.paint", &patch]).ok);
+    until("kinds says it is allowed", || {
+        field(&kind_line(&serving, &place, "test.paint"), "allowed") == "true"
+    });
+
+    // Pinned from outside the engine: the kept answer says so.
+    let pinned = place.oj(&["pin", &patch]);
+    assert!(pinned.ok, "{} {}", pinned.out, pinned.err);
+    until("kinds says it is pinned", || {
+        kind_line(&serving, &place, "test.paint").contains("\"pinned\":true")
+    });
+
+    // Edited: the new port is in the answer. The edit is a new version,
+    // so it is no longer the one allowed.
+    let manifest = place.dir.join("kinds/test.paint/kind.oj");
+    let edited = MANIFEST.replace("out said", "out other value text\nout said");
+    std::fs::write(&manifest, edited).unwrap();
+    until("kinds says the new port", || {
+        kind_line(&serving, &place, "test.paint").contains("\"name\":\"other\"")
+    });
+    let line = kind_line(&serving, &place, "test.paint");
+    assert_eq!(field(&line, "allowed"), "false", "{line}");
+}

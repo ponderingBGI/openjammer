@@ -370,9 +370,13 @@ pub struct Results {
     looking: HashSet<[u8; 32]>,
     /// The keys the folders did not hold when they were looked for.
     absent: HashSet<[u8; 32]>,
-    /// Keys made beside the engine since, by node (see
-    /// [`Results::make_key`]).
-    keyed: Vec<(String, [u8; 32])>,
+    /// Keys made beside the engine since, by node and the number of the
+    /// ask (see [`Results::make_key`]).
+    keyed: Vec<(String, u64, [u8; 32])>,
+    /// Holds the thread before each key it makes, until told to go on: for
+    /// the tests, which make a key arrive late without timing it.
+    #[cfg(test)]
+    gate: Option<std::sync::mpsc::Receiver<()>>,
 }
 
 impl Results {
@@ -399,9 +403,7 @@ impl Results {
             if self.looking.contains(key) {
                 return Found::Later;
             }
-            if self.keeper.is_none() {
-                self.keeper = Keeper::start();
-            }
+            self.start_keeper();
             let types = types.iter().map(|t| t.to_string()).collect();
             let task = Task::Look(*key, types, self.dir.clone(), self.history.clone());
             if self
@@ -430,8 +432,8 @@ impl Results {
         let answers: Vec<Answer> = keeper.answers.try_iter().collect();
         for answer in answers {
             let (key, found) = match answer {
-                Answer::Keyed(node, key, found) => {
-                    self.keyed.push((node, key));
+                Answer::Keyed(node, serial, key, found) => {
+                    self.keyed.push((node, serial, key));
                     match found {
                         Some(found) => (key, found),
                         None => continue,
@@ -460,13 +462,26 @@ impl Results {
     /// Have a job's key made beside the engine, and its result looked for
     /// (see [`Results::keyed`]). False when there is no thread for it.
     fn make_key(&mut self, ask: KeyAsk) -> bool {
-        if self.keeper.is_none() {
-            self.keeper = Keeper::start();
-        }
+        self.start_keeper();
         let task = Task::Key(Box::new(ask), self.dir.clone(), self.history.clone());
         self.keeper
             .as_ref()
             .is_some_and(|k| k.ask.send(task).is_ok())
+    }
+
+    /// Start the thread beside the engine, unless it runs already.
+    fn start_keeper(&mut self) {
+        if self.keeper.is_some() {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.keeper = Keeper::start(self.gate.take());
+        }
+        #[cfg(not(test))]
+        {
+            self.keeper = Keeper::start();
+        }
     }
 
     /// Hold a result in memory, and let go of the oldest ones when together
@@ -500,9 +515,9 @@ impl Results {
     /// engine when `live`.
     fn put(&mut self, key: [u8; 32], kept: Vec<Kept>, live: bool) {
         self.absent.remove(&key);
-        if let Some(dir) = &self.dir {
-            if live && self.keeper.is_none() {
-                self.keeper = Keeper::start();
+        if let Some(dir) = self.dir.clone() {
+            if live {
+                self.start_keeper();
             }
             let task = Task::Write(dir.clone(), key, kept.clone());
             let handed = live
@@ -511,7 +526,7 @@ impl Results {
                     .as_ref()
                     .is_some_and(|k| k.ask.send(task).is_ok());
             if !handed {
-                write(dir, &key, &kept);
+                write(&dir, &key, &kept);
             }
         }
         self.keep(key, kept);
@@ -549,9 +564,11 @@ fn key_of(identity: &[u8; 32], rate: f32, numbers: &[u32], blobs: &[Blob]) -> [u
 }
 
 /// A job's key to be made beside the engine, and its result looked for in
-/// the folders (unless `look` is false).
+/// the folders (unless `look` is false). `serial` numbers the ask: the
+/// answer is taken only by the ask its node made last.
 struct KeyAsk {
     node: String,
+    serial: u64,
     identity: [u8; 32],
     rate: f32,
     numbers: Vec<u32>,
@@ -569,10 +586,11 @@ enum Task {
     Write(PathBuf, [u8; 32], Vec<Kept>),
 }
 
-/// What [`Keeper`] answers: a job's key for its node (with what the folders
-/// hold for it, when looked for), or what they hold for a key.
+/// What [`Keeper`] answers: a job's key for its node and the number of its
+/// ask (with what the folders hold for it, when looked for), or what they
+/// hold for a key.
 enum Answer {
-    Keyed(String, [u8; 32], Option<Option<Vec<Kept>>>),
+    Keyed(String, u64, [u8; 32], Option<Option<Vec<Kept>>>),
     Found([u8; 32], Option<Vec<Kept>>),
 }
 
@@ -586,7 +604,7 @@ struct Keeper {
 
 impl Keeper {
     /// Start the thread. None when no thread can be made.
-    fn start() -> Option<Keeper> {
+    fn start(#[cfg(test)] gate: Option<std::sync::mpsc::Receiver<()>>) -> Option<Keeper> {
         let (ask, asked) = std::sync::mpsc::channel::<Task>();
         let (answer, answers) = std::sync::mpsc::channel();
         std::thread::Builder::new()
@@ -595,12 +613,16 @@ impl Keeper {
                 for task in asked {
                     let told = match task {
                         Task::Key(ask, dir, history) => {
+                            #[cfg(test)]
+                            if let Some(gate) = &gate {
+                                let _ = gate.recv();
+                            }
                             let key = key_of(&ask.identity, ask.rate, &ask.numbers, &ask.blobs);
                             drop(ask.blobs);
                             let types: Vec<&str> = ask.types.iter().map(String::as_str).collect();
                             let found = (ask.look)
                                 .then(|| look(dir.as_deref(), history.as_deref(), &key, &types));
-                            answer.send(Answer::Keyed(ask.node, key, found))
+                            answer.send(Answer::Keyed(ask.node, ask.serial, key, found))
                         }
                         Task::Look(key, types, dir, history) => {
                             let types: Vec<&str> = types.iter().map(String::as_str).collect();
@@ -810,8 +832,12 @@ pub struct Sandbox {
     /// The jobs that wait for the bytes of a blob, by node.
     lacking: HashSet<String>,
     /// The key of each job node's inputs that is being made beside the
-    /// engine (see [`KeyAsk`]), by node, with the inputs it is made of.
-    keying: HashMap<String, Seen>,
+    /// engine (see [`KeyAsk`]), by node, with the number of its ask and the
+    /// inputs it is made of. Only the answer to that ask is taken: one to
+    /// an earlier ask is for inputs the node had before.
+    keying: HashMap<String, (u64, Seen)>,
+    /// How many keys were asked for beside the engine: each ask's number.
+    key_asks: u64,
     /// The keys made for jobs that are not answered yet, by node, with the
     /// inputs they were made of: not hashed again meanwhile.
     keys: HashMap<String, (Seen, [u8; 32])>,
@@ -898,6 +924,7 @@ impl Sandbox {
             stored_before: Vec::new(),
             lacking: HashSet::new(),
             keying: HashMap::new(),
+            key_asks: 0,
             keys: HashMap::new(),
         })
     }
@@ -2231,10 +2258,13 @@ impl Sandbox {
                 if let Some((_, key)) = made {
                     *key
                 } else {
-                    let asked = self.keying.get(&node).is_some_and(same);
+                    let asked = self.keying.get(&node).is_some_and(|(_, b)| same(b));
                     if !asked {
+                        self.key_asks += 1;
+                        let serial = self.key_asks;
                         let ask = KeyAsk {
                             node: node.clone(),
+                            serial,
                             identity,
                             rate: io.sample_rate,
                             numbers: seen.numbers.clone(),
@@ -2247,7 +2277,7 @@ impl Sandbox {
                             self.keys.insert(node.clone(), (seen.clone(), key));
                             return;
                         }
-                        self.keying.insert(node.clone(), seen);
+                        self.keying.insert(node.clone(), (serial, seen));
                     }
                     return;
                 }
@@ -2572,12 +2602,16 @@ impl Sandbox {
     }
 
     /// Take in the keys made beside the engine since, each for the inputs
-    /// it was asked for.
+    /// it was asked for. A key asked for inputs the node has left since
+    /// (an earlier ask) is let go: the node waits for the one it asked
+    /// last.
     fn take_keys(&mut self) {
         self.results.settle();
-        for (node, key) in std::mem::take(&mut self.results.keyed) {
-            if let Some(seen) = self.keying.remove(&node) {
-                self.keys.insert(node, (seen, key));
+        for (node, serial, key) in std::mem::take(&mut self.results.keyed) {
+            if self.keying.get(&node).is_some_and(|(s, _)| *s == serial) {
+                if let Some((_, seen)) = self.keying.remove(&node) {
+                    self.keys.insert(node, (seen, key));
+                }
             }
         }
     }
@@ -2676,5 +2710,125 @@ mod tests {
         bytes.extend_from_slice(&0u32.to_le_bytes());
         assert_eq!(picture_size(&bytes), Some((0, 0)));
         assert_eq!(picture_size(&[]), Some((0, 0)));
+    }
+
+    /// A plasma job of this seed, as a patch's program.
+    fn plasma(library: &Library, seed: u32) -> Program {
+        let text = format!("node p picture.plasma seed={seed} width=2 height=2\n");
+        let patch = oj_core::Patch::parse_with(&text, &library.specs()).unwrap();
+        oj_core::compile(&patch, &library.specs()).unwrap()
+    }
+
+    /// The jobs that finished since, with the key each was kept under and
+    /// its picture.
+    fn finished(sandbox: &mut Sandbox) -> Vec<([u8; 32], Kept)> {
+        let news = std::mem::take(&mut sandbox.job_news);
+        let done = news.into_iter().filter_map(|news| match news {
+            JobNews::Finished(record) => Some((record.key, record.outputs[0].2.clone())),
+            _ => None,
+        });
+        done.collect()
+    }
+
+    #[test]
+    fn a_key_made_for_inputs_a_node_has_left_is_not_taken_for_the_ones_it_has() {
+        let library = Library::discover(&[crate::kinds::shipped_root()]);
+        // What seed 2 is kept under, and makes, when nothing is late.
+        let mut alone = Sandbox::new(crate::BLOCK).unwrap();
+        alone.keep_news = true;
+        let mut player =
+            crate::play::Player::with_sandbox(plasma(&library, 2), &library, 48_000, alone)
+                .unwrap();
+        player.prime();
+        let wanted = finished(&mut player.sandbox);
+        assert_eq!(wanted.len(), 1);
+
+        // Served: the key of seed 1 is held on its thread while the seed
+        // turns to 2, so that it comes after the node asked for seed 2's.
+        let mut live = Sandbox::new(crate::BLOCK).unwrap();
+        live.live = true;
+        live.keep_news = true;
+        let (go, gate) = std::sync::mpsc::channel();
+        live.results.gate = Some(gate);
+        let mut player =
+            crate::play::Player::with_sandbox(plasma(&library, 1), &library, 48_000, live).unwrap();
+        player.prime();
+        assert_eq!(player.sandbox.key_asks, 1);
+        player.swap(plasma(&library, 2), &library).unwrap();
+        player.prime();
+        assert_eq!(player.sandbox.key_asks, 2);
+        go.send(()).unwrap();
+        go.send(()).unwrap();
+        let made = finish(&mut player);
+        // The job ran once, for seed 2, under seed 2's key.
+        assert_eq!(made.len(), 1, "no job finished");
+        assert_eq!(made[0].0, wanted[0].0, "kept under another input's key");
+        assert!(
+            matches!((&made[0].1, &wanted[0].1), (Kept::Blob(a), Kept::Blob(b)) if a == b),
+            "not seed 2's picture"
+        );
+        // And never again: the answer for seed 1 asks nothing more.
+        for _ in 0..100 {
+            player.prime();
+        }
+        assert!(finished(&mut player.sandbox).is_empty());
+        assert_eq!(player.sandbox.results.ran, 1);
+        assert_eq!(player.sandbox.key_asks, 2);
+    }
+
+    /// The jobs a player finishes once its node's keys can come, the
+    /// first of them within 30 seconds.
+    fn finish(player: &mut crate::play::Player) -> Vec<([u8; 32], Kept)> {
+        let mut made = Vec::new();
+        let until = Instant::now() + Duration::from_secs(30);
+        while made.is_empty() && Instant::now() < until {
+            player.prime();
+            made = finished(&mut player.sandbox);
+            std::thread::yield_now();
+        }
+        made
+    }
+
+    #[test]
+    fn a_late_key_whose_result_is_kept_does_not_answer_for_other_inputs() {
+        let library = Library::discover(&[crate::kinds::shipped_root()]);
+        let mut alone = Sandbox::new(crate::BLOCK).unwrap();
+        alone.keep_news = true;
+        let mut player =
+            crate::play::Player::with_sandbox(plasma(&library, 3), &library, 48_000, alone)
+                .unwrap();
+        player.prime();
+        let wanted = finished(&mut player.sandbox);
+
+        let mut live = Sandbox::new(crate::BLOCK).unwrap();
+        live.live = true;
+        live.keep_news = true;
+        let (go, gate) = std::sync::mpsc::channel();
+        live.results.gate = Some(gate);
+        let mut player =
+            crate::play::Player::with_sandbox(plasma(&library, 1), &library, 48_000, live).unwrap();
+        // Seeds 1 and 2 are made and kept.
+        for seed in [1, 2] {
+            player.swap(plasma(&library, seed), &library).unwrap();
+            go.send(()).unwrap();
+            assert_eq!(finish(&mut player).len(), 1);
+        }
+        // Back to seed 1, whose result is kept, and on to 3 before its key
+        // comes: seed 1's key is not taken for seed 3.
+        player.swap(plasma(&library, 1), &library).unwrap();
+        player.prime();
+        player.swap(plasma(&library, 3), &library).unwrap();
+        player.prime();
+        go.send(()).unwrap();
+        go.send(()).unwrap();
+        let made = finish(&mut player);
+        assert_eq!(made.len(), 1, "no job finished");
+        assert_eq!(made[0].0, wanted[0].0, "answered under another input's key");
+        assert!(
+            matches!((&made[0].1, &wanted[0].1), (Kept::Blob(a), Kept::Blob(b)) if a == b),
+            "not seed 3's picture"
+        );
+        assert_eq!(player.sandbox.results.ran, 3);
+        assert_eq!(player.sandbox.key_asks, 4);
     }
 }

@@ -42,6 +42,9 @@ const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 /** The kind on the generator contract (plan section 1), as the engine says it (`picture.codex`, from its own branch). */
 const CODEX: Kind = KINDS.get('picture.codex')!;
 
+/** The Gemini generator on the same contract, as the engine says it. */
+const BANANA: Kind = KINDS.get('picture.banana')!;
+
 const pixelsOf = (width: number, height: number, fill: number) => Buffer.from(new Uint8Array(width * height * 4).fill(fill)).toString('base64');
 
 describe('reading pixels', () => {
@@ -97,7 +100,7 @@ describe('generators, by their ports', () => {
     });
 
     it('lists the generators by family, and names each as a person knows it', () => {
-        expect(generatorKinds(KINDS.values()).map((kind) => kind.id)).toEqual(['picture.codex', 'picture.comfyui', 'picture.openai']);
+        expect(generatorKinds(KINDS.values()).map((kind) => kind.id)).toEqual(['picture.codex', 'picture.comfyui', 'picture.banana', 'picture.openai']);
         expect(familyOf('picture.codex').name).toBe('ChatGPT');
         expect(familyOf('picture.banana').name).toBe('Gemini');
         expect(familyOf('picture.comfyui').name).toBe('ComfyUI');
@@ -105,7 +108,9 @@ describe('generators, by their ports', () => {
         expect(familyOf('my.painter')).toEqual({ name: 'Painter', glyph: 'frame' });
         // In menus a generator is a Picture, by its family; on the canvas, "Picture" alone.
         expect(kindTitle(CODEX)).toBe('Picture · ChatGPT');
-        expect(kindTitle({ ...CODEX, id: 'picture.banana' })).toBe('Picture · Gemini');
+        expect(kindTitle(BANANA)).toBe('Picture · Gemini');
+        expect(familyOf(BANANA.id)).toEqual({ name: 'Gemini', glyph: 'spark' });
+        expect(genericDefinition(BANANA).name).toBe('Picture');
         expect(genericDefinition(CODEX).name).toBe('Picture');
     });
 
@@ -127,6 +132,18 @@ describe('generators, by their ports', () => {
         expect(['square', 'wide', 'tall'].map(shapeOfText)).toEqual(['square', 'wide', 'tall']);
         // Only the four pictures show as sockets; the rest is on the card or under More.
         expect(CODEX.in.filter((port) => inputShown(CODEX.id, 'gen', port.name, () => undefined, CODEX)).map((port) => port.name)).toEqual(['image', 'image2', 'image3', 'image4']);
+    });
+    it('reads picture.banana as the engine gives it: the same contract as picture.codex', () => {
+        const banana = generatorOf(BANANA)!;
+        expect(banana).toMatchObject({ job: true, shape: { name: 'shape', type: 'text', default: 'square' }, take: { name: 'take' }, again: { name: 'take' }, said: { name: 'said' } });
+        expect(banana.width).toBeUndefined();
+        expect([...banana.drawn].sort()).toEqual(['prompt', 'shape', 'take']);
+        expect(banana.images.map((port) => port.name)).toEqual(['image', 'image2', 'image3', 'image4']);
+        expect(moreInputs(BANANA, banana).map((port) => port.name)).toEqual(['model', 'wait']);
+        expect(categoryOf(BANANA)).toBe('picture');
+        expect(shapeSize(banana, 'tall')).toBeNull();
+        expect(BANANA.in.filter((port) => inputShown(BANANA.id, 'gen', port.name, () => undefined, BANANA)).map((port) => port.name)).toEqual(['image', 'image2', 'image3', 'image4']);
+        expect(hiddenInputCount(BANANA.id, [], BANANA)).toBe(BANANA.in.length - 4);
     });
 });
 
@@ -493,6 +510,9 @@ describe('where a generator sends the words', () => {
     it('says the service and the plan, from the kind\'s sends and costs', () => {
         const codex = (shipped as Kind[]).find((kind) => kind.id === 'picture.codex')!;
         expect(outsideOf(codex)).toBe('Sends to OpenAI. Uses your plan.');
+        const banana = (shipped as Kind[]).find((kind) => kind.id === 'picture.banana')!;
+        expect(outsideOf(banana)).toBe('Sends to Google. Uses your plan.');
+        expect(serviceName('google')).toBe('Google');
         expect(outsideOf({ sends: ['openai'] })).toBe('Sends to OpenAI.');
         expect(outsideOf({ costs: 'attempt' })).toBe('Uses your plan.');
         expect(outsideOf({ sends: ['openai', 'example.net'] })).toBe('Sends to OpenAI and example.net.');

@@ -40,6 +40,10 @@
     position: relative;
     width: 100%;
     max-height: 420px;
+    /* A tall picture capped in height narrows the frame with it, so the
+       picture fills it instead of standing between two bars. */
+    max-width: calc(420px * var(--picture-ratio, 1));
+    margin-inline: auto;
     border-radius: var(--radius-md);
     overflow: hidden;
     background: var(--bg-tertiary);

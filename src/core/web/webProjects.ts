@@ -122,6 +122,8 @@ export interface StartNote {
     summary: string;
     /** The song beside the patch, as a song file holds it. */
     song?: string;
+    /** Made of this browser's old song (`webImportOld.ts`): kept with the project, so it holds where local storage cannot. */
+    oldSong?: true;
 }
 
 export function startText(note: StartNote): string {
@@ -158,6 +160,7 @@ export function readStart(text: string): StartNote | null {
         if (typeof note.patch !== 'string' || typeof note.layout !== 'string') return null;
         const start: StartNote = { patch: note.patch, layout: note.layout, summary: typeof note.summary === 'string' ? note.summary.slice(0, 40) : 'Imported' };
         if (typeof note.song === 'string' && note.song) start.song = note.song;
+        if (note.oldSong === true) start.oldSong = true;
         return start;
     } catch {
         return null;

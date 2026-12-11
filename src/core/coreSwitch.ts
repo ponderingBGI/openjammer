@@ -1,13 +1,17 @@
 /**
  * The switch that puts the interface on the new core.
  *
- * Off by default. On with `?core=1` in the page's address, which also names the
- * engine's WebSocket door: `?core=1&engine=127.0.0.1:41234#<word>`. The word
+ * `?core=1` in the page's address puts it on an engine on the computer and
+ * names its WebSocket door: `?core=1&engine=127.0.0.1:41234#<word>`. The word
  * goes after `#`, as in the link `oj canvas` prints, because a browser keeps
  * the fragment to itself (it is never sent to a server or kept in a referrer).
  *
  * `?core=web` runs the engine in the page itself (`web/webCore.ts`): no
- * engine on the computer, no door to name.
+ * engine on the computer, no door to name. It is also what a browser page
+ * with no `?core=` runs, when the build holds the engine for a page
+ * (`__OJ_CORE_WEB_STAGED__`, set by `vite.config.ts` when `public/core-web`
+ * was staged). A build without it, the desktop app, `?core=old` and any
+ * other word run the old engine.
  *
  * A leaf module with no imports, so the graph store can ask it while it is
  * being created, before anything else has loaded.
@@ -39,9 +43,36 @@ export function readCoreTarget(location: { search: string; hash: string }): Core
     return { url: `ws://${url.host}`, word };
 }
 
-/** Whether the engine runs in this page (`?core=web`) rather than behind a door. */
-export function isWebCore(location: { search: string }): boolean {
-    return new URLSearchParams(location.search).get('core') === 'web';
+/** The engine a page runs: the old one, the one in the page, or one behind a door. */
+export type PageEngine = 'old' | 'web' | 'served';
+
+/** What decides the default: whether the build holds the engine for a page, and whether this is the desktop app. */
+export interface PageDefaults {
+    staged: boolean;
+    desktopApp: boolean;
+}
+
+function stagedInBuild(): boolean {
+    return typeof __OJ_CORE_WEB_STAGED__ === 'boolean' && __OJ_CORE_WEB_STAGED__;
+}
+
+/** The desktop app's webview: its globals are there before any script of the page runs. */
+function inDesktopApp(): boolean {
+    return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+}
+
+/** The engine an address runs. With no `?core=`: the page's own in a browser, when the build holds it. */
+export function pageEngine(location: { search: string }, defaults: PageDefaults = { staged: stagedInBuild(), desktopApp: inDesktopApp() }): PageEngine {
+    const core = new URLSearchParams(location.search).get('core');
+    if (core === '1') return 'served';
+    if (core === 'web') return 'web';
+    if (core === null && defaults.staged && !defaults.desktopApp) return 'web';
+    return 'old';
+}
+
+/** Whether the engine runs in this page (`?core=web`, or the default) rather than behind a door. */
+export function isWebCore(location: { search: string }, defaults?: PageDefaults): boolean {
+    return pageEngine(location, defaults) === 'web';
 }
 
 /** Whether this page runs its own engine, now. */
@@ -69,8 +100,7 @@ let cached: boolean | undefined;
 /** Whether this page runs on the new core. Read once: the switch never flips while the page lives. */
 export function isCoreMode(): boolean {
     if (cached === undefined) {
-        const core = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('core');
-        cached = core === '1' || core === 'web';
+        cached = typeof window !== 'undefined' && pageEngine(window.location) !== 'old';
     }
     return cached;
 }

@@ -13,12 +13,14 @@
  * Messages, from the main thread:
  *   { type: 'decode', id, engine, hash, bytes }    `engine` only with the first
  *   { type: 'render', engine, job }                one render per worker; ended by terminate()
+ *   { type: 'kinds', engine, kinds }               what the kinds are, before a project opens (`engineKinds`)
  * and to it:
  *   { type: 'decoded', id, line, sound } | { type: 'decoded', id, why }
+ *   { type: 'kinds', answer } | { type: 'kinds', why }
  *   RenderNews (`webRenderJob.ts`)
  */
 
-import { WebEngine, type DecodedSound } from './webEngine';
+import { WebEngine, kindsAnswer, type DecodedSound, type WebKind } from './webEngine';
 import { runRender, type RenderJob, type RenderNews } from './webRenderJob';
 
 interface WorkerScope {
@@ -36,9 +38,15 @@ for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'WebSocketStream', '
     }
 }
 
-type Message = { type: 'decode'; id: number; engine?: ArrayBuffer; hash: string; bytes: Uint8Array } | { type: 'render'; engine: ArrayBuffer; job: RenderJob };
+type Message =
+    | { type: 'decode'; id: number; engine?: ArrayBuffer; hash: string; bytes: Uint8Array }
+    | { type: 'render'; engine: ArrayBuffer; job: RenderJob }
+    | { type: 'kinds'; engine: ArrayBuffer; kinds: WebKind[] };
 
 export type Decoded = { type: 'decoded'; id: number; line: string; sound: DecodedSound } | { type: 'decoded'; id: number; why: string };
+
+/** The engine's `kinds` answer, or why there is none. */
+export type KindsSaid = { type: 'kinds'; answer: string } | { type: 'kinds'; why: string };
 
 let engine: WebEngine | null = null;
 
@@ -53,11 +61,14 @@ scope.onmessage = (event) => {
             else scope.postMessage({ type: 'decoded', id: data.id, ...decoded } satisfies Decoded, [decoded.sound.samples.buffer]);
         } else if (data.type === 'render') {
             runRender(new WebEngine(data.engine), data.job, (news, transfer) => scope.postMessage(news, transfer ?? []));
+        } else if (data.type === 'kinds') {
+            scope.postMessage({ type: 'kinds', answer: kindsAnswer(data.engine, data.kinds) } satisfies KindsSaid);
         }
     } catch (error) {
         // A trap is most often memory the engine could not grow: a song's sounds, decoded, past what a page holds.
         const why = error instanceof WebAssembly.RuntimeError ? `the engine stopped (${error.message}); a long song's sounds may need more memory than a page has` : error instanceof Error ? error.message : String(error);
         if (data.type === 'decode') scope.postMessage({ type: 'decoded', id: data.id, why } satisfies Decoded);
+        else if (data.type === 'kinds') scope.postMessage({ type: 'kinds', why } satisfies KindsSaid);
         else scope.postMessage({ type: 'failed', why, notes: [] } satisfies RenderNews);
     }
 };

@@ -317,6 +317,13 @@ export function reasons(answer: string): string[] {
     return answer.split('\n').filter((line) => line.startsWith('why ')).map((line) => line.slice(4));
 }
 
+/** The engine's `kinds` answer for these kinds, from an engine of its own: only their manifests and the patches inside are loaded, no module runs. */
+export function kindsAnswer(engine: ArrayBuffer, kinds: readonly WebKind[]): string {
+    const asked = new WebEngine(engine);
+    asked.loadKinds(kinds.map(({ id, manifest, inside }) => ({ id, manifest, ...(inside !== undefined ? { inside } : {}) })));
+    return asked.say('kinds');
+}
+
 /** What a {@link GuardedEngine} runs: a {@link WebEngine}, or a stand-in in tests. */
 export interface RunsBlocks {
     say(text: string): string;

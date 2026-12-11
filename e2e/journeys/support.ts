@@ -1,5 +1,13 @@
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
 
+/**
+ * The page on the OLD engine. A browser page with no `?core=` runs the engine
+ * in the page when the build holds it (`src/core/coreSwitch.ts`), and this
+ * suite's build does when `public/core-web` is staged; the old engine's specs
+ * ask for it by name until it is deleted, with them.
+ */
+export const OLD_ENGINE_PAGE = '/?core=old';
+
 /** The onboarding overlay, addressed by the question it is asking. */
 const ONBOARDING = /made music with a computer before/i;
 
@@ -45,7 +53,7 @@ export async function bootApp(page: Page, options: BootOptions = {}): Promise<vo
         });
     }
 
-    await page.goto('/');
+    await page.goto(OLD_ENGINE_PAGE);
     await expect(page.locator('#root')).not.toBeEmpty();
     if (!skipOnboarding) return;
 
