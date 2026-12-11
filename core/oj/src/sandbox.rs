@@ -86,10 +86,12 @@ impl wasmtime::ResourceLimiter for Limits {
 /// How often the watchdog ticks. A kind stuck for two ticks is stopped.
 const TICK: Duration = Duration::from_millis(50);
 
-/// How long a node's inputs must stay as they are, after its running job
-/// was stopped because they changed, before the job for them is asked: a
-/// worker is not started again at every tick of a moving slider.
-const COOLING: Duration = Duration::from_millis(250);
+/// How long the inputs of a live node (`live <node> on`) must stay as they
+/// are before the engine presses it by itself. Longer than the gap between
+/// two keys of someone typing (about 100 to 300 ms) and than a slider's
+/// ticks, so that a word or a drag asks one job at its end; short enough
+/// that the job seems to follow the hand once it rests.
+pub const LIVE_PAUSE: Duration = Duration::from_millis(600);
 
 struct Loaded {
     memory: Memory,
@@ -413,6 +415,14 @@ struct Arm {
     told: bool,
     /// When it was pressed.
     since: Instant,
+    /// The jobs above it that the same press armed: it runs once they are
+    /// done, with what they made, and is let go when one of them fails, is
+    /// stopped or is let go.
+    after: Vec<String>,
+    /// Which of its inputs come from those jobs (numbers, then blobs, in
+    /// the order of [`Seen`]): they may change before it runs, the others
+    /// may not.
+    loose: (Vec<bool>, Vec<bool>),
 }
 
 /// The inputs a job node last ran with, to see cheaply that nothing changed.
@@ -886,9 +896,6 @@ pub struct Sandbox {
     job_ports: HashMap<String, JobPorts>,
     /// Jobs that wait for their worker, by node.
     queued: HashMap<String, Queued>,
-    /// Nodes whose job was stopped because their inputs changed: the next
-    /// job is asked once the inputs have stayed as they are until then.
-    cooling: HashMap<String, (Instant, Seen)>,
     /// In [`Sandbox::once`] mode, the nodes each job comes after: a job is
     /// not run when one of them failed or was stopped.
     pub upstream: HashMap<String, Vec<String>>,
@@ -934,6 +941,31 @@ pub struct Sandbox {
     /// The nodes whose last job, for the inputs they last ran with, failed
     /// or was stopped: a press runs them again.
     unfinished: HashSet<String>,
+    /// For each node of the program, by its index: the nodes that read
+    /// what it gives, by their index (a wire is a slot one writes and the
+    /// others read).
+    feeds: Vec<Vec<u32>>,
+    /// For each node, by its index, and each of its inputs: the node that
+    /// gives it, if a node does.
+    given_by: Vec<Vec<Option<u32>>>,
+    /// For each node, by its index: the workers' jobs above it.
+    jobs_above: Vec<Vec<u32>>,
+    /// The nodes waiting for jobs above them that the same press armed
+    /// (see [`Arm::after`]): said `waiting`, busy.
+    behind: HashSet<String>,
+    /// How the last job of each node armed by a press ended, or what its
+    /// press came to without a job: well (it made, or a kept result or its
+    /// outputs answered) or not. The nodes after it read this.
+    ended: HashMap<String, bool>,
+    /// The live nodes: each is pressed by the engine itself once its inputs
+    /// changed and then stayed as they are for [`LIVE_PAUSE`]. Set by the
+    /// host only (`live <node> on`), never by the patch.
+    pub latched: HashSet<String>,
+    /// For each live node: since when its inputs are as they are now.
+    still: HashMap<String, (Instant, Seen)>,
+    /// Tests: time moved on by hand, for the pause of live nodes.
+    #[cfg(test)]
+    clock: Duration,
     /// Tests: every worker kind is taken as allowed, with no grants file
     /// (which is the whole process's).
     #[cfg(test)]
@@ -1010,7 +1042,6 @@ impl Sandbox {
             kind_of: Vec::new(),
             job_ports: HashMap::new(),
             queued: HashMap::new(),
-            cooling: HashMap::new(),
             upstream: HashMap::new(),
             ended_badly: HashSet::new(),
             silenced: Vec::new(),
@@ -1027,6 +1058,15 @@ impl Sandbox {
             armed: HashMap::new(),
             pressed: Vec::new(),
             unfinished: HashSet::new(),
+            feeds: Vec::new(),
+            given_by: Vec::new(),
+            jobs_above: Vec::new(),
+            behind: HashSet::new(),
+            ended: HashMap::new(),
+            latched: HashSet::new(),
+            still: HashMap::new(),
+            #[cfg(test)]
+            clock: Duration::ZERO,
             #[cfg(test)]
             allow_workers: false,
         })
@@ -1260,9 +1300,12 @@ impl Sandbox {
         let waiting: HashSet<&str> = workers_now.iter().map(|(_, node)| *node).collect();
         self.queued
             .retain(|node, _| waiting.contains(node.as_str()));
-        self.cooling
-            .retain(|node, _| waiting.contains(node.as_str()));
         self.held.retain(|node, _| waiting.contains(node.as_str()));
+        self.behind.retain(|node| waiting.contains(node.as_str()));
+        self.ended.retain(|node, _| waiting.contains(node.as_str()));
+        self.latched.retain(|node| here.contains(node.as_str()));
+        self.still.retain(|node, _| waiting.contains(node.as_str()));
+        self.wires(program);
         self.unfinished.retain(|node| here.contains(node.as_str()));
         // A press for a node that is gone, or no longer a worker's job,
         // comes to nothing, and whoever pressed hears so.
@@ -1818,6 +1861,14 @@ impl Sandbox {
             Some(_) => true,
             None => false,
         };
+        if unpressed {
+            // The jobs after it that the same press armed are let go.
+            self.ended.insert(node.to_string(), false);
+        }
+        // It waited for the jobs above it: no longer busy.
+        if self.behind.remove(node) {
+            self.settle.insert(node.to_string());
+        }
         let running = (0..self.worked.len()).find(|&w| {
             (self.worked[w].job.as_ref()).is_some_and(|j| j.node == node && j.stopped.is_none())
         });
@@ -1827,7 +1878,7 @@ impl Sandbox {
         }
         let at = self.node_ids.iter().position(|n| n == node);
         let kind = at.map(|at| self.kind_of.get(at).cloned().unwrap_or_default());
-        if unpressed && !self.cooling.contains_key(node) && !self.queued.contains_key(node) {
+        if unpressed && !self.queued.contains_key(node) {
             let kind = kind.unwrap_or_default();
             self.news(JobNews::Stopped {
                 node: node.to_string(),
@@ -1837,14 +1888,10 @@ impl Sandbox {
             });
             return Ok(kind);
         }
-        // A job that waits for its inputs to stay still, or for its worker,
-        // is not asked.
-        let waiting = (self.cooling.remove(node).map(|(_, seen)| seen))
-            .or_else(|| self.queued.remove(node).map(|q| q.seen));
-        if let Some(seen) = waiting {
-            self.queued.remove(node);
+        // A job that waits for its worker is not asked.
+        if let Some(seen) = self.queued.remove(node).map(|q| q.seen) {
             self.seen.insert(node.to_string(), seen);
-            self.unfinished.insert(node.to_string());
+            self.ends_badly(node);
             self.settle.insert(node.to_string());
             let kind = kind.unwrap_or_default();
             self.news(JobNews::Stopped {
@@ -1880,59 +1927,264 @@ impl Sandbox {
         }
     }
 
-    /// Press a node (`make <node>`): run its job for the inputs it has at
-    /// its next run, which come after every edit asked before the press.
-    /// A node whose kind costs a run waits for this in a served patch; a
-    /// press also runs again a job that failed or was stopped. What it
-    /// came to is put in [`Sandbox::pressed`] once the node has run: a
-    /// press whose inputs change before a job begins is let go, and one
-    /// for inputs a job runs for already, or that the node's outputs are
-    /// for, begins nothing. Refused, with why, for a node that is no
-    /// worker's job.
-    pub fn press(&mut self, node: &str) -> Result<(), String> {
-        let Some(at) = self.node_ids.iter().position(|n| n == node) else {
-            return Err(format!("there is no node '{node}'"));
-        };
-        match self.plan.get(at).copied() {
-            Some(Plan {
-                target: Target::Worker(_),
-                job: true,
-                ..
-            }) => {}
-            Some(Plan {
-                target: Target::NotAllowed(r),
-                job: true,
-                ..
-            }) => {
-                let why = self.refusals.get(r).cloned().unwrap_or_default();
-                return Err(format!(
-                    "node '{node}' is not made: its kind is not allowed on this computer yet ({why})"
-                ));
+    /// Which node reads which: [`Sandbox::feeds`] and [`Sandbox::given_by`].
+    fn wires(&mut self, program: &Program) {
+        let count = program.nodes.len();
+        let mut gives: Vec<(Slot, u32)> = Vec::new();
+        for step in program.all_steps() {
+            gives.extend(step.outs.iter().map(|slot| (*slot, step.node)));
+        }
+        self.feeds = vec![Vec::new(); count];
+        self.given_by = vec![Vec::new(); count];
+        for step in program.all_steps() {
+            let from: Vec<Option<u32>> = (step.ins.iter())
+                .map(|input| {
+                    let giver = gives.iter().find(|(slot, _)| *slot == input.slot);
+                    giver
+                        .map(|(_, node)| *node)
+                        .filter(|node| *node != step.node)
+                })
+                .collect();
+            for giver in from.iter().flatten() {
+                let readers = &mut self.feeds[*giver as usize];
+                if !readers.contains(&step.node) {
+                    readers.push(step.node);
+                }
             }
-            Some(plan) if plan.job => {
-                return Err(format!(
-                    "node '{node}' is a job of a kind that runs in the sandbox: it costs nothing and \
-                     runs by itself when its inputs change, so there is nothing to press"
-                ));
-            }
-            _ => {
-                return Err(format!(
-                    "node '{node}' is not a job: only a job is made by a press"
-                ));
+            self.given_by[step.node as usize] = from;
+        }
+        self.jobs_above = vec![Vec::new(); count];
+        let jobs: Vec<usize> = (0..count).filter(|at| self.worker_job(*at)).collect();
+        for job in jobs {
+            for below in self.reach(job as u32).into_iter().skip(1) {
+                self.jobs_above[below as usize].push(job as u32);
             }
         }
-        // Pressed again before the first came to anything: one press, for
-        // the inputs the node has at its next run.
+    }
+
+    /// Which inputs of a node come from the jobs `after` (or from nodes
+    /// they reach): numbers, then blobs, in the order of [`Seen`].
+    fn loose_of(&self, step: &Step, after: &[String]) -> (Vec<bool>, Vec<bool>) {
+        let mut from: Vec<u32> = Vec::new();
+        for up in after {
+            if let Some(at) = self.node_ids.iter().position(|n| n == up) {
+                from.extend(self.reach(at as u32));
+            }
+        }
+        let givers = self.given_by.get(step.node as usize);
+        let (mut numbers, mut blobs) = (Vec::new(), Vec::new());
+        for (i, input) in step.ins.iter().enumerate() {
+            let giver = givers.and_then(|g| g.get(i)).copied().flatten();
+            let loose = giver.is_some_and(|g| from.contains(&g));
+            match input.slot {
+                Slot::Value(_) => numbers.push(loose),
+                Slot::Colour(_) => numbers.extend([loose; 4]),
+                Slot::Blob(_) => blobs.push(loose),
+                Slot::Stream(_) | Slot::Event(_) => {}
+            }
+        }
+        (numbers, blobs)
+    }
+
+    /// The engine's own press of a live node: once its inputs differ from
+    /// those it last ran with (or its running job's) and stayed as they
+    /// are for [`LIVE_PAUSE`], with no job above it under way (that would
+    /// change them again). Each change starts the pause again, so typing
+    /// asks one job, at its end. A job that failed is not run again by
+    /// itself: its inputs are those it last ran with.
+    fn live_press(
+        &mut self,
+        node: &str,
+        at: u32,
+        seen: &Seen,
+        running: Option<(usize, bool, bool)>,
+        same: &dyn Fn(&Seen) -> bool,
+    ) {
+        let changed = match running {
+            Some((_, false, for_these)) => !for_these,
+            _ => {
+                !self.seen.get(node).is_some_and(same)
+                    && !self.queued.get(node).is_some_and(|q| same(&q.seen))
+            }
+        };
+        let above = (self.jobs_above.get(at as usize).into_iter().flatten())
+            .any(|up| self.under_way(&self.node_ids[*up as usize]));
+        if !changed || above {
+            self.still.remove(node);
+            return;
+        }
+        let now = self.now();
+        let since = match self.still.get(node) {
+            Some((since, before)) if same(before) => *since,
+            _ => {
+                self.still.insert(node.to_string(), (now, seen.clone()));
+                now
+            }
+        };
+        if now.duration_since(since) < LIVE_PAUSE {
+            return;
+        }
+        self.still.remove(node);
+        self.ended.remove(node);
+        // Nobody waits for what it comes to: it is said as job news.
         self.armed.insert(
             node.to_string(),
             Arm {
                 seen: None,
                 lacked: false,
-                told: false,
+                told: true,
                 since: Instant::now(),
+                after: Vec::new(),
+                loose: (Vec::new(), Vec::new()),
             },
         );
+    }
+
+    /// The nodes `node` reaches through its wires, itself first, by index.
+    fn reach(&self, node: u32) -> Vec<u32> {
+        let mut found = vec![node];
+        let mut at = 0;
+        while let Some(&next) = found.get(at) {
+            at += 1;
+            for &reader in self.feeds.get(next as usize).into_iter().flatten() {
+                if !found.contains(&reader) {
+                    found.push(reader);
+                }
+            }
+        }
+        found
+    }
+
+    /// Whether node `at` is a worker's job: in a served patch, one that
+    /// waits for a press.
+    fn worker_job(&self, at: usize) -> bool {
+        matches!(
+            self.plan.get(at),
+            Some(Plan {
+                target: Target::Worker(_),
+                job: true,
+                ..
+            })
+        )
+    }
+
+    /// Press a node (`make <node>`): a confirm at that node, which flows
+    /// on through its wires. Every worker's job it reaches (itself too, if
+    /// it is one) is armed for the inputs it has at its next run, which
+    /// come after every edit asked before the press; a job below another
+    /// one the press armed waits for it, and runs once with what it made.
+    /// A press also runs again a job that failed or was stopped. What each
+    /// press came to is put in [`Sandbox::pressed`] once its node has run:
+    /// a press whose inputs change before a job begins is let go, and one
+    /// for inputs a job runs for already, or that the node's outputs are
+    /// for, begins nothing. Returns the jobs armed, nearest first (none
+    /// when no worker's job is below the node); refused, with why, for a
+    /// node that is not there or a job whose kind is not allowed yet.
+    pub fn press(&mut self, node: &str) -> Result<Vec<String>, String> {
+        // A node of a kind made of a patch is the nodes inside it.
+        let inside = format!("{node}/");
+        let starts: Vec<u32> = (0..self.node_ids.len() as u32)
+            .filter(|at| {
+                let id = &self.node_ids[*at as usize];
+                id == node || id.starts_with(&inside)
+            })
+            .collect();
+        let Some(&at) = starts.first() else {
+            return Err(format!("there is no node '{node}'"));
+        };
+        let at = at as usize;
+        if let Some(Plan {
+            target: Target::NotAllowed(r),
+            job: true,
+            ..
+        }) = self.plan.get(at).copied()
+        {
+            let why = self.refusals.get(r).cloned().unwrap_or_default();
+            return Err(format!(
+                "node '{node}' is not made: its kind is not allowed on this computer yet ({why})"
+            ));
+        }
+        let mut reached: Vec<u32> = Vec::new();
+        for start in starts {
+            for n in self.reach(start) {
+                if !reached.contains(&n) {
+                    reached.push(n);
+                }
+            }
+        }
+        let jobs: Vec<u32> = (reached.iter().copied())
+            .filter(|n| self.worker_job(*n as usize))
+            .collect();
+        // What each job reaches, to know which jobs come before which.
+        let below: Vec<Vec<u32>> = jobs.iter().map(|n| self.reach(*n)).collect();
+        let mut armed = Vec::with_capacity(jobs.len());
+        for (i, job) in jobs.iter().enumerate() {
+            let after: Vec<String> = (jobs.iter().zip(&below).enumerate())
+                .filter(|(k, (_, reach))| *k != i && reach.contains(job))
+                .map(|(_, (above, _))| self.node_ids[*above as usize].clone())
+                .collect();
+            let name = self.node_ids[*job as usize].clone();
+            // Pressed again before the first came to anything: one press,
+            // for the inputs the node has at its next run.
+            self.ended.remove(&name);
+            self.still.remove(&name);
+            self.armed.insert(
+                name.clone(),
+                Arm {
+                    seen: None,
+                    lacked: false,
+                    told: false,
+                    since: Instant::now(),
+                    after,
+                    loose: (Vec::new(), Vec::new()),
+                },
+            );
+            armed.push(name);
+        }
+        Ok(armed)
+    }
+
+    /// Turn a node live or not (`live <node> on|off`): a live node is
+    /// pressed by the engine itself once its inputs changed and stayed as
+    /// they are for [`LIVE_PAUSE`]. Only a worker's job can be live.
+    pub fn latch(&mut self, node: &str, on: bool) -> Result<(), String> {
+        let Some(at) = self.node_ids.iter().position(|n| n == node) else {
+            return Err(format!("there is no node '{node}'"));
+        };
+        let job = matches!(
+            self.plan.get(at),
+            Some(Plan {
+                target: Target::Worker(_) | Target::NotAllowed(_),
+                job: true,
+                ..
+            })
+        );
+        if !job {
+            return Err(format!(
+                "node '{node}' is not a job a worker runs: only such a job waits for a press, so only it can be live"
+            ));
+        }
+        self.still.remove(node);
+        match on {
+            true => self.latched.insert(node.to_string()),
+            false => self.latched.remove(node),
+        };
         Ok(())
+    }
+
+    /// The live nodes, for `jobs`.
+    pub fn jobs_live(&self) -> Vec<String> {
+        let mut nodes: Vec<String> = self.latched.iter().cloned().collect();
+        nodes.sort();
+        nodes
+    }
+
+    /// Now, as the pause of live nodes counts it.
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        return Instant::now() + self.clock;
+        #[cfg(not(test))]
+        Instant::now()
     }
 
     /// Say of every press that came to nothing yet within `patience` that
@@ -1968,7 +2220,43 @@ impl Sandbox {
         arm.told = true;
         if !stays {
             self.armed.remove(node);
+            // What the jobs after it read: its outputs answer its inputs,
+            // or nothing will (a job that began, or waits for its worker,
+            // ends later).
+            match came {
+                Pressed::Kept | Pressed::Done => {
+                    self.ended.insert(node.to_string(), true);
+                }
+                Pressed::Dropped | Pressed::Failed | Pressed::Stopped | Pressed::Gone => {
+                    self.ended.insert(node.to_string(), false);
+                }
+                _ => {}
+            }
         }
+    }
+
+    /// The last job of `node` failed or was stopped: a press runs it
+    /// again, and the jobs after it that the same press armed are let go.
+    fn ends_badly(&mut self, node: &str) {
+        self.unfinished.insert(node.to_string());
+        self.ended.insert(node.to_string(), false);
+    }
+
+    /// The outputs of `node` answer its inputs: a job made them, or a kept
+    /// result did.
+    fn ends_well(&mut self, node: &str) {
+        self.unfinished.remove(node);
+        self.ended.insert(node.to_string(), true);
+    }
+
+    /// Whether a job of `node` is under way, or will be: pressed and not
+    /// come to an end, waiting for its worker, or running.
+    fn under_way(&self, node: &str) -> bool {
+        self.armed.contains_key(node)
+            || self.queued.contains_key(node)
+            || (self.worked.iter())
+                .filter_map(|w| w.job.as_ref())
+                .any(|job| job.node == node && job.stopped.is_none())
     }
 
     /// End the job worker `w` runs: the worker is ended, and the job is
@@ -2029,7 +2317,7 @@ impl Sandbox {
             this.fault(step, io, &why);
             Sandbox::own(step, io, false, 0.0);
             this.seen.insert(node.clone(), seen.clone());
-            this.unfinished.insert(node.clone());
+            this.ends_badly(&node);
             this.news(JobNews::Failed {
                 node: node.clone(),
                 kind: kind.clone(),
@@ -2053,7 +2341,7 @@ impl Sandbox {
             }
             Sandbox::own(step, io, false, 0.0);
             self.seen.insert(node.clone(), seen);
-            self.unfinished.insert(node.clone());
+            self.ends_badly(&node);
             self.news(JobNews::Stopped {
                 node,
                 kind,
@@ -2145,7 +2433,7 @@ impl Sandbox {
         {
             if let Some(job) = self.worked[w].job.take() {
                 Sandbox::own(step, io, false, 0.0);
-                self.unfinished.insert(job.node.clone());
+                self.ends_badly(&job.node);
                 self.seen.insert(job.node, job.seen);
             }
             return true;
@@ -2204,7 +2492,7 @@ impl Sandbox {
                 self.fault(step, io, &reason);
                 Sandbox::own(step, io, false, 0.0);
                 self.seen.insert(job.node.clone(), job.seen);
-                self.unfinished.insert(job.node.clone());
+                self.ends_badly(&job.node);
                 self.news(JobNews::Failed {
                     node: job.node,
                     kind: job.kind,
@@ -2244,7 +2532,7 @@ impl Sandbox {
                 kept: false,
             })));
         }
-        self.unfinished.remove(&job.node);
+        self.ends_well(&job.node);
         self.seen.insert(job.node, job.seen);
         true
     }
@@ -2394,86 +2682,140 @@ impl Sandbox {
                 && other.numbers == seen.numbers
                 && other.blobs.iter().zip(&seen.blobs).all(same)
         };
-        // The same numbers and texts: what a press made while bytes were
-        // missing holds to.
-        let same_words = |other: &Seen| {
-            let same =
-                |((a, b), text): ((&Blob, &Blob), &bool)| !*text || Blob::ptr_eq(a, b) || a == b;
-            other.identity == seen.identity
-                && other.numbers == seen.numbers
-                && other.blobs.iter().zip(&seen.blobs).zip(&texts).all(same)
+        // A worker's job, in a served patch: it runs only when a person
+        // presses (`make` at it or at a node above it), or the engine
+        // presses a live node, unless a kept result answers its inputs.
+        let costs = self.live && matches!(plan.target, Target::Worker(_));
+        // The job its worker runs for this node now: whether it was
+        // stopped, and whether it is for the inputs the node has.
+        let running = match plan.target {
+            Target::Worker(w) => (self.worked[w].job.as_ref())
+                .filter(|job| job.node == node)
+                .map(|job| (w, job.stopped.is_some(), same(&job.seen))),
+            _ => None,
         };
-        // A kind that costs a run, in a served patch: its job runs only
-        // when a person presses (`make <node>`), unless a kept result
-        // answers its inputs.
-        let costs = self.live
-            && matches!(plan.target, Target::Worker(w) if self.worked[w].spec.costs.is_some());
-        // The job its worker runs for this node now.
-        if let Target::Worker(w) = plan.target {
-            let job = self.worked[w].job.as_ref().filter(|j| j.node == node);
-            if let Some((stopped, for_these)) = job.map(|j| (j.stopped.is_some(), same(&j.seen))) {
-                if stopped || for_these {
-                    if !stopped {
-                        // Pressed while it runs for these very inputs.
-                        self.pressed_to(&node, Pressed::Running, false);
-                    }
+        if costs && self.latched.contains(&node) && !self.armed.contains_key(&node) {
+            self.live_press(&node, step.node, &seen, running, &same);
+        }
+        // A press below jobs the same press armed: bound at once to what
+        // is not theirs to change, it waits for them, then runs once with
+        // what they made.
+        if costs
+            && self
+                .armed
+                .get(&node)
+                .is_some_and(|arm| !arm.after.is_empty())
+        {
+            if self.reading_files() {
+                if let Some((w, _, _)) = running {
                     self.poll_job(w, step, io, Duration::ZERO);
-                    return;
                 }
-                // It is for inputs the node no longer has. A job a person
-                // pressed for and pays for runs to its end: its result is
-                // kept under the inputs it was pressed for, and is put on
-                // the node's outputs (the last picture made, as a node
-                // waiting for a press shows an older one). Once it is done
-                // the node is answered for the inputs it has then: a kept
-                // result, or `waiting press`. Only `cancel`, the node
-                // going, or the engine ending stops it.
-                if costs {
-                    if !self.reading_files() {
-                        // A press for the new inputs is bound now, and runs
-                        // once this job is done: it waits for the worker.
-                        let holds = self.armed.get(&node).map(|arm| match &arm.seen {
-                            None => true,
-                            Some(at) if arm.lacked => same_words(at),
-                            Some(at) => same(at),
-                        });
-                        match holds {
-                            Some(false) => self.pressed_to(&node, Pressed::Dropped, false),
-                            Some(true) => {
-                                let lacked = self.lacks_bytes(step, io);
-                                if let Some(arm) = self.armed.get_mut(&node) {
-                                    if arm.seen.is_none() {
-                                        arm.seen = Some(seen.clone());
-                                        arm.lacked = lacked;
-                                    }
-                                }
-                                self.pressed_to(&node, Pressed::Waiting, true);
-                            }
-                            None => {}
-                        }
-                    }
-                    self.poll_job(w, step, io, Duration::ZERO);
-                    return;
+                return;
+            }
+            let lacked = self.lacks_bytes(step, io);
+            let mut arm = self.armed.remove(&node).expect("armed");
+            if arm.seen.is_none() {
+                arm.loose = self.loose_of(step, &arm.after);
+                arm.seen = Some(seen.clone());
+                arm.lacked = lacked;
+            }
+            let held = holds(&arm, &seen, &texts);
+            let above = arm.after.iter().any(|up| self.under_way(up));
+            let failed = (arm.after.iter()).any(|up| self.ended.get(up) == Some(&false));
+            if held && above {
+                self.armed.insert(node.clone(), arm);
+                // The latest press wins: a job of its own for older
+                // inputs is stopped.
+                if let Some((w, false, _)) = running {
+                    self.end_job(w);
+                    self.worked[w].job = None;
                 }
-                // A free kind's job is stopped, and the next one waits
-                // until the inputs stay still (see `COOLING`), so that a
-                // slider moved through a job does not start a worker at
-                // each tick.
-                self.end_job(w);
-                self.worked[w].job = None;
+                if self.behind.insert(node.clone()) {
+                    self.held.remove(&node);
+                    self.news(JobNews::Waiting {
+                        node: node.clone(),
+                        waits: Waits::Worker,
+                    });
+                }
                 Sandbox::own(step, io, true, 0.0);
-                self.cooling
-                    .insert(node.clone(), (Instant::now() + COOLING, seen.clone()));
+                return;
+            }
+            if self.behind.remove(&node) {
+                Sandbox::own(step, io, false, 0.0);
+            }
+            if held && !failed {
+                // They made what it waited for: it is for that now.
+                arm.after.clear();
+                arm.loose = (Vec::new(), Vec::new());
+                arm.seen = Some(seen.clone());
+                self.armed.insert(node.clone(), arm);
+            } else {
+                // Its own inputs changed after the press, or a job above it
+                // failed, was stopped or let go: it is let go too.
+                self.armed.insert(node.clone(), arm);
+                self.pressed_to(&node, Pressed::Dropped, false);
+            }
+        }
+        if let Some((w, stopped, for_these)) = running {
+            if stopped || for_these {
+                if !stopped {
+                    // Pressed while it runs for these very inputs.
+                    self.pressed_to(&node, Pressed::Running, false);
+                }
+                self.poll_job(w, step, io, Duration::ZERO);
+                return;
+            }
+            // It is for inputs the node no longer has. A job a person
+            // pressed for runs to its end when they change without a
+            // press: its result is kept under the inputs it was pressed
+            // for, and is put on the node's outputs (the last picture made,
+            // as a node waiting for a press shows an older one). Once it is
+            // done the node is answered for the inputs it has then: a kept
+            // result, or `waiting press`. A press for the new inputs stops
+            // it, and its job begins: the latest press wins. Otherwise only
+            // `cancel`, the node going, or the engine ending stops it.
+            let pressed = match self.armed.contains_key(&node) && !self.reading_files() {
+                true => self.armed.get(&node).map(|arm| holds(arm, &seen, &texts)),
+                false => None,
+            };
+            match pressed {
+                Some(true) => {
+                    self.end_job(w);
+                    self.worked[w].job = None;
+                    // Busy again only if a job begins for the new inputs.
+                    Sandbox::own(step, io, false, 0.0);
+                }
+                Some(false) if costs => {
+                    self.pressed_to(&node, Pressed::Dropped, false);
+                    self.poll_job(w, step, io, Duration::ZERO);
+                    return;
+                }
+                _ if costs => {
+                    self.poll_job(w, step, io, Duration::ZERO);
+                    return;
+                }
+                // Out of a served patch a job holds the engine until it is
+                // done, so none is under way at a node's next run.
+                _ => {
+                    self.end_job(w);
+                    self.worked[w].job = None;
+                }
             }
         }
         // A press runs again a job that failed or was stopped for the
         // inputs the node last ran with.
         let again = self.armed.contains_key(&node) && self.unfinished.contains(&node);
-        if !again && self.seen.get(&node).is_some_and(same) {
+        // A press made while bytes it is made from are not here yet (still
+        // read beside the engine, or on another computer), or while picture
+        // files are read, is for what they make: it waits for them, never
+        // answered by the outputs it has.
+        let early =
+            self.armed.contains_key(&node) && (self.lacks_bytes(step, io) || self.reading_files());
+        if !again && !early && self.seen.get(&node).is_some_and(same) {
             // Back to what the node last ran for: nothing is asked, and
             // nothing waits for its worker any more.
             self.pressed_to(&node, Pressed::Done, false);
-            if self.cooling.remove(&node).is_some() | self.queued.remove(&node).is_some() {
+            if self.queued.remove(&node).is_some() {
                 Sandbox::own(step, io, false, 1.0);
             }
             if self.lacking.remove(&node) | self.held.remove(&node).is_some() {
@@ -2488,16 +2830,6 @@ impl Sandbox {
                 });
             }
             return;
-        }
-        if let Some((until, before)) = self.cooling.get_mut(&node) {
-            if !same(before) {
-                *until = Instant::now() + COOLING;
-                *before = seen.clone();
-            }
-            if Instant::now() < *until {
-                return;
-            }
-            self.cooling.remove(&node);
         }
         // It waits for a press already, with these inputs: nothing to ask.
         let pressed = self.armed.contains_key(&node)
@@ -2515,11 +2847,7 @@ impl Sandbox {
         // it (once the files it reads are read), and is let go when they
         // change before a job begins.
         if let Some(arm) = self.armed.get(&node) {
-            let holds = match &arm.seen {
-                None => true,
-                Some(at) if arm.lacked => same_words(at),
-                Some(at) => same(at),
-            };
+            let holds = holds(arm, &seen, &texts);
             match (holds, arm.seen.is_some()) {
                 (true, true) => {}
                 (false, _) if costs => self.pressed_to(&node, Pressed::Dropped, false),
@@ -2553,7 +2881,7 @@ impl Sandbox {
                 });
             }
             self.pressed_to(&node, Pressed::Failed, false);
-            self.unfinished.insert(node.clone());
+            self.ends_badly(&node);
             self.seen.insert(node, seen);
             return;
         }
@@ -2640,7 +2968,7 @@ impl Sandbox {
         if let Found::Kept(kept) = found {
             self.queued.remove(&node);
             self.held.remove(&node);
-            self.unfinished.remove(&node);
+            self.ends_well(&node);
             self.pressed_to(&node, Pressed::Kept, false);
             for (slot, item) in outs.iter().zip(kept) {
                 match item {
@@ -2785,6 +3113,8 @@ impl Sandbox {
             .map(|job| (job.node.clone(), Some((job.amount, job.word.clone()))))
             .collect();
         jobs.extend(self.queued.keys().map(|node| (node.clone(), None)));
+        // Those a press reached below a job it made run, which wait for it.
+        jobs.extend(self.behind.iter().map(|node| (node.clone(), None)));
         jobs.sort_by(|a, b| a.0.cmp(&b.0));
         jobs
     }
@@ -2795,6 +3125,27 @@ impl Sandbox {
         nodes.sort();
         nodes
     }
+}
+
+/// Whether a press still holds for the inputs a node has now (`seen`):
+/// unbound, or bound to the same, but for the inputs that come from jobs
+/// above it ([`Arm::loose`]) and, when it was bound while bytes the node
+/// is made from were missing, the pictures (only its numbers and texts
+/// hold it then; `texts` says which blobs are texts).
+fn holds(arm: &Arm, seen: &Seen, texts: &[bool]) -> bool {
+    let Some(at) = &arm.seen else {
+        return true;
+    };
+    let (numbers, blobs) = &arm.loose;
+    let free = |marks: &Vec<bool>, i: usize| marks.get(i).copied().unwrap_or(false);
+    at.identity == seen.identity
+        && at.numbers.len() == seen.numbers.len()
+        && (at.numbers.iter().zip(&seen.numbers).enumerate())
+            .all(|(i, (a, b))| free(numbers, i) || a == b)
+        && (at.blobs.iter().zip(&seen.blobs).enumerate()).all(|(i, (a, b))| {
+            let picture = arm.lacked && !texts.get(i).copied().unwrap_or(false);
+            free(blobs, i) || picture || Blob::ptr_eq(a, b) || a == b
+        })
 }
 
 /// For each job node of `program`, by its index: the inputs set to a
@@ -3180,6 +3531,109 @@ mod tests {
         let text = format!("node gen test.costs prompt=\"{words}\"\n");
         let patch = oj_core::Patch::parse_with(&text, &library.specs()).unwrap();
         oj_core::compile(&patch, &library.specs()).unwrap()
+    }
+
+    /// Run blocks until `done` holds of the job news heard, for at most 30
+    /// seconds; then a few more, to hear what would come after. Returns
+    /// all the news heard.
+    fn hear_until(
+        player: &mut crate::play::Player,
+        done: impl Fn(&[JobNews]) -> bool,
+    ) -> Vec<JobNews> {
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut news = Vec::new();
+        while !done(&news) && Instant::now() < until {
+            player.prime();
+            news.append(&mut player.sandbox.job_news);
+            std::thread::yield_now();
+        }
+        for _ in 0..20 {
+            player.prime();
+        }
+        news.append(&mut player.sandbox.job_news);
+        news
+    }
+
+    /// Run a few hundred blocks, far less than the pause in time: what
+    /// is heard meanwhile.
+    fn hear_a_while(player: &mut crate::play::Player) -> Vec<JobNews> {
+        let mut news = Vec::new();
+        for _ in 0..200 {
+            player.prime();
+            news.append(&mut player.sandbox.job_news);
+        }
+        news
+    }
+
+    fn asked(news: &[JobNews]) -> usize {
+        (news.iter())
+            .filter(|n| matches!(n, JobNews::Started { .. } | JobNews::Failed { .. }))
+            .count()
+    }
+
+    fn waits_press(news: &[JobNews]) -> bool {
+        news.iter().any(|n| {
+            matches!(
+                n,
+                JobNews::Waiting {
+                    waits: Waits::Press,
+                    ..
+                }
+            )
+        })
+    }
+
+    #[test]
+    fn a_live_node_is_made_once_its_inputs_rest_not_at_each_change() {
+        let (library, mut live, _go, dir) = pressed_kind("live");
+        // Keys are made at once here: only the time of the pause is held.
+        live.results.gate = None;
+        let mut player =
+            crate::play::Player::with_sandbox(said(&library, "b"), &library, 48_000, live).unwrap();
+        let news = hear_until(&mut player, waits_press);
+        assert!(waits_press(&news) && asked(&news) == 0, "{news:?}");
+        assert!(player.sandbox.latch("nobody", true).is_err());
+        player.sandbox.latch("gen", true).unwrap();
+        // Typing: each change comes within the pause of the one before.
+        for words in ["bo", "boa", "boat", "boat!"] {
+            player.swap(said(&library, words), &library).unwrap();
+            let news = hear_until(&mut player, waits_press);
+            assert!(waits_press(&news), "{words}: {news:?}");
+            assert_eq!(asked(&news), 0, "{words}: asked before the pause");
+            player.sandbox.clock += LIVE_PAUSE / 2;
+            let news = hear_a_while(&mut player);
+            assert_eq!(asked(&news), 0, "{words}: asked within the pause");
+        }
+        // The words rest for the pause: one job is asked (its program
+        // cannot start here, so it fails at once), for the last words.
+        player.sandbox.clock += LIVE_PAUSE;
+        let news = hear_until(&mut player, |news| asked(news) > 0);
+        assert_eq!(asked(&news), 1, "{news:?}");
+        assert!(
+            player.sandbox.pressed.is_empty(),
+            "nobody waits for its answer"
+        );
+        // A failed job is not run again by itself, however long it rests.
+        player.sandbox.clock += LIVE_PAUSE * 10;
+        let news = hear_a_while(&mut player);
+        assert_eq!(asked(&news), 0, "{news:?}");
+        // New words, at rest again: one more job.
+        player.swap(said(&library, "ship"), &library).unwrap();
+        hear_until(&mut player, waits_press);
+        player.sandbox.clock += LIVE_PAUSE * 2;
+        let news = hear_until(&mut player, |news| asked(news) > 0);
+        assert_eq!(asked(&news), 1, "{news:?}");
+        // Not live any more: new words wait for a press, however long.
+        player.sandbox.latch("gen", false).unwrap();
+        assert!(player.sandbox.jobs_live().is_empty());
+        player.swap(said(&library, "shop"), &library).unwrap();
+        let news = hear_until(&mut player, waits_press);
+        assert!(waits_press(&news), "{news:?}");
+        player.sandbox.clock += LIVE_PAUSE * 10;
+        let news = hear_a_while(&mut player);
+        assert_eq!(asked(&news), 0, "{news:?}");
+        assert_eq!(player.sandbox.jobs_held(), ["gen"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
