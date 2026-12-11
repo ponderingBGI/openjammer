@@ -3185,6 +3185,56 @@
         "default": ""
       },
       {
+        "name": "image",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image2",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image3",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image4",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "shape",
+        "flow": "value",
+        "type": "text",
+        "default": "square"
+      },
+      {
+        "name": "take",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 16777215
+      },
+      {
         "name": "negative",
         "flow": "value",
         "type": "text",
@@ -3195,14 +3245,6 @@
         "flow": "value",
         "type": "text",
         "default": ""
-      },
-      {
-        "name": "seed",
-        "flow": "value",
-        "type": "number",
-        "default": 1,
-        "min": 0,
-        "max": 16777215
       },
       {
         "name": "steps",
@@ -3219,33 +3261,6 @@
         "default": 7,
         "min": 0,
         "max": 30
-      },
-      {
-        "name": "width",
-        "flow": "value",
-        "type": "number",
-        "default": 512,
-        "min": 64,
-        "max": 4096,
-        "unit": "px"
-      },
-      {
-        "name": "height",
-        "flow": "value",
-        "type": "number",
-        "default": 512,
-        "min": 64,
-        "max": 4096,
-        "unit": "px"
-      },
-      {
-        "name": "image",
-        "flow": "value",
-        "type": "picture",
-        "default": null,
-        "formats": [
-          "rgba8"
-        ]
       },
       {
         "name": "strength",
@@ -3275,6 +3290,41 @@
         "min": 1,
         "max": 3500,
         "unit": "s"
+      },
+      {
+        "name": "size",
+        "flow": "value",
+        "type": "number",
+        "default": 512,
+        "min": 64,
+        "max": 4096,
+        "unit": "px"
+      },
+      {
+        "name": "width",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 4096,
+        "unit": "px"
+      },
+      {
+        "name": "height",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 4096,
+        "unit": "px"
+      },
+      {
+        "name": "seed",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 16777215
       }
     ],
     "out": [
@@ -3286,6 +3336,13 @@
         "formats": [
           "rgba8"
         ],
+        "fail": "hold"
+      },
+      {
+        "name": "said",
+        "flow": "value",
+        "type": "text",
+        "default": "",
         "fail": "hold"
       },
       {
@@ -3309,6 +3366,10 @@
     ],
     "clock": "job",
     "time": 3600,
+    "sends": [
+      "comfyui"
+    ],
+    "costs": "attempt",
     "worker": "python3 -B -E -s worker.py",
     "needs": [
       "net"
@@ -3426,28 +3487,46 @@
         "default": ""
       },
       {
-        "name": "model",
+        "name": "image",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image2",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image3",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image4",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "shape",
         "flow": "value",
         "type": "text",
-        "default": "gpt-image-1"
-      },
-      {
-        "name": "width",
-        "flow": "value",
-        "type": "number",
-        "default": 1024,
-        "min": 64,
-        "max": 4096,
-        "unit": "px"
-      },
-      {
-        "name": "height",
-        "flow": "value",
-        "type": "number",
-        "default": 1024,
-        "min": 64,
-        "max": 4096,
-        "unit": "px"
+        "default": "square"
       },
       {
         "name": "take",
@@ -3456,6 +3535,12 @@
         "default": 1,
         "min": 0,
         "max": 16777215
+      },
+      {
+        "name": "model",
+        "flow": "value",
+        "type": "text",
+        "default": "gpt-image-1"
       },
       {
         "name": "url",
@@ -3471,6 +3556,24 @@
         "min": 1,
         "max": 590,
         "unit": "s"
+      },
+      {
+        "name": "width",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 4096,
+        "unit": "px"
+      },
+      {
+        "name": "height",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 4096,
+        "unit": "px"
       }
     ],
     "out": [
@@ -3482,6 +3585,13 @@
         "formats": [
           "rgba8"
         ],
+        "fail": "hold"
+      },
+      {
+        "name": "said",
+        "flow": "value",
+        "type": "text",
+        "default": "",
         "fail": "hold"
       },
       {
@@ -3504,10 +3614,15 @@
       }
     ],
     "clock": "job",
+    "sends": [
+      "openai"
+    ],
+    "costs": "attempt",
     "worker": "python3 -B -E -s worker.py",
     "needs": [
       "net",
-      "env OPENAI_API_KEY"
+      "env OPENAI_API_KEY",
+      "env OJ_IMAGES_KEY"
     ],
     "allowed": false,
     "shipped": true

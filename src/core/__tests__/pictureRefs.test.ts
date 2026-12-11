@@ -30,15 +30,17 @@ import { generatorOf } from '../corePictures';
 import { nodeSize, PHOTO_CARD, PICTURE_SLOT_ROW, PICTURE_TAKES_ROW, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
+import older from './fixtures/olderGenerators.json';
 
-const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+/** The shipped kinds, and generators of the older shape: `my.paint` takes one picture, `my.sized` none. */
+const KINDS = new Map([...(shipped as Kind[]), ...(older as Kind[])].map((kind) => [kind.id, kind]));
 const model = (patch: string[], layout: string[] = []): CoreModel => ({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines(layout) });
 const H1 = 'a'.repeat(64);
 const H2 = 'b'.repeat(64);
 const PIC = 'c'.repeat(64);
 const codex = generatorOf(KINDS.get('picture.codex'))!;
-const comfy = generatorOf(KINDS.get('picture.comfyui'))!;
-const openai = generatorOf(KINDS.get('picture.openai'))!;
+const paint = generatorOf(KINDS.get('my.paint'))!;
+const sized = generatorOf(KINDS.get('my.sized'))!;
 
 describe('reference slots', () => {
     it('shows the wired inputs in port order, then one free slot, until all four are used', () => {
@@ -53,16 +55,21 @@ describe('reference slots', () => {
     });
 
     it('gives a kind with one picture input one slot, and a kind with none no slot', () => {
-        expect(referenceSlots(comfy, {})).toEqual({ filled: [], free: 'image' });
-        expect(referenceSlots(comfy, { image: 'p.picture' })).toEqual({ filled: [{ port: 'image', from: 'p.picture' }], free: null });
-        expect(openai.images).toEqual([]);
-        expect(referenceSlots(openai, {})).toEqual({ filled: [], free: null });
+        expect(referenceSlots(paint, {})).toEqual({ filled: [], free: 'image' });
+        expect(referenceSlots(paint, { image: 'p.picture' })).toEqual({ filled: [{ port: 'image', from: 'p.picture' }], free: null });
+        expect(sized.images).toEqual([]);
+        expect(referenceSlots(sized, {})).toEqual({ filled: [], free: null });
+        // ComfyUI and the images API are on the contract: four, as codex.
+        for (const id of ['picture.comfyui', 'picture.openai']) {
+            const generator = generatorOf(KINDS.get(id))!;
+            expect(referenceSlots(generator, { image: 'p.picture' })).toEqual({ filled: [{ port: 'image', from: 'p.picture' }], free: 'image2' });
+        }
     });
 
     it('finds the first free input in the patch as it is now', () => {
         const m = model(['node gen picture.codex', 'node p picture.file', 'wire p.picture -> gen.image']);
         expect(freeImageInput(m, 'gen', codex)).toBe('image2');
-        expect(freeImageInput(model(['node gen picture.comfyui', 'node p picture.file', 'wire p.picture -> gen.image']), 'gen', comfy)).toBeNull();
+        expect(freeImageInput(model(['node gen my.paint', 'node p picture.file', 'wire p.picture -> gen.image']), 'gen', paint)).toBeNull();
     });
 });
 
@@ -73,13 +80,13 @@ describe('a card inside a group whose ports feed its picture inputs', () => {
     it('shows an input fed from outside as a filled slot, from outside: no wire of its own to take away', () => {
         expect(referenceSlots(codex, {}, fed)).toEqual({ filled: [{ port: 'image', from: 'outer.picture', outside: true }], free: 'image2' });
         // The port wired to nothing outside: still not free (the engine refuses a wire into it).
-        expect(referenceSlots(comfy, {}, new Map([['image', null]]))).toEqual({ filled: [{ port: 'image', from: null, outside: true }], free: null });
+        expect(referenceSlots(paint, {}, new Map([['image', null]]))).toEqual({ filled: [{ port: 'image', from: null, outside: true }], free: null });
     });
 
     it('never offers such an input as free, and going back leaves it alone', () => {
         const m = model(['node gen picture.codex prompt="a ship"']);
         expect(freeImageInput(m, 'gen', codex, new Set(fed.keys()))).toBe('image2');
-        expect(freeImageInput(model(['node gen picture.comfyui']), 'gen', comfy, new Set(['image']))).toBeNull();
+        expect(freeImageInput(model(['node gen my.paint']), 'gen', paint, new Set(['image']))).toBeNull();
         const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:${H2}:9x9 out.picture=picture:${PIC}:9x9 via.image=photo.file:blob:${H2}`)!;
         const kind = KINDS.get('picture.codex');
         expect(goBackLines(take, m, new Set(), 'gen', kind, new Map(), undefined, new Set(['image']))).toEqual(['set gen.prompt "a boat"']);
@@ -297,8 +304,10 @@ describe('going back to a take', () => {
 describe('the sizes the layout counts', () => {
     it('counts the slot row only for a kind that takes pictures, and the takes row for a job', () => {
         const size = (kind: string) => nodeSize(model([`node gen ${kind}`]), kind, 'gen');
-        const base = size('picture.openai').height;
+        const base = size('my.sized').height;
+        expect(size('my.paint').height).toBe(base + PICTURE_SLOT_ROW);
         expect(size('picture.comfyui').height).toBe(base + PICTURE_SLOT_ROW);
+        expect(size('picture.openai').height).toBe(base + PICTURE_SLOT_ROW);
         expect(size('picture.codex').height).toBe(base + PICTURE_SLOT_ROW);
         expect(PICTURE_TAKES_ROW).toBe(48);
         // A reference wired in takes no socket row: its socket is its slot.

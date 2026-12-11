@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Button, Input, Knob, ParamRow, StatusPill, Hint } from '@openjammer/oj-ui';
+import { Button, Input, Knob, ParamRow, StatusPill, Hint, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { ParamDecl, PluginManifest } from '../../engine/manifest';
 import { HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
@@ -52,7 +52,8 @@ function WindowGlyph({ node, descriptor }: { node: GraphNode; descriptor: Hosted
     return <Button className="plugin-window-glyph" aria-label={`${open ? 'Close' : 'Open'} ${descriptor.name} window`} aria-pressed={open} onClick={() => void toggle()} title="Open plugin window"><span aria-hidden="true">↗</span></Button>;
 }
 
-export function AutoParamPanel({ node, manifest }: { node: GraphNode; manifest: PluginManifest }) {
+/** `hints`: a few words for a parameter, by its name, shown on hover of its dial or row. */
+export function AutoParamPanel({ node, manifest, hints }: { node: GraphNode; manifest: PluginManifest; hints?: (name: string) => HintEntry | undefined }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const beginGesture = useGraphStore((state) => state.beginGesture);
     const endGesture = useGraphStore((state) => state.endGesture);
@@ -75,7 +76,8 @@ export function AutoParamPanel({ node, manifest }: { node: GraphNode; manifest: 
         // Frequencies want a log sweep; everything else is linear. A cutoff knob
         // that crawls at the bottom and leaps at the top is a knob that lies.
         const log = param.min > 0 && param.max / param.min >= 100;
-        return <Knob
+        const hint = hints?.(param.name);
+        const knob = <Knob
             key={`knob:${param.id}`}
             label={displayName(param)}
             value={value}
@@ -89,13 +91,16 @@ export function AutoParamPanel({ node, manifest }: { node: GraphNode; manifest: 
             onCommit={() => endGesture()}
             onPointerDown={() => beginGesture()}
         />;
+        return hint ? <Hint key={`knob:${param.id}`} {...hint}>{knob}</Hint> : knob;
     };
 
     const row = (param: ParamDecl, inPinned = false) => {
         const stored = data[param.name];
         const value = typeof stored === 'number' && Number.isFinite(stored) ? stored : param.default;
         const label = displayName(param);
-        return <ParamRow key={`${inPinned ? 'pin' : 'all'}:${param.id}`} label={label} value={value} valueText={formatParamValue(value, param.valueText)} min={param.min} max={param.max} step={stepFor(param)} readOnly={param.readOnly} pinned={pinned.includes(param.id)} onLabelClick={() => updateNodeData<NodeData>(node.id, { pinnedParams: togglePinnedParam(pinned, param.id) })} onGestureStart={beginGesture} onGestureEnd={endGesture} onChange={(next) => { if (!Number.isFinite(next)) return; updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }} />;
+        const hint = hints?.(param.name);
+        const element = <ParamRow key={`${inPinned ? 'pin' : 'all'}:${param.id}`} label={label} value={value} valueText={formatParamValue(value, param.valueText)} min={param.min} max={param.max} step={stepFor(param)} readOnly={param.readOnly} pinned={pinned.includes(param.id)} onLabelClick={() => updateNodeData<NodeData>(node.id, { pinnedParams: togglePinnedParam(pinned, param.id) })} onGestureStart={beginGesture} onGestureEnd={endGesture} onChange={(next) => { if (!Number.isFinite(next)) return; updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }} />;
+        return hint ? <Hint key={`${inPinned ? 'pin' : 'all'}:${param.id}`} {...hint}>{element}</Hint> : element;
     };
 
     // A handful of parameters is an instrument FACE — real dials, sitting inside

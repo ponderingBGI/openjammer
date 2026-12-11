@@ -71,7 +71,7 @@ import { splitStoreId } from '../../core/coreGroups';
 import { ReferenceSlots, TakesStrip, type SlotPending, type SocketProps } from './CorePictureRefs';
 import { useTakeJudgement, useTakes } from '../../core/useCoreTakes';
 import { formatNumber, quoteText, unquoteText, type Kind } from '../../core/protocol';
-import { HINTS } from '../../hints';
+import { HINTS, PICTURE_INPUT_HINTS } from '../../hints';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { CopyButton } from '../Collab/CopyButton';
 import { EmptyCue } from './EmptyCue';
@@ -118,6 +118,10 @@ const numberOf = (value: unknown, otherwise: number) => (typeof value === 'numbe
 
 /** The shape the node's inputs hold now. */
 function heldShape(generator: Generator, data: Record<string, unknown>): Shape {
+    // An exact size set beside the shape wins over it, as the kind makes it.
+    const exactWidth = generator.exact ? numberOf(data[generator.exact.width.name], 0) : 0;
+    const exactHeight = generator.exact ? numberOf(data[generator.exact.height.name], 0) : 0;
+    if (exactWidth > 0 || exactHeight > 0) return shapeOfSize(exactWidth || exactHeight, exactHeight || exactWidth);
     if (generator.shape) return shapeOfText(textOf(data[generator.shape.name]) || textOf(generator.shape.default)) ?? 'square';
     if (generator.width && generator.height) {
         return shapeOfSize(numberOf(data[generator.width.name], Number(generator.width.default) || 1), numberOf(data[generator.height.name], Number(generator.height.default) || 1));
@@ -127,7 +131,11 @@ function heldShape(generator: Generator, data: Record<string, unknown>): Shape {
 
 /** The inputs a shape sets, as constants written in a patch. */
 function shapeSets(generator: Generator, shape: Shape): Record<string, string> {
-    if (generator.shape) return { [generator.shape.name]: quoteText(shape) };
+    if (generator.shape) {
+        // A shape chosen on the card is made: an exact size goes back to 0 (only what changes is sent).
+        const exact = generator.exact ? { [generator.exact.width.name]: '0', [generator.exact.height.name]: '0' } : {};
+        return { [generator.shape.name]: quoteText(shape), ...exact };
+    }
     const size = shapeSize(generator, shape);
     return size && generator.width && generator.height
         ? { [generator.width.name]: formatNumber(size.width), [generator.height.name]: formatNumber(size.height) }
@@ -274,6 +282,9 @@ function GeneratorMark({ kind, kinds, onChoose }: { kind: Kind; kinds: Kind[]; o
     </div>;
 }
 
+/** A More input's few words (`hints.ts`). */
+const hintOf = (name: string) => PICTURE_INPUT_HINTS[name];
+
 /** Under More: everything the kind takes that the card does not draw. */
 function MoreSettings({ node, manifest, kind, generator, driven }: { node: GraphNode; manifest: PluginManifest; kind: Kind; generator: Generator; driven: Record<string, string> }) {
     const ports = moreInputs(kind, generator).filter((port) => !(port.name in driven));
@@ -286,9 +297,9 @@ function MoreSettings({ node, manifest, kind, generator, driven }: { node: Graph
     const data = node.data as Record<string, unknown>;
     const texts = ports.filter(isTextInput);
     return <div className="core-picture-card__more-panel" data-picture-more>
-        {inside.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={inside} />}
+        {inside.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={inside} hints={hintOf} />}
         {texts.length > 0 && <div className="core-face__rows">
-            {texts.map((port) => <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} />)}
+            {texts.map((port) => <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} hint={hintOf(port.name)} />)}
         </div>}
     </div>;
 }

@@ -30,8 +30,10 @@ import type { CoreModel } from '../projection';
 import { applyOp, docFromLines, parseOp, type Kind } from '../protocol';
 import { parseTake } from '../pictureRefs';
 import shipped from './fixtures/kinds.json';
+import older from './fixtures/olderGenerators.json';
 
-const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+/** The shipped kinds, and `my.paint`, a generator of the older shape with one picture input. */
+const KINDS = new Map([...(shipped as Kind[]), ...(older as Kind[])].map((kind) => [kind.id, kind]));
 const codex = generatorOf(KINDS.get('picture.codex'))!;
 const ok = (lines: Array<{ head: string; rest: string }> = []): CoreAnswer => ({ ok: true, lines, reasons: [] });
 const PIXELS = ok([{ head: 'pixels', rest: `gen_ref.picture 2x1 ${btoa('\x01\x02\x03\xff\x04\x05\x06\xff')}` }]);
@@ -169,9 +171,9 @@ describe('a reference', () => {
     });
 
     it('with no free picture input left, sends nothing and adds nothing', async () => {
-        const comfy = generatorOf(KINDS.get('picture.comfyui'))!;
-        const fake = fakeBinding(['node gen picture.comfyui', 'node p picture.fill', 'wire p.picture -> gen.image']);
-        expect(await addReference(fake.binding, 'gen', comfy, photo())).toEqual({ ok: false, why: 'every reference is in use' });
+        const paint = generatorOf(KINDS.get('my.paint'))!;
+        const fake = fakeBinding(['node gen my.paint', 'node p picture.fill', 'wire p.picture -> gen.image']);
+        expect(await addReference(fake.binding, 'gen', paint, photo())).toEqual({ ok: false, why: 'every reference is in use' });
         expect(fake.raw.session.keepBlob).not.toHaveBeenCalled();
         expect(fake.asked).toHaveLength(0);
     });

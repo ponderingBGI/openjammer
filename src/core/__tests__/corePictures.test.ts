@@ -35,9 +35,13 @@ import { CATEGORY_CHIP } from '../../engine/nodeStandards';
 import { hiddenInputCount, inputShown } from '../shownInputs';
 import { docFromLines, type Kind } from '../protocol';
 import type { CoreAnswer } from '../CoreSession';
+import { PICTURE_INPUT_HINTS } from '../../hints';
 import shipped from './fixtures/kinds.json';
+import older from './fixtures/olderGenerators.json';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+/** Generators of the shape `picture.openai` and `picture.comfyui` had before the contract: width and height, one picture, a seed, no `sends`. */
+const OLDER = new Map((older as Kind[]).map((kind) => [kind.id, kind]));
 
 /** The kind on the generator contract (plan section 1), as the engine says it (`picture.codex`, from its own branch). */
 const CODEX: Kind = KINDS.get('picture.codex')!;
@@ -69,8 +73,17 @@ describe('reading pixels', () => {
 
 describe('generators, by their ports', () => {
     it('knows the shipped ones and the contract, and nothing else', () => {
-        expect(generatorOf(KINDS.get('picture.openai'))).toMatchObject({ job: true, take: { name: 'take' }, width: { name: 'width' } });
-        expect(generatorOf(KINDS.get('picture.comfyui'))).toMatchObject({ again: { name: 'seed' }, images: [{ name: 'image' }] });
+        expect(generatorOf(OLDER.get('my.sized'))).toMatchObject({ job: true, take: { name: 'take' }, width: { name: 'width' } });
+        expect(generatorOf(OLDER.get('my.paint'))).toMatchObject({ again: { name: 'seed' }, images: [{ name: 'image' }] });
+        // ComfyUI and the images API are on the contract: shape and take, four pictures, said,
+        // and width and height as an exact size beside the shape, not drawn by the card.
+        for (const id of ['picture.comfyui', 'picture.openai']) {
+            const generator = generatorOf(KINDS.get(id))!;
+            expect(generator).toMatchObject({ job: true, shape: { name: 'shape' }, take: { name: 'take' }, again: { name: 'take' }, said: { name: 'said' }, exact: { width: { name: 'width' }, height: { name: 'height' } } });
+            expect(generator.width).toBeUndefined();
+            expect(generator.images.map((port) => port.name)).toEqual(['image', 'image2', 'image3', 'image4']);
+            expect([...generator.drawn].sort()).toEqual(['prompt', 'shape', 'take']);
+        }
         const codex = generatorOf(CODEX)!;
         expect(codex.shape?.name).toBe('shape');
         expect(codex.width).toBeUndefined();
@@ -81,8 +94,14 @@ describe('generators, by their ports', () => {
     });
 
     it('keeps under More what the card does not draw', () => {
+        const sized = OLDER.get('my.sized')!;
+        expect(moreInputs(sized, generatorOf(sized)!).map((port) => port.name)).toEqual(['model', 'url', 'wait']);
         const openai = KINDS.get('picture.openai')!;
-        expect(moreInputs(openai, generatorOf(openai)!).map((port) => port.name)).toEqual(['model', 'url', 'wait']);
+        expect(moreInputs(openai, generatorOf(openai)!).map((port) => port.name)).toEqual(['model', 'url', 'wait', 'width', 'height']);
+        const comfy = KINDS.get('picture.comfyui')!;
+        expect(moreInputs(comfy, generatorOf(comfy)!).map((port) => port.name)).toEqual(['negative', 'checkpoint', 'steps', 'cfg', 'strength', 'workflow', 'server', 'wait', 'size', 'width', 'height', 'seed']);
+        // Every one of them has a few words on hover.
+        for (const port of [...moreInputs(openai, generatorOf(openai)!), ...moreInputs(comfy, generatorOf(comfy)!)]) expect(PICTURE_INPUT_HINTS[port.name]?.hint, port.name).toBeTruthy();
         expect(moreInputs(CODEX, generatorOf(CODEX)!).map((port) => port.name)).toEqual(['model', 'wait']);
     });
 
@@ -93,8 +112,9 @@ describe('generators, by their ports', () => {
         expect(inputShown(comfy.id, 'gen', 'image', read, comfy)).toBe(true);
         expect(inputShown(comfy.id, 'gen', 'prompt', read, comfy)).toBe(false);
         expect(inputShown(comfy.id, 'gen', 'steps', read, comfy)).toBe(false);
-        expect(hiddenInputCount(comfy.id, [], comfy)).toBe(comfy.in.length - 1);
-        expect(hiddenInputCount(comfy.id, ['prompt'], comfy)).toBe(comfy.in.length - 2);
+        expect(inputShown(comfy.id, 'gen', 'image4', read, comfy)).toBe(true);
+        expect(hiddenInputCount(comfy.id, [], comfy)).toBe(comfy.in.length - 4);
+        expect(hiddenInputCount(comfy.id, ['prompt'], comfy)).toBe(comfy.in.length - 5);
         // A kind that is not a generator keeps showing every input.
         expect(inputShown('picture.plasma', 'p', 'seed', read, KINDS.get('picture.plasma'))).toBe(true);
     });
@@ -149,12 +169,14 @@ describe('generators, by their ports', () => {
 
 describe('shape', () => {
     it('gives a width-and-height kind its sizes from its default', () => {
-        const openai = generatorOf(KINDS.get('picture.openai'))!;
-        expect(shapeSize(openai, 'square')).toEqual({ width: 1024, height: 1024 });
-        expect(shapeSize(openai, 'wide')).toEqual({ width: 1536, height: 1024 });
-        expect(shapeSize(openai, 'tall')).toEqual({ width: 1024, height: 1536 });
-        const comfy = generatorOf(KINDS.get('picture.comfyui'))!;
-        expect(shapeSize(comfy, 'wide')).toEqual({ width: 768, height: 512 });
+        const sized = generatorOf(OLDER.get('my.sized'))!;
+        expect(shapeSize(sized, 'square')).toEqual({ width: 1024, height: 1024 });
+        expect(shapeSize(sized, 'wide')).toEqual({ width: 1536, height: 1024 });
+        expect(shapeSize(sized, 'tall')).toEqual({ width: 1024, height: 1536 });
+        const paint = generatorOf(OLDER.get('my.paint'))!;
+        expect(shapeSize(paint, 'wide')).toEqual({ width: 768, height: 512 });
+        // A kind with a shape makes its own size from it.
+        expect(shapeSize(generatorOf(KINDS.get('picture.comfyui'))!, 'wide')).toBeNull();
         expect(shapeSize(generatorOf(CODEX)!, 'wide')).toBeNull();
     });
 
@@ -517,7 +539,10 @@ describe('where a generator sends the words', () => {
         expect(outsideOf({ costs: 'attempt' })).toBe('Uses your plan.');
         expect(outsideOf({ sends: ['openai', 'example.net'] })).toBe('Sends to OpenAI and example.net.');
         expect(outsideOf({})).toBeNull();
-        expect(outsideOf((shipped as Kind[]).find((kind) => kind.id === 'picture.comfyui')!)).toBeNull();
+        expect(outsideOf(OLDER.get('my.paint')!)).toBeNull();
+        // ComfyUI sends to a server the person names; the images API costs money a picture.
+        expect(outsideOf(KINDS.get('picture.comfyui')!)).toBe('Sends to a ComfyUI server. Each picture counts as a run.');
+        expect(outsideOf(KINDS.get('picture.openai')!)).toBe('Sends to OpenAI. Each picture is paid.');
         expect(serviceName('mystery')).toBe('mystery');
     });
 });
