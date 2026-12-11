@@ -171,6 +171,39 @@ describe('the Picture card', () => {
         expect(setInput).toHaveBeenCalledWith('gen', 'prompt', '"a tower"', 'Make picture', { shape: '"tall"', width: '0', height: '0' });
     });
 
+    it('sets the size back to 0 when the shape chosen is the one an older patch\'s exact size already has', async () => {
+        for (const [kindId, size] of [['picture.comfyui', ' size=1024'], ['picture.openai', '']] as const) {
+            const { rerender } = await card([`node gen ${kindId} prompt="a quiet harbour" width=768 height=512`]);
+            expect(screen.getByRole('button', { name: 'Wide' }).getAttribute('aria-pressed')).toBe('true');
+            fireEvent.click(screen.getByRole('button', { name: 'Wide' }));
+            expect(setInput).not.toHaveBeenCalled();
+            // The long side changes (ComfyUI's `size`); the exact size still wins over it until Make sets it back.
+            const model: CoreModel = { kinds: WITH_OLDER, patch: docFromLines([`node gen ${kindId} prompt="a quiet harbour" width=768 height=512${size}`]), layout: docFromLines([]) };
+            const kind = WITH_OLDER.get(kindId)!;
+            rerender(<CorePictureCard node={projectGraph(model, emptyOverlay()).nodes.get('gen')!} kind={kind} generator={generatorOf(kind)!} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} />);
+            expect(screen.getByRole('button', { name: 'Wide' }).getAttribute('aria-pressed')).toBe('true');
+            fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+            expect(setInput, kindId).toHaveBeenCalledTimes(1);
+            expect(setInput, kindId).toHaveBeenCalledWith('gen', 'shape', '"wide"', 'Make picture', { width: '0', height: '0' });
+            cleanup();
+            setInput.mockClear();
+        }
+    });
+
+    it('sends nothing more for the shape already shown when no exact size is set', async () => {
+        for (const kindId of ['picture.comfyui', 'picture.openai']) {
+            await card([`node gen ${kindId} prompt="a quiet harbour" take=4`]);
+            expect(screen.getByRole('button', { name: 'Square' }).getAttribute('aria-pressed')).toBe('true');
+            fireEvent.click(screen.getByRole('button', { name: 'Square' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+            // The same words and shape: another take, and no edit of the shape.
+            expect(setInput, kindId).toHaveBeenCalledTimes(1);
+            expect(setInput, kindId).toHaveBeenCalledWith('gen', 'take', '5', 'Another take');
+            cleanup();
+            setInput.mockClear();
+        }
+    });
+
     it('shows no shape as chosen when an older patch\'s exact size is none of them', async () => {
         const pressed = () => ['Square', 'Wide', 'Tall'].filter((name) => screen.getByRole('button', { name }).getAttribute('aria-pressed') === 'true');
         // A width alone, as some older patches set it: not Square.

@@ -133,14 +133,18 @@ const EMPTY_GLYPH = <svg className="core-picture-card__empty-glyph" viewBox="0 0
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 const numberOf = (value: unknown, otherwise: number) => (typeof value === 'number' && Number.isFinite(value) ? value : otherwise);
 
+/** The exact size set beside the shape, `[width, height]`, 0 where none is. */
+function exactSize(generator: Generator, data: Record<string, unknown>): [number, number] {
+    return generator.exact ? [numberOf(data[generator.exact.width.name], 0), numberOf(data[generator.exact.height.name], 0)] : [0, 0];
+}
+
 /**
  * The shape the node's inputs hold now, or none: an exact size set beside the
  * shape wins over it, as the kind makes it, and is a shape only when it has
  * that shape's sides (an older patch's `width` alone is none of them).
  */
 function heldShape(generator: Generator, data: Record<string, unknown>): Shape | null {
-    const exactWidth = generator.exact ? numberOf(data[generator.exact.width.name], 0) : 0;
-    const exactHeight = generator.exact ? numberOf(data[generator.exact.height.name], 0) : 0;
+    const [exactWidth, exactHeight] = exactSize(generator, data);
     if (exactWidth > 0 || exactHeight > 0) {
         return exactWidth > 0 && exactHeight > 0 ? SHAPES.find((each) => Math.abs(exactWidth / exactHeight - shapeRatio(each)) < 0.01) ?? null : null;
     }
@@ -381,6 +385,8 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
 
     // ---- shape: chosen here, set with the words on Make
     const engineShape = heldShape(generator, data);
+    // An exact size set makes a shape chosen on the card an edit, even the shape its sides already have: Make sets it back to 0.
+    const exactSet = exactSize(generator, data).some((side) => side > 0);
     const [chosenShape, setChosenShape] = useState<Shape | null>(null);
     const shape = chosenShape ?? engineShape;
     const canShape = Boolean(generator.shape || (generator.width && generator.height));
@@ -450,7 +456,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         }
         // Only what changes is sent: each op is a change of the job's inputs
         // (square to wide on a width-and-height kind is one op, not two).
-        const sets: Record<string, string> = chosenShape && chosenShape !== engineShape
+        const sets: Record<string, string> = chosenShape && (chosenShape !== engineShape || exactSet)
             ? Object.fromEntries(Object.entries(shapeSets(generator, chosenShape)).filter(([port, value]) => {
                 const held = data[port];
                 return typeof held === 'number' ? formatNumber(held) !== value : held === undefined ? value !== formatNumber(Number(kind.in.find((p) => p.name === port)?.default)) : true;
@@ -766,7 +772,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
             driven={driven}
             shape={shape}
             canShape={canShape}
-            onShape={(next) => setChosenShape(next === engineShape ? null : next)}
+            onShape={(next) => setChosenShape(next === engineShape && !exactSet ? null : next)}
         />
     </div>;
 });
