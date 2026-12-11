@@ -40,6 +40,8 @@ import { formatDb, meterScale } from '../../utils/meterScale';
 import { ControllerPanel } from './CoreControllerPanel';
 import { SamplerPanel } from './CoreSamplerPanel';
 import { VoicePicker } from './CoreVoicePicker';
+import { SampleCrop } from './CoreSampleCrop';
+import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
 import './RecorderNode.css';
 import './MicrophoneNode.css';
@@ -426,9 +428,19 @@ export function LooperPanel({ node }: { node: GraphNode }) {
     </div>;
 }
 
-/** `audio.sample`: the sample it plays, a well to drop or choose another, and a missing one supplied. */
+/** A number input of a node, or its default when it has none. */
+function numberOf(node: GraphNode, port: string, fallback: number): number {
+    const value = Number((node.data as Record<string, unknown>)[port]);
+    return Number.isFinite(value) ? value : fallback;
+}
+
+/** `audio.sample`: the sample it plays and its crop, a well to drop or choose another, and a missing one supplied. */
 export function SamplePanel({ node }: { node: GraphNode }) {
     const binding = useCoreRuntime((state) => state.binding);
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const crop: Crop = { start: numberOf(node, 'start', 0), end: numberOf(node, 'end', 1) };
+    // Both edges in one edit, so one undo puts the crop back.
+    const setCrop = (next: Crop) => updateNodeData<NodeData>(node.id, { start: next.start, end: next.end });
     const constant = String((node.data as Record<string, unknown>).sample ?? '');
     const ref = parseBlobRef(constant);
     const missing = useCoreLive((state) => (ref ? state.missing.get(ref.hash) : undefined));
@@ -488,9 +500,11 @@ export function SamplePanel({ node }: { node: GraphNode }) {
                     <Hint {...HINTS.samplerDrop} describe={false}><WaveformView
                         className="sampler-clip"
                         peaks={shown.peaks}
-                        durationLabel={`${shown.seconds.toFixed(2)} s`}
+                        durationLabel={`${(shown.seconds * Math.max(0, crop.end - crop.start)).toFixed(2)} s`}
                         name={ref?.name || 'sample'}
                         dropTarget={over}
+                        cropped={isCropped(crop)}
+                        overlay={<SampleCrop crop={crop} onCrop={setCrop} label={node.id} />}
                     /></Hint>
                     {/* Dropping is not the only way: a key reaches the picker too. */}
                     <Button variant="ghost" className="core-sample__replace" onClick={() => fileRef.current?.click()}>
