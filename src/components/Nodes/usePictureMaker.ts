@@ -17,6 +17,8 @@ import type { GraphNode } from '../../engine/types';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreValue } from '../../core/useCoreValue';
 import { useCoreJob, useCorePicture } from '../../core/useCorePicture';
+import type { MakeOutcome, Reached } from '../../core/coreJobs';
+import type { Asked } from '../../core/pictureSeries';
 import {
     CARD_SIDE,
     claimFailures,
@@ -271,6 +273,11 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
      * jobs beside the patch.
      */
     const press = (at: string, afterEdit = false) => (binding && jobs && live === true ? jobs.make(at, () => binding.press(at, afterEdit)) : null);
+    /** Whether something kept answered a press at `at` itself (`kept`, or `done`): no job runs there, so no end of one will be heard. */
+    const answeredAt = (pressed: { reached: readonly Reached[] } | null, at: string): boolean => {
+        const mine = pressed?.reached.find((each) => each.node === at)?.outcome;
+        return mine === 'kept' || mine === 'done';
+    };
     /**
      * Another take with the same words: `take` moved on, then pressed (a
      * worker's job runs only when pressed). Resolves to whether a job was
@@ -284,8 +291,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         if (!pressed) return edited;
         const [answer, ok] = await Promise.all([pressed, edited]);
         if (!ok || answer.outcome === 'refused' || answer.outcome === 'gone' || answer.outcome === 'stopped') return false;
-        const mine = answer.reached.find((each) => each.node === nodeId)?.outcome;
-        return mine === 'kept' || mine === 'done' ? 'answered' : true;
+        return answeredAt(answer, nodeId) ? 'answered' : true;
     };
 
     // A wire gives the words; else what is typed. With none, Make has nothing to make.
@@ -298,8 +304,9 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
      * pressed. While a job runs, Make with changed words is a new press, which
      * replaces it (the latest confirm wins); with the same words it asks
      * nothing. An engine from before presses runs a job when its inputs
-     * change, so there Make only edits. Resolves to the node the job runs on,
-     * or null when nothing was asked.
+     * change, so there Make only edits. Resolves to the node the job runs on
+     * and whether something kept answered the press at once (no job: a row of
+     * takes counts it done), or null when nothing was asked.
      */
     /** Of `sets`, what changes what `held` holds (a number input at its kind's default when not held). */
     const changes = (held: Record<string, unknown>, sets: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(sets).filter(([port, value]) => {
@@ -307,7 +314,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         return typeof now === 'number' ? formatNumber(now) !== value : now === undefined ? value !== formatNumber(Number(kind.in.find((p) => p.name === port)?.default)) : true;
     }));
 
-    const make = (): Promise<string | null> => {
+    const make = (): Promise<Asked | null> => {
         if (!binding) return Promise.resolve(null);
         if (!hasWords) {
             field.current?.focus();
@@ -322,9 +329,10 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
             setChosenShape(null);
             return run(async () => {
                 const made = await create(sets);
+                if (!made) return null;
                 // A new node waits for a press like any other.
-                if (made) await (jobs && jobs.live === true ? jobs.make(made, () => binding.press(made)) : null);
-                return made;
+                const pressed = jobs && jobs.live === true ? await jobs.make(made, () => binding.press(made)) : null;
+                return { node: made, answered: answeredAt(pressed, made) };
             });
         }
         // Only what changes is sent: each op is a change of the job's inputs
@@ -339,7 +347,9 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         if (busy && (asking.current || !(edit && live === true && jobs))) return Promise.resolve(null);
         setChosenShape(null);
         return run(async () => {
-            if (live !== true || !jobs) return (edit ? await edit() : await bumpTake()) ? nodeId : null;
+            const asked = (pressed: { outcome: MakeOutcome; reached: readonly Reached[] } | null): Asked | null =>
+                pressed?.outcome === 'refused' || pressed?.outcome === 'gone' ? null : { node: nodeId, answered: answeredAt(pressed, nodeId) };
+            if (live !== true || !jobs) return (edit ? await edit() : await bumpTake()) ? asked(null) : null;
             // The edit and one press go out together (the press right behind the edit).
             const editing = edit ? edit() : Promise.resolve(true);
             // `if-ok`: the engine makes nothing when it refused the edit, so the inputs before it are never pressed.
@@ -347,15 +357,15 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
             const edited = await editing;
             // An engine from before presses ran the job when its inputs changed.
             const unknown = pressed.outcome === 'refused' && pressed.answer.reasons.some((why) => why.startsWith("unknown request 'make'"));
-            if (unknown) return (edit ? edited : await bumpTake()) ? nodeId : null;
+            if (unknown) return (edit ? edited : await bumpTake()) ? asked(null) : null;
             if (!edited) return null;
             // Something downstream began: the press was for it, not for another take here.
             const elsewhere = pressed.reached.some((each) => each.node !== nodeId && each.outcome !== 'done' && each.outcome !== 'running');
-            if (edit || pressed.outcome !== 'done' || elsewhere) return pressed.outcome !== 'refused' && pressed.outcome !== 'gone' ? nodeId : null;
+            if (edit || pressed.outcome !== 'done' || elsewhere) return asked(pressed);
             // The picture is for these inputs already: another take, pressed.
             if (!(await bumpTake())) return null;
             const again = await jobs.make(nodeId, () => binding.press(nodeId, Boolean(generator.again)));
-            return again.outcome !== 'refused' && again.outcome !== 'gone' ? nodeId : null;
+            return asked(again);
         });
     };
 

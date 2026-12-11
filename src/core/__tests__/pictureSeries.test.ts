@@ -5,8 +5,13 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { nextCount, TakeSeries, type SeriesState } from '../pictureSeries';
+import { nextCount, TakeSeries, type Asked, type SeriesState } from '../pictureSeries';
 import type { JobEnd } from '../coreJobs';
+
+/** Make came to a job on `node`. */
+const job = (node: string): Asked => ({ node, answered: false });
+/** Make, answered when the test says which node: `hold` is given the answer. */
+const answerLater = (hold: (answer: (node: string) => void) => void) => new Promise<Asked>((resolve) => hold((node) => resolve(job(node))));
 
 function rig({ another = async () => true }: { another?: (node: string) => Promise<boolean | 'answered'> } = {}) {
     const listeners = new Set<(node: string, end: JobEnd) => void>();
@@ -41,7 +46,7 @@ function rig({ another = async () => true }: { another?: (node: string) => Promi
 describe('a row of takes', () => {
     it('asks for each next take when the one before is done, and ends after the last', async () => {
         const { series, deps, end } = rig();
-        const done = series.begin(4, async () => 'gen');
+        const done = series.begin(4, async () => job('gen'));
         await Promise.resolve();
         expect(deps.another).not.toHaveBeenCalled();
         await end('gen', 'done');
@@ -59,7 +64,7 @@ describe('a row of takes', () => {
     it('a next take answered at once by a kept result counts as done, with no job end to wait for', async () => {
         let asked = 0;
         const { series, deps, end } = rig({ another: async () => (++asked === 1 ? 'answered' : true) });
-        const done = series.begin(3, async () => 'gen');
+        const done = series.begin(3, async () => job('gen'));
         await Promise.resolve();
         await end('gen', 'done');
         await Promise.resolve();
@@ -71,9 +76,77 @@ describe('a row of takes', () => {
         expect(await done).toBe('done');
     });
 
+    it('Make answered by a kept result, with no end said: that take is done at once and the next is asked', async () => {
+        const { series, deps, end } = rig();
+        const done = series.begin(2, async () => ({ node: 'gen', answered: true }));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(series.state).toMatchObject({ total: 2, done: 1, running: true });
+        expect(deps.another).toHaveBeenCalledTimes(1);
+        await end('gen', 'done');
+        expect(await done).toBe('done');
+        // A row of one answered from what was kept ends at once, done.
+        expect(await series.begin(1, async () => ({ node: 'gen', answered: true }))).toBe('done');
+    });
+
+    it('a kept answer and its own `done kept` said just before it are one take, not two', async () => {
+        let say: (node: string, what: JobEnd) => Promise<void> = async () => undefined;
+        let asked = 0;
+        // The engine says `job gen done kept` and only then answers the press `making gen kept`.
+        const { series, deps, end } = rig({
+            another: async (node) => {
+                if (++asked > 1) return true;
+                await say(node, 'done');
+                return 'answered';
+            },
+        });
+        say = end;
+        const done = series.begin(4, () => end('gen', 'done').then(() => ({ node: 'gen', answered: true })));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        // Make and the second take were kept: two done, the third asked, and nothing asked twice.
+        expect(series.state).toMatchObject({ done: 2, running: true });
+        expect(deps.another).toHaveBeenCalledTimes(2);
+        await end('gen', 'done');
+        expect(deps.another).toHaveBeenCalledTimes(3);
+        await end('gen', 'done');
+        expect(await done).toBe('done');
+        expect(series.state).toMatchObject({ total: 4, done: 4 });
+    });
+
+    it('a next take\'s `done` heard before its press is answered is that take\'s, once the press says a job was asked', async () => {
+        let say: (node: string, what: JobEnd) => Promise<void> = async () => undefined;
+        let asked = 0;
+        const { series, deps, end } = rig({
+            another: async (node) => {
+                // A quick job: its end is said in the same read as the press's answer, just before it.
+                if (++asked === 1) await say(node, 'done');
+                return true;
+            },
+        });
+        say = end;
+        const done = series.begin(3, async () => job('gen'));
+        await Promise.resolve();
+        await end('gen', 'done');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(series.state).toMatchObject({ done: 2, running: true });
+        expect(deps.another).toHaveBeenCalledTimes(2);
+        await end('gen', 'done');
+        expect(await done).toBe('done');
+    });
+
+    it('a replacing Make answered by a kept result: the replaced job\'s end and the kept end are not two takes', async () => {
+        const { series, deps, end } = rig();
+        const done = series.begin(2, () => end('gen', 'stopped').then(() => end('gen', 'done')).then(() => ({ node: 'gen', answered: true })), { replacing: true });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(series.state).toMatchObject({ done: 1, running: true });
+        expect(deps.another).toHaveBeenCalledTimes(1);
+        await end('gen', 'done');
+        expect(await done).toBe('done');
+    });
+
     it('a row of one is Make alone', async () => {
         const { series, deps, end } = rig();
-        const done = series.begin(1, async () => 'gen');
+        const done = series.begin(1, async () => job('gen'));
         await Promise.resolve();
         await end('gen', 'done');
         expect(await done).toBe('done');
@@ -82,7 +155,7 @@ describe('a row of takes', () => {
 
     it('Stop in the middle stops the job and asks for nothing more', async () => {
         const { series, deps, end, listening } = rig();
-        const done = series.begin(4, async () => 'gen');
+        const done = series.begin(4, async () => job('gen'));
         await Promise.resolve();
         await end('gen', 'done');
         series.stop();
@@ -98,7 +171,7 @@ describe('a row of takes', () => {
 
     it('a failure in the middle ends the row', async () => {
         const { series, deps, end } = rig();
-        const done = series.begin(4, async () => 'gen');
+        const done = series.begin(4, async () => job('gen'));
         await Promise.resolve();
         await end('gen', 'done');
         await end('gen', 'failed');
@@ -110,7 +183,7 @@ describe('a row of takes', () => {
 
     it('a job stopped elsewhere (the card, another page) ends the row', async () => {
         const { series, end } = rig();
-        const done = series.begin(2, async () => 'gen');
+        const done = series.begin(2, async () => job('gen'));
         await Promise.resolve();
         await end('gen', 'stopped');
         expect(await done).toBe('stopped');
@@ -118,7 +191,7 @@ describe('a row of takes', () => {
 
     it('a next take the engine refuses ends the row as failed', async () => {
         const { series, end } = rig({ another: async () => false });
-        const done = series.begin(2, async () => 'gen');
+        const done = series.begin(2, async () => job('gen'));
         await Promise.resolve();
         await end('gen', 'done');
         expect(await done).toBe('failed');
@@ -126,7 +199,7 @@ describe('a row of takes', () => {
 
     it('hears only its own node', async () => {
         const { series, deps, end } = rig();
-        void series.begin(2, async () => 'gen');
+        void series.begin(2, async () => job('gen'));
         await Promise.resolve();
         await end('other', 'done');
         await end('other', 'failed');
@@ -137,7 +210,7 @@ describe('a row of takes', () => {
     it('reads an end heard before Make said its node (a node Make added)', async () => {
         const { series, deps, end } = rig();
         let made!: (node: string) => void;
-        const done = series.begin(2, () => new Promise<string>((resolve) => (made = resolve)));
+        const done = series.begin(2, () => answerLater((answer) => (made = answer)));
         await end('codex', 'done');
         expect(deps.another).not.toHaveBeenCalled();
         made('codex');
@@ -151,7 +224,7 @@ describe('a row of takes', () => {
     it('Stop before Make is answered stops the job once its node is known', async () => {
         const { series, deps } = rig();
         let made!: (node: string) => void;
-        const done = series.begin(2, () => new Promise<string>((resolve) => (made = resolve)));
+        const done = series.begin(2, () => answerLater((answer) => (made = answer)));
         series.stop();
         expect(series.state).toMatchObject({ running: false, ended: 'stopped' });
         // Which node is not known yet: nothing to cancel.
@@ -164,8 +237,8 @@ describe('a row of takes', () => {
 
     it('Stop before a new generator is made and pressed stops its job once it is', async () => {
         const { series, deps } = rig();
-        let made!: (node: string | null) => void;
-        void series.begin(1, () => new Promise<string | null>((resolve) => (made = resolve)));
+        let made!: (asked: Asked | null) => void;
+        void series.begin(1, () => new Promise<Asked | null>((resolve) => (made = resolve)));
         series.stop();
         made(null);
         await Promise.resolve();
@@ -177,7 +250,7 @@ describe('a row of takes', () => {
     it('Stop between two takes stops the next take once its press is answered', async () => {
         let pressed!: (asked: boolean) => void;
         const { series, deps, end } = rig({ another: () => new Promise<boolean>((resolve) => (pressed = resolve)) });
-        const done = series.begin(4, async () => 'gen');
+        const done = series.begin(4, async () => job('gen'));
         await Promise.resolve();
         await end('gen', 'done');
         expect(deps.another).toHaveBeenCalledTimes(1);
@@ -196,7 +269,7 @@ describe('a row of takes', () => {
     it('a press answered after the row ended by itself cancels nothing', async () => {
         let pressed!: (asked: boolean) => void;
         const { series, deps, end } = rig({ another: () => new Promise<boolean>((resolve) => (pressed = resolve)) });
-        const done = series.begin(2, async () => 'gen');
+        const done = series.begin(2, async () => job('gen'));
         await Promise.resolve();
         await end('gen', 'done');
         // Stopped elsewhere (the card): the row ends, and no Stop of its own was pressed.
@@ -211,7 +284,7 @@ describe('a row of takes', () => {
     it('a press that replaces a running job: the replaced job\'s end is not the row\'s', async () => {
         const { series, deps, end, begins } = rig();
         let answered!: (node: string) => void;
-        const done = series.begin(2, () => new Promise<string>((resolve) => (answered = resolve)), { replacing: true });
+        const done = series.begin(2, () => answerLater((answer) => (answered = answer)), { replacing: true });
         // The engine ends the job it replaces, then begins the new one, then answers the press.
         await end('gen', 'stopped');
         begins('gen');
@@ -228,7 +301,7 @@ describe('a row of takes', () => {
     it('a replacing press: the replaced job ending by itself first is not the row\'s either', async () => {
         const { series, deps, end, begins } = rig();
         let answered!: (node: string) => void;
-        const done = series.begin(2, () => new Promise<string>((resolve) => (answered = resolve)), { replacing: true });
+        const done = series.begin(2, () => answerLater((answer) => (answered = answer)), { replacing: true });
         await end('gen', 'done');
         begins('gen');
         answered('gen');
@@ -245,7 +318,7 @@ describe('a row of takes', () => {
     it('a replacing press whose job could not begin: the old job\'s end is let go, the failure is the row\'s', async () => {
         const { series, end } = rig();
         let answered!: (node: string) => void;
-        const done = series.begin(2, () => new Promise<string>((resolve) => (answered = resolve)), { replacing: true });
+        const done = series.begin(2, () => answerLater((answer) => (answered = answer)), { replacing: true });
         await end('gen', 'stopped');
         await end('gen', 'failed');
         answered('gen');
@@ -255,7 +328,7 @@ describe('a row of takes', () => {
     it('a replacing press: the new job\'s own end heard with its answer is the row\'s', async () => {
         const { series, deps, end, begins } = rig();
         let answered!: (node: string) => void;
-        const done = series.begin(2, () => new Promise<string>((resolve) => (answered = resolve)), { replacing: true });
+        const done = series.begin(2, () => answerLater((answer) => (answered = answer)), { replacing: true });
         await end('gen', 'stopped');
         begins('gen');
         // A quick job: done in the same read as the answer, before the row heard the answer.
@@ -271,7 +344,7 @@ describe('a row of takes', () => {
     it('a press that replaces nothing keeps every end heard before its answer', async () => {
         const { series, end } = rig();
         let answered!: (node: string) => void;
-        const done = series.begin(2, () => new Promise<string>((resolve) => (answered = resolve)));
+        const done = series.begin(2, () => answerLater((answer) => (answered = answer)));
         // No job ran: an end before any begin is this press's (its job could not begin).
         await end('gen', 'failed');
         answered('gen');
@@ -289,9 +362,9 @@ describe('a row of takes', () => {
 
     it('a new row stops the one before', async () => {
         const { series, deps, end } = rig();
-        const first = series.begin(4, async () => 'gen');
+        const first = series.begin(4, async () => job('gen'));
         await Promise.resolve();
-        const second = series.begin(2, async () => 'gen');
+        const second = series.begin(2, async () => job('gen'));
         expect(await first).toBe('stopped');
         await Promise.resolve();
         await end('gen', 'done');
@@ -302,7 +375,7 @@ describe('a row of takes', () => {
 
     it('close lets go: nothing is heard after', async () => {
         const { series, deps, end, listening } = rig();
-        const done = series.begin(4, async () => 'gen');
+        const done = series.begin(4, async () => job('gen'));
         await Promise.resolve();
         series.close();
         expect(await done).toBe('stopped');

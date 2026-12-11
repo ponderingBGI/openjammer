@@ -179,5 +179,20 @@ describe.skipIf(SKIP)('Studio on a real engine', () => {
         expect(page.patch.nodes.get(gen)!.sets.get('prompt')).toBe('"a red boat"');
         await until('the words in the field', () => field().value === 'a red boat');
         await until('the ring on it', () => sheet().find((option) => option.getAttribute('aria-label')?.endsWith('a red boat'))?.dataset.takeState === 'shown');
+
+        // A row of two whose Make is answered from what was kept (the green boat at this take): that take is
+        // done at once, counted once, and the second is made; the row ends.
+        await wait(300);
+        news.length = 0;
+        const take = Number(page.patch.nodes.get(gen)!.sets.get('take') ?? 0);
+        enter('a green boat');
+        await until('the kept first take', () => news.includes(`${gen} done kept`), 30_000);
+        await until('the second take', () => news.includes(`${gen} done ran`), 60_000);
+        await until('the row over', () => !document.querySelector('[data-take-state="coming"]') && studio()?.dataset.studioState === 'done', 30_000);
+        await wait(500);
+        expect(news.filter((line) => line === `${gen} started`)).toHaveLength(1);
+        expect(news.filter((line) => line === `${gen} done ran`)).toHaveLength(1);
+        expect(Number(page.patch.nodes.get(gen)!.sets.get('take'))).not.toBe(take);
+        await until('five in the sheet', () => sheet().length === 5, 30_000);
     }, 300_000);
 });

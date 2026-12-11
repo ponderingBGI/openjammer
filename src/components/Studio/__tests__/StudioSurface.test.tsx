@@ -487,6 +487,76 @@ describe('Studio on a generator', () => {
         }
     });
 
+    /** The next `count` presses are answered from what the engine kept (`making codex kept`), the end said first or not. */
+    function keptFor(count: number, { said }: { said: boolean }) {
+        const plain = session.request.getMockImplementation()!;
+        let left = count;
+        session.request.mockImplementation(async (line: string) => {
+            if (!line.startsWith('make ') || left <= 0) return plain(line);
+            left--;
+            edited = false;
+            if (said) tell('job codex done kept 0.000');
+            return { ok: true, lines: [{ head: 'making', rest: 'codex kept' }], reasons: [] };
+        });
+        return () => session.request.mockImplementation(plain);
+    }
+
+    it('a row whose Make is answered by a kept result, no end said: that take is done, and the next is asked', async () => {
+        const restore = keptFor(1, { said: false });
+        try {
+            await studio(PATCH);
+            fireEvent.click(screen.getByRole('button', { name: 'Takes per Make: 1' }));
+            await act(async () => {
+                fireEvent.change(field(), { target: { value: 'a red boat' } });
+                fireEvent.keyDown(field(), { key: 'Enter' });
+            });
+            serve(['node codex picture.codex prompt="a red boat"']);
+            await settle();
+            // The words were kept: the second take is the take moved on, pressed.
+            expect(setInput).toHaveBeenCalledTimes(2);
+            expect(setInput).toHaveBeenLastCalledWith('codex', 'take', '2', 'Another take');
+            expect(presses()).toHaveLength(2);
+            tell('job codex started');
+            tell('job codex done ran 2');
+            await settle();
+            expect(presses()).toHaveLength(2);
+            expect(screen.getByRole('button', { name: 'Make' })).toBeTruthy();
+        } finally {
+            restore();
+        }
+    });
+
+    it('a row of four whose first two takes are kept, each `done kept` said before its answer: two takes, not four', async () => {
+        const restore = keptFor(2, { said: true });
+        try {
+            await studio(PATCH);
+            fireEvent.click(screen.getByRole('button', { name: 'Takes per Make: 1' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Takes per Make: 2' }));
+            await act(async () => {
+                fireEvent.change(field(), { target: { value: 'a red boat' } });
+                fireEvent.keyDown(field(), { key: 'Enter' });
+            });
+            serve(['node codex picture.codex prompt="a red boat"']);
+            await settle();
+            await settle();
+            // The words and the second take were kept: the third is asked, once.
+            expect(setInput).toHaveBeenCalledTimes(3);
+            expect(presses()).toHaveLength(3);
+            tell('job codex started');
+            tell('job codex done ran 2');
+            await settle();
+            expect(setInput).toHaveBeenCalledTimes(4);
+            expect(presses()).toHaveLength(4);
+            tell('job codex started');
+            tell('job codex done ran 2');
+            await settle();
+            expect(presses()).toHaveLength(4);
+            expect(screen.getByRole('button', { name: 'Make' })).toBeTruthy();
+        } finally {
+            restore();
+        }
+    });
+
     it('a failure in the middle of a row ends it, and its pill says so', async () => {
         await studio(PATCH);
         fireEvent.click(screen.getByRole('button', { name: 'Takes per Make: 1' }));
