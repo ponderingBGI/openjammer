@@ -416,7 +416,7 @@ describe('the jobs an engine says', () => {
         expect(parseJobNews('gen failed "no key, set it"')).toEqual({ node: 'gen', news: { what: 'failed', reason: 'no key, set it' } });
         expect(parseJobNews('gen stopped')).toEqual({ node: 'gen', news: { what: 'stopped' } });
         // A job that waits for the bytes of a photo that are not here yet says why in one more word.
-        expect(parseJobNews('gen waiting missing')).toEqual({ node: 'gen', news: { what: 'waiting' } });
+        expect(parseJobNews('gen waiting missing')).toEqual({ node: 'gen', news: { what: 'waiting', missing: true } });
         for (const bad of ['', 'gen', 'gen progress x', 'gen sings']) expect(parseJobNews(bad), bad).toBeNull();
     });
 

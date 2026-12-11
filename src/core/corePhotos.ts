@@ -19,16 +19,20 @@ import { HINTS } from '../hints';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
 import { claimFailures, failureOf, parsePixels, type CorePicture, type Generator } from './corePictures';
-import { splitRef, type Kind } from './protocol';
+import { parseValueLine, splitRef, type Kind } from './protocol';
 import { scopeOf, splitStoreId } from './coreGroups';
-import { addNodeLines, type CoreModel } from './projection';
-import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
+import { addNodeLines, emptyOverlay, positionOf, type CoreModel } from './projection';
+import type { JobNews } from './coreJobs';
 import { useGraphStore } from '../store/graphStore';
+import { useHistoryStore } from '../store/historyStore';
 import type { Position } from '../engine/types';
 import {
     photoFiles,
+    fixedInputs,
     freeImageInput,
     goBackLines,
+    judgeTake,
+    localTake,
     photoName,
     photoNodeLines,
     PHOTO_FILE,
@@ -37,9 +41,12 @@ import {
     referencePlace,
     removeReferenceLines,
     takesOf,
-    unsureInputs,
     wireLines,
+    writtenDefault,
+    type NowRead,
+    type OutsideSource,
     type Take,
+    type TakeGone,
 } from './pictureRefs';
 
 /** A take dragged out of the strip: `{"node":"gen","picture":"<hash>"}`. */
@@ -47,8 +54,8 @@ export const TAKE_DRAG_TYPE = 'application/x-oj-take';
 /** A filled slot dragged to another generator: `{"from":"gen_ref.picture","node":"gen"}`. */
 export const SLOT_DRAG_TYPE = 'application/x-oj-picture-ref';
 
-/** What became of a photo: read and in place, or why not, in the engine's words. */
-export type PhotoOutcome = { ok: true; node?: string } | { ok: false; why: string };
+/** What became of a photo: read and in place, or why not, in the engine's words (`stale`: a newer one for the same node was chosen since, and this one was let go). */
+export type PhotoOutcome = { ok: true; node?: string } | { ok: false; why: string; stale?: true };
 
 /** The level a node is at and its id there (`g/gen` is `gen` inside `g`). */
 function levelOf(storeId: string): { holder: string | null; local: string } {
@@ -60,33 +67,72 @@ export function levelModel(binding: Pick<CoreGraphBinding, 'model' | 'session'>,
     return scopeOf(binding.model(), binding.session.insides ?? new Map(), holder)?.model ?? null;
 }
 
+type OutsideSession = Pick<CoreSession, 'kinds' | 'patch' | 'layout'> & { insides?: CoreSession['insides'] };
+
+/** How many groups deep a port's lead is followed up: past it, what feeds it is not known. */
+const DEEPEST = 32;
+
+/**
+ * The inputs of a node (`local`, at the level inside `holder`) that a port
+ * of the group it is in leads to, each with where it gets its value from
+ * (`OutsideSource`): the lead followed up through every group it passes, as
+ * the engine puts the groups in (a wire into a port at any level feeds it; a
+ * value set on a group, or its port's default, is put in from the outermost
+ * one). Empty at the top of the patch. `ports` are the inputs asked after.
+ */
+export function outsideSources(session: OutsideSession, holder: string | null, local: string, ports: readonly string[]): Map<string, OutsideSource> {
+    const found = new Map<string, OutsideSource>();
+    if (holder === null) return found;
+    const root: CoreModel = { kinds: session.kinds, patch: session.patch, layout: session.layout };
+    const insides = session.insides ?? new Map();
+    for (const input of ports) {
+        let level: string | null = holder;
+        let node = local;
+        let port = input;
+        let fed = false;
+        let source: OutsideSource | null = null;
+        let value: string | undefined;
+        for (let depth = 0; level !== null && !source; depth++) {
+            const inner = scopeOf(root, insides, level);
+            const group = inner?.kind ? session.kinds.get(inner.kind) : undefined;
+            const lead = group?.in.find((p) => p.inside?.includes(`${node}.${port}`));
+            if (!lead) {
+                // A lead followed this far, to a group whose kind or inside is not read yet: what feeds it is not known.
+                if (fed && (!inner || !group)) source = { unknown: true };
+                break;
+            }
+            fed = true;
+            const { holder: above, local: groupNode } = splitStoreId(level);
+            const outer = scopeOf(root, insides, above);
+            if (!outer || depth >= DEEPEST) {
+                source = { unknown: true };
+                break;
+            }
+            const wired = outer.model.patch.wires.get(`${groupNode}.${lead.name}`);
+            if (wired) {
+                source = { wire: storeIdOf(above, wired) };
+                break;
+            }
+            value = outer.model.patch.nodes.get(groupNode)?.sets.get(lead.name) ?? writtenDefault(lead) ?? value;
+            [level, node, port] = [above, groupNode, lead.name];
+        }
+        if (fed) found.set(input, source ?? (value !== undefined ? { value } : { none: true }));
+    }
+    return found;
+}
+
 /**
  * The picture inputs of a generator (`local`, at the level inside `holder`)
  * that a port of the group it is in feeds, each with the store ref of what
- * is wired into that port one level up, or null when nothing is. Empty at
- * the top of the patch.
+ * is wired into that port (one level up, or further when that port is fed
+ * from further out), or null when nothing is. Empty at the top of the patch.
  */
-export function fedFromOutside(
-    session: Pick<CoreSession, 'kinds' | 'patch' | 'layout'> & { insides?: CoreSession['insides'] },
-    holder: string | null,
-    local: string,
-    generator: Pick<Generator, 'images'>,
-): Map<string, string | null> {
+export function fedFromOutside(session: OutsideSession, holder: string | null, local: string, generator: Pick<Generator, 'images'>): Map<string, string | null> {
     const fed = new Map<string, string | null>();
-    if (holder === null) return fed;
-    const root: CoreModel = { kinds: session.kinds, patch: session.patch, layout: session.layout };
-    const insides = session.insides ?? new Map();
-    const level = scopeOf(root, insides, holder);
-    const group = level?.kind ? session.kinds.get(level.kind) : undefined;
-    const { holder: above, local: groupNode } = splitStoreId(holder);
-    const outer = scopeOf(root, insides, above);
-    for (const port of group?.in ?? []) {
-        for (const to of port.inside ?? []) {
-            const [node, input] = splitRef(to);
-            if (node !== local || !generator.images.some((image) => image.name === input)) continue;
-            const from = outer?.model.patch.wires.get(`${groupNode}.${port.name}`);
-            fed.set(input, from ? storeIdOf(above, from) : null);
-        }
+    const sources = outsideSources(session, holder, local, generator.images.map((image) => image.name));
+    for (const [port, source] of sources) {
+        // Not known where it leads: not one to offer as free either.
+        fed.set(port, 'wire' in source ? source.wire : null);
     }
     return fed;
 }
@@ -143,13 +189,15 @@ export function photoRead(binding: CoreGraphBinding, id: string, atMost = READ_A
             done = true;
             off();
             if (timer) clearTimeout(timer);
+            clearTimeout(deadline);
             resolve(outcome);
         };
         const off = binding.onNotice((notice) => {
             if (notice.level !== 'failed' || !failureOf(notice.text, id)) return;
             finish({ ok: false, why: whyNot(notice.text) });
         });
-        const started = Date.now();
+        // The deadline holds also while a `pixels` asked is not answered: that answer, when it comes, is let go.
+        const deadline = setTimeout(() => finish({ ok: false, why: 'the photo took too long to read' }), atMost);
         const ask = async () => {
             if (done) return;
             const answer = await binding.session.request(`pixels ${id}.${PHOTO_PICTURE} 8`);
@@ -159,7 +207,6 @@ export function photoRead(binding: CoreGraphBinding, id: string, atMost = READ_A
             if (picture && picture !== 'empty') return finish({ ok: true, node: id });
             if (answer.gone) return finish({ ok: false, why: 'the engine went away' });
             if (!answer.ok) return finish({ ok: false, why: answer.reasons.join('; ') || 'the photo is gone' });
-            if (Date.now() - started > atMost) return finish({ ok: false, why: 'the photo took too long to read' });
             timer = setTimeout(() => void ask(), READ_EVERY_MS);
         };
         void ask();
@@ -199,26 +246,21 @@ export async function addReference(binding: CoreGraphBinding, gen: string, gener
     const photoId = storeIdOf(holder, id);
     // The card says what the photo could not be: no toast.
     const release = claimFailures(photoId);
-    const takeBack = () => binding.applyEdit(() => [...made.undo], label, { record: false });
+    /** Why the photo, not wired, could not be taken away, added to what is said: it stays on the canvas, in sight. */
+    const takeBack = async (why: string): Promise<string> => ((await takeBackPhoto(binding, holder, id, sent.constant, made.undo, label)) ? why : `${why}; the photo stays on the canvas`);
     try {
         const read = await photoRead(binding, photoId, READ_AT_MOST_MS, heard);
         stopHearing();
-        if (!read.ok) {
-            await takeBack();
-            return read;
-        }
+        if (!read.ok) return { ok: false, why: await takeBack(read.why) };
         let into: string | null = null;
         const wired = await binding.applyEdit((model) => {
             into = port && !model.patch.wires.has(`${local}.${port}`) && !fed.has(port) ? port : freeImageInput(model, local, generator, fed);
             if (!into || !model.patch.nodes.has(id)) return null;
             return wireLines(model, `${id}.${PHOTO_PICTURE}`, `${local}.${into}`);
-        }, label, { holder, together: true, prior: { lines: made.lines, undo: made.undo } });
+        }, label, { holder, together: true, prior: { lines: made.lines, undo: made.undo, noted: made.noted } });
         // Refused, no input left (another flow took the last), or the photo deleted meanwhile (another page):
         // nothing was wired and no step recorded, and the photo is taken back.
-        if (!wired.ok || !wired.lines.length) {
-            await takeBack();
-            return { ok: false, why: wired.reasons.join('; ') || (into ? 'the photo is gone' : ALL_IN_USE) };
-        }
+        if (!wired.ok || !wired.lines.length) return { ok: false, why: await takeBack(wired.reasons.join('; ') || (into ? 'the photo is gone' : ALL_IN_USE)) };
         return { ok: true, node: photoId };
     } finally {
         stopHearing();
@@ -226,10 +268,55 @@ export async function addReference(binding: CoreGraphBinding, gen: string, gener
     }
 }
 
+/** How long a photo not taken away because the connection went is waited for to be taken away once it is back. */
+const TAKE_BACK_AFTER_MS = 30_000;
+
+/**
+ * Take back, unrecorded, a photo node this page added and never wired (`id`
+ * at `holder`, reading `constant`): only while it is the same photo, as
+ * this page left it, and nothing reads it (another page may have taken it
+ * up since). When the connection went before it could be asked, it is asked
+ * once more when the patch is read again. Resolves to whether the photo is
+ * gone, or was left on purpose (taken up elsewhere); false: it stays.
+ */
+async function takeBackPhoto(binding: CoreGraphBinding, holder: string | null, id: string, constant: string, undo: readonly string[], label: string): Promise<boolean> {
+    let left = false;
+    const ask = () => binding.applyEdit((model) => {
+        const node = model.patch.nodes.get(id);
+        if (!node) return null;
+        const read = [...model.patch.wires.values()].some((from) => splitRef(from)[0] === id);
+        // Not the photo this page left: someone has it now.
+        left = node.kind !== PHOTO_KIND || node.sets.get(PHOTO_FILE) !== constant || read;
+        return left ? null : [...undo];
+    }, label, { record: false, holder });
+    const first = await ask();
+    if (first.ok) return true;
+    if (!first.gone) return false;
+    // The connection went: once the patch is read again, asked once more, with the same checks.
+    const back = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => {
+            off();
+            resolve(false);
+        }, TAKE_BACK_AFTER_MS);
+        const off = binding.session.on('loaded', () => {
+            clearTimeout(timer);
+            off();
+            resolve(true);
+        });
+    });
+    if (!back) return false;
+    const again = await ask();
+    return again.ok || left;
+}
+
 /** Take a slot away: its wire, and the photo behind it when the card made it and nothing else reads it. One step. */
 export async function removeReference(binding: CoreGraphBinding, gen: string, port: string): Promise<boolean> {
     const { holder, local } = levelOf(gen);
-    const result = await binding.applyEdit((model) => removeReferenceLines(model, local, port), 'Remove reference', { holder, together: true });
+    // Inside a group, the nodes its outputs come from: a photo one leads from is read there too.
+    const level = holder === null ? null : scopeOf(binding.model(), binding.session.insides ?? new Map(), holder);
+    const outs = level?.kind ? binding.session.kinds.get(level.kind)?.out ?? [] : [];
+    const leads = new Set(outs.flatMap((out) => (out.inside ?? []).map((lead) => splitRef(lead)[0])));
+    const result = await binding.applyEdit((model) => removeReferenceLines(model, local, port, leads, (id) => drawnAt(holder)(id) ?? positionOf(model, emptyOverlay(), id)), 'Remove reference', { holder, together: true });
     return result.ok;
 }
 
@@ -244,40 +331,79 @@ export async function wireReference(binding: CoreGraphBinding, gen: string, gene
     return result.ok && result.lines.length > 0;
 }
 
-/** Give a photo node another file: sent, then set, one step. Resolves once the engine took it (reading goes on after). */
+/** The newest file chosen for each photo node, by binding: an older one still being sent is let go, never set after it. */
+const replacing = new WeakMap<object, Map<string, number>>();
+let replaceCount = 0;
+
+/**
+ * Give a photo node another file: sent, then set, one step. Resolves once
+ * the engine took it (reading goes on after). A file chosen for the same
+ * node after this one wins: this one, once sent, is not set (`stale`).
+ */
 export async function replacePhoto(binding: CoreGraphBinding, node: string, file: File): Promise<PhotoOutcome> {
-    const sent = await sendPhoto(binding.session, file);
-    if ('why' in sent) return { ok: false, why: sent.why };
-    const ok = await binding.setInput(node, PHOTO_FILE, sent.constant, 'Replace photo');
-    return ok ? { ok: true, node } : { ok: false, why: 'the engine refused the photo' };
+    let latest = replacing.get(binding);
+    if (!latest) replacing.set(binding, (latest = new Map()));
+    const mine = ++replaceCount;
+    latest.set(node, mine);
+    const newest = () => latest.get(node) === mine;
+    try {
+        const sent = await sendPhoto(binding.session, file);
+        if (!newest()) return { ok: false, why: '', stale: true };
+        if ('why' in sent) return { ok: false, why: sent.why };
+        const ok = await binding.setInput(node, PHOTO_FILE, sent.constant, 'Replace photo');
+        if (!newest()) return { ok: false, why: '', stale: true };
+        return ok ? { ok: true, node } : { ok: false, why: 'the engine refused the photo' };
+    } finally {
+        if (newest()) latest.delete(node);
+    }
 }
 
 /** Whether the page was told once that its engine reads no photos. */
 let toldNoPhotos = false;
 
+/** What photos dropped on the canvas came to: the ids made, and each file not taken with why. */
+export interface DroppedPhotos {
+    ids: string[];
+    failed: Array<{ name: string; why: string }>;
+}
+
+/** Say, in a few words, which dropped photos were not taken and why: the canvas has no card to hint on. */
+function tellNotTaken(failed: DroppedPhotos['failed']): void {
+    if (!failed.length) return;
+    const description = failed.map((one) => `${one.name}: ${one.why}`).join('\n');
+    toast.warning(failed.length === 1 ? HINTS.photoNotTaken.hint : `${failed.length} photos were not taken`, { id: 'core-photo-not-taken', description, duration: 6000 });
+}
+
 /**
  * Photos dropped on the empty canvas: a Photo node each where they were let
- * go, stacked. The engine in a page reads no photo yet: there nothing is
- * made, and the person is told why once, in a few words. Resolves to the ids made.
+ * go, stacked, at the level the drop was made at (`holder`, read when the
+ * photos were let go: the canvas may show another level by the time they
+ * are sent). The engine in a page reads no photo yet: there nothing is
+ * made, and the person is told why once, in a few words. A file not taken
+ * (too large, not readable, refused) is said, the others are still made.
  */
-export async function dropPhotosOnCanvas(binding: CoreGraphBinding, files: Iterable<File> | ArrayLike<File>, at: Position): Promise<string[]> {
+export async function dropPhotosOnCanvas(binding: CoreGraphBinding, files: Iterable<File> | ArrayLike<File>, at: Position, holder: string | null = null): Promise<DroppedPhotos> {
     const photos = photoFiles(files);
-    if (!photos.length) return [];
+    if (!photos.length) return { ids: [], failed: [] };
     if (inWebCore()) {
         if (!toldNoPhotos) {
             toldNoPhotos = true;
             toast.warning(HINTS.photoWeb.hint, { id: 'core-photo-web', description: HINTS.photoWeb.explain, duration: 6000 });
         }
-        return [];
+        return { ids: [], failed: [] };
     }
     const sent: string[] = [];
+    const failed: DroppedPhotos['failed'] = [];
     for (const file of photos) {
-        const one = await sendPhoto(binding.session, file);
+        const one = await sendPhoto(binding.session, file).catch(() => ({ why: 'the photo could not be sent' }));
         if ('constant' in one) sent.push(one.constant);
+        else failed.push({ name: file.name || photoName(file), why: one.why });
     }
-    if (!sent.length) return [];
-    // One gesture, one edit and one step of undo, at the level the canvas shows.
-    const holder = useCanvasNavigationStore.getState().currentViewNodeId;
+    if (!sent.length) {
+        tellNotTaken(failed);
+        return { ids: [], failed };
+    }
+    // One gesture, one edit and one step of undo, at the level the drop was made at.
     const ids: string[] = [];
     const result = await binding.applyEdit((model, claimed) => {
         const taken = new Set(claimed);
@@ -290,7 +416,9 @@ export async function dropPhotosOnCanvas(binding: CoreGraphBinding, files: Itera
             return lines;
         });
     }, 'Add photos', { holder });
-    return result.ok ? ids.map((id) => storeIdOf(holder, id)) : [];
+    if (!result.ok) failed.push(...photos.filter((file) => !failed.some((one) => one.name === (file.name || photoName(file)))).map((file) => ({ name: file.name || photoName(file), why: result.reasons.join('; ') || 'the engine refused the photo' })));
+    tellNotTaken(failed);
+    return { ids: result.ok ? ids.map((id) => storeIdOf(holder, id)) : [], failed };
 }
 
 /** Forget that the page was told (tests). */
@@ -340,43 +468,161 @@ export function takeThumb(session: Pick<CoreSession, 'request'>, hash: string, s
 /** What going back to a take came to: changed, already there, refused, or not possible for free (`gone`). */
 export type BackOutcome = 'changed' | 'same' | 'refused' | 'gone';
 
-/** The side the pictures of a take's inputs are compared at: enough to tell two pictures apart. */
-const SAME_SIDE = 32;
+/** What `goBackToTake` reads of a binding's session. */
+type ReadSession = Pick<CoreSession, 'request'> & Partial<Pick<CoreSession, 'watched' | 'values'>>;
 
-/** A picture read small, as a mark to compare (`pixels <what> <side>`), or null. */
-async function markOf(session: Pick<CoreSession, 'request'>, what: string): Promise<string | null> {
-    const answer = await session.request(`pixels ${what} ${SAME_SIDE}`);
-    const line = answer.lines.find((l) => l.head === 'pixels');
-    const picture = answer.ok && line ? parsePixels(line.rest) : null;
-    return picture && picture !== 'empty' ? `${picture.width}x${picture.height}:${picture.mark}` : null;
+/**
+ * What outputs hold now, exactly (`judgeTake`'s `now`): `hash <ref>` for
+ * bytes, pictures and long texts (`-` for none), and the value for a
+ * number, a colour or a text (`watch`, let go again unless the page watches
+ * it anyway). A read refused, or not answered, is null.
+ */
+export async function readNow(session: ReadSession, reads: readonly NowRead[]): Promise<Map<string, string | null>> {
+    const now = new Map<string, string | null>();
+    const asked = new Map<string, NowRead>();
+    for (const read of reads) asked.set(`${read.how}:${read.ref}`, read);
+    await Promise.all([...asked].map(async ([key, read]) => {
+        if (read.how === 'hash') {
+            const answer = await session.request(`hash ${read.ref}`);
+            const line = answer.ok ? answer.lines.find((l) => l.head === 'hash') : undefined;
+            const said = line ? line.rest.split(' ') : [];
+            now.set(key, said[0] === read.ref && said[1] && /^([0-9a-f]{64}|-)$/.test(said[1]) ? said[1] : null);
+            return;
+        }
+        const watching = session.watched?.has(read.ref) && session.values?.has(read.ref);
+        if (watching) {
+            now.set(key, session.values!.get(read.ref) ?? null);
+            return;
+        }
+        const answer = await session.request(`watch ${read.ref}`);
+        const line = answer.ok ? answer.lines.find((l) => l.head === 'value' && parseValueLine(l.rest).ref === read.ref) : undefined;
+        now.set(key, line ? parseValueLine(line.rest).value : null);
+        // Let go again, unless the page took to watching it meanwhile.
+        if (answer.ok && !session.watched?.has(read.ref)) {
+            session.values?.delete(read.ref);
+            void session.request(`unwatch ${read.ref}`);
+        }
+    }));
+    return now;
+}
+
+/**
+ * Whether each take of a node (`gen`, a store id) would cost nothing to go
+ * back to, by its key (`TakeGone`, null: the kept result answers): the files
+ * it would set are beside the patch (`here`), and every input going back
+ * cannot set holds now exactly what the take was made from, read from the
+ * engine (`fixedInputs`, `readNow`). A level not read yet judges nothing.
+ */
+export async function judgeTakes(binding: Pick<CoreGraphBinding, 'model' | 'session'>, gen: string, kind: Kind | undefined, takes: readonly Take[], here: ReadonlySet<string>): Promise<Map<string, TakeGone>> {
+    const { holder, local } = levelOf(gen);
+    const model = levelModel(binding, holder);
+    if (!model || !takes.length) return new Map();
+    const outside = outsideSources(binding.session, holder, local, (kind?.in ?? []).map((port) => port.name));
+    const seen = takes.map((take) => localTake(take, holder));
+    const fixed = seen.map((take) => fixedInputs(take, model, local, kind, holder, outside));
+    const reads = fixed.flatMap((inputs) => inputs.flatMap((input) => ('out' in input.source ? [input.source.out] : [])));
+    const now = reads.length ? await readNow(binding.session, reads) : new Map<string, string | null>();
+    return new Map(seen.map((take, at) => [take.key, judgeTake(take, kind, fixed[at]!, now, here)]));
+}
+
+/** The inputs of a node a port of the group it is in feeds, left alone by going back: a value fed, or any picture or bytes. */
+function fedInputs(sources: ReadonlyMap<string, OutsideSource>, kind: Kind | undefined): Set<string> {
+    const blobby = (port: string) => ['picture', 'bytes'].includes(kind?.in.find((p) => p.name === port)?.type ?? '');
+    return new Set([...sources].filter(([port, source]) => !('none' in source) || blobby(port)).map(([port]) => port));
+}
+
+/** The inputs of a node (`gen`, a store id) that going back leaves alone because a port of the group it is in feeds them. */
+export function goBackFed(session: OutsideSession, gen: string, kind: Kind | undefined): Set<string> {
+    const { holder, local } = levelOf(gen);
+    return fedInputs(outsideSources(session, holder, local, (kind?.in ?? []).map((port) => port.name)), kind);
+}
+
+/** How long after going back the job's word is waited for: a kept result answers within a block or two. */
+const BACKSTOP_MS = 20_000;
+
+/**
+ * What a job of `gen` says after going back to a take, watched from before
+ * the edit is asked: `done kept` is what is expected. A job that waits for
+ * a worker, starts or says how far it is was not answered from a kept
+ * result: it is a new job, which may cost. `done ran` is one that ran
+ * already. Resolves once one of those is heard, or nothing (`null`) after a
+ * while or when told to stop.
+ */
+function watchJob(session: Pick<CoreSession, 'on'>, gen: string): { heard: Promise<'kept' | 'started' | 'ran' | null>; stop: () => void } {
+    let settle: (what: 'kept' | 'started' | 'ran' | null) => void = () => {};
+    const heard = new Promise<'kept' | 'started' | 'ran' | null>((resolve) => {
+        settle = resolve;
+    });
+    let done = false;
+    const finish = (what: 'kept' | 'started' | 'ran' | null) => {
+        if (done) return;
+        done = true;
+        off();
+        clearTimeout(timer);
+        settle(what);
+    };
+    const off = session.on('job', (node: string, news: JobNews) => {
+        if (node !== gen) return;
+        if (news.what === 'done') finish(news.kept ? 'kept' : 'ran');
+        else if (news.what === 'started' || news.what === 'progress' || (news.what === 'waiting' && !news.missing)) finish('started');
+        else if (news.what === 'failed' || news.what === 'stopped') finish(null);
+    });
+    const timer = setTimeout(() => finish(null), BACKSTOP_MS);
+    return { heard, stop: () => finish(null) };
 }
 
 /**
  * Go back to a take, as ONE edit sent at once (its lines land between the
  * same two blocks, so the job sees one change and the kept result answers).
- * A picture input the edit cannot set again (another generator's picture, a
- * photo inside a group) must hold the take's picture now; when it does not,
- * nothing is asked (it would be a new job, paid) and it resolves to `gone`.
+ * Before anything is asked the take is judged again (`judgeTakes`): an
+ * input it cannot set that holds something else now, or that cannot be read
+ * exactly, would be a new job, paid, and it resolves to `gone`.
+ *
+ * Then a backstop: once the edit is taken, the node's job is expected to be
+ * answered from what was kept (`job <gen> done kept`). Should it wait for a
+ * worker, start or say how far it is instead, it is stopped at once
+ * (`cancel <gen>`), the step this took is undone (only while it is the
+ * newest step, and as any undo is: held back when another page changed what
+ * it would take back), and `costly` is told, for the take to be dimmed.
  */
-export async function goBackToTake(binding: CoreGraphBinding, gen: string, kind: Kind | undefined, take: Take, names: ReadonlyMap<string, string>): Promise<BackOutcome> {
+export async function goBackToTake(
+    binding: CoreGraphBinding,
+    gen: string,
+    kind: Kind | undefined,
+    take: Take,
+    names: ReadonlyMap<string, string>,
+    costly?: () => void,
+): Promise<BackOutcome> {
     const { holder, local } = levelOf(gen);
-    const now = levelModel(binding, holder);
-    const images = { images: (kind?.in ?? []).filter((port) => port.type === 'picture') };
-    const outside = fedFromOutside(binding.session, holder, local, images);
-    for (const input of now ? unsureInputs(take, now, local, kind, outside) : []) {
-        if (!input.from) return 'gone';
-        const [was, is] = await Promise.all([markOf(binding.session, input.hash), markOf(binding.session, input.outside ? input.from : storeIdOf(holder, input.from))]);
-        if (!was || was !== is) return 'gone';
-    }
-    const fed = new Set(outside.keys());
+    const judged = await judgeTakes(binding, gen, kind, [take], new Set(names.keys()));
+    if (judged.get(take.key) !== null) return 'gone';
+    const fed = goBackFed(binding.session, gen, kind);
+    const seen = localTake(take, holder);
+    const label = 'Back to a take';
+    const job = watchJob(binding.session, gen);
     const result = await binding.applyEdit((model, claimed) => {
-        const lines = goBackLines(take, model, claimed, local, kind, names, (n) => {
+        const lines = goBackLines(seen, model, claimed, local, kind, names, (n) => {
             const first = referencePlace(model, local, drawnAt(holder));
             return { x: first.x, y: first.y + n * 256 };
         }, fed);
         return lines.length ? lines : null;
-    }, 'Back to a take', { holder, together: true });
-    return !result.ok ? 'refused' : result.lines.length ? 'changed' : 'same';
+    }, label, { holder, together: true });
+    if (!result.ok || !result.lines.length) {
+        job.stop();
+        return !result.ok ? 'refused' : 'same';
+    }
+    const history = useHistoryStore.getState();
+    const step = history.entries[history.cursor - 1];
+    const mine = step?.label === label ? step : null;
+    void job.heard.then(async (what) => {
+        if (what === 'started') {
+            await binding.session.request(`cancel ${gen}`);
+            const now = useHistoryStore.getState();
+            if (mine && now.entries[now.cursor - 1] === mine) now.undo();
+        }
+        if (what === 'started' || what === 'ran') costly?.();
+    });
+    return 'changed';
 }
 
 /** How long a take being kept beside the patch is waited for. */
@@ -406,11 +652,22 @@ export function keepTake(session: Pick<CoreSession, 'request' | 'on'>, hash: str
     });
 }
 
-/** A take dragged onto the canvas: kept as a PNG, then a `picture.file` at the drop point, one step. Resolves to its id, or null. */
-export async function dropTakeOnCanvas(binding: CoreGraphBinding, hash: string, at: Position): Promise<string | null> {
+/**
+ * A take dragged onto the canvas: kept as a PNG, then a `picture.file` at the
+ * drop point, at the level the drop was made at (`holder`, read when it was
+ * let go), one step. Resolves to its store id, or null.
+ */
+export async function dropTakeOnCanvas(binding: CoreGraphBinding, hash: string, at: Position, holder: string | null = null): Promise<string | null> {
     const blob = await keepTake(binding.session, hash);
     if (!blob) return null;
-    return binding.addKind(PHOTO_KIND, at, new Map(), new Map([[PHOTO_FILE, `blob:${blob}:take.png`]]));
+    let id = '';
+    const result = await binding.applyEdit((model, claimed) => {
+        const made = addNodeLines(model, PHOTO_KIND, at, new Map(), claimed);
+        id = made.id;
+        made.lines[0] += ` ${PHOTO_FILE}=blob:${blob}:take.png`;
+        return made.lines;
+    }, `Add ${PHOTO_KIND}`, { holder });
+    return result.ok && id ? storeIdOf(holder, id) : null;
 }
 
 /** A take dragged onto a generator's slots: kept as a PNG, then a photo node beside that card wired into its free slot, one step. */

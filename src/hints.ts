@@ -139,11 +139,12 @@ export const HINTS = {
     pictureTake: { hint: 'Back to this take', keys: 'Enter', explain: 'Brings back its picture and its words, at no cost. Drag it out to start from it.' },
     pictureTakeShown: { hint: 'Shown now', explain: 'The take the picture shows. Drag it out to start from it.' },
     pictureTakeGone: { hint: 'Its photo is gone', explain: 'The photo it was made from is no longer beside the patch, so it cannot come back for free.' },
-    pictureTakeChanged: { hint: 'Its picture changed', explain: 'The picture it was made from is no longer the one wired in, so it cannot come back for free.' },
+    pictureTakeChanged: { hint: 'Its inputs changed', explain: 'Something it was made from that is wired in, or fed from outside the group, holds something else now, so it cannot come back for free.' },
     // A Photo node (`picture.file`).
     photoEmpty: { hint: 'Drop a photo', keys: 'Enter', explain: 'Drop, paste or choose a PNG or a JPEG. It is kept beside the patch.' },
     photoReplace: { hint: 'Replace', keys: 'Enter', explain: 'Drop, paste or choose another photo.' },
     photoWeb: { hint: 'Photos need the desktop app', explain: 'The engine in a page cannot read photos yet.' },
+    photoNotTaken: { hint: 'A photo was not taken', explain: 'It could not be sent beside the patch.' },
 
     // ── Export ──────────────────────────────────────────────────────────────
     exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },

@@ -42,7 +42,10 @@ export const CorePhotoCard = memo(function CorePhotoCard({ node, sockets }: { no
     // A text output's value comes quoted, as a patch writes it.
     const said = unquoteText(useCoreValue(`${node.id}.${PHOTO_SAID}`) ?? '');
     const file = String((node.data as Record<string, unknown>)[PHOTO_FILE] ?? '');
-    const [sending, setSending] = useState<string | null>(null);
+    // A file being sent, or why the last one chosen was not taken, with the file the node held when it was
+    // chosen: once that changes (an undo, another page), what was said of the attempt is no longer the photo's.
+    const [sending, setSending] = useState<{ why: string | null; on: string } | null>(null);
+    const attempts = useRef(0);
     const [over, setOver] = useState(false);
     // The frame says what the file could not be: no toast.
     useEffect(() => claimFailures(node.id), [node.id]);
@@ -50,17 +53,26 @@ export const CorePhotoCard = memo(function CorePhotoCard({ node, sockets }: { no
     useEffect(() => {
         void feed?.refresh();
     }, [feed, said, file]);
-    const failed = said.startsWith(CANNOT) ? said : sending?.startsWith('!') ? sending.slice(1) : null;
+    const attempt = sending && sending.on === file ? sending : null;
+    const failed = said.startsWith(CANNOT) ? said : attempt?.why ?? null;
     // Being read: sent, or named and not yet said of.
-    const reading = (sending !== null && !sending.startsWith('!')) || (Boolean(file) && !said && !state.picture);
+    const reading = (sending !== null && sending.why === null) || (Boolean(file) && !said && !state.picture);
     const take = (files: File[]) => {
         const first = files[0];
         if (!binding || !first) return;
-        setSending('sending');
+        // Only the newest file chosen says what came of it: an older one finishing late changes nothing.
+        const mine = ++attempts.current;
+        const settle = (why: string | null) => {
+            if (mine === attempts.current) setSending(why === null ? null : { why, on: file });
+        };
+        setSending({ why: null, on: file });
         void replacePhoto(binding, node.id, first).then(
-            (outcome) => setSending(outcome.ok ? null : `!${outcome.why}`),
+            (outcome) => {
+                if (outcome.ok) settle(null);
+                else if (!outcome.stale) settle(outcome.why);
+            },
             // Thrown (no hashing on the page, the engine gone): not sent, and said so, not read for ever.
-            () => setSending('!the photo could not be sent'),
+            () => settle('the photo could not be sent'),
         );
     };
     const picture = state.picture;

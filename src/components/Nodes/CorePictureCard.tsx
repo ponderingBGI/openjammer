@@ -69,7 +69,7 @@ import { addReference, fedFromOutside, goBackToTake, removeReference, SLOT_DRAG_
 import { photoFiles, takeWords, type Take } from '../../core/pictureRefs';
 import { splitStoreId } from '../../core/coreGroups';
 import { ReferenceSlots, TakesStrip, type SlotPending, type SocketProps } from './CorePictureRefs';
-import { useTakes } from '../../core/useCoreTakes';
+import { useTakeJudgement, useTakes } from '../../core/useCoreTakes';
 import { formatNumber, quoteText, unquoteText, type Kind } from '../../core/protocol';
 import { HINTS } from '../../hints';
 import { AutoParamPanel } from '../params/AutoParamPanel';
@@ -529,12 +529,13 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
 
     // ---- takes
     const { takes, here, more } = useTakes(node.id);
-    // Takes found not to come back for free (their picture input holds another picture now).
-    const [goneTakes, setGoneTakes] = useState<ReadonlySet<string>>(() => new Set());
+    // Whether each take comes back for free, judged again whenever what it depends on changes.
+    const judged = useTakeJudgement(node.id, kind, takes, here);
+    // Takes that started a job after all when gone back to (stopped at once, the step undone): dimmed from then on.
+    const [costly, setCostly] = useState<ReadonlySet<string>>(() => new Set());
     const back = (take: Take) => {
         if (!binding) return;
-        void goBackToTake(binding, node.id, kind, take, here).then((outcome) => {
-            if (outcome === 'gone') setGoneTakes((was) => new Set(was).add(take.key));
+        void goBackToTake(binding, node.id, kind, take, here, () => setCostly((was) => new Set(was).add(take.key))).then((outcome) => {
             if (outcome !== 'changed' && outcome !== 'same') return;
             // The field shows the take's words once the patch holds them: a refused edit leaves what was typed.
             if (!promptFrom) setDraft(takeWords(take, generator.prompt.name));
@@ -595,7 +596,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         </div>
         {sockets && <div className="core-picture-card__sockets" data-picture-sockets>{sockets}</div>}
         </div>
-        {generator.job && <TakesStrip nodeId={node.id} generator={generator} kind={kind} takes={takes} here={here} gone={goneTakes} more={more} onBack={back} busy={busy} />}
+        {generator.job && <TakesStrip nodeId={node.id} generator={generator} kind={kind} takes={takes} here={here} judged={judged} costly={costly} more={more} onBack={back} busy={busy} />}
         {takesRefs && <>
             <ReferenceSlots
                 nodeId={node.id}
