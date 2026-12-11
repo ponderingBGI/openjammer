@@ -133,10 +133,16 @@ fn within(width: u32, height: u32) -> Result<(), String> {
 /// The PNG reader's reason (`png.rs`, also read for what a kind makes, in
 /// its own words) as a person is told it.
 fn png_why(why: String) -> String {
-    if why.contains("interlaced") || why.contains("bits") || why.contains("colour type") {
-        PNG_KIND.into()
-    } else if why.contains("is not read here") {
+    // Only a size refused is "too large"; a chunk that is not read (an
+    // unknown critical one) is a kind of PNG this reader does not take.
+    if why.starts_with("a PNG of ") && why.ends_with(" is not read here") {
         TOO_LARGE.into()
+    } else if why.contains("interlaced")
+        || why.contains("bits")
+        || why.contains("colour type")
+        || why.contains("is not read here")
+    {
+        PNG_KIND.into()
     } else {
         PNG_DAMAGED.into()
     }
@@ -681,6 +687,18 @@ mod tests {
         let crc = crate::png::crc(b"IHDR", &empty[16..29]);
         empty[29..33].copy_from_slice(&crc.to_be_bytes());
         assert_eq!(read(&empty).unwrap_err(), "this picture is damaged");
+        // A small PNG with a critical chunk the reader does not know is a
+        // kind not read, never "too large"; a size refused still is.
+        let mut unknown = png[..png.len() - 12].to_vec();
+        unknown.extend_from_slice(&1u32.to_be_bytes());
+        unknown.extend_from_slice(b"ZZZZ\0");
+        unknown.extend_from_slice(&crate::png::crc(b"ZZZZ", b"\0").to_be_bytes());
+        unknown.extend_from_slice(&png[png.len() - 12..]);
+        assert_eq!(read(&unknown).unwrap_err(), PNG_KIND);
+        assert_eq!(
+            png_why("a PNG of 70000 by 70000 is not read here".into()),
+            TOO_LARGE
+        );
         assert_eq!(
             read(&BASELINE[..BASELINE.len() / 2]).unwrap_err(),
             JPEG_DAMAGED
