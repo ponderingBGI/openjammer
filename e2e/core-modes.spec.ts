@@ -67,6 +67,7 @@ test('the number keys choose which keyboard the keys of the computer play', asyn
     await page.keyboard.press('2');
     await expect(bass.locator('[data-core-keys-mode="2"]')).toHaveClass(/is-on/);
     await expect(bass.getByText(/Keys play/)).toBeVisible();
+    await expect(lead.getByText('Choose it to play')).toBeVisible();
     await page.keyboard.down('z');
     await expect.poll(heard).toEqual([expect.stringMatching(/^played bass on 48 /)]);
     await page.keyboard.up('z');

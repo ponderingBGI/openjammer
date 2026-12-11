@@ -127,7 +127,7 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
     const live = playing || moded || (mode === 1 && selected && kind === 'keys.in');
     // In a page, a midi.in plays what the browser's devices play once MIDI is pressed.
     const page = inWebCore();
-    const state = live ? `Keys play · octave ${octave >= 0 ? '+' : ''}${octave}` : number !== undefined ? `Press ${number}` : kind === 'keys.in' || page ? 'Choose it to play' : 'Plays its devices';
+    const state = live ? `Keys play · octave ${octave >= 0 ? '+' : ''}${octave}` : kind === 'keys.in' || page ? 'Choose it to play' : 'Plays its devices';
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         <div className="core-play__bar">
             {number !== undefined && <Hint {...HINTS.keysMode} keys={String(number)}>
