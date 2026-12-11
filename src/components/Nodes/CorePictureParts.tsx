@@ -12,7 +12,7 @@ import type { GraphNode } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { allowWorkerFromApp, FAILURE_WORDS, familyOf, grantCommand, moreInputs, outsideOf, SHAPES, type Generator, type Shape } from '../../core/corePictures';
-import { FAMILY_GLYPHS, MORE_GLYPH, SHAPE_GLYPHS, STOP_GLYPH } from './corePictureGlyphs';
+import { FAMILY_GLYPHS, LIVE_GLYPH, MORE_GLYPH, SHAPE_GLYPHS, STOP_GLYPH } from './corePictureGlyphs';
 import { isTextInput } from '../../core/projection';
 import type { Kind } from '../../core/protocol';
 import { HINTS } from '../../hints';
@@ -171,30 +171,55 @@ export function GeneratorMark({ kind, kinds, onChoose, className }: { kind: Kind
 
 // ---- Make, the shapes, More ----------------------------------------------------------------
 
-/** Make, or Stop while a job the engine can stop runs. Not ready, Make stays focusable (aria-disabled), so a keyboard user hears why. */
-export function MakeButton({ maker, onMake, onStop }: { maker: Pick<PictureMaker, 'canStop' | 'busy' | 'hasWords' | 'makeReady'>; onMake: () => void; onStop: () => void }) {
-    const { canStop, busy, hasWords, makeReady } = maker;
-    return canStop
-        ? <Button
-            variant="secondary"
-            className="core-picture-card__make core-picture-card__make--stop"
-            hint={HINTS.pictureStop}
-            aria-label={HINTS.pictureStop.hint}
-            onClick={onStop}
-            data-picture-stop
+/**
+ * Make, or Stop while a job the engine can stop runs (or `stopping` says a
+ * row of takes runs), with its live latch at its end where the node can be
+ * latched. Not ready, Make stays focusable (aria-disabled), so a keyboard
+ * user hears why.
+ */
+export function MakeButton({ maker, onMake, onStop, stopping }: {
+    maker: Pick<PictureMaker, 'canStop' | 'busy' | 'hasWords' | 'makeReady' | 'behind' | 'latched' | 'canLatch' | 'toggleLive'>;
+    onMake: () => void;
+    onStop: () => void;
+    /** Stop shows whatever the job board says: a row of takes between two jobs is still running. */
+    stopping?: boolean;
+}) {
+    const { canStop, busy, hasWords, makeReady, behind, latched, canLatch, toggleLive } = maker;
+    return <div className="core-picture-card__make-group" data-live={latched || undefined}>
+        {canStop || stopping
+            ? <Button
+                variant="secondary"
+                className="core-picture-card__make core-picture-card__make--stop"
+                hint={HINTS.pictureStop}
+                aria-label={HINTS.pictureStop.hint}
+                onClick={onStop}
+                data-picture-stop
+            >
+                {STOP_GLYPH}
+            </Button>
+            : <Button
+                variant="primary"
+                className="core-picture-card__make"
+                hint={busy ? HINTS.pictureBusy : hasWords ? HINTS.pictureMake : HINTS.pictureNoWords}
+                aria-disabled={!makeReady}
+                onClick={onMake}
+                data-picture-make
+                data-picture-behind={behind || undefined}
+            >
+                Make
+            </Button>}
+        {canLatch && <IconButton
+            className="core-picture-card__live"
+            label={HINTS.pictureLive.hint}
+            hint={latched ? HINTS.pictureLiveOn : HINTS.pictureLive}
+            active={latched}
+            aria-pressed={latched}
+            onClick={toggleLive}
+            data-picture-live
         >
-            {STOP_GLYPH}
-        </Button>
-        : <Button
-            variant="primary"
-            className="core-picture-card__make"
-            hint={busy ? HINTS.pictureBusy : hasWords ? HINTS.pictureMake : HINTS.pictureNoWords}
-            aria-disabled={!makeReady}
-            onClick={onMake}
-            data-picture-make
-        >
-            Make
-        </Button>;
+            {LIVE_GLYPH}
+        </IconButton>}
+    </div>;
 }
 
 /** The three shapes. */

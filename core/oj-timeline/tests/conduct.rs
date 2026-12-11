@@ -445,6 +445,34 @@ fn what_is_played_into_a_track_goes_on_to_its_instrument() {
 }
 
 #[test]
+fn a_note_auditioned_on_a_track_sounds_on_its_instrument_and_is_never_recorded() {
+    let mut run = Run::new(&song(&[]), settings(120.0));
+    // Armed and recording: what is played in would be taken; an audition is not.
+    run.armed = true;
+    run.conductor.record(true, None);
+    run.play(640, 64);
+    run.conductor.audition("t", live(17, 60, true)).unwrap();
+    run.play(640, 64);
+    run.conductor.audition("t", live(5, 60, false)).unwrap();
+    run.play(640, 64);
+    // Each on the first frame of the block after it came.
+    assert_eq!(run.ons(), [(640, 60)]);
+    assert_eq!(run.offs(), [(1280, 60)]);
+    let got = marks(&mut run);
+    assert!(
+        !got.iter()
+            .any(|m| matches!(m, Mark::On { .. } | Mark::Off { .. })),
+        "an audition is not a take: {got:?}"
+    );
+    // One still sounding is let go when the track goes.
+    run.conductor.audition("t", live(0, 64, true)).unwrap();
+    assert_eq!(run.conductor.held("t").len(), 1);
+    // A node that plays no track is told so.
+    let refused = run.conductor.audition("nope", live(0, 60, true));
+    assert!(refused.unwrap_err().contains("plays no track"));
+}
+
+#[test]
 fn an_armed_track_records_each_note_on_the_beat_of_its_frame() {
     // A map with a glide, so that beats are not frames over a constant.
     let text = "tempo 0 120; tempo 2 120 -> 60; tempo 4 60";

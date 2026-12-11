@@ -42,7 +42,7 @@ import { HINTS } from '../../hints';
 import { PictureCanvas } from '../Nodes/CorePicture';
 import { ReferenceSlots, TakesStrip } from '../Nodes/CorePictureRefs';
 import { FailurePill, GeneratorMark, MakeButton, MoreSettings, MoreToggle, PictureStatus, ShapeIcons } from '../Nodes/CorePictureParts';
-import { EMPTY_GLYPH, hasMore, PLUS_GLYPH } from '../Nodes/corePictureGlyphs';
+import { EMPTY_GLYPH, hasMore, LINK_GLYPH, PLUS_GLYPH } from '../Nodes/corePictureGlyphs';
 import { PhotoPicker } from '../Nodes/CorePictureCard';
 import { usePictureMaker, type Failure } from '../Nodes/usePictureMaker';
 import { EmptyCue } from '../Nodes/EmptyCue';
@@ -248,8 +248,14 @@ function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerPro
     }, [running, coming]);
     const busy = maker.busy || running;
 
+    /**
+     * The press: Enter or Make. A row of 1, 2 or 4 pressed takes. While one
+     * runs, only changed words (or shape) press again: the engine lets the
+     * newest press replace the running job (the latest confirm wins), and
+     * the row starts over for them; the same words ask nothing.
+     */
     const press = () => {
-        if (busy) return;
+        if (busy && !(maker.canReplace && maker.nodeId)) return;
         if (!maker.hasWords) {
             field.current?.focus();
             return;
@@ -321,7 +327,7 @@ function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerPro
         <GeneratorRow nodes={nodes} shown={nodeId} onChoose={choose} />
         <div className="studio__main">
             <div className="studio__view">
-                <div className="studio__frame" style={{ '--studio-ratio': frameRatio } as CSSProperties} data-busy={busy || undefined} data-studio-frame>
+                <div className="studio__frame" style={{ '--studio-ratio': frameRatio } as CSSProperties} data-busy={busy || undefined} data-behind={maker.behind && picture && !running ? true : undefined} data-studio-frame>
                     {picture
                         ? <Hint hint={showSaid}><span className="studio__picture" tabIndex={showSaid ? 0 : undefined}><PictureCanvas picture={picture} label={showSaid ?? (prompt || 'Picture')} /></span></Hint>
                         : <div className="studio__empty"><EmptyCue glyph={EMPTY_GLYPH} words={HINTS.studioEmpty}>{null}</EmptyCue></div>}
@@ -338,7 +344,8 @@ function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerPro
                     kind={kind}
                     takes={maker.takes}
                     here={maker.here}
-                    gone={maker.goneTakes}
+                    judged={maker.judged}
+                    costly={maker.costly}
                     more={maker.more}
                     onBack={maker.back}
                     busy={busy}
@@ -370,22 +377,30 @@ function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerPro
                     />
                     <PhotoPicker maker={maker} id={nodeId ?? kind.id} />
                 </>}
-                <Hint {...HINTS.picturePrompt}>
-                    <textarea
-                        ref={field}
-                        className="core-picture-card__prompt studio__prompt oj-input"
-                        rows={1}
-                        aria-label="Describe a picture"
-                        placeholder={promptFrom ? `← ${promptFrom}` : 'Describe a picture'}
-                        value={promptFrom ? '' : draft}
-                        disabled={Boolean(promptFrom)}
-                        onChange={(event) => maker.setDraft(event.target.value)}
-                        onKeyDown={onKey}
-                        data-studio-prompt
-                    />
-                </Hint>
+                <div className="core-picture-card__field studio__field" data-picture-wired={promptFrom || undefined}>
+                    <Hint {...HINTS.picturePrompt}>
+                        <textarea
+                            ref={field}
+                            className={`core-picture-card__prompt studio__prompt oj-input${promptFrom ? ' is-wired' : ''}`}
+                            rows={1}
+                            aria-label="Describe a picture"
+                            aria-description={promptFrom ? HINTS.pictureWired.hint.replace('{from}', promptFrom) : undefined}
+                            placeholder={promptFrom ? '' : 'Describe a picture'}
+                            value={promptFrom ? maker.wiredWords : draft}
+                            readOnly={Boolean(promptFrom)}
+                            onChange={(event) => {
+                                if (!promptFrom) maker.setDraft(event.target.value);
+                            }}
+                            onKeyDown={onKey}
+                            data-studio-prompt
+                        />
+                    </Hint>
+                    {promptFrom && <Hint hint={HINTS.pictureWired.hint.replace('{from}', promptFrom)} explain={HINTS.pictureWired.explain}>
+                        <span className="core-picture-card__link" role="img" aria-label={HINTS.pictureWired.hint.replace('{from}', promptFrom)} tabIndex={0} data-picture-link={promptFrom}>{LINK_GLYPH}</span>
+                    </Hint>}
+                </div>
                 {canRow && <CountStepper count={count} onCount={setCount} disabled={running} />}
-                <MakeButton maker={{ ...shownMaker, makeReady: maker.makeReady && !running }} onMake={press} onStop={stop} />
+                <MakeButton maker={{ ...shownMaker, makeReady: maker.makeReady && !running }} onMake={press} onStop={stop} stopping={running} />
                 {maker.canShape && <ShapeIcons shape={maker.shape} onShape={maker.chooseShape} />}
                 {maker.generators.length > 0 && <GeneratorMark className="studio__mark" kind={kind} kinds={maker.generators} onChoose={(to) => {
                     // A node changes its kind in place; with none yet, the kind its first Make adds.

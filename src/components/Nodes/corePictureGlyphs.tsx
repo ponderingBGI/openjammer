@@ -27,6 +27,11 @@ export const SHAPE_GLYPHS: Readonly<Record<Shape, ReactNode>> = {
 /** Stop: a filled square, the one glyph every player knows. */
 export const STOP_GLYPH = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor" /></svg>;
 
+/** A wire brings the words: two links of a chain. */
+export const LINK_GLYPH = svg(<><path d="M6.6 9.4l2.8-2.8" /><path d="M7.3 4.6l1-1a2.6 2.6 0 013.7 3.7l-1 1" /><path d="M8.7 11.4l-1 1a2.6 2.6 0 01-3.7-3.7l1-1" /></>, 12);
+/** Live: a small bolt, the generator answering as fast as the hands move. */
+export const LIVE_GLYPH = svg(<path d="M9 1.8L3.8 9h3.8l-.8 5.2L12.2 7H8.4L9 1.8z" />, 12);
+
 export const MORE_GLYPH = svg(<><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" /><path d="M5.5 3v3M10.5 6.5v3M7 10v3" /></>);
 
 /** The empty frame's glyph: a small picture, a frame with a sun and a hill line, stroke only. */

@@ -88,6 +88,21 @@
     box-shadow: inset 0 0 0 2px var(--picture-focus);
 }
 
+/* Behind: the words changed and the picture is not made for them yet. The card's own quiet grey; colour returns when it is made. */
+.studio__picture {
+    transition: filter 320ms ease-out;
+}
+
+.studio__frame[data-behind] .studio__picture {
+    filter: grayscale(0.9) brightness(0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .studio__picture {
+        transition: none;
+    }
+}
+
 .studio__picture .core-picture__canvas {
     width: 100%;
     height: 100%;
@@ -263,6 +278,11 @@
 
 .studio__bar .core-picture-slots {
     height: 32px;
+}
+
+.studio__bar > .studio__field {
+    flex: 1 1 auto;
+    min-width: 120px;
 }
 
 .studio__bar .studio__prompt.oj-input {

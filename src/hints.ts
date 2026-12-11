@@ -45,6 +45,7 @@ export const HINTS = {
     arrangementFollow: { hint: 'Follow', keys: 'F', explain: 'Keeps the playhead in view while it plays.' },
     arrangementSections: { hint: 'Sections', explain: 'Double-click to rename. Alt+double-click to add a marker.' },
     laneQuantize: { hint: 'Quantize', explain: 'Snaps the selected notes to the grid.' },
+    laneNoTarget: { hint: 'Nothing to move', explain: 'This lane names a control the patch does not have. Pick one.' },
     rollZoomOut: { hint: 'Zoom out', keys: 'Ctrl+Wheel' },
     rollZoomIn: { hint: 'Zoom in', keys: 'Ctrl+Wheel' },
     rollGrid: { hint: 'Quantize grid' },
@@ -112,11 +113,17 @@ export const HINTS = {
     // ── The Picture card (generator kinds) ──────────────────────────────────
     pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },
     picturePrompt: { hint: 'What to make', keys: 'Enter', explain: 'Enter makes the picture. Shift+Enter starts a new line.' },
+    // A wired prompt's link mark: `{from}` is the output the words come from.
+    pictureWired: { hint: 'Words from {from}', explain: 'A wire brings these words. Change them where they come from; Enter here makes the picture.' },
     pictureMake: { hint: 'Make', keys: 'Enter', explain: 'Makes the picture. With the same words, it makes another take.' },
     pictureNoWords: { hint: 'Describe a picture first', explain: 'Type what to make, then press Make.' },
     pictureBusy: { hint: 'Making', explain: 'Seconds so far. The last picture stays until the new one comes.' },
     pictureQueued: { hint: 'Queued', explain: 'This generator is making another picture first. This one comes next.' },
     pictureStop: { hint: 'Stop', explain: 'Stops this picture. The last one stays.' },
+    pictureLive: { hint: 'Live', explain: 'Makes a new picture by itself a moment after its words or settings stop changing.' },
+    pictureLiveOn: { hint: 'Live is on', explain: 'Makes a new picture by itself a moment after its words or settings stop changing. Click to stop.' },
+    // A node that feeds a generator waiting for a press: one small Make on it.
+    makeDownstream: { hint: 'Make', keys: 'Enter', explain: 'Makes what this feeds, with the changes made here.' },
     // The generator mark's hover, for a kind that sends what it is given away or uses a plan: `{service}` is filled in.
     pictureSends: { hint: 'Sends to {service}.' },
     pictureCosts: { hint: 'Uses your plan.' },
@@ -139,7 +146,7 @@ export const HINTS = {
     pictureTake: { hint: 'Back to this take', keys: 'Enter', explain: 'Brings back its picture and its words, at no cost. Drag it out to start from it.' },
     pictureTakeShown: { hint: 'Shown now', explain: 'The take the picture shows. Drag it out to start from it.' },
     pictureTakeGone: { hint: 'Its photo is gone', explain: 'The photo it was made from is no longer beside the patch, so it cannot come back for free.' },
-    pictureTakeChanged: { hint: 'Its picture changed', explain: 'The picture it was made from is no longer the one wired in, so it cannot come back for free.' },
+    pictureTakeChanged: { hint: 'Its inputs changed', explain: 'Something it was made from that is wired in, or fed from outside the group, holds something else now, so it cannot come back for free.' },
     pictureStudio: { hint: 'Open in Studio', explain: 'This generator alone, as large as the window. What you make there is here too.' },
     // Studio: one generator and its pictures, the same patch with no nodes shown.
     studioEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make. Drop a photo anywhere to start from it.' },
@@ -154,6 +161,7 @@ export const HINTS = {
     photoEmpty: { hint: 'Drop a photo', keys: 'Enter', explain: 'Drop, paste or choose a PNG or a JPEG. It is kept beside the patch.' },
     photoReplace: { hint: 'Replace', keys: 'Enter', explain: 'Drop, paste or choose another photo.' },
     photoWeb: { hint: 'Photos need the desktop app', explain: 'The engine in a page cannot read photos yet.' },
+    photoNotTaken: { hint: 'A photo was not taken', explain: 'It could not be sent beside the patch.' },
 
     // ── Export ──────────────────────────────────────────────────────────────
     exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },

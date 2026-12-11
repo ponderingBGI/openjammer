@@ -6,7 +6,8 @@
  * by `take`, so each is a new picture.
  *
  * - **Only from the press.** Nothing here runs a job by itself: a row starts
- *   from Make, and each next take follows a `done` of the row's own node.
+ *   from Make, and each next take follows a `done` of the row's own node and
+ *   is pressed (`make <node>`) like Make, never left to run by itself.
  * - **Stop** ends the row: the job running is stopped (`cancel`) and nothing
  *   more is asked.
  * - **A failure** ends the row: what failed stays said by the card's pill.
@@ -35,8 +36,12 @@ export interface SeriesState {
 export interface SeriesDeps {
     /** Told when a node's job ends (`CoreJobs.onEnd`). */
     onEnd: (listener: (node: string, end: JobEnd) => void) => () => void;
-    /** Ask for the next take of the node; resolves to whether the engine took it. */
-    another: (node: string) => Promise<boolean>;
+    /**
+     * Ask for the next take of the node, pressed; resolves to whether the
+     * engine took it, or `'answered'` when something kept answered it at once
+     * (no job, so no end will be heard: it counts as done).
+     */
+    another: (node: string) => Promise<boolean | 'answered'>;
     /** Stop the node's job (`cancel <node>`). */
     cancel: (node: string) => Promise<unknown>;
     /** Told every change of the row. */
@@ -140,7 +145,9 @@ export class TakeSeries {
         this.set({ ...this.current, done });
         void this.deps.another(node).then(
             (asked) => {
-                if (!asked && round === this.round && this.current.running) this.finish('failed');
+                if (round !== this.round || !this.current.running) return;
+                if (!asked) this.finish('failed');
+                else if (asked === 'answered') this.heard(round, node, 'done');
             },
             () => {
                 if (round === this.round && this.current.running) this.finish('failed');

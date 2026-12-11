@@ -118,6 +118,70 @@ const LISTING_PATIENCE: Duration = Duration::from_secs(3);
 /// Lines to a client that may wait behind its `devices` or `fetch` answers:
 /// past that the answers not made yet are given up, and they are said.
 const LISTING_HOLDS: usize = 1024;
+/// Where this computer writes down its live nodes (`live <node> on`):
+/// `OJ_LIVE`, or `~/.config/openjammer/live`. One line each: the node, a
+/// tab, and the full path of its patch. A patch never says which of its
+/// nodes are live, so a patch from someone else, a copy, or another
+/// person's edit never makes this computer spend: on a fresh computer every
+/// node starts not live.
+pub fn live_file() -> PathBuf {
+    match (std::env::var_os("OJ_LIVE"), std::env::var_os("HOME")) {
+        (Some(file), _) => PathBuf::from(file),
+        (None, Some(home)) => Path::new(&home).join(".config/openjammer/live"),
+        (None, None) => PathBuf::from("openjammer-live"),
+    }
+}
+
+/// The patch as [`live_file`] names it: its full path.
+fn live_name(patch: &Path) -> String {
+    let full = std::fs::canonicalize(patch).unwrap_or_else(|_| patch.to_path_buf());
+    full.display().to_string()
+}
+
+/// The live nodes of the patch at `patch` on this computer.
+fn read_live(patch: &Path) -> Vec<String> {
+    let name = live_name(patch);
+    let text = std::fs::read_to_string(live_file()).unwrap_or_default();
+    (text.lines())
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(_, of)| *of == name)
+        .map(|(node, _)| node.to_string())
+        .collect()
+}
+
+/// Write down that `node` of the patch at `patch` is live, or no longer:
+/// in a turn of its own and replaced in one step, as the grants are.
+fn write_live(patch: &Path, node: &str, on: bool) -> Result<(), String> {
+    let file = live_file();
+    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
+    file.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .map_err(fail)?;
+    let _turn = crate::turn(&file).map_err(fail)?;
+    let entry = format!("{node}\t{}", live_name(patch));
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut lines: Vec<&str> = text.lines().filter(|line| *line != entry).collect();
+    if on {
+        lines.push(&entry);
+    }
+    let mut text = lines.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    crate::replace(&file, &text).map_err(fail)
+}
+
+/// The jobs one press reached, each with what it came to so far.
+type Reached = Vec<(String, Option<crate::sandbox::Pressed>)>;
+
+/// How long a press may hold the requests that come after it, while its
+/// node has not run yet (see `Service::press_holds`).
+const PRESS_HOLDS: Duration = Duration::from_millis(250);
+/// How long a press may come to nothing before it is answered that it
+/// waits (see `Sandbox::presses_late`): its client's later answers wait
+/// behind it.
+const PRESS_PATIENCE: Duration = Duration::from_secs(3);
 /// How many `fetch` answers one client may wait for at once: what each
 /// costs while it waits is a few words, its bytes are read when its turn
 /// comes ([`FETCH_BYTES`]).
@@ -371,6 +435,10 @@ enum Said {
     /// A `fetch` answered off the engine's thread: for which client, which
     /// fetch, and the `blob` lines or why not.
     Fetched(u64, u64, Result<Vec<String>, Vec<String>>),
+    /// A `hash` made off the engine's thread: for which client, which ask,
+    /// and the hash of the bytes the output held when it was asked, or why
+    /// not.
+    Hashed(u64, u64, Result<[u8; 32], Vec<String>>),
     /// What a render on a thread of its own did: which render, and what.
     Render(u64, Box<RenderNews>),
 }
@@ -537,25 +605,46 @@ impl Waiting {
 enum Wait {
     Devices(u64),
     Fetch(u64),
+    /// A press (`make <node>`), answered once the node ran with the inputs
+    /// it was pressed for.
+    Make(u64),
 }
 
 /// A `fetch` the fetching thread answers: for whom, which, and the bytes.
 /// A `song sound` is answered there too, in the same turn and order: its
-/// bytes are read, checked and decoded off the engine's thread.
+/// bytes are read, checked and decoded off the engine's thread. So is a
+/// `hash`: the bytes of a 4096 square picture take a quarter of a second
+/// to hash, which the sound cannot wait for.
 struct Fetch {
     client: u64,
     id: u64,
     hex: String,
     hash: [u8; 32],
     bytes: Fetched,
-    /// Whether it is a `song sound`, answered with what the song says of
-    /// the sound, not with the bytes.
-    sound: bool,
+    /// What it is answered with.
+    asked: Asked,
     /// How many bytes it reads, as far as is known when it is asked for.
     cost: usize,
     /// Cleared when nobody waits for its answer any more.
     wanted: Arc<std::sync::atomic::AtomicBool>,
 }
+
+/// What a [`Fetch`] is answered with.
+#[derive(Clone, PartialEq, Eq)]
+enum Asked {
+    /// The bytes, as `blob` lines.
+    Bytes,
+    /// What the song says of the sound (`song sound`).
+    Sound,
+    /// The hash of the bytes an output held (`hash <node.port>`): which.
+    Hash(String),
+}
+
+/// The bytes of the outputs that `hash` asks not answered yet hold, all
+/// clients together, counting each output's bytes once: past that a
+/// `hash` is refused until they are answered. Each holds the bytes the
+/// output had when it was asked, which the engine may have let go since.
+const HASHING: usize = oj_core::abi::MAX_BLOB;
 
 /// The fetches asked for that the fetching thread has not been given, in
 /// the order they were asked for, and the bytes of those it was given
@@ -565,6 +654,11 @@ struct FetchQueue {
     waiting: std::collections::VecDeque<Fetch>,
     given: HashMap<u64, usize>,
     bytes: usize,
+    /// The `hash` asks not answered yet, by fetch: the port asked for and
+    /// the bytes it held then.
+    hashing: Vec<(u64, String, oj_core::Blob)>,
+    /// The bytes they hold, each output's bytes counted once.
+    hashing_bytes: usize,
 }
 
 impl FetchQueue {
@@ -575,7 +669,9 @@ impl FetchQueue {
         loop {
             let front = self.waiting.front()?;
             if !front.wanted.load(Ordering::SeqCst) {
-                self.waiting.pop_front();
+                if let Some(passed) = self.waiting.pop_front() {
+                    self.unhash(passed.id);
+                }
                 continue;
             }
             if self.bytes > 0 && self.bytes + front.cost > FETCH_BYTES {
@@ -592,6 +688,38 @@ impl FetchQueue {
     fn done(&mut self, id: u64) {
         if let Some(cost) = self.given.remove(&id) {
             self.bytes -= cost;
+        }
+        self.unhash(id);
+    }
+
+    /// Hold the bytes of `blob` for the `hash` ask `id` of `port`, unless
+    /// that would hold more than [`HASHING`] bytes: whether it was taken.
+    /// Bytes a `hash` ask holds already cost nothing more.
+    fn hash(&mut self, id: u64, port: &str, blob: oj_core::Blob) -> bool {
+        let held = (self.hashing.iter()).any(|(_, _, b)| oj_core::Blob::ptr_eq(b, &blob));
+        let cost = if held { 0 } else { blob.len() };
+        if self.hashing_bytes > 0 && self.hashing_bytes + cost > HASHING {
+            return false;
+        }
+        self.hashing_bytes += cost;
+        self.hashing.push((id, port.to_string(), blob));
+        true
+    }
+
+    /// The port and the bytes of the `hash` ask `id`, while it is not done.
+    fn hashed(&self, id: u64) -> Option<(String, oj_core::Blob)> {
+        let found = self.hashing.iter().find(|(asked, ..)| *asked == id);
+        found.map(|(_, port, blob)| (port.clone(), blob.clone()))
+    }
+
+    /// The `hash` ask `id` holds no bytes any more.
+    fn unhash(&mut self, id: u64) {
+        let Some(at) = self.hashing.iter().position(|(asked, ..)| *asked == id) else {
+            return;
+        };
+        let (_, _, blob) = self.hashing.swap_remove(at);
+        if !(self.hashing.iter()).any(|(_, _, b)| oj_core::Blob::ptr_eq(b, &blob)) {
+            self.hashing_bytes -= blob.len();
         }
     }
 }
@@ -735,6 +863,16 @@ struct Service {
     listings: u64,
     /// Fetches asked for so far.
     fetches: u64,
+    /// Presses asked for so far.
+    presses: u64,
+    /// The presses not answered yet: each one's number, its client, and
+    /// the jobs it reached, each with what it came to so far.
+    pressing: Vec<(u64, u64, Reached)>,
+    /// Since when a press waits for its node to run, so that it takes the
+    /// inputs the node has after every request asked before it: no request
+    /// is heard meanwhile (for [`PRESS_HOLDS`] at most, from the first of
+    /// the presses that wait; it is let go once none waits).
+    press_holds: Option<Instant>,
     /// The fetches that wait for their turn on the fetching thread.
     fetch_queue: FetchQueue,
     /// Where fetches go to the thread that reads and writes out their
@@ -791,6 +929,10 @@ struct Service {
     /// so that a page drawing its takes again does not read and hash each
     /// file again on the engine's thread. Bounded (see `Service::pixels`).
     thumbs: std::cell::RefCell<HashMap<([u8; 32], u32), String>>,
+    /// The hashes `hash <node.port>` last made, by the bytes they were made
+    /// of (held, so that bytes freed and made again are never taken for
+    /// them): an output asked again is not hashed again. At most four.
+    hashes: std::cell::RefCell<Vec<(oj_core::Blob, [u8; 32])>>,
     /// For each node whose job runs, what clients were last told of how far
     /// it is and when, and whether a newer word waits to be told.
     job_told: HashMap<String, JobTold>,
@@ -1002,6 +1144,9 @@ pub fn serve(
     // shows it and the person can allow it while the patch runs.
     let mut sandbox = crate::sandbox::Sandbox::new(crate::BLOCK).map_err(|e| vec![e])?;
     sandbox.live = true;
+    // Only the nodes this computer made live for this patch are: never
+    // what the patch file or another person says.
+    sandbox.latched = read_live(path).into_iter().collect();
     sandbox.refuse_unallowed = false;
     sandbox.keep_news = true;
     let mut player = Player::with_sandbox(program, &loaded.library, sample_rate, sandbox)
@@ -1120,6 +1265,7 @@ pub fn serve(
         kept_pictures: std::sync::mpsc::channel(),
         keeping_results: 0,
         thumbs: Default::default(),
+        hashes: Default::default(),
         job_told: HashMap::new(),
         allowed,
         allowed_at,
@@ -1168,6 +1314,9 @@ pub fn serve(
         gave_way,
         listings: 0,
         fetches: 0,
+        presses: 0,
+        pressing: Vec::new(),
+        press_holds: None,
         fetch_queue: FetchQueue::default(),
         fetcher: None,
         discovering: None,
@@ -2661,6 +2810,14 @@ impl Service {
             if over && !(first && heard == 0) {
                 break;
             }
+            // A press takes the inputs its node has once it runs: what is
+            // asked after it waits for that run.
+            if self
+                .press_holds
+                .is_some_and(|since| since.elapsed() < PRESS_HOLDS)
+            {
+                break;
+            }
             heard += 1;
             // A request that waited for its client to read comes first,
             // once the client has read.
@@ -2722,6 +2879,9 @@ impl Service {
             sandbox.pictured.clear();
             printed.append(&mut sandbox.printed);
         });
+        if !self.player.sandbox.presses_unbound() {
+            self.press_holds = None;
+        }
         let nodes = &self.player.engine().program().nodes;
         let named = printed.into_iter();
         named
@@ -2908,17 +3068,19 @@ impl Service {
         }
     }
 
-    /// Whether a node of the running patch is a source of notes.
-    fn source(&self, node: &str) -> Result<(), String> {
+    /// Whether a node of the running patch is a source of notes (false) or
+    /// a track that sounds them on its instrument (true).
+    fn source(&self, node: &str) -> Result<bool, String> {
         let program = self.player.engine().program();
         let step = program
             .all_steps()
             .find(|step| program.nodes[step.node as usize] == node)
             .ok_or_else(|| format!("there is no node '{node}'"))?;
         match program.kinds[step.kind as usize].as_str() {
-            "keys.in" | "midi.in" => Ok(()),
+            "keys.in" | "midi.in" => Ok(false),
+            crate::timeline::TRACK_KIND => Ok(true),
             kind => Err(format!(
-                "node '{node}' is of the kind '{kind}': notes are played to a keys.in or a midi.in"
+                "node '{node}' is of the kind '{kind}': notes are played to a keys.in, a midi.in or a timeline.track"
             )),
         }
     }
@@ -2933,7 +3095,18 @@ impl Service {
         at: Instant,
     ) -> Result<Vec<String>, Vec<String>> {
         let (node, play, when) = crate::notes::parse(words).map_err(|e| vec![e])?;
-        self.source(&node).map_err(|e| vec![e])?;
+        if self.source(&node).map_err(|e| vec![e])? {
+            // A track sounds the note on its instrument from the next block:
+            // a person hears what they draw. Not recorded, not said to others.
+            if when != When::Now {
+                return Err(vec!["a track sounds a note at once: no at=".into()]);
+            }
+            let event = play.key_event();
+            let event = event.ok_or_else(|| vec![crate::notes::TRACK_NOTES.to_string()])?;
+            let timeline = &mut self.player.sandbox.timeline;
+            timeline.audition(&node, event).map_err(|e| vec![e])?;
+            return Ok(Vec::new());
+        }
         let frame = match when {
             When::Now => self.due(at),
             When::At(frame) => frame,
@@ -3817,8 +3990,17 @@ impl Service {
         for what in open {
             let lines = match what {
                 Wait::Devices(_) => Self::listed_lines(None, None, Err(why.to_string())),
+                Wait::Fetch(id) if self.fetch_queue.hashed(id).is_some() => vec![
+                    format!("why the hash was not made: {why}"),
+                    "refused".to_string(),
+                ],
                 Wait::Fetch(_) => vec![
                     format!("why the blob was not fetched: {why}"),
+                    "refused".to_string(),
+                ],
+                // The press stands: what it comes to is said as job news.
+                Wait::Make(_) => vec![
+                    format!("why what the press came to is not said here: {why}"),
                     "refused".to_string(),
                 ],
             };
@@ -3844,11 +4026,11 @@ impl Service {
                 .name("oj fetch".into())
                 .spawn(move || {
                     for fetch in from {
-                        let answer = fetched(&fetch);
-                        if back
-                            .send(Said::Fetched(fetch.client, fetch.id, answer))
-                            .is_err()
-                        {
+                        let said = match fetch.asked {
+                            Asked::Hash(_) => Said::Hashed(fetch.client, fetch.id, hashed(&fetch)),
+                            _ => Said::Fetched(fetch.client, fetch.id, fetched(&fetch)),
+                        };
+                        if back.send(said).is_err() {
                             return;
                         }
                     }
@@ -4073,6 +4255,24 @@ impl Service {
                 };
                 // Nobody waits for it any more: it is dropped, and its room
                 // given to the fetches after it.
+                if !self.answer_wait(client, |w| *w == Wait::Fetch(id), lines) {
+                    self.fetch_queue.done(id);
+                    self.give_fetches();
+                }
+            }
+            Said::Hashed(client, id, made) => {
+                let asked = self.fetch_queue.hashed(id);
+                let lines = match (made, asked) {
+                    (Ok(hash), Some((port, blob))) => {
+                        self.remember_hash(blob, hash);
+                        vec![
+                            format!("hash {port} {}", crate::hash::hex(&hash)),
+                            "ok".into(),
+                        ]
+                    }
+                    (Err(reasons), _) => refusal(reasons),
+                    (Ok(_), None) => refusal(vec!["nobody waits for that hash any more".into()]),
+                };
                 if !self.answer_wait(client, |w| *w == Wait::Fetch(id), lines) {
                     self.fetch_queue.done(id);
                     self.give_fetches();
@@ -4376,12 +4576,12 @@ impl Service {
                 (Fetched::File(file), cost)
             }
         };
-        self.wait_for_bytes(client, hex, hash, bytes, cost, false)
+        self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Bytes)
     }
 
     /// Have the fetching thread read the bytes of `hash` for `client`, and
-    /// answer with them (`sound` false) or with what the song says of them,
-    /// when the answers it asked for before have been said.
+    /// answer with them, with what the song says of them, or with their
+    /// hash, as `asked`, when the answers it asked for before have been said.
     fn wait_for_bytes(
         &mut self,
         client: u64,
@@ -4389,7 +4589,7 @@ impl Service {
         hash: [u8; 32],
         bytes: Fetched,
         cost: usize,
-        sound: bool,
+        asked: Asked,
     ) -> Result<(), Vec<String>> {
         let found = self.clients.get(&client).ok_or_else(Vec::new)?;
         let fetching = found
@@ -4401,8 +4601,17 @@ impl Service {
                 "{FETCHES} fetches wait for their answer already: ask again once they have it"
             )]);
         }
-        self.fetches += 1;
-        let id = self.fetches;
+        let id = self.fetches + 1;
+        // A hash holds the bytes the output has now until it is made.
+        if let (Asked::Hash(port), Fetched::Read(blob)) = (&asked, &bytes) {
+            if !self.fetch_queue.hash(id, port, blob.clone()) {
+                return Err(vec![format!(
+                    "the hashes asked for hold {} MiB that wait to be made: ask again once they are answered",
+                    HASHING >> 20
+                )]);
+            }
+        }
+        self.fetches = id;
         let wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
         if let Some(found) = self.clients.get_mut(&client) {
             found.waiting.push_back(Waiting {
@@ -4419,7 +4628,7 @@ impl Service {
             hex: hex.to_string(),
             hash,
             bytes,
-            sound,
+            asked,
             cost,
             wanted,
         });
@@ -4923,7 +5132,29 @@ impl Service {
             }
             ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),
             ["pixels", port, most] => self.pixels(port, Some(most)).map(|line| vec![line]),
+            // Made on the fetching thread when it is not known, answered in
+            // its turn.
+            ["hash", port] => match self.hash_of(client, port) {
+                Ok(Some(line)) => Ok(vec![line]),
+                Ok(None) => return,
+                Err(why) => Err(why),
+            },
             ["cancel", node] => self.cancel_job(node),
+            // Answered once the node ran with the inputs it was pressed for.
+            ["make", node] => match self.press(client, node) {
+                // No worker's job below the node: nothing to make.
+                Ok(false) => Ok(Vec::new()),
+                Ok(true) => return,
+                Err(why) => Err(why),
+            },
+            ["live", node, on @ ("on" | "off")] => self.latch(client, node, *on == "on"),
+            ["live", ..] => Err(vec![
+                "expected: live <node> on|off, whether the engine makes the node by itself once its inputs rest"
+                    .to_string(),
+            ]),
+            ["make", ..] => Err(vec![
+                "expected: make <node>, the node whose job to run".to_string(),
+            ]),
             ["cancel", ..] => Err(vec![
                 "expected: cancel <node>, the node whose job to stop".to_string(),
             ]),
@@ -4957,6 +5188,10 @@ impl Service {
                     .collect();
                 let lacking = sandbox.jobs_lacking().into_iter();
                 lines.extend(lacking.map(|node| format!("waiting {node} missing")));
+                let held = sandbox.jobs_held().into_iter();
+                lines.extend(held.map(|node| format!("waiting {node} press")));
+                let live = sandbox.jobs_live().into_iter();
+                lines.extend(live.map(|node| format!("live {node}")));
                 Ok(lines)
             }
             ["patch"] => Ok(self
@@ -5144,7 +5379,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, results, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
         match answer {
@@ -5259,7 +5494,7 @@ impl Service {
                 (Fetched::File(file), cost)
             }
         };
-        self.wait_for_bytes(client, hex, hash, bytes, cost, true)
+        self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Sound)
     }
 
     /// Apply one op from a client to the song file, play the song as it
@@ -6423,7 +6658,7 @@ impl Service {
     /// the history beside the patch. How far a job is, is told at most every
     /// [`JOB_PROGRESS`] for each job, its last word always.
     fn take_job_news(&mut self) {
-        use crate::sandbox::JobNews;
+        use crate::sandbox::{JobNews, Waits};
         self.take_kept_pictures();
         // What the history's writer kept since, off this thread.
         for why in self.history.settle() {
@@ -6434,8 +6669,12 @@ impl Service {
         let now = Instant::now();
         for news in std::mem::take(&mut self.player.sandbox.job_news) {
             match news {
-                JobNews::Waiting { node, missing } => {
-                    let why = if missing { " missing" } else { "" };
+                JobNews::Waiting { node, waits } => {
+                    let why = match waits {
+                        Waits::Worker => "",
+                        Waits::Missing => " missing",
+                        Waits::Press => " press",
+                    };
                     self.tell_all(&format!("job {node} waiting{why}"))
                 }
                 JobNews::Started { node, .. } => {
@@ -6514,6 +6753,116 @@ impl Service {
         for line in due {
             self.tell_all(&line);
         }
+        self.answer_presses();
+    }
+
+    /// Press a node (`make <node>`): a confirm there, which flows on to
+    /// every worker's job below it (see [`crate::sandbox::Sandbox::press`]).
+    /// Answered once each job it reached came to something, one line each,
+    /// nearest first: `making <job> <what>` (see
+    /// [`crate::sandbox::Pressed`]). Returns whether an answer waits (no
+    /// job below the node: nothing to make, answered at once); refused at
+    /// once for a node that is not there or not allowed yet.
+    fn press(&mut self, client: u64, node: &str) -> Result<bool, Vec<String>> {
+        let jobs = self.player.sandbox.press(node).map_err(|e| vec![e])?;
+        if jobs.is_empty() {
+            return Ok(false);
+        }
+        let Some(found) = self.clients.get_mut(&client) else {
+            return Ok(true);
+        };
+        self.presses += 1;
+        let id = self.presses;
+        found.waiting.push_back(Waiting {
+            what: Wait::Make(id),
+            wanted: None,
+            since: Instant::now(),
+            answer: None,
+            held: Vec::new(),
+        });
+        let jobs = jobs.into_iter().map(|job| (job, None)).collect();
+        self.pressing.push((id, client, jobs));
+        // One hold while presses wait to be bound: a press made while they
+        // still wait (one that cannot be bound yet, pressed again and
+        // again) does not hold every client once more.
+        self.press_holds.get_or_insert_with(Instant::now);
+        Ok(true)
+    }
+
+    /// Answer the presses whose every job came to something: `making
+    /// <job> <what>`, one line each. A press whose jobs are all gone is
+    /// refused.
+    fn answer_presses(&mut self) {
+        use crate::sandbox::Pressed;
+        self.player.sandbox.presses_late(PRESS_PATIENCE);
+        let came = std::mem::take(&mut self.player.sandbox.pressed);
+        for (node, what) in came {
+            for (_, _, jobs) in &mut self.pressing {
+                for (job, said) in jobs.iter_mut() {
+                    if *job == node && said.is_none() {
+                        *said = Some(what);
+                    }
+                }
+            }
+        }
+        let (answered, open): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pressing)
+            .into_iter()
+            .partition(|(_, _, jobs)| jobs.iter().all(|(_, said)| said.is_some()));
+        self.pressing = open;
+        for (id, client, jobs) in answered {
+            let gone = jobs.iter().all(|(_, said)| *said == Some(Pressed::Gone));
+            let lines = match gone {
+                true => {
+                    let names: Vec<&str> = jobs.iter().map(|(job, _)| job.as_str()).collect();
+                    vec![
+                        format!(
+                            "why node '{}' is gone, or no longer a job a worker runs: nothing was made",
+                            names.join("', '")
+                        ),
+                        "refused".to_string(),
+                    ]
+                }
+                false => {
+                    let mut lines: Vec<String> = (jobs.iter())
+                        .map(|(job, said)| {
+                            format!("making {job} {}", said.unwrap_or(Pressed::Gone).word())
+                        })
+                        .collect();
+                    lines.push("ok".to_string());
+                    lines
+                }
+            };
+            self.answer_wait(client, |w| *w == Wait::Make(id), lines);
+        }
+        let clients = &self.clients;
+        self.pressing
+            .retain(|(_, client, _)| clients.contains_key(client));
+    }
+
+    /// Turn a node live or not (`live <node> on|off`), on this computer
+    /// only: written down beside this computer's other choices (see
+    /// [`live_file`]), never in the patch, so that a patch from someone
+    /// else, or another person's edit, never makes this computer spend.
+    /// Every client hears `live <node> on|off`.
+    fn latch(&mut self, client: u64, node: &str, on: bool) -> Result<Vec<String>, Vec<String>> {
+        self.player.sandbox.latch(node, on).map_err(|e| vec![e])?;
+        if let Err(why) = write_live(&self.path, node, on) {
+            // It holds while the patch is served; it is not kept.
+            self.tell_all(&format!(
+                "problem the live node {node} could not be kept: {why}"
+            ));
+        }
+        // Whoever asked hears it in the answer, everyone else as news.
+        let word = if on { "on" } else { "off" };
+        let line = format!("live {node} {word}");
+        let others: Vec<u64> = (self.clients.iter())
+            .filter(|(id, c)| c.greeted && **id != client)
+            .map(|(id, _)| *id)
+            .collect();
+        for other in others {
+            self.tell(other, &line);
+        }
+        Ok(vec![line])
     }
 
     fn output(&self, port: &str) -> Result<(Slot, String), Vec<String>> {
@@ -6589,6 +6938,50 @@ impl Service {
             thumbs.insert((hash, most), said.clone());
         }
         Ok(said)
+    }
+
+    /// `hash <node.port> <sha256>`: the hash of the bytes a picture, text or
+    /// bytes output holds now, as a result's line names an input it came
+    /// from (`picture:<hash>:...`), or `-` when it holds none. A client
+    /// compares it with a take's input to know that going back costs nothing.
+    ///
+    /// The answer is said at once when the bytes are none or were hashed
+    /// already (Some). Otherwise they are hashed on the fetching thread, as
+    /// they are now (the engine never changes bytes it holds, it replaces
+    /// them), and the answer is said in its turn (None): a picture 4096
+    /// square is 64 MiB, a quarter of a second to hash, which the sound
+    /// cannot wait for.
+    fn hash_of(&mut self, client: u64, port: &str) -> Result<Option<String>, Vec<String>> {
+        let (slot, ty) = self.output(port)?;
+        let engine = self.player.engine();
+        let Some(blob) = engine.blob(slot) else {
+            return Err(vec![format!("{port} has the type '{ty}', not bytes")]);
+        };
+        if blob.is_empty() {
+            return Ok(Some(format!("hash {port} -")));
+        }
+        let known = self.hashes.borrow();
+        if let Some((_, hash)) = known.iter().find(|(held, _)| Arc::ptr_eq(held, blob)) {
+            return Ok(Some(format!("hash {port} {}", crate::hash::hex(hash))));
+        }
+        drop(known);
+        let blob = blob.clone();
+        let asked = Asked::Hash(port.to_string());
+        let wait = self.wait_for_bytes(client, port, [0; 32], Fetched::Read(blob), 0, asked);
+        wait.map(|()| None)
+    }
+
+    /// Keep the hash made of `blob` for the next `hash` of the same bytes.
+    /// At most four are kept, the oldest let go first.
+    fn remember_hash(&mut self, blob: oj_core::Blob, hash: [u8; 32]) {
+        let mut known = self.hashes.borrow_mut();
+        if known.iter().any(|(held, _)| Arc::ptr_eq(held, &blob)) {
+            return;
+        }
+        if known.len() >= 4 {
+            known.remove(0);
+        }
+        known.push((blob, hash));
     }
 
     /// What an output holds now, as it is written in a `value` line.
@@ -6725,12 +7118,24 @@ fn refusal(reasons: Vec<String>) -> Vec<String> {
     lines
 }
 
+/// The answer to a `hash`, made on the fetching thread: the hash of the
+/// bytes the output held when it was asked, unless nobody waits for it.
+fn hashed(fetch: &Fetch) -> Result<[u8; 32], Vec<String>> {
+    if !fetch.wanted.load(Ordering::SeqCst) {
+        return Err(vec!["nobody waits for that hash any more".to_string()]);
+    }
+    match &fetch.bytes {
+        Fetched::Read(blob) => Ok(crate::hash::of(blob)),
+        Fetched::File(_) => Err(vec!["only bytes an output holds are hashed".to_string()]),
+    }
+}
+
 /// The answer to a fetch, made on the fetching thread: the bytes read from
 /// their file and checked against their hash when they were not read
 /// already, as `blob <hash> <size> <offset> <base64>` lines of
 /// [`crate::blobs::PIECE`] bytes each.
 fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
-    if fetch.sound {
+    if fetch.asked == Asked::Sound {
         return sound_of(fetch);
     }
     let hex = &fetch.hex;
@@ -6868,6 +7273,44 @@ mod tests {
     }
 
     #[test]
+    fn hashes_not_made_yet_hold_bounded_bytes_each_output_counted_once() {
+        let mut queue = FetchQueue::default();
+        let big = oj_core::Blob::from(vec![0u8; 200 << 20]);
+        let other = oj_core::Blob::from(vec![1u8; 100 << 20]);
+        // The first is taken whatever its size; the same bytes again cost
+        // nothing more.
+        assert!(queue.hash(1, "a.picture", big.clone()));
+        assert!(queue.hash(2, "a.picture", big.clone()));
+        assert_eq!(queue.hashing_bytes, 200 << 20);
+        // 300 MiB would be more than is held at once: refused.
+        assert!(!queue.hash(3, "b.picture", other.clone()));
+        assert_eq!(
+            queue.hashed(2).map(|(port, _)| port).as_deref(),
+            Some("a.picture")
+        );
+        // The bytes are held until the last ask that holds them is done.
+        queue.done(1);
+        assert_eq!(queue.hashing_bytes, 200 << 20);
+        queue.done(2);
+        assert_eq!((queue.hashing_bytes, queue.hashing.len()), (0, 0));
+        assert!(queue.hash(3, "b.picture", other));
+        // One nobody waits for any more is passed over and lets its bytes go.
+        let wanted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        queue.waiting.push_back(Fetch {
+            client: 7,
+            id: 3,
+            hex: "b.picture".into(),
+            hash: [0; 32],
+            bytes: Fetched::Read(big),
+            asked: Asked::Hash("b.picture".into()),
+            cost: 0,
+            wanted,
+        });
+        assert!(queue.next().is_none());
+        assert_eq!((queue.hashing_bytes, queue.hashed(3).is_none()), (0, true));
+    }
+
+    #[test]
     fn the_fetching_thread_is_given_as_many_bytes_as_there_is_room_for() {
         let mut queue = FetchQueue::default();
         let mut wanted = Vec::new();
@@ -6880,7 +7323,7 @@ mod tests {
                 hex: String::new(),
                 hash: [0; 32],
                 bytes: Fetched::Read(oj_core::Blob::from(Vec::new())),
-                sound: false,
+                asked: Asked::Bytes,
                 cost,
                 wanted: flag,
             });

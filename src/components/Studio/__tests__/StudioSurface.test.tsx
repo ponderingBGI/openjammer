@@ -39,6 +39,8 @@ const H = (digit: string) => digit.repeat(64);
 
 const heard = new Map<string, Set<(...args: unknown[]) => void>>();
 let results: string[] = [];
+/** Whether an edit came since the last press: the engine then starts a job; else the picture is for these inputs already. */
+let edited = false;
 const session = {
     values: new Map<string, string>(),
     patch: docFromLines([]),
@@ -56,13 +58,23 @@ const session = {
     request: vi.fn(async (line: string) => {
         if (line === 'jobs') return { ok: true, lines: [], reasons: [] };
         if (line.startsWith('cancel ')) return { ok: true, lines: [], reasons: [] };
+        if (line.startsWith('make ')) {
+            const what = edited ? 'started' : 'done';
+            edited = false;
+            return { ok: true, lines: [{ head: 'making', rest: `${line.slice('make '.length)} ${what}` }], reasons: [] };
+        }
         if (line.startsWith('results ')) return { ok: true, lines: results.map((rest) => ({ head: 'result', rest })), reasons: [] };
         const [, ref] = line.split(' ');
         return { ok: true, lines: [{ head: 'pixels', rest: `${ref} 0x0` }], reasons: [] };
     }),
 };
 const notices = new Set<(notice: CoreNotice) => void>();
-const setInput = vi.fn(async (..._args: unknown[]) => true);
+const setInput = vi.fn(async (..._args: unknown[]) => {
+    edited = true;
+    return true;
+});
+/** The presses asked (`make <node>`). */
+const presses = () => session.request.mock.calls.filter(([line]) => String(line).startsWith('make '));
 const swapKind = vi.fn(async () => ({ ok: true, undo: [], reasons: [] }));
 /** The lines each edit asked for, built against the model as it is. */
 const edits: Array<{ label: string; lines: string[] }> = [];
@@ -124,6 +136,8 @@ beforeEach(() => {
         setInput,
         swapKind,
         applyEdit,
+        // The binding's press: `make <node>`, sent right behind the edits asked before it.
+        press: (node: string) => session.request(`make ${node}`),
         onNotice: (listener: (notice: CoreNotice) => void) => {
             notices.add(listener);
             return () => notices.delete(listener);
@@ -142,6 +156,7 @@ afterEach(() => {
     Object.values(flows).forEach((flow) => flow.mockClear());
     edits.length = 0;
     results = [];
+    edited = false;
     session.request.mockClear();
     session.values.clear();
     _forgetPicturesForTests(session);
@@ -282,17 +297,93 @@ describe('Studio on a generator', () => {
         tell('job codex started');
         expect(document.querySelectorAll('[data-take-state="coming"]')).toHaveLength(4);
         expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+        // The same words were made already: the press said so, and the take moved on was pressed again.
+        expect(presses()).toHaveLength(2);
         // Nothing more until the engine says the first is done.
         expect(setInput).toHaveBeenCalledTimes(1);
         tell('job codex done ran 2');
         await settle();
+        // Each next take is an edit and its press: never a job left to run by itself.
         expect(setInput).toHaveBeenCalledTimes(2);
+        expect(presses()).toHaveLength(3);
         tell('job codex started');
         tell('job codex done ran 2');
         await settle();
         expect(setInput).toHaveBeenCalledTimes(3);
+        expect(presses()).toHaveLength(4);
         // The count cannot change while the row runs.
         expect(screen.getByRole('button', { name: 'Takes per Make: 4' }).getAttribute('aria-disabled')).toBe('true');
+    });
+
+    it('a row between two takes still shows Stop, never a Make that cannot be pressed', async () => {
+        await studio(PATCH);
+        fireEvent.click(screen.getByRole('button', { name: 'Takes per Make: 1' }));
+        await act(async () => {
+            fireEvent.click(make());
+        });
+        tell('job codex started');
+        tell('job codex done ran 2');
+        // The first is done and no job runs for a moment: the row goes on, so Stop stays.
+        expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+        expect(document.querySelector('[data-picture-make]')).toBeNull();
+        await settle();
+    });
+
+    it('Enter with new words while a job runs presses again, which replaces it; the same words ask nothing', async () => {
+        await studio(PATCH);
+        await act(async () => {
+            fireEvent.change(field(), { target: { value: 'a red boat' } });
+            fireEvent.keyDown(field(), { key: 'Enter' });
+        });
+        // The engine holds the words now, and runs their job.
+        serve(['node codex picture.codex prompt="a red boat"']);
+        tell('job codex started');
+        await settle();
+        expect(presses()).toHaveLength(1);
+        // The same words again: nothing more is asked.
+        await act(async () => {
+            fireEvent.keyDown(field(), { key: 'Enter' });
+        });
+        expect(presses()).toHaveLength(1);
+        // New words: the edit, then a press; the engine lets the newest press replace the job. Nothing is cancelled.
+        await act(async () => {
+            fireEvent.change(field(), { target: { value: 'a blue boat' } });
+            fireEvent.keyDown(field(), { key: 'Enter' });
+        });
+        await settle();
+        expect(setInput).toHaveBeenLastCalledWith('codex', 'prompt', '"a blue boat"', 'Make picture', {});
+        expect(presses()).toHaveLength(2);
+        expect(session.request).not.toHaveBeenCalledWith('cancel codex');
+    });
+
+    it('a generator waiting for a press looks behind: its picture greyed, no words, Make ready', async () => {
+        const pixels = Buffer.from(new Uint8Array(2 * 2 * 4).fill(120)).toString('base64');
+        const plain = session.request.getMockImplementation()!;
+        session.request.mockImplementation(async (line: string) => (line.startsWith('pixels ') ? { ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 2x2 ${pixels}` }], reasons: [] } : plain(line)));
+        try {
+            await studio(PATCH);
+            await settle();
+            const frame = () => document.querySelector<HTMLElement>('[data-studio-frame]')!;
+            expect(frame().dataset.behind).toBeUndefined();
+            tell('job codex waiting press');
+            expect(frame().dataset.behind).toBe('true');
+            expect(document.querySelector('.studio [data-picture-busy], .studio [data-picture-failure]')).toBeNull();
+            expect(make().getAttribute('aria-disabled')).toBe('false');
+            tell('job codex done kept 0.000');
+            expect(frame().dataset.behind).toBeUndefined();
+        } finally {
+            session.request.mockImplementation(plain);
+        }
+    });
+
+    it('the Live bolt at the end of Make latches this generator, as on the card', async () => {
+        await studio(PATCH);
+        const bolt = screen.getByRole('button', { name: 'Live' });
+        expect(bolt.getAttribute('aria-pressed')).toBe('false');
+        await act(async () => {
+            fireEvent.click(bolt);
+        });
+        expect(session.request).toHaveBeenCalledWith('live codex on');
     });
 
     it('Stop in the middle of a row stops the job and asks for nothing more', async () => {
@@ -407,7 +498,7 @@ describe('the contact sheet', () => {
         await act(async () => {
             fireEvent.keyDown(options[1]!, { key: 'Enter' });
         });
-        expect(flows.goBackToTake).toHaveBeenCalledWith(expect.anything(), 'codex', expect.anything(), expect.objectContaining({ key: 'k1' }), expect.anything());
+        expect(flows.goBackToTake).toHaveBeenCalledWith(expect.anything(), 'codex', expect.anything(), expect.objectContaining({ key: 'k1' }), expect.anything(), expect.any(Function));
         await settle();
         expect(field()).toHaveProperty('value', 'a green boat');
     });
@@ -439,7 +530,7 @@ describe('the keyboard', () => {
         await studio(['node codex picture.codex prompt="a boat"']);
         const bar = document.querySelector<HTMLElement>('[data-studio-bar]')!;
         const order = [...bar.querySelectorAll<HTMLElement>('button, textarea, [tabindex="0"]')].filter((el) => el.tabIndex >= 0).map((el) => el.getAttribute('aria-label') ?? el.textContent);
-        expect(order).toEqual(['Add a reference', 'Describe a picture', 'Takes per Make: 1', 'Make', 'Square', 'Wide', 'Tall', 'Generator: ChatGPT', 'More settings']);
+        expect(order).toEqual(['Add a reference', 'Describe a picture', 'Takes per Make: 1', 'Make', 'Live', 'Square', 'Wide', 'Tall', 'Generator: ChatGPT', 'More settings']);
     });
 
     it('Escape in the field puts back the words the generator holds', async () => {

@@ -40,7 +40,7 @@ import { addReference, fedFromOutside, goBackToTake, removeReference, SLOT_DRAG_
 import { nextTake, photoFiles, takeWords, type Take } from '../../core/pictureRefs';
 import { splitStoreId } from '../../core/coreGroups';
 import type { SlotPending } from './CorePictureRefs';
-import { useTakes } from '../../core/useCoreTakes';
+import { useTakeJudgement, useTakes } from '../../core/useCoreTakes';
 import { formatNumber, quoteText, unquoteText, type Kind } from '../../core/protocol';
 
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
@@ -126,6 +126,9 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     });
     const busyOut = useCoreValue(generator.job && nodeId ? `${nodeId}.busy` : null);
     const { live, job, jobs } = useCoreJob(generator.job ? nodeId : null);
+    // A wired prompt: the field shows the words the wire brings (quoted, as a patch writes a text).
+    const wiredValue = useCoreValue(promptFrom ?? null);
+    const wiredWords = wiredValue === undefined ? '' : unquoteText(wiredValue);
     const saidValue = useCoreValue(generator.said && nodeId ? `${nodeId}.${generator.said.name}` : null);
     // A text output's value comes quoted, as a patch writes it.
     const said = saidValue === undefined ? undefined : unquoteText(saidValue);
@@ -145,7 +148,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         // The field grows with its words, to a few lines (the CSS caps it).
         element.style.height = 'auto';
         element.style.height = `${element.scrollHeight}px`;
-    }, [draft]);
+    }, [draft, wiredWords, promptFrom]);
 
     // ---- shape: chosen here, set with the words on Make
     const engineShape = heldShape(generator, data);
@@ -204,13 +207,21 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
      * there. Resolves as soon as the engine took the edit (or refused it):
      * the picture is waited for after, so a row of takes hears its node at once.
      */
+    // This face's own edit and press, until the engine answered them: nothing more is asked meanwhile.
+    const asking = useRef(false);
+    const [answering, setAnswering] = useState(false);
     const run = useCallback(<T,>(edit: () => Promise<T>): Promise<T> => {
         setFailure(null);
         setMaking(performance.now());
+        asking.current = true;
+        setAnswering(true);
         return new Promise<T>((answered, failed) => {
             void (async () => {
                 try {
-                    const done = await edit();
+                    const done = await edit().finally(() => {
+                        asking.current = false;
+                        setAnswering(false);
+                    });
                     answered(done);
                     if (done) await feed?.settle();
                 } catch (error) {
@@ -225,33 +236,61 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     // ---- takes
     const { takes, here, more } = useTakes(nodeId);
 
-    /** Ask again with the same words: the next take no take of this node has used yet. */
-    const another = (label = 'Another take'): Promise<boolean> => {
+    /** Move `take` (or `seed`) on to the next one no take of this node has used yet: an edit, no press. */
+    const bumpTake = (label = 'Another take'): Promise<boolean> => {
         const again = generator.again;
-        if (!binding || !nodeId || !again) return Promise.resolve(false);
+        if (!binding || !nodeId) return Promise.resolve(false);
+        if (!again) return Promise.resolve(true);
         const now = numberOf(data[again.name], Number(again.default) || 0);
         return binding.setInput(nodeId, again.name, formatNumber(nextTake(now, takes, again)), label);
+    };
+    /** Press a node (`make <node>`), right behind the edits before it. Null on an engine that runs no jobs beside the patch. */
+    const press = (at: string) => (binding && jobs && live === true ? jobs.make(at, () => binding.press(at)) : null);
+    /**
+     * Another take with the same words: `take` moved on, then pressed (a
+     * worker's job runs only when pressed). Resolves to whether a job was
+     * asked for (`'answered'` when something kept answered at once, no job).
+     */
+    const another = async (label = 'Another take'): Promise<boolean | 'answered'> => {
+        if (!binding || !nodeId || !generator.again) return false;
+        const edited = bumpTake(label);
+        const pressed = press(nodeId);
+        if (!pressed) return edited;
+        const [answer, ok] = await Promise.all([pressed, edited]);
+        if (!ok || answer.outcome === 'refused' || answer.outcome === 'gone' || answer.outcome === 'stopped') return false;
+        const mine = answer.reached.find((each) => each.node === nodeId)?.outcome;
+        return mine === 'kept' || mine === 'done' ? 'answered' : true;
     };
 
     // A wire gives the words; else what is typed. With none, Make has nothing to make.
     const words = promptFrom ? prompt : draft.replace(/\s+$/, '');
     const hasWords = Boolean(promptFrom) || words.trim() !== '';
     /**
-     * Make: set the words (and the shape chosen) as one step, or ask for another
-     * take when they are the same. Resolves to the node the job runs on, or null
-     * when nothing was asked.
+     * Make: set the words (and the shape chosen) as one step, then press
+     * (`make <node>`): a worker's job runs only when pressed, here and
+     * downstream. When the picture is for these inputs already, another take,
+     * pressed. While a job runs, Make with changed words is a new press, which
+     * replaces it (the latest confirm wins); with the same words it asks
+     * nothing. An engine from before presses runs a job when its inputs
+     * change, so there Make only edits. Resolves to the node the job runs on,
+     * or null when nothing was asked.
      */
     const make = (): Promise<string | null> => {
-        if (!binding || busy) return Promise.resolve(null);
+        if (!binding) return Promise.resolve(null);
         if (!hasWords) {
             field.current?.focus();
             return Promise.resolve(null);
         }
         if (!nodeId) {
-            if (!create) return Promise.resolve(null);
+            if (busy || !create) return Promise.resolve(null);
             const sets = { ...shapeSets(generator, shape), [generator.prompt.name]: quoteText(words) };
             setChosenShape(null);
-            return run(() => create(sets));
+            return run(async () => {
+                const made = await create(sets);
+                // A new node waits for a press like any other.
+                if (made) await (jobs && jobs.live === true ? jobs.make(made, () => binding.press(made)) : null);
+                return made;
+            });
         }
         // Only what changes is sent: each op is a change of the job's inputs
         // (square to wide on a width-and-height kind is one op, not two).
@@ -261,16 +300,31 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
                 return typeof held === 'number' ? formatNumber(held) !== value : held === undefined ? value !== formatNumber(Number(kind.in.find((p) => p.name === port)?.default)) : true;
             }))
             : {};
+        const [first, ...rest] = Object.entries(sets);
+        const edit = !promptFrom && words !== prompt
+            ? () => binding.setInput(nodeId, generator.prompt.name, quoteText(words), 'Make picture', sets)
+            : first ? () => binding.setInput(nodeId, first[0], first[1], 'Make picture', Object.fromEntries(rest)) : null;
+        // Running: only a change is pressed again (it replaces the job); the same words ask nothing more,
+        // and nothing is asked while this face's own edit and press are still being answered.
+        if (busy && (asking.current || !(edit && live === true && jobs))) return Promise.resolve(null);
         setChosenShape(null);
         return run(async () => {
-            let asked: boolean;
-            if (!promptFrom && words !== prompt) asked = await binding.setInput(nodeId, generator.prompt.name, quoteText(words), 'Make picture', sets);
-            else {
-                const [first, ...rest] = Object.entries(sets);
-                // The same words and shape: the same inputs would answer the kept picture, so ask again.
-                asked = first ? await binding.setInput(nodeId, first[0], first[1], 'Make picture', Object.fromEntries(rest)) : generator.again ? await another() : false;
-            }
-            return asked ? nodeId : null;
+            if (live !== true || !jobs) return (edit ? await edit() : await bumpTake()) ? nodeId : null;
+            // The edit and one press go out together (the press right behind the edit).
+            const editing = edit ? edit() : Promise.resolve(true);
+            const pressed = await jobs.make(nodeId, () => binding.press(nodeId));
+            const edited = await editing;
+            // An engine from before presses ran the job when its inputs changed.
+            const unknown = pressed.outcome === 'refused' && pressed.answer.reasons.some((why) => why.startsWith("unknown request 'make'"));
+            if (unknown) return (edit ? edited : await bumpTake()) ? nodeId : null;
+            if (!edited) return null;
+            // Something downstream began: the press was for it, not for another take here.
+            const elsewhere = pressed.reached.some((each) => each.node !== nodeId && each.outcome !== 'done' && each.outcome !== 'running');
+            if (edit || pressed.outcome !== 'done' || elsewhere) return pressed.outcome !== 'refused' && pressed.outcome !== 'gone' ? nodeId : null;
+            // The picture is for these inputs already: another take, pressed.
+            if (!(await bumpTake())) return null;
+            const again = await jobs.make(nodeId, () => binding.press(nodeId));
+            return again.outcome !== 'refused' && again.outcome !== 'gone' ? nodeId : null;
         });
     };
 
@@ -310,6 +364,19 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     const status: PictureStatusWord = busy ? 'busy' : shownFailure ? 'failed' : picture ? 'done' : 'empty';
     const showSaid = said && said.trim() ? said : null;
     const makeReady = Boolean(binding) && !busy && hasWords;
+    // What Make would send now: words or a shape not in the patch yet. Only such a press replaces a running job.
+    const changed = (!promptFrom && words !== prompt) || (chosenShape !== null && chosenShape !== engineShape);
+    // Whether a press may replace what runs now: a job the engine says runs, none of this face's own asks in flight.
+    const canReplace = changed && live === true && Boolean(jobs) && job !== null && !answering;
+    // Behind: its inputs changed and nothing kept answers them. The last picture stays, quietly dimmed, until it is made.
+    const behind = live === true && !busy && Boolean(nodeId && jobs?.waitsForPress(nodeId));
+    // Live: the engine makes it by itself once its inputs stay still a moment. This machine's own choice.
+    const latched = live === true && Boolean(nodeId && jobs?.isLive(nodeId));
+    const canLatch = live === true && Boolean(jobs) && Boolean(nodeId) && generator.job && Boolean(kind.worker);
+    const toggleLive = () => {
+        if (!jobs || !nodeId) return;
+        void jobs.setLive(nodeId, !latched);
+    };
 
     // ---- references: dropped, pasted or chosen photos, and slots taken away
     const [pending, setPending] = useState<SlotPending>(null);
@@ -404,12 +471,13 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         picker.current?.click();
     };
 
-    // Takes found not to come back for free (their picture input holds another picture now).
-    const [goneTakes, setGoneTakes] = useState<ReadonlySet<string>>(() => new Set());
+    // Whether each take comes back for free, judged again whenever what it depends on changes.
+    const judged = useTakeJudgement(nodeId, kind, takes, here);
+    // Takes that started a job after all when gone back to (stopped at once, the step undone): dimmed from then on.
+    const [costly, setCostly] = useState<ReadonlySet<string>>(() => new Set());
     const back = (take: Take) => {
         if (!binding || !nodeId) return;
-        void goBackToTake(binding, nodeId, kind, take, here).then((outcome) => {
-            if (outcome === 'gone') setGoneTakes((was) => new Set(was).add(take.key));
+        void goBackToTake(binding, nodeId, kind, take, here, () => setCostly((was) => new Set(was).add(take.key))).then((outcome) => {
             if (outcome !== 'changed' && outcome !== 'same') return;
             // The field shows the take's words once the patch holds them: a refused edit leaves what was typed.
             if (!promptFrom) setDraft(takeWords(take, generator.prompt.name));
@@ -419,19 +487,21 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     };
 
     return {
-        binding, nodeId, data, driven, prompt, promptFrom,
+        binding, nodeId, data, driven, prompt, promptFrom, wiredWords,
         // the words
-        draft, setDraft, field, onKey, hasWords, makeReady,
+        draft, setDraft, field, onKey, hasWords, makeReady, changed, canReplace,
         // the shape
         shape, engineShape, canShape, chooseShape: (next: Shape) => setChosenShape(next === engineShape ? null : next),
         // running
         picture, ratio, status, busy, queued, job, live, elapsed, canStop, stop, make, another, showSaid, shownFailure,
+        // pressed and live
+        behind, latched, canLatch, toggleLive,
         // generators
         generators, swap,
         // references
         takesRefs, outside, freeSlots, pending, over, picker, addFiles, remove, drop, dragOver, dragLeave, paste, choosePhoto,
         // takes
-        takes, here, more, goneTakes, back,
+        takes, here, more, judged, costly, back,
     };
 }
 

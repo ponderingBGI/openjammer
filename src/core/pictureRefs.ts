@@ -22,7 +22,7 @@ import type { CoreModel } from './projection';
 import { deleteLines, freeName, nodeSize, positionOf, emptyOverlay } from './projection';
 import type { Position } from '../engine/types';
 import type { Generator } from './corePictures';
-import type { Kind } from './protocol';
+import type { Kind, KindPort } from './protocol';
 import { formatNumber, splitRef, unquoteText, words } from './protocol';
 
 /** The host kind that reads a PNG or JPEG kept beside the patch. */
@@ -128,16 +128,39 @@ export function wireLines(model: CoreModel, from: string, to: string): string[] 
 
 /**
  * The lines that take a slot away: the wire into it, and the photo behind it
- * when the card made it and nothing else reads it.
+ * when it is one the card made and this slot is all it is for. A name alone
+ * proves neither (a patch may hold a `gen_ref` someone made), so the photo
+ * goes only when all of these hold: it is a `picture.file` named as the card
+ * names its photos; this slot is the only thing that reads it (no other
+ * wire, and no output of the group it is in leads from it: `leads`, the
+ * nodes the group's outputs come from); nothing is wired into it; and it
+ * stands where the card puts its photos, in the column left of the card at
+ * or below its top (`at`, where a node is drawn). Else only the wire goes.
  */
-export function removeReferenceLines(model: CoreModel, gen: string, port: string): string[] {
+export function removeReferenceLines(
+    model: CoreModel,
+    gen: string,
+    port: string,
+    leads: ReadonlySet<string> = new Set(),
+    at: (id: string) => Position | undefined = (id) => positionOf(model, emptyOverlay(), id),
+): string[] {
     const to = `${gen}.${port}`;
     const from = model.patch.wires.get(to);
     if (!from) return [];
     const source = splitRef(from)[0];
     const readers = [...model.patch.wires.values()].filter((wire) => splitRef(wire)[0] === source).length;
-    if (madeByCard(model, gen, source) && readers === 1) return deleteLines(model, [source]);
+    const fedInto = [...model.patch.wires.keys()].some((input) => splitRef(input)[0] === source);
+    if (madeByCard(model, gen, source) && readers === 1 && !leads.has(source) && !fedInto && standsBeside(model, gen, source, at)) return deleteLines(model, [source]);
     return [`unwire ${to}`];
+}
+
+/** Whether a photo stands where the card of `gen` puts the photos it makes: its column, at or below the card's top. */
+function standsBeside(model: CoreModel, gen: string, photo: string, at: (id: string) => Position | undefined): boolean {
+    const card = at(gen);
+    const place = at(photo);
+    if (!card || !place) return false;
+    const column = card.x - nodeSize(model, PHOTO_KIND).width - GAP_X;
+    return Math.abs(place.x - Math.round(column)) <= 1 && place.y >= card.y - 1;
 }
 
 // ---- files ---------------------------------------------------------------------------
@@ -241,95 +264,201 @@ function same(a: string | undefined, b: string | undefined): boolean {
     return unquoteText(a) === unquoteText(b);
 }
 
-/** What an input of a node holds as written: its constant, else its kind's default. */
-function heldValue(model: CoreModel, node: string, kind: Kind | undefined, port: string): string | undefined {
-    const set = model.patch.nodes.get(node)?.sets.get(port);
-    if (set !== undefined) return set;
-    const spec = kind?.in.find((p) => p.name === port);
-    if (!spec || spec.default === undefined) return undefined;
+/** A port's default as a patch writes it, or undefined when it has none to write. */
+export function writtenDefault(spec: Pick<KindPort, 'default' | 'type'> | undefined): string | undefined {
+    if (!spec || spec.default === undefined || spec.default === null) return undefined;
     if (typeof spec.default === 'number') return formatNumber(spec.default);
     if (typeof spec.default === 'string') return spec.type === 'text' ? `"${spec.default}"` : spec.default;
     return undefined;
 }
 
-const isPictureValue = (value: string) => value.startsWith('picture:');
+/** What an input of a node holds as written: its constant, else its kind's default. */
+function heldValue(model: CoreModel, node: string, kind: Kind | undefined, port: string): string | undefined {
+    const set = model.patch.nodes.get(node)?.sets.get(port);
+    if (set !== undefined) return set;
+    return writtenDefault(kind?.in.find((p) => p.name === port));
+}
+
 const blobOf = (constant: string | undefined) => /^blob:([0-9a-f]{64})/.exec(constant ?? '')?.[1] ?? null;
 
-/** Why going back to a take would make a new picture rather than bring the kept one, or null when it would not. */
-export type TakeGone = 'photo' | null;
+/**
+ * A take as seen from the level its node is at (`holder`: the group the
+ * node is inside, or null). The engine names a `via` node from the top of
+ * the patch (`g/photo` for a photo inside `g`): one at the node's own level
+ * becomes its local id (`photo`), which going back sets; one at any other
+ * level is marked as not set from here by a leading `/` (`/photo`, `/h/x`).
+ */
+export function localTake(take: Take, holder: string | null): Take {
+    if (holder === null) return take;
+    const via = new Map<string, Via>();
+    for (const [port, one] of take.via) {
+        const rest = one.node.startsWith(`${holder}/`) ? one.node.slice(holder.length + 1) : null;
+        via.set(port, { ...one, node: rest !== null && !rest.includes('/') ? rest : `/${one.node}` });
+    }
+    return { ...take, via };
+}
+
+/** Whether a `via` names a photo at the node's own level (after `localTake`): one going back can set. */
+const ownVia = (via: Via | undefined): via is Via => Boolean(via && !via.node.includes('/'));
 
 /**
- * Whether a take can be brought back for free here: every photo it was made
- * from must still be beside the patch (`here`: the hashes `blobs` lists as
- * here or shared). A `via` inside a group (`box/photo`) is left alone.
+ * Why going back to a take would make a new picture rather than bring the
+ * kept one, or null when it would not: `photo`, a photo it was made from is
+ * no longer beside the patch; `changed`, an input going back cannot set
+ * holds something else now than the take was made from (or cannot be known
+ * exactly), or the node is of another kind now.
  */
-export function takeGone(take: Take, here: ReadonlySet<string>): TakeGone {
+export type TakeGone = 'photo' | 'changed' | null;
+
+/**
+ * Whether every file going back would set is still beside the patch (`here`:
+ * the hashes `blobs` lists as here or shared): a photo the take was made from
+ * at the node's own level, and a `bytes` input set back from its blob. A
+ * `via` at another level is not set from here: `fixedInputs` compares it.
+ */
+export function takeGone(take: Take, here: ReadonlySet<string>, kind?: Kind): TakeGone {
     for (const via of take.via.values()) {
-        if (via.node.includes('/')) continue;
+        if (!ownVia(via)) continue;
         if (!here.has(via.hash)) return 'photo';
+    }
+    for (const port of kind?.in ?? []) {
+        const bytes = port.type === 'bytes' ? /^bytes:([0-9a-f]{64}):\d+$/.exec(take.inputs.get(port.name) ?? '') : null;
+        if (bytes && !here.has(bytes[1]!)) return 'photo';
     }
     return null;
 }
 
 /**
- * The picture inputs of a take that going back cannot set again: a picture
- * (not `picture:-`) that no `picture.file` at this level gave (another
- * generator's, or a photo inside a group). Going back is free only when
- * each holds the same picture now: `from` is what is wired there now
- * (`node.port`), or null when nothing is. An input a port of the group the
- * card is in feeds (`outside`) is always one: `from` is then what feeds the
- * port, as a store ref.
+ * Where an input of a node inside a group gets what it holds from, through
+ * the group's ports, as far up as they lead: the output wired into the
+ * outermost port that leads to it (`wire`, a store ref), or a value set on
+ * a group (or its port's default; the outermost one wins, as the engine
+ * puts it in), or `none`: nothing feeds the port (a picture is then empty,
+ * a value is the node's own), or `unknown`: a level on the way not read yet.
  */
-export function unsureInputs(
+export type OutsideSource = { wire: string } | { value: string } | { none: true } | { unknown: true };
+
+/** An exact identity to read of an output now: its hash (`hash <ref>`) or its value (`watch <ref>`). */
+export interface NowRead {
+    ref: string;
+    how: 'hash' | 'value';
+}
+
+/** Where an input going back cannot set gets what it holds now. */
+export type FixedSource = { out: NowRead } | { value: string } | { empty: true } | { unknown: true };
+
+/** An input of a take that going back cannot set, what the take was made from (`was`, as the line writes it), and where it gets its value now. */
+export interface FixedInput {
+    port: string;
+    type: string;
+    was: string;
+    source: FixedSource;
+}
+
+const HASHED = /^(\w+):([0-9a-f]{64}):\d+(x\d+)?$/;
+/** A take's value that names bytes by their hash (`picture:<hash>:<w>x<h>`, `bytes:<hash>:<n>`, a long `text:<hash>:<n>`), or `-` for none. */
+const hashOfWas = (was: string): string | null => (/^\w+:-$/.test(was) ? '-' : HASHED.exec(was)?.[2] ?? null);
+
+/** What to read of an output for a take's input: a hash for bytes and pictures and a long text, the value otherwise. */
+const readOf = (ref: string, type: string, was: string): NowRead => ({ ref, how: type === 'picture' || type === 'bytes' || HASHED.test(was) ? 'hash' : 'value' });
+
+/**
+ * The inputs of a take that going back cannot set, with where each gets its
+ * value now: an input a wire drives (another generator's picture, a wired
+ * text or number), a picture no photo at the node's own level gave, an
+ * input a port of the group the node is in feeds (`outside`), and a long
+ * text the line holds only by its hash. Going back costs nothing only when
+ * each holds now exactly what the take was made from (`judgeTake`).
+ * `holder` is the node's level, for the store refs of what is wired.
+ */
+export function fixedInputs(
     take: Take,
     model: CoreModel,
     gen: string,
     kind: Kind | undefined,
-    outside: ReadonlyMap<string, string | null> = new Map(),
-): Array<{ port: string; hash: string; from: string | null; outside?: true }> {
-    const unsure: Array<{ port: string; hash: string; from: string | null; outside?: true }> = [];
-    for (const [port, value] of take.inputs) {
-        if (kind?.in.find((p) => p.name === port)?.type !== 'picture') continue;
-        const hash = /^picture:([0-9a-f]{64}):/.exec(value)?.[1];
-        if (!hash) continue;
-        // Fed by a port of the group: what feeds that port, one level up (a store ref).
-        if (outside.has(port)) {
-            unsure.push({ port, hash, from: outside.get(port) ?? null, outside: true });
+    holder: string | null = null,
+    outside: ReadonlyMap<string, OutsideSource> = new Map(),
+): FixedInput[] {
+    const fixed: FixedInput[] = [];
+    const at = (ref: string) => (holder ? `${holder}/${ref}` : ref);
+    for (const [port, was] of take.inputs) {
+        const spec = kind?.in.find((p) => p.name === port);
+        if (!spec) continue;
+        const blobby = spec.type === 'picture' || spec.type === 'bytes';
+        const from = outside.get(port);
+        if (from && ('wire' in from || 'value' in from || 'unknown' in from || blobby)) {
+            const source: FixedSource = 'wire' in from ? { out: readOf(from.wire, spec.type, was) } : 'value' in from ? { value: from.value } : 'unknown' in from ? { unknown: true } : { empty: true };
+            fixed.push({ port, type: spec.type, was, source });
             continue;
         }
-        const via = take.via.get(port);
-        if (via && !via.node.includes('/')) continue;
-        unsure.push({ port, hash, from: model.patch.wires.get(`${gen}.${port}`) ?? null });
+        const wired = model.patch.wires.get(`${gen}.${port}`);
+        if (spec.type === 'picture') {
+            // A photo at this level, or a reference the take was made without: going back sets it.
+            if (ownVia(take.via.get(port)) || was === 'picture:-') continue;
+            fixed.push({ port, type: spec.type, was, source: wired ? { out: readOf(at(wired), spec.type, was) } : { empty: true } });
+            continue;
+        }
+        if (wired) {
+            fixed.push({ port, type: spec.type, was, source: { out: readOf(at(wired), spec.type, was) } });
+            continue;
+        }
+        // A long text the line names by its hash only: it cannot be written back, nor compared here.
+        if (spec.type !== 'bytes' && HASHED.test(was)) fixed.push({ port, type: spec.type, was, source: { unknown: true } });
     }
-    return unsure;
+    return fixed;
+}
+
+/** A number as an input of `spec` reads it: held to its range, as the engine clamps a value before the kind sees it. */
+function clamped(value: string, spec: { min?: number; max?: number } | undefined): string {
+    const n = Number(value);
+    if (value.trim() === '' || !Number.isFinite(n) || !spec) return value;
+    const held = Math.min(spec.max ?? Infinity, Math.max(spec.min ?? -Infinity, n));
+    return held === n ? value : String(held);
 }
 
 /**
- * Whether a node holds now what a take was made from: its texts and numbers
- * (those no wire drives), and the files of the photos it came from. The
- * newest such take is the one shown, ringed in the strip.
+ * Whether going back to a take costs nothing, from what was read now:
+ * `now` holds, by `how:ref`, the hash (`-` for none) or the value an output
+ * holds; a read missing (refused, an engine that cannot say) is not known,
+ * and the take is `changed` rather than guessed. Null: the kept result
+ * answers.
  */
-export function takeIsCurrent(take: Take, model: CoreModel, gen: string, kind: Kind | undefined): boolean {
-    for (const [port, value] of take.inputs) {
-        if (model.patch.wires.has(`${gen}.${port}`)) {
-            const via = take.via.get(port);
-            if (via) {
-                const source = splitRef(model.patch.wires.get(`${gen}.${port}`)!)[0];
-                // The photo's file decides, not its name: going back may have wired in a new photo with that file.
-                const photo = model.patch.nodes.get(source);
-                if (photo?.kind !== PHOTO_KIND || blobOf(photo.sets.get(PHOTO_FILE)) !== via.hash) return false;
-            }
+export function judgeTake(take: Take, kind: Kind | undefined, fixed: readonly FixedInput[], now: ReadonlyMap<string, string | null>, here: ReadonlySet<string>): TakeGone {
+    if (kind && take.kind && take.kind !== kind.id) return 'changed';
+    const gone = takeGone(take, here, kind);
+    if (gone) return gone;
+    for (const input of fixed) {
+        const { source, was } = input;
+        if ('unknown' in source) return 'changed';
+        if ('empty' in source) {
+            if (!/^\w+:-$/.test(was)) return 'changed';
             continue;
         }
-        if (isPictureValue(value)) {
-            // Made with a picture this input no longer has.
-            if (value !== 'picture:-') return false;
+        if ('value' in source) {
+            if (hashOfWas(was) !== null || !same(was, source.value)) return 'changed';
             continue;
         }
-        if (value.includes(':') && !value.startsWith('"')) continue;
-        if (!same(value, heldValue(model, gen, kind, port))) return false;
+        const read = now.get(`${source.out.how}:${source.out.ref}`);
+        if (read === undefined || read === null) return 'changed';
+        if (source.out.how === 'hash') {
+            if (hashOfWas(was) !== read) return 'changed';
+            continue;
+        }
+        const spec = kind?.in.find((p) => p.name === input.port);
+        if (!same(was, input.type === 'number' ? clamped(read, spec) : read)) return 'changed';
     }
-    return true;
+    return null;
+}
+
+/**
+ * Whether a node holds now what a take was made from, as far as the patch
+ * says: going back would ask for nothing. What going back cannot set is
+ * `judgeTake`'s (a take it finds `changed` is not the one shown). The newest
+ * such take is the one shown, ringed in the strip.
+ */
+export function takeIsCurrent(take: Take, model: CoreModel, gen: string, kind: Kind | undefined, fed: ReadonlySet<string> = new Set()): boolean {
+    if (kind && take.kind && take.kind !== kind.id) return false;
+    return goBackLines(take, model, new Set(), gen, kind, new Map(), () => ({ x: 0, y: 0 }), fed).length === 0;
 }
 
 /**
@@ -341,7 +470,11 @@ export function takeIsCurrent(take: Take, model: CoreModel, gen: string, kind: K
  *
  * `names` gives the name a photo's file is known by (`blobs`), for the
  * constant to read well; `place` where a new photo node goes; `fed` the
- * picture inputs a port of the group the card is in feeds, left alone.
+ * inputs a port of the group the card is in feeds, left alone; `leads` the
+ * nodes an output of that group leads from, read outside it (a photo one
+ * leads from keeps its file, as one another wire reads does). The take is
+ * seen from the node's level (`localTake`). What it cannot set is checked
+ * before (`fixedInputs`, `judgeTake`).
  */
 export function goBackLines(
     take: Take,
@@ -355,6 +488,7 @@ export function goBackLines(
         return { x: first.x, y: first.y + n * (nodeSize(model, PHOTO_KIND).height + GAP_Y) };
     },
     fed: ReadonlySet<string> = new Set(),
+    leads: ReadonlySet<string> = new Set(),
 ): string[] {
     const lines: string[] = [];
     const made = new Set(claimed);
@@ -365,16 +499,20 @@ export function goBackLines(
         if (!spec) continue;
         const to = `${gen}.${port}`;
         const wired = model.patch.wires.get(to);
+        // Fed by a port of the group the card is in: what feeds it is outside, not set from here.
+        if (fed.has(port)) continue;
         if (spec.type === 'picture') {
-            // Fed by a port of the group the card is in: what feeds it is outside, not set from here.
-            if (fed.has(port)) continue;
             const via = take.via.get(port);
             if (via) {
-                // A node inside a group is not set from here.
-                if (via.node.includes('/')) continue;
+                // A node at another level is not set from here (`localTake`).
+                if (!ownVia(via)) continue;
+                // Wired already from a photo holding that file (going back made a new one): nothing to change.
+                const [wiredNode, wiredPort] = wired ? splitRef(wired) : [null, null];
+                const wiredPhoto = wiredNode ? model.patch.nodes.get(wiredNode) : undefined;
+                if (wiredPort === PHOTO_PICTURE && wiredPhoto?.kind === PHOTO_KIND && blobOf(wiredPhoto.sets.get(PHOTO_FILE)) === via.hash) continue;
                 const node = model.patch.nodes.get(via.node);
-                // A photo something else reads too keeps its file: another card's reference is not changed from here.
-                const sharedElsewhere = [...model.patch.wires].some(([input, source]) => input !== to && splitRef(source)[0] === via.node);
+                // A photo something else reads too keeps its file: another card's reference, or what an output of the group shows, is not changed from here.
+                const sharedElsewhere = leads.has(via.node) || [...model.patch.wires].some(([input, source]) => input !== to && splitRef(source)[0] === via.node);
                 const keepsFile = blobOf(node?.sets.get(PHOTO_FILE)) === via.hash;
                 if (node?.kind === PHOTO_KIND && (keepsFile || !sharedElsewhere)) {
                     if (blobOf(node.sets.get(PHOTO_FILE)) !== via.hash) lines.push(`set ${via.node}.${PHOTO_FILE} ${fileConstant(via.hash)}`);
@@ -397,9 +535,15 @@ export function goBackLines(
             const bytes = /^bytes:([0-9a-f]{64}):\d+$/.exec(value);
             const constant = bytes ? fileConstant(bytes[1]!) : null;
             if (constant && blobOf(model.patch.nodes.get(gen)?.sets.get(port)) !== bytes![1]) lines.push(`set ${to} ${constant}`);
+            // Made with none: what is set now is let go.
+            else if (value === 'bytes:-' && model.patch.nodes.get(gen)?.sets.has(port)) lines.push(`unset ${to}`);
             continue;
         }
-        if (!same(value, heldValue(model, gen, kind, port))) lines.push(`set ${to} ${value}`);
+        // A long text the line names by its hash only cannot be written back (`fixedInputs` holds such a take back).
+        if (HASHED.test(value)) continue;
+        // An input that follows another node's output when not set (`from=`) is set, so it holds the take's value.
+        const followed = Boolean(spec.from) && !model.patch.nodes.get(gen)?.sets.has(port);
+        if (followed || !same(value, heldValue(model, gen, kind, port))) lines.push(`set ${to} ${value}`);
     }
     return lines;
 }

@@ -407,7 +407,7 @@ describe('the picture feed', () => {
 
 describe('the jobs an engine says', () => {
     it('reads every line of job news, and nothing else', () => {
-        expect(parseJobNews('gen waiting')).toEqual({ node: 'gen', news: { what: 'waiting' } });
+        expect(parseJobNews('gen waiting')).toEqual({ node: 'gen', news: { what: 'waiting', waits: 'worker' } });
         expect(parseJobNews('gen started')).toEqual({ node: 'gen', news: { what: 'started' } });
         expect(parseJobNews('gen progress 0.500 making')).toEqual({ node: 'gen', news: { what: 'progress', amount: 0.5, word: 'making' } });
         expect(parseJobNews('gen progress 0.250')).toEqual({ node: 'gen', news: { what: 'progress', amount: 0.25, word: null } });
@@ -416,7 +416,8 @@ describe('the jobs an engine says', () => {
         expect(parseJobNews('gen failed "no key, set it"')).toEqual({ node: 'gen', news: { what: 'failed', reason: 'no key, set it' } });
         expect(parseJobNews('gen stopped')).toEqual({ node: 'gen', news: { what: 'stopped' } });
         // A job that waits for the bytes of a photo that are not here yet says why in one more word.
-        expect(parseJobNews('gen waiting missing')).toEqual({ node: 'gen', news: { what: 'waiting' } });
+        expect(parseJobNews('gen waiting missing')).toEqual({ node: 'gen', news: { what: 'waiting', waits: 'missing' } });
+        expect(parseJobNews('gen waiting press')).toEqual({ node: 'gen', news: { what: 'waiting', waits: 'press' } });
         for (const bad of ['', 'gen', 'gen progress x', 'gen sings']) expect(parseJobNews(bad), bad).toBeNull();
     });
 

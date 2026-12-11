@@ -288,6 +288,133 @@ fn worker_path(_: &Path, _: &[Program]) -> Result<std::ffi::OsString, String> {
     Ok(std::env::var_os("PATH").unwrap_or_default())
 }
 
+/// The name of a worker's scratch folder: `oj-worker-<process>-<16 hex>`.
+/// The process id lets a later engine tell whose it was
+/// (`sweep_stale_scratch`); the rest cannot be guessed, so no one prepares a
+/// folder under it, and a stale folder of an earlier engine that had the
+/// same process id is not taken for this one's.
+fn scratch_name() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // Each `RandomState` is keyed from the system's random source.
+    let mut hash = std::collections::hash_map::RandomState::new().build_hasher();
+    hash.write_u64(STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    hash.write_u128(now.map(|d| d.as_nanos()).unwrap_or_default());
+    format!("oj-worker-{}-{:016x}", std::process::id(), hash.finish())
+}
+
+/// How many names `create_scratch` tries before it gives up.
+const SCRATCH_TRIES: usize = 16;
+
+/// Create a worker's scratch folder in `temp` under a name `name` gives, as a
+/// new folder only this user can open: a folder already there under that
+/// name (anyone's) is never used, the next name is tried instead.
+fn create_scratch(temp: &Path, mut name: impl FnMut() -> String) -> Result<PathBuf, String> {
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
+    let mut last = None;
+    for _ in 0..SCRATCH_TRIES {
+        let scratch = temp.join(name());
+        match builder.create(&scratch) {
+            Ok(()) => return Ok(scratch),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(scratch),
+            Err(e) => return Err(format!("cannot create {}: {e}", scratch.display())),
+        }
+    }
+    let tried = last.map(|p| p.display().to_string()).unwrap_or_default();
+    Err(format!(
+        "cannot create a scratch folder: {tried} and {SCRATCH_TRIES} others are taken"
+    ))
+}
+
+/// How old a scratch folder of a process that is gone must be before it is
+/// removed: a process the system cannot see (another container sharing the
+/// folder) is not known to be gone, so a folder that is still in use there
+/// is very likely to have changed since.
+#[cfg(unix)]
+const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
+
+/// Remove, once an engine, the scratch folders an engine left behind when it
+/// was killed before it could (`oj-worker-<process>-…`): only this user's,
+/// only of a process that no longer runs, and only when not changed for an
+/// hour. On a thread of its own, so that no worker waits for it.
+fn sweep_stale_scratch(temp: &Path) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let temp = temp.to_path_buf();
+    ONCE.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("oj-worker-sweep".to_string())
+            .spawn(move || {
+                for stale in stale_scratch(&temp, std::time::SystemTime::now()) {
+                    let _ = std::fs::remove_dir_all(stale);
+                }
+            });
+    });
+}
+
+/// The scratch folders in `temp` that `sweep_stale_scratch` removes.
+#[cfg(unix)]
+fn stale_scratch(temp: &Path, now: std::time::SystemTime) -> Vec<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(entries) = std::fs::read_dir(temp) else {
+        return Vec::new();
+    };
+    let me = rustix::process::getuid().as_raw();
+    let own = std::process::id();
+    entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let Some(pid) = name
+                .to_str()
+                .and_then(|n| n.strip_prefix("oj-worker-"))
+                .and_then(|rest| rest.split_once('-'))
+                .and_then(|(pid, _)| pid.parse::<u32>().ok())
+            else {
+                return false;
+            };
+            // Not followed: a link by that name is not a folder of ours.
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                return false;
+            };
+            let old = meta
+                .modified()
+                .ok()
+                .and_then(|at| now.duration_since(at).ok())
+                .is_some_and(|age| age >= STALE_AFTER);
+            meta.is_dir() && meta.uid() == me && old && pid != own && gone(pid)
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+/// Whether no process has the id `pid` (one of another user's still counts).
+#[cfg(unix)]
+fn gone(pid: u32) -> bool {
+    let Some(pid) = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    else {
+        return false;
+    };
+    rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH)
+}
+
+/// Elsewhere the temporary folder is the person's own, and a process id is
+/// not checked: nothing is swept.
+#[cfg(not(unix))]
+fn stale_scratch(_: &Path, _: std::time::SystemTime) -> Vec<PathBuf> {
+    Vec::new()
+}
+
 /// How long a worker that is ended has to end what it started, after it is
 /// told to stop (`SIGTERM`) and before everything left of it is killed.
 const GRACE: Duration = Duration::from_secs(3);
@@ -393,14 +520,9 @@ impl Worker {
         command: &[String],
         allowed: &Allowed,
     ) -> Result<Worker, String> {
-        static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let scratch = std::env::temp_dir().join(format!(
-            "oj-worker-{}-{}",
-            std::process::id(),
-            STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&scratch)
-            .map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;
+        let temp = std::env::temp_dir();
+        sweep_stale_scratch(&temp);
+        let scratch = create_scratch(&temp, scratch_name)?;
         let (program, arguments) = command.split_first().ok_or("the worker has no program")?;
         // A kind that names the programs it starts gets a path of its own,
         // with those programs on it, and may read the folders they were
@@ -977,5 +1099,101 @@ mod tests {
         for wrong in ["", "../codex", "/usr/bin/codex", "codex node", "-x", ".."] {
             assert!(needs(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_folder_under_the_old_name_does_not_stop_a_worker_starting() {
+        // The old name was the process id and a count, so an earlier engine
+        // that had the same process id left a folder this one would take,
+        // with a link that points nowhere now: `cannot link …: File exists`.
+        let temp = std::env::temp_dir();
+        let stale: Vec<PathBuf> = (0..4)
+            .map(|n| temp.join(format!("oj-worker-{}-{n}", std::process::id())))
+            .filter(|old| !old.exists())
+            .collect();
+        for old in &stale {
+            std::fs::create_dir_all(old.join("programs")).unwrap();
+            std::os::unix::fs::symlink("/no/such/sh", old.join("programs/sh")).unwrap();
+        }
+        let allowed = Allowed {
+            programs: vec!["sh".into()],
+            ..Allowed::default()
+        };
+        let worker = Worker::start(
+            None,
+            &temp,
+            &["sh".into(), "-c".into(), "cat".into()],
+            &allowed,
+        );
+        let started = worker
+            .as_ref()
+            .map(|w| w.scratch.clone())
+            .map_err(String::clone);
+        if let Ok(worker) = worker {
+            worker.end();
+        }
+        for old in &stale {
+            let _ = std::fs::remove_dir_all(old);
+        }
+        let scratch = started.unwrap();
+        assert!(!stale.contains(&scratch), "{}", scratch.display());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_scratch_folder_is_new_and_its_own_and_a_taken_name_is_passed_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = std::env::temp_dir().join(format!("oj-scratch-test-{}", scratch_name()));
+        std::fs::create_dir_all(temp.join("taken/programs")).unwrap();
+        let mut names = ["taken", "taken", "fresh"].into_iter().map(String::from);
+        let scratch = create_scratch(&temp, || names.next().unwrap()).unwrap();
+        assert_eq!(scratch, temp.join("fresh"));
+        let mode = std::fs::metadata(&scratch).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        // What was there under the taken name is left as it was.
+        assert!(temp.join("taken/programs").is_dir());
+        // Every name taken: refused, nothing used.
+        let full = create_scratch(&temp, || "taken".into()).unwrap_err();
+        assert!(full.contains("are taken"), "{full}");
+        // Names are not repeated, nor guessable from the process id alone.
+        let (a, b) = (scratch_name(), scratch_name());
+        assert_ne!(a, b);
+        assert!(a.starts_with(&format!("oj-worker-{}-", std::process::id())));
+        assert_eq!(a.rsplit('-').next().unwrap().len(), 16);
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_an_old_folder_of_a_process_that_is_gone_is_swept() {
+        let temp = std::env::temp_dir().join(format!("oj-sweep-test-{}", scratch_name()));
+        let mut child = Command::new("true").spawn().unwrap();
+        let dead = child.id();
+        child.wait().unwrap();
+        let alive = std::process::id();
+        let make = |name: String, old: bool| {
+            let dir = temp.join(name);
+            std::fs::create_dir_all(dir.join("programs")).unwrap();
+            if old {
+                let at = std::time::SystemTime::now() - STALE_AFTER - Duration::from_secs(60);
+                std::fs::File::open(&dir).unwrap().set_modified(at).unwrap();
+            }
+            dir
+        };
+        let swept = make(format!("oj-worker-{dead}-0"), true);
+        let swept_new_name = make(format!("oj-worker-{dead}-00ff00ff00ff00ff"), true);
+        let recent = make(format!("oj-worker-{dead}-1"), false);
+        let mine = make(format!("oj-worker-{alive}-0"), true);
+        let other = make("oj-workers-1-0".into(), true);
+        let mut found = stale_scratch(&temp, std::time::SystemTime::now());
+        found.sort();
+        let mut want = vec![swept, swept_new_name];
+        want.sort();
+        assert_eq!(found, want);
+        for kept in [recent, mine, other] {
+            assert!(kept.is_dir());
+        }
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }

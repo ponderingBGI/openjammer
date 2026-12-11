@@ -25,6 +25,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { resolveKeydown } from '../../keymap/arbiter';
+import { CORE_KIND_KEY } from '../../core/nodeKeys';
 
 beforeAll(() => {
     class TestResizeObserver {
@@ -75,6 +76,24 @@ describe('W6-T F2 — canvas level grammar vs the note row', () => {
 
         expect(useUiViewStore.getState().surface, 'the fourth rung of the ladder must be reachable').toBe('arrangement');
         expect(notes, 'and the key must not also have played a note').not.toHaveBeenCalled();
+    });
+
+    it('on the core, E over a track\'s timeline.track node opens the arrangement', () => {
+        render(<NodeCanvas />);
+        let trackId = '';
+        act(() => {
+            trackId = useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
+            const nodes = new Map(useGraphStore.getState().nodes);
+            const node = nodes.get(trackId)!;
+            nodes.set(trackId, { ...node, data: { ...node.data, [CORE_KIND_KEY]: 'timeline.track' } });
+            useGraphStore.setState({ nodes });
+        });
+        act(() => { useGraphStore.getState().selectNodes([trackId]); });
+
+        press('e');
+
+        expect(useUiViewStore.getState().surface).toBe('arrangement');
+        expect(notes).not.toHaveBeenCalled();
     });
 
     it('E with nothing selected is still the note E — the row is the fall-through', () => {

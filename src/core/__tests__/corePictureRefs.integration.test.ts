@@ -30,7 +30,7 @@ import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { jobsOf, type JobNews } from '../coreJobs';
 import { generatorOf } from '../corePictures';
-import { dropTakeOnCanvas } from '../corePhotos';
+import { dropTakeOnCanvas, fetchTakes, filesHere, goBackToTake } from '../corePhotos';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
 import { _resetCoreModeForTests } from '../coreSwitch';
@@ -143,7 +143,7 @@ describe.skipIf(SKIP)('references and takes on a real engine', () => {
             throw new Error(`${error.message}\n${engineLog}`);
         });
         page = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
-        page.on('job', (node: string, heard: JobNews) => news.push(`${node} ${heard.what}${heard.what === 'done' ? (heard.kept ? ' kept' : ' ran') : ''}`));
+        page.on('job', (node: string, heard: JobNews) => news.push(`${node} ${heard.what}${heard.what === 'waiting' ? ` ${heard.waits}` : ''}${heard.what === 'done' ? (heard.kept ? ' kept' : ' ran') : ''}`));
         binding = attachCoreGraph(page);
         useHistoryStore.getState().clear();
         await page.connect();
@@ -167,8 +167,13 @@ describe.skipIf(SKIP)('references and takes on a real engine', () => {
     it('a dropped PNG fills a slot and is wired, as one step of undo; a file that cannot be read wires nothing', async () => {
         render(createElement(Card, { id: 'gen' }));
         await until('the engine known to say its jobs', () => jobsOf(page).live === true);
+        // Every worker's job waits for a press, this one's too (it says no `costs`).
+        await until('gen waits for a press', () => jobsOf(page).waitsForPress('gen'));
+        await page.request('make gen');
         await until('the first picture', () => root()?.dataset.pictureState === 'done');
         const steps = useHistoryStore.getState().entries.length;
+        await until('the first job told done', () => news.includes('gen done ran'));
+        news.length = 0;
 
         drop(png(48, 32), 'harbour.png');
         await until('the slot being read', () => slot('image')?.dataset.slotState === 'reading');
@@ -180,7 +185,11 @@ describe.skipIf(SKIP)('references and takes on a real engine', () => {
         expect(page.layout.nodes.get('gen_ref')?.kind).toBe('place');
         expect(useHistoryStore.getState().entries.length).toBe(steps + 1);
         expect(useHistoryStore.getState().entries.at(-1)!.label).toBe('Add reference');
-        await until('the picture made with it', () => root()?.dataset.pictureState === 'done', 30_000);
+        // Adding a reference is an edit: nothing runs until Make.
+        await until('gen waits for a press with it', () => jobsOf(page).waitsForPress('gen'), 30_000);
+        expect(news).not.toContain('gen started');
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        await until('the picture made with it', () => news.includes('gen done ran') && root()?.dataset.pictureState === 'done', 30_000);
 
         // One Ctrl+Z takes the photo and its wire back; redo brings both.
         useHistoryStore.getState().undo();
@@ -248,5 +257,38 @@ describe.skipIf(SKIP)('references and takes on a real engine', () => {
             await wait(50);
         }
         expect(read).toMatch(/^\S+ 8x\d+ /);
+    }, 180_000);
+
+    it('going back that the kept results cannot answer after all (a result let go) runs nothing, and its step is undone', async () => {
+        render(createElement(Card, { id: 'gen' }));
+        await until('the card', () => root()?.dataset.pictureState === 'done');
+        const before = page.patch.nodes.get('gen')!.sets.get('prompt');
+        // A take as the strip shows one, whose result no longer is kept: its inputs ask for a new job.
+        const [newest] = (await fetchTakes(page, 'gen', 1))!;
+        const take = { ...newest!, key: 'let-go', inputs: new Map(newest!.inputs).set('prompt', '"slowly, a boat no longer kept"') };
+        news.length = 0;
+        const steps = useHistoryStore.getState().cursor;
+        let costly = false;
+        const outcome = await goBackToTake(binding, 'gen', page.kinds.get(STAND_IN_REFS_KIND), take, await filesHere(page), () => {
+            costly = true;
+        });
+        expect(outcome).toBe('changed');
+        // Every worker's job waits for a press: going back that misses runs nothing at all.
+        await until('the wait for a press', () => news.includes('gen waiting press'), 30_000);
+        await until('the take told costly', () => costly);
+        await until('the step undone, the words back', () => page.patch.nodes.get('gen')!.sets.get('prompt') === before, 30_000);
+        expect(news).not.toContain('gen started');
+        expect(news).not.toContain('gen done ran');
+        expect(useHistoryStore.getState().cursor).toBe(steps);
+        // Taken back for good: no redo asks for that job again.
+        expect(useHistoryStore.getState().entries).toHaveLength(steps);
+        expect(useHistoryStore.getState().canRedo()).toBe(false);
+        news.length = 0;
+        useHistoryStore.getState().redo();
+        await binding.idle();
+        await wait(500);
+        expect(page.patch.nodes.get('gen')!.sets.get('prompt')).toBe(before);
+        // No job: the undo's own words may still be answered from what was kept (`gen done kept`), nothing starts or runs.
+        expect(news.filter((line) => line === 'gen started' || line === 'gen done ran')).toEqual([]);
     }, 180_000);
 });

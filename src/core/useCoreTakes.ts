@@ -7,8 +7,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useCoreRuntime } from './coreRuntime';
 import { jobsOf } from './coreJobs';
-import { fetchTakes, filesHere } from './corePhotos';
-import type { Take } from './pictureRefs';
+import { fetchTakes, filesHere, judgeTakes } from './corePhotos';
+import type { Take, TakeGone } from './pictureRefs';
+import type { Kind } from './protocol';
 
 /** How many takes are asked for at first, and how many more each time the strip is scrolled to its end. */
 const TAKES_AT_FIRST = 12;
@@ -35,8 +36,9 @@ export function useTakes(nodeId: string | null): { takes: Take[]; here: Map<stri
         if (!session || !nodeId) return;
         const mine = ++asked.current;
         const takes = await fetchTakes(session, nodeId, count);
-        // The files beside the patch matter only for a take made from a photo.
-        const here = takes?.some((take) => take.via.size > 0) ? await filesHere(session) : new Map<string, string>();
+        // The files beside the patch matter only for a take made from a photo, or from bytes set back from their blob.
+        const files = takes?.some((take) => take.via.size > 0 || [...take.inputs.values()].some((value) => value.startsWith('bytes:')));
+        const here = files ? await filesHere(session) : new Map<string, string>();
         if (mine !== asked.current || !takes) return;
         setFound({ node: nodeId, takes, here });
     }, [session, nodeId, count]);
@@ -69,4 +71,70 @@ export function useTakes(nodeId: string | null): { takes: Take[]; here: Map<stri
         setCount((was) => (mine.takes.length >= was && was < TAKES_MOST ? Math.min(TAKES_MOST, was + TAKES_AT_FIRST) : was));
     }, [mine.takes.length]);
     return { takes: mine.takes, here: mine.here, more };
+}
+
+/** How soon after a change the takes are judged again: a burst of edits is judged once. */
+const JUDGE_AFTER_MS = 150;
+const NOTHING_JUDGED: ReadonlyMap<string, TakeGone> = new Map();
+
+/**
+ * Whether each take of a node costs nothing to go back to (`judgeTakes`),
+ * by its key: judged when the takes come, and again whenever what they
+ * depend on may have changed (an edit here or inside a group, a file kept
+ * beside the patch, a job of any node done, failed or stopped, the patch
+ * read again, or a value the takes were judged by that the page watches
+ * saying something other than what was judged with). A take not judged yet
+ * is not in the map.
+ */
+export function useTakeJudgement(nodeId: string | null, kind: Kind | undefined, takes: Take[], here: Map<string, string>): ReadonlyMap<string, TakeGone> {
+    const binding = useCoreRuntime((state) => state.binding);
+    const [judged, setJudged] = useState<{ takes: Take[]; found: ReadonlyMap<string, TakeGone> }>({ takes: [], found: NOTHING_JUDGED });
+    useEffect(() => {
+        if (!binding || !nodeId || !takes.length) return undefined;
+        const session = binding.session;
+        let live = true;
+        let asked = 0;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        /** The values the last judgement read, by output: the answer to its own read says the same, and judges nothing again. */
+        let judgedWith = new Map<string, string | null>();
+        const judge = () => {
+            timer = null;
+            const mine = ++asked;
+            const read = (now: ReadonlyMap<string, string | null>) => {
+                if (mine !== asked) return;
+                judgedWith = new Map([...now].filter(([key]) => key.startsWith('value:')).map(([key, value]) => [key.slice('value:'.length), value]));
+            };
+            void judgeTakes(binding, nodeId, kind, takes, new Set(here.keys()), { read }).then(
+                (found) => {
+                    if (live && mine === asked) setJudged({ takes, found });
+                },
+                () => {},
+            );
+        };
+        const soon = () => {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(judge, JUDGE_AFTER_MS);
+        };
+        judge();
+        const offs = [
+            session.on('op', soon),
+            session.on('inside', soon),
+            session.on('kept', soon),
+            session.on('loaded', soon),
+            session.on('job', (_node, news) => {
+                if (news.what === 'done' || news.what === 'failed' || news.what === 'stopped') soon();
+            }),
+            // A wired number or text the page watches anyway moved, with no edit or job: a take may be free again, or no longer.
+            session.on('value', (ref, value) => {
+                if (judgedWith.has(ref) && session.watched.has(ref) && judgedWith.get(ref) !== value) soon();
+            }),
+        ];
+        return () => {
+            live = false;
+            if (timer) clearTimeout(timer);
+            offs.forEach((off) => off());
+        };
+    }, [binding, nodeId, kind, takes, here]);
+    // Judged for other takes than these (the list was asked again): not yet for these.
+    return judged.takes === takes ? judged.found : NOTHING_JUDGED;
 }

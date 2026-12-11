@@ -11,6 +11,7 @@ import { coreTrackParams } from '../../../core/coreAutomation';
 import { setTrackParamSource, trackParamsChanged } from '../../../song/automation';
 import { normalizeArrangement } from '../../../song/normalize';
 import type { Arrangement, AutomationLane } from '../../../song/types';
+import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 
 /** What a control says on hover, through the one hint system: its hint, then its explain words. */
 function hoverHint(element: Element): string {
@@ -176,6 +177,27 @@ describe('AutomationLaneView on the core', () => {
         });
         expect(offered()).toContain('lead-voice.level:0');
         expect(view.container.querySelector('.arrangement-automation__status')).toBeNull();
+    });
+
+    it('a lane naming a control the patch lacks shows its curve, a No target pill, and picks one', () => {
+        _resetCoreModeForTests(true);
+        try {
+            const view = renderLane({ id: 'old', ref: 'lpfChords', param: 1, state: 'Play', points: [{ tick: 0, value: 900 }, { tick: 960, value: 3400 }] });
+            const pill = view.container.querySelector('.arrangement-automation__status')!;
+            expect(pill.textContent).toBe('No target');
+            expect(pill.closest('.arrangement-automation__header')).not.toBeNull();
+            expect(pill.getAttribute('title')).toBeNull();
+            expect(hoverHint(pill)).toContain('Pick one');
+            expect(view.container.querySelectorAll('button.arrangement-automation__point')).toHaveLength(2);
+            const picker = view.getByRole('combobox', { name: 'Parameter for Lead automation' }) as HTMLSelectElement;
+            expect(picker.value).toBe('');
+            fireEvent.change(picker, { target: { value: 'lead-lp.cutoff:0' } });
+            const lane = useArrangementStore.getState().arrangement!.tracks[0]!.automation![0]!;
+            expect([lane.ref, lane.param]).toEqual(['lead-lp.cutoff', 0]);
+            expect(useHistoryStore.getState().cursor).toBe(1);
+        } finally {
+            _resetCoreModeForTests(undefined);
+        }
     });
 
     it('moves a point as one step of undo, through the arrangement the core\'s song follows', () => {

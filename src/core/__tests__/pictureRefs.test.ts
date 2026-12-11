@@ -7,8 +7,11 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+    fixedInputs,
     freeImageInput,
     goBackLines,
+    judgeTake,
+    localTake,
     isPhotoFile,
     madeByCard,
     parseTake,
@@ -112,9 +115,26 @@ describe('the photo a card makes', () => {
 });
 
 describe('taking a slot away', () => {
+    const column = 600 - PHOTO_CARD.width - 60;
+    const placed = (y = 100) => ['node gen place x=600 y=100', `node gen_ref place x=${column} y=${y}`];
+
     it('deletes a photo the card made that nothing else reads, with its wire and place, in one edit', () => {
-        const m = model(['node gen picture.codex', 'node gen_ref picture.file', 'wire gen_ref.picture -> gen.image'], ['node gen_ref place x=0 y=0']);
+        const m = model(['node gen picture.codex', 'node gen_ref picture.file', 'wire gen_ref.picture -> gen.image'], placed());
         expect(removeReferenceLines(m, 'gen', 'image')).toEqual(['del gen_ref', 'layout del gen_ref']);
+        // Further down its column (a second photo, or one brought back): still the card's.
+        expect(removeReferenceLines(model(['node gen picture.codex', 'node gen_ref picture.file', 'wire gen_ref.picture -> gen.image'], placed(500)), 'gen', 'image')).toEqual(['del gen_ref', 'layout del gen_ref']);
+    });
+
+    it('does not delete a photo for its name alone: one standing elsewhere, one something is wired into, one an output of the group leads from', () => {
+        const lines = ['node gen picture.codex', 'node gen_ref picture.file', 'wire gen_ref.picture -> gen.image'];
+        // A Photo someone made and named so, standing where they put it: only the wire goes.
+        expect(removeReferenceLines(model(lines, ['node gen place x=600 y=100', 'node gen_ref place x=40 y=700']), 'gen', 'image')).toEqual(['unwire gen.image']);
+        expect(removeReferenceLines(model(lines, ['node gen place x=600 y=100', `node gen_ref place x=${column} y=0`]), 'gen', 'image')).toEqual(['unwire gen.image']);
+        expect(removeReferenceLines(model(lines), 'gen', 'image')).toEqual(['unwire gen.image']);
+        // Its file wired from something.
+        expect(removeReferenceLines(model([...lines, 'node words picture.file', 'wire words.said -> gen_ref.file'], placed()), 'gen', 'image')).toEqual(['unwire gen.image']);
+        // An output of the group it is in leads from it: the engine would refuse its deletion.
+        expect(removeReferenceLines(model(lines, placed()), 'gen', 'image', new Set(['gen_ref']))).toEqual(['unwire gen.image']);
     });
 
     it('only unwires a photo something else reads, or one the card did not make', () => {
@@ -180,6 +200,26 @@ describe('takes', () => {
         // Made from a picture the input no longer has.
         expect(takeIsCurrent(take, model(['node gen picture.codex prompt="a boat" shape="wide" take=2']), 'gen', kind)).toBe(false);
     });
+
+    it('a take made with no picture is not the one shown once a photo is wired in: it can be gone back to, which lets the photo go', () => {
+        const without = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:- out.picture=picture:${PIC}:9x9`)!;
+        const kind = KINDS.get('picture.codex');
+        expect(takeIsCurrent(without, model(['node gen picture.codex prompt="a boat"']), 'gen', kind)).toBe(true);
+        expect(takeIsCurrent(without, model(['node gen picture.codex prompt="a boat"', 'node gen_ref picture.file', 'wire gen_ref.picture -> gen.image']), 'gen', kind)).toBe(false);
+        // Another kind now: not the one shown.
+        expect(takeIsCurrent({ ...without, kind: 'picture.banana' }, model(['node gen picture.codex prompt="a boat"']), 'gen', kind)).toBe(false);
+    });
+
+    it('sees a take from its node\'s level: a via the engine names from the top is local when it is at that level, and not set from here when not', () => {
+        const take = parseTake(`g/gen k at=1 kind=picture.codex in.image=picture:${H1}:9x9 in.image2=picture:${H1}:9x9 in.image3=picture:${H1}:9x9 out.picture=picture:${PIC}:9x9 via.image=g/photo.file:blob:${H2} via.image2=photo.file:blob:${H2} via.image3=g/h/photo.file:blob:${H2}`)!;
+        const seen = localTake(take, 'g');
+        expect([...seen.via.values()].map((via) => via.node)).toEqual(['photo', '/photo', '/g/h/photo']);
+        expect(localTake(take, null)).toBe(take);
+        // A photo at the level, whose file is gone: dimmed for it. One at another level is compared, not set.
+        expect(takeGone(seen, new Set())).toBe('photo');
+        const fixed = fixedInputs(seen, model(['node gen picture.codex']), 'gen', KINDS.get('picture.codex'), 'g');
+        expect(fixed.map((input) => [input.port, input.source])).toEqual([['image2', { empty: true }], ['image3', { empty: true }]]);
+    });
 });
 
 describe('going back to a take', () => {
@@ -240,6 +280,13 @@ describe('going back to a take', () => {
         expect(goBackLines(inGroup, m, new Set(), 'gen', kind)).toEqual([]);
     });
 
+    it('lets go of bytes the take was made without, and sets a followed input it was made from', () => {
+        const kind: Kind = { id: 'k.bytes', dir: null, in: [{ name: 'data', flow: 'value', type: 'bytes' }, { name: 'beat', flow: 'value', type: 'number', default: 0, from: 'ctl.transport.beat' }], out: [{ name: 'picture', flow: 'value', type: 'picture' }], clock: 'job' };
+        const take = parseTake(`gen k at=1 kind=k.bytes in.data=bytes:- in.beat=0 out.picture=picture:${PIC}:9x9`)!;
+        const m = model([`node gen picture.codex data=blob:${H1}`]);
+        expect(goBackLines(take, m, new Set(), 'gen', kind)).toEqual(['unset gen.data', 'set gen.beat 0']);
+    });
+
     it('lets go of a reference the take was made without', () => {
         const without = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:- out.picture=picture:${PIC}:9x9`)!;
         const m = model(['node gen picture.codex prompt="a boat"', 'node gen_ref picture.file', 'wire gen_ref.picture -> gen.image']);
@@ -258,5 +305,46 @@ describe('the sizes the layout counts', () => {
         const wired = nodeSize(model(['node gen picture.codex', 'node p picture.file', 'wire p.picture -> gen.image']), 'picture.codex', 'gen');
         expect(wired.height).toBe(size('picture.codex').height);
         expect(nodeSize(model([]), 'picture.file')).toEqual(PHOTO_CARD);
+    });
+});
+
+describe('judging a take', () => {
+    const kind = KINDS.get('picture.codex')!;
+    const now = (entries: Array<[string, string | null]>) => new Map(entries);
+
+    it('compares each input going back cannot set with what it holds now, exactly, and calls one not known changed', () => {
+        const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.take=2 in.image=picture:${H1}:9x9 out.picture=picture:${PIC}:9x9`)!;
+        const m = model(['node gen picture.codex', 'node up picture.codex', 'node knob ctl.lfo', 'node words picture.file', 'wire up.picture -> gen.image', 'wire knob.value -> gen.take', 'wire words.said -> gen.prompt']);
+        const fixed = fixedInputs(take, m, 'gen', kind);
+        expect(fixed.map((input) => [input.port, input.source])).toEqual([
+            ['prompt', { out: { ref: 'words.said', how: 'value' } }],
+            ['take', { out: { ref: 'knob.value', how: 'value' } }],
+            ['image', { out: { ref: 'up.picture', how: 'hash' } }],
+        ]);
+        const all = now([['value:words.said', '"a boat"'], ['value:knob.value', '2'], ['hash:up.picture', H1]]);
+        expect(judgeTake(take, kind, fixed, all, new Set())).toBeNull();
+        expect(judgeTake(take, kind, fixed, now([...all, ['hash:up.picture', H2]]), new Set())).toBe('changed');
+        expect(judgeTake(take, kind, fixed, now([...all, ['value:knob.value', '3']]), new Set())).toBe('changed');
+        expect(judgeTake(take, kind, fixed, now([...all, ['value:words.said', '"a ship"']]), new Set())).toBe('changed');
+        // A read that could not be had: not guessed.
+        expect(judgeTake(take, kind, fixed, now([...all, ['hash:up.picture', null]]), new Set())).toBe('changed');
+        // A number past the input's range is clamped as the engine clamps it.
+        // A number past the input's range is held to it, as the engine does before the kind sees it (`take` is 0 to 16777215).
+        const low = parseTake(`gen k at=1 kind=picture.codex in.take=0 out.picture=picture:${PIC}:9x9`)!;
+        const lowFixed = fixedInputs(low, m, 'gen', kind);
+        expect(judgeTake(low, kind, lowFixed, now([['value:knob.value', '-3']]), new Set())).toBeNull();
+        expect(judgeTake(low, kind, lowFixed, now([['value:knob.value', '0.5']]), new Set())).toBe('changed');
+    });
+
+    it('a group\'s port feeding an input: a value set on the group is compared as written, and a picture fed now where none was is changed', () => {
+        const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:- out.picture=picture:${PIC}:9x9`)!;
+        const m = model(['node gen picture.codex']);
+        const outside = new Map([['prompt', { value: '"a boat"' }], ['image', { wire: 'photo.picture' }]] as const);
+        const fixed = fixedInputs(take, m, 'gen', kind, 'g', outside);
+        expect(fixed.map((input) => [input.port, input.source])).toEqual([['prompt', { value: '"a boat"' }], ['image', { out: { ref: 'photo.picture', how: 'hash' } }]]);
+        expect(judgeTake(take, kind, fixed, now([['hash:photo.picture', H1]]), new Set())).toBe('changed');
+        expect(judgeTake(take, kind, fixed, now([['hash:photo.picture', '-']]), new Set())).toBeNull();
+        // Not known how the group's port is fed (its inside not read): changed, not guessed.
+        expect(judgeTake(take, kind, fixedInputs(take, m, 'gen', kind, 'g', new Map([['image', { unknown: true }]])), now([]), new Set())).toBe('changed');
     });
 });

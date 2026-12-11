@@ -2,7 +2,7 @@ import { getExecutor } from '../../audio/executor';
 import { conduct } from '../../song/conduct';
 import { quantizeNotes } from '../../song/ops';
 import { timebase } from '../../song/time';
-import { useArrangementStore } from '../../store/arrangementStore';
+import { songTransportAudition, useArrangementStore } from '../../store/arrangementStore';
 import { gridTicks, useEditingContextStore } from '../../store/editingContextStore';
 
 export function applyPianoRollQuantize(noteIds: readonly string[], surface: 'arrangement' | 'pianoroll' = 'pianoroll'): void {
@@ -34,6 +34,8 @@ interface AuditionVoice {
     readonly pitch: number;
     timer: number | null;
     sounding: boolean;
+    /** Lets the key go on the song's own transport (the core), instead of the executor. */
+    readonly release?: () => void;
 }
 
 let nextAuditionToken = 1;
@@ -41,6 +43,10 @@ const auditionVoices = new Map<PianoRollAuditionToken, AuditionVoice>();
 
 function releaseAuditionVoice(voice: AuditionVoice, velocity: number): void {
     if (!auditionVoices.delete(voice.token)) return;
+    if (voice.release) {
+        voice.release();
+        return;
+    }
     if (voice.timer !== null) window.clearTimeout(voice.timer);
     if (voice.sounding) getExecutor().auditionNote(voice.targetNode, voice.pitch, velocity, false);
     if (auditionVoices.size === 0 && !useArrangementStore.getState().isPlaying) getExecutor().stopArrangementPreview();
@@ -75,6 +81,18 @@ export function auditionPianoRollNote(
 
     const arrangement = store.arrangement;
     if (!arrangement || store.isPlaying) return null;
+    // On the core the engine plays the song: the key sounds through the
+    // track's own node, on whatever instrument it plays.
+    const audition = songTransportAudition();
+    if (audition) {
+        const track = arrangement.tracks.find((item) => item.ref === trackRef || item.id === trackRef);
+        if (!track) return null;
+        const trackId = track.id ?? track.ref;
+        const voiceToken = nextAuditionToken++;
+        audition(trackId, pitch, Math.min(48, velocity), true);
+        auditionVoices.set(voiceToken, { token: voiceToken, trackRef, targetNode: trackId, pitch, timer: null, sounding: true, release: () => audition(trackId, pitch, 0, false) });
+        return voiceToken;
+    }
     const executor = getExecutor();
     const preview = conduct(arrangement, executor.getTimelineBackend(), { lenient: true });
     executor.updateArrangementPreview({ graph: preview.graph, tempoMap: preview.tempoMap, timeline: preview.timeline });

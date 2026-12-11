@@ -16,7 +16,7 @@ import './PluginsPanel.css';
 import { browserActionWord, defaultBrowserFamilies, familiesOf, filterBrowserItems, isBindableTrackVoice, type BrowserContext, type BrowserItem, type BrowserSource } from './browserModel';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { bindTrackVerbs } from '../../song/bindTrack';
-import { isCoreMode } from '../../core/coreSwitch';
+import { inWebCore, isCoreMode } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { scanPlugins, useCorePlugins } from '../../core/corePlugins';
 import { useCanvasStore } from '../../store/canvasStore';
@@ -127,6 +127,8 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
     const updateNodePorts = useGraphStore((state) => state.updateNodePorts);
     // On the core the list is the engine's kinds, and a scan is the engine's.
     const core = isCoreMode();
+    // A page runs no plugin of the computer and scans nothing: what would ask for that is not shown.
+    const inPage = core && inWebCore();
     const coreSession = useCoreRuntime((state) => state.binding?.session ?? null);
     const coreScan = useCorePlugins((state) => state.scan);
     const [coreKinds, setCoreKinds] = useState(() => (coreSession ? [...coreSession.kinds.values()] : []));
@@ -234,6 +236,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
     }, [addNode, browserContext, chooseOnCore, close, pickTrackId, setNodePluginId, updateNodePorts]);
 
     const scan = useCallback(async () => {
+        if (inPage) return;
         if (core) {
             void scanPlugins();
             return;
@@ -258,7 +261,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
             try { getExecutor().resync(); } catch { /* the first graph push will bind */ }
         } catch (error) { setScanError(error instanceof Error ? error.message : String(error)); }
         finally { setScanning(false); }
-    }, [choose, core]);
+    }, [choose, core, inPage]);
 
     useEffect(() => { if (open) void scan(); }, [open, scan]);
     useEffect(() => { if (open) queueMicrotask(() => searchRef.current?.focus()); }, [open]);
@@ -310,7 +313,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
         if (core) {
             return (
                 <Callout variant="info" title={browserContext === 'insert' ? 'Nothing here goes on a sound wire' : 'No plugins found'}>
-                    {browserContext === 'insert' ? 'Choose a node instead of the wire to add something else.' : 'Install a CLAP or VST3 plugin, then Re-scan.'}
+                    {browserContext === 'insert' ? 'Choose a node instead of the wire to add something else.' : inPage ? 'Plugins run in the desktop app.' : 'Install a CLAP or VST3 plugin, then Re-scan.'}
                 </Callout>
             );
         }
@@ -337,15 +340,15 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
                 <PanelHeader
                     title="Browser"
                     onClose={close}
-                    actions={
+                    actions={inPage ? undefined : (
                         <Button variant="ghost" disabled={isScanning} onClick={() => void scan()}>
                             {isScanning ? <><Spinner size={14} /> Scanning…</> : 'Re-scan'}
                         </Button>
-                    }
+                    )}
                 />
                 <div className="plugin-browser__search">
                     <Input ref={searchRef} data-autofocus="true" type="search" aria-label="Search plugins" placeholder="Search sounds and effects…" value={query} onChange={(event) => { setQuery(event.target.value); setFocused(0); }} />
-                    <SegmentedControl aria-label="Plugin source" className="plugin-browser__source" value={source} options={[{ value: 'all', label: 'All' }, { value: 'built-in', label: 'Built-in' }, { value: 'installed', label: 'Installed' }]} onChange={setSource} />
+                    {inPage ? null : <SegmentedControl aria-label="Plugin source" className="plugin-browser__source" value={source} options={[{ value: 'all', label: 'All' }, { value: 'built-in', label: 'Built-in' }, { value: 'installed', label: 'Installed' }]} onChange={setSource} />}
                 </div>
                 <div className="plugin-browser__families" role="group" aria-label="Plugin families">
                     {availableFamilies.map((family) => (
@@ -369,7 +372,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
                     ))}
                 </div>
                 <div className="plugin-browser__results oj-scroll">
-                    {(scanError || coreScanError) && <Callout variant="danger" title="Scan failed">{scanError ?? coreScanError}</Callout>}
+                    {!inPage && (scanError || coreScanError) && <Callout variant="danger" title="Scan failed">{scanError ?? coreScanError}</Callout>}
                     {core && browserContext === 'insert' && <p className="plugin-browser__context">Goes on the chosen wire, between its two nodes.</p>}
                     {emptyState}
                     <List role="listbox" aria-label="Sounds and effects" className="plugin-browser__list" tabIndex={0} onKeyDown={onListKeyDown}>
@@ -459,7 +462,9 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse', trackI
                     </section>
                 )}
                 <footer className="plugin-browser__status">
-                    <span>{core
+                    <span>{inPage
+                        ? `${items.length} kinds. Drag one onto the canvas, or ${action}.`
+                        : core
                         ? isScanning ? `Looking for plugins — ${pluginCount} so far.` : `${pluginCount} plugin${pluginCount === 1 ? '' : 's'} and ${items.length - pluginCount} built-in kinds. Drag one onto the canvas, or ${action}.`
                         : scanning ? `Reading ${folderCount} folder${folderCount === 1 ? '' : 's'} — ${plugins.length} plugins so far.` : backend?.backend === 'none' ? "This build doesn't host plugins — built-ins only." : `Read ${folderCount} folder${folderCount === 1 ? '' : 's'} — ${plugins.length} plugins.`}</span>
                     {shownQuarantine.length > 0 && (

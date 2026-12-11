@@ -5,9 +5,21 @@
  * - The picture fills the card and keeps its shape; `said` is its hover hint.
  *   Empty, the frame shows a glyph.
  * - One field for the words and Make. Typing runs nothing; Enter or Make sets
- *   `prompt` (and the shape chosen, in the same step of undo). A job runs when
- *   its inputs change, so Make with the same words bumps `take` (or `seed`)
- *   to ask again. Shift+Enter is a new line.
+ *   `prompt` (and the shape chosen, in the same step of undo), then presses
+ *   (`make <node>`): a worker's job runs only when pressed, and an undo or a
+ *   change upstream runs nothing (a kept picture still answers at once). The
+ *   edit and the press go out together (the binding's `press`, right behind
+ *   the edit), and the press flows on to every generator downstream. When the
+ *   picture is for these inputs already (and nothing downstream began), Make
+ *   bumps `take` (or `seed`) and presses again, for another take. An engine
+ *   from before presses runs a job when its inputs change, so there Make only
+ *   edits. Shift+Enter is a new line. Waiting for a press is a resting state:
+ *   the last picture stays, slightly dimmed (no text, no mark), Make is the
+ *   ready control, and the takes strip rings no take while the inputs are not
+ *   those of a take.
+ * - Live: a small latch at Make's end (`live <node> on|off`, this machine's
+ *   own choice). Latched, its tint says so, and the engine makes a new picture
+ *   by itself once the inputs stay still a moment.
  * - While the job runs: a soft wash over the picture and one pill with the
  *   worker's word (`asking`, `making`) beside the seconds, or "Queued" while
  *   it waits for its kind's worker. An engine that runs jobs beside the patch
@@ -50,7 +62,7 @@ import { useUiViewStore } from '../../store/uiViewStore';
 import { HINTS } from '../../hints';
 import { ReferenceSlots, TakesStrip, type SocketProps } from './CorePictureRefs';
 import { GeneratorMark, MakeButton, MoreSettings, MoreToggle, PictureStatus, ShapeIcons } from './CorePictureParts';
-import { EMPTY_GLYPH, hasMore, STUDIO_GLYPH } from './corePictureGlyphs';
+import { EMPTY_GLYPH, hasMore, LINK_GLYPH, STUDIO_GLYPH } from './corePictureGlyphs';
 import { usePictureMaker, type PictureMaker } from './usePictureMaker';
 import { EmptyCue } from './EmptyCue';
 import { PictureCanvas } from './CorePicture';
@@ -58,10 +70,12 @@ import './CorePictureCard.css';
 
 // ---- the card ---------------------------------------------------------------------------
 
-export const CorePictureCard = memo(function CorePictureCard({ node, kind, generator, manifest, sockets, socket }: {
+export const CorePictureCard = memo(function CorePictureCard({ node, kind, generator, manifest, sockets, promptSocket, socket }: {
     node: GraphNode; kind: Kind; generator: Generator; manifest: PluginManifest;
     /** The output sockets (the picture, `said`), drawn on the picture's own row at the frame's right edge. */
     sockets?: ReactNode;
+    /** The words' input socket, drawn at the field's left edge, at the field's height. */
+    promptSocket?: ReactNode;
     /** What makes a reference slot the socket of its input, for wires (`NodeWrapper`). */
     socket?: SocketProps;
 }) {
@@ -85,7 +99,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         onPaste={maker.paste}
     >
         <div className="core-picture-card__row">
-        <div className="core-picture-card__frame" style={{ aspectRatio: `${frameRatio}`, '--picture-ratio': frameRatio } as CSSProperties} data-busy={busy || undefined}>
+        <div className="core-picture-card__frame" style={{ aspectRatio: `${frameRatio}`, '--picture-ratio': frameRatio } as CSSProperties} data-busy={busy || undefined} data-behind={maker.behind && picture ? true : undefined}>
             {picture
                 ? <Hint hint={showSaid}><span className="core-picture-card__picture" tabIndex={showSaid ? 0 : undefined}><PictureCanvas picture={picture} label={showSaid ?? (prompt || 'Picture')} /></span></Hint>
                 : <div className="core-picture-card__empty"><EmptyCue glyph={EMPTY_GLYPH} words={HINTS.pictureEmpty}>{null}</EmptyCue></div>}
@@ -104,7 +118,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         </div>
         {sockets && <div className="core-picture-card__sockets" data-picture-sockets>{sockets}</div>}
         </div>
-        {generator.job && <TakesStrip nodeId={node.id} generator={generator} kind={kind} takes={maker.takes} here={maker.here} gone={maker.goneTakes} more={maker.more} onBack={maker.back} busy={busy} />}
+        {generator.job && <TakesStrip nodeId={node.id} generator={generator} kind={kind} takes={maker.takes} here={maker.here} judged={maker.judged} costly={maker.costly} more={maker.more} onBack={maker.back} busy={busy} />}
         {maker.takesRefs && <>
             <ReferenceSlots
                 nodeId={node.id}
@@ -124,19 +138,29 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
             <PhotoPicker maker={maker} id={node.id} />
         </>}
         <div className="core-picture-card__ask">
-            <Hint {...HINTS.picturePrompt}>
-                <textarea
-                    ref={field}
-                    className="core-picture-card__prompt oj-input"
-                    rows={1}
-                    aria-label={`${node.id} prompt`}
-                    placeholder={promptFrom ? `← ${promptFrom}` : 'Describe a picture'}
-                    value={promptFrom ? '' : draft}
-                    disabled={Boolean(promptFrom)}
-                    onChange={(event) => maker.setDraft(event.target.value)}
-                    onKeyDown={maker.onKey}
-                />
-            </Hint>
+            {/* One field, the input's own socket at its left edge: wired, it reads what the wire brings, quietly, and Enter in it still makes. */}
+            <div className="core-picture-card__field" data-picture-wired={promptFrom || undefined}>
+                {promptSocket && <div className="core-picture-card__in-socket" data-picture-in-socket>{promptSocket}</div>}
+                <Hint {...HINTS.picturePrompt}>
+                    <textarea
+                        ref={field}
+                        className={`core-picture-card__prompt oj-input${promptFrom ? ' is-wired' : ''}`}
+                        rows={1}
+                        aria-label={`${node.id} prompt`}
+                        aria-description={promptFrom ? HINTS.pictureWired.hint.replace('{from}', promptFrom) : undefined}
+                        placeholder={promptFrom ? '' : 'Describe a picture'}
+                        value={promptFrom ? maker.wiredWords : draft}
+                        readOnly={Boolean(promptFrom)}
+                        onChange={(event) => {
+                            if (!promptFrom) maker.setDraft(event.target.value);
+                        }}
+                        onKeyDown={maker.onKey}
+                    />
+                </Hint>
+                {promptFrom && <Hint hint={HINTS.pictureWired.hint.replace('{from}', promptFrom)} explain={HINTS.pictureWired.explain}>
+                    <span className="core-picture-card__link" role="img" aria-label={HINTS.pictureWired.hint.replace('{from}', promptFrom)} tabIndex={0} data-picture-link={promptFrom}>{LINK_GLYPH}</span>
+                </Hint>}
+            </div>
             <MakeButton maker={maker} onMake={() => void maker.make()} onStop={maker.stop} />
         </div>
         <PictureTools node={node} manifest={manifest} kind={kind} generator={generator} maker={maker} />

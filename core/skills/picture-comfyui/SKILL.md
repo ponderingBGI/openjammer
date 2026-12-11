@@ -33,6 +33,7 @@ The worker reaches the network, so the first render is refused with `allow it wi
 
 A model name that sounds right is not on the server because it sounds right. Name only what the server told you in this session.
 
+- In a served patch (`oj serve`, the canvas) a `picture.comfyui` job, as every worker's job, runs only when pressed (`oj tell <patch> make <node>`, Make on the card, Enter in a field) or when the person made the node live: a change of its inputs says `job <node> waiting press` and sends nothing to the server. `oj render` is itself the press.
 - Leave `checkpoint` empty and render once. The job fails with `name a checkpoint` and the list of checkpoints the server has. This costs no GPU time: the list is read before anything is sent.
 - That holds for a workflow that says `"$checkpoint"`, as both shipped ones do. A workflow of your own without it is sent to the server as it is and uses the GPU, so do not render one to "see what is there": read the model names written in it, and ask the person which models the server has for the loaders it uses.
 - When `name a checkpoint` comes with no list, the server did not say what it has. Tell the person and ask for the name; do not try names.
