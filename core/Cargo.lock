@@ -1180,6 +1180,7 @@ dependencies = [
  "oj-transport",
  "oj-wire",
  "rtrb",
+ "rustix",
  "seccompiler",
  "wasmtime",
 ]

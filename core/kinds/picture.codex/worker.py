@@ -1,6 +1,8 @@
 """picture.codex: makes a picture with the image tool of Codex, the command-line
 agent of OpenAI, on the person's own ChatGPT sign-in (`codex exec`)."""
 
+import ctypes
+import errno
 import json
 import math
 import os
@@ -12,6 +14,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -29,13 +32,37 @@ REFERENCES = ("image", "image2", "image3", "image4")
 LONGEST_PROMPT = 8000
 # A picture file larger than this is not read.
 LARGEST_FILE = 64 << 20
-INSTALL = "install it with `npm install -g @openai/codex`, sign in with `codex login`, then run the patch again"
+INSTALL = "install it with `bun add -g @openai/codex`, sign in with `codex login`, then run the patch again"
+
+# The longest line the engine reads, its new line included.
+LINE = 4096
+# How long Codex has to stop when it is told to, before it is killed.
+GRACE = 5
+# The same when the engine is ending this worker, which waits 3 s for it.
+GRACE_ENDING = 1
 
 # Codex's tools that are not image generation, switched off for the run. A
 # name this version of Codex does not know is ignored, with a warning.
 OFF = ("shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "multi_agent",
        "browser_use", "browser_use_external", "computer_use", "in_app_browser", "hooks",
        "goals", "memories", "skill_mcp_dependency_install", "tool_suggest")
+
+
+def shown(words, longest=100):
+    """A value the person gave, echoed in a failure line: at most `longest`
+    characters, so that the line says what went wrong whatever was given."""
+    return words if len(words) <= longest else words[:longest] + "..."
+
+
+def failing(reason):
+    """Send `fail` with `reason` on one line that fits the engine's limit,
+    counted in bytes and cut where a character ends. (The shared `talk.py`
+    counts characters; it gets this limit when the other kinds change.)"""
+    words = " ".join(str(reason).split()).encode()
+    room = LINE - len(b"fail \n")
+    if len(words) > room:
+        words = words[:room - 3].decode("utf-8", "ignore").encode() + b"..."
+    fail(words.decode())
 
 
 def shape_of(word):
@@ -46,7 +73,7 @@ def shape_of(word):
         return word, SHAPES[word][1], ""
     found = re.fullmatch(r"(\d{1,5})\s*[:x/]\s*(\d{1,5})", word)
     if not found or 0 in (int(found[1]), int(found[2])):
-        raise Failed(f"shape is square, wide, tall or two numbers such as 16:9, found '{word}'")
+        raise Failed(f"shape is square, wide, tall or two numbers such as 16:9, found '{shown(word)}'")
     asked = math.log(int(found[1]) / int(found[2]))
     name = min(SHAPES, key=lambda n: abs(math.log(SHAPES[n][0][0] / SHAPES[n][0][1]) - asked))
     w, h = SHAPES[name][0]
@@ -63,7 +90,7 @@ def command():
     try:
         words = shlex.split(given)
     except ValueError as e:
-        raise Failed(f"OJ_CODEX could not be read as a command ({e}): '{given}'")
+        raise Failed(f"OJ_CODEX could not be read as a command ({e}): '{shown(given)}'")
     return words or ["codex"], True
 
 
@@ -118,7 +145,7 @@ def clean(prompt):
 def model_of(inputs):
     model = text(inputs, "model").strip()
     if model and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}", model):
-        raise Failed(f"model is a model's name such as gpt-5.5, found '{model}'")
+        raise Failed(f"model is a model's name such as gpt-5.5, found '{shown(model)}'")
     return model
 
 
@@ -195,8 +222,42 @@ def why(words, final=True):
     return None
 
 
+def parent_death_signal():
+    """A function that asks the system to kill the calling process when its
+    parent ends (Linux's PR_SET_PDEATHSIG), or None where there is none. It
+    is looked up here, before a child is forked, and only called in it."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        prctl = ctypes.CDLL(None, use_errno=True).prctl
+    except (OSError, AttributeError):
+        return None
+    prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+    pdeathsig = 1  # PR_SET_PDEATHSIG
+    return lambda: prctl(pdeathsig, signal.SIGKILL, 0, 0, 0)
+
+
+DIE_WITH_WORKER = parent_death_signal()
+
+
+def group_alive(group):
+    if not hasattr(os, "killpg"):  # Windows: no process groups to look at
+        return False
+    try:
+        os.killpg(group, 0)
+    except OSError as e:
+        return e.errno == errno.EPERM
+    return True
+
+
 class Run:
-    """One `codex exec`, read event by event."""
+    """One `codex exec`, read event by event. Codex runs in a process group
+    of its own, with what it starts, so that the whole of it can be ended
+    without ending this worker: when its time is up, when its answer is
+    already clear, and when the engine ends this worker (SIGTERM). Should
+    this worker be killed outright, the system kills Codex's first process."""
+
+    current = None
 
     def __init__(self, words, folder, wait):
         env = {k: v for k, v in os.environ.items() if not k.startswith("OJ_")}
@@ -206,10 +267,13 @@ class Run:
             with open(os.devnull, "rb") as nothing:
                 self.process = subprocess.Popen(
                     words, cwd=folder, env=env, stdin=nothing,
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        except OSError as e:
-            raise Failed(f"cannot start {words[0]}: {e.strerror or e}. The worker starts only "
-                         "the programs its kind names in 'needs program' lines")
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                    preexec_fn=DIE_WITH_WORKER)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise Failed(f"cannot start {words[0]}: {getattr(e, 'strerror', None) or e}. The worker "
+                         "starts only the programs its kind names in 'needs program' lines")
+        self.group = self.process.pid
+        Run.current = self
         self.until = time.monotonic() + wait
         self.wait = wait
         self.lines = queue.Queue()
@@ -249,19 +313,50 @@ class Run:
                 event = line
             yield event if isinstance(event, dict) else {"type": "text", "text": str(event)}
 
-    def stop(self):
+    def stop(self, grace=GRACE):
+        """End Codex's whole group: ask it to stop, and kill what is left of
+        it after `grace` seconds. The first process ending is not taken as
+        the group ending: a wrapper may end and leave Codex running."""
+        self.end_group(signal.SIGTERM)
+        until = time.monotonic() + grace
+        while time.monotonic() < until:
+            # Reaped first, so that a first process that ended is not
+            # counted as one of the group still there.
+            if self.process.poll() is not None and not group_alive(self.group):
+                break
+            time.sleep(0.05)
+        else:
+            self.end_group(getattr(signal, "SIGKILL", signal.SIGTERM))
+        self.process.wait()
+        if Run.current is self:
+            Run.current = None
+
+    def end_group(self, sign):
         try:
-            os.killpg(self.process.pid, signal.SIGTERM)
+            if hasattr(os, "killpg"):
+                os.killpg(self.group, sign)
+            else:  # Windows: its first process only
+                self.process.kill()
         except OSError:
             pass
-        try:
-            self.process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(self.process.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            self.process.wait()
+
+    def finished(self):
+        """Codex's first process ended by itself: end what it left running."""
+        if group_alive(self.group):
+            self.stop()
+        elif Run.current is self:
+            Run.current = None
+
+
+def ending(sign, _frame):
+    """The engine ends this worker: end Codex first, then this worker."""
+    run = Run.current
+    if run is not None:
+        run.stop(GRACE_ENDING)
+    os._exit(128 + sign)
+
+
+signal.signal(signal.SIGTERM, ending)
 
 
 def make(inputs):
@@ -271,7 +366,7 @@ def make(inputs):
     words, chosen = command()
     if shutil.which(words[0]) is None:
         if chosen:
-            raise Failed(f"OJ_CODEX starts '{words[0]}', which the worker cannot find: it starts "
+            raise Failed(f"OJ_CODEX starts '{shown(words[0])}', which the worker cannot find: it starts "
                          "only the programs its kind names in 'needs program' lines (codex), "
                          "unless a copy of the kind names more")
         raise Failed("codex is not installed here, or not on the path oj was started with: " + INSTALL)
@@ -294,13 +389,19 @@ def make(inputs):
             attached.append(port)
         said = instruction(prompt, proportions, attached, "DESCRIPTION-" + secrets.token_hex(8).upper())
         run = Run(words + arguments(model, said, references), folder, number(inputs, "wait"))
-        return answer_of(run, shape, note, model, attached)
+        try:
+            return answer_of(run, shape, note, model, attached)
+        finally:
+            # However the answer ended, nothing of this run is left running.
+            if Run.current is run:
+                run.stop()
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
 
 def answer_of(run, shape, note, model, attached):
     thread, messages, failure, picture, pictures = None, [], None, None, 0
+    seen = set()  # the pictures counted, each by its real path
     plain = []  # lines that were not events, such as a wrapper's own error
     for event in run.events():
         kind = event.get("type")
@@ -317,7 +418,8 @@ def answer_of(run, shape, note, model, attached):
             # Codex's folder as soon as it ends.
             for path in PATHS.findall(message):
                 found = saved_file(path.rstrip(".,;:"), thread)
-                if found:
+                if found and found not in seen:
+                    seen.add(found)
                     pictures += 1
                     picture = read_file(found) or picture
                     progress(0.9)
@@ -335,6 +437,7 @@ def answer_of(run, shape, note, model, attached):
             plain.append(event["text"])
     try:
         code = run.process.wait(timeout=max(1.0, run.until - time.monotonic()))
+        run.finished()
     except subprocess.TimeoutExpired:
         run.stop()
         code = run.process.returncode
@@ -383,6 +486,6 @@ for request in requests():
     try:
         answer(make(request))
     except Failed as e:
-        fail(e)
+        failing(e)
     except Exception as e:  # anything else is a bug here, said plainly
-        fail(f"picture.codex went wrong: {type(e).__name__}: {e}")
+        failing(f"picture.codex went wrong: {type(e).__name__}: {e}")

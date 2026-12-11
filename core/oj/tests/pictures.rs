@@ -917,13 +917,19 @@ fn the_image_kinds_share_one_copy_of_their_helpers() {
 /// is written to `~/.codex/calls.jsonl` with what it could reach, so a test
 /// sees what the confinement let it do.
 const STAND_IN_CODEX: &str = r##"#!/usr/bin/env python3
-import json, os, shutil, sys, time, uuid
+import json, os, shutil, signal, sys, time, uuid
 
 args = sys.argv[1:]
 home = os.environ["HOME"]
 codex = os.path.join(home, ".codex")
 here = os.path.dirname(os.path.realpath(__file__))
-made = open(os.path.join(here, "..", "share", "picture.png"), "rb").read()
+try:
+    # Beside its bin folder, in the folder it was installed in.
+    made = open(os.path.join(here, "..", "share", "picture.png"), "rb").read()
+    read_share = "yes"
+except OSError as e:
+    made = open(os.path.join(codex, "made.png"), "rb").read()
+    read_share = type(e).__name__
 
 
 def say(event):
@@ -950,6 +956,7 @@ with open(os.path.join(codex, "calls.jsonl"), "a") as log:
         "args": args,
         "description": description,
         "references": [open(r, "rb").read()[:8].hex() for r in references],
+        "read_share": read_share,
         "read_secret": reach(lambda: open(os.path.join(home, "secret.txt")).read()),
         "write_home": reach(lambda: open(os.path.join(home, "written.txt"), "w").write("x")),
         "other_on_path": shutil.which("other"),
@@ -1010,6 +1017,23 @@ elif "vanish" in description:
 elif "silent" in description:
     save(made)
     answer("Done.")
+elif "long failure" in description:
+    say({"type": "turn.failed", "error": {"message": "\u5931" * 3000}})
+    sys.exit(1)
+elif "stubborn" in description or "orphan" in description:
+    # A Codex that does not stop when it is told to, or a wrapper that
+    # stops and leaves such a Codex behind: each writes its number down.
+    def stay(why):
+        with open(os.path.join(codex, "pids"), "a") as pids:
+            pids.write(f"{os.getpid()} {why}\n")
+        time.sleep(60)
+        os._exit(0)
+    if "orphan" in description and os.fork() == 0:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        stay("left behind")
+    if "stubborn" in description:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    stay("first")
 else:
     picture = open(references[0], "rb").read() if references else made
     path = save(picture)
@@ -1032,6 +1056,7 @@ impl CodexHome {
         scratch.write("home/.codex/config.toml", "# the person's own settings\n");
         scratch.write("home/secret.txt", "only mine\n");
         std::fs::write(scratch.0.join("home/.codex/stolen.png"), picture).unwrap();
+        std::fs::write(scratch.0.join("home/.codex/made.png"), picture).unwrap();
         for (file, text) in [
             ("tools/bin/codex", STAND_IN_CODEX),
             ("tools/bin/other", "#!/bin/sh\necho other\n"),
@@ -1147,6 +1172,13 @@ fn picture_codex_makes_a_picture_with_the_persons_codex() {
         "{}",
         ran.out
     );
+    // Its answer names the one file twice, as a Markdown link does: one
+    // picture.
+    assert!(
+        !ran.out.contains("pictures; this is the last"),
+        "{}",
+        ran.out
+    );
     // What was asked: one picture, the prompt as a description between
     // two lines of its own, in Codex's sandbox, without the person's
     // settings and with no tool but image generation.
@@ -1170,6 +1202,8 @@ fn picture_codex_makes_a_picture_with_the_persons_codex() {
     // A program the kind did not name is not on its path.
     assert!(call.contains(r#""other_on_path": null"#), "{call}");
     if confined {
+        // It reads the folder it was installed in.
+        assert!(call.contains(r#""read_share": "yes""#), "{call}");
         // Nothing of the person's is read or written but ~/.codex.
         assert!(
             call.contains(r#""read_secret": "PermissionError""#),
@@ -1301,14 +1335,43 @@ fn picture_codex_says_what_went_wrong_in_one_line() {
         &[],
         "model is a model's name such as gpt-5.5",
     );
-    // Codex is not installed: not on the path oj was started with.
+    // A failure line is held to the engine's 4096 bytes by its bytes, so
+    // a long one in a script of three bytes a character still says what
+    // went wrong; so does a long shape, which is echoed short.
+    let ran = fails(
+        "prompt=\"long failure\"",
+        &[],
+        "Codex failed: \u{5931}\u{5931}\u{5931}",
+    );
+    let line = ran
+        .err
+        .lines()
+        .find(|l| l.contains("Codex failed"))
+        .unwrap();
+    assert!(line.ends_with("..."), "{line}");
+    let ran = fails(
+        &format!("prompt=\"x\" shape=\"{}\"", "\u{5f62}".repeat(1500)),
+        &[],
+        "shape is square, wide, tall or two numbers such as 16:9, found '",
+    );
+    assert!(ran.err.contains(&format!("{}...'", "\u{5f62}".repeat(100))));
+    // Codex is not installed: not on the path oj was started with. That
+    // path holds the worker's Python and nothing else, so a Codex installed
+    // on this computer is not found either.
     let patch = person.patch("prompt=\"x\" take=2");
+    let only = person.scratch.0.join("only-python");
+    std::fs::create_dir_all(&only).unwrap();
+    let python = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("python3"))
+        .find(|file| file.is_file())
+        .expect("python3 is on the path");
+    std::os::unix::fs::symlink(&python, only.join("python3")).unwrap();
     let ran = person.oj(
-        &[("PATH", "/usr/local/bin:/usr/bin:/bin")],
+        &[("PATH", only.to_str().unwrap())],
         &["render", &patch, "--seconds", "0.2"],
     );
     assert!(
-        ran.err.contains("codex is not installed here, or not on the path oj was started with: install it with `npm install -g @openai/codex`, sign in with `codex login`"),
+        ran.err.contains("codex is not installed here, or not on the path oj was started with: install it with `bun add -g @openai/codex`, sign in with `codex login`"),
         "{}",
         ran.err
     );
@@ -1438,4 +1501,162 @@ fn needs_program_opens_one_program_and_no_other() {
         assert!(!ran.ok, "{line}");
         assert!(ran.err.contains(says), "{line}: {}", ran.err);
     }
+}
+
+/// Whether the process `pid` is still there: not gone, and not a zombie
+/// that only waits to be reaped.
+fn running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        let state = stat.rsplit(')').next().unwrap_or("").trim_start();
+        !state.starts_with('Z') && !state.starts_with('X')
+    })
+}
+
+#[test]
+fn picture_codex_ends_codex_and_what_it_started_with_the_job() {
+    let rgb = samples(4, 4, 3, 8);
+    let person = CodexHome::new("codex-ends", &png(4, 4, 2, 3, &rgb));
+    let patch = person.patch("prompt=\"x\"");
+    assert!(person.oj(&[], &["grant", "picture.codex", &patch]).ok);
+    let pids = person.scratch.0.join("home/.codex/pids");
+    let mut take = 0;
+    // A Codex that ignores SIGTERM, and a wrapper that ends and leaves
+    // such a Codex behind; each ended by the worker's own `wait`, and by
+    // the engine ending the worker at the job's deadline.
+    for (settings, more, says) in [
+        (
+            "prompt=\"stubborn\" wait=2",
+            None,
+            "Codex did not finish in 2 s (wait)",
+        ),
+        (
+            "prompt=\"orphan\" wait=2",
+            None,
+            "Codex did not finish in 2 s (wait)",
+        ),
+        (
+            "prompt=\"stubborn\"",
+            Some("2"),
+            "the worker did not finish in 2 s",
+        ),
+        (
+            "prompt=\"orphan\"",
+            Some("2"),
+            "the worker did not finish in 2 s",
+        ),
+    ] {
+        take += 1;
+        let _ = std::fs::remove_file(&pids);
+        let patch = person.patch(&format!("{settings} take={take}"));
+        let more: Vec<(&str, &str)> = more.map(|s| ("OJ_JOB_SECONDS", s)).into_iter().collect();
+        let ran = person.render(&more, &patch);
+        assert!(!ran.ok, "{settings}: {}", ran.out);
+        assert!(ran.err.contains(says), "{settings}: {}", ran.err);
+        let started: Vec<u32> = std::fs::read_to_string(&pids)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.split(' ').next()?.parse().ok())
+            .collect();
+        let expected = if settings.contains("orphan") { 2 } else { 1 };
+        assert_eq!(started.len(), expected, "{settings}: {started:?}");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while started.iter().any(|pid| running(*pid)) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let left: Vec<&u32> = started.iter().filter(|pid| running(**pid)).collect();
+        for pid in &left {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &pid.to_string()])
+                .status();
+        }
+        assert!(
+            left.is_empty(),
+            "{settings}: still running after the job: {left:?}"
+        );
+    }
+
+    // The engine itself killed in the middle of the job: the worker is told
+    // to stop, and ends Codex and what it left behind.
+    let _ = std::fs::remove_file(&pids);
+    let patch = person.patch("prompt=\"orphan\" take=99");
+    let home = person.scratch.path("home");
+    let mut engine = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["render", &patch, "--seconds", "0.2"])
+        .env("OJ_STORE", "")
+        .env_remove("OJ_CODEX")
+        .envs([
+            ("HOME", home.as_str()),
+            ("PATH", person.path.as_str()),
+            ("OJ_GRANTS", person.grants.as_str()),
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let read = || -> Vec<u32> {
+        std::fs::read_to_string(&pids)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.split(' ').next()?.parse().ok())
+            .collect()
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while read().len() < 2 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let started = read();
+    engine.kill().unwrap();
+    engine.wait().unwrap();
+    assert_eq!(started.len(), 2, "{started:?}");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while started.iter().any(|pid| running(*pid)) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let left: Vec<&u32> = started.iter().filter(|pid| running(**pid)).collect();
+    for pid in &left {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+    assert!(
+        left.is_empty(),
+        "still running after the engine was killed: {left:?}"
+    );
+}
+
+#[test]
+fn a_program_right_in_the_home_folder_opens_its_one_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let rgb = samples(4, 4, 3, 9);
+    let person = CodexHome::new("codex-in-home", &png(4, 4, 2, 3, &rgb));
+    let home = person.scratch.path("home");
+    let codex = person.scratch.write("home/codex", STAND_IN_CODEX);
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{home}:{}", std::env::var("PATH").unwrap_or_default());
+    let patch = person.patch("prompt=\"x\"");
+    let ran = person.oj(&[("PATH", &path)], &["grant", "picture.codex", &patch]);
+    assert!(ran.ok, "{}", ran.err);
+    let real = std::fs::canonicalize(&codex).unwrap();
+    let opened: Vec<&str> = ran
+        .out
+        .lines()
+        .find_map(|line| line.split_once("and the worker may read "))
+        .map(|(_, folders)| folders.split(" and ").collect())
+        .unwrap_or_default();
+    assert!(
+        opened.contains(&real.to_str().unwrap())
+            && !opened.contains(&real.parent().unwrap().to_str().unwrap()),
+        "{}",
+        ran.out
+    );
+    let ran = person.render(&[("PATH", &path)], &patch);
+    assert!(ran.ok, "{}", ran.err);
+    if ran.err.contains(oj::confine::WORKER_UNCONFINED) {
+        eprintln!("this kernel cannot confine a worker, so what codex reaches is not checked");
+        return;
+    }
+    // Landlock opened the one file: it ran, and the home folder stayed shut.
+    let call = person.last_call();
+    assert!(
+        call.contains(r#""read_secret": "PermissionError""#),
+        "{call}"
+    );
 }

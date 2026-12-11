@@ -22,23 +22,26 @@ wire gen.picture -> show.picture
 Install Codex and sign in once, in a terminal:
 
 ```bash
-npm install -g @openai/codex
+bun add -g @openai/codex
 codex login
 oj grant picture.codex song.oj
 ```
 
-It asks for `needs net`, `needs program codex`, `needs files write ~/.codex` and `needs env OJ_CODEX`. On Linux it is confined to that: it starts `codex` from your path and reads the folder Codex was installed in, reads and writes `~/.codex`, where Codex keeps your sign-in and its pictures, and reaches the network. It reads no other file of yours. `oj grant` shows where `codex` is found now.
+It asks for `needs net`, `needs program codex`, `needs files write ~/.codex` and `needs env OJ_CODEX`. On Linux it is confined to that: it starts `codex` from your path and reads the folder Codex was installed in, reads and writes `~/.codex`, where Codex keeps your sign-in and its pictures, and reaches the network. It reads no other file of yours. `oj grant` shows where `codex` is found now. On Windows the worker is not confined and keeps your whole `PATH`, so `codex` is found there as in a terminal.
 
 `OJ_CODEX` is a command to run instead of `codex`, split like a shell would but run without one: `OJ_CODEX="codex-nightly"`. Under the confinement it must still be a program the kind may start. A command that needs more, such as a wrapper that fetches the sign-in, needs a copy of the kind with more `needs` lines.
 
 ## What Codex may do
 
-Your prompt is text other people may have written, so Codex is held to making one picture:
+Your prompt is text other people may have written. What holds Codex, and what does not:
 
-- The prompt goes to Codex between two lines with a word made for each job, and the instruction says it is a description and nothing else.
-- Codex runs without your Codex settings, rules, plugins, web search, browser or shell tool, in `--sandbox workspace-write`, in an empty folder.
-- On Linux Codex runs inside the worker's confinement too. Its own sandbox cannot start there, so any command it tried would be refused.
+- **Switched off** on Codex's command line: the shell tool, web search, the browser and computer use, apps, plugins, hooks and memories. Your Codex settings and rules are not read (`--ignore-user-config`, `--ignore-rules`), so no MCP server of yours is started either.
+- **One tool stays:** `apply_patch`, Codex's file-editing tool, has no switch. Codex holds it to its workspace, the empty scratch folder of the job, by its own rules (`--sandbox workspace-write`), not by the system.
+- **The scratch folder.** Codex starts in an empty folder made for the job and removed after it.
+- **Landlock, where the system has it** (Linux 6.2 or newer): Codex runs inside the worker's confinement, so whatever it does can write only the scratch folder and `~/.codex`, read only what the worker reads, and start no program the kind did not name. Codex's own sandbox cannot start there, so a command it tried would be refused; elsewhere Codex's own sandbox is what holds it.
+- **The prompt** goes to Codex between two lines with a word made for each job, and the instruction says it is a description and asks Codex to use no tool but image generation. That is a request to the model, not a lock: the items above are the locks.
 - Only a PNG that Codex's image tool saved for this run is read: a file in `generated_images/<this run>/`. A path to anything else is ignored.
+- When the job ends, by its `wait` or because the engine ends the worker, Codex and everything it started are ended with it.
 
 ## What to watch for
 
