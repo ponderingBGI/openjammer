@@ -121,6 +121,10 @@ const LISTING_HOLDS: usize = 1024;
 /// How long a press may hold the requests that come after it, while its
 /// node has not run yet (see `Service::press_holds`).
 const PRESS_HOLDS: Duration = Duration::from_millis(250);
+/// How long a press may come to nothing before it is answered that it
+/// waits (see `Sandbox::presses_late`): its client's later answers wait
+/// behind it.
+const PRESS_PATIENCE: Duration = Duration::from_secs(3);
 /// How many `fetch` answers one client may wait for at once: what each
 /// costs while it waits is a few words, its bytes are read when its turn
 /// comes ([`FETCH_BYTES`]).
@@ -748,7 +752,8 @@ struct Service {
     pressing: Vec<(u64, u64, String)>,
     /// Since when a press waits for its node to run, so that it takes the
     /// inputs the node has after every request asked before it: no request
-    /// is heard meanwhile (for [`PRESS_HOLDS`] at most).
+    /// is heard meanwhile (for [`PRESS_HOLDS`] at most, from the first of
+    /// the presses that wait; it is let go once none waits).
     press_holds: Option<Instant>,
     /// The fetches that wait for their turn on the fetching thread.
     fetch_queue: FetchQueue,
@@ -6591,12 +6596,16 @@ impl Service {
             held: Vec::new(),
         });
         self.pressing.push((id, client, node.to_string()));
-        self.press_holds = Some(Instant::now());
+        // One hold while presses wait to be bound: a press made while they
+        // still wait (one that cannot be bound yet, pressed again and
+        // again) does not hold every client once more.
+        self.press_holds.get_or_insert_with(Instant::now);
         Ok(())
     }
 
     /// Answer the presses that came to something: `making <node> <what>`.
     fn answer_presses(&mut self) {
+        self.player.sandbox.presses_late(PRESS_PATIENCE);
         let came = std::mem::take(&mut self.player.sandbox.pressed);
         for (node, what) in came {
             let (answered, open): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pressing)

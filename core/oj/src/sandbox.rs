@@ -189,6 +189,9 @@ struct InFlight {
     seen: Seen,
     /// The same, named, for the record of the job.
     inputs: Vec<(String, String, Kept)>,
+    /// The files its pictures came from, as they were when it began: a
+    /// pressed job runs to its end when a photo changes meanwhile.
+    via: Vec<(String, String, [u8; 32])>,
     started: Instant,
     /// When it was stopped, in seconds after it started: its worker is
     /// ended, and the node is told at its next run.
@@ -352,8 +355,10 @@ pub enum Waits {
 pub enum Pressed {
     /// A job began for them.
     Started,
-    /// It waits for its worker, busy with another node's job, and runs
-    /// next.
+    /// It waits for its worker, busy with another node's job (or with
+    /// this node's pressed job for the inputs it had), and runs next; or it
+    /// came to nothing within a few seconds and runs once it can (see
+    /// [`Sandbox::presses_late`]).
     Waiting,
     /// It waits for the bytes of a blob and runs once they come, still
     /// pressed.
@@ -403,8 +408,11 @@ struct Arm {
     /// here: then only its numbers and texts hold it, since the pictures
     /// change once the bytes come.
     lacked: bool,
-    /// Whether what it came to was said already (it waits for bytes).
+    /// Whether what it came to was said already (it waits for bytes, or
+    /// for its worker, or was a while coming to anything).
     told: bool,
+    /// When it was pressed.
+    since: Instant,
 }
 
 /// The inputs a job node last ran with, to see cheaply that nothing changed.
@@ -926,6 +934,10 @@ pub struct Sandbox {
     /// The nodes whose last job, for the inputs they last ran with, failed
     /// or was stopped: a press runs them again.
     unfinished: HashSet<String>,
+    /// Tests: every worker kind is taken as allowed, with no grants file
+    /// (which is the whole process's).
+    #[cfg(test)]
+    allow_workers: bool,
 }
 
 impl Sandbox {
@@ -1015,6 +1027,8 @@ impl Sandbox {
             armed: HashMap::new(),
             pressed: Vec::new(),
             unfinished: HashSet::new(),
+            #[cfg(test)]
+            allow_workers: false,
         })
     }
 
@@ -1089,7 +1103,11 @@ impl Sandbox {
                 (Some(dir), _) if !found.spec.worker.is_empty() => {
                     let folder = crate::kinds::folder_now(dir)?;
                     let identity = library.identity(id)?;
-                    if !library.allowed(id)? {
+                    #[cfg(test)]
+                    let allowed = self.allow_workers || library.allowed(id)?;
+                    #[cfg(not(test))]
+                    let allowed = library.allowed(id)?;
+                    if !allowed {
                         let needs: Vec<String> = found
                             .spec
                             .needs
@@ -1911,9 +1929,25 @@ impl Sandbox {
                 seen: None,
                 lacked: false,
                 told: false,
+                since: Instant::now(),
             },
         );
         Ok(())
+    }
+
+    /// Say of every press that came to nothing yet within `patience` that
+    /// it waits (`Pressed::Waiting`): its node runs it once it can (the
+    /// files it reads are read, its key is made, or the inputs of a free
+    /// kind stop changing). It stays pressed; whoever pressed is not held
+    /// for ever behind an answer that may not come.
+    pub fn presses_late(&mut self, patience: Duration) {
+        let late: Vec<String> = (self.armed.iter())
+            .filter(|(_, arm)| !arm.told && arm.since.elapsed() >= patience)
+            .map(|(node, _)| node.clone())
+            .collect();
+        for node in late {
+            self.pressed_to(&node, Pressed::Waiting, true);
+        }
     }
 
     /// Whether a press waits for its node to run, to take the inputs it
@@ -2033,6 +2067,7 @@ impl Sandbox {
             true => self.named_inputs(&kind, step, io),
             false => Vec::new(),
         };
+        let via = self.via(&inputs);
         let worked = &mut self.worked[w];
         let patience = Duration::from_secs_f32(time_limit(&worked.spec));
         // A worker that ended while it waited (it failed, or was killed)
@@ -2079,6 +2114,7 @@ impl Sandbox {
             key,
             seen,
             inputs,
+            via,
             started: Instant::now(),
             stopped: None,
             amount: 0.0,
@@ -2201,7 +2237,7 @@ impl Sandbox {
                 kind: job.kind,
                 version,
                 key: job.key,
-                via: self.via(&job.inputs),
+                via: job.via,
                 inputs: job.inputs,
                 outputs,
                 seconds,
@@ -3111,6 +3147,144 @@ mod tests {
         assert!(finished(&mut player.sandbox).is_empty());
         assert_eq!(player.sandbox.results.ran, 1);
         assert_eq!(player.sandbox.key_asks, 2);
+    }
+
+    /// A served sandbox, its keys held on their thread until `go` lets
+    /// each one through, and a worker kind that costs a run (`test.costs`,
+    /// in a folder of the test's own; its program is never started).
+    fn pressed_kind(name: &str) -> (Library, Sandbox, std::sync::mpsc::Sender<()>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("oj-press-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let kind = dir.join("test.costs");
+        std::fs::create_dir_all(&kind).unwrap();
+        std::fs::write(
+            kind.join("kind.oj"),
+            "kind test.costs\nclock job\nworker ./never\ncosts attempt\n\
+             in prompt value text default=\"\"\nout said value text\n",
+        )
+        .unwrap();
+        std::fs::write(kind.join("README.md"), "A kind that costs a run.\n").unwrap();
+        // Not a program: it cannot start, and nothing outside is reached.
+        std::fs::write(kind.join("never"), "not a program\n").unwrap();
+        let library = Library::discover(&[crate::kinds::shipped_root(), dir.clone()]);
+        let mut live = Sandbox::new(crate::BLOCK).unwrap();
+        live.live = true;
+        live.keep_news = true;
+        live.allow_workers = true;
+        let (go, gate) = std::sync::mpsc::channel();
+        live.results.gate = Some(gate);
+        (library, live, go, dir)
+    }
+
+    fn said(library: &Library, words: &str) -> Program {
+        let text = format!("node gen test.costs prompt=\"{words}\"\n");
+        let patch = oj_core::Patch::parse_with(&text, &library.specs()).unwrap();
+        oj_core::compile(&patch, &library.specs()).unwrap()
+    }
+
+    #[test]
+    fn a_press_whose_inputs_change_while_its_key_is_made_is_let_go_and_runs_nothing() {
+        let (library, live, go, dir) = pressed_kind("key");
+        let mut player =
+            crate::play::Player::with_sandbox(said(&library, "boat"), &library, 48_000, live)
+                .unwrap();
+        // The key of "boat" is being made, held on its thread; then a press.
+        player.prime();
+        assert_eq!(player.sandbox.key_asks, 1);
+        player.sandbox.press("gen").unwrap();
+        assert!(player.sandbox.presses_unbound());
+        // The node runs: the press takes "boat", its key still being made.
+        player.prime();
+        assert!(!player.sandbox.presses_unbound());
+        assert!(player.sandbox.pressed.is_empty());
+        assert_eq!(
+            player.sandbox.key_asks, 1,
+            "asked again for the same inputs"
+        );
+        // The words change before the key comes: the press is let go.
+        player.swap(said(&library, "ship"), &library).unwrap();
+        player.prime();
+        assert_eq!(
+            std::mem::take(&mut player.sandbox.pressed),
+            [("gen".to_string(), Pressed::Dropped)]
+        );
+        assert_eq!(player.sandbox.key_asks, 2);
+        // Both keys come, the late one of "boat" first: nothing runs, and
+        // the node waits for a press for "ship".
+        go.send(()).unwrap();
+        go.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut news = Vec::new();
+        while Instant::now() < until {
+            player.prime();
+            news.append(&mut player.sandbox.job_news);
+            if news.iter().any(|n| {
+                matches!(
+                    n,
+                    JobNews::Waiting {
+                        waits: Waits::Press,
+                        ..
+                    }
+                )
+            }) {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        for _ in 0..50 {
+            player.prime();
+        }
+        news.append(&mut player.sandbox.job_news);
+        let waits = news.iter().filter(
+            |n| matches!(n, JobNews::Waiting { node, waits: Waits::Press } if node == "gen"),
+        );
+        assert_eq!(waits.count(), 1);
+        assert!(
+            !news
+                .iter()
+                .any(|n| matches!(n, JobNews::Started { .. } | JobNews::Failed { .. })),
+            "a job was asked"
+        );
+        assert!(player.sandbox.pressed.is_empty());
+        assert_eq!(player.sandbox.jobs_held(), ["gen"]);
+        assert_eq!(player.sandbox.key_asks, 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_press_made_while_its_key_is_made_is_for_those_inputs_and_asks_one_job() {
+        let (library, live, go, dir) = pressed_kind("key-same");
+        let mut player =
+            crate::play::Player::with_sandbox(said(&library, "boat"), &library, 48_000, live)
+                .unwrap();
+        player.prime();
+        player.sandbox.press("gen").unwrap();
+        player.prime();
+        // The same words again (an edit that changed nothing): the press holds.
+        player.swap(said(&library, "boat"), &library).unwrap();
+        player.prime();
+        assert!(player.sandbox.pressed.is_empty());
+        go.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while player.sandbox.pressed.is_empty() && Instant::now() < until {
+            player.prime();
+            std::thread::yield_now();
+        }
+        // One job was asked, for "boat": its program cannot start here, so it
+        // failed, and says why. Nothing more is asked by itself.
+        assert_eq!(
+            std::mem::take(&mut player.sandbox.pressed),
+            [("gen".to_string(), Pressed::Failed)]
+        );
+        for _ in 0..50 {
+            player.prime();
+        }
+        let news = std::mem::take(&mut player.sandbox.job_news);
+        let failed = news.iter().filter(|n| matches!(n, JobNews::Failed { .. }));
+        assert_eq!(failed.count(), 1);
+        assert!(!news.iter().any(|n| matches!(n, JobNews::Waiting { .. })));
+        assert_eq!(player.sandbox.key_asks, 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The jobs a player finishes once its node's keys can come, the

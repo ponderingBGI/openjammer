@@ -2102,8 +2102,13 @@ fn a_pressed_job_runs_to_its_end_when_its_inputs_change_and_then_waits_for_a_pre
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(takes("gen"), 1, "nothing ran for ship without a press");
 
-    // Back to "boat": its kept result answers, free.
+    // Back to "boat", the words its picture was made for: the wait is
+    // taken back (`job gen stopped`), and nothing is asked.
     assert!(serving.tell(&place, "set words.a \"boat\"").ok);
+    until("no wait left", || {
+        !serving.tell(&place, "jobs").out.contains("gen")
+    });
+    std::thread::sleep(Duration::from_millis(200));
     // Pressed for "boat" again with take 2, then "ship" typed and pressed
     // while that job runs: the second press waits for the first job, which
     // runs to its end, and then runs once, for "ship".
@@ -2163,6 +2168,134 @@ fn a_pressed_job_runs_to_its_end_when_its_inputs_change_and_then_waits_for_a_pre
     assert!(said.contains("job free stopped"), "{said}");
     let newest = serving.tell(&place, "results free 1").out;
     assert!(newest.contains("in.take=3 "), "{newest}");
+}
+
+#[test]
+fn a_pressed_job_whose_photo_changes_while_it_runs_names_the_photo_it_was_made_from() {
+    let place = Place::new("press-via");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    let patch = place.write(
+        "v.oj",
+        "node photo picture.file\nnode gen test.paint prompt=\"boat\" pause=1.5\n\
+         wire photo.picture -> gen.image\n",
+    );
+    std::fs::write(place.dir.join("photo.jpg"), photo("baseline.jpg")).unwrap();
+    let added = place.oj(&["blob", "add", &patch, "photo.jpg", "photo.file"]);
+    assert!(added.ok, "{}", added.err);
+    let first = sha256_hex(&photo("baseline.jpg"));
+    let second = keep_beside(&place, "v.oj", &photo("progressive.jpg"));
+    let serving = Serving::start(&place, &patch);
+    until("gen waits for a press", || {
+        serving
+            .tell(&place, "jobs")
+            .out
+            .contains("waiting gen press")
+    });
+    assert!(serving
+        .tell(&place, "make gen")
+        .out
+        .contains("making gen started"));
+    // Another photo while the job runs: the job runs on, for the first.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        serving
+            .tell(&place, &format!("set photo.file blob:{second}:other.jpg"))
+            .ok
+    );
+    until("the take", || takes_of(&serving, &place, "gen") == 1);
+    // Its take says the photo it was made from, for going back to it.
+    let results = serving.tell(&place, "results gen 1").out;
+    assert!(
+        results.contains(&format!(" via.image=photo.file:blob:{first}")),
+        "{results}"
+    );
+    assert!(
+        results.contains(r#"out.said="made boat take 1 from a picture of 32x16""#),
+        "{results}"
+    );
+}
+
+/// [`say_at_once`], giving up after `seconds`: what was answered by then,
+/// and whether `last` came.
+fn say_within(patch: &str, lines: &[&str], last: &str, seconds: u64) -> (String, bool) {
+    let (patch, lines, last) = (
+        patch.to_string(),
+        lines.iter().map(|l| l.to_string()).collect::<Vec<_>>(),
+        last.to_string(),
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ends = last.clone();
+    std::thread::spawn(move || {
+        use std::io::Write;
+        let (read, mut write) = oj::serve::connect(Path::new(&patch)).unwrap();
+        for line in &lines {
+            writeln!(write, "{line}").unwrap();
+        }
+        write.flush().unwrap();
+        for line in BufReader::new(read).lines() {
+            let Ok(line) = line else { break };
+            let done = line.starts_with(&ends);
+            if tx.send(line).is_err() || done {
+                break;
+            }
+        }
+    });
+    let until = Instant::now() + Duration::from_secs(seconds);
+    let mut said = String::new();
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(line) => {
+                said.push_str(&line);
+                said.push('\n');
+                if line.starts_with(&last) {
+                    return (said, true);
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    (said, false)
+}
+
+#[test]
+fn a_press_that_cannot_come_to_anything_yet_is_answered_and_holds_nobody() {
+    let place = Place::new("press-late");
+    assert!(place.oj(&["grant", "test.free"]).ok);
+    // `free`'s inputs change at every block (an LFO into `take`): its job is
+    // never asked, so a press of it cannot come to anything yet.
+    let patch = place.write(
+        "l.oj",
+        "node tone ctl.lfo rate=3
+node free test.free prompt=\"sky\" pause=0.1
+\
+         wire tone.value -> free.take\n",
+    );
+    let _serving = Serving::start(&place, &patch);
+    // Its answer comes all the same, and so do the answers asked after it.
+    let (said, came) = say_within(&patch, &["make free", "jobs"], "ok", 15);
+    assert!(came, "no answer: {said}");
+    assert!(said.contains("making free waiting"), "{said}");
+    // Twenty presses of it: the requests of others are not held a quarter
+    // of a second for each.
+    let flood = vec!["make free"; 20];
+    let flooding = {
+        let patch = patch.clone();
+        let flood: Vec<String> = flood.iter().map(|l| l.to_string()).collect();
+        std::thread::spawn(move || {
+            let lines: Vec<&str> = flood.iter().map(String::as_str).collect();
+            say_within(&patch, &lines, "never", 4)
+        })
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let asked = Instant::now();
+    let (said, came) = say_within(&patch, &["jobs"], "ok", 15);
+    assert!(came, "no answer: {said}");
+    assert!(
+        asked.elapsed() < Duration::from_millis(1500),
+        "another client waited {:?} behind the presses",
+        asked.elapsed()
+    );
+    let _ = flooding.join();
 }
 
 #[test]
