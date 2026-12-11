@@ -252,6 +252,10 @@ describe('the Picture card', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Tall' }));
         fireEvent.click(screen.getByRole('button', { name: 'Make' }));
         expect(setInput).toHaveBeenCalledWith('gen', 'shape', '"tall"', 'Make picture', {});
+        // Make settles (asked once more, a moment later) before the test goes on, so nothing is left to land in the next test.
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+        });
         // Model and wait are under More, nothing else.
         expect(screen.queryByRole('textbox', { name: 'gen model' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
@@ -267,6 +271,9 @@ describe('the Picture card', () => {
         expect(within(menu).getByRole('menuitem', { current: true }).getAttribute('data-generator-choice')).toBe('picture.banana');
         fireEvent.click(within(menu).getByText('ChatGPT'));
         expect(swapKind).toHaveBeenCalledWith('gen', 'picture.codex', 'Change generator');
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+        });
     });
 
     it('narrows the frame to a tall picture, so the picture fills it', async () => {
