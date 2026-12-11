@@ -251,11 +251,12 @@ export class WebHub {
 
     /**
      * Put what the armed tracks recorded into the song now, so a snapshot
-     * taken next holds it.
+     * taken next holds it. `kept` is false for a snapshot no version keeps
+     * (a render's): a take that went in is then still in no version.
      */
-    settle(): void {
+    settle(kept = true): void {
         this.collectTakes();
-        this.landed = false;
+        if (kept) this.landed = false;
     }
 
     /** Whether the song records, or a pass it recorded is still open; what ended goes into the song first. */
