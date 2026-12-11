@@ -109,6 +109,20 @@ export const HINTS = {
         explain: 'Connected: play the keys. Per-row tuning appears when a Keyboard’s rows arrive as a group.',
     },
 
+    // ── The Picture card (generator kinds) ──────────────────────────────────
+    pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },
+    picturePrompt: { hint: 'What to make', keys: 'Enter', explain: 'Enter makes the picture. Shift+Enter starts a new line.' },
+    pictureMake: { hint: 'Make', keys: 'Enter', explain: 'Makes the picture. With the same words, it makes another take.' },
+    pictureBusy: { hint: 'Making', explain: 'Seconds so far. The last picture stays until the new one comes.' },
+    pictureSquare: { hint: 'Square', explain: 'The next picture is square.' },
+    pictureWide: { hint: 'Wide', explain: 'The next picture is wider than tall.' },
+    pictureTall: { hint: 'Tall', explain: 'The next picture is taller than wide.' },
+    pictureMore: { hint: 'More settings', explain: 'Model, seed and everything else this generator takes.' },
+    pictureGenerator: { hint: 'Generator', explain: 'Choose another generator. The words and wires stay.' },
+    pictureGrant: { hint: 'Not allowed yet', explain: 'This generator runs a program on this computer. Allow it once with the command, then press Make.' },
+    pictureCopy: { hint: 'Copy the command' },
+    pictureOut: { hint: 'No picture', explain: 'Wire a picture into it.' },
+
     // ── Export ──────────────────────────────────────────────────────────────
     exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },
 

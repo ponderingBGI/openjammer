@@ -1,0 +1,39 @@
+/* A picture the engine holds: it keeps its shape and never overflows its card. */
+.core-picture__canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 100%;
+    object-fit: contain;
+    image-rendering: auto;
+}
+
+/* The thumbnail beside a picture output's name, under a generic face. */
+.core-picture__thumb {
+    width: auto;
+    max-width: 120px;
+    height: 64px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-tertiary);
+    margin-left: auto;
+}
+
+.core-picture__thumb--empty {
+    display: block;
+    width: 64px;
+}
+
+/* A picture.out: the picture wired into it, in a quiet frame. */
+.core-picture-out {
+    width: 200px;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--bg-tertiary);
+}
+
+.core-picture-out__empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 16 / 10;
+}

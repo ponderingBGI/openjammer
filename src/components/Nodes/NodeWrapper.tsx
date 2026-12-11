@@ -69,6 +69,7 @@ import { panelShows } from '../../core/liveFaces';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { useInputShown } from '../../core/shownInputs';
+import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
 import { drivenFacePaths } from '../../core/faces';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { focusEditor, isPluginParam, PLUGIN_OWN, pluginFaceParams, toggleEditor, useCorePlugins } from '../../core/corePlugins';
@@ -150,7 +151,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const pinnedOnFace = useCorePlugins((s) => (hosted ? s.pinned[node.id] : undefined));
     const droppedOffFace = useCorePlugins((s) => (hosted ? s.dropped[node.id] : undefined));
     // Inputs a kind shows only while they are of use (a looper's mute of a layer it has), or wired where its card sets them.
-    const inputOfUse = useInputShown(coreKind?.id, node.id);
+    const inputOfUse = useInputShown(coreKind?.id, node.id, coreKind);
 
     // Check if this node is being hovered while connections are active
     const isHoveredWithConnections = isConnecting && hoverTarget?.nodeId === node.id;
@@ -473,12 +474,18 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         // The core's parts come with its lazy chunk (`core/coreMode.ts`), loaded before a kind can resolve.
         const core = coreKind ? coreParts() : null;
         if (!coreKind || !core) return renderFace();
-        const { CoreDrivenList, CoreFace, CoreLivePanel, CoreOutputs } = core;
+        const { CoreDrivenList, CoreFace, CoreLivePanel, CoreOutputs, CorePictureCard } = core;
         // A `midi.in`'s knob, fader and pad outputs are drawn lit on its controls, not listed again.
         // What a live panel shows itself (a recorder's clock, a microphone's meter) is not read out again.
         const outputs = coreKind.out.filter((port) => !isMappedOutput(coreKind.id, port.name) && !panelShows(coreKind.id, port.name));
         // A core kind with no face of its own: the generic core face.
         const dynamic = node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) ? getDynamicPlugin(node.pluginId) : undefined;
+        // A kind that makes pictures from words: the Picture card, with the inputs a wire drives under it.
+        const generator = generatorOf(coreKind);
+        if (dynamic && node.pluginId && generator) {
+            const shownOutputs = outputs.filter((port) => port.name !== generator.picture.name && port.name !== generator.said?.name && !JOB_OUTPUTS.has(port.name));
+            return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={manifestForDynamic(node.pluginId, dynamic)} /><CoreDrivenList node={node} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
+        }
         if (dynamic && node.pluginId) {
             return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
         }

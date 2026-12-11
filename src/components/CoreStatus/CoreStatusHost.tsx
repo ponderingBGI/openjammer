@@ -21,6 +21,7 @@ import { SAFE_MODE_HINT, desktopEngineView, noticeToast, parseDoor, statusView }
 import { restartDesktopEngine } from '../../core/desktopEngine';
 import { inWebCore } from '../../core/coreSwitch';
 import { READ_ONLY } from '../../core/web/webDoor';
+import { FAILURE_WORDS, failureKind, failuresClaimed, grantCommand } from '../../core/corePictures';
 import './CoreStatusHost.css';
 
 export function CoreStatusHost() {
@@ -35,12 +36,21 @@ export function CoreStatusHost() {
         if (!binding) return undefined;
         return binding.onNotice((notice) => {
             if (notice.level === 'refused' && notice.text.includes(READ_ONLY)) return;
+            // A Picture card on screen says its node's failures, and a refused generator, itself.
+            if (failuresClaimed(notice.node) && (notice.level === 'failed' || (notice.level === 'refused' && failureKind(notice.text) === 'grant'))) return;
             const shown = noticeToast(notice);
             if (!shown) return;
             const show = shown.kind === 'error' ? toast.error : toast.warning;
-            show(shown.title, { id: shown.id, description: shown.description, duration: 6000 });
+            // A worker not allowed yet (a generator added from the menu): the command to allow it, one press away.
+            const command = notice.level === 'refused' && failureKind(notice.text) === 'grant' ? grantCommand(notice.text, undefined, engine?.patch) : null;
+            show(command ? FAILURE_WORDS.grant : shown.title, {
+                id: shown.id,
+                description: shown.description,
+                duration: command ? 12000 : 6000,
+                ...(command ? { action: { label: 'Copy command', onClick: () => void navigator.clipboard?.writeText(command).catch(() => undefined) } } : {}),
+            });
         });
-    }, [binding]);
+    }, [binding, engine?.patch]);
 
     const start = (safe: boolean) => {
         restartDesktopEngine(undefined, safe).catch((error: unknown) => {

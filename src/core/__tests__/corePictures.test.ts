@@ -1,0 +1,236 @@
+/**
+ * Pictures on the core: reading `pixels`, knowing a generator by its ports,
+ * the shapes, the failures in a few words, and the feed that keeps a picture
+ * fresh without a blind timer.
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import {
+    familyOf,
+    failureKind,
+    failureOf,
+    failureReason,
+    generatorKinds,
+    generatorOf,
+    generatorShowsInput,
+    grantCommand,
+    moreInputs,
+    nodeOfOp,
+    parsePixels,
+    shapeOfSize,
+    shapeOfText,
+    shapeSize,
+    upstreamOf,
+} from '../corePictures';
+import { PictureFeed, SETTLE_AGAIN_MS } from '../corePictureFeed';
+import { hiddenInputCount, inputShown } from '../shownInputs';
+import { docFromLines, type Kind, type KindPort } from '../protocol';
+import type { CoreAnswer } from '../CoreSession';
+import shipped from './fixtures/kinds.json';
+
+const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+const text = (name: string, value = ''): KindPort => ({ name, flow: 'value', type: 'text', default: value });
+const picture = (name: string): KindPort => ({ name, flow: 'value', type: 'picture', default: null });
+const number = (name: string, value = 0): KindPort => ({ name, flow: 'value', type: 'number', default: value });
+
+/** A kind on the generator contract (plan section 1), as `picture.codex` will be. */
+const CODEX: Kind = {
+    id: 'picture.codex',
+    dir: null,
+    clock: 'job',
+    worker: 'python3 worker.py',
+    allowed: true,
+    in: [text('prompt'), picture('image'), picture('image2'), picture('image3'), picture('image4'), text('shape', 'square'), number('take', 1), text('model', 'gpt-image-2')],
+    out: [picture('picture'), text('said'), number('busy'), number('progress')],
+};
+
+const pixelsOf = (width: number, height: number, fill: number) => Buffer.from(new Uint8Array(width * height * 4).fill(fill)).toString('base64');
+
+describe('reading pixels', () => {
+    it('reads a picture, an empty one, and refuses one that does not add up', () => {
+        const read = parsePixels(`gen.picture 2x1 ${pixelsOf(2, 1, 7)}`);
+        expect(read).toMatchObject({ width: 2, height: 1 });
+        expect(read !== 'empty' && read !== null && Array.from(read.rgba)).toEqual([7, 7, 7, 7, 7, 7, 7, 7]);
+        expect(parsePixels('gen.picture 0x0')).toBe('empty');
+        expect(parsePixels(`gen.picture 3x1 ${pixelsOf(2, 1, 7)}`)).toBeNull();
+        expect(parsePixels('gen.picture big')).toBeNull();
+    });
+
+    it('marks two pictures apart, and the same one alike', () => {
+        const a = parsePixels(`g.picture 2x2 ${pixelsOf(2, 2, 1)}`);
+        const b = parsePixels(`g.picture 2x2 ${pixelsOf(2, 2, 2)}`);
+        const again = parsePixels(`g.picture 2x2 ${pixelsOf(2, 2, 1)}`);
+        if (!a || a === 'empty' || !b || b === 'empty' || !again || again === 'empty') throw new Error('not read');
+        expect(a.mark).not.toBe(b.mark);
+        expect(a.mark).toBe(again.mark);
+    });
+});
+
+describe('generators, by their ports', () => {
+    it('knows the shipped ones and the contract, and nothing else', () => {
+        expect(generatorOf(KINDS.get('picture.openai'))).toMatchObject({ job: true, take: { name: 'take' }, width: { name: 'width' } });
+        expect(generatorOf(KINDS.get('picture.comfyui'))).toMatchObject({ again: { name: 'seed' }, images: [{ name: 'image' }] });
+        const codex = generatorOf(CODEX)!;
+        expect(codex.shape?.name).toBe('shape');
+        expect(codex.width).toBeUndefined();
+        expect(codex.said?.name).toBe('said');
+        expect(codex.images.map((port) => port.name)).toEqual(['image', 'image2', 'image3', 'image4']);
+        expect([...codex.drawn].sort()).toEqual(['prompt', 'shape', 'take']);
+        for (const id of ['picture.plasma', 'picture.fill', 'picture.out', 'text.join', 'audio.sine']) expect(generatorOf(KINDS.get(id))).toBeNull();
+    });
+
+    it('keeps under More what the card does not draw', () => {
+        const openai = KINDS.get('picture.openai')!;
+        expect(moreInputs(openai, generatorOf(openai)!).map((port) => port.name)).toEqual(['model', 'url', 'wait']);
+        expect(moreInputs(CODEX, generatorOf(CODEX)!).map((port) => port.name)).toEqual(['model']);
+    });
+
+    it('shows only the reference pictures as sockets until one is wired', () => {
+        const comfy = KINDS.get('picture.comfyui')!;
+        const read = () => undefined;
+        expect(generatorShowsInput(generatorOf(comfy)!, 'image')).toBe(true);
+        expect(inputShown(comfy.id, 'gen', 'image', read, comfy)).toBe(true);
+        expect(inputShown(comfy.id, 'gen', 'prompt', read, comfy)).toBe(false);
+        expect(inputShown(comfy.id, 'gen', 'steps', read, comfy)).toBe(false);
+        expect(hiddenInputCount(comfy.id, [], comfy)).toBe(comfy.in.length - 1);
+        expect(hiddenInputCount(comfy.id, ['prompt'], comfy)).toBe(comfy.in.length - 2);
+        // A kind that is not a generator keeps showing every input.
+        expect(inputShown('picture.plasma', 'p', 'seed', read, KINDS.get('picture.plasma'))).toBe(true);
+    });
+
+    it('lists the generators by family, and names each as a person knows it', () => {
+        expect(generatorKinds([...KINDS.values(), CODEX]).map((kind) => kind.id)).toEqual(['picture.codex', 'picture.comfyui', 'picture.openai']);
+        expect(familyOf('picture.codex').name).toBe('ChatGPT');
+        expect(familyOf('picture.banana').name).toBe('Gemini');
+        expect(familyOf('picture.comfyui').name).toBe('ComfyUI');
+        expect(familyOf('picture.openai').name).toBe('Images API');
+        expect(familyOf('my.painter')).toEqual({ name: 'Painter', glyph: 'frame' });
+    });
+});
+
+describe('shape', () => {
+    it('gives a width-and-height kind its sizes from its default', () => {
+        const openai = generatorOf(KINDS.get('picture.openai'))!;
+        expect(shapeSize(openai, 'square')).toEqual({ width: 1024, height: 1024 });
+        expect(shapeSize(openai, 'wide')).toEqual({ width: 1536, height: 1024 });
+        expect(shapeSize(openai, 'tall')).toEqual({ width: 1024, height: 1536 });
+        const comfy = generatorOf(KINDS.get('picture.comfyui'))!;
+        expect(shapeSize(comfy, 'wide')).toEqual({ width: 768, height: 512 });
+        expect(shapeSize(generatorOf(CODEX)!, 'wide')).toBeNull();
+    });
+
+    it('reads a shape back from a size or a text', () => {
+        expect(shapeOfSize(1536, 1024)).toBe('wide');
+        expect(shapeOfSize(1024, 1536)).toBe('tall');
+        expect(shapeOfSize(1024, 1080)).toBe('square');
+        expect(shapeOfText('wide')).toBe('wide');
+        expect(shapeOfText('9:16')).toBe('tall');
+        expect(shapeOfText('nonsense')).toBeNull();
+    });
+});
+
+describe('failures in a few words', () => {
+    it('reads the engine\'s reasons loosely', () => {
+        expect(failureKind("kind 'picture.comfyui' is run by a program on this computer ('python3 worker.py') and needs: net. If you trust this version of it, allow it with: oj grant picture.comfyui")).toBe('grant');
+        expect(failureKind('the service says to slow down or that the account has no credit (HTTP 429): You exceeded your current quota.')).toBe('limit');
+        expect(failureKind("You've hit your usage limit. Try again at 4:12 PM.")).toBe('limit');
+        expect(failureKind('the service refused the key in OPENAI_API_KEY (HTTP 401): Incorrect API key provided.')).toBe('signin');
+        expect(failureKind('set OPENAI_API_KEY to your key for the service before running oj')).toBe('signin');
+        expect(failureKind('Not logged in. Run codex login.')).toBe('signin');
+        expect(failureKind('cannot reach the images service at http://127.0.0.1:9')).toBe('failed');
+    });
+
+    it('says the reason without what the card already says', () => {
+        const line = "node 'gen' failed a job: the worker failed: the service refused the request (HTTP 400): bad";
+        expect(failureOf(line, 'gen')).toBe(true);
+        expect(failureOf(line, 'ge')).toBe(false);
+        expect(failureReason(line)).toBe('the service refused the request (HTTP 400): bad');
+    });
+
+    it('gives the grant command, with the patch when it is known', () => {
+        const why = 'If you trust this version of it, allow it with: oj grant picture.comfyui';
+        expect(grantCommand(why)).toBe('oj grant picture.comfyui');
+        expect(grantCommand(why, undefined, '/home/me/My Songs/a.oj')).toBe('oj grant picture.comfyui "/home/me/My Songs/a.oj"');
+        expect(grantCommand('refused', 'picture.codex', '/p/a.oj')).toBe('oj grant picture.codex /p/a.oj');
+        expect(grantCommand('refused')).toBeNull();
+    });
+});
+
+describe('where a picture comes from', () => {
+    it('follows wires upstream and names the node of an op', () => {
+        const patch = docFromLines(['node a text.join', 'node b picture.openai', 'node c picture.out', 'node d audio.sine', 'wire a.text -> b.prompt', 'wire b.picture -> c.picture']);
+        expect([...upstreamOf(patch, 'c')].sort()).toEqual(['a', 'b', 'c']);
+        expect(upstreamOf(patch, 'd')).toEqual(new Set(['d']));
+        expect(nodeOfOp({ op: 'set', ref: 'b.prompt' })).toBe('b');
+        expect(nodeOfOp({ op: 'kind', id: 'b' })).toBe('b');
+        expect(nodeOfOp({ op: 'wire', to: 'c.picture' })).toBe('c');
+    });
+});
+
+describe('the picture feed', () => {
+    /** A session whose `pixels` answers come from a list, each when the test lets it. */
+    function fakeSession(answers: string[]) {
+        const asked: string[] = [];
+        const request = vi.fn(async (line: string): Promise<CoreAnswer> => {
+            asked.push(line);
+            const next = answers.shift() ?? answers[answers.length - 1] ?? 'gen.picture 0x0';
+            return { ok: true, lines: [{ head: 'pixels', rest: next }], reasons: [] };
+        });
+        return { request, asked };
+    }
+
+    it('asks for the side it was given, and keeps the last picture through an empty answer', async () => {
+        const session = fakeSession([`gen.picture 1x1 ${pixelsOf(1, 1, 9)}`, 'gen.picture 0x0']);
+        const feed = new PictureFeed(session, 'gen.picture', 640);
+        expect(await feed.refresh()).toBe('changed');
+        expect(session.asked).toEqual(['pixels gen.picture 640']);
+        expect(feed.get()).toMatchObject({ holds: 'picture', version: 1, waitingSince: null });
+        expect(await feed.refresh()).toBe('empty');
+        expect(feed.get().picture?.width).toBe(1);
+        expect(feed.get().holds).toBe('empty');
+    });
+
+    it('settles after an edit: once more when the first answer is the old picture', async () => {
+        vi.useFakeTimers();
+        try {
+            const old = `gen.picture 1x1 ${pixelsOf(1, 1, 1)}`;
+            const session = fakeSession([old, old, `gen.picture 1x1 ${pixelsOf(1, 1, 2)}`]);
+            const feed = new PictureFeed(session, 'gen.picture', 640);
+            await feed.refresh();
+            const settled = feed.settle();
+            await vi.advanceTimersByTimeAsync(SETTLE_AGAIN_MS + 1);
+            expect(await settled).toBe('changed');
+            expect(session.request).toHaveBeenCalledTimes(3);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('asks once for refreshes that come while one waits, and says since when it waits', async () => {
+        let release: () => void = () => {};
+        const request = vi.fn((): Promise<CoreAnswer> => new Promise((resolve) => {
+            release = () => resolve({ ok: true, lines: [{ head: 'pixels', rest: 'gen.picture 0x0' }], reasons: [] });
+        }));
+        const feed = new PictureFeed({ request }, 'gen.picture', 256);
+        const first = feed.refresh();
+        await Promise.resolve();
+        expect(feed.get().waitingSince).not.toBeNull();
+        const second = feed.refresh();
+        const third = feed.refresh();
+        expect(second).toBe(third);
+        release();
+        await first;
+        await Promise.resolve();
+        release();
+        await second;
+        expect(request).toHaveBeenCalledTimes(2);
+        expect(feed.get().waitingSince).toBeNull();
+    });
+
+    it('shows a picture a face had before at once, from what the session kept', async () => {
+        const session = fakeSession([`gen.picture 1x1 ${pixelsOf(1, 1, 5)}`]);
+        await new PictureFeed(session, 'gen.picture', 640).refresh();
+        expect(new PictureFeed(session, 'gen.picture', 640).get().picture?.width).toBe(1);
+        expect(new PictureFeed(fakeSession([]), 'gen.picture', 640).get().picture).toBeNull();
+    });
+});

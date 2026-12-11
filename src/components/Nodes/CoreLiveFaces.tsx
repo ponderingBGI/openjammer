@@ -40,6 +40,7 @@ import { formatDb, meterScale } from '../../utils/meterScale';
 import { ControllerPanel } from './CoreControllerPanel';
 import { SamplerPanel } from './CoreSamplerPanel';
 import { VoicePicker } from './CoreVoicePicker';
+import { PictureOutPanel } from './CorePicture';
 import './RecorderNode.css';
 import './MicrophoneNode.css';
 import './SamplerNode.css';
@@ -550,6 +551,8 @@ export function CoreLivePanel({ kind, node, plugin = false }: { kind: string; no
             return <RecorderPanel node={node} />;
         case 'audio.looper':
             return <LooperPanel node={node} />;
+        case 'picture.out':
+            return <PictureOutPanel node={node} />;
         default:
             return null;
     }

@@ -147,6 +147,25 @@ describe('CoreSession', () => {
         expect((await session.edit(['watch lfo.value'])).reasons[0]).toMatch(/not an op/);
     });
 
+    it('sends the lines of an edit together when asked, and still takes all of it back on a refusal', async () => {
+        const engine = new FakeEngine();
+        engine.refuse.add('set out.audio 1');
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const door = engine.doors[0]!;
+        door.heard.length = 0;
+        // Every line is on its way before the first answer is read.
+        const asking = session.edit(['set lfo.rate 2', 'set lfo.depth 3'], undefined, { together: true });
+        expect(door.heard).toEqual(['set lfo.rate 2', 'set lfo.depth 3']);
+        expect(await asking).toEqual({ ok: true, undo: ['unset lfo.depth', 'unset lfo.rate'], reasons: [] });
+
+        door.heard.length = 0;
+        const refused = await session.edit(['set lfo.rate 7', 'set out.audio 1', 'set lfo.depth 9'], undefined, { together: true });
+        expect(refused).toMatchObject({ ok: false, reasons: ['set out.audio 1 is not allowed'] });
+        // The line after the refused one was heard and taken: it goes back too, last first.
+        expect(door.heard).toEqual(['set lfo.rate 7', 'set out.audio 1', 'set lfo.depth 9', 'unset lfo.depth', 'unset lfo.rate']);
+    });
+
     it('hands on what the engine says to everyone', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
