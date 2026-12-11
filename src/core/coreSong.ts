@@ -1174,14 +1174,20 @@ export function attachCoreSong(session: CoreSession): () => void {
         if (!changed) return;
         adopting = true;
         try {
-            const tracks = arr.tracks.map((track) => ({ ...track, ref: refs.get(track.id) ?? track.ref }));
+            // A track whose ref stays is the same object: what shows it is not drawn again.
+            const tracks = arr.tracks.map((track) => {
+                const ref = refs.get(track.id) ?? track.ref;
+                return ref === track.ref ? track : { ...track, ref };
+            });
             // A lane of a track's gain or pan is addressed by the track's ref, which follows its instrument.
             const lanes = laneRefsToFollow({ ...arr, tracks });
+            const moved = (track: ArrangementTrack) => track.automation?.some((lane) => lane.id && lanes.has(lane.id));
+            // Only refs and the graph change: the arrangement is taken as it is, not normalized again.
             store.getState().adoptArrangement({
                 ...arr,
                 graph: next.graph,
-                tracks: lanes.size ? tracks.map((track) => (track.automation ? { ...track, automation: track.automation.map((lane) => (lane.id && lanes.has(lane.id) ? { ...lane, ref: lanes.get(lane.id)! } : lane)) } : track)) : tracks,
-            });
+                tracks: lanes.size ? tracks.map((track) => (moved(track) ? { ...track, automation: track.automation!.map((lane) => (lane.id && lanes.has(lane.id) ? { ...lane, ref: lanes.get(lane.id)! } : lane)) } : track)) : tracks,
+            }, { asIs: true });
         } finally {
             adopting = false;
         }

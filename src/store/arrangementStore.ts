@@ -513,9 +513,12 @@ export interface ArrangementStore {
      * its file on disk), keeping the transport and the history. It is not an
      * edit here, so it records nothing; an undo after it undoes this page's
      * own last edit. Refused (false) while a gesture is open: the caller
-     * offers it again once the gesture closes.
+     * offers it again once the gesture closes. `asIs`: `arr` is this store's
+     * arrangement with only what tracks and lanes lead to changed (their refs,
+     * the graph), so it is taken as it is: not normalized again, which copies
+     * every note of every source.
      */
-    adoptArrangement: (arr: Arrangement) => boolean;
+    adoptArrangement: (arr: Arrangement, options?: { asIs?: boolean }) => boolean;
     /** Apply one verb or an atomic batch. Preview applications are transient; the
      * next non-preview application commits one history entry and re-anchors once. */
     apply: (verb: Verb | Verb[], options?: { preview?: boolean; surface?: Extract<SurfaceId, 'arrangement' | 'pianoroll'> }) => ArrangementApplyResult;
@@ -842,12 +845,12 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             return { status: 'applied' };
         },
 
-        adoptArrangement: (arr) => {
+        adoptArrangement: (arr, options) => {
             if (gestureDepth > 0 || previewBase) return false;
-            const normalized = normalizeArrangement(arr);
+            const normalized = options?.asIs ? arr : normalizeArrangement(arr);
             // Ids another client minted are past the counter here too: a
             // song from the engine carries no counter of its own.
-            idCounter = Math.max(idCounter, seedCounter(normalized), counterPast(normalized));
+            if (!options?.asIs) idCounter = Math.max(idCounter, seedCounter(normalized), counterPast(normalized));
             // Where the playhead is, read on the tempo map it was heard on.
             const playing = get().isPlaying;
             const tick = playing ? get().currentTick() : 0;
