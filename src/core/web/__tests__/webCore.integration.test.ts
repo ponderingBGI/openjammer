@@ -387,6 +387,24 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         expect(soundsOf(engine)).toEqual([]);
     });
 
+    it('reads a WAV file whose chunk sizes are near 4 GB without stopping, in the engine that decodes', async () => {
+        // A page's `usize` is 32 bits: a chunk size near 2^32 must neither wrap the data's end nor the reader's place.
+        const wav = (chunks: number[]) => new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([0, 0, 0, 0], [...'WAVE'].map((c) => c.charCodeAt(0)), chunks));
+        const id = (name: string) => [...name].map((c) => c.charCodeAt(0));
+        const u32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+        const fmt = [...id('fmt '), ...u32(16), 1, 0, 1, 0, ...u32(48000), ...u32(96000), 2, 0, 16, 0];
+        const decoder = new WebEngine((await (staged ??= loadBundle('staged:/', 'wobble', files))).engine.slice(0));
+        const long = wav([...fmt, ...id('data'), ...u32(0xffffffff), 0, 64, 0, 192]);
+        const read = decoder.decode(await sha256Hex(long), long);
+        if ('why' in read) throw new Error(read.why);
+        expect(Array.from(read.sound.samples)).toEqual([0.5, -0.5]);
+        const junk = wav([...id('JUNK'), ...u32(0xfffffff8)]);
+        expect(decoder.decode(await sha256Hex(junk), junk)).toHaveProperty('why');
+        // The engine still decodes after both.
+        const take = tone();
+        expect(decoder.decode(await sha256Hex(take), take)).toHaveProperty('sound');
+    });
+
     it('brings the old song in as a project whose samples come with it, and opens it running', async () => {
         const old = JSON.parse(readFileSync(join(process.cwd(), 'src/core/__tests__/fixtures/old/everything.project.openjammer'), 'utf8')) as { name: string; graph: { nodes: unknown[]; edges: unknown[] } };
         const keys: Record<string, string> = {

@@ -26,7 +26,9 @@ pub fn parse(bytes: &[u8]) -> Result<Sound, String> {
     }
     let (mut format, mut channels, mut rate, mut bits) = (0, 0, 0, 0);
     let mut at = 12;
-    while at + 8 <= bytes.len() {
+    // Sizes are 32-bit, and so is a page's `usize`: every step past a chunk
+    // is checked, so a size near 4 GB can neither wrap the slice nor the cursor.
+    while bytes.len().saturating_sub(at) >= 8 {
         let size = word(at + 4).unwrap_or(0) as usize;
         let body = at + 8;
         match &bytes[at..at + 4] {
@@ -43,7 +45,7 @@ pub fn parse(bytes: &[u8]) -> Result<Sound, String> {
                 if channels == 0 || rate == 0 {
                     return Err("a WAV file with no channels or no rate".into());
                 }
-                let data = &bytes[body..(body + size).min(bytes.len())];
+                let data = &bytes[body..body.saturating_add(size).min(bytes.len())];
                 let samples: Vec<f32> = match (format, bits) {
                     (1, 16) => data
                         .as_chunks::<2>()
@@ -75,7 +77,61 @@ pub fn parse(bytes: &[u8]) -> Result<Sound, String> {
             }
             _ => {}
         }
-        at = body + size + (size & 1);
+        at = match body.checked_add(size).and_then(|end| end.checked_add(size & 1)) {
+            Some(next) => next,
+            None => return Err("a WAV chunk that runs past the end of what can be read".into()),
+        };
     }
     Err("a WAV file with no sound in it".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    /// A WAV file's header, then the given chunks.
+    fn wav(chunks: &[u8]) -> Vec<u8> {
+        let mut bytes = b"RIFF\0\0\0\0WAVE".to_vec();
+        bytes.extend_from_slice(chunks);
+        bytes
+    }
+
+    fn chunk(id: &[u8; 4], size: u32, body: &[u8]) -> Vec<u8> {
+        let mut bytes = id.to_vec();
+        bytes.extend_from_slice(&size.to_le_bytes());
+        bytes.extend_from_slice(body);
+        bytes
+    }
+
+    fn fmt16() -> Vec<u8> {
+        let mut body = vec![];
+        body.extend_from_slice(&1u16.to_le_bytes());
+        body.extend_from_slice(&1u16.to_le_bytes());
+        body.extend_from_slice(&48000u32.to_le_bytes());
+        body.extend_from_slice(&96000u32.to_le_bytes());
+        body.extend_from_slice(&2u16.to_le_bytes());
+        body.extend_from_slice(&16u16.to_le_bytes());
+        chunk(b"fmt ", 16, &body)
+    }
+
+    #[test]
+    fn a_data_chunk_said_to_be_near_4_gb_runs_to_the_end_of_the_file() {
+        let mut bytes = wav(&fmt16());
+        bytes.extend(chunk(b"data", u32::MAX, &[0, 64, 0, 192]));
+        let sound = parse(&bytes).unwrap();
+        assert_eq!(sound.samples, vec![0.5, -0.5]);
+        // An empty data chunk is still a sound, of no frames.
+        let mut empty = wav(&fmt16());
+        empty.extend(chunk(b"data", 0, &[]));
+        assert!(parse(&empty).unwrap().samples.is_empty());
+    }
+
+    #[test]
+    fn a_chunk_said_to_be_near_4_gb_ends_the_reading() {
+        let bytes = wav(&chunk(b"JUNK", 0xffff_fff8, &[]));
+        assert!(parse(&bytes).is_err());
+        let mut odd = wav(&fmt16());
+        odd.extend(chunk(b"JUNK", u32::MAX, &[1, 2, 3]));
+        assert!(parse(&odd).is_err());
+    }
 }
