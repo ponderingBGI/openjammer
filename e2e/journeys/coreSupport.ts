@@ -85,21 +85,32 @@ export async function noFilesWarnings(page: Page): Promise<RegExp[]> {
 
 /**
  * The hint a browser gives when `index.html`'s preload of the Outfit font
- * goes unused: expected on a RELOADED page, and on no other. On a first load
- * the page draws Outfit from the preload and nothing is said. A reload (which
- * is how the page opens a project, `webCore.ts`) revalidates the preload, but
- * the face comes from the font the browser already holds in memory, so the
- * preload is never used and Chromium and Firefox each say so a few seconds
- * after load. Measured on Chromium: first load, preload 32 kB and no warning;
- * reload, preload 300 B and the warning.
+ * goes unused, in that browser's own words and only where it is expected:
+ *
+ * - Chromium and Firefox: on a RELOADED page only. On a first load the page
+ *   draws Outfit from the preload and nothing is said. A reload (which is how
+ *   the page opens a project, `webCore.ts`) revalidates the preload, but the
+ *   face comes from the font the browser already holds in memory, so the
+ *   preload goes unused and each says so a few seconds after load. Measured
+ *   on Chromium: first load, preload 32 kB and no warning; reload, preload
+ *   300 B and the warning.
+ * - WebKit: on any load. Playwright's WebKit keeps no page files, so its page
+ *   opens no project and never reloads, yet it warns on its first and only
+ *   load: it fetches the font twice, once for the preload and once for the
+ *   `@font-face` (32,292 B each in a CI trace, `navigation.type` `navigate`),
+ *   so the preload it fetched is never the one used.
  */
-export async function reloadFontWarnings(page: Page): Promise<RegExp[]> {
+export async function fontPreloadWarnings(page: Page): Promise<RegExp[]> {
+    const browser = page.context().browser()?.browserType().name();
+    if (browser === 'webkit') {
+        return [/^The resource \S+\/fonts\/outfit-variable\.woff2 was preloaded using link preload but not used within a few seconds from the window's load event\. Please make sure it wasn't preloaded for nothing\.$/];
+    }
     const reloaded = await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload');
     if (!reloaded) return [];
-    return [
-        /^The resource \S+\/fonts\/outfit-variable\.woff2 was preloaded using link preload but not used within a few seconds from the window's load event\./,
-        /^\[JavaScript Warning: "The resource at “\S+\/fonts\/outfit-variable\.woff2” preloaded with link preload was not used within a few seconds\./,
-    ];
+    if (browser === 'firefox') {
+        return [/^\[JavaScript Warning: "The resource at “\S+\/fonts\/outfit-variable\.woff2” preloaded with link preload was not used within a few seconds\./];
+    }
+    return [/^The resource \S+\/fonts\/outfit-variable\.woff2 was preloaded using link preload but not used within a few seconds from the window's load event\./];
 }
 
 /** Skip a journey about what the page keeps in a browser that lets it keep nothing. */
