@@ -448,8 +448,11 @@ export function SamplePanel({ node }: { node: GraphNode }) {
     const binding = useCoreRuntime((state) => state.binding);
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const crop: Crop = { start: numberOf(node, 'start', 0), end: numberOf(node, 'end', 1) };
-    // Both edges in one edit, so one undo puts the crop back.
-    const setCrop = (next: Crop) => updateNodeData<NodeData>(node.id, { start: next.start, end: next.end });
+    // The edges that moved, in one edit, so one undo puts the crop back.
+    const setCrop = (next: Crop) => updateNodeData<NodeData>(node.id, {
+        ...(next.start !== crop.start ? { start: next.start } : {}),
+        ...(next.end !== crop.end ? { end: next.end } : {}),
+    });
     const constant = String((node.data as Record<string, unknown>).sample ?? '');
     const ref = parseBlobRef(constant);
     const missing = useCoreLive((state) => (ref ? state.missing.get(ref.hash) : undefined));
