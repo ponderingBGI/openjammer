@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { assertMusicalDuration, type DecodedWav } from '../helpers/audio';
-import { completeOnboarding, onboardingOverlay, settleField, type BootOptions } from './support';
+import { onboardingOverlay, settleField, type BootOptions, type OnboardingChoice } from './support';
 
 /**
  * The journeys on the NEW core, in a page: what a browser opens with no
@@ -209,6 +209,21 @@ export async function openEmptyCoreProject(page: Page): Promise<void> {
 export async function bootCoreFirstRun(page: Page): Promise<void> {
     await bootCore(page, { firstRun: true, skipOnboarding: false, project: 'empty' });
     await expect(onboardingOverlay(page)).toHaveCount(1, { timeout: 30_000 });
+}
+
+/**
+ * Walk the real first run to the end, pointer-first, and wait for its rig to
+ * land in the engine's patch (the canvas shows the patch's nodes). The old
+ * engine's helper waits for its own canvas instead.
+ */
+export async function completeOnboarding(page: Page, choice: OnboardingChoice = {}): Promise<void> {
+    const { exp = 'Years of it', goal = 'Build a beat', theme = 'light' } = choice;
+    await expect(onboardingOverlay(page)).toHaveCount(1);
+    await page.getByRole('button', { name: exp, exact: false }).click();
+    await page.getByRole('button', { name: goal, exact: false }).click();
+    await page.locator(`.ob-swatch--${theme}`).click();
+    await expect(page.locator('.ob-card')).toHaveCount(0);
+    await expect(page.locator('[data-canvas-node-root]')).not.toHaveCount(0, { timeout: 30_000 });
 }
 
 /** A new visitor straight onto a canvas whose rig came from the first run's answers. */
