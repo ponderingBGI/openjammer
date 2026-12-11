@@ -45,6 +45,7 @@ export const HINTS = {
     arrangementFollow: { hint: 'Follow', keys: 'F', explain: 'Keeps the playhead in view while it plays.' },
     arrangementSections: { hint: 'Sections', explain: 'Double-click to rename. Alt+double-click to add a marker.' },
     laneQuantize: { hint: 'Quantize', explain: 'Snaps the selected notes to the grid.' },
+    laneNoTarget: { hint: 'Nothing to move', explain: 'This lane names a control the patch does not have. Pick one.' },
     rollZoomOut: { hint: 'Zoom out', keys: 'Ctrl+Wheel' },
     rollZoomIn: { hint: 'Zoom in', keys: 'Ctrl+Wheel' },
     rollGrid: { hint: 'Quantize grid' },

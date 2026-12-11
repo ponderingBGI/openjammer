@@ -367,9 +367,20 @@ impl Session {
                 let kind = self.main.patch.node(&node).map(|n| n.kind.as_str());
                 match kind {
                     Some("keys.in" | "midi.in") => {}
+                    // A track sounds the note on its instrument: a person
+                    // hears what they draw. Not recorded, not kept.
+                    Some(oj_timeline::TRACK_KIND) => {
+                        if when != oj_notes::When::Now {
+                            return Err(vec!["a track sounds a note at once: no at=".into()]);
+                        }
+                        let event = play.key_event();
+                        let event = event.ok_or_else(|| vec![oj_notes::TRACK_NOTES.to_string()])?;
+                        self.stage.audition(&node, event).map_err(|why| vec![why])?;
+                        return Ok(Vec::new());
+                    }
                     Some(kind) => {
                         return Err(vec![format!(
-                            "node '{node}' is of the kind '{kind}': notes are played to a keys.in or a midi.in"
+                            "node '{node}' is of the kind '{kind}': notes are played to a keys.in, a midi.in or a timeline.track"
                         )])
                     }
                     None => return Err(vec![format!("there is no node '{node}'")]),
@@ -1192,7 +1203,7 @@ mod tests {
         // Only a node that takes notes takes them.
         assert!(s
             .say("note out on 60", 0)
-            .contains("notes are played to a keys.in or a midi.in"));
+            .contains("notes are played to a keys.in, a midi.in or a timeline.track"));
         assert!(s
             .say("note gone on 60", 0)
             .contains("there is no node 'gone'"));
@@ -1837,6 +1848,45 @@ mod tests {
             again.contains("took bass take1001-1.clip take1001-1"),
             "{again}"
         );
+    }
+
+    #[test]
+    fn a_note_sent_to_a_track_sounds_on_its_instrument_and_is_not_recorded() {
+        let mut s = song_session();
+        assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
+        let wired = "node clock ctl.transport autoplay=0\nnode bass timeline.track\n\
+                     node synth synth\nwire clock.beat -> bass.clock\n\
+                     wire bass.notes -> synth.notes";
+        assert_eq!(s.say(&format!("load\n{wired}"), 0), "ok");
+        assert!(s
+            .say("song load\nnode song song ppq=960\nnode bass track", 0)
+            .ends_with("ok"));
+        // Even while the song records: an audition is heard, not taken.
+        assert_eq!(s.say("record on", 1_000), "record on\nok");
+        block(&mut s);
+        assert_eq!(s.say("note bass on 60 0.4", 0), "ok");
+        for _ in 0..4 {
+            block(&mut s);
+        }
+        // The synth holds it: when the wire goes, the synth is given its off.
+        let unwired = wired.replace("\nwire bass.notes -> synth.notes", "");
+        assert_eq!(s.say(&format!("load\n{unwired}"), 0), "ok");
+        s.run(BLOCK);
+        let due = s.stage().due("synth", 0);
+        assert_eq!(due.len(), 1, "{due:?}");
+        assert_eq!((due[0].data[0] >> 8) & 0x7f, 60, "{due:?}");
+        while s.stage().todo().is_some() {}
+        assert_eq!(s.say(&format!("load\n{wired}"), 0), "ok");
+        assert_eq!(s.say("note bass on 62 0.4", 0), "ok");
+        block(&mut s);
+        assert_eq!(s.say("note bass off 62", 0), "ok");
+        block(&mut s);
+        assert_eq!(s.say("record off", 0), "record off\nok");
+        assert_eq!(s.say("takes", 0), "ok", "nothing was taken");
+        assert!(!s.say("song", 0).contains("take"));
+        // Only a key on or off, heard at once.
+        assert!(s.say("note bass cc 1 0.5", 0).contains("on <key>"));
+        assert!(s.say("note bass on 60 at=9", 0).contains("at once"));
     }
 
     #[test]

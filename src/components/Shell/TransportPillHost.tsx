@@ -296,6 +296,15 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
     const spaceHint =
         surface === 'arrangement' || (surface === 'canvas' && currentMode === 1) ? 'space' : undefined;
 
+    /*
+     * On the core Record asks the engine to record, then to play; the engine
+     * takes notes into the take only once its transport rolls. Until it says
+     * so the button is not yet Stop recording, so no one plays into a take
+     * that is not listening, and a press then does nothing: the start is on
+     * its way (Escape still stops it).
+     */
+    const recordStarting = core && isRecording && transportPending === 'play';
+
     const punch = arrangement?.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
     const outsidePunch = punchRecordState(punchEnabled, punch, playheadTick) === 'outside';
 
@@ -357,11 +366,13 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
                 record={
                     arrangement
                         ? {
-                              recording: isRecording,
+                              recording: isRecording && !recordStarting,
                               disabled: armedTrackIds.length === 0 && !isRecording,
                               disabledReason: 'Arm a track first — open the arrangement with Tab',
                               outsidePunch,
-                              onToggle: () => void useArrangementStore.getState().record(),
+                              onToggle: () => {
+                                  if (!recordStarting) void useArrangementStore.getState().record();
+                              },
                           }
                         : undefined
                 }

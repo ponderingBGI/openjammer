@@ -1117,6 +1117,21 @@ impl Conductor {
         }
     }
 
+    /// Sound a note on the instrument the track node `node` plays, from the
+    /// first frame of the next block it runs: a person hearing a note of the
+    /// track as they draw or click it. It is given on as a note played into
+    /// the track is, and never recorded, armed or not. Its end is said the
+    /// same way; a track taken away lets go of it ([`Conductor::held`]).
+    /// `event` is a note on or off. Refused for a node that plays no track.
+    pub fn audition(&mut self, node: &str, mut event: Event) -> Result<(), String> {
+        let Some(player) = self.players.iter_mut().find(|p| p.node == node) else {
+            return Err(format!("node '{node}' plays no track of the song yet"));
+        };
+        event.frame = 0;
+        player.hear(event);
+        Ok(())
+    }
+
     /// The notes the track node `node` holds on, or will let go of in a
     /// block to come, its own and those played into it, each as the event
     /// on frame 0 that lets go of it: what an instrument it led to still

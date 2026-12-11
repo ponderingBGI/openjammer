@@ -181,6 +181,12 @@ export interface SongTransportDriver {
      * words for the player. Absent: sounds cannot be dropped in.
      */
     bringSound?: (what: { blob: string; name?: string } | { file: File }) => Promise<AudioSource | string>;
+    /**
+     * Sound a key on the instrument a track plays, or let it go: the piano
+     * roll's audition of a drawn or clicked note. Not recorded, not an edit.
+     * `velocity` is 0 to 127. Absent: the executor auditions.
+     */
+    audition?: (trackId: string, pitch: number, velocity: number, on: boolean) => void;
 }
 
 let songTransport: SongTransportDriver | null = null;
@@ -193,6 +199,11 @@ export function setSongTransportDriver(driver: SongTransportDriver | null): void
 /** Whether another transport than the executor plays the song (on the core). */
 export function songTransportDriven(): boolean {
     return songTransport !== null;
+}
+
+/** The song's transport's own audition of a key on a track, when it has one (on the core). */
+export function songTransportAudition(): SongTransportDriver['audition'] {
+    return songTransport?.audition;
 }
 
 /** Whether a sound can be dropped on a track: the song's transport takes one. */

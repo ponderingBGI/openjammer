@@ -24,6 +24,7 @@ import { toggleCoreSound, useCoreLive } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
 import { useCoreValue } from './useCoreValue';
 import { formatNumber, type CoreDoc } from './protocol';
+import { songTransportDriven, stopReturnsToOrigin, useArrangementStore } from '../store/arrangementStore';
 
 /** The kind that is a patch's clock of beats. */
 export const TRANSPORT_KIND = 'ctl.transport';
@@ -185,6 +186,10 @@ export function attachCoreTransport(session: CoreSession): () => void {
  * or pause it where it is; the first play of an engine started muted gives the
  * card the patch too, as the old pill's first press starts the sound and the
  * song together. Without one: hold or give back the sound, as before.
+ *
+ * With a song, the press after a pause goes back to where play started, as
+ * the arrangement's Space does (`stopReturnsToOrigin`, which the pill's glyph
+ * reads too); the press after that plays.
  */
 export function toggleCoreTransport(session: CoreSession | null): void {
     const view = useCoreTransport.getState();
@@ -194,6 +199,12 @@ export function toggleCoreTransport(session: CoreSession | null): void {
     }
     const node = view.node;
     const play = !transportRolling(view);
+    const song = songTransportDriven() ? useArrangementStore.getState() : null;
+    if (play && song && stopReturnsToOrigin(song)) {
+        song.stop();
+        return;
+    }
+    if (!play && song?.arrangement) useArrangementStore.setState({ returnToOriginArmed: true });
     if (play && useCoreLive.getState().audio?.muted) toggleCoreSound(session);
     const request = ++askedFor;
     useCoreTransport.setState({ asked: play });

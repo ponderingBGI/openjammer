@@ -59,7 +59,7 @@ import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, 
 import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
-import { blobName, parseBlobRef } from './coreLive';
+import { blobName, noteLine, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, dbFromGain, gainFromDb, mixChanged, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
 import { setTrackParamSource, trackParamsChanged } from '../song/automation';
@@ -70,6 +70,8 @@ export const TRACK_KIND = 'timeline.track';
 /** The voice and the output a track added on the core gets. */
 export const TRACK_VOICE_KIND = 'audio.poly';
 export const TRACK_OUT_KIND = 'audio.out';
+/** The filter a lane of a track's own strip may ask for (see `trackPatchLines`). */
+export const STRIP_FILTER_KIND = 'audio.filter';
 /** What records a track's sound. */
 export const RECORDER_KIND = 'audio.recorder';
 /** What a recorder hears: the sound card's input. */
@@ -569,6 +571,12 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
         const voice = freeId(patch, `${id}-voice`, taken);
         const pan = freeId(patch, `${id}-pan`, taken);
         const out = freeId(patch, `${id}-out`, taken);
+        // A lane of the track on `<track>-filter.<input>` asks for that filter
+        // on its strip, after the voice (a starter's lift: Paper Sketch).
+        const filter = `${id}-filter`;
+        const filtered = !patch.nodes.has(filter) && !taken.has(filter)
+            && (track.automation ?? []).some((lane) => lane.ref.startsWith(`${filter}.`));
+        if (filtered) taken.add(filter);
         lines.push(
             `node ${id} ${TRACK_KIND}`,
             `node ${voice} ${TRACK_VOICE_KIND}`,
@@ -576,7 +584,9 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             `node ${out} ${TRACK_OUT_KIND}`,
             `wire ${transport}.beat -> ${id}.clock`,
             `wire ${id}.notes -> ${voice}.notes`,
-            `wire ${voice}.audio -> ${pan}.audio`,
+            ...(filtered
+                ? [`node ${filter} ${STRIP_FILTER_KIND}`, `wire ${voice}.audio -> ${filter}.audio`, `wire ${filter}.audio -> ${pan}.audio`]
+                : [`wire ${voice}.audio -> ${pan}.audio`]),
             `wire ${pan}.audio -> ${out}.audio`,
             `wire ${id}.gain -> ${out}.volume`,
             `wire ${id}.muted -> ${out}.mute`,
@@ -1141,7 +1151,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         const arr = state.arrangement;
         if (!arr) return;
         // Played or paused by someone else (the top pill, another client): the arrangement follows.
-        if (rolling && !state.isPlaying && state.transportPending === null) store.setState({ isPlaying: true, playOriginTick: position * (arr.ppq ?? PPQ) });
+        if (rolling && !state.isPlaying && state.transportPending === null) store.setState({ isPlaying: true, playOriginTick: position * (arr.ppq ?? PPQ), returnToOriginArmed: false });
         // Held where someone else left it (a seek from another client, the place
         // it was in when this page came): the playhead shows it there.
         if (!rolling && !state.isPlaying && state.transportPending === null) {
@@ -1186,7 +1196,7 @@ export function attachCoreSong(session: CoreSession): () => void {
             if (!node) throw new Error('the patch has no ctl.transport: add one on the canvas, or add a track here and one is made');
             const ppq = arr.ppq ?? PPQ;
             const generation = ++playGeneration;
-            void session.transport(`seek ${formatNumber(tick / ppq)}`, node).then(() => {
+            void session.transport(`seek ${formatNumber(Math.round(tick) / ppq)}`, node).then(() => {
                 if (!disposed && generation === playGeneration) void session.transport('play', node);
             });
         },
@@ -1197,7 +1207,9 @@ export function attachCoreSong(session: CoreSession): () => void {
         },
         seek: (arr, tick) => {
             const node = transportNode();
-            if (node) void session.transport(`seek ${formatNumber(tick / (arr.ppq ?? PPQ))}`, node);
+            // Whole ticks, as the song keeps them: a tick that went through
+            // samples and back (a play's origin) is a hair off its own.
+            if (node) void session.transport(`seek ${formatNumber(Math.round(tick) / (arr.ppq ?? PPQ))}`, node);
         },
         loop: (arr, on) => {
             const node = transportNode();
@@ -1210,6 +1222,13 @@ export function attachCoreSong(session: CoreSession): () => void {
         },
         lacks: (feature) => CORE_SONG_LACKS[feature],
         bringSound: (what) => bringSound(session, what),
+        // The track's own node sounds the key on whatever it plays: the
+        // engine never records it, and it is no edit.
+        audition: (trackId, pitch, velocity, on) => {
+            const node = songId(trackId);
+            if (session.patch.nodes.get(node)?.kind !== TRACK_KIND) return;
+            void session.note(noteLine(node, on ? { what: 'on', key: pitch, velocity: velocity / 127 } : { what: 'off', key: pitch }));
+        },
         arm: (_arr, trackId, on, as) => {
             const node = songId(trackId);
             const there = session.patch.nodes.get(node);

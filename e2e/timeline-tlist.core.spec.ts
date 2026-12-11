@@ -575,13 +575,14 @@ test.describe('W6-E2E §4 — keyboard (core)', () => {
      * `src/components/__tests__/canvasLevelGrammar.test.tsx`.
      */
     test('T19b — Level grammar: canvas E enters the selected Song node', async ({ page }) => {
-        test.fixme(true, 'Product gap: the core has no Song node, and E on a track\'s timeline.track node does not open the arrangement');
         // On the core the song is the timeline beside the patch: there is no
         // Song node. What stands for it on the canvas is a track's node
         // (`timeline.track`), the node a track of the song plays through.
         await openCorePaperSketch(page);
         await showCanvas(page);
-        const track = (await snapshot(page) as { tracks: Array<{ ref: string }> }).tracks[0]!.ref;
+        // A track's `ref` is the instrument it plays; its own node is the timeline.track.
+        const track = (await askEngine(page, 'patch')).map((l) => /\bnode (\S+) timeline\.track\b/.exec(l)?.[1]).find(Boolean)!;
+        expect(track, 'the song has a timeline.track node').toBeTruthy();
         const node = page.locator(`[data-canvas-node-root="${track}"]`);
         await node.click({ position: { x: 40, y: 10 } });
         await page.keyboard.press('e');
@@ -781,12 +782,14 @@ test.describe('W6-E2E §7 — transport (core)', () => {
      * two clicks. Pinned in `src/store/__tests__/transportGesture.test.ts`.
      */
     test('T27 — Double-stop returns', async ({ page }) => {
-        test.fixme(true, 'Product gap: on the core the pill pauses and plays again; a second press does not return to where play started');
         await openCorePaperSketch(page);
         const ruler = page.locator('.arrangement-ruler-viewport');
         const rulerBox = (await ruler.boundingBox())!;
         const metrics = await fieldMetrics(page);
+        const parked = await playheadDisplay(page);
         await ruler.click({ position: { x: tickToX(metrics, 4 * metrics.ticksPerBar) - rulerBox.x, y: 50 } });
+        // On the core the readout is the engine's: the seek lands a block later.
+        await expect.poll(() => playheadDisplay(page), { timeout: 5_000 }).not.toBe(parked);
         const origin = await playheadDisplay(page);
 
         await focusArrangement(page);
