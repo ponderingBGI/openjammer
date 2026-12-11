@@ -71,6 +71,18 @@ export const pageKeepsFiles = (page: Page) =>
         && typeof FileSystemFileHandle !== 'undefined'
         && typeof (FileSystemFileHandle.prototype as unknown as { createWritable?: unknown }).createWritable === 'function');
 
+/**
+ * The warning a page that can keep no files gives, once, as it opens the
+ * example unsaved (`setSave` in `webCore.ts`, with `opfsStorage`'s reason):
+ * expected in such a browser, and in no other. Playwright's WebKit has no
+ * `navigator.storage.getDirectory` (the first reason); a browser with it but no
+ * `createWritable` gives the second.
+ */
+export async function noFilesWarnings(page: Page): Promise<RegExp[]> {
+    if (await pageKeepsFiles(page)) return [];
+    return [/^\[core\] this page cannot save its project: this browser (keeps no files for a page|cannot write a page’s files safely)$/];
+}
+
 /** Skip a journey about what the page keeps in a browser that lets it keep nothing. */
 export async function skipWithoutPageFiles(page: Page): Promise<void> {
     test.skip(!(await pageKeepsFiles(page)), 'this browser cannot write a page\'s files (no createWritable): the page plays unsaved, and this journey is about what it keeps');
