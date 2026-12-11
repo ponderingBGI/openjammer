@@ -1871,3 +1871,47 @@ fn moving_between_cards_loses_no_block_of_the_patch() {
     );
     serving.stop(&patch);
 }
+
+#[test]
+fn a_cropped_sample_plays_the_slice_of_the_whole_one_between_its_start_and_end() {
+    let scratch = Scratch::new("crop");
+    with_cue(&scratch);
+    // A second of stereo noise, kept beside the patch as the bytes it names.
+    let input = noise(48_000, 2);
+    let file = scratch.path("noise.wav");
+    oj::wav::write(Path::new(&file), &input, 2, 48_000).unwrap();
+    let bytes = std::fs::read(&file).unwrap();
+    let hash = oj::hash::hex(&oj::hash::of(&bytes));
+    let patch = scratch.path("p.oj");
+    std::fs::create_dir_all(format!("{patch}.blobs")).unwrap();
+    std::fs::write(Path::new(&format!("{patch}.blobs")).join(&hash), &bytes).unwrap();
+    // Both played from the cue at 0.1 s (frame 4800).
+    let render = |crop: &str| -> Vec<f32> {
+        scratch.write(
+            "p.oj",
+            &format!(
+                "node go test.cue at=0.1\nnode play audio.sample sample=blob:{hash} {crop}\nnode out audio.out\n\
+                 wire go.cue -> play.play\nwire play.audio -> out.audio\n"
+            ),
+        );
+        let out = scratch.path("out.wav");
+        let (ok, said) = oj(&["render", &patch, "--seconds", "1.5", "--out", &out]);
+        assert!(ok, "{said}");
+        let (channels, heard) = wav(&out);
+        assert_eq!(channels, 2);
+        heard
+    };
+    let whole = render("");
+    let cut = render("start=0.25 end=0.5");
+    // The whole one plays the file from the cue, sample for sample.
+    assert_eq!(&whole[2 * 4_800..2 * 52_800], &input[..]);
+    // The cropped one plays frames 12000 to 24000 of it from the cue: the
+    // same samples the whole one plays from 0.25 s after the cue.
+    assert_eq!(&cut[2 * 4_800..2 * 16_800], &whole[2 * 16_800..2 * 28_800]);
+    // Nothing before the cue, and nothing after the end.
+    assert!(cut[..2 * 4_800].iter().all(|s| *s == 0.0));
+    assert!(cut[2 * 16_800..].iter().all(|s| *s == 0.0));
+    // The defaults are the whole sample; an end at the start plays nothing.
+    assert_eq!(render("start=0 end=1"), whole);
+    assert!(render("start=0.5 end=0.5").iter().all(|s| *s == 0.0));
+}

@@ -98,6 +98,13 @@ impl Wav {
     }
 }
 
+/// The frames `start` to `end` mark, as parts of `frames`, the end not
+/// played.
+fn crop(frames: usize, start: f32, end: f32) -> (usize, usize) {
+    let at = |part: f32| ((part.clamp(0.0, 1.0) as f64 * frames as f64 + 0.5) as usize).min(frames);
+    (at(start), at(end))
+}
+
 pub fn process(state: &mut State, p: &Ports) {
     let bytes = p.bytes(IN_SAMPLE);
     let found = wav(bytes);
@@ -108,12 +115,19 @@ pub fn process(state: &mut State, p: &Ports) {
         Some(wav) => wav.rate as f64 / p.sample_rate as f64 * p.value(IN_SPEED) as f64,
         None => 0.0,
     };
+    // The part that plays, in frames of the file: `start` to `end` as parts
+    // of its length. An end at or before the start plays nothing.
+    let (first, last) = match &found {
+        Some(wav) => crop(wav.frames, p.value(IN_START), p.value(IN_END)),
+        // Bytes that come later play from a trigger that came before them.
+        None => (0, usize::MAX),
+    };
     let mut next = 0;
     for frame in 0..p.frames {
         // A trigger starts the sample again on its own frame.
         while next < events.len() && events[next].frame as usize <= frame {
-            state.at = 0.0;
-            state.playing = 1;
+            state.at = first as f64;
+            state.playing = u32::from(first < last);
             next += 1;
         }
         let Some(wav) = found.as_ref().filter(|_| state.playing == 1) else {
@@ -124,9 +138,10 @@ pub fn process(state: &mut State, p: &Ports) {
         };
         let whole = state.at as usize;
         let part = (state.at - whole as f64) as f32;
+        // Nothing past the end of the part is heard, even between two frames.
         let read = |channel: usize| {
             let a = wav.sample(bytes, whole, channel);
-            if part == 0.0 {
+            if part == 0.0 || whole + 1 >= last {
                 return a;
             }
             a + (wav.sample(bytes, whole + 1, channel) - a) * part
@@ -143,7 +158,7 @@ pub fn process(state: &mut State, p: &Ports) {
             }
         }
         state.at += step;
-        if state.at >= wav.frames as f64 {
+        if state.at >= last as f64 {
             state.playing = 0;
         }
     }
