@@ -86,7 +86,7 @@ export interface HubOptions {
 }
 
 /** The requests about blobs, answered aside: `song sound` reads bytes the project holds. */
-const ASIDE = /^(blobs|keep|blob|fetch|song sound)(\s|$)/;
+const ASIDE = /^(blobs|keep|blob|fetch|song\s+sound)(\s|$)/;
 
 /** The hashes of the `missing blob:` (or `missing sound:`) lines of an answer. */
 function missingIn(answer: string, what: 'blob' | 'sound'): string[] {
@@ -345,7 +345,10 @@ export class WebHub {
                 if (words.length === 1) return this.engine.say(line);
                 // A song is loaded whole only by the page, from its project.
                 if (words[1] === 'load') break;
-                return this.songEdit(line.slice('song '.length));
+                // What the song says of a sound is a question, not an edit: nothing is kept.
+                if (words[1] === 'sound') return this.engine.say(line);
+                // The op as the engine reads it, with no space before it, so the log can read it back.
+                return this.songEdit(line.replace(/^song\s+/, ''));
             case 'record':
                 return this.record(line, words.slice(1));
             case 'transport':

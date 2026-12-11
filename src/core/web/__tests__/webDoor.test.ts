@@ -457,6 +457,32 @@ describe('WebHub', () => {
         // What the song names counts as named, for the blobs listed and fetched.
         expect(contexts[0]!.patch).toBe('node a audio\n');
     });
+    it('reads `song sound` however it is spaced, and never keeps it as an edit of the song', async () => {
+        const hash = 'e'.repeat(64);
+        const kept: Stamped[] = [];
+        const lines: string[] = [];
+        const table = engine({ patch: 'ok', layout: 'ok', song: `sound ${hash} frames=1 rate=48000 channels=1 peaks="00"\nok`, missing: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s), aside: async (line) => (lines.push(line), { text: 'ok' }) });
+        const a = client(hub);
+        a.say(`song  sound ${hash}`);
+        a.say(`song\tsound ${hash}`);
+        await new Promise((done) => setTimeout(done, 0));
+        expect(lines).toEqual([`song  sound ${hash}`, `song\tsound ${hash}`]);
+        // With no desk to read bytes, it is a question for the engine: nothing is kept or told.
+        const bare = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const b = client(bare);
+        const c = client(bare);
+        b.say(`song  sound ${hash}`);
+        expect(b.heard.slice(1)).toEqual([`sound ${hash} frames=1 rate=48000 channels=1 peaks="00"`, 'ok']);
+        expect(c.heard.slice(1)).toEqual([]);
+        expect(kept).toEqual([]);
+        // An edit of the song spaced the same way is kept as the engine reads it.
+        const edits = engine({ song: 'ok' });
+        const keeps = new WebHub(edits, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        client(keeps).say('song  node a track');
+        expect(kept).toEqual([{ patch: [], layout: [], song: ['node a track'] }]);
+    });
+
     it('gives the engine a sound the desk decoded off the audio thread, and answers with what the desk said of it', async () => {
         const hash = 'f'.repeat(64);
         const given: string[] = [];
