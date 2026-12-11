@@ -10,9 +10,11 @@ describe('uiViewStore', () => {
         cleanup();
     });
 
-    it('toggles between canvas and arrangement without losing the Song binding', () => {
+    it('toggles through arrangement, Studio and canvas without losing the Song binding', () => {
         useUiViewStore.getState().setSurface('arrangement', 'song-1');
         expect(useUiViewStore.getState()).toMatchObject({ surface: 'arrangement', songNodeId: 'song-1' });
+        useUiViewStore.getState().toggle();
+        expect(useUiViewStore.getState()).toMatchObject({ surface: 'studio', songNodeId: 'song-1' });
         useUiViewStore.getState().toggle();
         expect(useUiViewStore.getState()).toMatchObject({ surface: 'canvas', songNodeId: 'song-1' });
         useUiViewStore.getState().toggle();

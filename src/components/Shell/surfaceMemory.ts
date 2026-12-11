@@ -7,13 +7,11 @@
  *   inside another product; the surfaces then start at the window's top.
  * - Otherwise the surface last chosen for this patch is kept in the browser
  *   (`localStorage`, one key per patch) and comes back when the patch is
- *   served again. The arrangement kept nothing before this; on the core,
- *   where there is a patch to keep it for, all three surfaces are kept the
- *   same way. Off the core the canvas opens, as always.
+ *   served again. All three surfaces are kept the same way.
  */
 
 import { useEffect, useRef } from 'react';
-import { isCoreMode, inWebCore } from '../../core/coreSwitch';
+import { inWebCore } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useUiViewStore, type SurfaceId } from '../../store/uiViewStore';
 
@@ -84,7 +82,7 @@ export function applyChrome(search: string, root: HTMLElement = document.documen
 
 /**
  * Open the surface the address asks for, else the one kept for this patch, once
- * the patch is known; keep every later choice for it. On the core only.
+ * the patch is known; keep every later choice for it.
  */
 export function useSurfaceMemory(): void {
     const patch = useCoreRuntime((state) => state.engine?.patch);
@@ -92,7 +90,7 @@ export function useSurfaceMemory(): void {
     const opened = useRef<string | null>(null);
     const asked = useRef(typeof window !== 'undefined' ? viewFromAddress(window.location.search) : null);
     useEffect(() => {
-        if (!isCoreMode() || !live) return undefined;
+        if (!live) return undefined;
         const web = inWebCore();
         const key = patchKey(patch, web, web ? storage()?.getItem(WEB_PROJECT) ?? null : null);
         if (opened.current !== key) {

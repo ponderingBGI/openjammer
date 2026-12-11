@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { isCoreMode } from '../core/coreSwitch';
 
 /** The surfaces that edit with a selection and a viewport of their own. */
 export type EditingSurfaceId = 'canvas' | 'arrangement' | 'pianoroll';
@@ -31,18 +30,9 @@ interface UiViewState {
     chooseStudioKind: (kind: string | null) => void;
 }
 
-/**
- * Whether Studio is there: it is a view of a patch the core serves (on the
- * desktop app's engine, one behind a door, or the engine in a page, where it
- * says that pictures need the desktop app). The old engine has no generators.
- */
-export function studioAvailable(): boolean {
-    return isCoreMode();
-}
-
 /** The surfaces the switch shows and Tab walks, in order. */
 export function switchSurfaces(): SurfaceId[] {
-    return studioAvailable() ? ['canvas', 'arrangement', 'studio'] : ['canvas', 'arrangement'];
+    return ['canvas', 'arrangement', 'studio'];
 }
 
 /** The surface after `surface` in the switch's order: the piano roll is a room of the arrangement. */
@@ -50,14 +40,6 @@ export function nextSurface(surface: SurfaceId, order: readonly SurfaceId[] = sw
     const at = order.indexOf(surface === 'pianoroll' ? 'arrangement' : surface);
     return order[(at + 1) % order.length] ?? 'canvas';
 }
-
-/**
- * Every way onto a surface goes through here. On the core (`?core=1`) the
- * arrangement and the piano roll edit the song beside the served patch
- * (`src/core/coreSong.ts`), so every surface is open there too. Studio is
- * there only on the core.
- */
-const onSurface = (surface: SurfaceId): SurfaceId => (surface === 'studio' && !studioAvailable() ? 'canvas' : surface);
 
 export const useUiViewStore = create<UiViewState>((set) => ({
     surface: 'canvas',
@@ -67,17 +49,17 @@ export const useUiViewStore = create<UiViewState>((set) => ({
     studioPick: 0,
     studioKind: null,
     setSurface: (surface, songNodeId) => set((state) => ({
-        surface: onSurface(surface),
+        surface,
         songNodeId: songNodeId === undefined ? state.songNodeId : songNodeId,
     })),
     toggle: () => set((state) => ({
-        surface: onSurface(nextSurface(state.surface)),
+        surface: nextSurface(state.surface),
     })),
-    openPianoRoll: (pianoRollClipId) => set({ surface: onSurface('pianoroll'), pianoRollClipId }),
-    closePianoRoll: () => set({ surface: onSurface('arrangement') }),
+    openPianoRoll: (pianoRollClipId) => set({ surface: 'pianoroll', pianoRollClipId }),
+    closePianoRoll: () => set({ surface: 'arrangement' }),
     openStudio: (nodeId) => set((state) => (nodeId === undefined || nodeId === null
-        ? { surface: onSurface('studio') }
-        : { surface: onSurface('studio'), studioNodeId: nodeId, studioPick: state.studioPick + 1, studioKind: null })),
+        ? { surface: 'studio' }
+        : { surface: 'studio', studioNodeId: nodeId, studioPick: state.studioPick + 1, studioKind: null })),
     chooseStudioNode: (studioNodeId) => set((state) => ({ studioNodeId, studioPick: state.studioPick + 1, studioKind: null })),
     settleStudioNode: (studioNodeId) => set({ studioNodeId }),
     chooseStudioKind: (studioKind) => set({ studioKind }),
