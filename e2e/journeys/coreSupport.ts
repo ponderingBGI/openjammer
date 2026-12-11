@@ -128,17 +128,23 @@ export async function openCorePaperSketch(page: Page, starter: 'Paper Sketch' | 
     await settleField(page);
 }
 
+/** Show a surface from the switch in the top bar, and wait until it is the one shown. */
+async function showSurface(page: Page, name: RegExp, root: 'arrangement' | 'canvas'): Promise<void> {
+    const tab = page.getByRole('tablist', { name: 'Editing surface' }).getByRole('tab', { name });
+    if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator(`[data-surface-root="${root}"]`)).toBeVisible();
+    await expect(page.locator(`[data-surface-root="${root}"]`)).not.toHaveAttribute('inert');
+}
+
 /** Show the arrangement, from the surface switch in the top bar. */
 export async function showArrangement(page: Page): Promise<void> {
-    const arrangement = page.locator('[data-surface-root="arrangement"]');
-    if (!(await arrangement.isVisible())) await page.getByRole('tablist', { name: 'Editing surface' }).getByRole('tab', { name: /Arrangement/ }).click();
-    await expect(arrangement).toBeVisible();
+    await showSurface(page, /Arrangement/, 'arrangement');
 }
 
 /** Show the canvas, from the same switch. */
 export async function showCanvas(page: Page): Promise<void> {
-    await page.getByRole('tablist', { name: 'Editing surface' }).getByRole('tab', { name: 'Canvas', exact: true }).click();
-    await expect(page.locator('[data-surface-root="canvas"]')).toBeVisible();
+    await showSurface(page, /^Canvas$/, 'canvas');
 }
 
 /**

@@ -46,6 +46,7 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
     await metronome.click({ button: 'right' });
     await page.getByRole('menu', { name: 'Count-in' }).getByRole('menuitemradio', { name: '1 bar' }).click();
     await expect(metronome).toHaveAccessibleName('Metronome, 1 bar count-in');
+    await expect(page.getByRole('menu', { name: 'Count-in' })).toHaveCount(0);
     await metronome.click();
     await expect(metronome).toHaveAttribute('aria-pressed', 'true');
 
