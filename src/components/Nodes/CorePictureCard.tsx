@@ -26,7 +26,7 @@
  * - Everything else the kind takes is under More.
  */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { Button, Hint, IconButton, IconCheck, Menu, MenuItem, StatusPill } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
@@ -446,6 +446,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
 
     const picture = state.picture;
     const ratio = picture ? picture.width / picture.height : shapeRatio(shape);
+    const frameRatio = Math.max(0.5, Math.min(2, ratio));
     // A generator with no words was asked for nothing: what it says then (a
     // fresh node's job runs with an empty prompt) is not a failure to show.
     // A swap the engine refused is, whatever the words.
@@ -456,7 +457,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     const makeReady = Boolean(binding) && !busy && hasWords;
     return <div ref={root} className="core-picture-card" data-picture-card={node.id} data-picture-state={status} onMouseDown={(event) => event.stopPropagation()}>
         <div className="core-picture-card__row">
-        <div className="core-picture-card__frame" style={{ aspectRatio: `${Math.max(0.5, Math.min(2, ratio))}` }} data-busy={busy || undefined}>
+        <div className="core-picture-card__frame" style={{ aspectRatio: `${frameRatio}`, '--picture-ratio': frameRatio } as CSSProperties} data-busy={busy || undefined}>
             {picture
                 ? <Hint hint={showSaid}><span className="core-picture-card__picture" tabIndex={showSaid ? 0 : undefined}><PictureCanvas picture={picture} label={showSaid ?? (prompt || 'Picture')} /></span></Hint>
                 : <div className="core-picture-card__empty"><EmptyCue glyph={EMPTY_GLYPH} words={HINTS.pictureEmpty}>{null}</EmptyCue></div>}
