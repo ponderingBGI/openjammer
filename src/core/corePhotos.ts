@@ -498,9 +498,11 @@ type ReadSession = Pick<CoreSession, 'request'> & Partial<Pick<CoreSession, 'wat
  * What outputs hold now, exactly (`judgeTake`'s `now`): `hash <ref>` for
  * bytes, pictures and long texts (`-` for none), and the value for a
  * number, a colour or a text (`watch`, let go again unless the page watches
- * it anyway). A read refused, or not answered, is null.
+ * it anyway). A value the page watches is the last one said, unless `fresh`
+ * asks the engine again (its watch is kept). A read refused, or not
+ * answered, is null.
  */
-export async function readNow(session: ReadSession, reads: readonly NowRead[]): Promise<Map<string, string | null>> {
+export async function readNow(session: ReadSession, reads: readonly NowRead[], fresh = false): Promise<Map<string, string | null>> {
     const now = new Map<string, string | null>();
     const asked = new Map<string, NowRead>();
     for (const read of reads) asked.set(`${read.how}:${read.ref}`, read);
@@ -513,7 +515,7 @@ export async function readNow(session: ReadSession, reads: readonly NowRead[]): 
             return;
         }
         const watching = session.watched?.has(read.ref) && session.values?.has(read.ref);
-        if (watching) {
+        if (watching && !fresh) {
             now.set(key, session.values!.get(read.ref) ?? null);
             return;
         }
@@ -535,8 +537,17 @@ export async function readNow(session: ReadSession, reads: readonly NowRead[]): 
  * it would set are beside the patch (`here`), and every input going back
  * cannot set holds now exactly what the take was made from, read from the
  * engine (`fixedInputs`, `readNow`). A level not read yet judges nothing.
+ * `fresh` asks the engine for every value, also one the page watches (just
+ * before going back); `read` is told what was read (`readNow`'s keys).
  */
-export async function judgeTakes(binding: Pick<CoreGraphBinding, 'model' | 'session'>, gen: string, kind: Kind | undefined, takes: readonly Take[], here: ReadonlySet<string>): Promise<Map<string, TakeGone>> {
+export async function judgeTakes(
+    binding: Pick<CoreGraphBinding, 'model' | 'session'>,
+    gen: string,
+    kind: Kind | undefined,
+    takes: readonly Take[],
+    here: ReadonlySet<string>,
+    { fresh = false, read }: { fresh?: boolean; read?: (now: ReadonlyMap<string, string | null>) => void } = {},
+): Promise<Map<string, TakeGone>> {
     const { holder, local } = levelOf(gen);
     const model = levelModel(binding, holder);
     if (!model || !takes.length) return new Map();
@@ -544,7 +555,8 @@ export async function judgeTakes(binding: Pick<CoreGraphBinding, 'model' | 'sess
     const seen = takes.map((take) => localTake(take, holder));
     const fixed = seen.map((take) => fixedInputs(take, model, local, kind, holder, outside));
     const reads = fixed.flatMap((inputs) => inputs.flatMap((input) => ('out' in input.source ? [input.source.out] : [])));
-    const now = reads.length ? await readNow(binding.session, reads) : new Map<string, string | null>();
+    const now = reads.length ? await readNow(binding.session, reads, fresh) : new Map<string, string | null>();
+    read?.(now);
     return new Map(seen.map((take, at) => [take.key, judgeTake(take, kind, fixed[at]!, now, here)]));
 }
 
@@ -560,38 +572,65 @@ export function goBackFed(session: OutsideSession, gen: string, kind: Kind | und
     return fedInputs(outsideSources(session, holder, local, (kind?.in ?? []).map((port) => port.name)), kind);
 }
 
-/** How long after going back the job's word is waited for: a kept result answers within a block or two. */
+/** How long after going back lands the job's word is waited for: a kept result answers within a block or two. */
 const BACKSTOP_MS = 20_000;
 
+type JobHeard = 'kept' | 'started' | 'ran' | null;
+
 /**
- * What a job of `gen` says after going back to a take, watched from before
- * the edit is asked: `done kept` is what is expected. A job that waits for
- * a worker, starts or says how far it is was not answered from a kept
- * result: it is a new job, which may cost. `done ran` is one that ran
- * already. Resolves once one of those is heard, or nothing (`null`) after a
- * while or when told to stop.
+ * What the job of `gen` says after going back to a take: `done kept` is
+ * what is expected. A job that waits for a worker, starts or says how far
+ * it is was not answered from a kept result: it is a new job, which may
+ * cost. `done ran` is one that ran already.
+ *
+ * Only what is heard once the edit has landed counts (`land`, called the
+ * moment the engine answered its last line): the engine says an edit's ops
+ * before it answers it, and a job only begins in a block after it, so what
+ * was heard before (a job another page or an earlier edit started, while
+ * this one waited its turn) is not this edit's job. A job of the node the
+ * edit stops as it lands says `stopped`, which settles nothing. An edit of
+ * the patch (not of where nodes are drawn) heard after it landed (another
+ * page's, or this page's next)
+ * may start a job of its own: the news after it can no longer be told
+ * apart, so the watch ends there without acting (`null`), as it does after
+ * a while, on `failed`, or when told to stop.
  */
-function watchJob(session: Pick<CoreSession, 'on'>, gen: string): { heard: Promise<'kept' | 'started' | 'ran' | null>; stop: () => void } {
-    let settle: (what: 'kept' | 'started' | 'ran' | null) => void = () => {};
-    const heard = new Promise<'kept' | 'started' | 'ran' | null>((resolve) => {
+function watchJob(session: Pick<CoreSession, 'on'>, gen: string): { heard: Promise<JobHeard>; land: () => void; stop: () => void } {
+    let settle: (what: JobHeard) => void = () => {};
+    const heard = new Promise<JobHeard>((resolve) => {
         settle = resolve;
     });
+    let landed = false;
     let done = false;
-    const finish = (what: 'kept' | 'started' | 'ran' | null) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (what: JobHeard) => {
         if (done) return;
         done = true;
-        off();
+        for (const off of offs) off();
         clearTimeout(timer);
         settle(what);
     };
-    const off = session.on('job', (node: string, news: JobNews) => {
-        if (node !== gen) return;
-        if (news.what === 'done') finish(news.kept ? 'kept' : 'ran');
-        else if (news.what === 'started' || news.what === 'progress' || (news.what === 'waiting' && !news.missing)) finish('started');
-        else if (news.what === 'failed' || news.what === 'stopped') finish(null);
-    });
-    const timer = setTimeout(() => finish(null), BACKSTOP_MS);
-    return { heard, stop: () => finish(null) };
+    const offs = [
+        session.on('job', (node: string, news: JobNews) => {
+            if (!landed || node !== gen) return;
+            if (news.what === 'done') finish(news.kept ? 'kept' : 'ran');
+            else if (news.what === 'started' || news.what === 'progress' || (news.what === 'waiting' && !news.missing)) finish('started');
+            else if (news.what === 'failed') finish(null);
+        }),
+        session.on('op', () => {
+            if (landed) finish(null);
+        }),
+        // Where a node inside a group is drawn starts no job.
+        session.on('inside', (_kind: string, line: string) => {
+            if (landed && !line.startsWith('layout ')) finish(null);
+        }),
+    ];
+    const land = () => {
+        if (landed || done) return;
+        landed = true;
+        timer = setTimeout(() => finish(null), BACKSTOP_MS);
+    };
+    return { heard, land, stop: () => finish(null) };
 }
 
 /**
@@ -601,12 +640,21 @@ function watchJob(session: Pick<CoreSession, 'on'>, gen: string): { heard: Promi
  * input it cannot set that holds something else now, or that cannot be read
  * exactly, would be a new job, paid, and it resolves to `gone`.
  *
- * Then a backstop: once the edit is taken, the node's job is expected to be
- * answered from what was kept (`job <gen> done kept`). Should it wait for a
- * worker, start or say how far it is instead, it is stopped at once
- * (`cancel <gen>`), the step this took is undone (only while it is the
- * newest step, and as any undo is: held back when another page changed what
- * it would take back), and `costly` is told, for the take to be dimmed.
+ * Then a backstop: once the edit has landed, the node's job is expected to
+ * be answered from what was kept (`job <gen> done kept`). Should it wait for
+ * a worker, start or say how far it is instead (`watchJob`), it is stopped
+ * at once (`cancel <gen>`), the step this took is taken back (only while it
+ * is the newest step, as any undo is: held back when another page changed
+ * what it would take back) and dropped from the history, so that no redo
+ * asks for that job again, and `costly` is told, for the take to be dimmed.
+ *
+ * What stays open: an input this page cannot set (a wired value, an
+ * upstream picture) may change between the judging and the edit landing,
+ * and a job of the node that something other than an edit starts after it
+ * landed (an upstream picture, a value a control moves) is taken for this
+ * edit's. The backstop stops such a job as soon as it is heard. Only the
+ * engine can close it: a kind that costs running a job only when `make`
+ * is pressed (the next step) does.
  */
 export async function goBackToTake(
     binding: CoreGraphBinding,
@@ -617,7 +665,7 @@ export async function goBackToTake(
     costly?: () => void,
 ): Promise<BackOutcome> {
     const { holder, local } = levelOf(gen);
-    const judged = await judgeTakes(binding, gen, kind, [take], new Set(names.keys()));
+    const judged = await judgeTakes(binding, gen, kind, [take], new Set(names.keys()), { fresh: true });
     if (judged.get(take.key) !== null) return 'gone';
     const fed = goBackFed(binding.session, gen, kind);
     const leads = groupLeads(binding, holder);
@@ -630,7 +678,7 @@ export async function goBackToTake(
             return { x: first.x, y: first.y + n * 256 };
         }, fed, leads);
         return lines.length ? lines : null;
-    }, label, { holder, together: true });
+    }, label, { holder, together: true, landed: job.land });
     if (!result.ok || !result.lines.length) {
         job.stop();
         return !result.ok ? 'refused' : 'same';
@@ -641,8 +689,7 @@ export async function goBackToTake(
     void job.heard.then(async (what) => {
         if (what === 'started') {
             await binding.session.request(`cancel ${gen}`);
-            const now = useHistoryStore.getState();
-            if (mine && now.entries[now.cursor - 1] === mine) now.undo();
+            if (mine) await binding.takeBackStep(mine);
         }
         if (what === 'started' || what === 'ran') costly?.();
     });

@@ -77,7 +77,9 @@ const NOTHING_JUDGED: ReadonlyMap<string, TakeGone> = new Map();
  * by its key: judged when the takes come, and again whenever what they
  * depend on may have changed (an edit here or inside a group, a file kept
  * beside the patch, a job of any node done, failed or stopped, the patch
- * read again). A take not judged yet is not in the map.
+ * read again, or a value the takes were judged by that the page watches
+ * saying something other than what was judged with). A take not judged yet
+ * is not in the map.
  */
 export function useTakeJudgement(nodeId: string, kind: Kind | undefined, takes: Take[], here: Map<string, string>): ReadonlyMap<string, TakeGone> {
     const binding = useCoreRuntime((state) => state.binding);
@@ -88,10 +90,16 @@ export function useTakeJudgement(nodeId: string, kind: Kind | undefined, takes: 
         let live = true;
         let asked = 0;
         let timer: ReturnType<typeof setTimeout> | null = null;
+        /** The values the last judgement read, by output: the answer to its own read says the same, and judges nothing again. */
+        let judgedWith = new Map<string, string | null>();
         const judge = () => {
             timer = null;
             const mine = ++asked;
-            void judgeTakes(binding, nodeId, kind, takes, new Set(here.keys())).then(
+            const read = (now: ReadonlyMap<string, string | null>) => {
+                if (mine !== asked) return;
+                judgedWith = new Map([...now].filter(([key]) => key.startsWith('value:')).map(([key, value]) => [key.slice('value:'.length), value]));
+            };
+            void judgeTakes(binding, nodeId, kind, takes, new Set(here.keys()), { read }).then(
                 (found) => {
                     if (live && mine === asked) setJudged({ takes, found });
                 },
@@ -110,6 +118,10 @@ export function useTakeJudgement(nodeId: string, kind: Kind | undefined, takes: 
             session.on('loaded', soon),
             session.on('job', (_node, news) => {
                 if (news.what === 'done' || news.what === 'failed' || news.what === 'stopped') soon();
+            }),
+            // A wired number or text the page watches anyway moved, with no edit or job: a take may be free again, or no longer.
+            session.on('value', (ref, value) => {
+                if (judgedWith.has(ref) && session.watched.has(ref) && judgedWith.get(ref) !== value) soon();
             }),
         ];
         return () => {

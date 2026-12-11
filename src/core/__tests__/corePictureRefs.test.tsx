@@ -47,6 +47,7 @@ let results: string[] = [];
 let blobs: Array<{ hash: string; size: number; where: string; name: string; readers: string[] }> = [];
 const session = {
     values: new Map<string, string>(),
+    watched: new Set<string>(),
     patch: docFromLines([]),
     layout: docFromLines([]),
     kinds: KINDS,
@@ -393,6 +394,34 @@ describe('the takes strip', () => {
         await vi.waitFor(() => expect(screen.getAllByRole('option')[0]!.dataset.takeState).toBe('take'));
         await act(async () => fireEvent.click(screen.getAllByRole('option')[0]!));
         expect(flows.goBackToTake).toHaveBeenCalledTimes(1);
+    });
+
+    it('judges again when a wired value the page watches moves with no edit or job, not on the answer to its own read', async () => {
+        results = [result(2, 'a cloud'), result(1, 'a kite'), result(0, 'a boat')];
+        session.watched.add('knob.value');
+        try {
+            // Judged with the knob at 7: changed.
+            flows.judgeTakes.mockImplementation(async (...args: unknown[]) => {
+                (args[5] as { read?: (now: Map<string, string | null>) => void } | undefined)?.read?.(new Map([['value:knob.value', '7'], ['hash:up.picture', H1]]));
+                return new Map([['k2', 'changed']]);
+            });
+            await card([GEN]);
+            await vi.waitFor(() => expect(screen.getAllByRole('option')[0]!.dataset.takeState).toBe('gone'));
+            const judged = flows.judgeTakes.mock.calls.length;
+            const say = (ref: string, value: string) => act(() => heard.get('value')?.forEach((listener) => listener(ref, value)));
+            // What it was judged with, said again (the answer to its own read), and a value it was not judged by: nothing.
+            say('knob.value', '7');
+            say('other.value', '3');
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            expect(flows.judgeTakes.mock.calls.length).toBe(judged);
+            // Back to 2, the take's: judged again, free.
+            flows.judgeTakes.mockImplementation(async () => new Map([['k2', null]]));
+            say('knob.value', '2');
+            await vi.waitFor(() => expect(screen.getAllByRole('option')[0]!.dataset.takeState).toBe('take'));
+            expect(flows.judgeTakes.mock.calls.length).toBe(judged + 1);
+        } finally {
+            session.watched.clear();
+        }
     });
 
     it('dims a take whose going back started a job after all (the backstop said so), and keeps it dimmed', async () => {

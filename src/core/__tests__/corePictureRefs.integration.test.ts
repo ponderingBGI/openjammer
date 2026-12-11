@@ -270,5 +270,15 @@ describe.skipIf(SKIP)('references and takes on a real engine', () => {
         expect(news.slice(0, 2)).toEqual(['gen started', 'gen stopped']);
         expect(news).not.toContain('gen done ran');
         expect(useHistoryStore.getState().cursor).toBe(steps);
+        // Taken back for good: no redo asks for that job again.
+        expect(useHistoryStore.getState().entries).toHaveLength(steps);
+        expect(useHistoryStore.getState().canRedo()).toBe(false);
+        news.length = 0;
+        useHistoryStore.getState().redo();
+        await binding.idle();
+        await wait(500);
+        expect(page.patch.nodes.get('gen')!.sets.get('prompt')).toBe(before);
+        // No job: the undo's own words may still be answered from what was kept (`gen done kept`), nothing starts or runs.
+        expect(news.filter((line) => line === 'gen started' || line === 'gen done ran')).toEqual([]);
     }, 180_000);
 });
