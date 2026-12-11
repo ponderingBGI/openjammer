@@ -163,6 +163,8 @@ function handEngine(todos: number[][]) {
         // No request here leaves bytes (a decoded sound does, off the audio thread).
         oj_bytes: () => 0,
         oj_bytes_len: () => 0,
+        oj_pixels: () => 0,
+        oj_pixels_len: () => 0,
     };
     return { exports, memory, failed, state };
 }

@@ -7,7 +7,9 @@
  * what one does is told to all, as a served engine tells it.
  *
  * What `oj-web` answers by itself is passed through (`patch`, `layout`,
- * `check`, `kinds`, ops, `watch`, `song`, `transport`, `record`, `time`).
+ * `check`, `kinds`, ops, `watch`, `song`, `transport`, `record`, `time`);
+ * `pixels` is answered with the picture in the line, as a served engine
+ * answers it, from the bytes `oj-web` holds aside.
  * What a served engine tells every client of an edit (`op`, `layout`,
  * `song`) is told here as the engine takes it, and so is what its transports
  * and its recording do (`transport`, `record`, `took`). What it does not do
@@ -26,6 +28,8 @@ export interface Engine {
     give?(hash: string, bytes: Uint8Array): string;
     /** A sound the song plays, decoded off the audio thread: `ok`, or `why` lines and `refused`. */
     giveSound?(hash: string, sound: DecodedSound): string;
+    /** The pixels of the picture the last `pixels` request held (`oj_pixels`): good until the next request. */
+    pixels?(): Uint8Array;
 }
 
 /** What the door knows of the sound for `audio`: the page's, not a device's. */
@@ -45,8 +49,13 @@ export interface Door {
 }
 
 import { stampsOf, type Stamped } from './webLog';
+import { base64, shrinkPicture } from './webPixels';
 import type { BlobAnswer, BlobContext } from './webBlobs';
 import type { DecodedSound } from './webEngine';
+
+/** The longest side of a picture `pixels` gives when none is asked for, and the most that may be (as `oj serve`). */
+const PIXELS_SIDE = 256;
+const PIXELS_MOST = 1024;
 
 /** The protocol version, as in `hello oj 1`. */
 const VERSION = 1;
@@ -410,6 +419,9 @@ export class WebHub {
             case 'note':
                 // Playing is not editing: a note goes to its keys.in or midi.in, in a tab that only reads too.
                 return this.engine.say(line);
+            case 'pixels':
+                if (words.length === 2 || words.length === 3) return this.pixels(words[1]!, words[2]);
+                break;
             default:
                 break;
         }
@@ -553,6 +565,29 @@ export class WebHub {
         const { lines, ok } = body(this.engine.say('kinds'));
         if (!ok) return [...lines, 'refused'].join('\n');
         return [...lines.map((l) => (l.startsWith('kind {') && l.endsWith('}') ? `${l.slice(0, -1)},"shipped":true}` : l)), 'ok'].join('\n');
+    }
+
+    /**
+     * `pixels <node.port> [side]` as a served engine answers it
+     * (`core/oj/src/serve.rs`, `pixels`): the size and the pixels in base64,
+     * a picture longer than `side` (256 when not said) made smaller by
+     * leaving pixels out. `oj-web` says only the size, and holds the pixels
+     * aside for a canvas; they are made smaller and written here.
+     */
+    private pixels(ref: string, side: string | undefined): string {
+        const most = side === undefined ? PIXELS_SIDE : /^\+?\d+$/.test(side) ? Number(side) : 0;
+        if (!(most >= 1 && most <= PIXELS_MOST)) return refusal(`the longest side is a number from 1 to ${PIXELS_MOST}`);
+        const answer = this.engine.say(`pixels ${ref}`);
+        const { lines, ok } = body(answer);
+        if (!ok) return answer;
+        const size = /^pixels \S+ (\d+)x(\d+)$/.exec(lines[0] ?? '');
+        const width = Number(size?.[1]);
+        const height = Number(size?.[2]);
+        if (size && (!width || !height)) return `pixels ${ref} 0x0\nok`;
+        const rgba = this.engine.pixels?.();
+        if (!size || !rgba || rgba.length < width * height * 4) return refusal(`${ref} does not hold a picture that can be shown`);
+        const small = shrinkPicture(rgba, width, height, most);
+        return `pixels ${ref} ${small.width}x${small.height} ${base64(small.rgba)}\nok`;
     }
 
     private watch(client: Client, ref: string): string {
