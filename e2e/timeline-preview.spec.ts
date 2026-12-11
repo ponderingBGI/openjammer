@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { OLD_ENGINE_PAGE } from './journeys/support';
 
 // ENGINE W3 proof: the worklet receives immutable tempo/timeline documents and one
 // transport verb. The harness mirrors the EngineFrame::Transport snapshots a real W3
@@ -109,7 +110,7 @@ test.describe('Timeline live preview', () => {
             window.AudioWorkletNode = Probed as unknown as typeof AudioWorkletNode;
         });
 
-        await page.goto('/');
+        await page.goto(OLD_ENGINE_PAGE);
         await expect(page.locator('#root')).not.toBeEmpty();
 
         const hasWebAudio = await page.evaluate(
