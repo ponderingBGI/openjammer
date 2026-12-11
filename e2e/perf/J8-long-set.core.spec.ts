@@ -15,6 +15,22 @@ interface PerfSummary {
 const RESULTS_DIR = process.env.OJ_PERF_RESULTS_DIR ?? 'perf-results';
 
 /*
+ * The regression ceilings of the page core's interaction phases. The
+ * doctrine's targets (`PERF_BUDGETS`) are not met yet on either engine; the
+ * old J8 skips when one is missed, which also hides any regression. Here a
+ * missed target is an annotation and these ceilings fail the test. Measured
+ * on 2026-12-11, five runs on a 4-core host under a load of 6 to 10: scroll
+ * p95 64–337 ms, zoom p95 86–203 ms, drag max 63–179 ms. A ceiling is about
+ * 1.5 to 3 times the worst of those: what it catches is a page that stalls
+ * for half a second a frame, not noise.
+ */
+const CORE_CEILINGS = {
+    scrollP95Ms: { limit: 500, rationale: 'Worst seen 337 ms on a loaded host; past half a second a frame the scroll has stalled.' },
+    zoomP95Ms: { limit: 500, rationale: 'Worst seen 203 ms on a loaded host; past half a second a frame the zoom has stalled.' },
+    dragMaxMs: { limit: 500, rationale: 'Worst seen 179 ms on a loaded host; a clip held still for half a second has stalled.' },
+} as const;
+
+/*
  * J8 on the new core, in a page. The arrangement is the same page; the song
  * behind it is the engine's. The engine in a page takes minutes to build a
  * hundred tracks (each patch edit costs more the larger the patch is, on the
@@ -103,19 +119,23 @@ test.describe('@perf J8 Long Set on the core', () => {
         const frameDetails = (label: string, stats: FrameStats) => `${label}: marker=${stats.marker}, frames=${stats.frameCount}, p95=${stats.p95Ms}ms, max=${stats.maxMs}ms, dropped=${stats.droppedFrames}`;
         expectAtMost(coldOpenMs, 'coldOpenMs', `Cold trace frames: ${cold.stats.frameCount}.`);
 
-        const knownExceedances = [
-            scroll.stats.p95Ms > PERF_BUDGETS.scrollP95Ms.limit ? `scroll p95 ${scroll.stats.p95Ms}ms` : '',
-            zoom.stats.p95Ms > PERF_BUDGETS.zoomP95Ms.limit ? `zoom p95 ${zoom.stats.p95Ms}ms` : '',
-            drag.stats.maxMs > PERF_BUDGETS.dragMaxMs.limit ? `drag max ${drag.stats.maxMs}ms` : '',
-        ].filter(Boolean);
-        // TODO(T4-known-J8-exceedance): remove this fixme only after all three
-        // tight doctrine budgets pass on the local baseline and macro runner.
-        // Measurements and raw traces are still emitted before the annotation.
-        test.fixme(knownExceedances.length > 0, `Known J8 performance exceedance: ${knownExceedances.join('; ')}`);
-
-        expectAtMost(scroll.stats.p95Ms, 'scrollP95Ms', frameDetails('scroll', scroll.stats));
-        expectAtMost(zoom.stats.p95Ms, 'zoomP95Ms', frameDetails('zoom', zoom.stats));
-        expectAtMost(drag.stats.maxMs, 'dragMaxMs', frameDetails('drag', drag.stats));
+        // The doctrine's tight targets are not met yet (TODO(T4-known-J8-exceedance)), on either engine:
+        // each one missed is said beside the result, and does not stop the test.
+        const targets = [
+            ['scrollP95Ms', scroll.stats.p95Ms, frameDetails('scroll', scroll.stats)],
+            ['zoomP95Ms', zoom.stats.p95Ms, frameDetails('zoom', zoom.stats)],
+            ['dragMaxMs', drag.stats.maxMs, frameDetails('drag', drag.stats)],
+        ] as const;
+        // A phase that traced no frames measured nothing, and would pass any ceiling.
+        for (const [label, stats] of [['scroll', scroll.stats], ['zoom', zoom.stats], ['drag', drag.stats]] as const) expect(stats.frameCount, `${label} traced its frames`).toBeGreaterThan(1);
+        for (const [budget, actual, details] of targets) {
+            if (actual > PERF_BUDGETS[budget].limit) testInfo.annotations.push({ type: 'known J8 exceedance', description: `${budget} ${actual}ms > target ${PERF_BUDGETS[budget].limit}ms. ${details}` });
+        }
+        // What fails the test: a regression past the ceilings, far above what the page does today.
+        for (const [budget, actual, details] of targets) {
+            const ceiling = CORE_CEILINGS[budget];
+            expect(actual, `${budget} regressed: ${actual}ms > ceiling ${ceiling.limit}ms. ${details}\nCeiling rationale: ${ceiling.rationale}`).toBeLessThanOrEqual(ceiling.limit);
+        }
     });
 
     test('the engine in the page builds the hundred-track song and plays it, the playhead within budget', async ({ page }) => {
