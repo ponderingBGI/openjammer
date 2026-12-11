@@ -720,6 +720,41 @@ fn a_job_gets_busy_and_progress_and_runs_on_the_main_clock() {
 }
 
 #[test]
+fn a_worker_says_where_its_inputs_go_and_what_a_run_costs() {
+    let kind = parse_kind(
+        "kind make\nclock job\nworker ./make\nneeds net\nsends openai\nsends google\ncosts attempt\n\
+         in prompt value text\nout picture value picture",
+    )
+    .unwrap();
+    assert_eq!(kind.sends, ["openai", "google"]);
+    assert_eq!(kind.costs.as_deref(), Some("attempt"));
+    let traits = oj_core::json::traits(&kind);
+    assert!(
+        traits.ends_with(",\"sends\":[\"openai\",\"google\"],\"costs\":\"attempt\""),
+        "{traits}"
+    );
+    // A kind that says neither has neither.
+    let plain = parse_kind("kind make\nclock job\nworker ./make\nin seed value").unwrap();
+    assert!(plain.sends.is_empty() && plain.costs.is_none());
+    assert!(!oj_core::json::traits(&plain).contains("sends"));
+    for bad in [
+        // Only a worker reaches outside.
+        "kind k\nsends openai\nin a value",
+        "kind k\nclock job\ncosts attempt\nin a value",
+        // One service a line, named plainly, each once.
+        "kind k\nclock job\nworker ./w\nsends openai google",
+        "kind k\nclock job\nworker ./w\nsends OpenAI",
+        "kind k\nclock job\nworker ./w\nsends",
+        "kind k\nclock job\nworker ./w\nsends openai\nsends openai",
+        // A run costs an attempt, said once.
+        "kind k\nclock job\nworker ./w\ncosts money",
+        "kind k\nclock job\nworker ./w\ncosts attempt\ncosts attempt",
+    ] {
+        assert!(parse_kind(bad).is_err(), "should be rejected: {bad:?}");
+    }
+}
+
+#[test]
 fn a_manifest_says_what_an_output_does_on_failure_and_what_the_kind_may_use() {
     let kind = parse_kind(
         "kind k\nlimit time 2.5\nlimit memory 64\nin audio stream\nin side stream\n\

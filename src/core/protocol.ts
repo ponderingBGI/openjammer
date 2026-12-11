@@ -90,6 +90,10 @@ export interface Kind {
     converts?: [string, string, string];
     worker?: string;
     needs?: string[];
+    /** The outside services a worker kind sends its inputs to (`sends openai`). */
+    sends?: string[];
+    /** `attempt` when each run of a worker kind is worth counting: it uses a plan's limit or costs money. */
+    costs?: 'attempt';
     allowed?: boolean;
     /** A `limit time` in seconds, when the manifest says one. */
     time?: number;

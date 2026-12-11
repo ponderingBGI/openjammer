@@ -62,6 +62,8 @@ class FakeEngine {
         if (line === 'notes') return ['notes taken=0 late=0 most_late_ms=0 waiting=0', 'midi 1 "Minilab3 MIDI"', 'midi 2 "Launch \\"key\\""', 'ok'];
         if (line.startsWith('keep ')) return [line.endsWith(' 3') ? `kept ${line.split(' ')[1]}` : `keeping ${line.split(' ')[1]}`, 'ok'];
         if (line.startsWith('bind ')) return [`binding ${line.slice(5)}`, 'ok'];
+        // A job's news may come before an answer; it is never part of one.
+        if (line === 'jobs') return ['job gen progress 0.500 making', 'running gen 0.500 making', 'waiting two', 'ok'];
         if (line.startsWith('blob ')) return ['ok'];
         if (line.startsWith('set ')) {
             const [, ref] = line.split(' ');
@@ -220,6 +222,27 @@ describe('CoreSession', () => {
         ]);
         expect(session.values.get('lfo.value')).toBe('0.5');
         expect(session.layout.nodes.get('lfo')!.kind).toBe('place');
+    });
+
+    it('hands on the news of jobs, and gives jobs its running and waiting lines', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const seen: unknown[] = [];
+        session.on('job', (node, news) => seen.push([node, news]));
+        const door = engine.doors[0]!;
+        door.say('job gen waiting');
+        door.say('job gen started');
+        door.say('job gen done kept 0.000');
+        door.say('job gen sings');
+        const jobs = await session.request('jobs');
+        expect(jobs.lines).toEqual([{ head: 'running', rest: 'gen 0.500 making' }, { head: 'waiting', rest: 'two' }]);
+        expect(seen).toEqual([
+            ['gen', { what: 'waiting' }],
+            ['gen', { what: 'started' }],
+            ['gen', { what: 'done', kept: true, seconds: 0 }],
+            ['gen', { what: 'progress', amount: 0.5, word: 'making' }],
+        ]);
     });
 
     it('lists the library, keeps bytes, binds controls and lists the MIDI inputs, and hands on their news', async () => {

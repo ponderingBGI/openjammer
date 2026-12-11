@@ -115,6 +115,11 @@ export const HINTS = {
     pictureMake: { hint: 'Make', keys: 'Enter', explain: 'Makes the picture. With the same words, it makes another take.' },
     pictureNoWords: { hint: 'Describe a picture first', explain: 'Type what to make, then press Make.' },
     pictureBusy: { hint: 'Making', explain: 'Seconds so far. The last picture stays until the new one comes.' },
+    pictureQueued: { hint: 'Queued', explain: 'This generator is making another picture first. This one comes next.' },
+    pictureStop: { hint: 'Stop', explain: 'Stops this picture. The last one stays.' },
+    // The generator mark's hover, for a kind that sends what it is given away or uses a plan: `{service}` is filled in.
+    pictureSends: { hint: 'Sends to {service}.' },
+    pictureCosts: { hint: 'Uses your plan.' },
     pictureSquare: { hint: 'Square', explain: 'The next picture is square.' },
     pictureWide: { hint: 'Wide', explain: 'The next picture is wider than tall.' },
     pictureTall: { hint: 'Tall', explain: 'The next picture is taller than wide.' },

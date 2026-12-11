@@ -20,7 +20,7 @@ import threading
 import time
 
 import png
-from talk import Failed, answer, fail, number, progress, requests, text
+from talk import Failed, answer, fail, number, requests, say, text
 
 # The proportions the image tool makes, and how the instruction names them.
 SHAPES = {
@@ -41,11 +41,25 @@ GRACE = 5
 # The same when the engine is ending this worker, which waits 3 s for it.
 GRACE_ENDING = 1
 
+# How Codex's own sandbox holds the commands it runs and the files it may
+# write: read-only, so that not even its file-editing tool (apply_patch,
+# which cannot be switched off) may write the scratch folder. The image
+# tool saves its picture all the same (tried for real on 11 Dec 2026).
+# Inside the worker's confinement it runs no command at all (its shell tool
+# is switched off below).
+SANDBOX = "read-only"
+
 # Codex's tools that are not image generation, switched off for the run. A
 # name this version of Codex does not know is ignored, with a warning.
 OFF = ("shell_tool", "unified_exec", "apps", "plugins", "remote_plugin", "multi_agent",
        "browser_use", "browser_use_external", "computer_use", "in_app_browser", "hooks",
        "goals", "memories", "skill_mcp_dependency_install", "tool_suggest")
+
+
+def progress(amount, word):
+    """How far the job is, and a word for what it is doing, for the person
+    who waits: starting, asking, making, fetching."""
+    say(f"progress {amount:.2f} {word}")
 
 
 def shown(words, longest=100):
@@ -152,7 +166,7 @@ def model_of(inputs):
 def arguments(model, said, references):
     """The words after the command: `exec`, its options, the instruction,
     then each reference with `-i`."""
-    words = ["exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "--json",
+    words = ["exec", "--skip-git-repo-check", "--sandbox", SANDBOX, "--json",
              "--ignore-user-config", "--ignore-rules", "-c", 'web_search="disabled"']
     for feature in OFF:
         words += ["-c", f"features.{feature}=false"]
@@ -370,7 +384,7 @@ def make(inputs):
                          "only the programs its kind names in 'needs program' lines (codex), "
                          "unless a copy of the kind names more")
         raise Failed("codex is not installed here, or not on the path oj was started with: " + INSTALL)
-    progress(0.05)
+    progress(0.05, "starting")
     folder = tempfile.mkdtemp(prefix="codex-job-")
     try:
         references, attached = [], []
@@ -407,13 +421,13 @@ def answer_of(run, shape, note, model, attached):
         kind = event.get("type")
         if kind == "thread.started":
             thread = str(event.get("thread_id", ""))
-            progress(0.1)
+            progress(0.1, "asking")
         elif kind == "turn.started":
-            progress(0.2)
+            progress(0.2, "making")
         elif kind == "item.completed" and event.get("item", {}).get("type") == "agent_message":
             message = str(event["item"].get("text", ""))
             messages.append(message)
-            progress(0.5)
+            progress(0.8, "fetching")
             # The file is read at once: a command that wraps Codex may remove
             # Codex's folder as soon as it ends.
             for path in PATHS.findall(message):
@@ -422,7 +436,7 @@ def answer_of(run, shape, note, model, attached):
                     seen.add(found)
                     pictures += 1
                     picture = read_file(found) or picture
-                    progress(0.9)
+                    progress(0.9, "fetching")
         elif kind == "error" or kind == "turn.failed":
             words = event.get("message") or (event.get("error") or {}).get("message") or ""
             reason = why(str(words), kind == "turn.failed")

@@ -171,6 +171,14 @@ impl Store {
         self.read.retain(|hash, _| keep.contains(hash));
     }
 
+    /// Hold `bytes` for this run only, in memory: an input that names their
+    /// hash is given them, and nothing is written. Returns their hash.
+    pub fn hold(&mut self, bytes: &[u8]) -> [u8; 32] {
+        let hash = hash::of(bytes);
+        self.read.insert(hash, Blob::from(bytes));
+        hash
+    }
+
     /// Keep `bytes` in the patch's own folder. Returns their hash.
     pub fn put(&mut self, bytes: &[u8]) -> Result<[u8; 32], String> {
         let hash = put_in(&self.own, bytes)?;

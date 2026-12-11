@@ -42,6 +42,7 @@ import {
     type ServerLine,
 } from './protocol';
 import { parseRenderNews, type RenderNews } from './coreRenderNews';
+import { parseJobNews, type JobNews } from './coreJobs';
 import {
     BLOB_PIECE,
     blobLines,
@@ -203,6 +204,8 @@ export interface CoreSessionEvents {
      * `rendered <n> ...`): every client hears it, so `n` says whose it is.
      */
     render: (id: number, news: RenderNews) => void;
+    /** A worker's job, from an engine that runs jobs beside the patch: `job <node> waiting|started|progress ...|done ...|failed ...|stopped` (`coreJobs.ts`). */
+    job: (node: string, news: JobNews) => void;
 }
 
 /** The patch inside a kind made of a patch, and its own layout. */
@@ -285,6 +288,8 @@ const ANSWER_HEADS = new Set([
     'sound',
     // `render` answers with the render's number, `render cancel` with the one it stops.
     'rendering', 'cancelling',
+    // `results <node>` answers a `result` line a kept result, `jobs` a `running` or `waiting` line a job.
+    'result', 'running', 'waiting',
 ]);
 
 interface Waiting {
@@ -325,7 +330,7 @@ export class CoreSession {
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(),
-        kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(), render: new Set(),
+        kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(),
     };
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
@@ -802,6 +807,11 @@ export class CoreSession {
             case 'gone':
                 if (rest) this.emit('gone', rest);
                 return;
+            case 'job': {
+                const heard = parseJobNews(rest);
+                if (heard) this.emit('job', heard.node, heard.news);
+                return;
+            }
             case 'render':
             case 'rendered': {
                 const heard = parseRenderNews(head, rest);
