@@ -499,14 +499,7 @@ fn comfyui_websocket(
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     };
-    let id = posted
-        .split("\"prompt_id\": \"")
-        .nth(1)
-        .unwrap()
-        .split('"')
-        .next()
-        .unwrap()
-        .to_string();
+    let id = job_id(&posted);
     let text = |body: String| ws_frame(1, body.as_bytes());
     let mut frames = vec![
         text(
@@ -547,6 +540,21 @@ fn comfyui_websocket(
     while matches!(stream.read(&mut sink), Ok(n) if n > 0) {}
 }
 
+/// The id the fake ComfyUI gives the job `posted`: the one it was sent, or,
+/// when the job says `renames` (as a ComfyUI before v0.3.45), one of its own.
+fn job_id(posted: &str) -> String {
+    let sent = posted
+        .split("\"prompt_id\": \"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or("");
+    if posted.contains("renames") && !sent.is_empty() {
+        format!("theirs-{sent}")
+    } else {
+        sent.to_string()
+    }
+}
+
 fn comfyui_answer(picture: &[u8], request: &Request, before: &[Request]) -> Answer {
     {
         let posted = before
@@ -569,15 +577,11 @@ fn comfyui_answer(picture: &[u8], request: &Request, before: &[Request]) -> Answ
                 ),
             ),
             ("POST", "/prompt") => {
-                let id = request
-                    .text()
-                    .split("\"prompt_id\": \"")
-                    .nth(1)
-                    .unwrap()
-                    .split('"')
-                    .next()
-                    .unwrap()
-                    .to_string();
+                // A job that says `late answer` is taken at once and answered late.
+                if request.text().contains("late answer") {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+                let id = job_id(&request.text());
                 (
                     200,
                     json(&format!(
@@ -587,23 +591,19 @@ fn comfyui_answer(picture: &[u8], request: &Request, before: &[Request]) -> Answ
             }
             // A `slow` job runs, or waits when it says `waiting`, until it is taken off.
             ("GET", "/queue") => {
-                let id = posted
-                    .split("\"prompt_id\": \"")
-                    .nth(1)
-                    .and_then(|rest| rest.split('"').next())
-                    .unwrap_or("");
-                // Deleting takes a waiting job off; a running one runs on until interrupted.
-                let told = |path: &str| {
-                    before
-                        .iter()
-                        .any(|r| r.method == "POST" && r.path == path && r.text().contains(id))
-                };
+                let id = job_id(&posted);
+                // Deleting takes a waiting job off (not when the job says
+                // `keeps`: the server fails to); a running one runs on until
+                // cancelled, on a server that `targets` one job.
+                let deleted = !posted.contains("keeps")
+                    && before.iter().any(|r| {
+                        r.method == "POST" && r.path == "/queue" && r.text().contains(&id)
+                    });
                 let item = format!(r#"[[1, "{id}", {{}}, {{}}, []]]"#);
                 let (running, pending) = match () {
-                    _ if !posted.contains("slow") => ("[]", "[]"),
-                    _ if posted.contains("waiting") && told("/queue") => ("[]", "[]"),
+                    _ if !posted.contains("slow") || cancelled(&posted, before) => ("[]", "[]"),
+                    _ if posted.contains("waiting") && deleted => ("[]", "[]"),
                     _ if posted.contains("waiting") => ("[]", item.as_str()),
-                    _ if told("/interrupt") => ("[]", "[]"),
                     _ => (item.as_str(), "[]"),
                 };
                 (
@@ -613,7 +613,20 @@ fn comfyui_answer(picture: &[u8], request: &Request, before: &[Request]) -> Answ
                     )),
                 )
             }
+            ("POST", "/queue") if posted.contains("keeps") => (503, Vec::new()),
             ("POST", "/queue" | "/interrupt") => (200, Vec::new()),
+            // Only a server that `targets` one job (v0.26.0 on) has this.
+            ("POST", path)
+                if posted.contains("targets")
+                    && path.starts_with("/api/jobs/")
+                    && path.ends_with("/cancel") =>
+            {
+                let named = &path["/api/jobs/".len()..path.len() - "/cancel".len()];
+                let live = named == job_id(&posted)
+                    && posted.contains("slow")
+                    && !cancelled(&posted, before);
+                (200, json(&format!(r#"{{"cancelled": {live}}}"#)))
+            }
             ("POST", "/upload/image") => (
                 200,
                 json(r#"{"name": "up.png", "subfolder": "oj", "type": "input"}"#),
@@ -659,6 +672,12 @@ fn comfyui_answer(picture: &[u8], request: &Request, before: &[Request]) -> Answ
             _ => (404, json("{}")),
         }
     }
+}
+
+/// Whether the job `posted` was cancelled on a server that `targets` one job.
+fn cancelled(posted: &str, before: &[Request]) -> bool {
+    let path = format!("/api/jobs/{}/cancel", job_id(posted));
+    posted.contains("targets") && before.iter().any(|r| r.method == "POST" && r.path == path)
 }
 
 fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
@@ -1429,6 +1448,43 @@ fn picture_comfyui_follows_the_contract() {
         "{}",
         ran.out
     );
+    // With an exact size the shape is not read, so any word is let be, and
+    // `said` stays one line whatever the word holds.
+    let (ran, _, prompt) = sent(&[
+        "prompt=x",
+        "width=768",
+        "height=512",
+        "shape=round\nand tall",
+    ]);
+    assert!(ran.ok, "{}", ran.out);
+    assert!(
+        prompt.contains(r#""width": 768, "height": 512"#),
+        "{prompt}"
+    );
+    assert!(
+        said_in(&out).contains("Width and height are set, so shape round and tall is not used")
+            && !said_in(&out).contains('\n'),
+        "{}",
+        said_in(&out)
+    );
+    // The last seed and a take after it: the sum, not wrapped to 0.
+    let (ran, _, prompt) = sent(&["prompt=x", "seed=16777215", "take=2"]);
+    assert!(ran.ok, "{}", ran.out);
+    assert!(prompt.contains(r#""seed": 16777216"#), "{prompt}");
+    assert!(said_in(&out).contains("seed 16777216"), "{}", said_in(&out));
+    // No words and only a picture the shipped workflows do not use: nothing
+    // would be made of either, so nothing is sent.
+    let (ran, _, _) = sent(&["prompt=", &image2]);
+    assert!(
+        !ran.ok && ran.out.contains("write what to make in 'prompt'"),
+        "{}",
+        ran.out
+    );
+    assert!(
+        !server.seen().iter().any(|r| r.path == "/prompt"),
+        "{:?}",
+        server.seen()
+    );
 }
 
 /// A fake ComfyUI that has no WebSocket, as an older server or a proxy.
@@ -1511,6 +1567,69 @@ fn picture_comfyui_hands_more_pictures_to_a_workflow_of_your_own() {
     assert_eq!(seen.iter().filter(|r| r.path == "/upload/image").count(), 2);
     let sent = seen.iter().find(|r| r.path == "/prompt").unwrap().text();
     assert!(sent.contains(r#""seed": 4, "take": 4, "w": 512"#), "{sent}");
+
+    // Only a value "$name" is a place for an input: a key "$image2" is
+    // not, so image2 is not sent and not needed. A workflow that holds its
+    // own seed and model is not said to use the patch's.
+    scratch.write(
+        "kinds/picture.comfyui/workflows/keyed.json",
+        r#"{"1": {"class_type": "LoadImage", "inputs": {"image": "$image"}},
+            "3": {"class_type": "Mine", "inputs": {"a": ["1", 0], "$image2": "x", "seed": 42, "ckpt_name": "own.safetensors"}},
+            "9": {"class_type": "SaveImage", "inputs": {"images": ["3", 0]}}}"#,
+    );
+    let keyed = |wires: &str| {
+        scratch.write(
+            "keyed.oj",
+            &format!(
+                "node a picture.plasma seed=1 width=4 height=4\nnode b picture.plasma seed=2 width=5 height=3\n\
+                 node gen picture.comfyui prompt=\"\" workflow=\"keyed\" checkpoint=\"xl.safetensors\" server=\"{}\"\n\
+                 node show picture.out\nnode said ctl.print\nwire gen.picture -> show.picture\n\
+                 wire gen.said -> said.text\n{wires}",
+                server.address()
+            ),
+        )
+    };
+    let alone = keyed("wire a.picture -> gen.image\n");
+    assert!(oj_with(&granted, &["grant", "picture.comfyui", &alone]).ok);
+    server.forget();
+    let ran = render(&alone);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(
+        ran.out
+            .contains("said: ComfyUI, workflow keyed, 4x4 (square), from image\n"),
+        "{}",
+        ran.out
+    );
+    let both = keyed("wire a.picture -> gen.image\nwire b.picture -> gen.image2\n");
+    server.forget();
+    let ran = render(&both);
+    assert!(ran.ok, "{}", ran.err);
+    assert_eq!(
+        server
+            .seen()
+            .iter()
+            .filter(|r| r.path == "/upload/image")
+            .count(),
+        1
+    );
+    assert!(
+        ran.out
+            .contains("Image2 not used: workflow 'keyed' has no $image2"),
+        "{}",
+        ran.out
+    );
+    // No words and only image2, to a workflow that does not take it: refused
+    // before anything is sent.
+    let unused = keyed("wire b.picture -> gen.image2\n");
+    server.forget();
+    let ran = render(&unused);
+    assert!(
+        !ran.ok && ran.err.contains("write what to make in 'prompt'"),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
+    assert!(server.seen().is_empty(), "{:?}", server.seen());
 }
 
 #[test]
@@ -1588,6 +1707,22 @@ fn picture_openai_follows_the_contract_and_edits_with_pictures() {
     assert_eq!(
         progress,
         ["sending 0.050", "making 0.200", "fetching 0.950"]
+    );
+    // `said` is one line, whatever a word in it holds: a shape not read
+    // beside an exact size, a model's name.
+    let (ran, _) = run(&[
+        "prompt=a fox",
+        "width=1024",
+        "height=1024",
+        "shape=wide\ntall",
+        "model=gpt-image-1\nx",
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(
+        said_in(&out).contains("gpt-image-1 x, 6x4 (wide tall). Width and height are set, so shape wide tall is not used")
+            && !said_in(&out).contains('\n'),
+        "{}",
+        said_in(&out)
     );
 
     // Pictures in: the edits endpoint, each as image[].
@@ -1955,36 +2090,113 @@ fn picture_comfyui_takes_a_stopped_job_off_the_server() {
         fake_comfyui(png(2, 2, 2, 3, &samples(2, 2, 3, 1))),
         fake_comfyui_without_websocket(png(2, 2, 2, 3, &samples(2, 2, 3, 1))),
     ] {
-        // Running: taken off the queue, and that job, by its id, interrupted.
-        let seen = comfyui_stopped(&server, &grants, &out, "slow");
-        let id = seen[0]
-            .text()
-            .split("\"prompt_id\": \"")
-            .nth(1)
-            .unwrap()
-            .split('"')
-            .next()
-            .unwrap()
-            .to_string();
-        let told = |path: &str| {
-            seen.iter()
-                .filter(|r| r.method == "POST" && r.path == path)
-                .map(Request::text)
-                .collect::<Vec<_>>()
+        // The POSTs after the job, each with what it named.
+        let posts = |prompt: &str| -> (String, Vec<(String, String)>) {
+            server.forget();
+            let seen = comfyui_stopped(&server, &grants, &out, prompt);
+            let id = job_id(&seen[0].text());
+            let posts = seen[1..]
+                .iter()
+                .filter(|r| r.method == "POST")
+                .map(|r| (r.path.clone(), r.text()))
+                .collect();
+            (id, posts)
         };
-        assert_eq!(told("/queue"), [format!(r#"{{"delete": ["{id}"]}}"#)]);
-        assert_eq!(told("/interrupt"), [format!(r#"{{"prompt_id": "{id}"}}"#)]);
-        // Waiting behind another job: taken off the queue, and nothing is
-        // interrupted (an older ComfyUI would stop the job that runs).
-        server.forget();
-        let seen = comfyui_stopped(&server, &grants, &out, "slow, waiting");
-        let posts: Vec<&str> = seen
-            .iter()
-            .filter(|r| r.method == "POST")
-            .map(|r| r.path.as_str())
-            .collect();
-        assert_eq!(posts, ["/prompt", "/queue"], "{seen:?}");
+        let delete = |id: &str| ("/queue".to_string(), format!(r#"{{"delete": ["{id}"]}}"#));
+        let cancel = |id: &str| (format!("/api/jobs/{id}/cancel"), "{}".to_string());
+        // A server that cancels one job (ComfyUI v0.26.0 on), running or
+        // waiting: cancelled by its id, nothing more.
+        for prompt in ["slow, targets", "slow, waiting, targets"] {
+            let (id, posts) = posts(prompt);
+            assert_eq!(posts, [cancel(&id)], "{prompt}");
+        }
+        // An older one, running or waiting: asked (and found unable) to
+        // cancel, then taken off its queue, and never told to interrupt: it
+        // would stop whatever runs, another person's job too.
+        for prompt in ["slow", "slow, waiting"] {
+            let (id, posts) = posts(prompt);
+            assert_eq!(posts, [cancel(&id), delete(&id)], "{prompt}");
+        }
+        // A server that gives the job an id of its own: that id is the one
+        // cancelled, not the one sent.
+        for (prompt, cancelled_only) in [("slow, renames, targets", true), ("slow, renames", false)]
+        {
+            let (id, posts) = posts(prompt);
+            assert!(id.starts_with("theirs-"), "{id}");
+            if cancelled_only {
+                assert_eq!(posts, [cancel(&id)], "{prompt}");
+            } else {
+                assert_eq!(posts, [cancel(&id), delete(&id)], "{prompt}");
+            }
+        }
     }
+}
+
+#[test]
+fn picture_comfyui_says_what_became_of_a_job_that_failed() {
+    let scratch = Scratch::new("comfyui-left");
+    let grants = scratch.path("grants");
+    let env = [("OJ_GRANTS", grants.as_str())];
+    assert!(oj_with(&env, &["grant", "picture.comfyui"]).ok);
+    let server = fake_comfyui_without_websocket(png(2, 2, 2, 3, &samples(2, 2, 3, 1)));
+    let out = scratch.path("out");
+    let fails = |prompt: &str| {
+        server.forget();
+        let (ran, _) = run_node(
+            &env,
+            "picture.comfyui",
+            &[
+                &format!("prompt={prompt}"),
+                "checkpoint=xl.safetensors",
+                &format!("server={}", server.address()),
+                "wait=1",
+            ],
+            &out,
+        );
+        assert!(!ran.ok, "{prompt}");
+        ran.out
+    };
+    // Out of time: what became of the job is said as the server said it.
+    for (prompt, said) in [
+        (
+            "slow, targets",
+            "(the job was taken off the server; raise 'wait'",
+        ),
+        (
+            "slow, waiting",
+            "(the job was taken off the server; raise 'wait'",
+        ),
+        (
+            "slow",
+            "the job may still be running there: this ComfyUI cannot stop one job",
+        ),
+        // The server failed to delete it: only that it was tried.
+        (
+            "slow, waiting, keeps",
+            "taking the job off the server was tried; it may still be there: \
+             look at the server's queue before trying again",
+        ),
+    ] {
+        let out = fails(prompt);
+        assert!(
+            out.contains("ComfyUI did not finish in 1 s"),
+            "{prompt}: {out}"
+        );
+        assert!(out.contains(said), "{prompt}: {out}");
+    }
+    // The job was taken and its answer came after `wait`: the server may
+    // have it, so it is asked to let go of it by the id sent, and the line
+    // says it may still be there.
+    let out = fails("late answer");
+    assert!(out.contains("did not answer in 1 s"), "{out}");
+    assert!(out.contains("it may still be there"), "{out}");
+    let seen = server.seen();
+    let sent = job_id(&seen.iter().find(|r| r.path == "/prompt").unwrap().text());
+    assert!(
+        seen.iter()
+            .any(|r| r.path == "/queue" && r.method == "POST" && r.text().contains(&sent)),
+        "{seen:?}"
+    );
 }
 
 #[test]
@@ -2025,6 +2237,89 @@ fn picture_comfyui_keeps_to_wait_with_a_server_that_does_not_answer() {
     assert!(
         ran.out.contains(&format!(
             "ComfyUI at http://{address} did not answer in 2 s"
+        )),
+        "{}",
+        ran.out
+    );
+}
+
+/// Writes `bytes` a byte at a time, each soon after the last, for as long
+/// as the other end reads them or at most a minute: every read is answered
+/// in time, the whole never is.
+fn dribble(mut stream: TcpStream, bytes: &[u8]) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    for byte in bytes.iter().cycle() {
+        if std::time::Instant::now() > until || stream.write_all(&[*byte]).is_err() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn picture_comfyui_keeps_to_wait_with_a_server_that_answers_a_little_at_a_time() {
+    let scratch = Scratch::new("comfyui-dribble");
+    let grants = scratch.path("grants");
+    let granted = [("OJ_GRANTS", grants.as_str())];
+    assert!(oj_with(&granted, &["grant", "picture.comfyui"]).ok);
+    let out = scratch.path("out");
+    // An answer whose head comes at once and whose body never ends.
+    let slow = TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow_at = slow.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for stream in slow.incoming().flatten() {
+            std::thread::spawn(move || {
+                let _ = read_request(&stream);
+                let mut head = stream.try_clone().unwrap();
+                let _ = head.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n");
+                dribble(stream, b"{");
+            });
+        }
+    });
+    // A WebSocket whose opening answer never ends, on a ComfyUI that is
+    // otherwise as it should be.
+    let rgb = samples(2, 2, 3, 1);
+    let picture = png(2, 2, 2, 3, &rgb);
+    let upgrade: Upgrade = Arc::new(|stream, _, _| dribble(stream, b"HTTP/1.1 101 X\r\nX: "));
+    let socket = Fake::start_with(
+        move |request, before| comfyui_answer(&picture, request, before),
+        Some(upgrade),
+    );
+    for (address, prompt) in [(slow_at.clone(), "a fox"), (socket.address(), "slow")] {
+        let started = std::time::Instant::now();
+        let (ran, _) = run_node(
+            &granted,
+            "picture.comfyui",
+            &[
+                &format!("prompt={prompt}"),
+                "checkpoint=xl.safetensors",
+                &format!("server={address}"),
+                "wait=2",
+            ],
+            &out,
+        );
+        assert!(!ran.ok, "{}", ran.out);
+        assert!(
+            started.elapsed().as_secs() < 9,
+            "wait=2 took {:?}: {}",
+            started.elapsed(),
+            ran.out
+        );
+    }
+    let (ran, _) = run_node(
+        &granted,
+        "picture.comfyui",
+        &[
+            "prompt=a fox",
+            "checkpoint=xl.safetensors",
+            &format!("server={slow_at}"),
+            "wait=2",
+        ],
+        &out,
+    );
+    assert!(
+        ran.out.contains(&format!(
+            "ComfyUI at http://{slow_at} did not answer in 2 s"
         )),
         "{}",
         ran.out
