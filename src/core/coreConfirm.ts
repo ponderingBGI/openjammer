@@ -56,40 +56,81 @@ function jobsInside(session: ConfirmSession, kind: string, prefix: string, found
     }
 }
 
-/**
- * The worker's jobs a press at `nodeId` reaches: the node itself when it is
- * one, and every one its outputs lead to through any nodes between, at its
- * level and inside the groups it feeds. Ids as the canvas and the engine name
- * them (`g/gen` inside the group `g`).
- */
-export function downstreamJobs(session: ConfirmSession, nodeId: string): string[] {
-    const { holder, local } = splitStoreId(nodeId);
-    const doc = levelDoc(session, holder);
-    if (!doc?.nodes.has(local)) return [];
-    const prefix = holder === null ? '' : `${holder}/`;
-    // Who reads each node's outputs: a wire is keyed by the input it leads to.
+/** The node of a port (`node.port`). */
+const nodeOf = (port: string) => port.slice(0, port.lastIndexOf('.'));
+
+/** Who reads each node's outputs at one level, by output (`node.port`): a wire is keyed by the input it leads to. */
+function readersOf(doc: CoreDoc): Map<string, string[]> {
     const readers = new Map<string, string[]>();
     for (const [input, from] of doc.wires) {
-        const source = from.slice(0, from.lastIndexOf('.'));
-        const reader = input.slice(0, input.lastIndexOf('.'));
-        let list = readers.get(source);
-        if (!list) readers.set(source, (list = []));
-        list.push(reader);
+        let list = readers.get(from);
+        if (!list) readers.set(from, (list = []));
+        list.push(nodeOf(input));
     }
-    const found: string[] = [];
-    const seen = new Set([local]);
-    const look = [local];
-    while (look.length) {
-        const at = look.shift()!;
-        const kindId = doc.nodes.get(at)?.kind;
-        const kind = kindId ? session.kinds.get(kindId) : undefined;
-        if (isWorkerJob(kind)) found.push(`${prefix}${at}`);
-        else if (kind?.patch && kindId) jobsInside(session, kindId, `${prefix}${at}/`, found);
-        for (const next of readers.get(at) ?? []) {
-            if (seen.has(next)) continue;
-            seen.add(next);
-            look.push(next);
+    return readers;
+}
+
+/**
+ * The worker's jobs a press at `nodeId` reaches: the node itself when it is
+ * one, and every one its outputs lead to through any nodes between: at its
+ * level, inside the groups it feeds, and out through the exposed outputs of
+ * the groups it is inside, at any depth. Ids as the canvas and the engine
+ * name them (`g/gen` inside the group `g`).
+ */
+export function downstreamJobs(session: ConfirmSession, nodeId: string): string[] {
+    const { holder: startHolder, local: startLocal } = splitStoreId(nodeId);
+    if (!levelDoc(session, startHolder)?.nodes.has(startLocal)) return [];
+    const levels = new Map<string | null, { doc: CoreDoc; readers: Map<string, string[]> } | null>();
+    const level = (holder: string | null) => {
+        if (!levels.has(holder)) {
+            const doc = levelDoc(session, holder);
+            levels.set(holder, doc ? { doc, readers: readersOf(doc) } : null);
         }
+        return levels.get(holder) ?? null;
+    };
+    /** The outputs of the group a level is inside, by what each leads to inside it (`node.port`). */
+    const exposed = (holder: string) => {
+        const { holder: outer, local: group } = splitStoreId(holder);
+        const kindId = level(outer)?.doc.nodes.get(group)?.kind;
+        const outs = (kindId ? session.kinds.get(kindId)?.out : undefined) ?? [];
+        return { outer, group, outs };
+    };
+    const found: string[] = [];
+    const seen = new Set([nodeId]);
+    const look = [nodeId];
+    const reach = (id: string) => {
+        if (seen.has(id)) return;
+        seen.add(id);
+        look.push(id);
+    };
+    // An output (`node.port` at a level) leads to the nodes wired from it, and,
+    // through each output of the group around it that it is, out to the level above.
+    const follow = (holder: string | null, output: string) => {
+        const prefix = holder === null ? '' : `${holder}/`;
+        for (const reader of level(holder)?.readers.get(output) ?? []) reach(`${prefix}${reader}`);
+        if (holder === null) return;
+        const { outer, group, outs } = exposed(holder);
+        for (const port of outs) {
+            if (port.inside?.includes(output)) follow(outer, `${group}.${port.name}`);
+        }
+    };
+    while (look.length) {
+        const id = look.shift()!;
+        const { holder, local } = splitStoreId(id);
+        const here = level(holder);
+        if (!here) continue;
+        const prefix = holder === null ? '' : `${holder}/`;
+        const kindId = here.doc.nodes.get(local)?.kind;
+        const kind = kindId ? session.kinds.get(kindId) : undefined;
+        if (isWorkerJob(kind)) found.push(id);
+        else if (kind?.patch && kindId) jobsInside(session, kindId, `${prefix}${local}/`, found);
+        const outputs = new Set([...here.readers.keys()].filter((from) => nodeOf(from) === local));
+        if (holder !== null) {
+            for (const port of exposed(holder).outs) {
+                for (const to of port.inside ?? []) if (nodeOf(to) === local) outputs.add(to);
+            }
+        }
+        for (const output of outputs) follow(holder, output);
     }
     return found;
 }

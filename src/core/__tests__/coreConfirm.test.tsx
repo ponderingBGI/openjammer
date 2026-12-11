@@ -21,7 +21,10 @@ import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 
 const GROUP: Kind = { id: 'group.box', dir: '/song/kinds/group.box', patch: true, in: [{ name: 'prompt', flow: 'value', type: 'text' }], out: [] };
-const KINDS = new Map([...(shipped as Kind[]), GROUP].map((kind) => [kind.id, kind]));
+/** A group whose words go out through an exposed output; and a group with that group inside, whose output is the inner one's. */
+const WORDS: Kind = { id: 'group.words', dir: '/song/kinds/group.words', patch: true, in: [], out: [{ name: 'text', flow: 'value', type: 'text', inside: ['words.text'] }] };
+const DEEP: Kind = { id: 'group.deep', dir: '/song/kinds/group.deep', patch: true, in: [], out: [{ name: 'said', flow: 'value', type: 'text', inside: ['mid.text'] }] };
+const KINDS = new Map([...(shipped as Kind[]), GROUP, WORDS, DEEP].map((kind) => [kind.id, kind]));
 /** A prompt node feeding two generators, one of which feeds a third; a group with a generator inside; one alone; a sandbox job. */
 const PATCH = [
     'node words text.join a="a harbour"',
@@ -35,9 +38,20 @@ const PATCH = [
     'wire words.text -> two.prompt',
     'wire one.picture -> three.image',
     'wire words.text -> box.prompt',
+    'node outer group.words',
+    'node far picture.openai',
+    'wire outer.text -> far.prompt',
+    'node deep group.deep',
+    'node farther picture.codex',
+    'wire deep.said -> farther.prompt',
 ];
 const model: CoreModel = { kinds: KINDS, patch: docFromLines(PATCH), layout: docFromLines([]) };
-const insides = new Map([['group.box', { patch: docFromLines(['node gen picture.openai']), layout: docFromLines([]) }]]);
+const insides = new Map([
+    ['group.box', { patch: docFromLines(['node gen picture.openai']), layout: docFromLines([]) }],
+    // `side` is inside with the words, and nothing the words give reaches it.
+    ['group.words', { patch: docFromLines(['node words text.join a="a harbour"', 'node side picture.openai']), layout: docFromLines([]) }],
+    ['group.deep', { patch: docFromLines(['node mid group.words']), layout: docFromLines([]) }],
+]);
 
 const heard = new Map<string, Set<(...args: unknown[]) => void>>();
 let jobsAnswer = { ok: true, lines: [] as Array<{ head: string; rest: string }>, reasons: [] as string[] };
@@ -74,8 +88,12 @@ const turn = () => act(async () => {
 });
 
 function face(id: string) {
-    const node = projectGraph(model, emptyOverlay()).nodes.get(id)!;
-    const kind = KINDS.get(model.patch.nodes.get(id)!.kind)!;
+    // A node inside a group is drawn from its level, named as the canvas names it (`outer/words`).
+    const at = id.lastIndexOf('/');
+    const level: CoreModel = at < 0 ? model : { ...model, patch: insides.get('group.words')!.patch };
+    const local = id.slice(at + 1);
+    const node = { ...projectGraph(level, emptyOverlay()).nodes.get(local)!, id };
+    const kind = KINDS.get(level.patch.nodes.get(local)!.kind)!;
     const manifest = manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind));
     // As `NodeWrapper` draws a core node: the face in the body, the small Make in the header.
     return render(<NodeShell title={id} headerAction={<CoreMakeDownstream nodeId={id} />}><CoreFace node={node} manifest={manifest} kind={kind} /></NodeShell>);
@@ -110,6 +128,13 @@ describe('what a press reaches', () => {
         expect(isWorkerJob(KINDS.get('picture.plasma'))).toBe(false);
         expect(downstreamJobs(session, 'plasma')).toEqual([]);
         expect(downstreamJobs(session, 'nothing')).toEqual([]);
+    });
+
+    it('follows a group\'s exposed outputs up into the patch around it, at any depth', () => {
+        expect(downstreamJobs(session, 'outer/words')).toEqual(['far']);
+        expect(downstreamJobs(session, 'deep/mid/words')).toEqual(['farther']);
+        // Nothing the words give reaches the job beside them inside.
+        expect(downstreamJobs(session, 'outer/side')).toEqual(['outer/side']);
     });
 
     it('reads the answer line by line: its own node first, else the first it reached, else nothing to make', () => {
@@ -163,6 +188,17 @@ describe('Enter is the confirm', () => {
         expect(press).toHaveBeenCalledTimes(1);
     });
 
+    it('Enter in a field of a node inside a group presses it when its words go out to a job outside', async () => {
+        face('outer/words');
+        await turn();
+        const field = screen.getByRole('textbox', { name: 'outer/words a' });
+        fireEvent.change(field, { target: { value: 'a lighthouse' } });
+        fireEvent.keyDown(field, { key: 'Enter' });
+        expect(updateNodeData).toHaveBeenCalledWith('outer/words', { a: 'a lighthouse' });
+        expect(press).toHaveBeenCalledTimes(1);
+        expect(press).toHaveBeenCalledWith('outer/words');
+    });
+
     it('Enter on a field of a node that feeds no worker\'s job saves and presses nothing', async () => {
         const node = projectGraph({ ...model, patch: docFromLines(['node solo text.join']) }, emptyOverlay()).nodes.get('solo')!;
         const kind = KINDS.get('text.join')!;
@@ -207,6 +243,20 @@ describe('the Make control on a node whose downstream is behind', () => {
         // The group's job still waits.
         expect(screen.getByRole('button', { name: 'words: Make' })).toBeTruthy();
         tell('job box/gen done kept 0.000');
+        expect(container.querySelector('[data-core-make]')).toBeNull();
+    });
+
+    it('shows on a node inside a group while the job outside its exposed output waits for a press', async () => {
+        const { container } = face('outer/words');
+        await turn();
+        tell('job outer/side waiting press');
+        expect(container.querySelector('[data-core-make]')).toBeNull();
+        tell('job far waiting press');
+        const make = screen.getByRole('button', { name: 'outer/words: Make' });
+        expect(make.closest('.oj-node__header')).not.toBeNull();
+        fireEvent.click(make);
+        expect(press).toHaveBeenCalledWith('outer/words');
+        tell('job far done kept 0.000');
         expect(container.querySelector('[data-core-make]')).toBeNull();
     });
 
