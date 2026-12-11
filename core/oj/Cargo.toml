@@ -40,7 +40,7 @@ midir = { version = "0.11.2", optional = true }
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
 # Ctrl-C and SIGTERM end `oj make` and `oj serve` cleanly, workers first,
 # instead of leaving them running. A safe flag set from the handler.
-signal-hook = { version = "0.3", default-features = false }
+signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
 
 [features]
 default = []

@@ -75,14 +75,17 @@ const MOST_PIXELS: u64 = (crate::sandbox::MAX_BLOB as u64 - 16) / 4;
 /// at 16 bits a sample and four samples, with room for its chunks.
 pub const LARGEST_FILE: u64 = MOST_PIXELS * 8 + (64 << 20);
 
+/// A chunk of a PNG file: its name and its body.
+type Chunk<'a> = ([u8; 4], &'a [u8]);
+
 /// A PNG file's chunks, each checked: its name and its body. The header
 /// comes first and once, the pixel data in one run, and a chunk the reader
 /// must understand and does not is refused.
-fn chunks(bytes: &[u8]) -> Result<Vec<([u8; 4], &[u8])>, String> {
+fn chunks(bytes: &[u8]) -> Result<Vec<Chunk<'_>>, String> {
     let mut rest = bytes
         .strip_prefix(b"\x89PNG\r\n\x1a\n")
         .ok_or("it is not a PNG file")?;
-    let mut found: Vec<([u8; 4], &[u8])> = Vec::new();
+    let mut found: Vec<Chunk<'_>> = Vec::new();
     loop {
         let (Some(length), Some(name)) = (rest.get(..4), rest.get(4..8)) else {
             return Err("the PNG file is cut short".into());

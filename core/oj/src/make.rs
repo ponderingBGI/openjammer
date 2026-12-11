@@ -247,9 +247,24 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     for (key, blob) in pictures {
         sandbox.given.insert(format!("given_{key}"), blob);
     }
+    // A job after one that failed or was stopped is not run: its inputs
+    // would not be what was asked, and it may cost an attempt.
+    sandbox.upstream = upstream(&program, &jobs);
     if !ask.plan {
         // Ctrl-C and SIGTERM stop the job under way and start no more.
         sandbox.halt = crate::catch_stop_signals();
+        let hurried = "stopped at once by a second Ctrl-C: the jobs under way were killed and nothing was written";
+        match ask.json {
+            true => crate::last_words(
+                format!(
+                    "{{\"report\":true,\"kind\":{},\"status\":\"stopped\",\"problems\":[{}]}}",
+                    quote(&ask.kind),
+                    quote(hurried)
+                ),
+                true,
+            ),
+            false => crate::last_words(hurried.to_string(), false),
+        }
         let json = ask.json;
         sandbox.on_job = Some(Box::new(move |news: &JobNews| say_news(news, json)));
     }
@@ -320,8 +335,12 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
             _ => {}
         }
     }
-    let stopped = crate::stop_asked() || outcomes.values().any(|o| o.status == "stopped");
     let failed = outcomes.values().any(|o| o.status == "failed");
+    // Stopped when a job was, or when a job is left that did not run because
+    // of it: a Ctrl-C after every job was done stops nothing.
+    let all_done = (jobs.iter()).all(|j| outcomes.contains_key(&j.node));
+    let stopped =
+        outcomes.values().any(|o| o.status == "stopped") || (crate::stop_asked() && !all_done);
     // A job that never came to run, the make being stopped first.
     for job in &jobs {
         outcomes.entry(job.node.clone()).or_insert(Outcome {
@@ -332,6 +351,7 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     // What each node gave, kept as files.
     let mut written = Vec::new();
     let mut problems = Vec::new();
+    let mut unwritten = false;
     for (node, take) in &nodes {
         // What a node gave is kept only when every job in it ran or was
         // answered: a job that failed or was stopped made nothing.
@@ -339,6 +359,13 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
         let unfinished = (outcomes.iter())
             .filter(|(n, _)| *n == node || n.starts_with(&inside))
             .find(|(_, o)| !matches!(o.status, "ran" | "kept"));
+        let folder = match take {
+            Some(take) => out.join(format!("take-{take}")),
+            None => out.clone(),
+        };
+        // What an earlier run left there under these names is not taken
+        // for what this run made.
+        clear_outputs(&folder, &spec.outs);
         if let Some((job, outcome)) = unfinished {
             problems.push(format!(
                 "nothing of {node} was written: the job of {job} {}",
@@ -349,10 +376,6 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
             ));
             continue;
         }
-        let folder = match take {
-            Some(take) => out.join(format!("take-{take}")),
-            None => out.clone(),
-        };
         let engine = player.engine();
         let declared = match spec.job {
             true => spec.outs.len().saturating_sub(2),
@@ -374,12 +397,22 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
             )?;
             match write_output(engine, slot, &ty, &folder, &port.name) {
                 Ok(Some(file)) => written.push((*take, port.name.clone(), ty, file)),
+                Ok(None) if ty == "picture" => problems.push(format!(
+                    "{node}.{}: the picture it gave is empty, so no file was written",
+                    port.name
+                )),
                 Ok(None) => {}
-                Err(e) => problems.push(e),
+                Err(e) => {
+                    unwritten = true;
+                    problems.push(e);
+                }
             }
         }
     }
     crate::worker::settle();
+    // A file that could not be written fails the make: a program that
+    // trusts its exit code would look for it.
+    let failed = failed || unwritten;
     let ended = match (stopped, failed) {
         (true, _) => Ended::Stopped,
         (false, true) => Ended::Failed,
@@ -392,6 +425,49 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     Ok(ended)
 }
 
+/// For each job, the jobs whose outputs reach its inputs, through any nodes
+/// between.
+fn upstream(
+    program: &oj_core::Program,
+    jobs: &[Job],
+) -> std::collections::HashMap<String, Vec<String>> {
+    let mut gives: Vec<(Slot, u32)> = Vec::new();
+    for step in program.all_steps() {
+        gives.extend(step.outs.iter().map(|slot| (*slot, step.node)));
+    }
+    let reads = |node: u32| -> Vec<u32> {
+        let step = program.all_steps().find(|s| s.node == node);
+        let ins = step.into_iter().flat_map(|s| s.ins.iter().map(|i| i.slot));
+        ins.flat_map(|slot| {
+            (gives.iter())
+                .filter(move |(s, _)| *s == slot)
+                .map(|(_, n)| *n)
+        })
+        .collect()
+    };
+    let is_job: BTreeSet<&str> = jobs.iter().map(|j| j.node.as_str()).collect();
+    let mut map = std::collections::HashMap::new();
+    for job in jobs {
+        let Some(at) = program.nodes.iter().position(|n| *n == job.node) else {
+            continue;
+        };
+        let (mut found, mut look, mut seen) = (Vec::new(), vec![at as u32], BTreeSet::new());
+        while let Some(at) = look.pop() {
+            for from in reads(at) {
+                if seen.insert(from) {
+                    let name = &program.nodes[from as usize];
+                    if is_job.contains(name.as_str()) {
+                        found.push(name.clone());
+                    }
+                    look.push(from);
+                }
+            }
+        }
+        map.insert(job.node.clone(), found);
+    }
+    map
+}
+
 /// The constant an input is set to from what was given for it: a number,
 /// a colour or a text as given, and a picture or bytes from a file
 /// (`@file`; a PNG for a picture) or as `blob:<hash>`.
@@ -401,24 +477,30 @@ fn constant(
     store: &mut crate::blobs::Store,
 ) -> Result<Given, String> {
     let name = &port.name;
+    // `@@...` is a text that starts with `@`, not a file.
+    if let Some(literal) = given.strip_prefix("@@").filter(|_| port.ty == "text") {
+        return Ok(Given::Constant(
+            Const::Text(format!("@{literal}")).to_string(),
+        ));
+    }
     if let Some(file) = given.strip_prefix('@') {
         if !port.is_blob() || port.ty == "text" {
-            let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+            let bytes = read_capped(file, crate::sandbox::MAX_BLOB as u64)?;
             let text = String::from_utf8(bytes)
                 .map_err(|_| format!("{file}: '{name}' takes a text, and the file is not UTF-8"))?;
             return match port.ty.as_str() {
                 "text" => Ok(Given::Constant(Const::Text(text).to_string())),
-                _ => Ok(Given::Constant(text.trim().to_string())),
+                ty => one_word(ty, name, text.trim()).map(Given::Constant),
             };
         }
-        let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
         let bytes = match port.ty.as_str() {
             "picture" => {
-                let (width, height, rgba) =
-                    crate::png::read(&bytes).map_err(|e| format!("{file}: {e}"))?;
-                crate::png::picture(width, height, &rgba)
+                let png = read_capped(file, crate::png::LARGEST_FILE)?;
+                let (_, _, picture) =
+                    crate::png::read_picture(&png).map_err(|e| format!("{file}: {e}"))?;
+                picture
             }
-            _ => bytes,
+            _ => read_capped(file, crate::sandbox::MAX_BLOB as u64)?,
         };
         if bytes.len() > crate::sandbox::MAX_BLOB {
             return Err(format!("{file}: more bytes than an input may hold"));
@@ -434,21 +516,63 @@ fn constant(
     }
     let constant = match port.ty.as_str() {
         "text" => Ok(Const::Text(given.to_string()).to_string()),
-        "number" => given
-            .trim()
-            .parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .map(|v| v.to_string())
-            .ok_or_else(|| format!("'{name}' takes a number, found '{given}'")),
-        "colour" => Ok(given.trim().to_string()),
-        "bytes" if given.starts_with("blob:") => Ok(given.trim().to_string()),
+        "number" | "colour" => one_word(&port.ty, name, given.trim()),
+        "bytes" if given.starts_with("blob:") => one_word("bytes", name, given.trim()),
         ty => Err(format!(
             "'{name}' takes a {ty}: give a file with {name}=@<file>{}",
             if ty == "picture" { " (a PNG)" } else { "" }
         )),
     };
     constant.map(Given::Constant)
+}
+
+/// Read a file given as `@file`: a regular file (a link to one is taken)
+/// of at most `most` bytes, checked before it is read.
+fn read_capped(file: &str, most: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let fail = |e: &dyn std::fmt::Display| format!("{file}: {e}");
+    let meta = std::fs::metadata(file).map_err(|e| fail(&e))?;
+    if !meta.is_file() {
+        return Err(fail(&"not a file"));
+    }
+    if meta.len() > most {
+        return Err(fail(&format!(
+            "{} MiB, more than the {} MiB an input may be given",
+            meta.len() >> 20,
+            most >> 20
+        )));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    std::fs::File::open(file)
+        .and_then(|f| f.take(most + 1).read_to_end(&mut bytes))
+        .map_err(|e| fail(&e))?;
+    match bytes.len() as u64 > most {
+        true => Err(fail(&"it grew while it was read")),
+        false => Ok(bytes),
+    }
+}
+
+/// A number, a colour or stored bytes as the patch writes them, read from
+/// what was given with the patch's own reader and written again: never
+/// more than the one constant (a new line in it cannot add a line to the
+/// patch).
+fn one_word(ty: &str, name: &str, given: &str) -> Result<String, String> {
+    let read = Const::parse(given).ok();
+    match (ty, read) {
+        ("number", Some(c @ Const::Number(v))) if v.is_finite() => Ok(c.to_string()),
+        ("colour", Some(c @ Const::Colour(parts))) if parts.iter().all(|v| v.is_finite()) => {
+            Ok(c.to_string())
+        }
+        ("bytes", Some(c @ Const::Blob { .. })) => Ok(c.to_string()),
+        ("colour", _) => Err(format!(
+            "'{name}' takes a colour, three or four numbers such as 1,0.5,0, found '{}'",
+            given.escape_debug()
+        )),
+        (ty, _) => Err(format!(
+            "'{name}' takes a {ty}, found '{}'",
+            given.escape_debug()
+        )),
+    }
 }
 
 /// What an input is given: a constant the patch holds, or bytes it cannot.
@@ -495,8 +619,13 @@ fn write_output(
                     }
                     let file = folder.join(format!("{port}.png"));
                     let rgba = &blob[crate::sandbox::PICTURE_HEAD..];
-                    crate::png::write(&file, width, height, rgba)
-                        .map_err(|e| format!("{}: {e}", file.display()))?;
+                    let beside = fresh_beside(folder);
+                    crate::png::write(&beside, width, height, rgba)
+                        .and_then(|()| std::fs::rename(&beside, &file))
+                        .map_err(|e| {
+                            let _ = std::fs::remove_file(&beside);
+                            format!("{}: {e}", file.display())
+                        })?;
                     (file, None)
                 }
                 _ => {
@@ -512,9 +641,46 @@ fn write_output(
         Slot::Stream(_) | Slot::Event(_) => return Ok(None),
     };
     if let Some(bytes) = bytes {
-        std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+        // Into a new file beside it, then moved over it: never written
+        // through a link left at its name, never found half written.
+        let beside = fresh_beside(folder);
+        let written = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&beside)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes))
+            .and_then(|()| std::fs::rename(&beside, &file));
+        written.map_err(|e| {
+            let _ = std::fs::remove_file(&beside);
+            format!("{}: {e}", file.display())
+        })?;
     }
     Ok(Some(file))
+}
+
+/// A name in `folder` for a file being written, made only for it.
+fn fresh_beside(folder: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+        .map_or(0, |d| d.as_nanos());
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let id = crate::hash::of(format!("{}.{nanos}.{n}", std::process::id()).as_bytes());
+    folder.join(format!(".oj-make-{}.tmp", &crate::hash::hex(&id)[..16]))
+}
+
+/// Remove the files `oj make` writes for these outputs from `folder`, as
+/// an earlier run left them: `<port>.png`, `.txt`, `.wav`, `.flac`, `.bin`.
+/// A link there is removed, not what it leads to.
+fn clear_outputs(folder: &Path, outs: &[oj_core::PortSpec]) {
+    for port in outs {
+        for ending in ["png", "txt", "wav", "flac", "bin"] {
+            let file = folder.join(format!("{}.{ending}", port.name));
+            if std::fs::symlink_metadata(&file).is_ok_and(|m| !m.is_dir()) {
+                let _ = std::fs::remove_file(&file);
+            }
+        }
+    }
 }
 
 /// Say what happened to a job as it happens: a JSON line on the output, or
@@ -763,7 +929,7 @@ fn say_report(
     let file_of = |file: &Path| -> (String, String, Option<(u32, u32)>) {
         let bytes = std::fs::read(file).unwrap_or_default();
         let size = match file.extension().is_some_and(|e| e == "png") {
-            true => crate::png::read(&bytes).ok().map(|(w, h, _)| (w, h)),
+            true => crate::png::size(&bytes),
             false => None,
         };
         let shown = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());

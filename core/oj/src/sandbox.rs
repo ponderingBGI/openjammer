@@ -545,6 +545,11 @@ pub struct Sandbox {
     /// Nodes whose job was stopped because their inputs changed: the next
     /// job is asked once the inputs have stayed as they are until then.
     cooling: HashMap<String, (Instant, Seen)>,
+    /// In [`Sandbox::once`] mode, the jobs each job comes after: a job is
+    /// not run when one of them failed or was stopped.
+    pub upstream: HashMap<String, Vec<String>>,
+    /// The jobs that failed or were stopped, in [`Sandbox::once`] mode.
+    ended_badly: HashSet<String>,
     /// Nodes whose `busy` goes back to 0 at their next run: a job that
     /// waited was stopped.
     settle: HashSet<String>,
@@ -624,6 +629,8 @@ impl Sandbox {
             job_ports: HashMap::new(),
             queued: HashMap::new(),
             cooling: HashMap::new(),
+            upstream: HashMap::new(),
+            ended_badly: HashSet::new(),
             settle: HashSet::new(),
         })
     }
@@ -1464,6 +1471,11 @@ impl Sandbox {
     /// Say what happened to a job: to whoever is told at once, and to
     /// [`Sandbox::job_news`] when it is kept.
     fn news(&mut self, news: JobNews) {
+        if self.once {
+            if let JobNews::Failed { node, .. } | JobNews::Stopped { node, .. } = &news {
+                self.ended_badly.insert(node.clone());
+            }
+        }
         if let Some(tell) = &mut self.on_job {
             tell(&news);
         }
@@ -1923,6 +1935,20 @@ impl Sandbox {
         }
         // `oj make` evaluates once: a node that ran is done.
         if self.once && self.seen.contains_key(&node) {
+            return;
+        }
+        // Nor is a job run after one that failed or was stopped: it is
+        // reported as not run.
+        let after_bad = (self.upstream.get(&node))
+            .is_some_and(|up| up.iter().any(|n| self.ended_badly.contains(n)));
+        if self.once && after_bad {
+            Sandbox::own(step, io, false, 0.0);
+            let nothing = Seen {
+                identity: [0; 32],
+                numbers: Vec::new(),
+                blobs: Vec::new(),
+            };
+            self.seen.insert(node, nothing);
             return;
         }
         let mut numbers = Vec::new();

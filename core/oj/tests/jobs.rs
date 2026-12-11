@@ -17,7 +17,8 @@ struct Ran {
 }
 
 /// A worker that makes a small picture. Its prompt says what else it does:
-/// `fail` fails, `badword` sends a progress line that is not one, `slow`
+/// `fail` fails, `badword` sends a progress line that is not one,
+/// `stubborn` no longer ends on SIGTERM, `slow`
 /// waits `pause` seconds in all. It says the size of the picture it was
 /// given.
 const WORKER: &str = r#"import os, struct, sys, time
@@ -43,6 +44,8 @@ while True:
         say("fail it was asked to fail"); continue
     if "badword" in prompt:
         say("progress 0.5 two words"); continue
+    if "stubborn" in prompt:
+        import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN)
     say("progress 0.1 asking")
     time.sleep(pause / 2)
     say("progress 0.5 making")
@@ -629,9 +632,15 @@ fn a_served_job_runs_beside_the_engine_says_what_it_does_and_can_be_stopped() {
     let listening = serving.listen(&place, "watch gen.busy", 6.0);
     std::thread::sleep(Duration::from_millis(300));
     assert!(serving.tell(&place, "set gen.pause 20").ok);
+    // At work, and long enough for a watcher to have been told busy 1
+    // (watched values are told at most 30 times a second).
     until("the job runs", || {
-        serving.tell(&place, "jobs").out.contains("running gen")
+        serving
+            .tell(&place, "jobs")
+            .out
+            .contains("running gen 0.100 asking")
     });
+    std::thread::sleep(Duration::from_millis(200));
     let stopped = serving.tell(&place, "stop gen");
     assert!(stopped.ok, "{}", stopped.out);
     assert!(stopped.out.contains("job gen stopped"), "{}", stopped.out);
@@ -799,10 +808,7 @@ fn inputs_that_change_while_a_job_runs_ask_once_and_going_back_asks_nothing() {
     assert!(serving.tell(&place, "set gen.pause 0.1").ok);
     let said = heard(listening);
     assert!(said.contains("job gen stopped"), "{said}");
-    let last = said
-        .lines()
-        .filter(|l| l.starts_with("value gen.busy"))
-        .last();
+    let last = said.lines().rfind(|l| l.starts_with("value gen.busy"));
     assert_eq!(last, Some("value gen.busy 0"), "{said}");
     assert!(!serving.tell(&place, "jobs").out.contains("gen"));
     assert_eq!(count("0.1"), 1);
@@ -819,4 +825,182 @@ fn inputs_that_change_while_a_job_runs_ask_once_and_going_back_asks_nothing() {
     until("the job for 0.2", || count("0.2") == 1);
     assert_eq!(count("0.25"), 0);
     assert_eq!(count("30"), 0);
+}
+
+#[test]
+fn make_runs_no_job_after_one_that_failed_and_fails_when_a_file_cannot_be_written() {
+    let place = Place::new("chain");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    // Two paid jobs in a row: the first fails, the second is not run.
+    place.write(
+        "kinds/test.chain/kind.oj",
+        "kind test.chain\nin prompt value text default=\"\" -> one.prompt\n\
+         out picture value picture <- two.picture\n",
+    );
+    place.write(
+        "kinds/test.chain/patch.oj",
+        "node one test.paint pause=0\nnode two test.paint prompt=\"second\" pause=0\n\
+         wire one.picture -> two.image\n",
+    );
+    place.write("kinds/test.chain/README.md", "Two jobs in a row.\n");
+    let ran = place.oj(&["make", "test.chain", "prompt=fail", "--out", "c", "--json"]);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.out.contains(r#""event":"failed","node":"make/one""#),
+        "{}",
+        ran.out
+    );
+    assert!(
+        !ran.out.contains(r#""event":"started","node":"make/two""#),
+        "{}",
+        ran.out
+    );
+    let report = ran.out.lines().last().unwrap();
+    assert!(report.contains(r#""node":"make/two","#), "{report}");
+    let two = &report[report.find(r#""node":"make/two""#).unwrap()..];
+    assert!(two.contains(r#""status":"not run""#), "{report}");
+
+    // A file that cannot be written fails the make, report and all.
+    std::fs::create_dir_all(place.dir.join("w/picture.png")).unwrap();
+    let ran = place.oj(&[
+        "make",
+        "test.paint",
+        "prompt=x",
+        "pause=0",
+        "--out",
+        "w",
+        "--json",
+    ]);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    let report = ran.out.lines().last().unwrap();
+    assert_eq!(field(report, "status"), "failed", "{report}");
+    assert!(report.contains("picture.png"), "{report}");
+}
+
+#[test]
+fn make_keeps_each_value_to_one_constant_and_writes_only_its_own_files() {
+    let place = Place::new("values");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    // A value cannot add a line to the patch, given or from a file.
+    let injected = "0.1\nnode extra test.paint";
+    let ran = place.oj(&[
+        "make",
+        "test.paint",
+        &format!("pause={injected}"),
+        "--plan",
+        "--json",
+    ]);
+    assert!(
+        !ran.ok && ran.out.contains(r#""status":"refused""#),
+        "{}",
+        ran.out
+    );
+    place.write("num.txt", injected);
+    let ran = place.oj(&["make", "test.paint", "pause=@num.txt", "--plan", "--json"]);
+    assert!(!ran.ok && ran.out.contains("takes a number"), "{}", ran.out);
+    place.write("num.txt", "0.25\n");
+    let ran = place.oj(&["make", "test.paint", "pause=@num.txt", "--plan", "--json"]);
+    assert!(
+        ran.ok && ran.out.contains(r#""runs":1"#),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
+    // `@@` is a text that starts with `@`.
+    let ran = place.oj(&[
+        "make",
+        "test.paint",
+        "prompt=@@everyone",
+        "pause=0",
+        "--out",
+        "a",
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    let said = std::fs::read_to_string(place.dir.join("a/said.txt")).unwrap();
+    assert!(said.starts_with("made @everyone take"), "{said}");
+
+    // A link where a file goes is replaced, not written through.
+    let precious = place.write("precious.txt", "mine");
+    std::fs::create_dir_all(place.dir.join("o")).unwrap();
+    std::os::unix::fs::symlink(&precious, place.dir.join("o/said.txt")).unwrap();
+    assert!(
+        place
+            .oj(&["make", "test.paint", "prompt=x", "pause=0", "--out", "o"])
+            .ok
+    );
+    assert_eq!(std::fs::read_to_string(&precious).unwrap(), "mine");
+    assert!(std::fs::read_to_string(place.dir.join("o/said.txt"))
+        .unwrap()
+        .starts_with("made x"));
+    // A run that fails leaves nothing of an earlier run under its names.
+    assert!(place.dir.join("o/picture.png").exists());
+    let ran = place.oj(&["make", "test.paint", "prompt=fail", "--out", "o"]);
+    assert_eq!(ran.code, Some(1));
+    assert!(!place.dir.join("o/picture.png").exists());
+    assert!(!place.dir.join("o/said.txt").exists());
+    let left: Vec<_> = std::fs::read_dir(place.dir.join("o")).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    // Usage errors with --json still say a report.
+    let ran = place.oj(&["make", "test.paint", "--out", "--json"]);
+    assert!(
+        !ran.ok && ran.out.contains(r#""status":"refused""#),
+        "{}",
+        ran.out
+    );
+    let ran = place.oj(&["make", "test.paint", "--takes", "x", "--json"]);
+    assert!(
+        !ran.ok && ran.out.contains(r#""status":"refused""#),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn a_second_ctrl_c_kills_a_worker_that_does_not_stop_and_says_stopped() {
+    let place = Place::new("ctrlc2");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    let mut child = place
+        .command(&[
+            "make",
+            "test.paint",
+            "prompt=stubborn",
+            "pause=30",
+            "--out",
+            "o",
+            "--json",
+        ])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut said = String::new();
+    while !said.contains(r#""word":"asking""#) {
+        let mut line = String::new();
+        assert!(out.read_line(&mut line).unwrap() > 0, "{said}");
+        said.push_str(&line);
+    }
+    let pid = child.id().to_string();
+    for _ in 0..2 {
+        assert!(Command::new("kill")
+            .args(["-INT", &pid])
+            .status()
+            .unwrap()
+            .success());
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let mut rest = String::new();
+    std::io::Read::read_to_string(&mut out, &mut rest).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(130), "{rest}");
+    let report = rest.lines().last().unwrap_or_default();
+    assert_eq!(field(report, "status"), "stopped", "{rest}");
+    let until = Instant::now() + Duration::from_secs(2);
+    while workers_in(&place.dir.join("kinds/test.paint")) > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        workers_in(&place.dir.join("kinds/test.paint")),
+        0,
+        "a worker is left"
+    );
 }

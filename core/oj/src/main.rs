@@ -232,13 +232,32 @@ fn parse_args() -> Result<Args, String> {
         input_file: None,
         dirs: Vec::new(),
     };
-    let mut it = std::env::args().skip(1);
+    // An argument that is not UTF-8 is refused, not a panic.
+    let mut words = Vec::new();
+    for word in std::env::args_os().skip(1) {
+        match word.into_string() {
+            Ok(word) => words.push(word),
+            Err(word) => {
+                return Err(format!(
+                    "the argument '{}' is not UTF-8 text",
+                    word.to_string_lossy()
+                ))
+            }
+        }
+    }
+    let mut it = words.into_iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
         match arg.as_str() {
             "--kinds" => args.kinds.push(value("--kinds")?.into()),
             "--dir" => args.dirs.push(value("--dir")?.into()),
-            "--out" => args.out = Some(value("--out")?.into()),
+            "--out" => {
+                let out = value("--out")?;
+                if out.starts_with("--") {
+                    return Err(format!("--out needs a folder, found the option '{out}'"));
+                }
+                args.out = Some(out.into());
+            }
             "--values" => args.values = Some(value("--values")?.into()),
             "--pictures" => args.pictures = Some(value("--pictures")?.into()),
             "--takes" => args.takes = Some(value("--takes")?.into()),
@@ -320,7 +339,22 @@ fn main() -> ExitCode {
     }
     let args = match parse_args() {
         Ok(args) => args,
-        Err(e) => return fail(&[e]),
+        Err(e) => {
+            // `oj make ... --json`: a program that reads the report reads
+            // why there is none.
+            let words: Vec<String> = std::env::args_os()
+                .skip(1)
+                .map(|w| w.to_string_lossy().into_owned())
+                .collect();
+            if words.first().is_some_and(|w| w == "make") && words.iter().any(|w| w == "--json") {
+                let kind = words.get(1).filter(|w| !w.starts_with("--"));
+                println!(
+                    "{}",
+                    refused_report(kind.map_or("", |k| k.as_str()), std::slice::from_ref(&e))
+                );
+            }
+            return fail(&[e]);
+        }
     };
     // Outside the open mode nothing is built or run unconfined. This is said
     // through the environment, where the helpers that confine look for it.
@@ -1063,10 +1097,11 @@ fn make(kind: &str, values: &[&str], args: &Args) -> ExitCode {
         Some(n) => match n.to_str().and_then(|n| n.parse::<usize>().ok()) {
             Some(n) => Some(n),
             None => {
-                return fail(&[format!(
-                    "--takes needs a number of takes, found '{}'",
-                    n.display()
-                )])
+                let why = format!("--takes needs a number of takes, found '{}'", n.display());
+                if args.json {
+                    println!("{}", refused_report(kind, std::slice::from_ref(&why)));
+                }
+                return fail(&[why]);
             }
         },
     };
@@ -1088,16 +1123,21 @@ fn make(kind: &str, values: &[&str], args: &Args) -> ExitCode {
         Ok(oj::make::Ended::Stopped) => ExitCode::from(130),
         Err(lines) if args.json => {
             // A program that reads the report reads why there is none.
-            let reasons: Vec<String> = lines.iter().map(|l| oj_core::json::quote(l)).collect();
-            println!(
-                "{{\"report\":true,\"kind\":{},\"status\":\"refused\",\"problems\":[{}]}}",
-                oj_core::json::quote(kind),
-                reasons.join(",")
-            );
+            println!("{}", refused_report(kind, &lines));
             fail(&lines)
         }
         Err(lines) => fail(&lines),
     }
+}
+
+/// The report of an `oj make` that was refused before anything ran.
+fn refused_report(kind: &str, lines: &[String]) -> String {
+    let reasons: Vec<String> = lines.iter().map(|l| oj_core::json::quote(l)).collect();
+    format!(
+        "{{\"report\":true,\"kind\":{},\"status\":\"refused\",\"problems\":[{}]}}",
+        oj_core::json::quote(kind),
+        reasons.join(",")
+    )
 }
 
 /// What `oj grant` shows of a worker kind, as JSON: what a dialog that asks

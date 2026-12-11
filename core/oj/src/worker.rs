@@ -488,6 +488,8 @@ impl Worker {
             let _ = std::fs::remove_dir_all(&scratch);
             format!("cannot start {}: {e}", program.display())
         })?;
+        // A second Ctrl-C kills its group before the engine ends.
+        crate::worker_group(child.id(), true);
         let mut stdin = child.stdin.take().ok_or("the worker has no input")?;
         let stdout = child.stdout.take().ok_or("the worker has no output")?;
         // The worker waits when it says more than the engine has read, so
@@ -681,6 +683,8 @@ impl Ending {
             rustix::process::Pid::from_child(&self.child),
             rustix::process::Signal::KILL,
         );
+        // Before it is reaped: its number is not anyone else's yet.
+        crate::worker_group(self.child.id(), false);
         let _ = self.child.kill();
         let _ = self.child.wait();
         if !self.scratch.as_os_str().is_empty() {
@@ -771,6 +775,11 @@ fn read_reply(from: &mut impl BufRead) -> Result<Reply, String> {
         }
         Ok(_) => {}
         Err(e) => return Err(format!("the worker's answer could not be read ({e})")),
+    }
+    // The helper that confines the worker could not start its program.
+    let refused = format!("{}\t", crate::confine::WORKER_REFUSED);
+    if let Some(why) = line.strip_prefix(&refused) {
+        return Ok(Reply::Fail(why.trim().to_string()));
     }
     let words: Vec<&str> = line.split_whitespace().collect();
     match words.as_slice() {
@@ -923,6 +932,14 @@ mod tests {
             assert!(read(wrong).is_err(), "{wrong}");
         }
         assert!(is_progress_word("abcdefghijklmnop") && !is_progress_word(""));
+        // The helper's own refusal is said as it is.
+        let refused = format!(
+            "{}\tcannot run nosuch: not found\n",
+            crate::confine::WORKER_REFUSED
+        );
+        assert!(
+            matches!(read(&refused), Ok(Reply::Fail(why)) if why == "cannot run nosuch: not found")
+        );
     }
 
     #[test]
