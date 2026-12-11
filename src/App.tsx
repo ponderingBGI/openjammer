@@ -61,7 +61,7 @@ import { collectSaveData } from './persistence/collectSaveData';
 import { useArrangementStore } from './store/arrangementStore';
 import { getSavedThemeId } from '@openjammer/oj-tokens';
 import { nextSurface, useUiViewStore, type SurfaceId } from './store/uiViewStore';
-import { chromeHidden, useSurfaceMemory } from './components/Shell/surfaceMemory';
+import { chromeHidden, showsTransport, useSurfaceMemory } from './components/Shell/surfaceMemory';
 import { useOnboardingStore } from './store/onboardingStore';
 import { useBindingSet, useKeymapArbiter, useModalKeymap } from './keymap/useKeymap';
 import { ArrangementSurface } from './components/Arrangement/ArrangementSurface';
@@ -680,7 +680,8 @@ function App() {
 
       {/* The app shell: one rule at the top, one transport floating under it. Neither with `?chrome=0`. */}
       {!chromeless && <Topbar onOpenSettings={() => setShowSettings(true)} />}
-      {!chromeless && <TransportPillHost onRequestAudio={handleActivate} />}
+      {/* Studio is pictures, not music: no transport there. */}
+      {showsTransport(surface, chromeless) && <TransportPillHost onRequestAudio={handleActivate} />}
 
       {/* Settings Panel */}
       {showSettings && (

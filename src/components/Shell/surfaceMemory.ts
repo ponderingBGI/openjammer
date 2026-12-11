@@ -34,6 +34,11 @@ export function chromeHidden(search: string): boolean {
     return new URLSearchParams(search).get('chrome') === '0';
 }
 
+/** Whether the transport pill shows: never with `?chrome=0`, and never in Studio, which is pictures, not music. */
+export function showsTransport(surface: SurfaceId, chromeless: boolean): boolean {
+    return !chromeless && surface !== 'studio';
+}
+
 /**
  * The name a patch's choice is kept under: the patch's file where the app
  * knows it (the desktop app's engine), the project in a page, or one for

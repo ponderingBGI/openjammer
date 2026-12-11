@@ -132,6 +132,7 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
 
             <div className="oj-topbar__cluster oj-topbar__cluster--right">
                 <IconButton
+                    className="oj-topbar__history"
                     label={undoLabel}
                     hint={{ ...HINTS.undo, hint: undoLabel }}
                     icon={<UndoGlyph />}
@@ -139,6 +140,7 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
                     onClick={() => useHistoryStore.getState().undo()}
                 />
                 <IconButton
+                    className="oj-topbar__history"
                     label={redoLabel}
                     hint={{ ...HINTS.redo, hint: redoLabel }}
                     icon={<RedoGlyph />}
@@ -146,7 +148,7 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
                     onClick={() => useHistoryStore.getState().redo()}
                 />
 
-                <span className="oj-topbar__rule" aria-hidden="true" />
+                <span className="oj-topbar__rule oj-topbar__history" aria-hidden="true" />
 
                 {isCoreMode() ? (
                     <CoreAudioChip />

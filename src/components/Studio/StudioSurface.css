@@ -9,8 +9,8 @@
 .studio {
     /* The keyboard's ring, as on the card: the theme's `--focus-ring` is a whole shadow. */
     --picture-focus: color-mix(in oklab, var(--accent-primary) 55%, transparent);
-    /* Room above the picture for the transport pill that floats under the top bar. */
-    --studio-top: 68px;
+    /* Room above the picture: a little, or the row of generators' height when it shows (no transport in Studio). */
+    --studio-top: 24px;
     --studio-take: 120px;
     position: fixed;
     inset: var(--oj-topbar-height, 46px) 0 0 0;
@@ -21,8 +21,16 @@
     outline: none;
 }
 
+.studio:has(.studio__generators) {
+    --studio-top: 64px;
+}
+
 :root.oj-chromeless .studio {
     --studio-top: 20px;
+}
+
+:root.oj-chromeless .studio:has(.studio__generators) {
+    --studio-top: 56px;
 }
 
 .studio[hidden] {

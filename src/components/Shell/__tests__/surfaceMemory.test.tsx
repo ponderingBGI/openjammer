@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { nextSurface, studioAvailable, switchSurfaces, useUiViewStore } from '../../../store/uiViewStore';
-import { applyChrome, chromeHidden, patchKey, recallSurface, rememberSurface, useSurfaceMemory, viewFromAddress } from '../surfaceMemory';
+import { applyChrome, chromeHidden, patchKey, showsTransport, recallSurface, rememberSurface, useSurfaceMemory, viewFromAddress } from '../surfaceMemory';
 import { SurfaceSwitcher } from '../SurfaceSwitcher';
 
 const reset = () => useUiViewStore.setState({ surface: 'canvas', songNodeId: null, pianoRollClipId: null, studioNodeId: null, studioPick: 0, studioKind: null });
@@ -89,6 +89,13 @@ describe('the address', () => {
         expect(viewFromAddress('?view=pianoroll')).toBeNull();
         expect(viewFromAddress('?view=')).toBeNull();
         expect(viewFromAddress('')).toBeNull();
+    });
+
+    it('the transport pill shows on the music surfaces only, and never with ?chrome=0', () => {
+        expect(showsTransport('canvas', false)).toBe(true);
+        expect(showsTransport('arrangement', false)).toBe(true);
+        expect(showsTransport('studio', false)).toBe(false);
+        expect(showsTransport('canvas', true)).toBe(false);
     });
 
     it('?chrome=0 hides the chrome, and the surfaces start at the top', () => {
