@@ -720,13 +720,10 @@ test.describe('W6-E2E §6 — navigation (core)', () => {
 
     test('T25 — Virtualization', async ({ page }) => {
         const errors = collectPageErrors(page);
-        // Virtualization is the arrangement's alone: the page does not wait for
-        // the engine to hold the hundred tracks. Their patch edits are cheap
-        // now, but they queue behind the song's 43,402 ops (40,000 notes), sent
-        // one round trip each and each costing the engine the whole song: the
-        // engine holds about a quarter of them after two minutes (see the J8
-        // core spec, e2e/perf/J8-long-set.core.spec.ts).
-        await loadCoreFixture(page, 'hundredTracks', { bound: false });
+        // The hundred tracks as the engine holds them: the song's 43,402 ops go
+        // as a dozen `song ops` requests (see the J8 core spec,
+        // e2e/perf/J8-long-set.core.spec.ts).
+        await loadCoreFixture(page, 'hundredTracks');
         await page.evaluate(() => {
             const scroll = document.querySelector<HTMLElement>('.arrangement-scroll')!;
             scroll.scrollTop = scroll.scrollHeight / 2;

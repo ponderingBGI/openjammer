@@ -299,8 +299,8 @@ export async function loadCoreFixture(
     await page.evaluate((fixture) => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture(fixture), name);
     await showArrangement(page);
     await expect(page.locator('.arrangement-track')).not.toHaveCount(0);
-    // `bound: false` is for a spec about the page alone, on a song too large for the
-    // engine in a page to build in time (`hundredTracks` takes it minutes).
+    // `bound: false` is for a spec about the page alone, which does not wait for
+    // the engine to hold the song (it measures the page while the engine builds it).
     if (options.bound !== false) await expect.poll(() => songBound(page), { timeout: 30_000 }).toBe(true);
 }
 
