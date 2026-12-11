@@ -28,7 +28,8 @@ export interface WebVersionRow {
 export interface WebProjectActions {
     /** A new, empty project under a made-up name, opened in this tab. */
     create(): Promise<void>;
-    open(id: string): Promise<void>;
+    /** Open project `id` (a reload), once this one's edits are written; `commit`, asked right before the reload, may keep the page instead. */
+    open(id: string, commit?: () => boolean): Promise<void>;
     rename(name: string): Promise<void>;
     /** Name a version, or take its name away with an empty one. */
     nameVersion(id: string, name: string): Promise<void>;

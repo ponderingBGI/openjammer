@@ -16,8 +16,8 @@ import { expect, test } from './helpers/coreTest';
  *
  * Its sounds are the project's too (step 3): a sample loaded on a node is
  * kept beside the project and is there after a reload; and the song this
- * browser kept before the core comes in once, as a project of its own, the
- * old data left as it was.
+ * browser kept before the core comes in by itself, once, as a project of
+ * its own, the old data left as it was (step 8).
  */
 
 const STAGED = join(import.meta.dirname, '..', 'public', 'core-web', 'index.json');
@@ -307,7 +307,7 @@ test('a sample loaded on a node is kept with the project and plays after a reloa
     expect(errors).toEqual([]);
 });
 
-test('the song this browser kept before comes in once as a project of its own, the old data untouched', async ({ page }) => {
+test('the song this browser kept before comes in by itself, once, as a project of its own, the old data untouched', async ({ page }) => {
     const old = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'src', 'core', '__tests__', 'fixtures', 'old', 'sound-some.project.openjammer'), 'utf8')) as { graph: { nodes: Array<{ id: string }>; edges: Array<{ id: string }> } };
     const kept = JSON.stringify({ state: { nodes: old.graph.nodes.map((n) => [n.id, n]), connections: old.graph.edges.map((e) => [e.id, e]) }, version: 2 });
     await page.addInitScript((text) => {
@@ -316,12 +316,9 @@ test('the song this browser kept before comes in once as a project of its own, t
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/?core=web');
-    await opened(page);
     const offer = page.getByTestId('web-old-song');
-    await expect(offer).toBeVisible();
-    await offer.click();
 
-    // The page opens the new project, whose first version is the import.
+    // The page brings it in on its first open and opens the new project, whose first version is the import.
     await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(3);
     await expect(offer).toHaveCount(0);

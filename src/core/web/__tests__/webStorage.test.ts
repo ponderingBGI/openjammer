@@ -59,6 +59,9 @@ function dir(entries = new Map<string, unknown>()) {
             }
             return found;
         },
+        async removeEntry(name: string) {
+            if (!entries.delete(name)) throw named('NotFoundError', `no ${name}`);
+        },
         async *entries() {
             yield* entries;
         },
@@ -102,6 +105,53 @@ describe('opfsStorage', () => {
         (folder.entries_.get('library.json') as FakeFile).unreadable = true;
         await expect(storage.readVersions(meta.id)).rejects.toThrow(/did not answer/);
         await expect(storage.readNote(meta.id, 'library.json')).rejects.toThrow(/did not answer/);
+    });
+
+    it('lists a project only once whole, and leaves nothing of one whose making failed', async () => {
+        const root = browser();
+        const storage = await opfsStorage();
+        const core = (await root.getDirectoryHandle('openjammer-core')) as ReturnType<typeof dir>;
+        const projects = (await core.getDirectoryHandle('projects')) as ReturnType<typeof dir>;
+        const folders = () => [...projects.entries_.keys()].filter((name) => name !== '.probe');
+        await expect(
+            storage.create('Old song', async (id) => {
+                await storage.writeNote(id, 'start.json', '{}');
+                expect(await storage.list()).toEqual([]);
+                throw new Error('the disk is full');
+            }),
+        ).rejects.toThrow(/disk is full/);
+        expect(folders()).toEqual([]);
+        expect(await storage.list()).toEqual([]);
+
+        const made = await storage.create('Old song', (id) => storage.writeNote(id, 'start.json', '{}'));
+        expect((await storage.list()).map((p) => p.id)).toEqual([made.id]);
+        expect(folders()).toEqual([made.id]);
+    });
+
+    it('leaves nothing of a project whose name could not be written last', async () => {
+        const root = browser();
+        const storage = await opfsStorage();
+        const core = (await root.getDirectoryHandle('openjammer-core')) as ReturnType<typeof dir>;
+        const projects = (await core.getDirectoryHandle('projects')) as ReturnType<typeof dir>;
+        const folders = () => [...projects.entries_.keys()].filter((name) => name !== '.probe');
+        await expect(
+            storage.create('Old song', async (id) => {
+                await storage.writeNote(id, 'start.json', '{}');
+                // The disk fills before the name goes in: its write does not close.
+                const name = file();
+                name.createWritable = async () => ({
+                    seek: async () => undefined,
+                    write: async () => undefined,
+                    close: async () => {
+                        throw named('QuotaExceededError', 'the disk is full');
+                    },
+                    abort: async () => undefined,
+                });
+                (await folderOf(root, id)).entries_.set('meta.json', name);
+            }),
+        ).rejects.toThrow(/disk is full/);
+        expect(folders()).toEqual([]);
+        expect(await storage.list()).toEqual([]);
     });
 
     it('does not open a project whose history cannot be read, so its history is not written over', async () => {

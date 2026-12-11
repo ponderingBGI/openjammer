@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { activateBrowser } from './journeys/support';
+import { activateBrowser, OLD_ENGINE_PAGE } from './journeys/support';
 
 async function installPluginInvokeMock(page: Page) {
     await page.addInitScript(() => {
@@ -21,7 +21,7 @@ async function installPluginInvokeMock(page: Page) {
 
 test('Browser interleaves built-ins and mocked hosted plugins in insert context', async ({ page }) => {
     await installPluginInvokeMock(page);
-    await page.goto('/');
+    await page.goto(OLD_ENGINE_PAGE);
     await expect(page.locator('#root')).not.toBeEmpty();
 
     const browser = page.getByRole('dialog', { name: 'Browser' });

@@ -796,6 +796,24 @@ impl Library {
         Ok(text.lines().any(|l| l.trim() == line))
     }
 
+    /// The worker kinds whose version on disk the person has allowed now:
+    /// the grants read once, each worker kind's folder hashed once. It reads
+    /// files, so a served engine asks for it from the thread that watches
+    /// them, never for each request.
+    pub fn allowed_workers(&self) -> BTreeSet<String> {
+        let text = std::fs::read_to_string(grants_file()).unwrap_or_default();
+        let grants: BTreeSet<&str> = text.lines().map(str::trim).collect();
+        (self.kinds.iter())
+            .filter(|(_, found)| !found.spec.worker.is_empty())
+            .filter(|(id, _)| {
+                self.identity(id).is_ok_and(|version| {
+                    grants.contains(format!("allow {id} {}", crate::hash::hex(&version)).as_str())
+                })
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Allow this exact version of a kind to run its worker. A changed kind
     /// is a different version and has to be allowed again.
     pub fn allow(&self, id: &str) -> Result<(), String> {
@@ -1061,6 +1079,12 @@ impl Library {
     /// that is not a plugin) is marked `"shipped":true`, so that a client can
     /// tell what a patch may use that nobody here chose.
     pub fn json_marked(&self, pinned: &BTreeSet<String>) -> String {
+        self.json_with(pinned, &self.allowed_workers())
+    }
+
+    /// [`Library::json_marked`] with the worker kinds allowed already known
+    /// (`allowed`): it hashes no folder and reads no grants.
+    pub fn json_with(&self, pinned: &BTreeSet<String>, allowed: &BTreeSet<String>) -> String {
         let shipped = shipped_root();
         let mut out = String::from("[");
         for (i, (id, found)) in self.kinds.iter().enumerate() {
@@ -1082,7 +1106,7 @@ impl Library {
                     ",\"worker\":{},\"needs\":[{}],\"allowed\":{}",
                     quote(&found.spec.worker.join(" ")),
                     needs.join(","),
-                    self.allowed(id).unwrap_or(false)
+                    allowed.contains(id)
                 );
             }
             let ours = match &found.dir {

@@ -42,9 +42,11 @@ pub const WORKER_WORD: &str = "__worker";
 pub struct Allowed {
     /// Whether it may open network connections.
     pub net: bool,
-    /// Folders it may read, besides its own and the system's.
+    /// Folders (or single files) it may read, besides its own and the
+    /// system's.
     pub read: Vec<PathBuf>,
-    /// Folders it may read and write, besides its scratch folder.
+    /// Folders (or single files) it may read and write, besides its scratch
+    /// folder.
     pub write: Vec<PathBuf>,
     /// Environment variables it is given, such as the name of an API key.
     pub env: Vec<String>,
@@ -64,7 +66,8 @@ impl Allowed {
                 (Some(rest), Some(home)) => Ok(home.join(rest)),
                 _ if Path::new(path).is_absolute() => Ok(PathBuf::from(path)),
                 _ => Err(format!(
-                    "'needs files' names a folder from the root or from ~/, found '{path}'"
+                    "'needs files' names a folder or a file from the root or from ~/, \
+                     found '{path}'"
                 )),
             }
         };
@@ -89,7 +92,7 @@ impl Allowed {
                 _ => {
                     return Err(format!(
                         "unknown line 'needs {what} {detail}' (expected: needs net [host], \
-                         needs files read|write <folder>, needs env <NAME>, \
+                         needs files read|write <folder or file>, needs env <NAME>, \
                          needs program <name>)"
                     ))
                 }
@@ -916,6 +919,23 @@ mod tests {
         );
         assert_eq!(home_folder(Some("".into())), None);
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn needs_files_names_a_folder_or_a_file() {
+        let needs = |detail: &str| Allowed::from_needs(&[("files".into(), detail.into())]);
+        let file = needs("read /etc/hostname").unwrap();
+        assert_eq!(file.read, [PathBuf::from("/etc/hostname")]);
+        let wrong = needs("read .gemini/token").unwrap_err();
+        assert_eq!(
+            wrong,
+            "'needs files' names a folder or a file from the root or from ~/, found '.gemini/token'"
+        );
+        let unknown = Allowed::from_needs(&[("file".into(), "read /x".into())]).unwrap_err();
+        assert!(
+            unknown.contains("needs files read|write <folder or file>"),
+            "{unknown}"
+        );
     }
 
     #[test]

@@ -56,6 +56,14 @@ describe('report parts', () => {
         expect(t).toContain('- Engine: the core; executor (auto)');
     });
 
+    it('App: the core in a browser page says so, and nothing of the patch', () => {
+        const page = facts({ app: { ...facts().app, desktop: false, installKind: null, updateChannel: null, inPage: true } });
+        const t = text(page, 'app');
+        expect(t).toContain('- Runs as: browser page');
+        expect(t).toContain('- Engine: the core, in this browser page; executor (auto)');
+        expect(t).not.toContain('Secret Song');
+    });
+
     it('System: OS, CPU and the rest', () => {
         const t = text(facts(), 'system');
         expect(t).toContain('- OS: windows, x86_64');

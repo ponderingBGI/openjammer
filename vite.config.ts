@@ -173,7 +173,8 @@ function pinCoreWeb(): Plugin {
     name: 'openjammer-pin-core-web',
     config(_config, { command }) {
       const pin = command === 'build' && CORE_WEB_STAGED ? createHash('sha256').update(readFileSync(CORE_WEB_INDEX)).digest('hex') : null
-      return { define: { __OJ_CORE_WEB_PIN__: JSON.stringify(pin) } }
+      // Whether the engine for a page is in this build: then it is what a browser opens by default (`src/core/coreSwitch.ts`).
+      return { define: { __OJ_CORE_WEB_PIN__: JSON.stringify(pin), __OJ_CORE_WEB_STAGED__: JSON.stringify(CORE_WEB_STAGED) } }
     },
   }
 }

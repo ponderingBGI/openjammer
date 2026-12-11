@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { assertAudiblePeak, decodeWav } from './helpers/audio';
-import { bootApp, tabToOtherSurface } from './journeys/support';
+import { bootApp, OLD_ENGINE_PAGE, tabToOtherSurface } from './journeys/support';
 
 // Render-smoke for the browser PWA target (plan §4.2 / §3). Proves the production
 // bundle loads, comes up cross-origin isolated (so the SharedArrayBuffer fast
@@ -39,7 +39,7 @@ test.describe('PWA shell', () => {
         page.on('pageerror', (error) => {
             pageErrors.push(error.stack ?? error.message);
         });
-        await page.goto('/');
+        await page.goto(OLD_ENGINE_PAGE);
 
         // The React app mounts into #root (index.html).
         await expect(page.locator('#root')).toBeAttached();
@@ -136,7 +136,7 @@ test.describe('PWA shell', () => {
                 ProbedAudioWorkletNode as unknown as typeof AudioWorkletNode;
         });
 
-        await page.goto('/');
+        await page.goto(OLD_ENGINE_PAGE);
         await expect(page.locator('#root')).not.toBeEmpty();
 
         // Playwright's WebKit build (on Linux/Windows) ships NO Web Audio API at all

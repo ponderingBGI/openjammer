@@ -1,6 +1,6 @@
 # The core in a browser page
 
-Plan step A13: Openjammer keeps playing in a browser with no desktop app, on the new core. This note says how, what is out of reach, and the pull requests that get there. The first of them is built: `?core=web`.
+Plan step A13: Openjammer keeps playing in a browser with no desktop app, on the new core. This note says how, what is out of reach, and the pull requests that get there. Since step 8 it is what a browser opens.
 
 ## What `oj-web` can do today
 
@@ -95,7 +95,7 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 
 **Left out.** Sound takes (above). An imported take has no waveform picture until it is brought in again. A transport is known to the door one block after the edit that made it.
 
-## The seventh step (this pull request)
+## The seventh step
 
 **A second engine, in a worker.** `ojEngineWorker.ts` holds another `oj-web`, made from a copy of the bytes the page checked, with no imports; before it reads a message it takes away `fetch`, `XMLHttpRequest`, `WebSocket`, `WebSocketStream`, `WebTransport`, `EventSource` and `importScripts`. Step 6 made it to decode the song's sounds off the audio thread (`webDecode.ts`, above); this step gives it a second job, a render, each in a worker of its own (`webRender.ts`). A render decodes the sounds the song plays in its own worker the same way, and gives them to its engine decoded (`sound <hash> <rate> <channels>`).
 
@@ -109,6 +109,16 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 
 **For step 8 (default).** Opening a project merges its log; with a long song log the `s ` lines are replayed each open, so shortening the log (start at the oldest kept version) matters more once the page is the default. The old engine's browser export (`browserExport.ts`, 24-bit WAV only) is what `?core=1`-less pages still use; making `?core=web` the default makes this export the browser's, and the old one can go with the old engine (plan C2, C3). The e2e spec runs in Chromium only.
 
+## The eighth step (this pull request)
+
+**Default.** A browser page with no `?core=` runs the engine in the page when its build holds it: `vite.config.ts` says at build time whether `public/core-web` was staged (`__OJ_CORE_WEB_STAGED__`), and `coreSwitch.ts` reads it synchronously. A build without it (Vercel's own Git builds until `deploy-web.yml` deploys) keeps the old engine, so no visitor gets a dead page. `?core=web` and `?core=1` are as before; the desktop app (its webview globals) keeps the old engine by default; `?core=old` is the one way back while the old engine exists, shown nowhere.
+
+**Returning visitors.** On the first open on the page's engine, the old song this browser kept (above, step 3) is brought in by itself, once, before the page chooses its project (`carryOldSong` in `webCoreMode.ts`): the kinds the importer needs are asked of an engine of its own in a worker (`engineKinds`), the new project is remembered, and the page opens on it. So the visitor never sees the example first, nothing reloads, and no `Wobble` project is made for them. It waits at most 3 s; past that (slow storage, many sounds) the page opens what it has and the import goes on. When it ends, the page opens it only if the person has not yet heard anything (the page's audio never ran) or changed anything (no edit). Otherwise nothing moves: the project is kept unopened (`openjammer:core-web-carried`), the old song is not marked as brought in, and the `Old song` chip opens that project when they choose (as does the next open), without making a second one. One tab at a time (a Web Lock; a tab that cannot take it goes on without it); the old keys are only read. If it fails, or the page may keep no files, the page opens as before and the `Old song` chip stays; nothing of a project whose making failed is left. It is not brought in by itself when the page cannot keep that it was (local storage full: it would come again on every open), and a late one then never moves the page. The chip and File ▸ Import Old Song share the one import (`bringOldSongOnce`): a click while it goes on opens the project it makes, not a second. Not carried: old project folders on disk (a page opens no folder by itself; `?core=old` still reaches them); old containers come in as plain nodes.
+
+**Tests.** Vitest has no build, so it stays on the old engine. The e2e build holds the engine when it is staged, so the old engine's specs open `?core=old` (`OLD_ENGINE_PAGE`); `e2e/core-web-default.spec.ts` covers the default and the carry-over.
+
+**Left.** Shortening the log on open (start at the oldest kept version): the version offsets, the stamps the log merges and the spill all move with it, more than this step. The old engine, its browser export (`browserExport.ts`, still `?core=old`'s) and its specs go together later (plan C2, C3).
+
 ## Steps, each a pull request that leaves `canari` working
 
 1. **The engine in the page** (done): `?core=web`, the door, the staging script, `kinds` in `oj-web`.
@@ -117,8 +127,8 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 4. **Offline** (done): precache `core-web/` pinned to the build, the `sampler` and `soundfont` examples, the J5 offline journey on the core.
 5. **Faces that ask the computer** (done): hide the device picker and other device controls on the page engine, Web MIDI into `midi.in` with `note`, an explicit list of what the page cannot do in the help.
 6. **The song in the page** (done): the timeline and transport requests in `oj-web` or the door, arrangement and piano roll on the page engine.
-7. **Render to a download** (this one): a second engine in a worker renders the song to WAV or FLAC for a download, so export works in the browser on the core (plan L17).
-8. **Default** (plan B3, about 300): `?core=web` becomes what the browser opens without `?core=1`; the old engine's browser path can then go (plan C2, C3).
+7. **Render to a download** (done): a second engine in a worker renders the song to WAV or FLAC for a download, so export works in the browser on the core (plan L17).
+8. **Default** (plan B3, this one): `?core=web` is what a browser opens when the build holds it; the old engine's browser path can then go (plan C2, C3).
 
 ## What the owner decided
 

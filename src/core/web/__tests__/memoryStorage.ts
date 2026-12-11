@@ -20,10 +20,12 @@ export function memory() {
     };
     const storage: ProjectStorage = {
         list: async () => [...metas.values()].sort((a, b) => b.opened - a.opened),
-        async create(name) {
-            const meta = { id: newProjectId(), name: cleanName(name), created: ++clock, opened: clock };
+        async create(name, fill) {
+            const id = newProjectId();
+            logs.set(id, '');
+            await fill?.(id);
+            const meta = { id, name: cleanName(name), created: ++clock, opened: clock };
             metas.set(meta.id, meta);
-            logs.set(meta.id, '');
             return meta;
         },
         async touch(meta) {
