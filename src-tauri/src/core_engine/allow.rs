@@ -28,7 +28,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// What the dialog says: its title and at most three short lines.
+/// What the dialog says: its title and at most four short lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dialog {
     pub title: String,
@@ -57,6 +57,20 @@ pub const QUICKEST_YES: Duration = Duration::from_millis(700);
 /// so it cannot stack dialogs for a hurried click.
 static ASKING: AtomicBool = AtomicBool::new(false);
 
+/// What came of asking: the page makes the picture an Allow was pressed for
+/// only on [`Said::Yes`], the person's own yes to this dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Said {
+    /// The person said yes in the dialog, and the kind is allowed now.
+    Yes,
+    /// Allowed already (in a terminal, another window) or nothing to allow:
+    /// no dialog was shown, so no yes was given to it.
+    Already,
+    /// The person said no, or answered too quickly to have read it.
+    No,
+}
+
 /// What `oj grant --show --json` (and `--json`) says of a kind.
 #[derive(Debug, Clone, Default, serde::Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -81,16 +95,16 @@ pub struct Need {
     pub detail: String,
 }
 
-/// A kind id as `oj` writes them: letters, digits, `.`, `_`, `-`, not
-/// starting with `-` or `.` (never an option, never a path).
+/// A kind id as the engine takes a name (`is_name` in
+/// `core/oj-core/src/text.rs`: ASCII letters, digits, `.`, `_`, `-`, of any
+/// length), and not starting with `-` or `.`, so never an option and never a
+/// path. A test pins that this and the real `oj` agree.
 pub fn kind_ok(kind: &str) -> Result<(), String> {
-    let plain = !kind.is_empty()
-        && kind.len() <= 128
-        && !kind.starts_with(['-', '.'])
+    let name = !kind.is_empty()
         && kind
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
-    match plain {
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    match name && !kind.starts_with(['-', '.']) {
         true => Ok(()),
         false => Err(format!("'{kind}' is not a kind")),
     }
@@ -157,16 +171,50 @@ fn short(text: &str, most: usize) -> String {
     }
 }
 
+/// The first letter made a capital, and a full stop after.
+fn sentence(text: &str) -> String {
+    let mut letters = text.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect::<String>())
+        .unwrap_or_default()
+        + "."
+}
+
 /// The dialog's words, built from what `oj grant --show --json` said and
-/// nothing else: what runs, what it may reach, and that the yes is kept for
-/// this version.
+/// nothing else, at most four lines: what runs, what it reaches, what else
+/// it is given (every `needs` line `oj grant` prints, by name, never a
+/// value), and that the yes is kept for this version.
+///
+/// Every line says what the kind asks for, never what it cannot do: only
+/// Linux confines a worker to what it asked for (`core/oj/src/worker.rs`),
+/// and only where the system allows it; elsewhere a worker reaches whatever
+/// the person can.
 pub fn dialog(shown: &Shown) -> Dialog {
-    let programs: Vec<String> = shown
-        .needs
-        .iter()
-        .filter(|n| n.what == "program")
-        .map(|n| n.detail.trim().to_string())
-        .collect();
+    let mut programs = Vec::new();
+    let mut network = None;
+    let mut files = Vec::new();
+    let mut settings = Vec::new();
+    let mut other = Vec::new();
+    for need in &shown.needs {
+        let detail = need.detail.trim();
+        let words: Vec<&str> = detail.split_whitespace().collect();
+        match (need.what.as_str(), words.as_slice()) {
+            ("program", [_, ..]) => programs.push(detail.to_string()),
+            ("net", []) => network = network.or(Some(String::new())),
+            ("net", _) => network = Some(detail.to_string()),
+            ("files", ["read", place @ ..]) if !place.is_empty() => {
+                files.push(format!("may read {}", place.join(" ")))
+            }
+            ("files", ["write", place @ ..]) if !place.is_empty() => {
+                files.push(format!("may change {}", place.join(" ")))
+            }
+            ("env", [_, ..]) => settings.push(detail.to_string()),
+            // Anything else a manifest says it needs, said as it says it.
+            (what, _) => other.push(format!("{what} {detail}").trim().to_string()),
+        }
+    }
+
     let mut runs = format!(
         "Runs “{}” from {}",
         short(shown.program.trim(), 60),
@@ -178,47 +226,52 @@ pub fn dialog(shown: &Shown) -> Dialog {
     runs.push('.');
 
     let mut reach = Vec::new();
+    match network.as_deref() {
+        Some("") => reach.push("uses the network".to_string()),
+        Some(host) => reach.push(format!("uses the network ({host})")),
+        None => {}
+    }
     if !shown.sends.is_empty() {
         let to: Vec<String> = shown.sends.iter().map(|s| service_name(s)).collect();
         reach.push(format!("sends your words to {}", listed(&to)));
-    } else if shown.needs.iter().any(|n| n.what == "net") {
-        reach.push("may reach the internet".to_string());
     }
-    for need in shown.needs.iter().filter(|n| n.what == "files") {
-        let mut words = need.detail.split_whitespace();
-        let how = words.next().unwrap_or_default();
-        let place = words.collect::<Vec<_>>().join(" ");
-        let verb = if how == "write" { "change" } else { "read" };
-        reach.push(format!("may {verb} {place}"));
-    }
+    reach.extend(files);
     // What a run costs, as the card's hover says it: a plan's limit, money
     // for each picture (an images API), or the person's own hardware
-    // (ComfyUI), which costs nothing to say here.
+    // (ComfyUI), which costs nothing to say here. The manifest says only
+    // `costs attempt` for all of them, and `sends openai` for both the plan
+    // and the paid API, so the kind id tells those two apart.
     if shown.costs.is_some() && !shown.sends.iter().any(|s| s == "comfyui") {
         reach.push(match shown.kind.as_str() {
             "picture.openai" => "each picture is paid".to_string(),
             _ => "each picture counts against your plan".to_string(),
         });
     }
-    let reach = match reach.is_empty() {
-        true => "It reaches nothing outside this computer.".to_string(),
-        false => {
-            let text = listed(&reach);
-            let mut letters = text.chars();
-            letters
-                .next()
-                .map(|first| first.to_uppercase().chain(letters).collect::<String>())
-                .unwrap_or_default()
-                + "."
-        }
-    };
+
+    let mut given = Vec::new();
+    match settings.as_slice() {
+        [] => {}
+        [one] => given.push(format!("gets the value of {one}")),
+        many => given.push(format!("gets the values of {}", listed(many))),
+    }
+    if !other.is_empty() {
+        given.push(format!("also needs {}", listed(&other)));
+    }
+
+    let mut lines = vec![runs];
+    if !reach.is_empty() {
+        lines.push(sentence(&listed(&reach)));
+    }
+    if !given.is_empty() {
+        lines.push(sentence(&given.join("; ")));
+    }
+    if lines.len() == 1 {
+        lines.push("It asks for nothing outside this computer.".to_string());
+    }
+    lines.push("Remembered for this version only: a changed one asks again.".to_string());
     Dialog {
         title: format!("Allow {}?", readable_name(&shown.kind)),
-        lines: vec![
-            runs,
-            reach,
-            "Remembered for this version only: a changed one asks again.".to_string(),
-        ],
+        lines,
     }
 }
 
@@ -264,8 +317,7 @@ impl Oj<'_> {
 }
 
 /// Ask the person to allow `kind` for the patch the engine serves, and allow
-/// it on a yes. `Ok(true)` when the kind is allowed now, `Ok(false)` when the
-/// person said no (or answered too quickly to have read it).
+/// it on a yes: what came of it ([`Said`]).
 pub fn allow(
     oj: &Oj<'_>,
     served: Option<&Path>,
@@ -273,7 +325,7 @@ pub fn allow(
     kind: &str,
     ask: &dyn Ask,
     quickest: Duration,
-) -> Result<bool, String> {
+) -> Result<Said, String> {
     kind_ok(kind)?;
     let patch = bound_patch(served, asked_patch)?;
     let shown = oj.grant(kind, &patch, &["--show", "--json"])?;
@@ -281,7 +333,7 @@ pub fn allow(
         return Err(format!("oj grant answered for {}, not {kind}", shown.kind));
     }
     if shown.worker == Some(false) || shown.allowed {
-        return Ok(true);
+        return Ok(Said::Already);
     }
     let hashed = shown.version.len() == 64 && shown.version.bytes().all(|b| b.is_ascii_hexdigit());
     if !hashed {
@@ -296,12 +348,15 @@ pub fn allow(
     let read = began.elapsed() >= quickest;
     ASKING.store(false, Ordering::SeqCst);
     if !(yes && read) {
-        return Ok(false);
+        return Ok(Said::No);
     }
     // The version shown is the one allowed, or none: `oj` refuses when the
     // kind's folder changed while the dialog was open.
     let granted = oj.grant(kind, &patch, &["--json", "--version", &shown.version])?;
-    Ok(granted.allowed && granted.version == shown.version)
+    match granted.allowed && granted.version == shown.version {
+        true => Ok(Said::Yes),
+        false => Err(format!("{kind} was not allowed")),
+    }
 }
 
 #[cfg(test)]
@@ -373,6 +428,13 @@ mod tests {
         }
     }
 
+    fn need(what: &str, detail: &str) -> Need {
+        Need {
+            what: what.into(),
+            detail: detail.into(),
+        }
+    }
+
     #[test]
     fn the_dialog_is_built_from_what_oj_grant_showed() {
         let words = dialog(&codex());
@@ -381,11 +443,13 @@ mod tests {
             words.lines,
             vec![
                 "Runs “python3 -B -E -s worker.py” from /home/sam/.local/share/openjammer/core/kinds/picture.codex, which uses codex.",
-                "Sends your words to OpenAI, may change ~/.codex and each picture counts against your plan.",
+                "Uses the network, sends your words to OpenAI, may change ~/.codex and each picture counts against your plan.",
+                "Gets the value of OJ_CODEX.",
                 "Remembered for this version only: a changed one asks again.",
             ]
         );
-        // A kind that sends nothing and costs nothing says so.
+        // A kind that says it needs nothing says only that: nothing here
+        // holds a worker to it on every system (only Linux confines one).
         let quiet = Shown {
             kind: "test.local".into(),
             needs: vec![],
@@ -395,22 +459,81 @@ mod tests {
         };
         let words = dialog(&quiet);
         assert_eq!(words.title, "Allow Local?");
-        assert_eq!(words.lines[1], "It reaches nothing outside this computer.");
-        assert!(words.lines.len() <= 3);
-        // ComfyUI: its server, counted.
+        assert_eq!(words.lines[1], "It asks for nothing outside this computer.");
+        assert_eq!(words.lines.len(), 3);
+        // ComfyUI: its server, no plan.
         let comfy = Shown {
             kind: "picture.comfyui".into(),
-            needs: vec![Need {
-                what: "net".into(),
-                detail: String::new(),
-            }],
+            needs: vec![need("net", "")],
             sends: vec!["comfyui".into()],
             ..codex()
         };
         let words = dialog(&comfy);
         assert_eq!(words.title, "Allow ComfyUI?");
-        assert_eq!(words.lines[1], "Sends your words to your ComfyUI server.");
+        assert_eq!(
+            words.lines[1],
+            "Uses the network and sends your words to your ComfyUI server."
+        );
+        assert_eq!(words.lines.len(), 3);
         assert!(!words.lines[0].contains("which uses"));
+    }
+
+    #[test]
+    fn the_dialog_names_every_need_and_never_a_value() {
+        // The images API: the three settings it is given, by name.
+        let openai = Shown {
+            kind: "picture.openai".into(),
+            needs: vec![
+                need("net", ""),
+                need("env", "OPENAI_API_KEY"),
+                need("env", "OJ_IMAGES_KEY"),
+                need("env", "OJ_IMAGES_URL"),
+            ],
+            sends: vec!["openai".into()],
+            ..codex()
+        };
+        let words = dialog(&openai);
+        assert_eq!(
+            words.lines[1],
+            "Uses the network, sends your words to OpenAI and each picture is paid."
+        );
+        assert_eq!(
+            words.lines[2],
+            "Gets the values of OPENAI_API_KEY, OJ_IMAGES_KEY and OJ_IMAGES_URL."
+        );
+        // Whatever else a manifest may say it needs is said, in its own
+        // words, never dropped; a host named for the network too.
+        let odd = Shown {
+            kind: "test.odd".into(),
+            needs: vec![
+                need("net", "api.example.com"),
+                need("gpu", "cuda 12"),
+                need("files", "append /var/log/x"),
+                need("env", "OJ_ODD"),
+                need("camera", ""),
+            ],
+            sends: vec![],
+            costs: None,
+            ..codex()
+        };
+        let words = dialog(&odd);
+        assert_eq!(words.lines.len(), 4, "{words:?}");
+        assert_eq!(words.lines[1], "Uses the network (api.example.com).");
+        assert_eq!(
+            words.lines[2],
+            "Gets the value of OJ_ODD; also needs gpu cuda 12, files append /var/log/x and camera."
+        );
+        // A kind with only a setting asks for that, not for nothing.
+        let env_only = Shown {
+            kind: "test.env".into(),
+            needs: vec![need("env", "OJ_X")],
+            sends: vec![],
+            costs: None,
+            ..codex()
+        };
+        let words = dialog(&env_only);
+        assert_eq!(words.lines.len(), 3, "{words:?}");
+        assert_eq!(words.lines[1], "Gets the value of OJ_X.");
     }
 
     #[test]
@@ -422,7 +545,75 @@ mod tests {
         ] {
             assert!(kind_ok(bad).is_err(), "{bad:?}");
         }
-        assert!(kind_ok(&"a".repeat(129)).is_err());
+        // No length of its own: a name the engine takes is taken.
+        assert!(kind_ok(&format!("picture.{}", "a".repeat(240))).is_ok());
+    }
+
+    /// Whether the real `oj` finds a worker kind named `id` beside a patch
+    /// and shows it: what the engine's own name rule (`is_name` in
+    /// `core/oj-core/src/text.rs`) and its folders take.
+    fn oj_shows(oj: &Path, at: &Path, id: &str) -> bool {
+        let _ = std::fs::remove_dir_all(at);
+        let patch = at.join("set/set.oj");
+        let kind = at.join("set/kinds").join(id);
+        if std::fs::create_dir_all(&kind).is_err() || !kind.is_dir() {
+            return false;
+        }
+        std::fs::write(&patch, "").unwrap();
+        let manifest = WORKER.replacen("kind test.work", &format!("kind {id}"), 1);
+        std::fs::write(kind.join("kind.oj"), manifest).unwrap();
+        std::fs::write(kind.join("worker.py"), STAND_IN).unwrap();
+        std::fs::write(kind.join("README.md"), "A worker for tests.\n").unwrap();
+        Command::new(oj)
+            .args(["grant", id])
+            .arg(&patch)
+            .args(["--show", "--json"])
+            .env("OJ_GRANTS", at.join("grants"))
+            .env("OJ_TRUST", "open")
+            .stdin(Stdio::null())
+            .output()
+            .map(|out| out.status.success())
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn a_kind_id_is_what_the_engine_takes_as_a_name() {
+        let Some(oj) = super::super::process::tests::real_oj() else {
+            return;
+        };
+        let dir = super::super::process::tests::scratch("allow-names");
+        let at = dir.join("k");
+        // The plain kinds of the four generators, and one far longer.
+        let long = format!("picture.{}", "a".repeat(240));
+        for id in ["picture.codex", "test.work", long.as_str()] {
+            assert!(oj_shows(&oj, &at, id), "oj takes {id}");
+            assert!(kind_ok(id).is_ok(), "{id}");
+        }
+        // Each character inside a name: taken here exactly when the engine takes it.
+        let mut chars: Vec<char> = (' '..='~').collect();
+        chars.extend(['ï', 'é', '\u{a0}']);
+        for c in chars {
+            let id = format!("t{c}x");
+            assert_eq!(
+                kind_ok(&id).is_ok(),
+                oj_shows(&oj, &at, &id),
+                "{id:?}: the app and the engine disagree"
+            );
+        }
+        // An id the engine takes as a name but that would read as an option
+        // or a hidden path stays refused here.
+        for id in ["-x", ".x"] {
+            assert!(kind_ok(id).is_err(), "{id}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_page_hears_what_came_of_asking_in_words() {
+        let said = |s: Said| serde_json::to_string(&s).unwrap();
+        assert_eq!(said(Said::Yes), "\"yes\"");
+        assert_eq!(said(Said::Already), "\"already\"");
+        assert_eq!(said(Said::No), "\"no\"");
     }
 
     #[test]
@@ -523,7 +714,7 @@ mod tests {
             &yes,
             Duration::ZERO,
         );
-        assert_eq!(allowed, Ok(true));
+        assert_eq!(allowed, Ok(Said::Yes));
         assert_eq!(yes.asked(), 1);
         assert_eq!(yes.seen.lock().unwrap()[0].title, "Allow Work?");
         let ours = scene.grants();
@@ -551,7 +742,8 @@ mod tests {
             &again,
             Duration::ZERO,
         );
-        assert_eq!(answer, Ok(true));
+        // Not a yes given to a dialog: the page makes nothing for it.
+        assert_eq!(answer, Ok(Said::Already));
         assert_eq!(again.asked(), 0);
         assert_eq!(scene.grants(), ours);
     }
@@ -571,7 +763,7 @@ mod tests {
             &no,
             Duration::ZERO,
         );
-        assert_eq!(answer, Ok(false));
+        assert_eq!(answer, Ok(Said::No));
         assert_eq!(no.asked(), 1);
         assert_eq!(scene.grants(), "");
         // A yes given before the words could be read is not taken.
@@ -584,7 +776,7 @@ mod tests {
             &hurried,
             QUICKEST_YES,
         );
-        assert_eq!(answer, Ok(false));
+        assert_eq!(answer, Ok(Said::No));
         assert_eq!(scene.grants(), "");
     }
 
@@ -676,7 +868,7 @@ mod tests {
             &yes,
             Duration::ZERO,
         );
-        assert_eq!(allowed, Ok(true));
+        assert_eq!(allowed, Ok(Said::Yes));
         // The engine reads the grants again by itself: no restart.
         let until = Instant::now() + Duration::from_secs(20);
         let listed = loop {

@@ -72,7 +72,7 @@ export function FailurePill({ failure, nodeId }: { failure: Failure; nodeId: str
         </Hint>
         {open && <div className="core-picture-card__grant-box" role="group" aria-label="Allow this generator">
             {allow
-                ? <Button variant="primary" onClick={() => void allow(failure.about).then((ok) => ok && setOpen(false))}>Allow</Button>
+                ? <Button variant="primary" onClick={() => void allow(failure.about).then((said) => said !== 'no' && setOpen(false), () => undefined)}>Allow</Button>
                 : <>
                     <code className="core-picture-card__command" data-grant-command>{command}</code>
                     <Hint {...HINTS.pictureCopy}><span className="core-picture-card__copy"><CopyButton text={command} /></span></Hint>
@@ -173,25 +173,53 @@ export function GeneratorMark({ kind, kinds, onChoose, className }: { kind: Kind
 
 // ---- Make, the shapes, More ----------------------------------------------------------------
 
-/** Outside the desktop app: the command that allows the generator, copied on a click. */
+/**
+ * Outside the desktop app: the command that allows the generator, copied on a
+ * click. Where the page may not copy (no clipboard, or it refused), the
+ * command shows under the control as text to select, until a click elsewhere.
+ */
 function CopyGrant({ command }: { command: string }) {
     const [copied, setCopied] = useState(false);
+    const [shown, setShown] = useState(false);
+    const box = useRef<HTMLDivElement>(null);
     useEffect(() => {
         if (!copied) return undefined;
         const timer = setTimeout(() => setCopied(false), 1500);
         return () => clearTimeout(timer);
     }, [copied]);
-    return <IconButton
-        className="core-picture-card__make core-picture-card__make--copy"
-        label={HINTS.pictureCopyGrant.hint}
-        hint={{ hint: copied ? 'Copied' : command, explain: HINTS.pictureCopyGrant.explain }}
-        data-picture-copy-grant={command}
-        onClick={() => {
-            void navigator.clipboard?.writeText(command).then(() => setCopied(true), () => undefined);
-        }}
-    >
-        {copied ? <IconCheck size={14} /> : COPY_GLYPH}
-    </IconButton>;
+    useEffect(() => {
+        if (!shown) return undefined;
+        const away = (event: PointerEvent) => {
+            if (!box.current?.contains(event.target as Node)) setShown(false);
+        };
+        document.addEventListener('pointerdown', away, true);
+        return () => document.removeEventListener('pointerdown', away, true);
+    }, [shown]);
+    const copy = () => {
+        const writeText = navigator.clipboard?.writeText?.bind(navigator.clipboard);
+        if (!writeText) {
+            setShown(true);
+            return;
+        }
+        void writeText(command).then(() => {
+            setShown(false);
+            setCopied(true);
+        }, () => setShown(true));
+    };
+    return <div ref={box} className="core-picture-card__grant">
+        <IconButton
+            className="core-picture-card__make core-picture-card__make--copy"
+            label={HINTS.pictureCopyGrant.hint}
+            hint={{ hint: copied ? 'Copied' : command, explain: HINTS.pictureCopyGrant.explain }}
+            data-picture-copy-grant={command}
+            onClick={copy}
+        >
+            {copied ? <IconCheck size={14} /> : COPY_GLYPH}
+        </IconButton>
+        {shown && <div className="core-picture-card__grant-box core-picture-card__grant-box--under">
+            <code className="core-picture-card__command" data-grant-command>{command}</code>
+        </div>}
+    </div>;
 }
 
 /**

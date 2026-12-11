@@ -166,10 +166,11 @@ describe('the desktop switch and bridge', () => {
 
     it('lets the cards allow a generator through the app, naming only the kind and the patch', async () => {
         expect(allowWorkerFromApp()).toBeNull();
-        const invoke = vi.fn(async (_command: string, _args?: Record<string, unknown>) => true as unknown);
+        // What the app answers: `allow::Said` as JSON, `"yes"`, `"already"` or `"no"`.
+        const invoke = vi.fn(async (_command: string, _args?: Record<string, unknown>) => 'yes' as unknown);
         allowWorkersThroughApp({ invoke: invoke as DesktopBridge['invoke'], listen: vi.fn() });
         try {
-            expect(await allowWorkerFromApp()!('picture.codex', '/music/set/set.oj')).toBe(true);
+            expect(await allowWorkerFromApp()!('picture.codex', '/music/set/set.oj')).toBe('yes');
             expect(invoke).toHaveBeenCalledWith('core_allow_worker', { kind: 'picture.codex', patch: '/music/set/set.oj' });
         } finally {
             setAllowWorker(null);

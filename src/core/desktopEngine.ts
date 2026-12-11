@@ -19,7 +19,7 @@
 import type { CoreGraphBinding } from './coreGraph';
 import { tauriBridge, type DesktopBridge } from './desktopBridge';
 import { useCoreRuntime } from './coreRuntime';
-import { setAllowWorker } from './corePictures';
+import { setAllowWorker, type AllowSaid } from './corePictures';
 import type { CoreTarget } from './coreSwitch';
 
 /** What the app's engine process is doing (`EngineStatus` in the shell). */
@@ -62,7 +62,7 @@ export interface DesktopFollow {
  * the system's own dialog (`core_allow_worker`), never on the page.
  */
 export function allowWorkersThroughApp(bridge: DesktopBridge): void {
-    setAllowWorker((kind, patch) => bridge.invoke<boolean>('core_allow_worker', { kind, patch }));
+    setAllowWorker((kind, patch) => bridge.invoke<AllowSaid>('core_allow_worker', { kind, patch }));
 }
 
 const sameDoor = (a: CoreTarget, b: CoreTarget) => a.url === b.url && a.word === b.word;

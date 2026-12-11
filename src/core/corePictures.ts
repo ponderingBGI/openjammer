@@ -576,11 +576,15 @@ export function failuresClaimed(node: string | undefined): boolean {
  * page names only the kind and the patch its engine serves, and can neither
  * draw nor answer that dialog (`src-tauri/src/core_engine/allow.rs`).
  * Elsewhere (a browser tab, the page's own engine) this is null, and the card
- * offers the `oj grant` command to copy instead. It resolves to whether the
- * kind is allowed now; the engine then says `allowed <kind>` and the kinds
- * are read again.
+ * offers the `oj grant` command to copy instead. It resolves to what came of
+ * it: `'yes'`, the person said yes to that dialog; `'already'`, allowed
+ * before any dialog (a terminal, another window), so no yes was given here;
+ * `'no'`. The engine then says `allowed <kind>` and the kinds are read again.
+ * It rejects with the reason when allowing failed (a changed version, the
+ * locked trust mode, the engine gone).
  */
-export type AllowWorker = (kind: string, patch: string) => Promise<boolean>;
+export type AllowSaid = 'yes' | 'already' | 'no';
+export type AllowWorker = (kind: string, patch: string) => Promise<AllowSaid>;
 
 let allowWorker: AllowWorker | null = null;
 

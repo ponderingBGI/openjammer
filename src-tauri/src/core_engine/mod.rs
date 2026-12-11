@@ -815,13 +815,14 @@ impl allow::Ask for NativeAsk {
 /// said yes in the system's dialog. The page names only the kind and the
 /// patch its engine serves; both are checked against the engine this app
 /// started, and the dialog's words come from `oj grant --show --json`. The
-/// answer is whether the kind is allowed now (`false`: the person said no).
+/// answer is `"yes"` (the person said yes to this dialog), `"already"` (no
+/// dialog: allowed already) or `"no"`.
 #[tauri::command]
 pub async fn core_allow_worker(
     app: tauri::AppHandle,
     kind: String,
     patch: String,
-) -> Result<bool, String> {
+) -> Result<allow::Said, String> {
     let state = app
         .try_state::<CoreState>()
         .ok_or("the app is not in core mode")?;
