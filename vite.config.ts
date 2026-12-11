@@ -1,13 +1,6 @@
 import { defineConfig, type Plugin, type Connect } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
-// wasm-bindgen libraries (e.g. loro-crdt, the collab CRDT) import their `.wasm`
-// via the ESM-integration proposal, which Vite's dev server can't transform on
-// its own ("ESM integration proposal for Wasm is not supported"). These two
-// plugins add that support (+ the top-level-await wasm-bindgen emits), so the
-// app boots in `tauri dev` / `vite dev`. They are build-safe too.
-import wasm from 'vite-plugin-wasm'
-import topLevelAwait from 'vite-plugin-top-level-await'
 import { createSocket, type RemoteInfo } from 'node:dgram'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -188,8 +181,6 @@ export default defineConfig({
     serveE2ELoopbackStun(),
     simulateE2EOriginOutage(),
     serveDownloadPage(),
-    wasm(),
-    topLevelAwait(),
     react(),
     VitePWA({
       // PROMPT, not autoUpdate: a new service worker must NEVER silently reload
@@ -229,10 +220,8 @@ export default defineConfig({
       },
       workbox: {
         inlineWorkboxRuntime: true,
-        // The application entry imports the CRDT and audio-engine wasm modules.
-        // Caching only JS/CSS leaves the offline shell stranded before React can
-        // mount, even though the navigation itself is served successfully.
-        // `core-web/` is the engine for a page with its kinds, examples and
+        // `core-web/` is the engine for a page (`oj_web.wasm`, matched by the
+        // first pattern with the kinds' `.wasm`) with its kinds, examples and
         // their bytes: precached with the page that was built with it, so the
         // page runs offline and an installed worker serves one build's page
         // and engine together (the page also checks the index's hash).
@@ -283,11 +272,6 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      // Use Loro's bundler entry so its 3 MB WASM is emitted as a real asset
-      // instead of a 4.3 MB minified base64 JavaScript module. Collaboration is
-      // imported on first host/join (see collabStore), and the PWA glob below
-      // precaches `.wasm`, so that first use still works when fully offline.
-      'loro-crdt': fileURLToPath(new URL('./node_modules/loro-crdt/bundler/index.js', import.meta.url)),
       '@': '/src',
       // The design-token SSOT (themes + engine). Aliased so the bare workspace
       // specifier resolves to the source file without a build step (mirrors the
@@ -300,8 +284,8 @@ export default defineConfig({
     }
   },
   build: {
-    // Default 500 kB is too tight for an app that bundles a CRDT + markdown +
-    // tree-view stack; 900 kB is the honest ceiling AFTER the split below. We do
+    // Default 500 kB is too tight for an app that bundles a markdown stack and
+    // its own engine page; 900 kB is the honest ceiling AFTER the split below. We do
     // NOT raise it to paper over a fat entry — the manualChunks split keeps the
     // entry under it (see below).
     chunkSizeWarningLimit: 900,
@@ -311,11 +295,10 @@ export default defineConfig({
         // into vendor chunks caused production-only circular ESM init crashes
         // (white screen before React mounted). So this split is deliberately
         // NARROW: it only peels off a few LEAF third-party libraries that have
-        // no import edge back into app code or React internals — the CRDT
-        // (loro-crdt, ~MB of wasm-bindgen glue), the markdown renderer stack
-        // (react-markdown/remark/micromark/unified — large but isolated, only
-        // pulled in by the command bar), and the tree-view + beat-detector
-        // leaves. React, react-dom, zustand, cmdk and ALL src/ stay in the
+        // no import edge back into app code or React internals — the markdown
+        // renderer stack (react-markdown/remark/micromark/unified — large but
+        // isolated, only pulled in by the command bar), and the toast and
+        // IndexedDB leaves. React, react-dom, zustand, cmdk and ALL src/ stay in the
         // entry chunk untouched, so the load-order that React's mount depends on
         // is byte-for-byte what Rollup already proved safe. Anything that is not
         // one of these explicit leaves falls through to Rollup's default
@@ -340,22 +323,14 @@ export default defineConfig({
             )
           )
             return 'react-vendor'
-          if (path.includes('/node_modules/loro-crdt/')) return 'loro-crdt'
           if (
             /\/node_modules\/(react-markdown|remark-[^/]+|remark|rehype-[^/]+|micromark[^/]*|mdast-[^/]+|hast-[^/]+|unist-[^/]+|unified|vfile[^/]*|property-information|space-separated-tokens|comma-separated-tokens|decode-named-character-reference|character-entities[^/]*|trim-lines|trough|bail|is-plain-obj|ccount|markdown-table|zwitch|longest-streak|html-url-attributes|estree-util-[^/]+|devlop|html-void-elements|web-namespaces)\//.test(
               path,
             )
           )
             return 'markdown'
-          // The file-tree view (react-arborist + its react-dnd/redux runtime)
-          // and the toast layer (sonner) are large, self-contained leaves used
-          // only by a few panels — split so they don't weigh the entry.
-          if (
-            /\/node_modules\/(react-arborist|react-dnd|react-dnd-html5-backend|dnd-core|@react-dnd\/[^/]+|redux|@redux\/[^/]+)\//.test(
-              path,
-            )
-          )
-            return 'tree-view'
+          // The toast layer (sonner) is a self-contained leaf used only by a
+          // few panels — split so it does not weigh the entry.
           if (path.includes('/node_modules/sonner/')) return 'sonner'
           // idb-keyval is a tiny, dependency-free persistence leaf. Keeping it
           // separate prevents the project store's IndexedDB adapter from tipping
