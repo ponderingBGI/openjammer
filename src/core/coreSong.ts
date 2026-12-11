@@ -59,7 +59,7 @@ import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, 
 import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
-import { blobName, parseBlobRef } from './coreLive';
+import { blobName, noteLine, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, dbFromGain, gainFromDb, mixChanged, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
 import { setTrackParamSource, trackParamsChanged } from '../song/automation';
@@ -1210,6 +1210,13 @@ export function attachCoreSong(session: CoreSession): () => void {
         },
         lacks: (feature) => CORE_SONG_LACKS[feature],
         bringSound: (what) => bringSound(session, what),
+        // The track's own node sounds the key on whatever it plays: the
+        // engine never records it, and it is no edit.
+        audition: (trackId, pitch, velocity, on) => {
+            const node = songId(trackId);
+            if (session.patch.nodes.get(node)?.kind !== TRACK_KIND) return;
+            void session.note(noteLine(node, on ? { what: 'on', key: pitch, velocity: velocity / 127 } : { what: 'off', key: pitch }));
+        },
         arm: (_arr, trackId, on, as) => {
             const node = songId(trackId);
             const there = session.patch.nodes.get(node);

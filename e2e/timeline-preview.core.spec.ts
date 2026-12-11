@@ -105,7 +105,7 @@ test.describe('Timeline live preview on the core', () => {
             element.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: rect.left + 137, clientY: rect.top + 9 }));
         });
         await expect(roll.locator('.piano-roll-note:not(.piano-roll-note--elsewhere):not(.piano-roll-note--draw)')).toHaveCount(noteCount + 1);
-        // The note is the song's, in the engine (its audition is the product gap below).
+        // The note is the song's, in the engine (and is heard: the test below).
         await expect.poll(async () => (await sent(page)).some((l) => /^song node \S+ note /.test(l))).toBe(true);
         const selectedNote = roll.locator('.piano-roll-note.is-selected').last();
         const beforeQuantize = await selectedNote.evaluate((element) => (element as HTMLElement).style.left);
@@ -124,7 +124,6 @@ test.describe('Timeline live preview on the core', () => {
     });
 
     test('a note drawn in the piano roll is auditioned through the engine', async ({ page }) => {
-        test.fixme(true, 'Product gap: on the core the piano roll auditions through the old engine\'s executor, which a core page does not run; the engine in a page takes notes only for a keys.in or midi.in');
         await openCoreStarter(page, 'Paper Sketch');
         await page.locator('.arrangement-clip').first().dblclick({ position: { x: 28, y: 34 } });
         const roll = page.locator('.piano-roll--inline');
