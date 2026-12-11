@@ -60,6 +60,21 @@
     align-items: center;
     justify-content: center;
     outline: none;
+    /* Colour coming back is the picture being made: a little slower than a hover, so it is seen. */
+    transition: filter 320ms ease-out;
+}
+
+/* Behind: the inputs changed and the picture is not made for them yet. The last picture stays, its colour
+   drained and a touch dimmer (no text, no mark), which reads on either theme and never as a pale picture;
+   made, or answered from a kept one, its colour returns. */
+.core-picture-card__frame[data-behind] .core-picture-card__picture {
+    filter: grayscale(0.9) brightness(0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .core-picture-card__picture {
+        transition: none;
+    }
 }
 
 .core-picture-card__picture:focus-visible {
@@ -255,8 +270,48 @@
     gap: var(--space-xs);
 }
 
+/* The words' field, with its input's socket at its left edge (as a reference slot is its own socket). */
+.core-picture-card__field {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+}
+
+.core-picture-card__in-socket {
+    position: absolute;
+    top: 50%;
+    left: -23px;
+    transform: translateY(-50%);
+    display: flex;
+    z-index: 1;
+}
+
+/* Wired: the words the wire brings, read here and changed where they come from. Quieter than typed words. */
+.core-picture-card__prompt.oj-input.is-wired {
+    padding-right: 28px;
+    color: var(--text-secondary);
+    background: var(--bg-tertiary);
+    cursor: default;
+}
+
+.core-picture-card__link {
+    position: absolute;
+    right: 8px;
+    bottom: 9px;
+    display: flex;
+    color: var(--text-muted);
+    border-radius: var(--radius-sm);
+}
+
+.core-picture-card__link:focus-visible {
+    outline: 2px solid var(--picture-focus);
+    outline-offset: 2px;
+}
+
 .core-picture-card__prompt.oj-input {
     flex: 1 1 auto;
+    width: 100%;
     min-width: 0;
     min-height: 32px;
     max-height: calc(4 * 1.4em + 14px);
@@ -275,6 +330,46 @@
     min-width: 66px;
     padding: 0 14px;
     justify-content: center;
+}
+
+/* Make and its live latch: one capsule, the latch a narrow end of it. */
+.core-picture-card__make-group {
+    display: inline-flex;
+    flex: none;
+    align-items: stretch;
+}
+
+.core-picture-card__make-group:has(.core-picture-card__live) .core-picture-card__make.oj-btn {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+}
+
+.core-picture-card__live.oj-btn {
+    width: 22px;
+    min-width: 22px;
+    height: 32px;
+    padding: 0;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    margin-left: 1px;
+    /* Not latched: a quiet end of Make's capsule, so Make never looks cut off. */
+    background: var(--bg-tertiary);
+    color: var(--text-muted);
+}
+
+.core-picture-card__live.oj-btn:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+/* Latched: the latch takes Make's own fill, so the whole button reads live by its tint alone. */
+.core-picture-card__live.oj-btn.is-active {
+    background: var(--accent-primary);
+    color: var(--text-on-accent);
+}
+
+.core-picture-card__live.oj-btn.is-active:hover {
+    background: var(--accent-secondary);
 }
 
 /* The shapes and More: quiet icons. */

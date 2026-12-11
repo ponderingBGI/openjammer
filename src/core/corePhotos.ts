@@ -575,46 +575,59 @@ export function goBackFed(session: OutsideSession, gen: string, kind: Kind | und
 /** How long after going back lands the job's word is waited for: a kept result answers within a block or two. */
 const BACKSTOP_MS = 20_000;
 
-type JobHeard = 'kept' | 'started' | 'ran' | null;
+/** What a node's job said after going back: see {@link watchJob}. */
+type GoBackHeard = 'kept' | 'started' | 'press' | null;
 
 /**
  * What the job of `gen` says after going back to a take: `done kept` is
- * what is expected. A job that waits for a worker, starts or says how far
- * it is was not answered from a kept result: it is a new job, which may
- * cost. `done ran` is one that ran already.
+ * what is expected. A job that waits for a worker or starts was not
+ * answered from a kept result: it is a new job, which may cost (`started`).
+ * A node whose kind waits for a press starts nothing: it says `waiting
+ * press` instead (`press`), and nothing ran or can cost.
  *
  * Only what is heard once the edit has landed counts (`land`, called the
  * moment the engine answered its last line): the engine says an edit's ops
  * before it answers it, and a job only begins in a block after it, so what
  * was heard before (a job another page or an earlier edit started, while
- * this one waited its turn) is not this edit's job. A job of the node the
- * edit stops as it lands says `stopped`, which settles nothing. An edit of
- * the patch (not of where nodes are drawn) heard after it landed (another
- * page's, or this page's next)
- * may start a job of its own: the news after it can no longer be told
- * apart, so the watch ends there without acting (`null`), as it does after
- * a while, on `failed`, or when told to stop.
+ * this one waited its turn) is not this edit's job. A job this edit begins
+ * always says `started` first, so `progress` is never its answer: it comes
+ * from a job a person pressed for before, which runs to its end when the
+ * inputs change; its `done ran` is not the answer either, and only then is
+ * the node answered for the new inputs (the wait begins again then). A job
+ * the edit stops says `stopped`, which settles nothing; `waiting missing`
+ * is bytes not here yet: nothing runs until they come. An edit of the patch
+ * (not of where nodes are drawn) heard after it landed (another page's, or
+ * this page's next) may start a job of its own: the news after it can no
+ * longer be told apart, so the watch ends there without acting (`null`), as
+ * it does after a while, on `failed`, or when told to stop.
  */
-function watchJob(session: Pick<CoreSession, 'on'>, gen: string): { heard: Promise<JobHeard>; land: () => void; stop: () => void } {
-    let settle: (what: JobHeard) => void = () => {};
-    const heard = new Promise<JobHeard>((resolve) => {
+function watchJob(session: Pick<CoreSession, 'on'>, gen: string): { heard: Promise<GoBackHeard>; land: () => void; stop: () => void } {
+    let settle: (what: GoBackHeard) => void = () => {};
+    const heard = new Promise<GoBackHeard>((resolve) => {
         settle = resolve;
     });
     let landed = false;
     let done = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (what: JobHeard) => {
+    const finish = (what: GoBackHeard) => {
         if (done) return;
         done = true;
         for (const off of offs) off();
         clearTimeout(timer);
         settle(what);
     };
+    const wait = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => finish(null), BACKSTOP_MS);
+    };
     const offs = [
         session.on('job', (node: string, news: JobNews) => {
             if (!landed || node !== gen) return;
-            if (news.what === 'done') finish(news.kept ? 'kept' : 'ran');
-            else if (news.what === 'started' || news.what === 'progress' || (news.what === 'waiting' && !news.missing)) finish('started');
+            if (news.what === 'done' && news.kept) finish('kept');
+            else if (news.what === 'done') wait();
+            else if (news.what === 'started') finish('started');
+            else if (news.what === 'waiting' && news.waits === 'worker') finish('started');
+            else if (news.what === 'waiting' && news.waits === 'press') finish('press');
             else if (news.what === 'failed') finish(null);
         }),
         session.on('op', () => {
@@ -628,7 +641,7 @@ function watchJob(session: Pick<CoreSession, 'on'>, gen: string): { heard: Promi
     const land = () => {
         if (landed || done) return;
         landed = true;
-        timer = setTimeout(() => finish(null), BACKSTOP_MS);
+        wait();
     };
     return { heard, land, stop: () => finish(null) };
 }
@@ -642,19 +655,20 @@ function watchJob(session: Pick<CoreSession, 'on'>, gen: string): { heard: Promi
  *
  * Then a backstop: once the edit has landed, the node's job is expected to
  * be answered from what was kept (`job <gen> done kept`). Should it wait for
- * a worker, start or say how far it is instead (`watchJob`), it is stopped
- * at once (`cancel <gen>`), the step this took is taken back (only while it
- * is the newest step, as any undo is: held back when another page changed
- * what it would take back) and dropped from the history, so that no redo
- * asks for that job again, and `costly` is told, for the take to be dimmed.
+ * a worker or start instead (`watchJob`), it is stopped at once (`cancel
+ * <gen>`); should it wait for a press (every worker's kind does), nothing
+ * ran and nothing is stopped. Either way the step this took is taken back
+ * (only while it is the newest step, as any undo is: held back when another
+ * page changed what it would take back) and dropped from the history, so
+ * that no redo asks for those inputs again, and `costly` is told, for the
+ * take to be dimmed: the person asked for that take, not for new inputs.
  *
  * What stays open: an input this page cannot set (a wired value, an
  * upstream picture) may change between the judging and the edit landing,
  * and a job of the node that something other than an edit starts after it
- * landed (an upstream picture, a value a control moves) is taken for this
- * edit's. The backstop stops such a job as soon as it is heard. Only the
- * engine can close it: a kind that costs running a job only when `make`
- * is pressed (the next step) does.
+ * landed (a live node's own press) is taken for this edit's. The backstop
+ * stops such a job as soon as it is heard. The engine's press rule closes
+ * the rest: no worker's job runs without a press.
  */
 export async function goBackToTake(
     binding: CoreGraphBinding,
@@ -687,11 +701,11 @@ export async function goBackToTake(
     const step = history.entries[history.cursor - 1];
     const mine = step?.label === label ? step : null;
     void job.heard.then(async (what) => {
-        if (what === 'started') {
-            await binding.session.request(`cancel ${gen}`);
-            if (mine) await binding.takeBackStep(mine);
-        }
-        if (what === 'started' || what === 'ran') costly?.();
+        if (what !== 'started' && what !== 'press') return;
+        // A job that began is stopped first; one waiting for a press ran nothing and needs no stop.
+        if (what === 'started') await binding.session.request(`cancel ${gen}`);
+        if (mine) await binding.takeBackStep(mine);
+        costly?.();
     });
     return 'changed';
 }

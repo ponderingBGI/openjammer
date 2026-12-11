@@ -153,6 +153,21 @@ fn a_long_chain_reuses_two_buffers() {
 }
 
 #[test]
+fn each_step_names_the_node_each_input_is_wired_from_when_buffers_are_used_again() {
+    let text = "node c const\nnode a gain\nnode b gain\nnode o out\n\
+                wire c.audio -> a.audio\nwire a.audio -> b.audio\nwire b.audio -> o.audio";
+    let program = compile(&Patch::parse(text).unwrap(), &kinds()).unwrap();
+    let at = |id: &str| program.nodes.iter().position(|n| n == id).unwrap() as u32;
+    let step = |id: &str| program.steps.iter().find(|s| s.node == at(id)).unwrap();
+    // `b` writes the buffer `c` wrote, once `a` read it.
+    assert_eq!(step("b").outs[0], step("c").outs[0]);
+    assert_eq!(step("o").from, [Some(at("b"))]);
+    assert_eq!(step("b").from[0], Some(at("a")));
+    assert_eq!(step("a").from[0], Some(at("c")));
+    assert_eq!(step("b").from[1], None);
+}
+
+#[test]
 fn fan_out_keeps_a_buffer_alive_until_its_last_reader() {
     let text = "node c const value=1\nnode a gain gain=2\nnode b gain gain=3\nnode m mix\nnode o out\n\
                 wire c.audio -> a.audio\nwire c.audio -> b.audio\nwire a.audio -> m.a\nwire b.audio -> m.b\nwire m.audio -> o.audio";

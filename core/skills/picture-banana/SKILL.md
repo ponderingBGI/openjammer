@@ -16,6 +16,7 @@ The sign-in and the plan's limits are the person's. Every picture counts against
 - `shape`: `square`, `wide` (3:2), `tall` (2:3), or any of `3:4`, `4:3`, `9:16`, `16:9` exactly. Other numbers get the nearest, and `said` says what was asked of the tool. A square is 1024x1024, wide 1248x832.
 - `model` is the model of the agent that calls the image tool, `gemini-4-neon-low` unless set. It does not choose the picture's model: the tool does not say which one that is, so do not tell the person it is any named model. `agy models` lists the names.
 - A picture takes about 30 to 45 seconds.
+- As for Codex, a served patch makes a picture only when pressed (`oj tell <patch> make <node>` at it or above it, Make on the card, Enter in a field), or when the person made the node live: new inputs wait with `job <node> waiting press`, and a kept picture answers at once.
 
 ## When it fails
 
