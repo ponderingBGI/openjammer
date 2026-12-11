@@ -72,4 +72,21 @@ describe('Share on the core', () => {
             .join(' ');
         expect(visible.match(/\S+/g)!.length).toBeLessThanOrEqual(50);
     });
+
+    it('offers a link with another computer behind a door, and none with the engine in the page', () => {
+        const { unmount } = render(<CollabControl />);
+        fireEvent.click(screen.getByRole('button', { name: /Share/ }));
+        expect(screen.getByRole('region', { name: 'Another computer' })).toBeTruthy();
+        unmount();
+        const address = window.location.href;
+        window.history.replaceState(null, '', '/?core=web');
+        try {
+            render(<CollabControl />);
+            fireEvent.click(screen.getByRole('button', { name: /Share/ }));
+            expect(screen.getByRole('dialog', { name: 'Share' })).toBeTruthy();
+            expect(screen.queryByRole('region', { name: 'Another computer' })).toBeNull();
+        } finally {
+            window.history.replaceState(null, '', address);
+        }
+    });
 });
