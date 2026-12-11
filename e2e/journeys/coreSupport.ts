@@ -52,7 +52,8 @@ export async function skipWithoutWebAudio(page: Page): Promise<void> {
 /** Wait until the page's engine is up and the project it opened has been read into the canvas. */
 export async function pageCoreReady(page: Page): Promise<void> {
     await skipWithoutWebAudio(page);
-    await expect(page.getByTestId('web-project-name')).toBeVisible({ timeout: 30_000 });
+    // A page that keeps files shows its project's name; one that cannot plays the example unsaved and says so.
+    await expect(page.getByTestId('web-project-name').or(page.getByTestId('web-save-pill'))).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => onPageCore(page), { timeout: 30_000, message: 'the page did not start its own engine' }).toBe(true);
     await expect
         .poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: PageSession } }).__ojCore?.session.hasSnapshot ?? false).catch(() => false), { timeout: 30_000 })
