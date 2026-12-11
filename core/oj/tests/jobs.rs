@@ -824,7 +824,12 @@ fn a_served_worker_runs_one_job_at_a_time_and_a_waiting_job_can_be_stopped() {
     std::thread::sleep(Duration::from_millis(300));
     assert!(serving.tell(&place, "set two.pause 0.3").ok);
     let made = serving.tell(&place, "make two").out;
-    assert!(made.starts_with("making two waiting"), "{made}");
+    // The news of the edit just made (`job two waiting press`) may come
+    // before the answer on this connection: the answer is its `making`
+    // lines, and `ok`.
+    let making: Vec<&str> = made.lines().filter(|l| l.starts_with("making ")).collect();
+    assert_eq!(making, ["making two waiting"], "{made}");
+    assert!(made.ends_with("ok\n"), "{made}");
     until("two waits", || {
         serving.tell(&place, "jobs").out.contains("waiting two")
     });
@@ -2445,6 +2450,10 @@ fn another_persons_edits_never_press() {
     assert!(merged.ok, "{}", merged.out);
     let far = format!("merge 9000000000001.0@zed {stamp} make gen");
     assert!(!serving.tell(&place, &far).ok);
+    // Nor can they latch it live: the latch is this computer's own choice.
+    let far = format!("merge 9000000000002.0@zed {stamp} live gen on");
+    assert!(!serving.tell(&place, &far).ok);
+    assert!(!serving.tell(&place, "jobs").out.contains("live gen"));
     std::thread::sleep(Duration::from_millis(800));
     let said = heard(listening);
     assert!(said.contains("job gen waiting press"), "{said}");
