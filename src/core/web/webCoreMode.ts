@@ -9,7 +9,7 @@ import { logger } from '../../utils/log';
 import { openCoreMode, type CoreGraphBinding } from '../coreGraph';
 import type { Kind } from '../protocol';
 import { startWebCore, type WebCore } from './webCore';
-import { canMarkImported, carriedProject, importOldSong, keepCarried, markImported, oldSongWaiting } from './webImportOld';
+import { bringOldSongOnce, canMarkImported, carriedProject, importOldSong, keepCarried, markImported, oldSongWaiting } from './webImportOld';
 import { useWebProject } from './webProjectStore';
 import { rememberProject } from './webProjects';
 import { opfsStorage, type ProjectMeta, type ProjectStorage } from './webStorage';
@@ -78,7 +78,9 @@ const pageParts: CarryParts = {
  * switches to it only if the person neither heard nor changed anything yet;
  * else nothing moves under their hands: the project stays made, unopened, and
  * the `Old song` chip opens it when they choose (and the next open opens it,
- * rather than making another). The old data is only read.
+ * rather than making another). The old data is only read. The chip and the
+ * File menu share this one import (`bringOldSongOnce`): a click meanwhile
+ * opens the project it makes, not a second one.
  *
  * It is not brought in by itself when the page cannot keep that it was
  * (local storage full: it would come again on every open), when another tab
@@ -109,7 +111,7 @@ export async function carryOldSong(kinds: () => Promise<ReadonlyMap<string, Kind
                     log.warn('the old song was not brought in by itself: this page cannot keep that it was (its local storage is full); the Old song chip brings it in');
                     return;
                 }
-                made = await parts.bring(into, await kinds());
+                made = await bringOldSongOnce(async () => parts.bring(into, await kinds()));
             } catch (error) {
                 log.warn(`the old song was not brought in: ${error instanceof Error ? error.message : String(error)}`);
             }
@@ -124,7 +126,8 @@ export async function carryOldSong(kinds: () => Promise<ReadonlyMap<string, Kind
         return 'opened';
     }
     void brought.then(async (made) => {
-        if (!made) return;
+        // Brought in and opened meanwhile by the chip or the File menu (they share the one import).
+        if (!made || !parts.waiting()) return;
         keepCarried(made.id);
         const page = await opened;
         const open = useWebProject.getState().actions?.open;

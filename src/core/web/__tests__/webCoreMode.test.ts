@@ -12,7 +12,7 @@ import { useLogStore } from '../../../store/logStore';
 import type { CoreGraphBinding } from '../../coreGraph';
 import { showProject } from '../webCore';
 import { carryOldSong, CARRY_WAIT_MS, type CarryParts, type OpenPage } from '../webCoreMode';
-import { CARRIED, IMPORTED, importOldSong, oldSongWaiting } from '../webImportOld';
+import { CARRIED, IMPORTED, bringOldSongOnce, importOldSong, oldSongWaiting } from '../webImportOld';
 import { useWebProject } from '../webProjectStore';
 import { REMEMBERED, chooseProject, rememberProject, rememberedProject, type ProjectChoice } from '../webProjects';
 import type { ProjectMeta, ProjectStorage } from '../webStorage';
@@ -230,5 +230,66 @@ describe('when the page cannot keep that the old song came in', () => {
         expect(localStorage.getItem(IMPORTED)).toBeNull();
         expect(useWebProject.getState().oldSong).toBe(true);
         expect((await store.storage.list()).filter((p) => p.name === 'Old song')).toHaveLength(1);
+    });
+});
+
+describe('one import of the old song at a time', () => {
+    it('the Old song chip, while the one that came by itself is under way, opens that one: no second is made', async () => {
+        localStorage.setItem(OLD, kept);
+        const store = memory();
+        let go: () => void = () => {};
+        const held = new Promise<void>((resolve) => (go = resolve));
+        let page: (open: OpenPage) => void = () => {};
+        const opened = new Promise<OpenPage>((resolve) => (page = resolve));
+        const brought = vi.fn(async (into: ProjectStorage, known: ReadonlyMap<string, Kind>) => {
+            await held;
+            return importOldSong(into, known);
+        });
+        expect(await carryOldSong(kinds, opened, parts(store.storage, { bring: brought, wait: async () => {} }))).toBe('later');
+        const first = await choose(store.storage);
+        show(store.storage, first.meta!);
+        page({ acted: () => true });
+
+        // The person clicks the chip while the import goes on.
+        const click = useWebProject.getState().actions!.importOld();
+        go();
+        await click;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+
+        expect(brought).toHaveBeenCalledOnce();
+        const projects = await store.storage.list();
+        expect(projects.map((p) => p.name).sort()).toEqual(['Old song', 'Wobble']);
+        expect(reload).toHaveBeenCalledOnce();
+        expect(sessionStorage.getItem(REMEMBERED)).toBe(projects.find((p) => p.name === 'Old song')!.id);
+        expect(localStorage.getItem(IMPORTED)).not.toBeNull();
+        expect(localStorage.getItem(CARRIED)).toBeNull();
+    });
+
+    it('an ask while one is under way joins it; once one fails, the next tries again', async () => {
+        const meta: ProjectMeta = { id: 'p0000000000000001', name: 'Old song', created: 1, opened: 1 };
+        let fail: (error: Error) => void = () => {};
+        const failing = bringOldSongOnce(() => new Promise((_resolve, reject) => (fail = reject)));
+        const second = vi.fn(async () => meta);
+        const joined = bringOldSongOnce(second);
+        expect(joined).toBe(failing);
+        fail(new Error('the disk is full'));
+        await expect(joined).rejects.toThrow(/disk is full/);
+        expect(second).not.toHaveBeenCalled();
+        expect(await bringOldSongOnce(second)).toBe(meta);
+        expect(second).toHaveBeenCalledOnce();
+    });
+
+    it('a chip left from before another tab brought it in makes nothing', async () => {
+        localStorage.setItem(OLD, kept);
+        const store = memory();
+        const first = await choose(store.storage);
+        show(store.storage, first.meta!);
+        expect(useWebProject.getState().oldSong).toBe(true);
+        // Another tab brought it in since.
+        localStorage.setItem(IMPORTED, '1');
+        await useWebProject.getState().actions!.importOld();
+        expect((await store.storage.list()).map((p) => p.name)).toEqual(['Wobble']);
+        expect(useWebProject.getState().oldSong).toBe(false);
+        expect(reload).not.toHaveBeenCalled();
     });
 });

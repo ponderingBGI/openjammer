@@ -19,7 +19,7 @@ import type { Stamped } from './webLog';
 import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
 import { useWebProject } from './webProjectStore';
 import { opfsStorage, type ProjectMeta } from './webStorage';
-import { carriedProject, importOldSong, importReportFor, markImported, oldSongWaiting } from './webImportOld';
+import { bringOldSongOnce, carriedProject, importOldSong, importReportFor, markImported, oldSongWaiting } from './webImportOld';
 import { useImportReport } from '../../components/Dialogs/importReportStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
@@ -458,6 +458,8 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
                   back: (id) => (keeper ? keeper.back(id) : readOnly()),
                   createFrom: async (name) => go((await projectFromExample(storage, await loadExample(folder(), name, undefined, corePin()))).id),
                   importOld: async () => {
+                      // Brought in by another tab since this one opened: nothing more to bring.
+                      if (!oldSongWaiting()) return void useWebProject.setState({ oldSong: false });
                       // Made already while the person played (`webCoreMode.ts`): that one opens, no second is made.
                       const carried = carriedProject();
                       if (carried && (await storage.list()).some((p) => p.id === carried)) {
@@ -466,7 +468,8 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
                       }
                       const kinds = useCoreRuntime.getState().binding?.session.kinds;
                       if (!kinds?.size) throw new Error('the engine has not said its kinds yet');
-                      const made = await importOldSong(storage, kinds);
+                      // The one that came by itself may be under way: this opens it, rather than making a second.
+                      const made = await bringOldSongOnce(() => importOldSong(storage, kinds));
                       markImported();
                       await go(made.id);
                   },

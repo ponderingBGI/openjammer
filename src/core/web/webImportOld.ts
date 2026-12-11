@@ -137,6 +137,21 @@ export function canMarkImported(): boolean {
     }
 }
 
+let bringing: Promise<ProjectMeta> | null = null;
+
+/**
+ * One import of the old song at a time in this page: the one that comes by
+ * itself (`webCoreMode.ts`), the `Old song` chip and the File menu all ask
+ * through here, and an ask while one is under way gets that one's project,
+ * not a second. Once it ends, failed or not, the next ask runs again.
+ */
+export function bringOldSongOnce(run: () => Promise<ProjectMeta>): Promise<ProjectMeta> {
+    bringing ??= run().finally(() => {
+        bringing = null;
+    });
+    return bringing;
+}
+
 /** The old song was made into project `id`, which is not open: the chip opens it rather than making another. */
 export function keepCarried(id: string): void {
     try {
