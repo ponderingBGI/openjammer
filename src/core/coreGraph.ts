@@ -42,7 +42,7 @@ import { attachCorePlugins } from './corePlugins';
 import { attachCoreTransport } from './coreTransport';
 import { attachCoreSong } from './coreSong';
 import { installCoreKeys, playedNode, setKeysModes } from './coreKeys';
-import { keysModes } from './keysModes';
+import { KEYS_KIND, keysModes, newKeysMode } from './keysModes';
 import { CoreValueHub } from './coreValues';
 import { inDesktopCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
@@ -1142,7 +1142,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const claimed = reservedOf(levelOf(level));
             const { id, lines } = addNodeLines(level.model, picked.kind, position, new Map(Object.entries(picked.start ?? {})), claimed, new Map(Object.entries(picked.startTexts ?? {})));
             claimed.add(id);
-            enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, lines)), record: true, label: `Add ${getNodeDefinition(type).name}` });
+            // A keyboard's number is the lowest free one when its edit is asked
+            // for, past any added before the engine answered (`keysModes.ts`).
+            const numbered = (): string[] => {
+                if (picked.kind !== KEYS_KIND) return lines;
+                const fresh = scope(parentId)?.model ?? level.model;
+                return lines.map((line) => (line.startsWith(`layout node ${id} place `) ? line.replace(/ key=\d+$/, ` key=${newKeysMode(fresh)}`) : line));
+            };
+            enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, numbered())), record: true, label: `Add ${getNodeDefinition(type).name}` });
             return `${level.prefix}${id}`;
         },
         removeNode: (nodeId: string) => {
