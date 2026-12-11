@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const harness = vi.hoisted(() => ({
-    state: { arrangement: {}, isPlaying: false },
+    state: { arrangement: {} as object, isPlaying: false },
+    coreAudition: null as null | ((trackId: string, pitch: number, velocity: number, on: boolean) => void),
     backend: 'ojcore-wasm' as 'ojcore-wasm' | 'native',
     auditionNote: vi.fn(),
     updateArrangementPreview: vi.fn(),
@@ -10,6 +11,7 @@ const harness = vi.hoisted(() => ({
 
 vi.mock('../../../store/arrangementStore', () => ({
     useArrangementStore: { getState: () => harness.state },
+    songTransportAudition: () => harness.coreAudition ?? undefined,
 }));
 
 vi.mock('../../../audio/executor', () => ({
@@ -42,6 +44,7 @@ describe('piano-roll audition ownership', () => {
         vi.useFakeTimers();
         harness.state.arrangement = {};
         harness.state.isPlaying = false;
+        harness.coreAudition = null;
         harness.backend = 'ojcore-wasm';
         harness.auditionNote.mockClear();
         harness.updateArrangementPreview.mockClear();
@@ -100,5 +103,29 @@ describe('piano-roll audition ownership', () => {
             [7, 69, 0, false],
         ]);
         expect(harness.stopArrangementPreview).toHaveBeenCalledTimes(2);
+    });
+
+    it('on the core sounds the key through the track, once off for each on, and never the executor', () => {
+        const core = vi.fn();
+        harness.coreAudition = core;
+        harness.state.arrangement = { tracks: [{ id: 'bass', ref: 'bass-voice' }] };
+        const first = auditionPianoRollNote('bass-voice', 60, 96, 'on');
+        const second = auditionPianoRollNote('bass-voice', 62, 30, 'on');
+        releasePianoRollAudition(first!);
+        auditionPianoRollNote('bass-voice', 62, 0, 'off');
+        releasePianoRollAudition(first!);
+        // A track the song does not hold sounds nothing.
+        expect(auditionPianoRollNote('gone', 60, 96, 'on')).toBeNull();
+        vi.runAllTimers();
+        expect(second).not.toBe(first);
+        expect(core.mock.calls).toEqual([
+            ['bass', 60, 48, true],
+            ['bass', 62, 30, true],
+            ['bass', 60, 0, false],
+            ['bass', 62, 0, false],
+        ]);
+        expect(harness.auditionNote).not.toHaveBeenCalled();
+        expect(harness.updateArrangementPreview).not.toHaveBeenCalled();
+        expect(harness.stopArrangementPreview).not.toHaveBeenCalled();
     });
 });

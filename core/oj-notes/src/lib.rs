@@ -203,7 +203,20 @@ impl Play {
             Play::Release => "off all".to_string(),
         }
     }
+
+    /// A key that starts or stops as one event on frame 0, as a host gives
+    /// a track a note to audition; `None` for anything else.
+    pub fn key_event(&self) -> Option<Event> {
+        match *self {
+            Play::On(c, key, v) => Some(voice(0, 0x9, c, key, v)),
+            Play::Off(c, key) => Some(voice(0, 0x8, c, key, 0.0)),
+            _ => None,
+        }
+    }
 }
+
+/// Why a `note` to a track that is not a key starting or stopping is refused.
+pub const TRACK_NOTES: &str = "a track sounds a key on or off: on <key> [<velocity>], off <key>";
 
 /// When a note is to be heard.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -825,6 +838,19 @@ pub fn voice(frame: usize, status: u32, channel: u8, key: u8, velocity: f32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_key_on_or_off_is_one_event_for_a_track() {
+        let on = Play::On(2, 60, 0.5).key_event().unwrap();
+        assert_eq!(on.frame, 0);
+        assert_eq!(on.data, voice(0, 0x9, 2, 60, 0.5).data);
+        assert_eq!(
+            Play::Off(0, 60).key_event().unwrap().data,
+            voice(0, 0x8, 0, 60, 0.0).data
+        );
+        assert!(Play::Bend(0, 0.5).key_event().is_none());
+        assert!(Play::Release.key_event().is_none());
+    }
 
     #[test]
     fn requests_and_midi_bytes_are_read_into_the_same_notes() {

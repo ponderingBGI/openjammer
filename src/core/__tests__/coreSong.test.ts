@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { buildPaperSketchForCore } from '../../song/songs/paperSketch';
 import { normalizeArrangement } from '../../song/normalize';
 import type { Arrangement } from '../../song/types';
 import { armAudioLines, armedTracks, bringSound, parseSoundLine, soundSource, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepGains, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackInputNode, trackInstrument, trackPatchLines, trackRecorder } from '../coreSong';
@@ -178,6 +179,24 @@ describe('the song on the core', () => {
         expect(want.nodes.get('song')?.kind).toBe('location');
         expect(want.nodes.get('song-2')?.kind).toBe('song');
         expect(songOps(had, want).some((line) => line.startsWith('del ') || line.startsWith('set song.'))).toBe(false);
+    });
+
+    it('puts a filter on a new track\'s strip when a lane of it moves that filter (the core\'s Paper Sketch)', () => {
+        const arr = buildPaperSketchForCore();
+        const chords = arr.tracks[0]!;
+        expect(chords.automation![0]).toMatchObject({ ref: `${chords.id}-filter.cutoff`, param: 0 });
+        const { lines } = trackPatchLines(arr, docFromLines([]), new Set());
+        const id = chords.id!;
+        expect(lines).toContain(`node ${id}-filter audio.filter`);
+        expect(lines).toContain(`wire ${id}-voice.audio -> ${id}-filter.audio`);
+        expect(lines).toContain(`wire ${id}-filter.audio -> ${id}-pan.audio`);
+        expect(lines).not.toContain(`wire ${id}-voice.audio -> ${id}-pan.audio`);
+        // Only the track whose lane asks for it.
+        expect(lines.filter((line) => line.includes(' audio.filter'))).toHaveLength(1);
+        // The lane's target is in the patch it makes, and moves a number input there.
+        const made = docFromLines([]);
+        for (const line of lines) applyOp(made, parseOp(line)!);
+        expect(made.nodes.get(`${id}-filter`)?.kind).toBe('audio.filter');
     });
 
     it('gives a new track a node, a voice, a strip (a pan and an output its mix drives) and a transport, once', () => {

@@ -9,6 +9,7 @@ import { degreeToMidi } from '../../music/scale';
 import { diatonicChord } from '../../music/chord';
 import { arpeggiate } from '../../music/euclid';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, MidiSource } from '../types';
+import { normalizeArrangement } from '../normalize';
 
 const PPQ = 960;
 const BAR = PPQ * 4; // 4/4
@@ -138,5 +139,24 @@ export function buildPaperSketch(): Arrangement {
                 faustSource: 'process = max(-0.6, min(0.6, _ * 2.5));',
             },
         ],
+    };
+}
+
+/**
+ * Paper Sketch as the core starts it. The core plays each track through its
+ * own voice, pan and output, and makes none of the old graph's nodes, so the
+ * lift's lane on the old lowpass (`lpfChords`, parameter 1) moves the cutoff
+ * of a filter on the chords' own strip instead: `<track>-filter.cutoff`, in
+ * the same Hz. The core puts that filter between the track's voice and its
+ * pan when it makes the track (`trackPatchLines`).
+ */
+export function buildPaperSketchForCore(): Arrangement {
+    const arr = normalizeArrangement({ ...buildPaperSketch(), codeNodes: undefined });
+    return {
+        ...arr,
+        tracks: arr.tracks.map((track) => ({
+            ...track,
+            ...(track.automation ? { automation: track.automation.map((lane) => (lane.ref === 'lpfChords' && lane.param === 1 ? { ...lane, ref: `${track.id}-filter.cutoff`, param: 0 } : lane)) } : {}),
+        })),
     };
 }

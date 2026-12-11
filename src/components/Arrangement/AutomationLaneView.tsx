@@ -7,6 +7,9 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { ownPointerGesture } from './pointerGestureLifetime';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { timebase } from '../../song/time';
+import { isCoreMode } from '../../core/coreSwitch';
+import { HINTS } from '../../hints';
+import type { AddressableParam } from '../../song/automation';
 
 export const AUTOMATION_LANE_HEIGHT = 96;
 const LANE_HEIGHT = AUTOMATION_LANE_HEIGHT;
@@ -14,7 +17,11 @@ const LANE_HEIGHT = AUTOMATION_LANE_HEIGHT;
 export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { arrangement: Arrangement; track: ArrangementTrack; lane: AutomationLane; pxPerTick: number }) {
     // The parameters are the patch's on the core: read again when it is rewired.
     const revision = useSyncExternalStore(subscribeTrackParams, trackParamsRevision);
-    const descriptor = descriptorForLane(arrangement, lane);
+    // On the core a lane may name a control the patch does not have (an old
+    // song's node): it still shows its curve, says so on a pill, and its
+    // picker offers what it can move.
+    const descriptor = descriptorForLane(arrangement, lane) ?? (isCoreMode() ? missingTarget(lane) : undefined);
+    const missing = descriptor?.ref === MISSING;
     const params = useMemo(() => (revision >= 0 ? addressableTrackParams(arrangement, track) : []), [arrangement, track, revision]);
     const paramGroups = useMemo(() => [...new Set(params.map((param) => param.label.group))], [params]);
     const playheadTick = useArrangementStore((state) => state.playheadTick);
@@ -50,14 +57,17 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
     return (
         <>
             <div className="arrangement-automation__header">
-                <Select aria-label={`Parameter for ${track.name ?? track.ref} automation`} value={`${lane.ref}:${lane.param}`} onChange={(event) => {
+                <Select aria-label={`Parameter for ${track.name ?? track.ref} automation`} value={missing ? '' : `${lane.ref}:${lane.param}`} onChange={(event) => {
                     const selected = params.find((param) => `${param.ref}:${param.id}` === event.target.value);
                     if (selected) useArrangementStore.getState().apply({ kind: 'setAutomationLaneTarget', laneId: lane.id!, ref: selected.ref, param: selected.id });
                 }}>
+                    {missing ? <option value="" disabled hidden>–</option> : null}
                     {paramGroups.map((group) => <optgroup key={group} label={group}>{params.filter((param) => param.label.group === group).map((param) => <option key={`${param.ref}:${param.id}`} value={`${param.ref}:${param.id}`}>{param.label.name}</option>)}</optgroup>)}
                 </Select>
                 {/* A lane that is not heard says why in a word on a tinted pill, where its value would be; the rest is its hover hint. Off says so on its own switch. */}
-                {descriptor.status
+                {missing
+                    ? <StatusPill status="warn" className="arrangement-automation__status" hint={HINTS.laneNoTarget}>No target</StatusPill>
+                    : descriptor.status
                     ? <StatusPill status="warn" className="arrangement-automation__status" title={descriptor.status}>{descriptor.status.split(':')[0]}</StatusPill>
                     : <span className="arrangement-automation__value">{live.toFixed(descriptor.unit === 'dB' ? 1 : 2)}{descriptor.unit === 'dB' ? ' dB' : ''}</span>}
                 <SegmentedControl className="arrangement-automation__state" aria-label={`${descriptor.label.name} automation state`} value={lane.state ?? 'Play'} options={[{ value: 'Off', label: 'Off' }, { value: 'Play', label: 'Play' }]} onChange={(state) => useArrangementStore.getState().apply({ kind: 'setAutomationLaneState', laneId: lane.id!, state })} />
@@ -166,4 +176,17 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
             </div>
         </>
     );
+}
+
+/** The `ref` of a lane's stand-in parameter when the patch has nothing it names. */
+const MISSING = '\u0000missing';
+
+/** A stand-in for a lane whose target the patch does not have: its own points' range, so the curve still shows. */
+function missingTarget(lane: AutomationLane): AddressableParam {
+    const values = lane.points.map((point) => point.value);
+    const low = values.length ? Math.min(...values) : 0;
+    const high = values.length ? Math.max(...values) : 1;
+    const min = high > low ? low : low - 0.5;
+    const max = high > low ? high : low + 0.5;
+    return { ref: MISSING, id: lane.param, name: lane.ref, min, max, default: min, label: { group: '', name: lane.ref } };
 }

@@ -50,7 +50,7 @@ import { isCoreMode } from '../../core/coreSwitch';
 import { toggleCoreSound } from '../../core/coreLiveStore';
 import { coreParts } from '../../core/coreParts';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { BLOB_DRAG_TYPE, KIND_DRAG_TYPE } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, CORE_KIND_KEY, KIND_DRAG_TYPE } from '../../core/nodeKeys';
 
 /**
  * Editing commands that must reach the canvas in EVERY mode, not just config
@@ -974,6 +974,13 @@ export function NodeCanvas() {
                     if (selectedNode.type === 'song') {
                         e.preventDefault();
                         useUiViewStore.getState().setSurface('arrangement', selectedNode.id);
+                        return;
+                    }
+                    // On the core the song is beside the patch: a track's node
+                    // (`timeline.track`) is the way into it.
+                    if ((selectedNode.data as Record<string, unknown>)[CORE_KIND_KEY] === 'timeline.track') {
+                        e.preventDefault();
+                        useUiViewStore.getState().setSurface('arrangement');
                         return;
                     }
                     if (canEnter && hasChildren) {

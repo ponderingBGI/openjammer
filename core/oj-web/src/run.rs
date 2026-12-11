@@ -1103,6 +1103,15 @@ impl Stage {
         }
     }
 
+    /// Sound a note on the instrument a `timeline.track` node plays, from
+    /// the next block: never recorded. Refused while nothing plays.
+    pub fn audition(&mut self, node: &str, event: oj_core::Event) -> Result<(), String> {
+        if self.going.is_none() {
+            return Err("the patch does not play yet: say `run` first".to_string());
+        }
+        self.timeline.audition(node, event)
+    }
+
     /// Take the bytes of a `blob:` constant, which the caller checked
     /// against their hash. Inputs that name them hold them from the next
     /// node that runs on.
