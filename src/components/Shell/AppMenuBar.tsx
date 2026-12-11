@@ -29,6 +29,7 @@ import { inDesktopCore, inWebCore, isCoreMode } from '../../core/coreSwitch';
 import { useWebProject } from '../../core/web/webProjectStore';
 import { oneAtATime } from '../../core/oneAtATime';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { useDesktopOldSong } from '../../core/desktopOldSongStore';
 import { desktopProjects, exportDesktopProject, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
 import { useImportReport } from '../Dialogs/importReportStore';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
@@ -236,6 +237,8 @@ export function AppMenuBar() {
     const webActions = useWebProject((s) => s.actions);
     const webRecent = useWebProject((s) => s.recent);
     const webOldSong = useWebProject((s) => s.oldSong);
+    // The old desktop app's last canvas, not brought onto the core yet (`desktopOldSong.ts`).
+    const desktopOldSong = useDesktopOldSong((s) => s.waiting);
     const webExamples = useWebProject((s) => s.examples);
     const askProject = askDesktopProjectOrSay;
     // On the core (browser or desktop) the File menu imports old projects into
@@ -375,6 +378,21 @@ export function AppMenuBar() {
     // Import workflow
     const handleImport = useCallback(() => {
         fileInputRef.current?.click();
+    }, []);
+
+    const handleImportDesktopOldSong = useCallback(async () => {
+        const binding = useCoreRuntime.getState().binding;
+        if (!binding || binding.session.status !== 'live') {
+            toast.error('The engine is not connected yet. Import again once it plays.');
+            return;
+        }
+        try {
+            const { desktopOldSongParts, importOldSongOnDesktop } = await import('../../core/desktopOldSong');
+            await importOldSongOnDesktop(binding, await desktopOldSongParts());
+        } catch (err) {
+            console.error('Failed to import the old song:', err);
+            toast.error('The old song could not be imported', { description: (err as Error).message });
+        }
     }, []);
 
     const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -720,6 +738,11 @@ export function AppMenuBar() {
                 label: 'Recent Projects',
                 submenu: desktopRecentItems,
             },
+            ...(desktopOldSong ? [{
+                id: 'import-old-song',
+                label: 'Import Old Song',
+                onClick: handleImportDesktopOldSong,
+            }] : []),
         ] as MenuItemOrSeparator[] : []),
         // Project section (Chrome/Edge only)
         ...(projectIsSupported && !desktopCore ? [

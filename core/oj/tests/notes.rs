@@ -1285,6 +1285,95 @@ fn bind_refuses_a_map_or_a_channel_that_comes_another_way_even_while_it_waits() 
 }
 
 #[test]
+fn a_wait_another_page_replaces_is_told_to_the_first_and_is_not_its_to_take_back() {
+    let scratch = Scratch::new("bindtwo");
+    let patch = scratch.write("p.oj", "node m midi.in\nnode n midi.in\n");
+    let devices = oj::midi::Virtual::default();
+    let options = oj::serve::Options {
+        patch: PathBuf::from(&patch),
+        kinds: Vec::new(),
+        sample_rate: RATE as u32,
+        tcp: None,
+        ws: Some("127.0.0.1:0".to_string()),
+        sound: None,
+        input: None,
+        midi: Some(devices.maker()),
+        or_default: false,
+    };
+    let (said, listening) = mpsc::channel();
+    let served = std::thread::spawn(move || {
+        oj::serve::serve(&options, &mut |_, _| {
+            let _ = said.send(());
+        })
+        .unwrap();
+    });
+    wait_for(&listening);
+    let mut client = Client::new(&patch);
+    let mut first = Page::open(&patch);
+    let mut second = Page::open(&patch);
+    first
+        .0
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    assert_eq!(first.ask("bind m.k1"), ["binding m.k1"]);
+    // The second page asks for the same output: the first hears its wait is
+    // gone, and the second, whose wait it now is, hears nothing of it.
+    assert_eq!(second.ask("bind m.k1"), ["binding m.k1"]);
+    let heard = (0..20)
+        .map(|_| first.hear())
+        .find(|line| line.starts_with("unbound "));
+    assert_eq!(heard.as_deref(), Some("unbound m.k1"));
+    // The first page's late take-back (its panel closed before it heard)
+    // leaves the second's wait alone, and nobody hears of it.
+    assert_eq!(first.ask("bind m.k1 off"), ["binding m.k1 off"]);
+    let (ok, said) = client.ask("note m cc 24 1");
+    assert!(ok, "{said:?}");
+    assert!(
+        said.iter().any(|l| l.starts_with("bound m.k1 24 ")),
+        "the second page's wait binds: {said:?}"
+    );
+    assert!(!said.iter().any(|l| l == "unbound m.k1"), "{said:?}");
+    // Its own wait the second page takes back, and every client hears it.
+    // (What was told to every page meanwhile, `bound m.k1`, comes first.)
+    let said = second.ask("bind m.k2");
+    assert_eq!(
+        said.last().map(String::as_str),
+        Some("binding m.k2"),
+        "{said:?}"
+    );
+    let said = second.ask("bind m.k2 off");
+    assert!(
+        said.ends_with(&["unbound m.k2".to_string(), "binding m.k2 off".to_string()]),
+        "{said:?}"
+    );
+    // A wait whose asker left (`oj tell`) anyone may take back. That `oj
+    // tell` has ended does not mean the engine has seen it leave yet: until
+    // it has, the wait is still its asker's, and taking it back is a quiet
+    // no-op, so ask again for a while.
+    let (ok, told) = oj(&["tell", &patch, "bind n.k2"]);
+    assert!(ok, "{told}");
+    let taken_back = |said: &[String]| {
+        said.ends_with(&["unbound n.k2".to_string(), "binding n.k2 off".to_string()])
+    };
+    let until = Instant::now() + Duration::from_secs(10);
+    let said = loop {
+        let said = first.ask("bind n.k2 off");
+        if taken_back(&said) || Instant::now() > until {
+            break said;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(taken_back(&said), "{said:?}");
+    let (ok, said) = client.ask("note n cc 23 1");
+    assert!(ok, "{said:?}");
+    assert!(!said.iter().any(|l| l.starts_with("bound ")), "{said:?}");
+    drop(first);
+    drop(second);
+    client.ask("stop");
+    served.join().unwrap();
+}
+
+#[test]
 fn a_page_that_leaves_takes_its_wait_to_bind_along() {
     let scratch = Scratch::new("bindpage");
     let patch = scratch.write("p.oj", "node m midi.in\nnode n midi.in\n");

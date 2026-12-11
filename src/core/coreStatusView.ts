@@ -150,6 +150,15 @@ export function desktopEngineView(engine: DesktopEngineStatus): DesktopEngineVie
         }
         case 'stopped':
             return { tone: 'info', title: 'The engine has stopped', message: `${name} is no longer served.`, ...actions };
+        case 'missing':
+            // Nothing to start again, and never the old engine in its place.
+            return {
+                tone: 'danger',
+                title: 'The engine is missing',
+                message: 'Reinstall OpenJammer to bring it back.',
+                hint: `${capital(engine.reason)}. Meanwhile, OPENJAMMER_CORE=0 starts the old engine.`,
+                ...actions,
+            };
     }
 }
 

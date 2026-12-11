@@ -83,6 +83,14 @@ export interface CoreAnswer {
     unsent?: boolean;
 }
 
+/** How the lines of an edit are asked for (see {@link CoreSession.edit}). */
+export interface EditOptions {
+    /** Every line at once, so they land between the same two blocks. */
+    together?: boolean;
+    /** At most this many lines asked for and not yet answered (1: each waits for the one before). */
+    ahead?: number;
+}
+
 /** What an edit did: the ops that undo it, last first, or why it was refused. */
 export interface CoreEditResult {
     ok: boolean;
@@ -904,8 +912,17 @@ export class CoreSession {
      * change of its inputs rather than one per line (the Picture card's words
      * and shape: three ops, one picture). A refusal still takes back every
      * line that was taken, those after the refused one too.
+     *
+     * With `ahead`, up to that many lines are asked for before the first of
+     * them is answered, each next one the moment an answer comes: the lines
+     * still land one after another, in order, but an edit of many lines does
+     * not wait a round trip for each (a hundred tracks' nodes are 1,101
+     * lines). The engine in a page makes each edit on the audio thread, so
+     * few ahead keeps few between two blocks (`EDIT_LINES_AHEAD` in protocol.ts). A
+     * refusal is as with `together`: what was asked for after the refused
+     * line is read, and taken back with the rest.
      */
-    async edit(lines: readonly string[], taken?: (line: string, undo: string[]) => void, options: { together?: boolean } = {}): Promise<CoreEditResult> {
+    async edit(lines: readonly string[], taken?: (line: string, undo: string[]) => void, options: EditOptions = {}): Promise<CoreEditResult> {
         this.edits++;
         try {
             return await this.editLines(lines, taken, options);
@@ -914,7 +931,7 @@ export class CoreSession {
         }
     }
 
-    private async editLines(lines: readonly string[], taken: ((line: string, undo: string[]) => void) | undefined, options: { together?: boolean }): Promise<CoreEditResult> {
+    private async editLines(lines: readonly string[], taken: ((line: string, undo: string[]) => void) | undefined, options: EditOptions): Promise<CoreEditResult> {
         // What the engine took, first to last, each with the lines that take it back.
         const steps: { line: string; undo: string[] }[] = [];
         const undoOf = (of: readonly { undo: string[] }[]) => of.slice().reverse().flatMap((step) => step.undo);
@@ -953,15 +970,29 @@ export class CoreSession {
             // An op of the layout or of the song is answered, and taken back, like one of the patch.
             if (!isWholeEditLine(line) && !isOpLine(line.slice(prefixOf(line).length))) return refused([`not an op: ${line}`]);
         }
-        const sent = options.together ? lines.map(askFor) : null;
+        // How many lines may be asked for and not yet answered: one, each waiting for the one before.
+        const ahead = options.together ? lines.length : Math.max(1, Math.floor(options.ahead ?? 1));
+        const sent: Promise<CoreAnswer>[] = [];
+        const askUpTo = (end: number) => {
+            while (sent.length < Math.min(lines.length, end)) sent.push(askFor(lines[sent.length]!));
+        };
+        askUpTo(ahead);
         for (const [at, line] of lines.entries()) {
-            const answer = await (sent ? sent[at]! : askFor(line));
-            if (sent && !answer.ok && !answer.gone) {
-                // The lines after it were heard too: what of them was taken is taken back with the rest.
-                for (const [later, after] of sent.slice(at + 1).entries()) {
-                    const heard = await after;
-                    if (heard.ok) steps.push({ line: lines[at + 1 + later]!, undo: undoOfLine(lines[at + 1 + later]!, heard) });
+            const answer = await sent[at]!;
+            if (!answer.ok && !answer.gone) {
+                // The lines asked for after it were heard too: what of them was taken is taken back with the rest.
+                let lost: CoreAnswer | null = null;
+                for (let later = at + 1; later < sent.length; later++) {
+                    const heard = await sent[later]!;
+                    if (heard.ok) steps.push({ line: lines[later]!, undo: undoOfLine(lines[later]!, heard) });
+                    else if (heard.gone) lost ??= heard;
                 }
+                // Gone while they were read: nothing can be taken back, and a line asked for and not answered may have been taken.
+                if (lost && (steps.length || !lost.unsent)) {
+                    const reasons = answer.reasons.length ? answer.reasons : [`the engine refused: ${line}`];
+                    return { ok: false, undo: back(), reasons: [...reasons, 'the connection to the engine went away while the edit was being asked for'], gone: true, unknown: true, took: steps.map((step) => step.line) };
+                }
+                if (lost) return refused(answer.reasons.length ? answer.reasons : [`the engine refused: ${line}`], true);
             }
             if (answer.gone && (steps.length || !answer.unsent)) {
                 // Asked for, and gone before the answer: what was taken stays taken.
@@ -970,6 +1001,7 @@ export class CoreSession {
             if (!answer.ok) return refused(answer.reasons.length ? answer.reasons : [`the engine refused: ${line}`], answer.gone);
             // The engine says them in the order to ask for them.
             steps.push({ line, undo: undoOfLine(line, answer) });
+            askUpTo(at + 1 + ahead);
         }
         return { ok: true, undo: back(), reasons: [] };
     }

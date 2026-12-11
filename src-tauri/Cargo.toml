@@ -76,7 +76,7 @@ tracing = { workspace = true }
 tracing-appender = { workspace = true }
 
 # --- the new core's desktop half (D1/F1) --------------------------------------
-# Core mode (`--core`, `OPENJAMMER_CORE=1`) asks the person for a project folder
+# Core mode (the default; `OPENJAMMER_CORE=0` turns it off) asks the person for a project folder
 # with the system's folder chooser. Called from Rust only (no JS permission is
 # granted), so the page can ask to open a project but never names a path itself.
 tauri-plugin-dialog = "2.7.3"

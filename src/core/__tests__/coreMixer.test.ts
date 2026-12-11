@@ -265,4 +265,33 @@ describe('the mixer on the core', () => {
         // A track with no strip yet reads the output its sound reaches.
         expect(meterOutputs(OLD, { ...ARR, tracks: [ARR.tracks[0]!] })).toEqual(new Map([['lead-voice', ['lead-out']], ['lead', ['lead-out']]]));
     });
+
+    it('meters a hundred tracks, each from its own output, the wires read once for them all', () => {
+        const arr: Arrangement = { ...ARR, tracks: Array.from({ length: 100 }, (_, at) => ({ id: `t${at}`, ref: `t${at}`, name: `T${at}`, clips: [] })) };
+        const made = trackPatchLines(arr, docFromLines([]), new Set());
+        const patch = apply(docFromLines([]), made.lines);
+        const outs = meterOutputs(patch, arr);
+        expect(outs.size).toBe(100);
+        for (const track of arr.tracks) {
+            expect(outs.get(track.id!)).toEqual(stripOutputs(patch, track.id!));
+            expect(outs.get(track.id!)).toEqual([`${track.id}-out`]);
+        }
+        // Before the strips: the output each track's sound reaches, the same as asked one by one.
+        const bare = apply(patch, arr.tracks.flatMap((track) => [`unwire ${track.id}-out.volume`]));
+        const read = meterOutputs(bare, arr);
+        for (const track of arr.tracks) expect(read.get(track.id!)).toEqual([soundOut(bare, track.id!)]);
+    });
+
+    it('follows the sound to the output the patch wires first, as it did reading every wire', () => {
+        const two = docFromLines([
+            'node lead timeline.track',
+            'node voice audio.poly',
+            'node first audio.out', 'node second audio.out',
+            'wire lead.notes -> voice.notes',
+            'wire voice.audio -> second.audio',
+            'wire voice.audio -> first.audio',
+        ]);
+        expect(soundOut(two, 'lead')).toBe('second');
+        expect(meterOutputs(two, { ...ARR, tracks: [{ id: 'lead', ref: 'voice', name: 'Lead', clips: [] }] }).get('lead')).toEqual(['second']);
+    });
 });

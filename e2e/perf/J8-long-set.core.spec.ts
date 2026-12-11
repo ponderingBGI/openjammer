@@ -33,13 +33,15 @@ const CORE_CEILINGS = {
 
 /*
  * How long the engine in the page may take to hold the hundred-track song
- * once the arrangement shows it: as long as the other core fixtures are given
- * (`loadCoreFixture`). A hundred bare tracks are built in about 4 s; the
- * hundred-track song, 43,402 song ops sent as eleven `song ops` requests,
- * then each track's nodes, in 10 to 12 s (2026-12-11, 4 cores, load 2 to 4),
- * and 13 to 15.5 s at load 5.
+ * once the arrangement shows it. The hundred-track song, 43,402 song ops sent
+ * as eleven `song ops` requests, then each track's nodes (1,101 patch lines,
+ * a few asked ahead of their answers), in 2.6 to 3.9 s (3 runs, 2026-12-11,
+ * 4 cores, load 2 to 3; it took 10 to 12 s before the page followed an edit's
+ * ops once rather than per op). From the fixture to every track bound, with
+ * the main thread slowed 2x: 4.6 to 5.5 s (3 runs). The ceiling is more than
+ * three times the slowest of these.
  */
-const BUILD_CEILING_MS = 30_000;
+const BUILD_CEILING_MS = 20_000;
 
 /*
  * J8 on the new core, in a page. The arrangement is the same page; the song

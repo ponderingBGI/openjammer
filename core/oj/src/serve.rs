@@ -3371,22 +3371,31 @@ impl Service {
                 self.own_kind(&kind)?;
             }
             // A node waits for one control at a time: the last asked counts,
-            // and every client stops showing the one it replaces.
+            // and every client stops showing the one it replaces. The same
+            // output asked by another client is that client's wait no more:
+            // it alone hears so, and stops showing (and taking back) a wait
+            // it does not own.
             let waited = self.binding.iter().position(|(n, ..)| n == node);
-            let waited = waited.map(|at| self.binding.remove(at));
-            if let Some((node, was, _)) = waited.filter(|(_, was, _)| was != output) {
-                self.tell_all(&format!("unbound {node}.{was}"));
+            match waited.map(|at| self.binding.remove(at)) {
+                Some((node, was, _)) if was != output => {
+                    self.tell_all(&format!("unbound {node}.{was}"));
+                }
+                Some((node, was, from)) if from != client => {
+                    self.tell(from, &format!("unbound {node}.{was}"));
+                }
+                _ => {}
             }
             self.binding
                 .push((node.to_string(), output.to_string(), client));
             return Ok(vec![format!("binding {port}")]);
         }
         // Only that output's wait is taken back: a later ask for another
-        // output of the node has replaced it already.
-        let waited = self
-            .binding
-            .iter()
-            .position(|(n, o, _)| n == node && o == output);
+        // output of the node has replaced it already. A wait another client
+        // asked for and still holds is its own to take back; one whose asker
+        // left (`oj tell`) anyone may.
+        let waited = self.binding.iter().position(|(n, o, from)| {
+            n == node && o == output && (*from == client || !self.clients.contains_key(from))
+        });
         let waited = waited.map(|at| self.binding.remove(at));
         // Every client stops showing it waiting; nobody hears anything when
         // it was not.

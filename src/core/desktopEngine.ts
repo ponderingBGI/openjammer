@@ -27,7 +27,9 @@ export type DesktopEngineStatus =
     | { state: 'running'; patch: string; door: CoreTarget; pid: number; restarts: number; safe?: boolean }
     | { state: 'restarting'; patch: string; attempt: number; maxAttempts: number; inMs: number; reason: string }
     | { state: 'gave-up'; patch: string; attempts: number; reason: string; safe?: boolean }
-    | { state: 'stopped'; patch: string };
+    | { state: 'stopped'; patch: string }
+    /** The app has no engine program to start; `patch` is empty. */
+    | { state: 'missing'; patch: string; reason: string };
 
 /** A status as the app sends it: with its place in the order of changes. */
 export type StampedEngineStatus = DesktopEngineStatus & { seq?: number };

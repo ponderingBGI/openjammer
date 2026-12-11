@@ -22,6 +22,7 @@ import { toggleCoreTransport, usePillTransport } from './coreTransport';
 export { openCoreMode, startCoreMode } from './coreGraph';
 export { startWebCoreMode } from './web/webCoreMode';
 export { followDesktopEngine } from './desktopEngine';
+export { carryOldSongWhenLive } from './desktopOldSong';
 export { tauriBridge } from './desktopBridge';
 
 /** What the top pill and Space need of the patch's transport (`coreTransport.ts`). */

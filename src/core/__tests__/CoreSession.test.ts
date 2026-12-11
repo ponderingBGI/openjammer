@@ -192,6 +192,65 @@ describe('CoreSession', () => {
         expect(door.heard).toEqual(['set lfo.rate 7', 'set out.audio 1', 'set lfo.depth 9', 'unset lfo.depth', 'unset lfo.rate']);
     });
 
+    it('asks for a few lines of an edit ahead of their answers, in order, as one edit with the same undo', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const door = engine.doors[0]!;
+        door.heard.length = 0;
+        const lines = ['set lfo.rate 2', 'set lfo.depth 3', 'set lfo.shape 1', 'set lfo.phase 0', 'set lfo.rate 5'];
+        const echoes: boolean[] = [];
+        session.on('op', (_op, _line, echoOfEdit) => echoes.push(echoOfEdit));
+        const settled = vi.fn();
+        session.on('settled', settled);
+        const asking = session.edit(lines, undefined, { ahead: 2 });
+        // Two on their way before the first answer is read; the next goes as each answer comes.
+        expect(door.heard).toEqual(lines.slice(0, 2));
+        const done = await asking;
+        expect(door.heard).toEqual(lines);
+        // The same as asked one by one: each line's undo, last first.
+        expect(done).toEqual({ ok: true, undo: ['unset lfo.rate', 'unset lfo.phase', 'unset lfo.shape', 'unset lfo.depth', 'unset lfo.rate'], reasons: [] });
+        door.heard.length = 0;
+        expect(await session.edit(lines)).toEqual(done);
+        // Each op the engine told is the echo of the edit, and the edit settled once.
+        expect(echoes).toEqual(Array(10).fill(true));
+        expect(settled).toHaveBeenCalledTimes(2);
+    });
+
+    it('takes back what was asked for ahead of a refused line, and asks for nothing after it', async () => {
+        const engine = new FakeEngine();
+        engine.refuse.add('set out.audio 1');
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const door = engine.doors[0]!;
+        door.heard.length = 0;
+        const lines = ['set lfo.rate 2', 'set out.audio 1', 'set lfo.depth 3', 'set lfo.shape 1', 'set lfo.phase 0'];
+        const refused = await session.edit(lines, undefined, { ahead: 3 });
+        expect(refused).toEqual({ ok: false, undo: [], reasons: ['set out.audio 1 is not allowed'] });
+        // Three ahead, then one more as the first was answered; the refusal stops it,
+        // and what was taken, after the refused line too, goes back last first.
+        expect(door.heard).toEqual([...lines.slice(0, 4), 'unset lfo.shape', 'unset lfo.depth', 'unset lfo.rate']);
+    });
+
+    it('says the connection went away when it goes while the lines asked for ahead of a refused one are read', async () => {
+        const engine = new FakeEngine();
+        engine.refuse.add('set out.audio 1');
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });
+        await session.connect();
+        const door = engine.doors[0]!;
+        door.heard.length = 0;
+        // The first line is refused; the engine goes away before it answers the second, which it may have taken.
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line === 'set lfo.depth 3' ? [] : answer(line));
+        const asking = session.edit(['set out.audio 1', 'set lfo.depth 3'], undefined, { ahead: 2 });
+        await settle();
+        door.close();
+        const result = await asking;
+        expect(result).toMatchObject({ ok: false, gone: true, unknown: true, took: [], undo: [] });
+        expect(result.reasons[0]).toBe('set out.audio 1 is not allowed');
+        expect(door.heard).toEqual(['set out.audio 1', 'set lfo.depth 3']);
+    });
+
     it('keeps what was taken of an edit sent together when the connection goes away part way, and says so', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });
