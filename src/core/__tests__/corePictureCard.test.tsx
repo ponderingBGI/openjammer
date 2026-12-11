@@ -171,6 +171,23 @@ describe('the Picture card', () => {
         expect(setInput).toHaveBeenCalledWith('gen', 'prompt', '"a tower"', 'Make picture', { shape: '"tall"', width: '0', height: '0' });
     });
 
+    it('shows no shape as chosen when an older patch\'s exact size is none of them', async () => {
+        const pressed = () => ['Square', 'Wide', 'Tall'].filter((name) => screen.getByRole('button', { name }).getAttribute('aria-pressed') === 'true');
+        // A width alone, as some older patches set it: not Square.
+        await card(['node gen picture.comfyui prompt="a red kite" width=768']);
+        expect(pressed()).toEqual([]);
+        // Square chosen then sets it, and the width goes back to 0 (the height is 0 already: not sent).
+        fireEvent.click(screen.getByRole('button', { name: 'Square' }));
+        expect(pressed()).toEqual(['Square']);
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        expect(setInput).toHaveBeenCalledWith('gen', 'shape', '"square"', 'Make picture', { width: '0' });
+    });
+
+    it('shows no shape as chosen for an exact size of other sides than the shapes have', async () => {
+        await card(['node gen picture.comfyui prompt="a red kite" width=1000 height=512']);
+        for (const name of ['Square', 'Wide', 'Tall']) expect(screen.getByRole('button', { name }).getAttribute('aria-pressed'), name).toBe('false');
+    });
+
     it('sets the shape with the words, in sizes the kind takes', async () => {
         await card(['node gen my.sized prompt="a quiet harbour"']);
         fireEvent.click(screen.getByRole('button', { name: 'Wide' }));

@@ -133,12 +133,17 @@ const EMPTY_GLYPH = <svg className="core-picture-card__empty-glyph" viewBox="0 0
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 const numberOf = (value: unknown, otherwise: number) => (typeof value === 'number' && Number.isFinite(value) ? value : otherwise);
 
-/** The shape the node's inputs hold now. */
-function heldShape(generator: Generator, data: Record<string, unknown>): Shape {
-    // An exact size set beside the shape wins over it, as the kind makes it.
+/**
+ * The shape the node's inputs hold now, or none: an exact size set beside the
+ * shape wins over it, as the kind makes it, and is a shape only when it has
+ * that shape's sides (an older patch's `width` alone is none of them).
+ */
+function heldShape(generator: Generator, data: Record<string, unknown>): Shape | null {
     const exactWidth = generator.exact ? numberOf(data[generator.exact.width.name], 0) : 0;
     const exactHeight = generator.exact ? numberOf(data[generator.exact.height.name], 0) : 0;
-    if (exactWidth > 0 || exactHeight > 0) return shapeOfSize(exactWidth || exactHeight, exactHeight || exactWidth);
+    if (exactWidth > 0 || exactHeight > 0) {
+        return exactWidth > 0 && exactHeight > 0 ? SHAPES.find((each) => Math.abs(exactWidth / exactHeight - shapeRatio(each)) < 0.01) ?? null : null;
+    }
     if (generator.shape) return shapeOfText(textOf(data[generator.shape.name]) || textOf(generator.shape.default)) ?? 'square';
     if (generator.width && generator.height) {
         return shapeOfSize(numberOf(data[generator.width.name], Number(generator.width.default) || 1), numberOf(data[generator.height.name], Number(generator.height.default) || 1));
@@ -513,7 +518,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     };
 
     const picture = state.picture;
-    const ratio = picture ? picture.width / picture.height : shapeRatio(shape);
+    const ratio = picture ? picture.width / picture.height : shapeRatio(shape ?? 'square');
     const frameRatio = Math.max(0.5, Math.min(2, ratio));
     // A generator with no words was asked for nothing: what it says then (a
     // fresh node's job runs with an empty prompt) is not a failure to show.
@@ -771,7 +776,7 @@ const NO_OUTSIDE: ReadonlyMap<string, string | null> = new Map();
 /** The row under the words: the three shapes, and More. */
 function PictureTools({ node, manifest, kind, generator, driven, shape, canShape, onShape }: {
     node: GraphNode; manifest: PluginManifest; kind: Kind; generator: Generator; driven: Record<string, string>;
-    shape: Shape; canShape: boolean; onShape: (shape: Shape) => void;
+    shape: Shape | null; canShape: boolean; onShape: (shape: Shape) => void;
 }) {
     const [open, setOpen] = useState(false);
     const hasMore = moreInputs(kind, generator, node.data as Record<string, unknown>).some((port) => !(port.name in driven));
