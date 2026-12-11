@@ -229,7 +229,7 @@ function GeneratorMark({ kind, kinds, onChoose }: { kind: Kind; kinds: Kind[]; o
             ref={trigger}
             className="core-picture-card__mark"
             label={`Generator: ${family.name}`}
-            hint={{ hint: `${family.name} · ${kind.id}`, explain: outside ?? HINTS.pictureGenerator.explain }}
+            hint={{ hint: outside ? `${family.name}. ${outside}` : `${family.name} · ${kind.id}`, explain: outside ? `${outside} ${HINTS.pictureGenerator.explain}` : HINTS.pictureGenerator.explain }}
             data-outside={outside ?? undefined}
             aria-expanded={open}
             aria-haspopup="menu"

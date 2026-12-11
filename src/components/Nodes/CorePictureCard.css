@@ -304,3 +304,8 @@
     color: var(--text-primary);
     box-shadow: var(--shadow-pressed);
 }
+
+/* Stop, where Make was: the square in full ink, so it reads as a control at rest. */
+.core-picture-card__make--stop.oj-btn {
+    color: var(--text-primary);
+}
