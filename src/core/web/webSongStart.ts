@@ -2,8 +2,9 @@
  * The words for a version that starts a song. A song started from nothing (a
  * starter, an empty track) clears the edit history, so the history has no
  * words for it: its version is named by what it started, once the song's
- * first ops come. A song read from the engine on open makes no ops, and its
- * words lapse.
+ * first ops come. A song read from the engine (on open, or a version put
+ * back) is no song started: `webCore.ts` does not call `began` for it
+ * (`songBeingRead`), so an edit soon after it keeps its own words.
  */
 
 /** How long a song just started waits for its ops. */

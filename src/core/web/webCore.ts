@@ -27,6 +27,7 @@ import { VersionKeeper, readVersions, type Snapshot, type Version } from '../ver
 import { useHistoryStore } from '../../store/historyStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { SongStart } from './webSongStart';
+import { songBeingRead } from '../coreSong';
 import { setRenderSource } from './webRender';
 import { soundDecoder } from './webDecode';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
@@ -373,9 +374,10 @@ function makeKeeper(
             if (entry) keeper.note(`Undo ${describeHistoryEntry(entry, () => undefined).name}`);
         }
     });
-    // A song started from nothing has no words in the history (`webSongStart.ts`).
+    // A song started from nothing has no words in the history (`webSongStart.ts`);
+    // the engine's song read on open is no song started.
     useArrangementStore.subscribe((state, before) => {
-        if (!before.arrangement && state.arrangement) songStart.began(state.arrangement.name);
+        if (!before.arrangement && state.arrangement && !songBeingRead()) songStart.began(state.arrangement.name);
     });
     return keeper;
 }
