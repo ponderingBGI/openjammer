@@ -289,12 +289,10 @@ export default defineConfig({
       // precaches `.wasm`, so that first use still works when fully offline.
       'loro-crdt': fileURLToPath(new URL('./node_modules/loro-crdt/bundler/index.js', import.meta.url)),
       '@': '/src',
-      // The shared TS protocol package (the wire/event SSOT). Aliased so both the
-      // bare workspace specifier and app code resolve to the single source file
-      // without a build step. Mirrors the tsconfig `paths` + vitest alias.
-      '@openjammer/oj-protocol': '/packages/oj-protocol-ts/src/index.ts',
-      // The design-token SSOT (themes + engine). Same alias-only pattern as the
-      // protocol package — generated CSS is imported by relative path in main.tsx.
+      // The design-token SSOT (themes + engine). Aliased so the bare workspace
+      // specifier resolves to the source file without a build step (mirrors the
+      // tsconfig `paths` + vitest alias); generated CSS is imported by relative
+      // path in main.tsx.
       '@openjammer/oj-tokens': '/packages/oj-tokens/src/index.ts',
       // The presentational component library (theme-agnostic primitives).
       '@openjammer/oj-ui': '/packages/oj-ui/src/index.ts',

@@ -13,9 +13,6 @@ export default defineConfig({
             '@openjammer/oj-ui': fileURLToPath(
                 new URL('../packages/oj-ui/src/index.ts', import.meta.url),
             ),
-            '@openjammer/oj-protocol': fileURLToPath(
-                new URL('../packages/oj-protocol-ts/src/index.ts', import.meta.url),
-            ),
         },
     },
 })
