@@ -414,16 +414,17 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const faceParams = hosted && coreKind
         ? pluginFaceParams(coreKind, coreBinding?.session.patch.nodes.get(node.id)?.sets.keys() ?? [], ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>, pinnedOnFace, droppedOffFace)
         : null;
-    // A wire that carries a picture, dragged to a Picture card: its slots take it, and none of its hidden inputs
-    // (words, numbers) could, so they stay hidden and the slots do not jump away from under the cable.
-    const pictureWireToGenerator = isConnecting && Boolean(coreKind && generatorOf(coreKind)) && Boolean(connectingFrom?.length) && connectingFrom!.every((from) => {
+    // A wire that carries a picture: a hidden input opens for it only when it takes a picture. A Picture card's
+    // words and numbers, or a Photo's file, could not, and opening them grew the card under the cable.
+    const pictureWire = isConnecting && Boolean(coreKind) && Boolean(connectingFrom?.length) && connectingFrom!.every((from) => {
         const kind = (useGraphStore.getState().nodes.get(from.nodeId)?.data as Record<string, unknown> | undefined)?.[CORE_KIND_KEY];
         return typeof kind === 'string' && coreBinding?.session.kinds.get(kind)?.out.find((port) => port.name === from.portId)?.type === 'picture';
     });
     const onFace = (portId: string) => {
         // A wired input always shows, and every input while a wire is dragged, so one can be wired before it is of use.
         if (hasConnection(portId)) return true;
-        if ((!isConnecting || pictureWireToGenerator) && !inputOfUse(portId)) return false;
+        const takesIt = !pictureWire || coreKind?.in.find((port) => port.name === portId)?.type === 'picture';
+        if ((!isConnecting || !takesIt) && !inputOfUse(portId)) return false;
         if (!faceParams || !coreKind) return true;
         const port = coreKind.in.find((p) => p.name === portId);
         if (!port) return true;

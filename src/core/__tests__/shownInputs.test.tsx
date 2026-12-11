@@ -157,4 +157,15 @@ describe('the inputs a Picture card shows while a wire is dragged', () => {
         expect(inputs(container)).toEqual([]);
         act(() => useCanvasStore.getState().stopConnecting());
     });
+
+    it('a Photo does not open its file socket for a picture wire either: it takes bytes', () => {
+        const photoInputs = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.oj-port[data-node-id="photo"][data-port-id="file"]')];
+        const { container } = card(['node photo picture.file', 'node other picture.file', 'node lfo ctl.lfo'], undefined, 'photo');
+        act(() => useCanvasStore.getState().startConnecting('other', 'picture'));
+        expect(photoInputs(container)).toHaveLength(0);
+        act(() => useCanvasStore.getState().stopConnecting());
+        act(() => useCanvasStore.getState().startConnecting('lfo', 'value'));
+        expect(photoInputs(container)).toHaveLength(1);
+        act(() => useCanvasStore.getState().stopConnecting());
+    });
 });
