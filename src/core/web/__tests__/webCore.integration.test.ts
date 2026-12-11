@@ -19,7 +19,7 @@ import { loadBundle, loadExample, type Fetcher } from '../webAssets';
 import { bootProject, type ProjectStart } from '../webBoot';
 import { BlobDesk } from '../webBlobs';
 import { WebHub, lackingOf, servePort, snapshotOf, soundsOf, type HubOptions, type WebSound } from '../webDoor';
-import { importOldSong } from '../webImportOld';
+import { importOldSong, importReportFor } from '../webImportOld';
 import { BLOCK, WebEngine } from '../webEngine';
 import { logText, readLog, type Stamped } from '../webLog';
 import { chooseProject } from '../webProjects';
@@ -394,7 +394,14 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         };
         const { session } = await start();
         const world = memory();
-        const meta = await importOldSong(world.storage, session.kinds, { get: (key) => keys[key] ?? null, sample: async () => null, sound: async () => null });
+        const tab = new Map<string, string>();
+        const store = { getItem: (k: string) => tab.get(k) ?? null, setItem: (k: string, v: string) => void tab.set(k, v), removeItem: (k: string) => void tab.delete(k) };
+        const meta = await importOldSong(world.storage, session.kinds, { get: (key) => keys[key] ?? null, sample: async () => null, sound: async () => null, tab: store });
+        // Its take's bytes are not here: the project says so when it opens, once.
+        expect(importReportFor('another', store)).toBeNull();
+        const report = importReportFor(meta.id, store);
+        expect(report?.lost.length).toBeGreaterThan(0);
+        expect(importReportFor(meta.id, store)).toBeNull();
         const choice = await chooseProject({ storage: async () => world.storage, example: { name: 'Wobble', patch: '' }, remembered: () => meta.id, remember: () => {}, lock: async () => true });
         const { engine, booted } = await bootEngine(choice.start, 'page-u');
         expect(booted.running).toBe(true);

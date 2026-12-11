@@ -19,7 +19,8 @@ import type { Stamped } from './webLog';
 import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
 import { useWebProject } from './webProjectStore';
 import { opfsStorage, type ProjectMeta } from './webStorage';
-import { importOldSong, oldSongWaiting } from './webImportOld';
+import { importOldSong, importReportFor, oldSongWaiting } from './webImportOld';
+import { useImportReport } from '../../components/Dialogs/importReportStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { BlobDesk, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
 import { VersionKeeper, readVersions, type Snapshot, type Version } from '../versions';
@@ -151,6 +152,9 @@ export async function startWebCore(example = FIRST_EXAMPLE): Promise<WebCore> {
     const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, saving, ask, (named) => give(namedBlobs(named).keys())) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
     showProject(project, writer, keeper, shownVersions, bundle.examples);
+    // A project an import just made says what of the old song did not come.
+    const report = project.meta ? importReportFor(project.meta.id) : null;
+    if (report) useImportReport.getState().show(report);
     // A page that goes cannot wait for a write: what is not on disk yet is kept for the next tab.
     const spill = () => {
         if (writer && project.meta) spillProject(project.meta.id, writer.unwritten());

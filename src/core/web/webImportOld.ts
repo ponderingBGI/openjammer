@@ -18,6 +18,8 @@
  */
 
 import type { Kind } from '../protocol';
+import type { ImportReport } from '../importOld';
+import { reportHasGaps } from '../../components/Dialogs/importReportStore';
 import { startText } from './webProjects';
 import type { ProjectMeta, ProjectStorage } from './webStorage';
 
@@ -25,6 +27,20 @@ import type { ProjectMeta, ProjectStorage } from './webStorage';
 export const IMPORTED = 'openjammer:core-web-imported';
 const GRAPH = 'openjammer-graph-v2';
 const EMERGENCY = 'openjammer-emergency-backup';
+
+/** What an import could not bring, kept in the tab across the reload that opens the new project. */
+export const IMPORT_REPORT = 'openjammer:core-web-import-report';
+
+/** A tab's own storage, as `sessionStorage` is. */
+export type TabStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+function tabStore(): TabStore | null {
+    try {
+        return sessionStorage;
+    } catch {
+        return null;
+    }
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -83,13 +99,16 @@ export interface OldSongSource {
     sample?: (sampleId: string) => Promise<{ name: string; bytes: Uint8Array } | null>;
     /** The bytes of a sound of the old song (a recorded take), by its asset. */
     sound?: (source: { assetId: string }) => Promise<{ name: string; bytes: Uint8Array } | null>;
+    /** Where the report goes for the reload: this tab's `sessionStorage`, unless a test says otherwise. */
+    tab?: TabStore | null;
 }
 
 /**
  * Make a new project of the old song: its patch, layout and song as the
  * project's start (`start.json`), its samples and takes in the project's
  * folder. Resolves to the new project; the caller opens it. Marks the old
- * song brought in.
+ * song brought in. What could not come is kept in the tab for the project
+ * to show when it opens (`importReportFor`).
  */
 export async function importOldSong(storage: ProjectStorage, kinds: ReadonlyMap<string, Kind>, from: OldSongSource = {}): Promise<ProjectMeta> {
     const old = oldSong(from.get);
@@ -108,7 +127,29 @@ export async function importOldSong(storage: ProjectStorage, kinds: ReadonlyMap<
     } catch {
         // Offered again next time; bringing it in twice makes a second project, nothing is lost.
     }
+    // What did not come is said once the project opens (`importReportFor`), as the File menu's import says it.
+    if (reportHasGaps(made.report)) {
+        try {
+            (from.tab === undefined ? tabStore() : from.tab)?.setItem(IMPORT_REPORT, JSON.stringify({ id: meta.id, report: made.report }));
+        } catch {
+            console.warn('[core] what the import could not bring was not kept for the project:', made.report.lost.length + made.report.dropped.length + made.report.refused.length, 'parts');
+        }
+    }
     const left = made.groups.length;
     if (left) console.info(`[core] ${left} old container${left === 1 ? '' : 's'} came in as plain nodes: the page does not make groups yet`);
     return meta;
+}
+
+/** The report of the import that made project `id`, once: taken out of the tab as it is read. */
+export function importReportFor(id: string, tab: TabStore | null = tabStore()): ImportReport | null {
+    try {
+        const text = tab?.getItem(IMPORT_REPORT);
+        if (!text) return null;
+        const kept = JSON.parse(text) as { id?: unknown; report?: ImportReport };
+        if (kept.id !== id) return null;
+        tab?.removeItem(IMPORT_REPORT);
+        return kept.report ?? null;
+    } catch {
+        return null;
+    }
 }
