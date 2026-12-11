@@ -294,6 +294,52 @@ describe('one import of the old song at a time', () => {
     });
 });
 
+describe('storage that answers only after the person brought the song in', () => {
+    /** The page opens before storage answers; the chip brings the song in; storage then answers the one that came by itself. */
+    async function slowStorage() {
+        localStorage.setItem(OLD, kept);
+        const store = memory();
+        let answer: () => void = () => {};
+        const slow = new Promise<void>((resolve) => (answer = resolve));
+        let page: (open: OpenPage) => void = () => {};
+        const opened = new Promise<OpenPage>((resolve) => (page = resolve));
+        const brought = vi.fn((into: ProjectStorage, known: ReadonlyMap<string, Kind>) => importOldSong(into, known));
+        const storage = async () => {
+            await slow;
+            return store.storage;
+        };
+        expect(await carryOldSong(kinds, opened, parts(store.storage, { storage, bring: brought, wait: async () => {} }))).toBe('later');
+        const first = await choose(store.storage);
+        show(store.storage, first.meta!);
+        page({ acted: () => false });
+
+        // The person clicks the chip; that import ends (and the page would reload) before storage answers the other.
+        await useWebProject.getState().actions!.importOld();
+        expect(reload).toHaveBeenCalledOnce();
+        answer();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return { store, brought };
+    }
+
+    it('makes no second project: the one that came by itself finds the song in', async () => {
+        const { store, brought } = await slowStorage();
+        expect((await store.storage.list()).map((p) => p.name).sort()).toEqual(['Old song', 'Wobble']);
+        expect(brought).not.toHaveBeenCalled();
+        expect(reload).toHaveBeenCalledOnce();
+        expect(localStorage.getItem(OLD)).toBe(kept);
+    });
+
+    it('makes no second project where local storage refused the mark: the projects say it came in', async () => {
+        full((key) => key === IMPORTED || key === CARRIED);
+        const { store, brought } = await slowStorage();
+        expect(localStorage.getItem(IMPORTED)).toBeNull();
+        expect((await store.storage.list()).map((p) => p.name).sort()).toEqual(['Old song', 'Wobble']);
+        expect(brought).not.toHaveBeenCalled();
+        expect(reload).toHaveBeenCalledOnce();
+        expect(localStorage.getItem(OLD)).toBe(kept);
+    });
+});
+
 describe('the projects keep that the old song came in, where local storage cannot', () => {
     it('two opens whose write test passes but whose mark is refused make one project, and the chip does not offer it again', async () => {
         localStorage.setItem(OLD, kept);
