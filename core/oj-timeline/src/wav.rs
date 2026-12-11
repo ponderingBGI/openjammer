@@ -77,7 +77,10 @@ pub fn parse(bytes: &[u8]) -> Result<Sound, String> {
             }
             _ => {}
         }
-        at = match body.checked_add(size).and_then(|end| end.checked_add(size & 1)) {
+        at = match body
+            .checked_add(size)
+            .and_then(|end| end.checked_add(size & 1))
+        {
             Some(next) => next,
             None => return Err("a WAV chunk that runs past the end of what can be read".into()),
         };

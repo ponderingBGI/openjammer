@@ -463,7 +463,9 @@ mod tests {
         let song = |text: &str| Patch::parse(text).unwrap();
         assert_eq!(take_name(&song("node a track")), "Take 1");
         assert_eq!(
-            take_name(&song("node a midi name=\"Take 7\"\nnode b clip name=\"Take 3\"")),
+            take_name(&song(
+                "node a midi name=\"Take 7\"\nnode b clip name=\"Take 3\""
+            )),
             "Take 8"
         );
         assert_eq!(
