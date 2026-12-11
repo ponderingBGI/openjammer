@@ -55,7 +55,7 @@
 //! any manifest is.
 
 use oj_core::{compile, parse_kind, Const, Kinds, Node, Patch};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The ticks a beat has when a song does not say.
@@ -152,17 +152,28 @@ const TICKS: [(&str, &[&str]); 4] = [
 /// between points or points cannot be read, a wire (nothing in a song is wired),
 /// or more than one `song` node.
 pub fn check(song: &Patch) -> Result<(), Vec<String>> {
+    check_part(song, &[])
+}
+
+/// [`check`] of a part of a song: `part` holds some of its nodes, and
+/// `heads` are the ids of the nodes of kind `song` the rest of it holds.
+/// Nothing in a sound song is wired, so a node of it is wrong or not by
+/// itself, but for there being one `song` node: a song that was sound is
+/// sound after a change when the nodes the change touched are, checked
+/// here with the heads of the rest.
+pub fn check_part(part: &Patch, heads: &[&str]) -> Result<(), Vec<String>> {
+    let song = part;
     let mut problems: Vec<String> = song
         .wires
         .iter()
         .map(|w| format!("wire {} -> {}: nothing in a song is wired", w.from, w.to))
         .collect();
-    let heads: Vec<&str> = song
-        .nodes
-        .iter()
-        .filter(|n| n.kind == "song")
-        .map(|n| n.id.as_str())
-        .collect();
+    let mut heads: Vec<&str> = heads.to_vec();
+    heads.extend(
+        (song.nodes.iter())
+            .filter(|n| n.kind == "song")
+            .map(|n| n.id.as_str()),
+    );
     if heads.len() > 1 {
         problems.push(format!(
             "a song has one node of kind song, and this one has {} ({})",
@@ -522,8 +533,9 @@ pub struct Track {
 }
 
 /// A song as the timeline plays it: each track's notes in beats, worked
-/// out from its clips and their sources.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// out from its clips and their sources. The song of no song file is the
+/// one of an empty file, so that [`Song::update`] can start from it.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Song {
     /// The ticks of a beat.
     pub ppq: f64,
@@ -575,6 +587,16 @@ fn uncovered(from: f64, to: f64, over: &[(f64, f64)]) -> Vec<(f64, f64)> {
     left
 }
 
+impl Default for Song {
+    fn default() -> Song {
+        Song {
+            ppq: PPQ,
+            tracks: BTreeMap::new(),
+            lanes: Vec::new(),
+        }
+    }
+}
+
 impl Song {
     /// The sounds the song's tracks play, by the hash of their bytes.
     pub fn sounds(&self) -> std::collections::BTreeSet<[u8; 32]> {
@@ -597,15 +619,77 @@ impl Song {
     /// which run over the whole clip whatever covers part of it. A muted clip, a clip of
     /// no length and a clip whose source is missing play nothing.
     pub fn from_patch(song: &Patch) -> Song {
+        Song::build(song, None)
+    }
+
+    /// The song after a change of `song`, a checked song file, from this
+    /// one, which it played before: `before` are the nodes the change
+    /// touched as they were (those that were there), `after` as they are
+    /// now. Only the tracks whose clips, sources or notes it touched are
+    /// worked out again, so an edit of a large song costs in proportion to
+    /// what it touched and to looking through the song once: the same song
+    /// as [`Song::from_patch`] makes of it.
+    pub fn update(&mut self, song: &Patch, before: &[Node], after: &[Node]) {
+        let touched = || before.iter().chain(after);
+        let solo = |n: &Node| n.kind == "track" && number(n, "solo", 0.0) >= 0.5;
+        // The beat's ticks, or which tracks are heard, change them all.
+        let solos = |nodes: &[Node]| nodes.iter().filter(|n| solo(n)).count();
+        if touched().any(|n| n.kind == "song") || solos(before) != solos(after) {
+            *self = Song::from_patch(song);
+            return;
+        }
+        let mut tracks: BTreeSet<&str> = BTreeSet::new();
+        let mut sources: BTreeSet<&str> = BTreeSet::new();
+        for node in touched() {
+            let (set, id) = match node.kind.as_str() {
+                "track" => (&mut tracks, node.id.as_str()),
+                "clip" => (&mut tracks, text(node, "track")),
+                "midi" | "audio" => (&mut sources, node.id.as_str()),
+                "note" => (&mut sources, text(node, "of")),
+                _ => continue,
+            };
+            set.insert(id);
+        }
+        // The tracks that show a source touched, through a clip.
+        if !sources.is_empty() {
+            for clip in song.nodes.iter().filter(|n| n.kind == "clip") {
+                if sources.contains(text(clip, "source")) {
+                    tracks.insert(text(clip, "track"));
+                }
+            }
+        }
+        let made = Song::build(song, Some(&tracks));
+        for id in &tracks {
+            self.tracks.remove(*id);
+        }
+        self.tracks.extend(made.tracks);
+        self.lanes = made.lanes;
+    }
+
+    /// The song `song` holds, with only the tracks `only` when given.
+    fn build(song: &Patch, only: Option<&BTreeSet<&str>>) -> Song {
         let head = song.nodes.iter().find(|n| n.kind == "song");
         let ppq = head.map_or(PPQ, |n| number(n, "ppq", PPQ)).max(1.0);
         let any_solo = song
             .nodes
             .iter()
             .any(|n| n.kind == "track" && number(n, "solo", 0.0) >= 0.5);
+        let built = |track: &str| only.is_none_or(|only| only.contains(track));
+        // The notes of the sources a clip of a track built shows.
+        let mut shown: BTreeSet<&str> = BTreeSet::new();
+        if only.is_some() {
+            for clip in song.nodes.iter().filter(|n| n.kind == "clip") {
+                if built(text(clip, "track")) {
+                    shown.insert(text(clip, "source"));
+                }
+            }
+        }
         let mut notes_of: BTreeMap<&str, Vec<&Node>> = BTreeMap::new();
         for node in song.nodes.iter().filter(|n| n.kind == "note") {
-            notes_of.entry(text(node, "of")).or_default().push(node);
+            let of = text(node, "of");
+            if only.is_none() || shown.contains(of) {
+                notes_of.entry(of).or_default().push(node);
+            }
         }
         // Maps filled one by one, not collected: collecting sorts a copy
         // first, and each such sort is kilobytes of the page's engine.
@@ -616,7 +700,11 @@ impl Song {
                 sources.insert(n.id.as_str(), n);
             }
         }
-        for n in song.nodes.iter().filter(|n| n.kind == "track") {
+        for n in song
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "track" && built(&n.id))
+        {
             let muted = number(n, "mute", 0.0) >= 0.5;
             let solo = number(n, "solo", 0.0) >= 0.5;
             let audible = !muted && (!any_solo || solo);

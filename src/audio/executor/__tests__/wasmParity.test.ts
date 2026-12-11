@@ -959,3 +959,127 @@ describe('OjcoreWasmExecutor instrument-switch voice binding (mocked worklet)', 
         ex.dispose();
     });
 });
+
+// ---------------------------------------------------------------------------
+// A Play pressed before the worklet is ready starts once it is. At `ready` the
+// default voices are asked for first; their `sample-stored` replies come back
+// later, addressed by the canvas graph's node numbers. Started in the same turn,
+// the song replaced the map from those numbers to nodes with its meter map, so
+// the replies found no node and the instrument kept no default voice, even after
+// Stop. The deferred start now waits for those replies, as a Play pressed a
+// moment after `ready` would have.
+// ---------------------------------------------------------------------------
+
+describe('OjcoreWasmExecutor, Play before ready and the default voices', () => {
+    beforeEach(() => {
+        MockWorkletNode.last = null;
+        vi.stubGlobal('AudioWorkletNode', MockWorkletNode);
+        vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) })));
+        vi.stubGlobal('WebAssembly', { ...globalThis.WebAssembly, compile: vi.fn(() => Promise.resolve({})) });
+    });
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    });
+
+    function pianoGraph(): { nodes: Map<string, GraphNode>; connections: Map<string, Connection> } {
+        const inst = makeNode('keys', 'keys-1');
+        inst.data = { ...inst.data, instrumentId: 'gm-acoustic-grand-piano' };
+        const speaker = makeNode('speaker', 'speaker-1');
+        const out = inst.ports.find((p) => p.direction === 'output' && p.type === 'audio')!;
+        const spkIn = speaker.ports.find((p) => p.direction === 'input')!;
+        const c = makeConn(inst.id, out.id, speaker.id, spkIn.id);
+        return { nodes: new Map([[inst.id, inst], [speaker.id, speaker]]), connections: new Map([[c.id, c]]) };
+    }
+
+    const song = {
+        graph: { ir_version: 1, sample_rate: 48_000, block_size: 128, nodes: [], edges: [], schedule: [] } as unknown as OjGraph,
+        tempoMap: {
+            ppq: 960, sample_rate: 48_000,
+            tempos: [{ tick: 0, sample: 0, bpm_start: 120, bpm_end: 120, continuing: false }],
+            meters: [{ tick: 0, sample: 0, bar: 1, divisions_per_bar: 4, note_value: 4 }],
+        },
+        timeline: { sample_rate: 48_000, events: [], loop_range: null, punch_range: null, armed_tracks: [], count_in_beats: 0, end: 96_000 },
+        // A song's meters: its tracks' pan nodes and the master, never the canvas sampler.
+        meterIndex: { 'track-1': 900, __master__: 901 },
+    } as unknown as import('../timelinePlayback').ArrangementPlayback;
+
+    const commands = (port: MockPort): string[] => port.posted
+        .filter((m) => m.type === 'command')
+        .map((m) => {
+            const command = JSON.parse(new TextDecoder().decode(m.bytes as Uint8Array)) as string | Record<string, unknown>;
+            return typeof command === 'string' ? command : Object.keys(command)[0]!;
+        });
+
+    async function warmingUp(ex: import('../OjcoreWasmExecutor').OjcoreWasmExecutor) {
+        const graph = pianoGraph();
+        ex.initialize(() => () => {}, () => () => {}, () => graph.nodes, () => graph.connections);
+        await vi.waitFor(() => expect(MockWorkletNode.last?.port.posted.some((m) => m.type === 'init')).toBe(true));
+        return MockWorkletNode.last!.port;
+    }
+
+    it('the piano keeps its default voice, and the song starts after the voice is stored', async () => {
+        const { OjcoreWasmExecutor } = await import('../OjcoreWasmExecutor');
+        const ex = new OjcoreWasmExecutor();
+        const port = await warmingUp(ex);
+        ex.startArrangementPreview(song, 0);
+        port.emit({ type: 'ready' });
+
+        const load = port.posted.find((m) => m.type === 'load-sample');
+        expect(load, 'the default voice is asked for at ready').toBeTruthy();
+        expect(commands(port), 'the song waits for the voice').not.toContain('TransportPlay');
+        port.emit({ type: 'sample-stored', node: load!.node as number, assetId: 100, rootNote: 60 });
+        expect(commands(port)).toContain('TransportPlay');
+
+        // Stop puts the canvas back: its piano carries the default voice.
+        port.posted.length = 0;
+        ex.stopArrangementPreview();
+        const graphMsg = [...port.posted].reverse().find((m) => m.type === 'graph');
+        expect(graphMsg, 'Stop re-pushes the canvas').toBeTruthy();
+        const pushed = JSON.parse(new TextDecoder().decode(graphMsg!.bytes as Uint8Array)) as OjGraph;
+        const piano = pushed.nodes.find((n) => n.id === (load!.node as number))!;
+        expect(piano.assets).toContainEqual({ slot: 0, asset: 100 });
+        ex.dispose();
+    });
+
+    it('a voice that is never stored holds the song back a bounded time only', async () => {
+        const { OjcoreWasmExecutor } = await import('../OjcoreWasmExecutor');
+        const ex = new OjcoreWasmExecutor();
+        const port = await warmingUp(ex);
+        vi.useFakeTimers();
+        ex.startArrangementPreview(song, 0);
+        port.emit({ type: 'ready' });
+        expect(commands(port)).not.toContain('TransportPlay');
+        vi.advanceTimersByTime(2_000);
+        expect(commands(port)).toContain('TransportPlay');
+        ex.dispose();
+    });
+
+    it('a seek and the transport switches made while Play waits are the ones it starts with', async () => {
+        const { OjcoreWasmExecutor } = await import('../OjcoreWasmExecutor');
+        const ex = new OjcoreWasmExecutor();
+        const port = await warmingUp(ex);
+        ex.startArrangementPreview(song, 0, { loop: false, click: false });
+        ex.seekArrangement(24_000);
+        ex.setArrangementLoop(true);
+        ex.setArrangementClick(true);
+        ex.setArrangementPunch(true);
+        ex.setArrangementCountIn(true);
+        expect(commands(port)).toEqual([]);
+        port.emit({ type: 'ready' });
+        const load = port.posted.find((m) => m.type === 'load-sample')!;
+        port.emit({ type: 'sample-stored', node: load.node as number, assetId: 100, rootNote: 60 });
+        const sent = port.posted
+            .filter((m) => m.type === 'command')
+            .map((m) => JSON.parse(new TextDecoder().decode(m.bytes as Uint8Array)) as unknown);
+        expect(sent).toEqual([
+            { Seek: { samples: 24_000 } },
+            { TransportSet: { flag: 0, on: true } },
+            { TransportSet: { flag: 1, on: true } },
+            { TransportSet: { flag: 3, on: true } },
+            { TransportSet: { flag: 4, on: true } },
+            'TransportPlay',
+        ]);
+        ex.dispose();
+    });
+});

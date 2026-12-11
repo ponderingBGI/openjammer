@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+    SONG_OPS_BYTES,
+    SONG_OPS_MOST,
     applyOp,
     docFromLines,
     emptyDoc,
@@ -10,6 +12,9 @@ import {
     parseKind,
     parseOp,
     parseServerLine,
+    songOpGroups,
+    songOpsRequest,
+    splitSongOps,
     parseValueLine,
     printConst,
     printOp,
@@ -164,5 +169,40 @@ describe('what the engine says', () => {
         const doc = docFromLines(['node a ctl.lfo', 'node b my.reverb', 'node c my.reverb', 'node d audio.out']);
         expect(missingKinds(doc, kinds)).toEqual(['audio.out', 'my.reverb']);
         expect(missingKinds(emptyDoc(), kinds)).toEqual([]);
+    });
+});
+
+describe('song ops in requests of many', () => {
+    it('groups ops in order within the ops and bytes a request holds', () => {
+        const ops = Array.from({ length: SONG_OPS_MOST * 2 + 5 }, (_, i) => `set n${i}.key 60`);
+        const groups = songOpGroups(ops);
+        expect(groups.map((g) => g.length)).toEqual([SONG_OPS_MOST, SONG_OPS_MOST, 5]);
+        expect(groups.flat()).toEqual(ops);
+        // Long ops: as many as fit in the bytes, counted in UTF-8 (an é is two, a 🎵 four).
+        const long = (i: number) => `node n${i} note name="${'é🎵'.repeat(10_000)}"`;
+        const big = Array.from({ length: 12 }, (_, i) => long(i));
+        const bytes = (text: string) => new TextEncoder().encode(text).length;
+        const byBytes = songOpGroups(big);
+        for (const [at, group] of byBytes.entries()) {
+            expect(bytes(group.join('; '))).toBeLessThanOrEqual(SONG_OPS_BYTES);
+            // Full: the next op would not have fitted.
+            const next = byBytes[at + 1]?.[0];
+            if (next) expect(bytes(group.join('; ')) + 2 + bytes(next)).toBeGreaterThan(SONG_OPS_BYTES);
+        }
+        expect(byBytes.flat()).toEqual(big);
+        expect(byBytes.length).toBeGreaterThan(1);
+        expect(songOpGroups([])).toEqual([]);
+    });
+
+    it('asks for one op as it always did, and for more as song ops', () => {
+        expect(songOpsRequest(['del a'])).toBe('song del a');
+        expect(songOpsRequest(['del a', 'set b.x 1'])).toBe('song ops del a; set b.x 1');
+    });
+
+    it('splits the ops of a request where the engine does: at a ; outside quotes', () => {
+        expect(splitSongOps('set c.name "a; b \\"c; d\\""; del c1 ;node x note at=3')).toEqual(['set c.name "a; b \\"c; d\\""', 'del c1', 'node x note at=3']);
+        expect(splitSongOps('del a')).toEqual(['del a']);
+        const ops = ['node t track name="x;y"', 'set t.name "\\\\"', 'del q'];
+        expect(splitSongOps(songOpsRequest(ops).slice('song ops '.length))).toEqual(ops);
     });
 });

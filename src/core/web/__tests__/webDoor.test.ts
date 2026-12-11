@@ -458,6 +458,35 @@ describe('WebHub', () => {
         expect(c.heard.slice(3)).toEqual(['ok']);
     });
 
+    it('takes many ops of the song in one request: tells each in one message, keeps them all, and changes nothing when refused', () => {
+        const kept: Stamped[] = [];
+        let edited = 0;
+        const answers: Record<string, string> = {
+            'song ops node t track name="A; B"; node m midi; set t.gain 2': 'undo set t.gain 1\nundo del m\nundo del t\nok',
+            'song ops node u track; del gone': "why op 2 of 2 ('del gone'): no node named 'gone'\nrefused",
+        };
+        const table = engine(answers);
+        const messages: string[] = [];
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s), edited: () => edited++ });
+        const a = client(hub);
+        hub.connect((text) => messages.push(text), () => {}).hear('hello oj 1 w');
+        a.say('song ops node t track name="A; B"; node m midi; set t.gain 2');
+        const told = ['song node t track name="A; B"', 'song node m midi', 'song set t.gain 2'];
+        expect(a.heard.slice(1)).toEqual([...told, 'undo set t.gain 1', 'undo del m', 'undo del t', 'ok']);
+        // One message for the ops told, not one an op.
+        expect(messages.slice(1)).toEqual([told.join('\n')]);
+        expect(kept).toEqual([{ patch: [], layout: [], song: ['node t track name="A; B"', 'node m midi', 'set t.gain 2'] }]);
+        expect(edited).toBe(1);
+        a.say('song ops node u track; del gone');
+        expect(a.heard.slice(8)).toEqual(["why op 2 of 2 ('del gone'): no node named 'gone'", 'refused']);
+        expect(messages).toHaveLength(2);
+        expect(kept).toHaveLength(1);
+        const only = new WebHub(engine(answers), 'w', () => SOUND, { readOnly: true });
+        const c = client(only);
+        c.say('song ops node t track; node m midi');
+        expect(c.heard.slice(1)).toEqual([`why ${READ_ONLY}`, 'refused']);
+    });
+
     it('makes a transport\'s tempo an edit like any other, and passes a play on', () => {
         const table = engine({ transport: () => (table.asked[table.asked.length - 1] === 'transport tempo 90' ? 'edit set clock.bpm 90\nok' : 'ok'), set: 'undo unset clock.bpm\nok' });
         const hub = new WebHub(table, 'w', () => SOUND);

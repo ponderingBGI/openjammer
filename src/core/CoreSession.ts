@@ -35,6 +35,7 @@ import {
     parseServerLine,
     parseValueLine,
     printOp,
+    songOpsRequest,
     unquoteText,
     type CoreDoc,
     type CoreOp,
@@ -971,6 +972,32 @@ export class CoreSession {
             steps.push({ line, undo: undoOfLine(line, answer) });
         }
         return { ok: true, undo: back(), reasons: [] };
+    }
+
+    /**
+     * Ask for song ops (without `song ` in front) as ONE request: `song ops
+     * <op>; <op>; ...`, all of them or none, checked and played once (one op
+     * goes as `song <op>`). At most one group of `songOpGroups` (protocol.ts):
+     * the engine refuses more, and says which op it refused. The answer's
+     * undo lines take back them all, last first, each with `song ` in front.
+     *
+     * `taken` runs for each op, the moment the answer is heard, with the line
+     * that undoes it (`song <op>`), as {@link edit} runs it: when the engine
+     * said one undo line an op, as it does for a song, which has no wires.
+     */
+    async songOps(ops: readonly string[], taken?: (line: string, undo: string[]) => void): Promise<CoreEditResult> {
+        if (!ops.length) return { ok: true, undo: [], reasons: [] };
+        if (ops.some((op) => !isOpLine(op))) return { ok: false, undo: [], reasons: [`not an op: ${ops.find((op) => !isOpLine(op))}`] };
+        const undoOf = (answer: CoreAnswer) => answer.lines.filter((l) => l.head === 'undo').map((l) => `song ${l.rest}`);
+        const answer = await this.ask(songOpsRequest(ops), (heard) => {
+            if (!heard.ok || !taken) return;
+            const undo = undoOf(heard);
+            const each = undo.length === ops.length;
+            ops.forEach((op, at) => taken(`song ${op}`, each ? [undo[ops.length - 1 - at]!] : []));
+        });
+        if (answer.gone && !answer.unsent) return { ok: false, undo: [], reasons: ['the connection to the engine went away while the song ops were being asked for'], gone: true, unknown: true, took: [] };
+        if (!answer.ok) return { ok: false, undo: [], reasons: answer.reasons.length ? answer.reasons : ['the engine refused the song ops'], gone: answer.gone };
+        return { ok: true, undo: undoOf(answer), reasons: [] };
     }
 
     /**

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { Arrangement } from '../src/song/types';
-import { askEngine, editsSaved, needsPageCore, noFilesWarnings, openCoreStarter, snapshot } from './journeys/coreSupport';
+import { askEngine, editsSaved, needsPageCore, noFilesWarnings, openCoreStarter, fontPreloadWarnings, snapshot } from './journeys/coreSupport';
 
 const openCorePaperSketch = (page: Page) => openCoreStarter(page, 'Paper Sketch');
 
@@ -22,10 +22,6 @@ const WARN_ALLOWLIST: RegExp[] = [
     /was prevented from loading/i,
     /Tracking Prevention/i,
     /Synchronous XMLHttpRequest/i,
-    // Chromium's hint when the preloaded Outfit font is not drawn within a few
-    // seconds of load: a new project's page is a reload with an empty canvas,
-    // which can draw no Outfit text that soon on a busy runner (see the hand-back).
-    /outfit-variable\.woff2 was preloaded using link preload but not used/i,
 ];
 const ERROR_ALLOWLIST: RegExp[] = [/Web MIDI API/i];
 
@@ -57,7 +53,7 @@ test.describe('Timeline live preview on the core', () => {
         page.on('pageerror', (e) => pageErrors.push(e.stack ?? e.message));
 
         await openCoreStarter(page, 'Paper Sketch');
-        const allowed = [...WARN_ALLOWLIST, ...(await noFilesWarnings(page))];
+        const allowed = [...WARN_ALLOWLIST, ...(await noFilesWarnings(page)), ...(await fontPreloadWarnings(page))];
         await expect(page.locator('.arrangement-track')).toHaveCount(3);
         await expect(page.locator('.arrangement-clip')).toHaveCount(3);
 

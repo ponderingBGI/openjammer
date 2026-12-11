@@ -719,14 +719,23 @@ test.describe('W6-E2E §6 — navigation (core)', () => {
     });
 
     test('T25 — Virtualization', async ({ page }) => {
+        /*
+         * The hundred tracks as the engine holds them: the song's 43,402 ops go
+         * as a dozen `song ops` requests (see the J8 core spec,
+         * e2e/perf/J8-long-set.core.spec.ts), in about 3 s. Then each track
+         * gets its nodes, one by one: 1,101 patch requests (`node`, `wire`), each
+         * answered before the next is asked, and after each the page's main
+         * thread does work that grows with the patch. Measured, from the fixture
+         * to every track bound, Chromium on a 4-core host at load 5: 15.3 and
+         * 15.5 s; with the main thread slowed 2x 28 s, 4x 48 s. Firefox and
+         * WebKit in CI (450d3ae) had not bound them 22 and 26 s after the
+         * fixture, when the 30 s test timeout ended them. So the wait has 90 s,
+         * a main thread six times slower than Chromium's here, and the test
+         * 120 s; a wait that runs out says how many tracks were bound.
+         */
+        test.setTimeout(120_000);
         const errors = collectPageErrors(page);
-        // Virtualization is the arrangement's alone: the page does not wait for
-        // the engine to hold the hundred tracks. Their patch edits are cheap
-        // now, but they queue behind the song's 43,402 ops (40,000 notes), sent
-        // one round trip each and each costing the engine the whole song: the
-        // engine holds about a quarter of them after two minutes (see the J8
-        // core spec, e2e/perf/J8-long-set.core.spec.ts).
-        await loadCoreFixture(page, 'hundredTracks', { bound: false });
+        await loadCoreFixture(page, 'hundredTracks', { within: 90_000 });
         await page.evaluate(() => {
             const scroll = document.querySelector<HTMLElement>('.arrangement-scroll')!;
             scroll.scrollTop = scroll.scrollHeight / 2;
@@ -962,6 +971,14 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
     });
 
     test('T34 — Multi-note move is one clamped delta (BC-31)', async ({ page }) => {
+        /*
+         * The stroke is ~1500px long (rows are 22px, the lowest note is 57), so
+         * on a 720px page it ended ~1400px below the window. Chromium still
+         * delivers those moves; Firefox under Playwright does not deliver them
+         * as they were sent (it moved the selection 33 rows UP, on every try).
+         * A page tall enough for the whole stroke keeps every point on it.
+         */
+        await page.setViewportSize({ width: 1280, height: 2400 });
         await openCorePaperSketch(page);
         await openRollSurface(page, clips(page).first());
         const roll = page.locator('[data-surface-root="pianoroll"]');
@@ -976,7 +993,9 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
         const box = (await handle.boundingBox())!;
         const rowHeight = (await roll.locator('.piano-roll__row').first().boundingBox())!.height;
         expect(rowHeight).toBeGreaterThan(0);
-        await dragBy(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 0, (lowest.pitch - PITCH_FLOOR + 12) * rowHeight, { steps: 16 });
+        const stroke = (lowest.pitch - PITCH_FLOOR + 12) * rowHeight;
+        expect(box.y + box.height / 2 + stroke, 'the whole stroke stays on the page').toBeLessThan(page.viewportSize()!.height);
+        await dragBy(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 0, stroke, { steps: 16 });
 
         // The drag reaches past the bottom: the whole selection moves down one shared delta, until its lowest note is on the floor.
         await expect.poll(async () => Math.min(...(await notesOfClip(page, 't0.c0')).map((note) => note.pitch)), { message: 'the lowest note reaches the bottom of the pitch range' }).toBe(PITCH_FLOOR);

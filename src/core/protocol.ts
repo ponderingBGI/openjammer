@@ -135,6 +135,79 @@ export function isOpLine(line: string): boolean {
     return OPS.has(first);
 }
 
+/**
+ * The most ops one `song ops` request holds, and the most bytes (UTF-8) they
+ * take: as the engine bounds them (`MOST_OPS` and `MOST_BYTES` in
+ * `core/oj-timeline/src/host.rs`). More is sent in several requests.
+ */
+export const SONG_OPS_MOST = 4096;
+export const SONG_OPS_BYTES = 512 * 1024;
+
+/** How many bytes `text` takes in UTF-8. */
+function utf8Length(text: string): number {
+    let bytes = 0;
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code < 0x80) bytes += 1;
+        else if (code < 0x800) bytes += 2;
+        // A surrogate pair is one character of four bytes; a lone one is written as three.
+        else if (code >= 0xd800 && code < 0xdc00 && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+            bytes += 4;
+            i++;
+        } else bytes += 3;
+    }
+    return bytes;
+}
+
+/**
+ * Song ops (without `song ` in front) in the groups `song ops` requests carry:
+ * in order, each group within {@link SONG_OPS_MOST} ops and
+ * {@link SONG_OPS_BYTES} bytes as `a; b; c`. An op too long for a request
+ * of its own is a group of its own, for the engine to refuse.
+ */
+export function songOpGroups(ops: readonly string[]): string[][] {
+    const groups: string[][] = [];
+    let group: string[] = [];
+    let bytes = 0;
+    for (const op of ops) {
+        const size = utf8Length(op);
+        if (group.length && (group.length >= SONG_OPS_MOST || bytes + 2 + size > SONG_OPS_BYTES)) {
+            groups.push(group);
+            group = [];
+            bytes = 0;
+        }
+        bytes += (group.length ? 2 : 0) + size;
+        group.push(op);
+    }
+    if (group.length) groups.push(group);
+    return groups;
+}
+
+/** The request for one group of song ops: `song <op>` for one, as it always was; `song ops <op>; <op>; ...` for more. */
+export function songOpsRequest(ops: readonly string[]): string {
+    return ops.length === 1 ? `song ${ops[0]}` : `song ops ${ops.join('; ')}`;
+}
+
+/** The ops of a `song ops` request (what follows `song ops`), split at each `;` outside a text in quotes, as the engine splits them. */
+export function splitSongOps(text: string): string[] {
+    const ops: string[] = [];
+    let quoted = false;
+    let escaped = false;
+    let from = 0;
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (escaped) escaped = false;
+        else if (c === '\\' && quoted) escaped = true;
+        else if (c === '"') quoted = !quoted;
+        else if (c === ';' && !quoted) {
+            ops.push(text.slice(from, i).trim());
+            from = i + 1;
+        }
+    }
+    ops.push(text.slice(from).trim());
+    return ops;
+}
+
 /** An empty patch or layout. */
 export function emptyDoc(): CoreDoc {
     return { nodes: new Map(), wires: new Map() };
