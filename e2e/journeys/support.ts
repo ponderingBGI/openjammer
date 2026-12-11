@@ -1,13 +1,5 @@
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
 
-/**
- * The page on the OLD engine. A browser page with no `?core=` runs the engine
- * in the page when the build holds it (`src/core/coreSwitch.ts`), and this
- * suite's build does when `public/core-web` is staged; the old engine's specs
- * ask for it by name until it is deleted, with them.
- */
-export const OLD_ENGINE_PAGE = '/?core=old';
-
 /** The onboarding overlay, addressed by the question it is asking. */
 const ONBOARDING = /made music with a computer before/i;
 
@@ -27,80 +19,19 @@ export interface BootOptions {
 }
 
 /**
- * Boot the app and leave audio unlocked.
- *
- * The browser tier has an autoplay gate, and exactly one thing satisfies it: a
- * real click. Which click depends on how the app opened —
- *   • first run → "Skip, take me in" finishes with defaults AND unlocks audio in
- *     the same gesture (that is the whole point of the button);
- *   • returning user → the transport pill's play button, which unlocks audio for
- *     the same reason.
- *
- * By default this pre-answers the first run (as the "years of it" persona, so the
- * shortcut card starts collapsed and nothing floats over the stage) and no preset
- * rig is installed. Pass `{ firstRun: true }` to exercise the real first run.
- */
-export async function bootApp(page: Page, options: BootOptions = {}): Promise<void> {
-    const { skipOnboarding = true, firstRun = false } = options;
-
-    if (!firstRun) {
-        await page.addInitScript(() => {
-            try {
-                localStorage.setItem('oj-onboarding-v1', JSON.stringify({ exp: 'pro', goal: 'jam', theme: 'light' }));
-            } catch {
-                /* private mode — the overlay simply appears and gets skipped below */
-            }
-        });
-    }
-
-    await page.goto(OLD_ENGINE_PAGE);
-    await expect(page.locator('#root')).not.toBeEmpty();
-    if (!skipOnboarding) return;
-
-    const overlay = page.getByRole('dialog', { name: ONBOARDING });
-    if (await overlay.count()) {
-        await page.getByRole('button', { name: /skip, take me in/i }).first().click();
-        await expect(overlay).toHaveCount(0);
-        return;
-    }
-
-    // No overlay: unlock audio with the transport's own gesture.
-    await page.getByRole('button', { name: /^(Play|Start sound|Hold all sound)$/ }).first().click();
-}
-
-/** The journeys' name for the same boot. Kept so their prose still reads right. */
-export async function activateBrowser(page: Page): Promise<void> {
-    await bootApp(page);
-}
-
-/**
  * Swap the visible surface with `Tab`, from the stage floor.
  *
  * `Tab` switches surface ONLY when the event target is `document.body` or a
  * `[data-surface-root]` element itself; anything inside a surface — a node, a
  * port, a clip, a track header — keeps native traversal (docs/shell.md, "Tab,
- * focus, and the chrome"). `bootApp` finishes by *clicking* a button, so the
- * focus is sitting on a control and a bare `Tab` there walks the chrome instead
+ * focus, and the chrome"). A boot that finishes by *clicking* a button leaves the
+ * focus sitting on a control and a bare `Tab` there walks the chrome instead
  * of toggling. Every helper that means "show me the other surface" therefore
  * steps back onto the floor first.
  */
 export async function tabToOtherSurface(page: Page): Promise<void> {
     await page.locator('body').focus();
     await page.keyboard.press('Tab');
-}
-
-export async function openStarter(page: Page, starter: 'Paper Sketch' | 'First Light' = 'Paper Sketch'): Promise<void> {
-    await bootApp(page);
-    await tabToOtherSurface(page);
-    await page.getByRole('button', { name: new RegExp(`start from '${starter}'`, 'i') }).click();
-    await expect(page.locator('.arrangement-track')).not.toHaveCount(0);
-}
-
-export async function loadFixture(page: Page, name: 'denseEdit' | 'firstLight' | 'hundredTracks' | 'pathological'): Promise<void> {
-    await bootApp(page);
-    await page.evaluate((fixture) => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture(fixture), name);
-    await tabToOtherSurface(page);
-    await expect(page.locator('[data-surface-root="arrangement"]')).toBeVisible();
 }
 
 export async function pointerDrag(page: Page, locator: Locator, deltaX: number, deltaY = 0, modifiers: readonly ('Alt' | 'Control' | 'Shift')[] = []): Promise<void> {
@@ -246,16 +177,6 @@ export async function settleField(page: Page): Promise<void> {
     throw new Error('The field never stopped moving');
 }
 
-/**
- * Boot straight into a seeded arrangement. `openStarter` already does the whole
- * dance; this name is what §11 calls it, and every T-item starts here.
- */
-export async function openPaperSketch(page: Page, starter: 'Paper Sketch' | 'First Light' = 'Paper Sketch'): Promise<void> {
-    await openStarter(page, starter);
-    await expect(page.locator('.arrangement-clip')).not.toHaveCount(0);
-    await settleField(page);
-}
-
 /** The onboarding overlay, addressed the way a screen reader announces it. */
 export const onboardingOverlay = (page: Page) => page.getByRole('dialog', { name: ONBOARDING });
 
@@ -263,32 +184,6 @@ export interface OnboardingChoice {
     exp?: 'First time' | "I've dabbled" | 'Years of it';
     goal?: 'Jam some keys' | 'Build a beat' | 'Design a sound';
     theme?: 'light' | 'dark';
-}
-
-/**
- * Walk the REAL first run to the end, pointer-first, and wait for the rig it
- * installs to finish landing.
- *
- * The third tap is the browser's autoplay gesture (`OnboardingHost` comment), so
- * this is also how a first-run spec gets audio unlocked. `goal: 'Build a beat'`
- * is the only preset carrying a Song (`rigs/presets.ts`), so it is the only way
- * to get a Song node onto the canvas headlessly.
- */
-export async function completeOnboarding(page: Page, choice: OnboardingChoice = {}): Promise<void> {
-    const { exp = 'Years of it', goal = 'Build a beat', theme = 'light' } = choice;
-    await expect(onboardingOverlay(page)).toHaveCount(1);
-    await page.getByRole('button', { name: exp, exact: false }).click();
-    await page.getByRole('button', { name: goal, exact: false }).click();
-    await page.locator(`.ob-swatch--${theme}`).click();
-    await expect(page.locator('.ob-card')).toHaveCount(0);
-    await expect(page.locator('.schematic-node')).not.toHaveCount(0);
-}
-
-/** Boot a genuinely new user straight onto a canvas that has a Song node on it. */
-export async function openSongRig(page: Page): Promise<void> {
-    await bootApp(page, { firstRun: true, skipOnboarding: false });
-    await completeOnboarding(page, { goal: 'Build a beat' });
-    await expect(page.locator('.song-node')).toHaveCount(1);
 }
 
 /** The last tick any clip in the document reaches — the song's end. */

@@ -30,7 +30,7 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
-import { bootApp, completeOnboarding, openPaperSketch, settleField } from './journeys/support';
+import { bootCoreFirstRun, completeOnboarding, openCorePaperSketch, settleField } from './journeys/coreSupport';
 
 type Appearance = 'light' | 'dark' | 'reduced-motion';
 
@@ -56,23 +56,23 @@ test.describe('W6 visual baselines', () => {
         test.skip(`canvas with three nodes — ${appearance}`, async ({ page }) => {
             // enable after W6-UI lands; capture baselines then
             await wear(page, appearance);
-            await bootApp(page, { firstRun: true, skipOnboarding: false });
+            await bootCoreFirstRun(page);
             await completeOnboarding(page, { goal: 'Build a beat' });
-            await expect(page.locator('.schematic-node').first()).toBeVisible();
+            await expect(page.locator('[data-canvas-node-root]').first()).toBeVisible();
             await shoot(page, `canvas-${appearance}`);
         });
 
         test.skip(`arrangement — Paper Sketch — ${appearance}`, async ({ page }) => {
             // enable after W6-UI lands; capture baselines then
             await wear(page, appearance);
-            await openPaperSketch(page);
+            await openCorePaperSketch(page);
             await shoot(page, `arrangement-paper-sketch-${appearance}`);
         });
 
         test.skip(`inline piano roll — ${appearance}`, async ({ page }) => {
             // enable after W6-UI lands; capture baselines then
             await wear(page, appearance);
-            await openPaperSketch(page);
+            await openCorePaperSketch(page);
             await page.locator('.arrangement-clip').first().dblclick({ position: { x: 40, y: 34 } });
             await expect(page.locator('.piano-roll--inline .piano-roll-note').first()).toBeVisible();
             await settleField(page);
@@ -82,7 +82,7 @@ test.describe('W6 visual baselines', () => {
         test.skip(`command palette — ${appearance}`, async ({ page }) => {
             // enable after W6-UI lands; capture baselines then
             await wear(page, appearance);
-            await openPaperSketch(page);
+            await openCorePaperSketch(page);
             await page.keyboard.press('Control+k');
             await expect(page.getByRole('dialog')).toBeVisible();
             await shoot(page, `command-palette-${appearance}`);
@@ -91,7 +91,7 @@ test.describe('W6 visual baselines', () => {
         test.skip(`settings — ${appearance}`, async ({ page }) => {
             // enable after W6-UI lands; capture baselines then
             await wear(page, appearance);
-            await openPaperSketch(page);
+            await openCorePaperSketch(page);
             await page.getByRole('button', { name: /settings/i }).first().click();
             await expect(page.getByRole('dialog', { name: /settings/i })).toBeVisible();
             await shoot(page, `settings-${appearance}`);
@@ -100,7 +100,7 @@ test.describe('W6 visual baselines', () => {
         test.skip(`onboarding step 1 — ${appearance}`, async ({ page }) => {
             // enable after W6-UI lands; capture baselines then
             await wear(page, appearance);
-            await bootApp(page, { firstRun: true, skipOnboarding: false });
+            await bootCoreFirstRun(page);
             await expect(page.locator('.ob-card')).toBeVisible();
             await shoot(page, `onboarding-step1-${appearance}`);
         });

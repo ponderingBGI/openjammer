@@ -84,7 +84,7 @@ export async function extractMetadata(file: File): Promise<ExtractedMetadata> {
     // remaining hygiene debt rather than forced here, because moving the parser
     // off-thread is a larger change than this cosmetic sweep and risks the
     // browser-only dependency edges noted above. The e2e console allowlist
-    // tolerates this specific warning (e2e/pwa-smoke.spec.ts WARN_ALLOWLIST).
+    // tolerates this specific warning (e2e/pwa-smoke.core.spec.ts WARN_ALLOWLIST).
     const { parseBlob } = await import('music-metadata');
     const metadata = await parseBlob(file, {
       duration: true,
