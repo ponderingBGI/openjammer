@@ -133,6 +133,18 @@ describe('AutoParamPanel', () => {
         expect(container.querySelectorAll('.oj-param-row')).toHaveLength(9);
     });
 
+    it('is rows at any number of parameters when asked for rows, and the same rows as a table\'s', () => {
+        const many = (length: number) => Array.from({ length }, (_, index) => ({ id: index, name: `p${index}`, min: 0, max: 1, default: 0.5 }));
+        for (const length of [1, 5, 7, 12]) {
+            const { container, unmount } = render(<AutoParamPanel node={makeNode({})} manifest={{ ...manifest, params: many(length) }} rows />);
+            expect(container.querySelector('.auto-param-panel--rows'), `${length}`).not.toBeNull();
+            expect(container.querySelector('.auto-param-panel--table, .auto-param-panel__dials'), `${length}`).toBeNull();
+            expect(container.querySelectorAll('.oj-param-row'), `${length}`).toHaveLength(length);
+            expect(screen.getAllByRole('slider'), `${length}`).toHaveLength(length);
+            unmount();
+        }
+    });
+
     it('keeps the filter while it still filters, though the list became short', () => {
         const many = Array.from({ length: 25 }, (_, index) => ({ id: index, name: `p${index}`, min: 0, max: 1, default: 0.5 }));
         const { rerender, container } = render(<AutoParamPanel node={makeNode({})} manifest={{ ...manifest, params: many }} />);

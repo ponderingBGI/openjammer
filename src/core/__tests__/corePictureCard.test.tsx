@@ -285,6 +285,9 @@ describe('the Picture card', () => {
         expect(within(more).queryByText('seed', { exact: true })).toBeTruthy();
         expect(within(more).queryByText('width', { exact: true })).toBeTruthy();
         expect(within(more).queryByText('height', { exact: true })).toBeNull();
+        // Rows, each on one line, as with five inputs: More looks the same at any number.
+        expect(more.querySelector('.auto-param-panel--rows')).not.toBeNull();
+        expect(more.querySelectorAll('.oj-param-row')).toHaveLength(7);
         const hints = [...container.querySelectorAll('.oj-hint-desc')].map((hint) => hint.textContent ?? '');
         for (const words of ['0: from the shape', 'Each take adds one']) expect(hints.some((hint) => hint.includes(words)), words).toBe(true);
     });

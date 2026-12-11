@@ -319,7 +319,7 @@ function MoreSettings({ node, manifest, kind, generator, driven }: { node: Graph
     const data = node.data as Record<string, unknown>;
     const texts = ports.filter(isTextInput);
     return <div className="core-picture-card__more-panel" data-picture-more>
-        {inside.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={inside} hints={hintOf} />}
+        {inside.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={inside} hints={hintOf} rows />}
         {texts.length > 0 && <div className="core-face__rows">
             {texts.map((port) => <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} hint={hintOf(port.name)} />)}
         </div>}
