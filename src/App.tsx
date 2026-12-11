@@ -28,6 +28,16 @@ const SettingsPanel = lazy(() =>
 // Studio (one generator and its pictures, on the core) is its own chunk, loaded
 // the first time it is opened: a page that never opens it never downloads it.
 const StudioSurface = lazy(() => import('./components/Studio/StudioSurface'));
+// The ruled surfaces (arrangement, piano roll) are chunks of their own too, but
+// rendered from the first frame: React asks for them right after first paint, so
+// they are there by the time the player turns to them. Until then a surface the
+// page opens on shows its bare ground (`SurfacePending`), in the same box.
+const ArrangementSurface = lazy(() =>
+    import('./components/Arrangement/ArrangementSurface').then((m) => ({ default: m.ArrangementSurface })),
+);
+const PianoRollSurfaceHost = lazy(() =>
+    import('./components/PianoRoll/PianoRollSurfaceHost').then((m) => ({ default: m.PianoRollSurfaceHost })),
+);
 import { CommandBarHost } from './components/CommandBar/CommandBarHost';
 import { DevLogPanel } from './components/DevLog/DevLogPanel';
 import { IssueReporter } from './components/IssueReporter/IssueReporter';
@@ -47,9 +57,7 @@ import { nextSurface, useUiViewStore, type SurfaceId } from './store/uiViewStore
 import { chromeHidden, showsTransport, useSurfaceMemory } from './components/Shell/surfaceMemory';
 import { useOnboardingStore } from './store/onboardingStore';
 import { useBindingSet, useKeymapArbiter, useModalKeymap } from './keymap/useKeymap';
-import { ArrangementSurface } from './components/Arrangement/ArrangementSurface';
 import { ExportHost } from './components/Export';
-import { PianoRollSurfaceHost } from './components/PianoRoll';
 import { coreParts } from './core/coreParts';
 import { getInvoke } from './ai/tauri';
 import './styles/global.css';
@@ -99,6 +107,11 @@ function PluginsPanelHost() {
       <PluginsPanel initiallyOpen context={context} />
     </Suspense>
   );
+}
+
+/** A ruled surface whose code is still loading: its ground, nothing on it. */
+function SurfacePending({ surface, visible }: { surface: 'arrangement' | 'pianoroll'; visible: boolean }) {
+  return <div className="surface-pending" data-surface-root={surface} tabIndex={-1} hidden={!visible} aria-hidden="true" />;
 }
 
 /**
@@ -253,18 +266,22 @@ function App() {
           undo on the arrangement is spoken too. */}
       <LiveAnnouncer />
 
-      <ArrangementSurface
-        active={surface === 'arrangement'}
-        visible={surface === 'arrangement' || exitingSurface === 'arrangement'}
-        transition={surface === 'arrangement' ? 'in' : exitingSurface === 'arrangement' ? 'out' : undefined}
-        songNodeId={songNodeId}
-        onOpenSettings={() => setShowSettings(true)}
-      />
-      <PianoRollSurfaceHost
-        active={surface === 'pianoroll'}
-        visible={surface === 'pianoroll' || exitingSurface === 'pianoroll'}
-        transition={surface === 'pianoroll' ? 'in' : exitingSurface === 'pianoroll' ? 'out' : undefined}
-      />
+      <Suspense fallback={<SurfacePending surface="arrangement" visible={surface === 'arrangement'} />}>
+        <ArrangementSurface
+          active={surface === 'arrangement'}
+          visible={surface === 'arrangement' || exitingSurface === 'arrangement'}
+          transition={surface === 'arrangement' ? 'in' : exitingSurface === 'arrangement' ? 'out' : undefined}
+          songNodeId={songNodeId}
+          onOpenSettings={() => setShowSettings(true)}
+        />
+      </Suspense>
+      <Suspense fallback={<SurfacePending surface="pianoroll" visible={surface === 'pianoroll'} />}>
+        <PianoRollSurfaceHost
+          active={surface === 'pianoroll'}
+          visible={surface === 'pianoroll' || exitingSurface === 'pianoroll'}
+          transition={surface === 'pianoroll' ? 'in' : exitingSurface === 'pianoroll' ? 'out' : undefined}
+        />
+      </Suspense>
 
       {studioOpened && (
         <Suspense fallback={null}>

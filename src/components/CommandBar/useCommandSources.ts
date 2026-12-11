@@ -21,7 +21,7 @@ import { seedPaletteLearning } from "../../store/paletteLearningSeed";
 import { useAiLearningStore } from "../../store/aiLearningStore";
 import { getInvoke } from "../../ai/tauri";
 import { useEditingContextStore } from "../../store/editingContextStore";
-import { applyPianoRollQuantize } from "../PianoRoll";
+import { applyPianoRollQuantize } from "../PianoRoll/actions";
 import { useUiViewStore } from "../../store/uiViewStore";
 import { requestNewProject } from "../Shell/newProjectDialog";
 
