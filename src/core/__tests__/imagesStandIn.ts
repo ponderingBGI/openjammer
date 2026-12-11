@@ -118,22 +118,23 @@ export function landscape(words: string, width: number, height: number): Uint8Ar
     return rgba;
 }
 
-function body(request: IncomingMessage): Promise<string> {
+function body(request: IncomingMessage): Promise<Buffer> {
     return new Promise((resolve) => {
         const pieces: Buffer[] = [];
         request.on('data', (piece: Buffer) => pieces.push(piece));
-        request.on('end', () => resolve(Buffer.concat(pieces).toString('latin1')));
+        request.on('end', () => resolve(Buffer.concat(pieces)));
     });
 }
 
-/** The text fields of a multipart form, and how many files named `image[]` or `image` it holds. */
-function formFields(text: string): Record<string, unknown> {
+/** The text fields of a multipart form, and how many files named `image[]` or `image` it holds.
+ *  The form is split as bytes (a file part is not text); each text field is read as UTF-8, as the worker writes it. */
+function formFields(form: Buffer): Record<string, unknown> {
     const fields: Record<string, unknown> = { images: 0 };
-    for (const part of text.split(/\r\n--[^\r\n]*/)) {
+    for (const part of form.toString('latin1').split(/\r\n--[^\r\n]*/)) {
         const named = /name="([^"]+)"(; filename="[^"]*")?/.exec(part);
         if (!named) continue;
         if (named[2]) fields.images = (fields.images as number) + 1;
-        else fields[named[1]!] = part.slice(part.indexOf('\r\n\r\n') + 4);
+        else fields[named[1]!] = Buffer.from(part.slice(part.indexOf('\r\n\r\n') + 4), 'latin1').toString('utf8');
     }
     return fields;
 }
@@ -150,8 +151,8 @@ export async function startImagesStandIn(options: { delayMs?: number } = {}): Pr
         keys.push(request.headers.authorization ?? null);
         const edit = request.url === '/v1/images/edits';
         if (request.method !== 'POST' || (request.url !== '/v1/images/generations' && !edit)) return send(404, { error: { message: 'not here' } });
-        const text = await body(request);
-        const json = edit ? formFields(text) : JSON.parse(text || '{}') as Record<string, unknown>;
+        const sent = await body(request);
+        const json = edit ? formFields(sent) : JSON.parse(sent.toString('utf8') || '{}') as Record<string, unknown>;
         seen.push(json);
         if (options.delayMs) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
         if (request.headers.authorization !== 'Bearer sk-test') return send(401, { error: { message: 'Incorrect API key provided.', type: 'invalid_request_error' } });
