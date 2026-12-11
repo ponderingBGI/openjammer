@@ -117,7 +117,8 @@ test.describe('@perf J8 Long Set on the core', () => {
         await testInfo.attach('J8 frame statistics', { path: summaryPath, contentType: 'application/json' });
 
         const frameDetails = (label: string, stats: FrameStats) => `${label}: marker=${stats.marker}, frames=${stats.frameCount}, p95=${stats.p95Ms}ms, max=${stats.maxMs}ms, dropped=${stats.droppedFrames}`;
-        expectAtMost(coldOpenMs, 'coldOpenMs', `Cold trace frames: ${cold.stats.frameCount}.`);
+        // Soft, so a slow cold open still fails the test without hiding what the phases below measured.
+        expect.soft(coldOpenMs, `coldOpenMs exceeded: ${coldOpenMs}ms > ${PERF_BUDGETS.coldOpenMs.limit}ms. Cold trace frames: ${cold.stats.frameCount}.\nBudget rationale: ${PERF_BUDGETS.coldOpenMs.rationale}`).toBeLessThanOrEqual(PERF_BUDGETS.coldOpenMs.limit);
 
         // The doctrine's tight targets are not met yet (TODO(T4-known-J8-exceedance)), on either engine:
         // each one missed is said beside the result, and does not stop the test.
