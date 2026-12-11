@@ -333,36 +333,74 @@ export async function songBound(page: Page): Promise<boolean> {
     return isBound(await songProgress(page));
 }
 
+/** What {@link beforeDeadline} gives for work not done in its time. */
+const LATE = Symbol('late');
+
+/**
+ * `work`, or {@link LATE} if it is not done in `ms`. A look at the page has
+ * no timer of its own (`page.evaluate`, and a request to the engine, wait as
+ * long as the page does), so a wait with a deadline races each against it.
+ * Work left behind may still fail; nobody waits for it.
+ */
+async function beforeDeadline<T>(work: Promise<T>, ms: number): Promise<T | typeof LATE> {
+    work.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<typeof LATE>((resolve) => { timer = setTimeout(() => resolve(LATE), Math.max(0, ms)); });
+    try {
+        return await Promise.race([work, late]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** How long, past its deadline, a failed wait may still ask the engine how far it got. */
+const DIAGNOSIS_MS = 2_000;
+
 /**
  * Wait, at most `within` ms, until the core has bound every track
  * ({@link songBound}), and answer how long it took. If it does not, the
  * failure says how far the core got: the tracks whose nodes the patch holds,
- * and the tracks the engine's song holds. Keep `within` well inside what is
- * left of the test's time: a test timeout ends the wait with no word of it.
+ * and the tracks the engine's song holds. Each look at the page is raced
+ * against the deadline, so a look that never answers ends the wait in time
+ * with that word; a song bound only after `within` is a failure too; and
+ * asking the engine for the failure's numbers takes at most
+ * {@link DIAGNOSIS_MS} more.
  */
 export async function waitForSongBound(page: Page, within: number): Promise<number> {
     const started = Date.now();
+    const left = () => within - (Date.now() - started);
     const pauses = [100, 250, 500];
     let last: SongProgress = { shown: 0, bound: 0, held: null };
     let error: unknown = null;
+    let late = '';
     for (let i = 0; ; i++) {
         try {
-            last = await songProgress(page);
+            const look = await beforeDeadline(songProgress(page), left());
+            if (look === LATE) {
+                late = ' (a look at the page was still unanswered at the deadline)';
+                break;
+            }
+            last = look;
             error = null;
-            if (isBound(last)) return Date.now() - started;
+            if (isBound(last)) {
+                const took = Date.now() - started;
+                if (took <= within) return took;
+                late = ` (it held them ${(took / 1000).toFixed(1)} s after the wait began, past the deadline)`;
+                break;
+            }
         } catch (thrown) {
             // A page that is opening a project has no session yet: ask again.
             error = thrown;
         }
-        const left = within - (Date.now() - started);
-        if (left <= 0) break;
-        await page.waitForTimeout(Math.min(pauses[i] ?? 1000, left));
+        if (left() <= 0) break;
+        await page.waitForTimeout(Math.min(pauses[i] ?? 1000, left()));
     }
-    const held = last.held ?? await engineTrackCount(page).catch(() => null);
+    const asked = last.held ?? await beforeDeadline(engineTrackCount(page).catch(() => null), DIAGNOSIS_MS);
+    const held = asked === LATE ? null : asked;
     const why = error ? ` (the last look failed: ${error instanceof Error ? error.message : String(error)})` : '';
     throw new Error(`the engine did not hold the page's ${last.shown} tracks within ${within / 1000} s: `
         + `${last.bound} of ${last.shown} tracks had their nodes in the patch, `
-        + `and the song in the engine held ${held ?? 'an unknown number of'} tracks${why}`);
+        + `and the song in the engine held ${held ?? 'an unknown number of'} tracks${late}${why}`);
 }
 
 /**
