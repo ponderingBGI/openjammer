@@ -17,7 +17,7 @@ const flows = vi.hoisted(() => ({
 }));
 vi.mock('../../../core/corePhotos', async (original) => ({ ...(await original<typeof import('../../../core/corePhotos')>()), ...flows }));
 
-import { resetHints } from '@openjammer/oj-ui';
+import { getHintState, resetHints } from '@openjammer/oj-ui';
 import StudioSurface from '../StudioSurface';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { CoreValueHub } from '../../../core/coreValues';
@@ -330,6 +330,22 @@ describe('Studio on a generator', () => {
         expect(setInput).toHaveBeenCalledTimes(1);
         expect(document.querySelector('.studio [data-picture-failure="failed"]')).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Make' })).toBeTruthy();
+    });
+
+    it('a pill pointed at and then replaced takes its bubble with it (no old reason beside the new pill)', async () => {
+        await studio(PATCH);
+        const fail = (reason: string) => act(() => notices.forEach((listener) => listener({ level: 'failed', text: `node 'codex' failed a job: the worker failed: ${reason}` })));
+        fail('the service said no');
+        const pill = document.querySelector<HTMLElement>('.studio [data-picture-failure="failed"]')!;
+        act(() => field().blur());
+        resetHints();
+        fireEvent.pointerEnter(pill, { pointerType: 'mouse' });
+        await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+        expect(getHintState().target?.hint).toBe('the service said no');
+        fail('not signed in: run codex login');
+        await settle();
+        expect(document.querySelector('.studio [data-picture-failure="signin"]')).toBeTruthy();
+        expect(getHintState().shown).toBe(false);
     });
 
     it('the generator mark swaps the kind in place, keeping the words', async () => {

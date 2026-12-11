@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Hint, IconButton, IconCheck, Menu, MenuItem, StatusPill } from '@openjammer/oj-ui';
+import { Button, dismissHint, getHintState, Hint, IconButton, IconCheck, Menu, MenuItem, StatusPill } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -82,7 +82,15 @@ export function FailurePill({ failure, nodeId }: { failure: Failure; nodeId: str
 /** The one pill over the picture: making with the seconds, queued, or a failure. Nothing when there is nothing to say. */
 export function PictureStatus({ maker, label }: { maker: Pick<PictureMaker, 'busy' | 'queued' | 'job' | 'elapsed' | 'shownFailure'>; label: string }) {
     const { busy, queued, job, elapsed, shownFailure } = maker;
-    return <div className="core-picture-card__status" role="status" aria-live="polite">
+    // A pill pointed at and then replaced (Failed, then Not signed in) says no leave: its bubble
+    // would stay with the old reason. When the pill changes, its bubble (or one whose element is gone) goes.
+    const pill = busy ? (queued ? 'queued' : 'busy') : shownFailure ? `${shownFailure.kind}:${shownFailure.reason}` : '';
+    const box = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const at = getHintState().target?.element;
+        if (at && (!at.isConnected || box.current?.contains(at))) dismissHint();
+    }, [pill]);
+    return <div ref={box} className="core-picture-card__status" role="status" aria-live="polite">
         {busy && queued
             ? <StatusPill status="idle" hint={HINTS.pictureQueued} className="core-picture-card__pill" data-picture-busy="queued">
                 {HINTS.pictureQueued.hint}
