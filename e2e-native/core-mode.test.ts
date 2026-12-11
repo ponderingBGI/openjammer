@@ -127,6 +127,8 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
         await mkdir(join(home, 'config'), { recursive: true });
         await mkdir(join(home, 'Documents'), { recursive: true });
         await writeFile(join(home, 'config', 'user-dirs.dirs'), 'XDG_DOCUMENTS_DIR="$HOME/Documents"\n');
+        // The runner's own choice of engine is not the default this test is about.
+        const { OPENJAMMER_CORE: _runnerChoice, ...base } = process.env;
         const launch = async (env: Record<string, string>, args: string[] = []) => {
             await browser.quit();
             if (driver) {
@@ -136,7 +138,7 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
             driver = Bun.spawn(['tauri-driver'], {
                 cwd: root,
                 env: {
-                    ...process.env,
+                    ...base,
                     OJ_DEV_SKIP_PI: '1',
                     OPENJAMMER_CORE_DEVICE: 'null',
                     // A new person: their own home, so Documents is theirs.
