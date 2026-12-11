@@ -722,20 +722,21 @@ test.describe('W6-E2E §6 — navigation (core)', () => {
         /*
          * The hundred tracks as the engine holds them: the song's 43,402 ops go
          * as a dozen `song ops` requests (see the J8 core spec,
-         * e2e/perf/J8-long-set.core.spec.ts), in about 3 s. Then each track
-         * gets its nodes, one by one: 1,101 patch requests (`node`, `wire`), each
-         * answered before the next is asked, and after each the page's main
-         * thread does work that grows with the patch. Measured, from the fixture
-         * to every track bound, Chromium on a 4-core host at load 5: 15.3 and
-         * 15.5 s; with the main thread slowed 2x 28 s, 4x 48 s. Firefox and
-         * WebKit in CI (450d3ae) had not bound them 22 and 26 s after the
-         * fixture, when the 30 s test timeout ended them. So the wait has 90 s,
-         * a main thread six times slower than Chromium's here, and the test
+         * e2e/perf/J8-long-set.core.spec.ts), in about 1.5 s. Then each track
+         * gets its nodes: 1,101 patch requests (`node`, `wire`), four asked
+         * ahead of their answers, the page following an edit's ops once when
+         * it settles. Measured, from the fixture to every track bound, Chromium
+         * on a 4-core host at load 2 to 3 (3 runs each): 3.1 to 3.3 s; with the
+         * main thread slowed 2x 4.6 to 5.5 s, 4x 10.0 to 11.2 s, 6x 13.7 to
+         * 17.4 s (before that change 10.5 s and 23 s, and 48 s at 4x). Firefox
+         * and WebKit in CI (450d3ae, before it) had not bound them 22 and 26 s
+         * after the fixture. So the wait has 60 s, three times what a main
+         * thread six times slower than Chromium's here took, and the test
          * 120 s; a wait that runs out says how many tracks were bound.
          */
         test.setTimeout(120_000);
         const errors = collectPageErrors(page);
-        await loadCoreFixture(page, 'hundredTracks', { within: 90_000 });
+        await loadCoreFixture(page, 'hundredTracks', { within: 60_000 });
         await page.evaluate(() => {
             const scroll = document.querySelector<HTMLElement>('.arrangement-scroll')!;
             scroll.scrollTop = scroll.scrollHeight / 2;
