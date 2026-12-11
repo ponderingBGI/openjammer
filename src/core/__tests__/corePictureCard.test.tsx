@@ -154,8 +154,8 @@ describe('the Picture card', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Generator: Images API' }));
         const menu = screen.getByRole('menu', { name: 'Generators' });
         expect(within(menu).getByText('ComfyUI')).toBeTruthy();
-        // ComfyUI and ChatGPT are not allowed on this computer yet.
-        expect(within(menu).getAllByText('Not allowed')).toHaveLength(2);
+        // ComfyUI, ChatGPT and Gemini are not allowed on this computer yet.
+        expect(within(menu).getAllByText('Not allowed')).toHaveLength(3);
         fireEvent.click(within(menu).getByText('ComfyUI'));
         expect(swapKind).toHaveBeenCalledWith('gen', 'picture.comfyui', 'Change generator');
         const pill = await screen.findByRole('button', { name: 'gen: Not allowed yet' });
@@ -242,6 +242,33 @@ describe('the Picture card', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Make' }));
         expect(setInput).toHaveBeenCalledWith('gen', 'take', '8', 'Another take');
     });
+
+    it('works for picture.banana: Gemini in the mark, shape as text, model and wait under More', async () => {
+        await card(['node gen picture.banana prompt="a sailboat" take=2']);
+        const mark = screen.getByRole('button', { name: 'Generator: Gemini' });
+        expect(mark.getAttribute('data-generator')).toBe('picture.banana');
+        // The three shapes, set as the text the kind takes.
+        expect(within(screen.getByRole('group', { name: 'Shape' })).getAllByRole('button').map((button) => button.getAttribute('data-shape'))).toEqual(['square', 'wide', 'tall']);
+        fireEvent.click(screen.getByRole('button', { name: 'Tall' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        expect(setInput).toHaveBeenCalledWith('gen', 'shape', '"tall"', 'Make picture', {});
+        // Model and wait are under More, nothing else.
+        expect(screen.queryByRole('textbox', { name: 'gen model' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
+        const more = document.querySelector<HTMLElement>('[data-picture-more]')!;
+        expect(within(more).getByRole('textbox', { name: 'gen model' })).toBeTruthy();
+        expect(more.textContent).toMatch(/wait/i);
+        expect(within(more).queryByRole('textbox', { name: 'gen prompt' })).toBeNull();
+        expect(more.textContent).not.toMatch(/image|shape|take/i);
+        // The mark lists every generator, this one chosen; the others swap in place.
+        fireEvent.click(mark);
+        const menu = screen.getByRole('menu', { name: 'Generators' });
+        expect(within(menu).getAllByRole('menuitem').map((item) => item.getAttribute('data-generator-choice'))).toEqual(['picture.codex', 'picture.comfyui', 'picture.banana', 'picture.openai']);
+        expect(within(menu).getByRole('menuitem', { current: true }).getAttribute('data-generator-choice')).toBe('picture.banana');
+        fireEvent.click(within(menu).getByText('ChatGPT'));
+        expect(swapKind).toHaveBeenCalledWith('gen', 'picture.codex', 'Change generator');
+    });
+
 });
 
 describe('a picture that nothing says changed', () => {
