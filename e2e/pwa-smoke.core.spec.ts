@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { assertAudiblePeak, decodeWav } from './helpers/audio';
-import { CORE_PAGE, loudness, needsPageCore, noFilesWarnings, openCoreStarter, pageCoreReady, touchPage } from './journeys/coreSupport';
+import { CORE_PAGE, listenForAudioWords, loudness, needsPageCore, noFilesWarnings, openCoreStarter, pageCoreReady, touchPage } from './journeys/coreSupport';
 
 /**
  * `pwa-smoke.spec.ts` on the new core, in a page: the production bundle
@@ -53,6 +53,7 @@ test.describe('PWA shell on the core', () => {
         });
         const pageErrors: string[] = [];
         page.on('pageerror', (error) => pageErrors.push(error.stack ?? error.message));
+        listenForAudioWords(page);
         await page.goto(CORE_PAGE);
         await pageCoreReady(page);
         const allowed = [...WARN_ALLOWLIST, ...(await noFilesWarnings(page))];

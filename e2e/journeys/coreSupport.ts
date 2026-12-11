@@ -109,6 +109,7 @@ export interface CoreBootOptions extends BootOptions {
  */
 export async function bootCore(page: Page, options: CoreBootOptions = {}): Promise<void> {
     const { skipOnboarding = true, firstRun = false, project = 'empty' } = options;
+    listenForAudioWords(page);
     if (!firstRun) {
         await page.addInitScript(() => {
             try {
@@ -128,12 +129,72 @@ export async function bootCore(page: Page, options: CoreBootOptions = {}): Promi
     await touchPage(page);
 }
 
+/** What the browser said about audio, per page, for a touch that did not start it. */
+const audioSaid = new WeakMap<Page, string[]>();
+
+/** Keep what the browser says about audio and autoplay from now on, to explain a touch that did not start the sound. */
+export function listenForAudioWords(page: Page): void {
+    if (audioSaid.has(page)) return;
+    const said: string[] = [];
+    audioSaid.set(page, said);
+    page.on('console', (message) => {
+        if (/audio|autoplay|gesture|activation/i.test(message.text()) && said.length < 20) said.push(`${message.type()}: ${message.text()}`);
+    });
+}
+
 /** A person's first touch: a click on the top bar, where nothing is. It lets the page's sound start. */
 export async function touchPage(page: Page): Promise<void> {
     const bar = await page.locator('.oj-topbar').boundingBox();
     if (!bar) throw new Error('No top bar');
+    // What the touch was made of, as the page saw it: a touch that does not start the sound says why.
+    await page.evaluate(() => {
+        const seen: string[] = [];
+        (window as unknown as { __ojTouchSeen: string[] }).__ojTouchSeen = seen;
+        for (const name of ['pointerdown', 'mousedown', 'pointerup', 'click']) {
+            window.addEventListener(name, (event) => {
+                const active = (navigator as unknown as { userActivation?: { isActive: boolean } }).userActivation?.isActive;
+                seen.push(`${name}${event.isTrusted ? '' : ' (untrusted)'}${'pointerType' in event ? ` ${(event as PointerEvent).pointerType}` : ''} active=${active ?? '?'}`);
+            }, { capture: true, once: true });
+        }
+    });
     await page.mouse.click(bar.x + bar.width * 0.3, bar.y + bar.height / 2);
-    await expect(page.getByTestId('core-audio')).toHaveAttribute('data-state', 'ok', { timeout: 10_000 });
+    try {
+        await expect(page.getByTestId('core-audio')).toHaveAttribute('data-state', 'ok', { timeout: 10_000 });
+    } catch (error) {
+        throw new Error(`the page's sound did not start on a touch: ${JSON.stringify(await whyNoSound(page))}\n${(error as Error).message}`);
+    }
+}
+
+/** The page's audio as the browser has it: for a touch that did not start the sound. */
+async function whyNoSound(page: Page): Promise<Record<string, unknown>> {
+    const inPage = await page
+        .evaluate(async () => {
+            const context = (window as unknown as { __ojWebCore?: { context: AudioContext } }).__ojWebCore?.context;
+            const activation = (navigator as unknown as { userActivation?: { hasBeenActive: boolean; isActive: boolean } }).userActivation;
+            if (!context) return { context: 'none' };
+            const time = context.currentTime;
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            const resumed = await Promise.race([
+                context.resume().then(
+                    () => 'resolved',
+                    (error: unknown) => `rejected: ${String(error)}`,
+                ),
+                new Promise<string>((resolve) => setTimeout(() => resolve('pending after 2 s'), 2_000)),
+            ]);
+            return {
+                state: context.state,
+                currentTimeMoved: context.currentTime !== time,
+                sampleRate: context.sampleRate,
+                baseLatency: context.baseLatency,
+                outputLatency: (context as AudioContext & { outputLatency?: number }).outputLatency,
+                hasBeenActive: activation?.hasBeenActive,
+                touch: (window as unknown as { __ojTouchSeen?: string[] }).__ojTouchSeen,
+                resumeNow: resumed,
+                stateAfter: context.state,
+            };
+        })
+        .catch((error: unknown) => ({ evaluate: String(error) }));
+    return { browser: page.context().browser()?.browserType().name(), ...inPage, said: audioSaid.get(page) ?? 'not listened' };
 }
 
 /** The journeys' name for the same boot. */
@@ -278,6 +339,7 @@ async function emptyThePatch(page: Page): Promise<void> {
 
 /** A genuinely new visitor on the core, on an empty project, the first run up. */
 export async function bootCoreFirstRun(page: Page): Promise<void> {
+    listenForAudioWords(page);
     await page.goto(CORE_PAGE);
     await pageCoreReady(page);
     // The first run opens over an empty project, which a page that keeps no files cannot make.
