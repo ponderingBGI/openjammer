@@ -791,6 +791,10 @@ struct Service {
     /// so that a page drawing its takes again does not read and hash each
     /// file again on the engine's thread. Bounded (see `Service::pixels`).
     thumbs: std::cell::RefCell<HashMap<([u8; 32], u32), String>>,
+    /// The hashes `hash <node.port>` last made, by the bytes they were made
+    /// of (held, so that bytes freed and made again are never taken for
+    /// them): an output asked again is not hashed again. At most four.
+    hashes: std::cell::RefCell<Vec<(oj_core::Blob, [u8; 32])>>,
     /// For each node whose job runs, what clients were last told of how far
     /// it is and when, and whether a newer word waits to be told.
     job_told: HashMap<String, JobTold>,
@@ -1120,6 +1124,7 @@ pub fn serve(
         kept_pictures: std::sync::mpsc::channel(),
         keeping_results: 0,
         thumbs: Default::default(),
+        hashes: Default::default(),
         job_told: HashMap::new(),
         allowed,
         allowed_at,
@@ -4923,6 +4928,7 @@ impl Service {
             }
             ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),
             ["pixels", port, most] => self.pixels(port, Some(most)).map(|line| vec![line]),
+            ["hash", port] => self.hash_of(port).map(|line| vec![line]),
             ["cancel", node] => self.cancel_job(node),
             ["cancel", ..] => Err(vec![
                 "expected: cancel <node>, the node whose job to stop".to_string(),
@@ -6589,6 +6595,34 @@ impl Service {
             thumbs.insert((hash, most), said.clone());
         }
         Ok(said)
+    }
+
+    /// `hash <node.port> <sha256>`: the hash of the bytes a picture, text or
+    /// bytes output holds now, as a result's line names an input it came
+    /// from (`picture:<hash>:...`), or `-` when it holds none. A client
+    /// compares it with a take's input to know that going back costs nothing.
+    fn hash_of(&self, port: &str) -> Result<String, Vec<String>> {
+        let (slot, ty) = self.output(port)?;
+        let engine = self.player.engine();
+        let Some(blob) = engine.blob(slot) else {
+            return Err(vec![format!("{port} has the type '{ty}', not bytes")]);
+        };
+        if blob.is_empty() {
+            return Ok(format!("hash {port} -"));
+        }
+        let mut known = self.hashes.borrow_mut();
+        let hash = match known.iter().find(|(held, _)| Arc::ptr_eq(held, blob)) {
+            Some((_, hash)) => *hash,
+            None => {
+                let hash = crate::hash::of(blob);
+                if known.len() >= 4 {
+                    known.remove(0);
+                }
+                known.push((blob.clone(), hash));
+                hash
+            }
+        };
+        Ok(format!("hash {port} {}", crate::hash::hex(&hash)))
     }
 
     /// What an output holds now, as it is written in a `value` line.

@@ -1478,6 +1478,61 @@ fn a_photo_kept_beside_the_patch_is_a_reference_and_every_take_can_be_brought_ba
 }
 
 #[test]
+fn hash_names_what_an_output_holds_now_as_a_take_names_its_input() {
+    let place = Place::new("hash-serve");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    let patch = place.write(
+        "p.oj",
+        "node up test.paint prompt=\"hill\" pause=0.05\n\
+         node gen test.paint prompt=\"boat\" pause=0.05\n\
+         wire up.picture -> gen.image\nnode lone picture.file\n",
+    );
+    let serving = Serving::start(&place, &patch);
+    let take = || {
+        let out = serving.tell(&place, "results gen 1").out;
+        out.lines()
+            .find(|l| l.starts_with("result gen ") && l.contains("from a picture"))
+            .map(str::to_string)
+    };
+    until("a take of gen made from up's picture", || take().is_some());
+    let line = take().unwrap();
+    let was = line
+        .split(" in.image=picture:")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .to_string();
+    // The picture up holds now is the one gen's take was made from, exactly.
+    let now = serving.tell(&place, "hash up.picture");
+    assert!(now.ok, "{}", now.err);
+    assert_eq!(now.out.lines().next().unwrap(), format!("hash up.picture {was}"));
+    // A text output: the hash of its words.
+    let said = serving.tell(&place, "hash gen.said").out;
+    let words = line
+        .split(" out.said=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    assert_eq!(
+        said.lines().next().unwrap(),
+        format!("hash gen.said {}", sha256_hex(words.as_bytes()))
+    );
+    // Asked again, the same.
+    let again = serving.tell(&place, "hash up.picture").out;
+    assert_eq!(again.lines().next().unwrap(), format!("hash up.picture {was}"));
+    // A picture never made is none; a number is refused.
+    let lone = serving.tell(&place, "hash lone.picture");
+    assert!(lone.ok, "{}", lone.err);
+    assert_eq!(lone.out.lines().next().unwrap(), "hash lone.picture -");
+    let busy = serving.tell(&place, "hash gen.busy");
+    assert!(!busy.ok, "{}", busy.out);
+}
+
+#[test]
 fn a_job_waits_for_the_bytes_of_a_photo_that_are_not_here_yet_and_runs_once_they_come() {
     let place = Place::new("photo-late");
     assert!(place.oj(&["grant", "test.paint"]).ok);
