@@ -22,6 +22,7 @@
 // design exists to avoid (Bun's proc.kill() ignores the signal and force-kills
 // only the immediate child). agents.md: "fallbacks only at edges we don't own".
 
+import { existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { tier1Summary } from './lib/prereqs';
 
@@ -102,7 +103,20 @@ async function nativeDev(rawArgs: string[]): Promise<number> {
     });
     if (coreCode !== 0) {
       process.stdout.write('[core] the build failed — continuing; the window will say the engine is missing.\n');
+    } else if (opts.pluginHost === 'juce') {
+      // VST3/AU in the core's own plugin host: a second build, so that when the
+      // JUCE build cannot be made here the CLAP host just built stays in place.
+      process.stdout.write('[core] building oj-plughost with JUCE (VST3/AU)…\n');
+      const juceCode = await spawnInherited(coreJuceBuildCommand(), {
+        notFoundHint: 'is Rust installed? run `bun run oj setup`.',
+      });
+      if (juceCode !== 0) {
+        process.stdout.write('[core] the JUCE build failed — continuing with CLAP plugins only.\n');
+      }
     }
+    // A release app does not look in core/target (it is not a development
+    // build there): name the core just built for it.
+    Object.assign(process.env, releaseCoreEnv(opts.passthrough, process.env, existsSync));
   }
 
   // 3. Select the native engine transport (explicit value wins, mirroring
@@ -278,6 +292,39 @@ export function coreBuildCommand(): string[] {
     '-p', 'oj', '-p', 'oj-plughost',
     '--features', 'oj/cpal,oj/midir',
   ];
+}
+
+/** The core's plugin host again, with JUCE for VST3 and AU (`bun native --all`). */
+export function coreJuceBuildCommand(): string[] {
+  return [
+    'cargo', 'build',
+    '--manifest-path', join(ROOT, 'core', 'Cargo.toml'),
+    '--target-dir', join(ROOT, 'core', 'target'),
+    '-p', 'oj-plughost',
+    '--features', 'oj-plughost/juce',
+  ];
+}
+
+/**
+ * The environment that points a release app (`--release`, `-r`) at the core
+ * built in `core/target/debug`: a release build only finds an installed core
+ * (src-tauri/src/core_engine/locate.rs, `dev_core`). What the person already
+ * set wins, and nothing is named that is not there.
+ */
+export function releaseCoreEnv(
+  args: string[],
+  env: Record<string, string | undefined>,
+  exists: (path: string) => boolean,
+): Record<string, string> {
+  // Tauri's own flags, then after `--` cargo's (which may say `--release`
+  // too), then after a second `--` the app's.
+  const first = args.indexOf('--');
+  const second = first === -1 ? -1 : args.indexOf('--', first + 1);
+  const build = second === -1 ? args : args.slice(0, second);
+  if (!build.some((a) => a === '--release' || a === '-r')) return {};
+  const oj = join(ROOT, 'core', 'target', 'debug', process.platform === 'win32' ? 'oj.exe' : 'oj');
+  if (env.OPENJAMMER_OJ || !exists(oj)) return {};
+  return env.OJ_HOME ? { OPENJAMMER_OJ: oj } : { OPENJAMMER_OJ: oj, OJ_HOME: join(ROOT, 'core') };
 }
 
 function isHelpLike(args: string[]): boolean {
