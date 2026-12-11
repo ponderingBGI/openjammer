@@ -49,6 +49,9 @@ pub struct CoreState {
     files: Option<locate::CoreFiles>,
     /// Why there is no engine (no `oj` found, no patch).
     unavailable: Option<String>,
+    /// Whether `oj` was found. It can be, and the core still not be made
+    /// ready (the shipped kinds could not be copied): that is not "missing".
+    found: bool,
     /// The file that remembers the project last served.
     remember: Option<PathBuf>,
     /// Where a new person's first project lives.
@@ -127,15 +130,16 @@ impl CoreState {
             (Some(supervisor), _) => supervisor.status(),
             // No program to start: nothing the page can retry, and never the
             // old engine in its place.
-            (None, None) => Stamped {
+            (None, None) if !self.found => Stamped {
                 seq: 0,
                 status: EngineStatus::Missing {
                     patch: String::new(),
                     reason,
                 },
             },
-            // The core is there but no patch could be served at launch.
-            (None, Some(_)) => Stamped {
+            // The core is there but could not be made ready, or no patch
+            // could be served at launch: the reason is said.
+            (None, _) => Stamped {
                 seq: 0,
                 status: EngineStatus::GaveUp {
                     patch: String::new(),
@@ -373,12 +377,13 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
     let on_status: OnStatus = Arc::new(move |status| {
         let _ = handle.emit(EVENT, status);
     });
-    let unavailable = |files: Option<locate::CoreFiles>, reason: String| {
+    let unavailable = |files: Option<locate::CoreFiles>, found: bool, reason: String| {
         tracing::error!(target: "core", "core mode has no engine: {reason}");
         CoreState {
             supervisor: Mutex::new(None),
             files,
             unavailable: Some(reason),
+            found,
             remember: remember_at.clone(),
             documents: documents.clone(),
             on_status: on_status.clone(),
@@ -389,7 +394,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
     };
     let mut files = match locate::find_core(&places) {
         Ok(files) => files,
-        Err(reason) => return unavailable(None, reason),
+        Err(reason) => return unavailable(None, false, reason),
     };
     // Installed kinds are read-only; `oj` keeps its builds beside them.
     let installed = places.resources.as_ref().map(|r| r.join("core"));
@@ -403,13 +408,13 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
             });
         match mirrored {
             Ok(home) => files.oj_home = Some(home),
-            Err(reason) => return unavailable(None, reason),
+            Err(reason) => return unavailable(None, true, reason),
         }
     }
     let patch = match first_patch(launch, remember_at.as_deref(), &documents) {
         Ok(patch) => patch,
         // The core is there: the person can still pick a project.
-        Err(reason) => return unavailable(Some(files), reason),
+        Err(reason) => return unavailable(Some(files), true, reason),
     };
     tracing::info!(
         target: "core",
@@ -421,6 +426,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
         supervisor: Mutex::new(None),
         files: Some(files),
         unavailable: None,
+        found: true,
         remember: remember_at,
         documents,
         on_status,
@@ -1015,6 +1021,7 @@ mod tests {
             supervisor: Mutex::new(None),
             files: Some(files),
             unavailable,
+            found: true,
             remember: Some(dir.join("config/core-last-project")),
             documents: dir.join("Documents"),
             on_status: Arc::new(|_| {}),
@@ -1116,6 +1123,7 @@ mod tests {
             supervisor: Mutex::new(None),
             files: None,
             unavailable: Some(reason.clone()),
+            found: false,
             remember: Some(dir.join("config/core-last-project")),
             documents: dir.join("Documents"),
             on_status: Arc::new(|_| {}),
@@ -1143,6 +1151,40 @@ mod tests {
         assert!(state.supervisor().is_none());
         assert!(!dir.join("Documents").exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_core_found_but_not_made_ready_says_why_and_is_not_missing() {
+        let dir = process::tests::scratch("unready");
+        // `oj` was found, but the shipped kinds could not be copied.
+        let reason = "cannot copy the shipped kinds: No space left on device".to_string();
+        let state = CoreState {
+            supervisor: Mutex::new(None),
+            files: None,
+            unavailable: Some(reason.clone()),
+            found: true,
+            remember: Some(dir.join("config/core-last-project")),
+            documents: dir.join("Documents"),
+            on_status: Arc::new(|_| {}),
+            policy: Policy::default(),
+            device: None,
+            audio: None,
+        };
+        assert_eq!(
+            state.status().status,
+            EngineStatus::GaveUp {
+                patch: String::new(),
+                attempts: 0,
+                reason: reason.clone(),
+                safe: false,
+            }
+        );
+        assert!(!state.in_use());
+        // Still nothing to start without the core made ready.
+        assert_eq!(state.restart(false), Err(reason.clone()));
+        assert!(state.switch(dir.join("set.oj")).is_err());
+        assert!(state.supervisor().is_none());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
