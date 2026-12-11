@@ -1055,3 +1055,31 @@ fn a_second_ctrl_c_kills_a_worker_that_does_not_stop_and_says_stopped() {
         "a worker is left"
     );
 }
+
+#[test]
+fn make_clears_only_the_files_it_writes() {
+    let place = Place::new("clears");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    // Files under the names of the job's own ports that `oj make` never
+    // writes (`busy`, `progress`) or not with these endings.
+    let others = [
+        "busy.txt",
+        "progress.txt",
+        "picture.txt",
+        "said.png",
+        "said.bin",
+    ];
+    for name in others {
+        place.write(&format!("o/{name}"), "theirs");
+    }
+    let ran = place.oj(&["make", "test.paint", "prompt=x", "pause=0", "--out", "o"]);
+    assert!(ran.ok, "{} {}", ran.out, ran.err);
+    assert!(place.dir.join("o/picture.png").exists());
+    let ran = place.oj(&["make", "test.paint", "prompt=fail", "--out", "o"]);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(!place.dir.join("o/picture.png").exists());
+    for name in others {
+        let left = std::fs::read_to_string(place.dir.join("o").join(name));
+        assert_eq!(left.ok().as_deref(), Some("theirs"), "{name} was removed");
+    }
+}

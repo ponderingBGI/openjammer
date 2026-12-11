@@ -352,6 +352,13 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     let mut written = Vec::new();
     let mut problems = Vec::new();
     let mut unwritten = false;
+    // The outputs `oj make` writes: those the kind declares (a job's `busy`
+    // and `progress` are not), and only values.
+    let declared = match spec.job {
+        true => spec.outs.len().saturating_sub(2),
+        false => spec.outs.len(),
+    };
+    let made = &spec.outs[..declared];
     for (node, take) in &nodes {
         // What a node gave is kept only when every job in it ran or was
         // answered: a job that failed or was stopped made nothing.
@@ -365,7 +372,7 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
         };
         // What an earlier run left there under these names is not taken
         // for what this run made.
-        clear_outputs(&folder, &spec.outs);
+        clear_outputs(&folder, made);
         if let Some((job, outcome)) = unfinished {
             problems.push(format!(
                 "nothing of {node} was written: the job of {job} {}",
@@ -377,11 +384,7 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
             continue;
         }
         let engine = player.engine();
-        let declared = match spec.job {
-            true => spec.outs.len().saturating_sub(2),
-            false => spec.outs.len(),
-        };
-        for port in &spec.outs[..declared] {
+        for port in made {
             if port.flow != oj_core::Flow::Value {
                 problems.push(format!(
                     "{node}.{}: a {:?} output is not kept as a file by oj make",
@@ -670,11 +673,18 @@ fn fresh_beside(folder: &Path) -> PathBuf {
 }
 
 /// Remove the files `oj make` writes for these outputs from `folder`, as
-/// an earlier run left them: `<port>.png`, `.txt`, `.wav`, `.flac`, `.bin`.
-/// A link there is removed, not what it leads to.
+/// an earlier run left them, and no other: `<port>.png` for a picture,
+/// `.txt` for a number, a colour or a text, `.wav`, `.flac` or `.bin` for
+/// bytes (as [`write_output`] names them). A link there is removed, not
+/// what it leads to.
 fn clear_outputs(folder: &Path, outs: &[oj_core::PortSpec]) {
-    for port in outs {
-        for ending in ["png", "txt", "wav", "flac", "bin"] {
+    for port in outs.iter().filter(|p| p.flow == oj_core::Flow::Value) {
+        let endings: &[&str] = match port.ty.as_str() {
+            "picture" => &["png"],
+            "number" | "colour" | "text" => &["txt"],
+            _ => &["wav", "flac", "bin"],
+        };
+        for ending in endings {
             let file = folder.join(format!("{}.{ending}", port.name));
             if std::fs::symlink_metadata(&file).is_ok_and(|m| !m.is_dir()) {
                 let _ = std::fs::remove_file(&file);
