@@ -1203,6 +1203,21 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_file_is_refused_in_a_page_with_one_clear_line() {
+        let mut s = Session::new();
+        let manifest = include_str!("../../oj/host/picture.file/kind.oj");
+        assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
+        assert_eq!(s.say("load\nnode photo picture.file", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        block(&mut s);
+        assert_eq!(
+            s.say("told", 0),
+            "failed node 'photo' was silenced: a picture from a file is read by the engine on a \
+             computer: a page does not read picture files yet\nok"
+        );
+    }
+
+    #[test]
     fn a_module_that_is_loaded_again_and_again_leaves_nothing_behind() {
         let mut s = Session::new();
         assert_eq!(s.say("kind\nkind t.one\nout value value", 0), "ok");

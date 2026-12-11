@@ -922,6 +922,40 @@ fn a_flood_of_requests_does_not_starve_the_sound() {
 }
 
 #[test]
+fn a_client_that_asks_for_long_answers_and_never_reads_is_let_go() {
+    let scratch = Scratch::new("asks-ahead");
+    let patch = scratch.write("p.oj", PLAYED);
+    let serving = Serving::start(&patch, &["--device", "null", "--latency", "40"]);
+    // Far more than its answers fit in, and none of them read: its
+    // requests wait, and past what may wait it is let go.
+    let (read, mut write) = oj::serve::connect(Path::new(&patch)).unwrap();
+    let _ = write.write_all("kinds\n".repeat(5000).as_bytes());
+    let _ = write.flush();
+    std::thread::sleep(Duration::from_millis(500));
+    // Read now: what was written to it comes, then the end, long before
+    // the five thousand answers.
+    let (tx, ended) = mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        let answered = read
+            .lines()
+            .map_while(Result::ok)
+            .filter(|l| l == "ok")
+            .count();
+        let _ = tx.send(answered);
+    });
+    let answered = ended
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the engine let it go");
+    assert!(answered < 5000, "{answered}");
+    // The others are answered as before.
+    let mut client = Client::new(&patch);
+    assert!(client.ask("check").0);
+    drop(client);
+    serving.stop(&patch);
+}
+
+#[test]
 fn a_voice_is_one_key_on_one_channel_and_a_stolen_one_starts_quiet() {
     // It keeps a core busy: the tests that time the sound wait for it.
     let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());

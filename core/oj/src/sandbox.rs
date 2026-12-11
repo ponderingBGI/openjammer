@@ -151,6 +151,9 @@ enum Target {
     Plugin,
     /// `oj make`'s [`GIVEN_KIND`]: gives the picture it was handed.
     Given,
+    /// The host's `picture.file`: gives the picture a PNG or JPEG file it
+    /// is given holds (see [`crate::picture_file`]).
+    File,
     /// A node whose kind trapped. It outputs silence from then on.
     Faulted,
 }
@@ -241,17 +244,41 @@ pub struct JobRecord {
     pub seconds: f64,
     /// Whether it was answered from kept results instead of running.
     pub kept: bool,
+    /// Each picture input that a `picture.file` node gave: the input, that
+    /// node, and the hash of the file it read. Setting the node's `file`
+    /// to that blob again gives the same picture, so the result is found.
+    pub via: Vec<(String, String, [u8; 32])>,
+}
+
+/// A `picture.file` node: the file it was given and the picture it gives.
+struct FileNode {
+    /// The bytes it was last given.
+    given: Blob,
+    /// The hash of the file its picture was read from.
+    hash: Option<[u8; 32]>,
+    /// The picture it gives now, to know it again among a job's inputs.
+    picture: Blob,
+    /// The number of the read [`crate::picture_file::Reader`] does for it
+    /// now, or 0.
+    reading: u64,
+    /// What was made of its bytes (with their hash), to be given at the
+    /// node's next run.
+    ready: Option<([u8; 32], crate::picture_file::Made)>,
 }
 
 /// What happened to a job, as it happens. `node` is the node as the
 /// engine names it, `kind` its kind and `version` the kind's version hash.
 #[derive(Clone, Debug)]
 pub enum JobNews {
-    /// It waits its turn: its kind's worker runs another node's job. Said
-    /// once, when it begins to wait (a served patch only).
+    /// It waits: its turn, while its kind's worker runs another node's
+    /// job (a served patch only); or the bytes of a `blob:` constant it is
+    /// made from, which are not here yet (`missing`). Said once, when it
+    /// begins to wait.
     Waiting {
         /// The node.
         node: String,
+        /// Whether it waits for bytes, not for its worker.
+        missing: bool,
     },
     /// A worker began it.
     Started {
@@ -324,6 +351,11 @@ const RESULTS_BYTES: usize = 256 << 20;
 pub struct Results {
     /// The folder results are also kept in, so that they outlive a run.
     pub dir: Option<PathBuf>,
+    /// The history beside a served patch (`<patch>.results`), asked when
+    /// neither memory nor [`Results::dir`] holds a result: a node's earlier
+    /// takes travel with the patch, so going back to one costs nothing on
+    /// another computer, or after the shared folder was cleared.
+    pub history: Option<PathBuf>,
     kept: HashMap<[u8; 32], Vec<Kept>>,
     /// The keys in the order they were taken in, and the bytes they hold.
     order: std::collections::VecDeque<[u8; 32]>,
@@ -332,43 +364,124 @@ pub struct Results {
     pub ran: usize,
     /// How many were answered from the results instead.
     pub reused: usize,
+    /// Reads and writes the folders beside the engine, in a served patch.
+    keeper: Option<Keeper>,
+    /// The keys being looked for in the folders now.
+    looking: HashSet<[u8; 32]>,
+    /// The keys the folders did not hold when they were looked for.
+    absent: HashSet<[u8; 32]>,
+    /// Keys made beside the engine since, by node and the number of the
+    /// ask (see [`Results::make_key`]).
+    keyed: Vec<(String, u64, [u8; 32])>,
+    /// Holds the thread before each key it makes, until told to go on: for
+    /// the tests, which make a key arrive late without timing it.
+    #[cfg(test)]
+    gate: Option<std::sync::mpsc::Receiver<()>>,
 }
 
 impl Results {
-    fn get(&mut self, key: &[u8; 32], types: &[&str]) -> Option<Vec<Kept>> {
+    /// The result kept under `key`, of these output types. In memory, it is
+    /// given at once. Otherwise the folders are read: at once for a render
+    /// or `oj make` (`live` false, they wait for jobs anyway), and beside
+    /// the engine in a served patch, which is never held up by a file:
+    /// there the answer is [`Found::Later`] until they have been read.
+    fn get(&mut self, key: &[u8; 32], types: &[&str], live: bool) -> Found {
         if let Some(kept) = self.kept.get(key) {
-            return Some(kept.clone());
+            return Found::Kept(kept.clone());
         }
-        // A file can be damaged or changed by hand, so it is checked like
-        // anything else from outside: a result that does not fit is not one.
-        let bytes = std::fs::read(self.dir.as_ref()?.join(hash::hex(key))).ok()?;
-        let mut rest = bytes.as_slice();
-        let mut kept = Vec::with_capacity(types.len());
-        for ty in types {
-            let (len, after) = rest.split_first_chunk::<8>()?;
-            let (body, after) = after.split_at_checked(u64::from_le_bytes(*len) as usize)?;
-            rest = after;
-            let floats = || {
-                let parts = body
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|b| f32::from_le_bytes(*b));
-                parts.filter(|v| v.is_finite()).collect::<Vec<f32>>()
+        if self.dir.is_none() && self.history.is_none() {
+            return Found::No;
+        }
+        if live {
+            self.settle();
+            if let Some(kept) = self.kept.get(key) {
+                return Found::Kept(kept.clone());
+            }
+            if self.absent.remove(key) {
+                return Found::No;
+            }
+            if self.looking.contains(key) {
+                return Found::Later;
+            }
+            self.start_keeper();
+            let types = types.iter().map(|t| t.to_string()).collect();
+            let task = Task::Look(*key, types, self.dir.clone(), self.history.clone());
+            if self
+                .keeper
+                .as_ref()
+                .is_some_and(|k| k.ask.send(task).is_ok())
+            {
+                self.looking.insert(*key);
+                return Found::Later;
+            }
+        }
+        match look(self.dir.as_deref(), self.history.as_deref(), key, types) {
+            Some(kept) => {
+                self.keep(*key, kept.clone());
+                Found::Kept(kept)
+            }
+            None => Found::No,
+        }
+    }
+
+    /// Take in what the folders were found to hold since.
+    fn settle(&mut self) {
+        let Some(keeper) = &self.keeper else {
+            return;
+        };
+        let answers: Vec<Answer> = keeper.answers.try_iter().collect();
+        for answer in answers {
+            let (key, found) = match answer {
+                Answer::Keyed(node, serial, key, found) => {
+                    self.keyed.push((node, serial, key));
+                    match found {
+                        Some(found) => (key, found),
+                        None => continue,
+                    }
+                }
+                Answer::Found(key, found) => {
+                    self.looking.remove(&key);
+                    (key, found)
+                }
             };
-            kept.push(match *ty {
-                "number" if body.len() == 4 => Kept::Number(*floats().first()?),
-                "colour" if body.len() == 16 => Kept::Colour(floats().try_into().ok()?),
-                "number" | "colour" => return None,
-                "text" if std::str::from_utf8(body).is_err() => return None,
-                "picture" if picture_size(body).is_none() => return None,
-                _ => Kept::Blob(Blob::from(body)),
-            });
+            match found {
+                // One already in memory is the same, and stays.
+                Some(kept) if !self.kept.contains_key(&key) => self.keep(key, kept),
+                Some(_) => {}
+                None => {
+                    // Asked again only after a job ran for it: bounded.
+                    if self.absent.len() >= 4096 {
+                        self.absent.clear();
+                    }
+                    self.absent.insert(key);
+                }
+            }
         }
-        rest.is_empty().then(|| {
-            self.keep(*key, kept.clone());
-            kept
-        })
+    }
+
+    /// Have a job's key made beside the engine, and its result looked for
+    /// (see [`Results::keyed`]). False when there is no thread for it.
+    fn make_key(&mut self, ask: KeyAsk) -> bool {
+        self.start_keeper();
+        let task = Task::Key(Box::new(ask), self.dir.clone(), self.history.clone());
+        self.keeper
+            .as_ref()
+            .is_some_and(|k| k.ask.send(task).is_ok())
+    }
+
+    /// Start the thread beside the engine, unless it runs already.
+    fn start_keeper(&mut self) {
+        if self.keeper.is_some() {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.keeper = Keeper::start(self.gate.take());
+        }
+        #[cfg(not(test))]
+        {
+            self.keeper = Keeper::start();
+        }
     }
 
     /// Hold a result in memory, and let go of the oldest ones when together
@@ -397,32 +510,198 @@ impl Results {
         }
     }
 
-    fn put(&mut self, key: [u8; 32], kept: Vec<Kept>) {
-        if let Some(dir) = &self.dir {
-            let mut bytes = Vec::new();
-            for item in &kept {
-                let body: Vec<u8> = match item {
-                    Kept::Number(v) => v.to_le_bytes().to_vec(),
-                    Kept::Colour(c) => c.iter().flat_map(|v| v.to_le_bytes()).collect(),
-                    Kept::Blob(blob) => blob.to_vec(),
-                };
-                bytes.extend_from_slice(&(body.len() as u64).to_le_bytes());
-                bytes.extend_from_slice(&body);
+    /// Keep a result that was just made: in memory, and in
+    /// [`Results::dir`] so that it outlives the run, written beside the
+    /// engine when `live`.
+    fn put(&mut self, key: [u8; 32], kept: Vec<Kept>, live: bool) {
+        self.absent.remove(&key);
+        if let Some(dir) = self.dir.clone() {
+            if live {
+                self.start_keeper();
             }
-            // Written beside its name and moved into place, so a reader
-            // never finds half a result. A result that cannot be written is
-            // only not kept.
-            let name = hash::hex(&key);
-            let beside = dir.join(format!("{name}.{}.tmp", std::process::id()));
-            let written = std::fs::create_dir_all(dir)
-                .and_then(|()| std::fs::write(&beside, bytes))
-                .and_then(|()| std::fs::rename(&beside, dir.join(name)));
-            if written.is_err() {
-                let _ = std::fs::remove_file(&beside);
+            let task = Task::Write(dir.clone(), key, kept.clone());
+            let handed = live
+                && self
+                    .keeper
+                    .as_ref()
+                    .is_some_and(|k| k.ask.send(task).is_ok());
+            if !handed {
+                write(&dir, &key, &kept);
             }
         }
         self.keep(key, kept);
     }
+}
+
+/// What the results hold for a key.
+enum Found {
+    /// This result.
+    Kept(Vec<Kept>),
+    /// None: the job runs.
+    No,
+    /// Not known yet: the folders are being read.
+    Later,
+}
+
+/// The key a job's result is kept under: a hash of its kind's version, the
+/// sample rate (a kind is told it, so a result may depend on it), and every
+/// input.
+fn job_key(identity: &[u8; 32], rate: f32, seen: &Seen) -> [u8; 32] {
+    key_of(identity, rate, &seen.numbers, &seen.blobs)
+}
+
+fn key_of(identity: &[u8; 32], rate: f32, numbers: &[u32], blobs: &[Blob]) -> [u8; 32] {
+    let mut key = hash::Sha256::default();
+    key.piece(identity);
+    key.update(&rate.to_le_bytes());
+    for number in numbers {
+        key.update(&number.to_le_bytes());
+    }
+    for blob in blobs {
+        key.piece(blob);
+    }
+    key.finish()
+}
+
+/// A job's key to be made beside the engine, and its result looked for in
+/// the folders (unless `look` is false). `serial` numbers the ask: the
+/// answer is taken only by the ask its node made last.
+struct KeyAsk {
+    node: String,
+    serial: u64,
+    identity: [u8; 32],
+    rate: f32,
+    numbers: Vec<u32>,
+    blobs: Vec<Blob>,
+    types: Vec<String>,
+    look: bool,
+}
+
+/// What [`Keeper`] is asked: make a job's key (and look for its result),
+/// look for a result (its key, its output types, the shared folder and the
+/// history), or write one into the folder.
+enum Task {
+    Key(Box<KeyAsk>, Option<PathBuf>, Option<PathBuf>),
+    Look([u8; 32], Vec<String>, Option<PathBuf>, Option<PathBuf>),
+    Write(PathBuf, [u8; 32], Vec<Kept>),
+}
+
+/// What [`Keeper`] answers: a job's key for its node and the number of its
+/// ask (with what the folders hold for it, when looked for), or what they
+/// hold for a key.
+enum Answer {
+    Keyed(String, u64, [u8; 32], Option<Option<Vec<Kept>>>),
+    Found([u8; 32], Option<Vec<Kept>>),
+}
+
+/// Reads and writes kept results on a thread of its own, for a served
+/// patch: a result's file can be hundreds of megabytes, and the engine's
+/// thread reads and writes no file.
+struct Keeper {
+    ask: std::sync::mpsc::Sender<Task>,
+    answers: std::sync::mpsc::Receiver<Answer>,
+}
+
+impl Keeper {
+    /// Start the thread. None when no thread can be made.
+    fn start(#[cfg(test)] gate: Option<std::sync::mpsc::Receiver<()>>) -> Option<Keeper> {
+        let (ask, asked) = std::sync::mpsc::channel::<Task>();
+        let (answer, answers) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("oj-results".to_string())
+            .spawn(move || {
+                for task in asked {
+                    let told = match task {
+                        Task::Key(ask, dir, history) => {
+                            #[cfg(test)]
+                            if let Some(gate) = &gate {
+                                let _ = gate.recv();
+                            }
+                            let key = key_of(&ask.identity, ask.rate, &ask.numbers, &ask.blobs);
+                            drop(ask.blobs);
+                            let types: Vec<&str> = ask.types.iter().map(String::as_str).collect();
+                            let found = (ask.look)
+                                .then(|| look(dir.as_deref(), history.as_deref(), &key, &types));
+                            answer.send(Answer::Keyed(ask.node, ask.serial, key, found))
+                        }
+                        Task::Look(key, types, dir, history) => {
+                            let types: Vec<&str> = types.iter().map(String::as_str).collect();
+                            let found = look(dir.as_deref(), history.as_deref(), &key, &types);
+                            answer.send(Answer::Found(key, found))
+                        }
+                        Task::Write(dir, key, kept) => {
+                            write(&dir, &key, &kept);
+                            Ok(())
+                        }
+                    };
+                    if told.is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Keeper { ask, answers })
+    }
+}
+
+/// The result kept under `key` in the shared folder `dir`, or else in the
+/// history beside the patch, of these output types; None when neither has
+/// one that fits.
+fn look(
+    dir: Option<&std::path::Path>,
+    history: Option<&std::path::Path>,
+    key: &[u8; 32],
+    types: &[&str],
+) -> Option<Vec<Kept>> {
+    // A file can be damaged or changed by hand, so it is checked like
+    // anything else from outside: a result that does not fit is not one.
+    let file = dir.map(|dir| dir.join(hash::hex(key)));
+    let Some(bytes) = file.and_then(|file| std::fs::read(file).ok()) else {
+        return crate::history::recall(history?, key, types);
+    };
+    let mut rest = bytes.as_slice();
+    let mut kept = Vec::with_capacity(types.len());
+    for ty in types {
+        let (len, after) = rest.split_first_chunk::<8>()?;
+        let (body, after) = after.split_at_checked(u64::from_le_bytes(*len) as usize)?;
+        rest = after;
+        let floats = || {
+            let parts = body
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b));
+            parts.filter(|v| v.is_finite()).collect::<Vec<f32>>()
+        };
+        kept.push(match *ty {
+            "number" if body.len() == 4 => Kept::Number(*floats().first()?),
+            "colour" if body.len() == 16 => Kept::Colour(floats().try_into().ok()?),
+            "number" | "colour" => return None,
+            "text" if std::str::from_utf8(body).is_err() => return None,
+            "picture" if picture_size(body).is_none() => return None,
+            _ => Kept::Blob(Blob::from(body)),
+        });
+    }
+    rest.is_empty().then_some(kept)
+}
+
+/// Write a result into the folder `dir` under its key. Written beside its
+/// name and moved into place, so a reader never finds half a result. A
+/// result that cannot be written is only not kept.
+fn write(dir: &std::path::Path, key: &[u8; 32], kept: &[Kept]) {
+    let mut bytes = Vec::new();
+    for item in kept {
+        let body: Vec<u8> = match item {
+            Kept::Number(v) => v.to_le_bytes().to_vec(),
+            Kept::Colour(c) => c.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            Kept::Blob(blob) => blob.to_vec(),
+        };
+        bytes.extend_from_slice(&(body.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(&body);
+    }
+    let file = dir.join(hash::hex(key));
+    let _ =
+        std::fs::create_dir_all(dir).and_then(|()| crate::blobs::write_beside(dir, &file, &bytes));
 }
 
 /// The sandbox: a [`Runner`] for the core's engine.
@@ -539,6 +818,29 @@ pub struct Sandbox {
     /// Nodes whose `busy` goes back to 0 at their next run: a job that
     /// waited was stopped.
     settle: HashSet<String>,
+    /// The `picture.file` nodes, by node.
+    files: HashMap<String, FileNode>,
+    /// Reads their files beside the engine, in a live sandbox; started
+    /// when a file is first given.
+    reader: Option<crate::picture_file::Reader>,
+    /// How many reads were asked of it: each read's number.
+    file_reads: u64,
+    /// For each job node, by its index: the inputs set to a `blob:`
+    /// constant that it or a node before it reads. A job is not asked
+    /// while one of them lacks its bytes (see [`Sandbox::lacks_bytes`]).
+    stored_before: Vec<Vec<Slot>>,
+    /// The jobs that wait for the bytes of a blob, by node.
+    lacking: HashSet<String>,
+    /// The key of each job node's inputs that is being made beside the
+    /// engine (see [`KeyAsk`]), by node, with the number of its ask and the
+    /// inputs it is made of. Only the answer to that ask is taken: one to
+    /// an earlier ask is for inputs the node had before.
+    keying: HashMap<String, (u64, Seen)>,
+    /// How many keys were asked for beside the engine: each ask's number.
+    key_asks: u64,
+    /// The keys made for jobs that are not answered yet, by node, with the
+    /// inputs they were made of: not hashed again meanwhile.
+    keys: HashMap<String, (Seen, [u8; 32])>,
 }
 
 impl Sandbox {
@@ -616,6 +918,14 @@ impl Sandbox {
             ended_badly: HashSet::new(),
             silenced: Vec::new(),
             settle: HashSet::new(),
+            files: HashMap::new(),
+            reader: None,
+            file_reads: 0,
+            stored_before: Vec::new(),
+            lacking: HashSet::new(),
+            keying: HashMap::new(),
+            key_asks: 0,
+            keys: HashMap::new(),
         })
     }
 
@@ -660,6 +970,7 @@ impl Sandbox {
                 (None, _) if id == "midi.in" => Target::Notes(crate::notes::Source::Midi),
                 (None, _) if id == "ctl.transport" => Target::Transport,
                 (None, _) if id == GIVEN_KIND => Target::Given,
+                (None, _) if id == "picture.file" => Target::File,
                 (None, _) if id == crate::timeline::TRACK_KIND => Target::Track(false),
                 (None, _) if found.plugin.is_some() => {
                     // A plugin is native code no sandbox holds. The cautious
@@ -796,6 +1107,11 @@ impl Sandbox {
             stays
         });
         self.seen.retain(|node, _| here.contains(node.as_str()));
+        self.files.retain(|node, _| here.contains(node.as_str()));
+        self.lacking.retain(|node| here.contains(node.as_str()));
+        self.keying.retain(|node, _| here.contains(node.as_str()));
+        self.keys.retain(|node, _| here.contains(node.as_str()));
+        self.stored_before = stored_before(program, &self.plan);
         self.kind_of = vec![String::new(); program.nodes.len()];
         self.job_ports.clear();
         for step in program.all_steps() {
@@ -1142,6 +1458,7 @@ impl Runner for Sandbox {
                 }
                 return;
             }
+            Target::File => return self.run_file(step, io),
             Target::Faulted => return silence(step, io),
         };
         if plan.job {
@@ -1454,9 +1771,9 @@ impl Sandbox {
                 port: port.name.clone(),
                 ty: port.ty.clone(),
                 bytes: match input.slot {
-                    Slot::Colour(_) => join(io.colour(input)).into_bytes(),
-                    Slot::Blob(_) => io.blob(input).to_vec(),
-                    _ => io.value(input).to_string().into_bytes(),
+                    Slot::Colour(_) => Blob::from(join(io.colour(input)).into_bytes()),
+                    Slot::Blob(_) => io.blob(input).clone(),
+                    _ => Blob::from(io.value(input).to_string().into_bytes()),
                 },
             })
             .collect()
@@ -1674,7 +1991,7 @@ impl Sandbox {
             .iter()
             .map(|slot| kept_of(*slot, io))
             .collect();
-        self.results.put(job.key, kept);
+        self.results.put(job.key, kept, self.live);
         self.results.ran += 1;
         Sandbox::own(step, io, false, 1.0);
         if self.heard() {
@@ -1684,6 +2001,7 @@ impl Sandbox {
                 kind: job.kind,
                 version,
                 key: job.key,
+                via: self.via(&job.inputs),
                 inputs: job.inputs,
                 outputs,
                 seconds,
@@ -1754,7 +2072,7 @@ impl Sandbox {
                         port.name
                     ));
                 }
-                _ => publish.push((*slot, Kept::Blob(Blob::from(item.bytes)))),
+                _ => publish.push((*slot, Kept::Blob(item.bytes))),
             }
         }
         Ok(publish)
@@ -1854,6 +2172,15 @@ impl Sandbox {
             if self.cooling.remove(&node).is_some() | self.queued.remove(&node).is_some() {
                 Sandbox::own(step, io, false, 1.0);
             }
+            if self.lacking.remove(&node) {
+                // It no longer waits for bytes: said as a wait taken back.
+                self.news(JobNews::Stopped {
+                    node: node.clone(),
+                    kind: kind.clone(),
+                    version: [0; 32],
+                    seconds: 0.0,
+                });
+            }
             return;
         }
         if let Some((until, before)) = self.cooling.get_mut(&node) {
@@ -1865,6 +2192,12 @@ impl Sandbox {
                 return;
             }
             self.cooling.remove(&node);
+        }
+        // No job is asked while a picture file is being read: its picture
+        // is on its way, and a job asked now would be asked again for it
+        // (and might cost twice).
+        if self.reading_files() {
+            return;
         }
         if let Target::NotAllowed(r) = plan.target {
             let why = self.refusals.get(r).cloned().unwrap_or_default();
@@ -1888,37 +2221,84 @@ impl Sandbox {
             self.seen.insert(node, seen);
             return;
         }
-        let key = match self.queued.get(&node) {
-            Some(waiting) if same(&waiting.seen) => waiting.key,
-            _ => {
-                let mut key = hash::Sha256::default();
-                key.piece(&identity);
-                // A kind is told the sample rate, so a result may depend on it.
-                key.update(&io.sample_rate.to_le_bytes());
-                for number in &seen.numbers {
-                    key.update(&number.to_le_bytes());
-                }
-                for blob in &seen.blobs {
-                    key.piece(blob);
-                }
-                key.finish()
+        // Nor while a `blob:` constant it is made from has no bytes yet: on
+        // another computer, before a photo's bytes come, a generator would
+        // run from the words alone (and might cost). It runs once they come.
+        if self.lacks_bytes(step, io) {
+            if self.lacking.insert(node.clone()) {
+                self.news(JobNews::Waiting {
+                    node: node.clone(),
+                    missing: true,
+                });
             }
-        };
+            return;
+        }
+        self.lacking.remove(&node);
         // The last two outputs are the job's own: busy and progress.
-        let (outs, _) = step.outs.split_at(step.outs.len().saturating_sub(2));
-        let types: Vec<&str> = types[step.ins.len()..][..outs.len()]
-            .iter()
-            .map(String::as_str)
-            .collect();
+        let outs_len = step.outs.len().saturating_sub(2);
+        let out_types: Vec<String> = types[step.ins.len()..][..outs_len].to_vec();
         // In Safe Mode a worker job fails as one whose program cannot start,
         // even when a run before kept its result: it is not looked up.
         let held = matches!(plan.target, Target::Worker(_)) && crate::native_code_held_back();
-        let kept = if held {
-            None
-        } else {
-            self.results.get(&key, &types)
+        let known = match self.queued.get(&node) {
+            Some(waiting) if same(&waiting.seen) => Some(waiting.key),
+            _ => self
+                .keys
+                .get(&node)
+                .filter(|(b, _)| same(b))
+                .map(|(_, k)| *k),
         };
-        if let Some(kept) = kept {
+        let key = match known {
+            Some(key) => key,
+            None if self.live => {
+                // The key is a hash of every input, a picture of 64 MiB too:
+                // made beside the engine, with a look in the folders for it.
+                self.take_keys();
+                let made = self.keys.get(&node).filter(|(b, _)| same(b));
+                if let Some((_, key)) = made {
+                    *key
+                } else {
+                    let asked = self.keying.get(&node).is_some_and(|(_, b)| same(b));
+                    if !asked {
+                        self.key_asks += 1;
+                        let serial = self.key_asks;
+                        let ask = KeyAsk {
+                            node: node.clone(),
+                            serial,
+                            identity,
+                            rate: io.sample_rate,
+                            numbers: seen.numbers.clone(),
+                            blobs: seen.blobs.clone(),
+                            types: out_types.clone(),
+                            look: !held,
+                        };
+                        if !self.results.make_key(ask) {
+                            let key = job_key(&identity, io.sample_rate, &seen);
+                            self.keys.insert(node.clone(), (seen.clone(), key));
+                            return;
+                        }
+                        self.keying.insert(node.clone(), (serial, seen));
+                    }
+                    return;
+                }
+            }
+            None => job_key(&identity, io.sample_rate, &seen),
+        };
+        let (outs, _) = step.outs.split_at(outs_len);
+        let types: Vec<&str> = out_types.iter().map(String::as_str).collect();
+        let found = if held {
+            Found::No
+        } else {
+            self.results.get(&key, &types, self.live)
+        };
+        if let Found::Later = found {
+            // The folders are read beside the engine: asked again at the
+            // node's next run, with the key it has now.
+            self.keys.insert(node, (seen, key));
+            return;
+        }
+        self.keys.remove(&node);
+        if let Found::Kept(kept) = found {
             self.queued.remove(&node);
             for (slot, item) in outs.iter().zip(kept) {
                 match item {
@@ -1930,12 +2310,14 @@ impl Sandbox {
             self.results.reused += 1;
             Sandbox::own(step, io, false, 1.0);
             if self.heard() {
+                let inputs = self.named_inputs(&kind, step, io);
                 let record = JobRecord {
                     node: node.clone(),
                     kind: kind.clone(),
                     version: identity,
                     key,
-                    inputs: self.named_inputs(&kind, step, io),
+                    via: self.via(&inputs),
+                    inputs,
                     outputs: self.named_outputs(&kind, step, io),
                     seconds: 0.0,
                     kept: true,
@@ -1959,7 +2341,10 @@ impl Sandbox {
                 // One job at a time: this one waits for the one before.
                 if self.worked[w].job.is_some() {
                     if !self.queued.contains_key(&node) {
-                        self.news(JobNews::Waiting { node: node.clone() });
+                        self.news(JobNews::Waiting {
+                            node: node.clone(),
+                            missing: false,
+                        });
                     }
                     self.queued.insert(node, Queued { seen, key });
                     Sandbox::own(step, io, true, 0.0);
@@ -2000,16 +2385,18 @@ impl Sandbox {
                     return;
                 }
                 let kept = outs.iter().map(|slot| kept_of(*slot, io)).collect();
-                self.results.put(key, kept);
+                self.results.put(key, kept, self.live);
                 self.results.ran += 1;
                 Sandbox::own(step, io, false, 1.0);
                 if self.heard() {
+                    let inputs = self.named_inputs(&kind, step, io);
                     let record = JobRecord {
                         node: node.clone(),
                         kind: kind.clone(),
                         version: identity,
                         key,
-                        inputs: self.named_inputs(&kind, step, io),
+                        via: self.via(&inputs),
+                        inputs,
                         outputs: self.named_outputs(&kind, step, io),
                         seconds,
                         kept: false,
@@ -2034,6 +2421,244 @@ impl Sandbox {
         jobs.extend(self.queued.keys().map(|node| (node.clone(), None)));
         jobs.sort_by(|a, b| a.0.cmp(&b.0));
         jobs
+    }
+}
+
+/// For each job node of `program`, by its index: the inputs set to a
+/// `blob:` constant that it or any node before it reads (a constant of no
+/// bytes at all is left out: it is never lacking). Other nodes get none.
+fn stored_before(program: &Program, plan: &[Plan]) -> Vec<Vec<Slot>> {
+    let empty = hash::of(&[]);
+    let stored: HashSet<u32> = (program.stored.iter())
+        .filter(|(_, hash)| *hash != empty)
+        .map(|(blob, _)| *blob)
+        .collect();
+    // A slot as a key: its pool and its index.
+    let key = |slot: Slot| match slot {
+        Slot::Stream(i) => (0u8, i),
+        Slot::Value(i) => (1, i),
+        Slot::Event(i) => (2, i),
+        Slot::Colour(i) => (3, i),
+        Slot::Blob(i) => (4, i),
+    };
+    let mut gives: HashMap<(u8, u32), u32> = HashMap::new();
+    let mut steps: Vec<Option<&Step>> = vec![None; program.nodes.len()];
+    for step in program.all_steps() {
+        gives.extend(step.outs.iter().map(|slot| (key(*slot), step.node)));
+        steps[step.node as usize] = Some(step);
+    }
+    let mut found = vec![Vec::new(); program.nodes.len()];
+    for (at, slots) in found.iter_mut().enumerate() {
+        if !plan.get(at).is_some_and(|p| p.job) {
+            continue;
+        }
+        let (mut look, mut seen) = (vec![at as u32], HashSet::from([at as u32]));
+        while let Some(node) = look.pop() {
+            let Some(step) = steps.get(node as usize).copied().flatten() else {
+                continue;
+            };
+            for input in &step.ins {
+                match input.slot {
+                    Slot::Blob(b) if stored.contains(&b) => {
+                        if !slots.contains(&input.slot) {
+                            slots.push(input.slot);
+                        }
+                    }
+                    slot => {
+                        let from = gives.get(&key(slot)).copied();
+                        if let Some(from) = from.filter(|from| seen.insert(*from)) {
+                            look.push(from);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+impl Sandbox {
+    /// Run a `picture.file` node: give the picture of the file its `file`
+    /// input holds. New bytes are read beside the engine in a live sandbox
+    /// (the node keeps what it gave until they are read), and at once
+    /// otherwise, as a render waits for a job. A file that cannot be read
+    /// gives no picture, says why in `said`, and is said as a failure; the
+    /// node is not silenced, so the next file is read.
+    fn run_file(&mut self, step: &Step, io: &mut Io<'_>) {
+        use crate::picture_file::Made;
+        let node = self.node_ids[step.node as usize].clone();
+        let Some(input) = step.ins.first() else {
+            return;
+        };
+        let given = io.blob(input).clone();
+        self.take_file_answers();
+        // Bytes are known by where they lie: the same bytes in a new place
+        // are handed to the reader, which knows them by their hash and
+        // does not read them again. Nothing large is compared here.
+        let new = (self.files.get(&node)).is_none_or(|file| !Blob::ptr_eq(&file.given, &given));
+        if new {
+            // What it gave stays until the new file is read.
+            let (picture, hash) = (self.files.get(&node))
+                .map_or((Blob::from(&[][..]), None), |f| (f.picture.clone(), f.hash));
+            let mut file = FileNode {
+                given: given.clone(),
+                hash,
+                picture,
+                reading: 0,
+                ready: None,
+            };
+            if given.is_empty() {
+                // No file, or its bytes are not here yet: no picture.
+                file.ready = Some(([0; 32], Made::Failed(String::new())));
+            } else {
+                if self.live && self.reader.is_none() {
+                    self.reader = crate::picture_file::Reader::start();
+                }
+                self.file_reads += 1;
+                let serial = self.file_reads;
+                let reader = self.reader.as_ref().filter(|_| self.live);
+                match reader {
+                    Some(reader) if reader.ask(&node, serial, given.clone(), hash) => {
+                        file.reading = serial;
+                    }
+                    _ => {
+                        let made = match crate::picture_file::read(&given) {
+                            Ok(read) => Made::Picture(Blob::from(read.picture), read.said),
+                            Err(why) => Made::Failed(why),
+                        };
+                        file.ready = Some((hash::of(&given), made));
+                    }
+                }
+            }
+            self.files.insert(node.clone(), file);
+        }
+        let Some(file) = self.files.get_mut(&node) else {
+            return;
+        };
+        let Some((hash, ready)) = file.ready.take() else {
+            return;
+        };
+        let (picture, said) = match ready {
+            Made::Same => return,
+            Made::Picture(picture, said) => {
+                file.picture = picture.clone();
+                file.hash = Some(hash);
+                (Some(picture), said)
+            }
+            Made::Failed(why) if why.is_empty() => {
+                file.picture = Blob::from(&[][..]);
+                file.hash = None;
+                (Some(file.picture.clone()), String::new())
+            }
+            Made::Failed(why) => {
+                let said = format!("node '{node}' cannot read its file: {why}");
+                // `oj make` fails, and runs no job after it: its picture is
+                // not what was asked for.
+                if self.once {
+                    self.silenced.push((node.clone(), said.clone()));
+                    self.ended_badly.insert(node.clone());
+                }
+                self.faults.push(said);
+                // The picture holds what it gave, as a value does when its
+                // node fails: a job it leads to is not asked again for it.
+                (None, format!("cannot read it: {why}"))
+            }
+        };
+        let [out, rest @ ..] = step.outs.as_slice() else {
+            return;
+        };
+        if let Some(picture) = picture {
+            io.set_blob(*out, picture);
+        }
+        if let Some(said_out) = rest.first() {
+            io.set_blob(*said_out, Blob::from(said.as_bytes()));
+        }
+    }
+
+    /// Take in the files the reader has read since. A read for bytes a
+    /// node no longer has (an older number) is let go.
+    fn take_file_answers(&mut self) {
+        let Some(reader) = &self.reader else {
+            return;
+        };
+        for (node, serial, hash, made) in reader.answers() {
+            let Some(file) = self.files.get_mut(&node) else {
+                continue;
+            };
+            if file.reading == serial {
+                file.reading = 0;
+                file.ready = Some((hash, made));
+            }
+        }
+    }
+
+    /// Whether a `picture.file` node's file is being read now.
+    fn reading_files(&mut self) -> bool {
+        if !self.files.values().any(|f| f.reading != 0) {
+            return false;
+        }
+        self.take_file_answers();
+        self.files.values().any(|f| f.reading != 0)
+    }
+
+    /// Take in the keys made beside the engine since, each for the inputs
+    /// it was asked for. A key asked for inputs the node has left since
+    /// (an earlier ask) is let go: the node waits for the one it asked
+    /// last.
+    fn take_keys(&mut self) {
+        self.results.settle();
+        for (node, serial, key) in std::mem::take(&mut self.results.keyed) {
+            if self.keying.get(&node).is_some_and(|(s, _)| *s == serial) {
+                if let Some((_, seen)) = self.keying.remove(&node) {
+                    self.keys.insert(node, (seen, key));
+                }
+            }
+        }
+    }
+
+    /// Whether an input set to a `blob:` constant that this job node or a
+    /// node before it reads has no bytes yet: they are not here.
+    fn lacks_bytes(&self, step: &Step, io: &Io<'_>) -> bool {
+        let slots = self.stored_before.get(step.node as usize);
+        slots.is_some_and(|slots| {
+            slots.iter().any(|slot| {
+                let input = oj_core::Input {
+                    slot: *slot,
+                    min: 0.0,
+                    max: 0.0,
+                    channels: 1,
+                };
+                io.blob(&input).is_empty()
+            })
+        })
+    }
+
+    /// The jobs that wait for the bytes of a blob, for `jobs`.
+    pub fn jobs_lacking(&self) -> Vec<String> {
+        let mut nodes: Vec<String> = self.lacking.iter().cloned().collect();
+        nodes.sort();
+        nodes
+    }
+
+    /// The picture inputs of a job that a `picture.file` node gave: the
+    /// input, the node, and the hash of the file.
+    fn via(&self, inputs: &[(String, String, Kept)]) -> Vec<(String, String, [u8; 32])> {
+        let mut via = Vec::new();
+        for (port, ty, value) in inputs {
+            let Kept::Blob(picture) = value else {
+                continue;
+            };
+            if ty != "picture" || picture.is_empty() {
+                continue;
+            }
+            let from = (self.files.iter())
+                .find(|(_, f)| Blob::ptr_eq(&f.picture, picture) && f.hash.is_some());
+            if let Some((node, file)) = from {
+                via.push((port.clone(), node.clone(), file.hash.unwrap_or_default()));
+            }
+        }
+        via.sort();
+        via
     }
 }
 
@@ -2085,5 +2710,125 @@ mod tests {
         bytes.extend_from_slice(&0u32.to_le_bytes());
         assert_eq!(picture_size(&bytes), Some((0, 0)));
         assert_eq!(picture_size(&[]), Some((0, 0)));
+    }
+
+    /// A plasma job of this seed, as a patch's program.
+    fn plasma(library: &Library, seed: u32) -> Program {
+        let text = format!("node p picture.plasma seed={seed} width=2 height=2\n");
+        let patch = oj_core::Patch::parse_with(&text, &library.specs()).unwrap();
+        oj_core::compile(&patch, &library.specs()).unwrap()
+    }
+
+    /// The jobs that finished since, with the key each was kept under and
+    /// its picture.
+    fn finished(sandbox: &mut Sandbox) -> Vec<([u8; 32], Kept)> {
+        let news = std::mem::take(&mut sandbox.job_news);
+        let done = news.into_iter().filter_map(|news| match news {
+            JobNews::Finished(record) => Some((record.key, record.outputs[0].2.clone())),
+            _ => None,
+        });
+        done.collect()
+    }
+
+    #[test]
+    fn a_key_made_for_inputs_a_node_has_left_is_not_taken_for_the_ones_it_has() {
+        let library = Library::discover(&[crate::kinds::shipped_root()]);
+        // What seed 2 is kept under, and makes, when nothing is late.
+        let mut alone = Sandbox::new(crate::BLOCK).unwrap();
+        alone.keep_news = true;
+        let mut player =
+            crate::play::Player::with_sandbox(plasma(&library, 2), &library, 48_000, alone)
+                .unwrap();
+        player.prime();
+        let wanted = finished(&mut player.sandbox);
+        assert_eq!(wanted.len(), 1);
+
+        // Served: the key of seed 1 is held on its thread while the seed
+        // turns to 2, so that it comes after the node asked for seed 2's.
+        let mut live = Sandbox::new(crate::BLOCK).unwrap();
+        live.live = true;
+        live.keep_news = true;
+        let (go, gate) = std::sync::mpsc::channel();
+        live.results.gate = Some(gate);
+        let mut player =
+            crate::play::Player::with_sandbox(plasma(&library, 1), &library, 48_000, live).unwrap();
+        player.prime();
+        assert_eq!(player.sandbox.key_asks, 1);
+        player.swap(plasma(&library, 2), &library).unwrap();
+        player.prime();
+        assert_eq!(player.sandbox.key_asks, 2);
+        go.send(()).unwrap();
+        go.send(()).unwrap();
+        let made = finish(&mut player);
+        // The job ran once, for seed 2, under seed 2's key.
+        assert_eq!(made.len(), 1, "no job finished");
+        assert_eq!(made[0].0, wanted[0].0, "kept under another input's key");
+        assert!(
+            matches!((&made[0].1, &wanted[0].1), (Kept::Blob(a), Kept::Blob(b)) if a == b),
+            "not seed 2's picture"
+        );
+        // And never again: the answer for seed 1 asks nothing more.
+        for _ in 0..100 {
+            player.prime();
+        }
+        assert!(finished(&mut player.sandbox).is_empty());
+        assert_eq!(player.sandbox.results.ran, 1);
+        assert_eq!(player.sandbox.key_asks, 2);
+    }
+
+    /// The jobs a player finishes once its node's keys can come, the
+    /// first of them within 30 seconds.
+    fn finish(player: &mut crate::play::Player) -> Vec<([u8; 32], Kept)> {
+        let mut made = Vec::new();
+        let until = Instant::now() + Duration::from_secs(30);
+        while made.is_empty() && Instant::now() < until {
+            player.prime();
+            made = finished(&mut player.sandbox);
+            std::thread::yield_now();
+        }
+        made
+    }
+
+    #[test]
+    fn a_late_key_whose_result_is_kept_does_not_answer_for_other_inputs() {
+        let library = Library::discover(&[crate::kinds::shipped_root()]);
+        let mut alone = Sandbox::new(crate::BLOCK).unwrap();
+        alone.keep_news = true;
+        let mut player =
+            crate::play::Player::with_sandbox(plasma(&library, 3), &library, 48_000, alone)
+                .unwrap();
+        player.prime();
+        let wanted = finished(&mut player.sandbox);
+
+        let mut live = Sandbox::new(crate::BLOCK).unwrap();
+        live.live = true;
+        live.keep_news = true;
+        let (go, gate) = std::sync::mpsc::channel();
+        live.results.gate = Some(gate);
+        let mut player =
+            crate::play::Player::with_sandbox(plasma(&library, 1), &library, 48_000, live).unwrap();
+        // Seeds 1 and 2 are made and kept.
+        for seed in [1, 2] {
+            player.swap(plasma(&library, seed), &library).unwrap();
+            go.send(()).unwrap();
+            assert_eq!(finish(&mut player).len(), 1);
+        }
+        // Back to seed 1, whose result is kept, and on to 3 before its key
+        // comes: seed 1's key is not taken for seed 3.
+        player.swap(plasma(&library, 1), &library).unwrap();
+        player.prime();
+        player.swap(plasma(&library, 3), &library).unwrap();
+        player.prime();
+        go.send(()).unwrap();
+        go.send(()).unwrap();
+        let made = finish(&mut player);
+        assert_eq!(made.len(), 1, "no job finished");
+        assert_eq!(made[0].0, wanted[0].0, "answered under another input's key");
+        assert!(
+            matches!((&made[0].1, &wanted[0].1), (Kept::Blob(a), Kept::Blob(b)) if a == b),
+            "not seed 3's picture"
+        );
+        assert_eq!(player.sandbox.results.ran, 3);
+        assert_eq!(player.sandbox.key_asks, 4);
     }
 }
