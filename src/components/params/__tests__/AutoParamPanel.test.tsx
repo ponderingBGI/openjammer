@@ -9,7 +9,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { AutoParamPanel } from '../AutoParamPanel';
-import { formatParamValue, seededParamIds, togglePinnedParam } from '../paramModel';
+import { getHintState, resetHints } from '@openjammer/oj-ui';
+import { formatParam, formatParamValue, isWholeParam, seededParamIds, togglePinnedParam } from '../paramModel';
+import { kindParams } from '../../../core/projection';
+import type { Kind } from '../../../core/protocol';
+import shipped from '../../../core/__tests__/fixtures/kinds.json';
 import type { PluginManifest } from '../../../engine/manifest';
 import type { GraphNode } from '../../../engine/types';
 import { useGraphStore } from '../../../store/graphStore';
@@ -56,6 +60,27 @@ describe('AutoParamPanel', () => {
         expect(formatParamValue(1240)).toBe('1240.00');
     });
 
+    it('shows a whole-number input as a whole number, with its unit, and keeps decimals for the rest', () => {
+        const comfy = (shipped as unknown as Kind[]).find((kind) => kind.id === 'picture.comfyui')!;
+        const params = new Map(kindParams(comfy).map((param) => [param.name, param]));
+        const shown = (name: string, value?: number) => formatParam(params.get(name)!, value ?? params.get(name)!.default);
+        expect(shown('steps')).toBe('20');
+        expect(shown('wait')).toBe('600 s');
+        expect(shown('size')).toBe('512 px');
+        expect(shown('seed')).toBe('1');
+        // Inputs that need decimals keep them: their sliders move by tenths and hundredths.
+        expect(isWholeParam(params.get('cfg')!)).toBe(false);
+        expect(shown('cfg')).toBe('7.00');
+        expect(shown('cfg', 7.5)).toBe('7.50');
+        expect(shown('strength')).toBe('0.60');
+        // A whole input a patch set to a fraction shows the fraction.
+        expect(shown('wait', 2.5)).toBe('2.50 s');
+        // A plugin's own text still wins, and a whole range with a fine slider keeps decimals.
+        expect(formatParam({ id: 0, name: 'x', min: 0, max: 10, default: 5, valueText: 'five' }, 5)).toBe('five');
+        expect(formatParam({ id: 0, name: 'x', min: 0, max: 10, default: 5 }, 5)).toBe('5.00');
+        expect(formatParam({ id: 0, name: 'x', min: 0, max: 10, default: 5, stepped: true }, 5)).toBe('5');
+    });
+
     it('renders one slider per manifest param with its label + default', () => {
         render(<AutoParamPanel node={makeNode({})} manifest={manifest} />);
         const sliders = screen.getAllByRole('slider');
@@ -94,6 +119,16 @@ describe('AutoParamPanel', () => {
         useGraphStore.getState().removeNode(id);
     });
 
+    it('shows the hint it is given on the name of a row, not the name again', () => {
+        resetHints();
+        const cfg = { id: 0, name: 'cfg', min: 0, max: 30, default: 7 };
+        const hints = (name: string) => (name === 'cfg' ? { hint: 'How closely it follows the words.' } : undefined);
+        render(<AutoParamPanel node={makeNode({})} manifest={{ ...manifest, params: [cfg] }} hints={hints} rows />);
+        fireEvent.pointerEnter(screen.getByRole('button', { name: 'cfg' }), { pointerType: 'mouse' });
+        expect(getHintState().target?.hint).toBe('How closely it follows the words.');
+        resetHints();
+    });
+
     it('falls back to scannable rows when a plugin has more controls than a face', () => {
         const many = Array.from({ length: 9 }, (_, index) => ({
             id: index,
@@ -107,6 +142,18 @@ describe('AutoParamPanel', () => {
         );
         expect(container.querySelector('.auto-param-panel__dials')).toBeNull();
         expect(container.querySelectorAll('.oj-param-row')).toHaveLength(9);
+    });
+
+    it('is rows at any number of parameters when asked for rows, and the same rows as a table\'s', () => {
+        const many = (length: number) => Array.from({ length }, (_, index) => ({ id: index, name: `p${index}`, min: 0, max: 1, default: 0.5 }));
+        for (const length of [1, 5, 7, 12]) {
+            const { container, unmount } = render(<AutoParamPanel node={makeNode({})} manifest={{ ...manifest, params: many(length) }} rows />);
+            expect(container.querySelector('.auto-param-panel--rows'), `${length}`).not.toBeNull();
+            expect(container.querySelector('.auto-param-panel--table, .auto-param-panel__dials'), `${length}`).toBeNull();
+            expect(container.querySelectorAll('.oj-param-row'), `${length}`).toHaveLength(length);
+            expect(screen.getAllByRole('slider'), `${length}`).toHaveLength(length);
+            unmount();
+        }
     });
 
     it('keeps the filter while it still filters, though the list became short', () => {

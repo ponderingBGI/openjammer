@@ -83,7 +83,7 @@ import { splitStoreId } from '../../core/coreGroups';
 import { ReferenceSlots, TakesStrip, type SlotPending, type SocketProps } from './CorePictureRefs';
 import { useTakeJudgement, useTakes } from '../../core/useCoreTakes';
 import { formatNumber, quoteText, unquoteText, type Kind } from '../../core/protocol';
-import { HINTS } from '../../hints';
+import { HINTS, PICTURE_INPUT_HINTS } from '../../hints';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { CopyButton } from '../Collab/CopyButton';
 import { EmptyCue } from './EmptyCue';
@@ -133,8 +133,21 @@ const EMPTY_GLYPH = <svg className="core-picture-card__empty-glyph" viewBox="0 0
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 const numberOf = (value: unknown, otherwise: number) => (typeof value === 'number' && Number.isFinite(value) ? value : otherwise);
 
-/** The shape the node's inputs hold now. */
-function heldShape(generator: Generator, data: Record<string, unknown>): Shape {
+/** The exact size set beside the shape, `[width, height]`, 0 where none is. */
+function exactSize(generator: Generator, data: Record<string, unknown>): [number, number] {
+    return generator.exact ? [numberOf(data[generator.exact.width.name], 0), numberOf(data[generator.exact.height.name], 0)] : [0, 0];
+}
+
+/**
+ * The shape the node's inputs hold now, or none: an exact size set beside the
+ * shape wins over it, as the kind makes it, and is a shape only when it has
+ * that shape's sides (an older patch's `width` alone is none of them).
+ */
+function heldShape(generator: Generator, data: Record<string, unknown>): Shape | null {
+    const [exactWidth, exactHeight] = exactSize(generator, data);
+    if (exactWidth > 0 || exactHeight > 0) {
+        return exactWidth > 0 && exactHeight > 0 ? SHAPES.find((each) => Math.abs(exactWidth / exactHeight - shapeRatio(each)) < 0.01) ?? null : null;
+    }
     if (generator.shape) return shapeOfText(textOf(data[generator.shape.name]) || textOf(generator.shape.default)) ?? 'square';
     if (generator.width && generator.height) {
         return shapeOfSize(numberOf(data[generator.width.name], Number(generator.width.default) || 1), numberOf(data[generator.height.name], Number(generator.height.default) || 1));
@@ -144,7 +157,11 @@ function heldShape(generator: Generator, data: Record<string, unknown>): Shape {
 
 /** The inputs a shape sets, as constants written in a patch. */
 function shapeSets(generator: Generator, shape: Shape): Record<string, string> {
-    if (generator.shape) return { [generator.shape.name]: quoteText(shape) };
+    if (generator.shape) {
+        // A shape chosen on the card is made: an exact size goes back to 0 (only what changes is sent).
+        const exact = generator.exact ? { [generator.exact.width.name]: '0', [generator.exact.height.name]: '0' } : {};
+        return { [generator.shape.name]: quoteText(shape), ...exact };
+    }
     const size = shapeSize(generator, shape);
     return size && generator.width && generator.height
         ? { [generator.width.name]: formatNumber(size.width), [generator.height.name]: formatNumber(size.height) }
@@ -291,9 +308,12 @@ function GeneratorMark({ kind, kinds, onChoose }: { kind: Kind; kinds: Kind[]; o
     </div>;
 }
 
+/** A More input's few words (`hints.ts`). */
+const hintOf = (name: string) => PICTURE_INPUT_HINTS[name];
+
 /** Under More: everything the kind takes that the card does not draw. */
 function MoreSettings({ node, manifest, kind, generator, driven }: { node: GraphNode; manifest: PluginManifest; kind: Kind; generator: Generator; driven: Record<string, string> }) {
-    const ports = moreInputs(kind, generator).filter((port) => !(port.name in driven));
+    const ports = moreInputs(kind, generator, node.data as Record<string, unknown>).filter((port) => !(port.name in driven));
     const names = new Set(ports.map((port) => port.name));
     const inside = useMemo<PluginManifest>(
         () => ({ ...manifest, params: manifest.params.map((param) => (names.has(param.name) ? param : { ...param, hidden: true })) }),
@@ -303,9 +323,9 @@ function MoreSettings({ node, manifest, kind, generator, driven }: { node: Graph
     const data = node.data as Record<string, unknown>;
     const texts = ports.filter(isTextInput);
     return <div className="core-picture-card__more-panel" data-picture-more>
-        {inside.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={inside} />}
+        {inside.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={inside} hints={hintOf} rows />}
         {texts.length > 0 && <div className="core-face__rows">
-            {texts.map((port) => <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} />)}
+            {texts.map((port) => <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} hint={hintOf(port.name)} />)}
         </div>}
     </div>;
 }
@@ -365,6 +385,8 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
 
     // ---- shape: chosen here, set with the words on Make
     const engineShape = heldShape(generator, data);
+    // An exact size set makes a shape chosen on the card an edit, even the shape its sides already have: Make sets it back to 0.
+    const exactSet = exactSize(generator, data).some((side) => side > 0);
     const [chosenShape, setChosenShape] = useState<Shape | null>(null);
     const shape = chosenShape ?? engineShape;
     const canShape = Boolean(generator.shape || (generator.width && generator.height));
@@ -434,7 +456,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         }
         // Only what changes is sent: each op is a change of the job's inputs
         // (square to wide on a width-and-height kind is one op, not two).
-        const sets: Record<string, string> = chosenShape && chosenShape !== engineShape
+        const sets: Record<string, string> = chosenShape && (chosenShape !== engineShape || exactSet)
             ? Object.fromEntries(Object.entries(shapeSets(generator, chosenShape)).filter(([port, value]) => {
                 const held = data[port];
                 return typeof held === 'number' ? formatNumber(held) !== value : held === undefined ? value !== formatNumber(Number(kind.in.find((p) => p.name === port)?.default)) : true;
@@ -503,7 +525,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     };
 
     const picture = state.picture;
-    const ratio = picture ? picture.width / picture.height : shapeRatio(shape);
+    const ratio = picture ? picture.width / picture.height : shapeRatio(shape ?? 'square');
     const frameRatio = Math.max(0.5, Math.min(2, ratio));
     // A generator with no words was asked for nothing: what it says then (a
     // fresh node's job runs with an empty prompt) is not a failure to show.
@@ -750,7 +772,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
             driven={driven}
             shape={shape}
             canShape={canShape}
-            onShape={(next) => setChosenShape(next === engineShape ? null : next)}
+            onShape={(next) => setChosenShape(next === engineShape && !exactSet ? null : next)}
         />
     </div>;
 });
@@ -761,10 +783,10 @@ const NO_OUTSIDE: ReadonlyMap<string, string | null> = new Map();
 /** The row under the words: the three shapes, and More. */
 function PictureTools({ node, manifest, kind, generator, driven, shape, canShape, onShape }: {
     node: GraphNode; manifest: PluginManifest; kind: Kind; generator: Generator; driven: Record<string, string>;
-    shape: Shape; canShape: boolean; onShape: (shape: Shape) => void;
+    shape: Shape | null; canShape: boolean; onShape: (shape: Shape) => void;
 }) {
     const [open, setOpen] = useState(false);
-    const hasMore = moreInputs(kind, generator).some((port) => !(port.name in driven));
+    const hasMore = moreInputs(kind, generator, node.data as Record<string, unknown>).some((port) => !(port.name in driven));
     if (!canShape && !hasMore) return null;
     return <>
         <div className="core-picture-card__tools" onKeyDown={(event) => {
