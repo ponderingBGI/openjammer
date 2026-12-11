@@ -2,7 +2,7 @@
  * OpenJammer - Node-based music generation tool
  */
 
-import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react';
+import { Activity, useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { Toaster, toast } from 'sonner';
 import { NodeCanvas } from './components/Canvas/NodeCanvas';
 import { Topbar } from './components/Shell/Topbar';
@@ -635,7 +635,12 @@ function App() {
         inert={surface !== 'canvas' ? true : undefined}
         aria-hidden={surface !== 'canvas'}
       >
-        <NodeCanvas />
+        {/* Hidden behind another surface, the canvas keeps its state and its
+            place but is not drawn again on every edit: a song built on the
+            arrangement is many edits of a large patch. */}
+        <Activity mode={surface === 'canvas' || exitingSurface === 'canvas' ? 'visible' : 'hidden'}>
+          <NodeCanvas />
+        </Activity>
       </div>
 
       <ArrangementSurface
