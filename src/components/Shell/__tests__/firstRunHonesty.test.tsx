@@ -74,7 +74,7 @@ describe('HA-27 — the offline chip says what it means, once', () => {
     });
 
     it('carries the reassurance the first time it appears, then shrinks', () => {
-        render(<Topbar onOpenSettings={vi.fn()} />);
+        render(<Topbar />);
         expect(screen.getByText('Offline — everything still works')).toBeInTheDocument();
 
         act(() => { vi.advanceTimersByTime(11_000); });

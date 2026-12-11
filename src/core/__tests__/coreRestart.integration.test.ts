@@ -15,7 +15,6 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { useGraphStore } from '../../store/graphStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession, type CoreStatus } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { useCoreRuntime } from '../coreRuntime';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
@@ -45,12 +44,10 @@ describe.skipIf(SKIP)('a real engine started again', () => {
         session?.close();
         binding?.detach();
         engine?.kill();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 
     it('reconnects, is turned away with the old word, and comes back with the new door', async () => {
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-restart-'));
         const patchFile = join(dir, 'wobble.oj');
         copyFileSync(join(CORE, 'examples/wobble.oj'), patchFile);

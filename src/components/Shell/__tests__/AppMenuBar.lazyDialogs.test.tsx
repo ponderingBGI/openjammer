@@ -10,16 +10,9 @@ import { useImportReport } from '../../Dialogs/importReportStore';
 import { useCoreRelink } from '../../Dialogs/coreRelinkStore';
 import type { ImportReport } from '../../../core/importOld';
 
-const core = vi.hoisted(() => ({ on: false }));
-
 vi.mock('../../../audio/executor', () => ({
     getExecutor: () => ({ capturePluginStates: vi.fn() }),
     isTauri: () => false,
-}));
-
-vi.mock('../../../core/coreSwitch', async (original) => ({
-    ...(await original<typeof import('../../../core/coreSwitch')>()),
-    isCoreMode: () => core.on,
 }));
 
 const report: ImportReport = {
@@ -37,7 +30,6 @@ const report: ImportReport = {
 };
 
 afterEach(() => {
-    core.on = false;
     act(() => {
         useImportReport.getState().close();
         useCoreRelink.getState().close();
@@ -52,8 +44,7 @@ describe('the dialogs the menu bar loads when first needed', () => {
         expect(await screen.findByRole('dialog', { name: 'Imported two-takes' })).toBeInTheDocument();
     });
 
-    it('shows the relink sheet on the core when it is opened', async () => {
-        core.on = true;
+    it('shows the relink sheet when it is opened', async () => {
         render(<AppMenuBar />);
         act(() => useCoreRelink.getState().show());
         expect(await screen.findByRole('dialog', { name: 'Missing samples' })).toBeInTheDocument();

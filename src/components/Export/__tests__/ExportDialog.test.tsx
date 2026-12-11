@@ -65,21 +65,6 @@ describe('ExportDialog form', () => {
         expect(within(depth).getByRole('tab', { name: '24-bit' })).toHaveAttribute('aria-selected', 'true');
     });
 
-    it('states the fixed values in the browser instead of greying out a control', () => {
-        open();
-
-        // A disabled SegmentedControl is dimmed as a whole, so you cannot read
-        // WHICH segment is selected. Off the desktop there is no choice to make,
-        // so the value is simply stated — and the reason is given.
-        expect(screen.queryByRole('tablist', { name: 'Export format' })).toBeNull();
-        expect(screen.queryByRole('tablist', { name: 'Bit depth' })).toBeNull();
-        expect(screen.getByLabelText('Export format')).toHaveTextContent('WAV');
-        expect(screen.getByLabelText('Bit depth')).toHaveTextContent('24-bit');
-        expect(screen.getByText('FLAC is desktop only')).toBeInTheDocument();
-        expect(screen.getByText('The browser writes 24-bit')).toBeInTheDocument();
-        expect(screen.getByText('Browser export')).toBeInTheDocument();
-    });
-
     it('offers the four sample rates and switches between them', () => {
         open();
 

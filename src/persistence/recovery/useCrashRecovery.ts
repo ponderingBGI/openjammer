@@ -31,7 +31,6 @@ import {
 import { useEngineHealthStore } from '../../store/engineHealthStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { recoverMidiRecordJournal } from './midiRecordJournal';
-import { isCoreMode } from '../../core/coreSwitch';
 
 /** Forgive the streak once the engine has been LIVE this long. */
 const SETTLE_AFTER_LIVE_MS = 8_000;
@@ -96,6 +95,11 @@ function restoreSongOnCleanBoot(): void {
     logInfo('recovery', 'reopened the song from the last backup', { snapshotId: candidate.id });
 }
 
+/**
+ * The old engine's crash recovery. No page calls it since the interface always
+ * runs on the core (the engine keeps the patch); it goes with the old
+ * persistence (step C2).
+ */
 export function useCrashRecovery(): CrashRecoveryApi {
     const [safeMode, setSafeMode] = useState<SafeModeState | null>(null);
     const ranRef = useRef(false);
@@ -104,12 +108,6 @@ export function useCrashRecovery(): CrashRecoveryApi {
     useEffect(() => {
         if (ranRef.current) return;
         ranRef.current = true;
-        // On the core (`?core=1`) the patch is the file the engine serves, and the
-        // engine keeps it: nothing here restores into it, and the markers this
-        // page would leave belong to the old engine's sessions (a crash on the
-        // core must not count towards their Safe Mode).
-        if (isCoreMode()) return;
-
         let outcome;
         try {
             outcome = runRecovery({ store: markerStore, source, validate: validateRecoveredGraph });
@@ -161,7 +159,6 @@ export function useCrashRecovery(): CrashRecoveryApi {
     // ---- Settle: forgive the streak once we're known-good (LIVE + window), with
     //      an uptime backstop so a device-less session still settles. ----
     useEffect(() => {
-        if (isCoreMode()) return undefined;
         let settled = false;
         let liveTimer: ReturnType<typeof setTimeout> | null = null;
         const doSettle = () => {
@@ -196,9 +193,6 @@ export function useCrashRecovery(): CrashRecoveryApi {
 
     // ---- Clean-exit + bfcache marker lifecycle. ----
     useEffect(() => {
-        // On the core an emergency backup would be the served patch, written
-        // where the old engine's next boot restores from: never.
-        if (isCoreMode()) return undefined;
         // ONE handler, one order: get the document to disk, THEN say we left
         // cleanly. Two `pagehide` listeners in two files was an ordering by
         // hook-call accident, and backwards it means the marker promises a

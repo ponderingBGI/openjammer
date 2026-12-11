@@ -1,6 +1,6 @@
 /**
- * The canvas hidden behind another surface and shown again (on the core,
- * `CanvasActivity` lets its effects go while hidden). A frame that was
+ * The canvas hidden behind another surface and shown again (`CanvasActivity`
+ * lets its effects go while hidden). A frame that was
  * waiting when it hid is cancelled; what it would have reset must not keep
  * the next one from being asked for, or the cables' levels and the cursor
  * the others see stop for good once the canvas is back.
@@ -10,10 +10,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeCanvas } from '../NodeCanvas';
 import { CanvasActivity } from '../CanvasActivity';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCorePresence } from '../../../core/corePresenceStore';
-import { resolveKeydown } from '../../../keymap/arbiter';
-import { useAudioStore } from '../../../store/audioStore';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
 
@@ -46,7 +43,6 @@ beforeEach(() => {
     });
     vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id); });
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-    _resetCoreModeForTests(true);
     useGraphStore.setState({
         nodes: new Map(), connections: new Map(), connectionsByNode: new Map(),
         rootNodeIds: [], selectedNodeIds: new Set(), selectedConnectionIds: new Set(),
@@ -59,7 +55,6 @@ afterEach(() => {
     cleanup();
     levels.clear();
     vi.unstubAllGlobals();
-    _resetCoreModeForTests();
     useCorePresence.setState({ active: false });
 });
 
@@ -101,20 +96,5 @@ describe('the canvas shown again', () => {
         fireEvent.mouseMove(paper(), { clientX: 20, clientY: 20 });
         runFrames();
         expect(setCursor).toHaveBeenCalledTimes(1);
-    });
-
-    it('on the old engine, a typed note held while the surface changes sounds until its key is let go', () => {
-        // The old engine's notes are played from the canvas's own key handlers.
-        _resetCoreModeForTests(false);
-        const emit = vi.fn();
-        const release = vi.fn();
-        useAudioStore.setState({ currentMode: 2, activeKeyboardId: 'keyboard-1', emitKeyboardSignal: emit, releaseKeyboardSignal: release });
-        const { rerender } = render(canvas(true));
-        act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: 'q', bubbles: true })); });
-        expect(emit).toHaveBeenCalledTimes(1);
-        act(() => rerender(canvas(false)));
-        expect(release).not.toHaveBeenCalled();
-        act(() => { window.dispatchEvent(new KeyboardEvent('keyup', { key: 'q', bubbles: true })); });
-        expect(release).toHaveBeenCalledTimes(1);
     });
 });

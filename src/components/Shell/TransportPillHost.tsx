@@ -32,7 +32,6 @@ const TRANSPORT_WORDS: TransportHints = {
 };
 import { stopReturnsToOrigin, transportAwaitingEngine, useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore } from '../../store/audioStore';
-import { useTransportStore } from '../../store/transportStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { formatBarBeat, timebase } from '../../song/time';
 import { punchRecordState } from '../../song/recording';
@@ -41,20 +40,18 @@ import { useBindingSet } from '../../keymap/useKeymap';
 import { subscribeMasterSignal } from './masterSignal';
 import { parseBarBeat } from './barBeat';
 import { releaseChromeFocus } from './chromeFocus';
-import { isTauri } from '../../audio/executor';
-import { isCoreMode } from '../../core/coreSwitch';
 import { toggleCoreSound, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import type { PillTransport } from '../../core/coreTransport';
 import './TransportPillHost.css';
 
-/** The core's transport where there is none: off the core, or when its chunk did not come. */
+/** The core's transport where there is none: when its chunk did not come. */
 function useNoTransport(): PillTransport | null {
     return null;
 }
 
-export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => void }) {
+export function TransportPillHost() {
     const surface = useUiViewStore((state) => state.surface);
     const arrangement = useArrangementStore((state) => state.arrangement);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
@@ -76,8 +73,6 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      */
     const returnArmed = useArrangementStore((state) => stopReturnsToOrigin(state));
 
-    const isGloballyPaused = useTransportStore((state) => state.isGloballyPaused);
-    const isAudioContextReady = useAudioStore((state) => state.isAudioContextReady);
     const currentMode = useAudioStore((state) => state.currentMode);
 
     /**
@@ -85,7 +80,6 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      * Hold unmute and mute its card (`audio unmute|mute`), and the pill shows
      * what the engine says, so two canvases on one engine agree.
      */
-    const core = isCoreMode();
     const coreAudio = useCoreLive((state) => state.audio);
     const coreAudioKnown = useCoreLive((state) => state.audioKnown);
     const coreSession = useCoreRuntime((state) => state.binding?.session ?? null);
@@ -96,7 +90,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      * code comes with the core's lazy chunk (`coreParts()`); the choice never
      * changes while the page lives, so the hook called is always the same one.
      */
-    const clockParts = core ? coreParts()?.transport ?? null : null;
+    const clockParts = coreParts()?.transport ?? null;
     const usePillTransport = clockParts?.usePillTransport ?? useNoTransport;
     const positionRef = useRef<HTMLSpanElement>(null);
     const coreClock = usePillTransport(positionRef);
@@ -190,59 +184,21 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
     }), []));
 
     /**
-     * The transport gesture. `initAudioContext` runs FIRST and synchronously —
-     * this handler is the user gesture the browser's autoplay policy wants, and
-     * deferring the unlock into a promise chain or an effect loses it.
-     *
-     * The press that unlocks audio is a START, never a toggle: the button reads
-     * Start sound because nothing is sounding yet, and on a bare canvas
-     * `isGloballyPaused` is still false then, so toggling would hold the loopers
-     * and leave the pill on Start once audio came up.
+     * The transport gesture. On a served patch the sound is the engine's: with
+     * a `ctl.transport` the pill plays and pauses its clock, without one it
+     * holds and gives back the sound (`audio mute|unmute`).
      */
     const onPlayToggle = useCallback(() => {
-        if (core) {
-            if (clockParts) clockParts.toggleCoreTransport(coreSession);
-            else toggleCoreSound(coreSession);
-            return;
-        }
-        if (!isAudioContextReady) {
-            onRequestAudio();
-            useTransportStore.getState().startTransport();
-            return;
-        }
-        useTransportStore.getState().toggleGlobalPause();
-    }, [core, clockParts, coreSession, isAudioContextReady, onRequestAudio]);
+        if (clockParts) clockParts.toggleCoreTransport(coreSession);
+        else toggleCoreSound(coreSession);
+    }, [clockParts, coreSession]);
 
     /**
-     * Is it ACTUALLY rolling? The pill is the one place a performer looks to ask
-     * that, so a Stop glyph over a frozen playhead is the worst lie this
-     * component can tell — and `arrangementStore.isPlaying` is optimistic: it
-     * flips the instant `play()` is called and STAYS true when the engine never
-     * acknowledges (the 1.5 s timeout clears `transportPending` and raises
-     * `transportError`, but leaves `isPlaying` alone).
-     *
-     * So the glyph waits for the engine's word:
-     *   • `transportPending === 'play'` — the start is unconfirmed. Play, with
-     *     the readout muted (spec §2.2: `--text-muted` while a command is in
-     *     flight). Confirmation is one `TransportFrame` away, so on a healthy
-     *     engine this is a frame, not a delay a hand can feel.
-     *   • `transportError` on a PLAY — the engine refused or went silent on the
-     *     start we sent. Play. The next confirmed frame clears the error, so a
-     *     transient failure heals itself.
-     *   • a `'seek'` or `'stop'` pending — the transport's state is not in doubt,
-     *     only its position, so the glyph does not flicker mid-scrub.
-     *   • a `'seek'` or `'stop'` that TIMED OUT on a rolling song — still Stop.
-     *     What is unconfirmed is the position, not whether it is running, and a
-     *     Play glyph there would take away the only gesture that ends the song.
-     *   • a RECORD start, confirmed or not — still Stop, because Stop is what a
-     *     performer means about a take, and it finishes it instead of orphaning it.
-     * Stopping is instantaneous in the other direction: `isPlaying` goes false
-     * the moment the gesture lands, and so does the glyph.
+     * Is it ACTUALLY rolling? What the engine says, never what was asked: its
+     * transport's clock when the patch has one, else whether its sound is on.
      */
     const awaitingEngine = useArrangementStore((state) => transportAwaitingEngine(state));
-    const rolling = core
-        ? coreClock ? coreClock.rolling : Boolean(coreAudio && !coreAudio.muted)
-        : arrangement ? isPlaying && !awaitingEngine : isAudioContextReady && !isGloballyPaused;
+    const rolling = coreClock ? coreClock.rolling : Boolean(coreAudio && !coreAudio.muted);
 
     /**
      * WHERE the transport is reported, and it is here.
@@ -272,20 +228,12 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
      * hidden gesture with no visible twin is a secret.
      */
     // A transport keeps time without a card, so it does not make this untrue.
-    const coreFault = core && coreAudioKnown && !coreAudio
+    const coreFault = coreAudioKnown && !coreAudio
         ? 'The engine plays nothing: it was started without a sound card. Start it again with oj serve --play.'
         : undefined;
     const faultReason = coreFault ?? (transportError
         ? (awaitingEngine ? `${transportError} Press Esc to stop.` : transportError)
         : undefined);
-
-    /**
-     * The pulse is an explanation, not a decoration: it exists only because the
-     * browser has not let sound through yet. Native unlocks on mount, so it never
-     * appears there — saying "press me to start audio" on a desktop app that is
-     * already running would be a lie in an animation.
-     */
-    const pulse = !core && !isTauri() && !isAudioContextReady;
 
     /**
      * Space only carries the transport where it is actually bound: on the canvas
@@ -297,13 +245,13 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
         surface === 'arrangement' || (surface === 'canvas' && currentMode === 1) ? 'space' : undefined;
 
     /*
-     * On the core Record asks the engine to record, then to play; the engine
+     * Record asks the engine to record, then to play; the engine
      * takes notes into the take only once its transport rolls. Until it says
      * so the button is not yet Stop recording, so no one plays into a take
      * that is not listening, and a press then does nothing: the start is on
      * its way (Escape still stops it).
      */
-    const recordStarting = core && isRecording && transportPending === 'play';
+    const recordStarting = isRecording && transportPending === 'play';
 
     const punch = arrangement?.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
     const outsidePunch = punchRecordState(punchEnabled, punch, playheadTick) === 'outside';
@@ -321,9 +269,9 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
                       value: 120,
                       onCommit: () => undefined,
                       disabled: true,
-                      disabledReason: core ? 'Add a Transport (ctl.transport) to set the tempo' : 'Add a Song node to set the tempo',
+                      disabledReason: 'Add a Transport (ctl.transport) to set the tempo',
                   },
-        [arrangement, core],
+        [arrangement],
     );
     const tempo = coreClock?.tempo ?? songTempo;
 
@@ -361,7 +309,6 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
                 playLabel={arrangement || coreClock ? 'Play' : 'Start sound'}
                 stopLabel={coreClock ? 'Pause' : arrangement ? 'Stop' : 'Hold all sound'}
                 returnArmed={returnArmed}
-                pulse={pulse}
                 onReturnToStart={coreClock ? coreClock.onReturnToStart : arrangement ? () => useArrangementStore.getState().returnToStart() : undefined}
                 record={
                     arrangement

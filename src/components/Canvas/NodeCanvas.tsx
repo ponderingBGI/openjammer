@@ -9,7 +9,6 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { useAudioStore } from '../../store/audioStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
-import { useTransportStore } from '../../store/transportStore';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
 import { getConnectionBundleCount } from '../../utils/portSync';
@@ -45,7 +44,6 @@ import { useCollabStore } from '../../store/collabStore';
 import { useCorePresence } from '../../core/corePresenceStore';
 import './NodeCanvas.css';
 import { runAction } from '../Shell/runAction';
-import { isCoreMode } from '../../core/coreSwitch';
 import { toggleCoreSound } from '../../core/coreLiveStore';
 import { coreParts } from '../../core/coreParts';
 
@@ -337,7 +335,7 @@ export function NodeCanvas() {
         },
         // On the core a paste lands where the pointer is, as the core's own
         // canvas does; off the canvas (a menu) it steps from the copy.
-        paste: () => pasteClipboard(isCoreMode() && pointerRef.current ? useCanvasStore.getState().screenToCanvas(pointerRef.current) : undefined),
+        paste: () => pasteClipboard(pointerRef.current ? useCanvasStore.getState().screenToCanvas(pointerRef.current) : undefined),
         duplicate: () => duplicateSelected(),
         selectAll: () => {
             const ids = useGraphStore.getState().getNodesAtLevel(currentViewNodeId).map((node) => node.id);
@@ -633,9 +631,8 @@ export function NodeCanvas() {
 
     // Handle drag over for library items
     const handleDragOver = useCallback((e: React.DragEvent) => {
-        // Allow drop if it's a library item, or (on the core) a kind from the Browser
-        // On the core also photos (a Photo node each) and a take dragged out of a Picture card.
-        if (e.dataTransfer.types.includes('application/library-item') || (isCoreMode() && (e.dataTransfer.types.includes(KIND_DRAG_TYPE) || e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')))) {
+        // A library item, a kind from the Browser, a sample, photos (a Photo node each) or a take dragged out of a Picture card.
+        if (e.dataTransfer.types.includes('application/library-item') || e.dataTransfer.types.includes(KIND_DRAG_TYPE) || e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
         }
@@ -643,8 +640,8 @@ export function NodeCanvas() {
 
     // Handle drop of library items onto canvas
     const handleDrop = useCallback(async (e: React.DragEvent) => {
-        // On the core: a kind dragged out of the Browser lands where it is let go.
-        const kind = isCoreMode() ? e.dataTransfer.getData(KIND_DRAG_TYPE) : '';
+        // A kind dragged out of the Browser lands where it is let go.
+        const kind = e.dataTransfer.getData(KIND_DRAG_TYPE);
         if (kind) {
             e.preventDefault();
             const binding = useCoreRuntime.getState().binding;
@@ -653,8 +650,8 @@ export function NodeCanvas() {
             if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             return;
         }
-        // On the core: a sample from the library becomes an `audio.sample` that plays it.
-        const blob = isCoreMode() ? e.dataTransfer.getData(BLOB_DRAG_TYPE) : '';
+        // A sample from the library becomes an `audio.sample` that plays it.
+        const blob = e.dataTransfer.getData(BLOB_DRAG_TYPE);
         if (blob) {
             e.preventDefault();
             const binding = useCoreRuntime.getState().binding;
@@ -665,8 +662,8 @@ export function NodeCanvas() {
             if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             return;
         }
-        // On the core: a take dragged out of a Picture card becomes a Photo node that starts from it.
-        const take = isCoreMode() ? e.dataTransfer.getData(TAKE_DRAG_TYPE) : '';
+        // A take dragged out of a Picture card becomes a Photo node that starts from it.
+        const take = e.dataTransfer.getData(TAKE_DRAG_TYPE);
         if (take) {
             e.preventDefault();
             const binding = useCoreRuntime.getState().binding;
@@ -680,8 +677,8 @@ export function NodeCanvas() {
             if (id && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             return;
         }
-        // On the core: photos dropped from the computer, a Photo node each.
-        if (isCoreMode() && e.dataTransfer.files.length) {
+        // Photos dropped from the computer, a Photo node each.
+        if (e.dataTransfer.files.length) {
             e.preventDefault();
             const binding = useCoreRuntime.getState().binding;
             const dropPhotos = coreParts()?.dropPhotosOnCanvas;
@@ -1044,13 +1041,11 @@ export function NodeCanvas() {
                 // Spacebar in config mode - toggle global play/pause for continuous sources
                 if (actionId === 'canvas.transport' && !e.repeat) {
                     e.preventDefault();
-                    if (isCoreMode()) {
-                        // The transport's code comes with the core's lazy chunk; without it, the sound as before.
-                        const session = useCoreRuntime.getState().binding?.session ?? null;
-                        const transport = coreParts()?.transport;
-                        if (transport) transport.toggleCoreTransport(session);
-                        else toggleCoreSound(session);
-                    } else useTransportStore.getState().toggleGlobalPause();
+                    // The transport's code comes with the core's lazy chunk; without it, the sound as before.
+                    const session = useCoreRuntime.getState().binding?.session ?? null;
+                    const transport = coreParts()?.transport;
+                    if (transport) transport.toggleCoreTransport(session);
+                    else toggleCoreSound(session);
                     return;
                 }
 

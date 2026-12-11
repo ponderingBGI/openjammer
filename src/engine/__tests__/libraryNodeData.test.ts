@@ -117,33 +117,6 @@ describe('a save written before the deletion still opens', () => {
         expect((loaded.data as LibraryNodeData).libraryId).toBe('lib-a');
     });
 
-    it('localStorage rehydrate keeps it too, and the card is fully usable', async () => {
-        const stale = libraryNode({ [FIELD]: ['gone-1'], libraryId: 'lib-a', volume: 0.5 });
-        localStorage.setItem(
-            'openjammer-graph-v2',
-            JSON.stringify({
-                version: 0,
-                state: {
-                    nodes: [[stale.id, stale]],
-                    connections: [],
-                    rootNodeIds: [stale.id],
-                    selectedNodeIds: [],
-                    selectedConnectionIds: [],
-                },
-            }),
-        );
-
-        await useGraphStore.persist.rehydrate();
-
-        const loaded = useGraphStore.getState().nodes.get(stale.id);
-        expect(loaded).toBeDefined();
-        // The persist reader touches `parentId`/`childIds`/`specialNodes`/`ports`
-        // and `type` — never `data`. So the unknown key survives, unread.
-        expect((loaded!.data as Record<string, unknown>)[FIELD]).toEqual(['gone-1']);
-        expect((loaded!.data as LibraryNodeData).volume).toBe(0.5);
-        expect(loaded!.ports.some((port) => port.id === 'sample-out')).toBe(true);
-    });
-
     beforeEach(() => {
         localStorage.clear();
         useGraphStore.setState({

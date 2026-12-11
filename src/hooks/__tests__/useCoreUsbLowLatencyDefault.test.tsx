@@ -10,7 +10,6 @@ import { parseAudioLine, type CoreAudio } from '../../core/coreLive';
 import { useAudioStore } from '../../store/audioStore';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { _resetCoreModeForTests } from '../../core/coreSwitch';
 import { ENGINE_LATENCY_MS, LOW_LATENCY_MS, _resetCoreAudioSettings, nextChoice, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { CORE_AUDIO, connectAsPage, diagnosticEngine } from '../../core/__tests__/diagnosticEngine';
 
@@ -24,12 +23,10 @@ const at = (changes: string): CoreAudio => {
 };
 
 beforeEach(() => {
-    _resetCoreModeForTests(true);
     useAudioStore.setState({ lowLatencyUserSet: false });
 });
 afterEach(() => {
     cleanup();
-    _resetCoreModeForTests(undefined);
     _resetCoreAudioSettings();
     useCoreRuntime.setState({ binding: null, status: 'idle' });
     useCoreLive.setState({ audio: null, audioKnown: false });

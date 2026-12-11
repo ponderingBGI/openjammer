@@ -17,7 +17,6 @@ import { useHistoryStore } from '../../store/historyStore';
 import { useLibraryStore } from '../../store/libraryStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { sha256Hex } from '../coreLive';
 import { writeWav } from '../coreSamples';
 import { addToLibrary, dropOnCanvas, itemIdOf, libraryRows, constantOf, loadOnNode, sampleInputOf, syncCoreLibrary } from '../coreLibrary';
@@ -59,7 +58,6 @@ describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
     const text = () => readFileSync(patchFile, 'utf8');
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-library-'));
         patchFile = join(dir, 'lib.oj');
         kickHash = await sha256Hex(kick);
@@ -98,7 +96,6 @@ describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
         session?.close();
         binding?.detach();
         engine?.kill();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

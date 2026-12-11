@@ -7,16 +7,15 @@
  * actually calls it, so unwiring one fails loudly here rather than on a player's canvas.
  *
  * Honest limit — read before trusting it: this catches a REGRESSION at a known seam. It
- * cannot detect a NEW, sixth seam somebody adds tomorrow. The durable fix is architectural
+ * cannot detect a NEW seam somebody adds tomorrow. The durable fix is architectural
  * (make `loadGraph` the single door every document walks through); it is a follow-up.
  *
  * The consequence-level pins live elsewhere and are NOT subsumed by this table:
- * `graphStore.test.ts` (ports + cables survive the autosave; every voice through
- * `loadGraph`; the clipboard's ports) and `serialization.test.ts` (the imported node
+ * `graphStore.test.ts` (every voice through `loadGraph`) and `serialization.test.ts` (the imported node
  * resolves to a real `Instrument` faceplate, not `MISSING_DEFINITION`).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 import { useGraphStore } from '../graphStore';
 import { useHistoryStore } from '../historyStore';
@@ -25,8 +24,6 @@ import { GraphStoreBridge, type BridgeGraphState } from '../../collab/graphStore
 import type { CrdtGraphProjection, ProjectionListener } from '../../collab/CrdtGraphProjection';
 import type { GraphSnapshot, CrdtNode } from '../../collab/types';
 import type { Connection, GraphNode, NodeType } from '../../engine/types';
-
-const STORAGE_KEY = 'openjammer-graph-v2';
 
 /** The one legacy node every seam is fed, in its on-disk shape. */
 const LEGACY_TYPE = 'cello';
@@ -52,11 +49,6 @@ interface MigratedShape {
     data: Record<string, unknown>;
 }
 
-function persistStorage() {
-    return (useGraphStore as unknown as {
-        persist: { getOptions: () => { storage: { getItem: (name: string) => unknown } } };
-    }).persist.getOptions().storage;
-}
 
 /** Minimal graphStore-shaped vanilla store for the collab bridge. */
 function makeBridgeStore() {
@@ -103,33 +95,6 @@ function makeProjectionStub() {
 /** Every public door a legacy node can walk through, and how to walk it. */
 const SEAMS: { seam: string; load: () => MigratedShape }[] = [
     {
-        seam: 'persist storage.getItem — nodes (the localStorage autosave)',
-        load: () => {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify({
-                state: { nodes: [['legacy-1', legacyNode()]], connections: [] },
-            }));
-            const result = persistStorage().getItem(STORAGE_KEY) as {
-                state: { nodes: Map<string, MigratedShape> };
-            };
-            return result.state.nodes.get('legacy-1')!;
-        },
-    },
-    {
-        seam: 'persist storage.getItem — clipboard (no `partialize`: Ctrl+C survives a reload)',
-        load: () => {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify({
-                state: {
-                    nodes: [], connections: [],
-                    clipboard: { nodes: [['legacy-1', legacyNode()]], connections: [] },
-                },
-            }));
-            const result = persistStorage().getItem(STORAGE_KEY) as {
-                state: { clipboard: { nodes: [string, MigratedShape][] } };
-            };
-            return result.state.clipboard.nodes[0][1];
-        },
-    },
-    {
         seam: 'graphStore.loadGraph — project folder + crash recovery',
         load: () => {
             useGraphStore.getState().loadGraph([legacyNode() as unknown as GraphNode], []);
@@ -171,7 +136,6 @@ const SEAMS: { seam: string; load: () => MigratedShape }[] = [
 
 describe('legacy instrument types: every document seam migrates', () => {
     beforeEach(() => {
-        localStorage.removeItem(STORAGE_KEY);
         useGraphStore.setState({
             nodes: new Map(),
             connections: new Map(),
@@ -185,10 +149,6 @@ describe('legacy instrument types: every document seam migrates', () => {
         useHistoryStore.getState().clear();
     });
 
-    afterEach(() => {
-        localStorage.removeItem(STORAGE_KEY);
-    });
-
     it.each(SEAMS)('$seam', ({ load }) => {
         const migrated = load();
         expect(migrated.type).toBe('instrument');
@@ -196,9 +156,10 @@ describe('legacy instrument types: every document seam migrates', () => {
     });
 
     it('covers every caller of migrateLegacyInstrumentNode that exists today', () => {
-        // The docblock's rule is "every caller IS the seam list". Five callers,
-        // five rows — if someone wires a sixth, this count is the nudge to add it
-        // (it cannot detect an UNWIRED sixth seam; nothing cheap can).
-        expect(SEAMS).toHaveLength(5);
+        // The docblock's rule is "every caller IS the seam list". Three callers
+        // since the graph store stopped keeping itself in local storage, three
+        // rows — if someone wires a fourth, this count is the nudge to add it
+        // (it cannot detect an UNWIRED fourth seam; nothing cheap can).
+        expect(SEAMS).toHaveLength(3);
     });
 });

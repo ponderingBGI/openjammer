@@ -7,7 +7,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppMenuBar } from '../AppMenuBar';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { CoreValueHub } from '../../../core/coreValues';
 import { docFromLines } from '../../../core/protocol';
@@ -20,7 +19,6 @@ const frames: Array<() => void> = [];
 let say: (ref: string, value: string) => void = () => {};
 
 beforeEach(() => {
-    _resetCoreModeForTests(true);
     const values = new Map<string, string>();
     const listeners = new Set<(ref: string, value: string) => void>();
     say = (ref, value) => {
@@ -55,7 +53,6 @@ afterEach(() => {
     fire.mockClear();
     frames.length = 0;
     useCoreRuntime.setState({ hub: null, binding: null, status: 'idle' });
-    _resetCoreModeForTests();
 });
 
 function openView() {

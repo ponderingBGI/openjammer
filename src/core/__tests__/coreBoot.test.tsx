@@ -1,58 +1,38 @@
 /**
- * Boot on the core (`?core=1`): the old engine's crash recovery stays out of a
- * patch the engine serves. It restores nothing into it, leaves no session marker
- * (a crash on the core must not push the old engine's sessions towards Safe
- * Mode), and writes no emergency backup of the served patch for the old
- * engine's next boot to "recover".
+ * Boot on the core: the old engine's crash recovery stays out of a patch the
+ * engine serves. It restores nothing into it, leaves no session marker (a
+ * crash on the core must not push the old engine's sessions towards Safe
+ * Mode), and writes no emergency backup of the served patch for anything to
+ * "recover". Since the interface always runs on the core, nothing outside the
+ * old persistence even reaches it.
  */
 
-import { cleanup, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readdir, readFile } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
 
-const toastSuccess = vi.fn();
-vi.mock('sonner', () => ({ toast: { success: toastSuccess, error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() } }));
-vi.mock('../../audio/executor', () => ({
-    getExecutor: () => ({ subscribeSignalLevels: () => () => {}, subscribeTransport: () => () => {}, getTimelineBackend: () => 'wasm' }),
-    isTauri: () => false,
-}));
+const SRC = resolve(__dirname, '../..');
+const OLD_RECOVERY = /\b(useCrashRecovery|registerEmergencyFlush|writeEmergencyBackup|clearEmergencyBackup)\b/;
 
-const { _resetCoreModeForTests } = await import('../coreSwitch');
-const { useCrashRecovery } = await import('../../persistence/recovery/useCrashRecovery');
-const { EMERGENCY_KEY, writeEmergencyBackup } = await import('../../persistence/recovery/webPayloads');
-const { registerEmergencyFlush } = await import('../../persistence/recovery/emergencyFlush');
-const { useGraphStore } = await import('../../store/graphStore');
-
-const MARKER = 'openjammer-recovery-marker';
-
-beforeEach(() => {
-    localStorage.clear();
-    toastSuccess.mockReset();
-});
-
-afterEach(() => {
-    cleanup();
-    _resetCoreModeForTests(undefined);
-});
+async function* sources(dir: string): AsyncGenerator<string> {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) {
+            if (entry.name !== '__tests__') yield* sources(path);
+        } else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+            yield path;
+        }
+    }
+}
 
 describe('crash recovery on the core', () => {
-    it('leaves no marker and flushes no backup, on boot or on leaving', () => {
-        _resetCoreModeForTests(true);
-        const flush = vi.fn(() => writeEmergencyBackup({ nodes: [], connections: [], arrangement: null } as never));
-        const unregister = registerEmergencyFlush(flush);
-        const loadGraph = vi.spyOn(useGraphStore.getState(), 'loadGraph');
-        const { result } = renderHook(() => useCrashRecovery());
-        window.dispatchEvent(new Event('pagehide'));
-        expect(localStorage.getItem(MARKER)).toBeNull();
-        expect(flush).not.toHaveBeenCalled();
-        expect(localStorage.getItem(EMERGENCY_KEY)).toBeNull();
-        expect(loadGraph).not.toHaveBeenCalled();
-        expect(result.current.safeMode).toBeNull();
-        unregister();
-    });
-
-    it('still runs on the old engine', () => {
-        _resetCoreModeForTests(false);
-        renderHook(() => useCrashRecovery());
-        expect(localStorage.getItem(MARKER)).not.toBeNull();
+    it('is reached by nothing outside the old persistence', async () => {
+        const reaching: string[] = [];
+        for await (const file of sources(SRC)) {
+            const name = relative(SRC, file);
+            if (name.startsWith('persistence/')) continue;
+            if (OLD_RECOVERY.test(await readFile(file, 'utf8'))) reaching.push(name);
+        }
+        expect(reaching).toEqual([]);
     });
 });

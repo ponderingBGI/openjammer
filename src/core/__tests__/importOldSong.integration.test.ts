@@ -28,7 +28,6 @@ import { CoreSession } from '../CoreSession';
 import { applyImport, importIntoCore, planImport } from '../coreImport';
 import { readWav, writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { importOldProject, type CoreImport, type ImportOptions } from '../importOld';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 import { NodeSocket } from './nodeSocket';
@@ -248,7 +247,6 @@ describe.skipIf(SKIP)('an old song into a served patch', () => {
     const kinds = (doc: CoreDoc) => [...doc.nodes.values()].map((n) => n.kind);
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-import-song-served-'));
         patchFile = join(dir, 'set.oj');
         writeFileSync(patchFile, 'node osc audio.sine freq=220\nnode out audio.out\nwire osc.audio -> out.audio\n');
@@ -270,7 +268,6 @@ describe.skipIf(SKIP)('an old song into a served patch', () => {
         session?.close();
         binding?.detach();
         engine?.kill();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 
@@ -331,7 +328,6 @@ describe.skipIf(SKIP)('an import while the engine keeps its sounds', () => {
     const read = (file: string): CoreDoc => docFromLines(existsSync(file) ? readFileSync(file, 'utf8').split('\n') : []);
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-import-song-keep-'));
         patchFile = join(dir, 'set.oj');
         writeFileSync(patchFile, 'node osc audio.sine freq=220\nnode out audio.out\nwire osc.audio -> out.audio\n');
@@ -353,7 +349,6 @@ describe.skipIf(SKIP)('an import while the engine keeps its sounds', () => {
         session?.close();
         binding?.detach();
         engine?.kill();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

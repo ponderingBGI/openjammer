@@ -12,15 +12,14 @@
  * direct "design for instant" break on the branch: the feedback the gesture
  * promises IS the card appearing, and two of three appeared invisibly.
  *
- * Pinned at both altitudes: the placement rule on its own, and the real
- * registered palette actions running end to end through the registry.
+ * The placement rule, pinned on its own. The palette's own node-add actions
+ * went with the old engine (the core lists its kinds, `core/kindActions.ts`):
+ * nothing calls this rule now, and it goes with them (step C2).
  */
 
-import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CASCADE_STEP, freeSpawnPoint } from '../../../utils/spawnPlacement';
-import { useCommandSources } from '../useCommandSources';
-import { getCommand, _resetForTests } from '../../../store/commandRegistry';
+import { _resetForTests } from '../../../store/commandRegistry';
 import { useGraphStore } from '../../../store/graphStore';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useHistoryStore } from '../../../store/historyStore';
@@ -142,77 +141,3 @@ describe('the placement rule', () => {
     });
 });
 
-describe('three adds from the palette', () => {
-    it('produce three distinct positions, none occluding another', () => {
-        renderHook(() => useCommandSources());
-
-        // No `ctx` — this is exactly what the palette passes.
-        for (const type of ['looper', 'library', 'sampler']) {
-            getCommand(`node.add.${type}`)!.run({} as never);
-        }
-
-        const positions = [...useGraphStore.getState().nodes.values()]
-            .filter((node) => node.parentId === null)
-            .map((node) => node.position);
-        expect(positions).toHaveLength(3);
-
-        const keys = new Set(positions.map((point) => `${point.x},${point.y}`));
-        expect(keys.size, 'three adds, three coordinates').toBe(3);
-        // "Distinct" is not enough — a 1px offset is still an occlusion. Every
-        // pair has to be at least one cascade step apart on some axis.
-        for (const a of positions) {
-            for (const b of positions) {
-                if (a === b) continue;
-                expect(
-                    Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)),
-                    'cards are visibly apart',
-                ).toBeGreaterThanOrEqual(CASCADE_STEP);
-            }
-        }
-    });
-
-    it('still honours the right-click point — the menu was never broken', () => {
-        renderHook(() => useCommandSources());
-
-        getCommand('node.add.looper')!.run({ point: { x: 640, y: 400 } } as never);
-        const [node] = [...useGraphStore.getState().nodes.values()];
-        expect(node!.position).toEqual({ x: 640, y: 400 });
-    });
-
-    /*
-     * U12 / HA-07 — the add's own confirmation.
-     *
-     * Measured across seven probes: `selected: 0` after every add, no toast, no
-     * announcement. `addNode` returns the id and it was thrown away, so on a busy
-     * canvas there was no way to tell WHICH card was new — the one thing the
-     * gesture promised.
-     */
-    /*
-     * The regression that selecting-what-you-made exposed: `buildPaletteCtx`
-     * sets `ctx.node` to the single selected node, and the spawn used to treat
-     * that as the PARENT. So the moment an add selected its own card, the next
-     * add landed INSIDE it — one visible card and one a level down.
-     */
-    it('spawns at the level the player is looking at, never inside the selection', () => {
-        renderHook(() => useCommandSources());
-
-        getCommand('node.add.looper')!.run({} as never);
-        const first = [...useGraphStore.getState().nodes.values()][0];
-        // Exactly what buildPaletteCtx hands an action while one node is selected.
-        getCommand('node.add.library')!.run({ node: first, selectedIds: [first.id], targetKinds: ['global', 'selection', 'node'] } as never);
-
-        const roots = [...useGraphStore.getState().nodes.values()].filter((node) => node.parentId === null);
-        expect(roots.map((n) => n.type).sort()).toEqual(['library', 'looper']);
-    });
-
-    it('selects the card it just made, and only that one', () => {
-        renderHook(() => useCommandSources());
-
-        getCommand('node.add.looper')!.run({} as never);
-        getCommand('node.add.sampler')!.run({} as never);
-
-        const nodes = [...useGraphStore.getState().nodes.values()];
-        const newest = nodes.find((node) => node.type === 'sampler')!;
-        expect([...useGraphStore.getState().selectedNodeIds]).toEqual([newest.id]);
-    });
-});

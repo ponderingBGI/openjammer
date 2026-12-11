@@ -31,7 +31,6 @@ vi.mock('../../../core/web/webRender', async (real) => ({
     },
 }));
 
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { renderedOf } from '../../../core/web/webRender';
 import type { Arrangement } from '../../../song/types';
 import { ExportDialog } from '../ExportDialog';
@@ -42,7 +41,6 @@ const clicked: string[] = [];
 beforeEach(() => {
     renders.length = 0;
     clicked.length = 0;
-    _resetCoreModeForTests(true);
     window.history.replaceState(null, '', '/?core=web');
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
         clicked.push(this.download);
@@ -52,7 +50,6 @@ beforeEach(() => {
 
 afterEach(() => {
     cleanup();
-    _resetCoreModeForTests(undefined);
     window.history.replaceState(null, '', '/');
     vi.restoreAllMocks();
 });

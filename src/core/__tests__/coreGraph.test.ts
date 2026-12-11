@@ -9,7 +9,6 @@ import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { CoreSession, type SocketLike } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 
 const LFO = '{"id":"ctl.lfo","dir":null,"in":[{"name":"rate","flow":"value","type":"number","default":1,"min":0.001,"max":100}],"out":[{"name":"value","flow":"value","type":"number","default":0,"fail":"hold"}]}';
 
@@ -105,7 +104,6 @@ async function until(done: () => boolean, turns = 200): Promise<boolean> {
 let binding: CoreGraphBinding | null = null;
 
 async function attach<E extends HeldEngine = HeldEngine>(engine: E = new HeldEngine() as E) {
-    _resetCoreModeForTests(true);
     const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: () => engine, reconnect: false });
     binding = attachCoreGraph(session);
     useHistoryStore.getState().clear();
@@ -118,7 +116,6 @@ afterEach(() => {
     binding?.detach();
     binding = null;
     useHistoryStore.getState().clear();
-    _resetCoreModeForTests();
 });
 
 describe('the graph binding', () => {

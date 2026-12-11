@@ -20,7 +20,6 @@ vi.mock('../coreSwitch', async (original) => {
 });
 vi.mock('sonner', () => ({ toast: toasts }));
 
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { _forgetToldForTests, fedFromOutside, addReference, dropPhotosOnCanvas, dropTakeOnCanvas, fetchTakes, goBackToTake, judgeTakes, keepTake, outsideSources, photoRead, removeReference, replacePhoto, takeThumb } from '../corePhotos';
 import { useHistoryStore } from '../../store/historyStore';
 import { PHOTO_CARD } from '../projection';
@@ -113,7 +112,6 @@ afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     window.history.replaceState(null, '', '/');
-    _resetCoreModeForTests();
 });
 
 describe('a reference', () => {
@@ -722,22 +720,19 @@ describe('photos dropped on the canvas', () => {
         expect(toasts.warning.mock.calls[0]![0]).toBe('Photos need the desktop app');
     });
 
-    it('in a browser page with no ?core=, which now runs the page\'s engine when the build holds it: the same', async () => {
+    it('in a browser page with no ?core=, which runs the page\'s engine: the same', async () => {
         web.on = null;
-        vi.stubGlobal('__OJ_CORE_WEB_STAGED__', true);
         window.history.replaceState(null, '', '/');
-        _resetCoreModeForTests();
         const fake = fakeBinding([]);
         expect(await dropPhotosOnCanvas(fake.binding, [photo(), photo()], { x: 0, y: 0 })).toEqual({ ids: [], failed: [] });
         expect(await dropPhotosOnCanvas(fake.binding, [photo()], { x: 0, y: 0 })).toEqual({ ids: [], failed: [] });
         expect(fake.raw.session.keepBlob).not.toHaveBeenCalled();
         expect(fake.raw.applyEdit).not.toHaveBeenCalled();
         expect(toasts.warning).toHaveBeenCalledTimes(1);
-        // `?core=old` there is the old engine: not a page's core, so it is not told.
+        // `?core=old` asks for an engine there is no more: the page's own runs, and it is told the same.
         window.history.replaceState(null, '', '/?core=old');
-        _resetCoreModeForTests();
         _forgetToldForTests();
         await dropPhotosOnCanvas(fake.binding, [photo()], { x: 0, y: 0 });
-        expect(toasts.warning).toHaveBeenCalledTimes(1);
+        expect(toasts.warning).toHaveBeenCalledTimes(2);
     });
 });

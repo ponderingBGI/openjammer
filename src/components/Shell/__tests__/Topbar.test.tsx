@@ -17,7 +17,7 @@ const { Topbar } = await import('../Topbar');
  */
 describe('Topbar chrome focus', () => {
     it('hands focus back to the stage after a pointer activation', () => {
-        render(<Topbar onOpenSettings={vi.fn()} />);
+        render(<Topbar />);
         const settings = screen.getByRole('button', { name: 'Settings' });
         settings.focus();
         expect(document.activeElement).toBe(settings);
@@ -28,7 +28,7 @@ describe('Topbar chrome focus', () => {
     });
 
     it('keeps focus when a control is activated from the keyboard', () => {
-        render(<Topbar onOpenSettings={vi.fn()} />);
+        render(<Topbar />);
         const settings = screen.getByRole('button', { name: 'Settings' });
         settings.focus();
 
@@ -38,7 +38,7 @@ describe('Topbar chrome focus', () => {
     });
 
     it('does not steal focus from a menu the same click just opened', () => {
-        render(<Topbar onOpenSettings={vi.fn()} />);
+        render(<Topbar />);
         const view = screen.getByRole('button', { name: /^View/ });
         view.focus();
 
