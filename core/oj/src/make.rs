@@ -247,9 +247,10 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     for (key, blob) in pictures {
         sandbox.given.insert(format!("given_{key}"), blob);
     }
-    // A job after one that failed or was stopped is not run: its inputs
+    // A job after a node that failed or was stopped is not run: its inputs
     // would not be what was asked, and it may cost an attempt.
-    sandbox.upstream = upstream(&program, &jobs);
+    let upstream = upstream(&program, &jobs);
+    sandbox.upstream = upstream.clone();
     if !ask.plan {
         // Ctrl-C and SIGTERM stop the job under way and start no more.
         sandbox.halt = crate::catch_stop_signals();
@@ -288,8 +289,12 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
         done += crate::BLOCK;
     }
     let news = std::mem::take(&mut player.sandbox.job_news);
+    // A node that is not a job and failed (a trap, a run too long, too
+    // much memory) fails the make: what follows it is not what was asked.
+    let silenced = std::mem::take(&mut player.sandbox.silenced);
     if ask.plan {
-        return say_plan(ask, version, &jobs, &news, player.engine().program());
+        let program = player.engine().program();
+        return say_plan(ask, version, &jobs, &news, program, &silenced, &upstream);
     }
     let mut outcomes: BTreeMap<String, Outcome> = BTreeMap::new();
     for item in news {
@@ -335,7 +340,7 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
             _ => {}
         }
     }
-    let failed = outcomes.values().any(|o| o.status == "failed");
+    let failed = outcomes.values().any(|o| o.status == "failed") || !silenced.is_empty();
     // Stopped when a job was, or when a job is left that did not run because
     // of it: a Ctrl-C after every job was done stops nothing.
     let all_done = (jobs.iter()).all(|j| outcomes.contains_key(&j.node));
@@ -350,7 +355,7 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     }
     // What each node gave, kept as files.
     let mut written = Vec::new();
-    let mut problems = Vec::new();
+    let mut problems: Vec<String> = silenced.iter().map(|(_, said)| said.clone()).collect();
     let mut unwritten = false;
     // The outputs `oj make` writes: those the kind declares (a job's `busy`
     // and `progress` are not), and only values.
@@ -373,6 +378,10 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
         // What an earlier run left there under these names is not taken
         // for what this run made.
         clear_outputs(&folder, made);
+        if !silenced.is_empty() {
+            problems.push(format!("nothing of {node} was written: a node failed"));
+            continue;
+        }
         if let Some((job, outcome)) = unfinished {
             problems.push(format!(
                 "nothing of {node} was written: the job of {job} {}",
@@ -428,8 +437,8 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     Ok(ended)
 }
 
-/// For each job, the jobs whose outputs reach its inputs, through any nodes
-/// between.
+/// For each job, the nodes whose outputs reach its inputs, through any
+/// nodes between.
 fn upstream(
     program: &oj_core::Program,
     jobs: &[Job],
@@ -448,7 +457,6 @@ fn upstream(
         })
         .collect()
     };
-    let is_job: BTreeSet<&str> = jobs.iter().map(|j| j.node.as_str()).collect();
     let mut map = std::collections::HashMap::new();
     for job in jobs {
         let Some(at) = program.nodes.iter().position(|n| *n == job.node) else {
@@ -458,10 +466,7 @@ fn upstream(
         while let Some(at) = look.pop() {
             for from in reads(at) {
                 if seen.insert(from) {
-                    let name = &program.nodes[from as usize];
-                    if is_job.contains(name.as_str()) {
-                        found.push(name.clone());
-                    }
+                    found.push(program.nodes[from as usize].clone());
                     look.push(from);
                 }
             }
@@ -792,6 +797,8 @@ fn say_plan(
     jobs: &[Job],
     news: &[JobNews],
     program: &oj_core::Program,
+    silenced: &[(String, String)],
+    upstream: &std::collections::HashMap<String, Vec<String>>,
 ) -> Result<Ended, Vec<String>> {
     let mut kept: BTreeMap<&str, bool> = BTreeMap::new();
     for item in news {
@@ -838,7 +845,16 @@ fn say_plan(
     };
     let mut lines = Vec::new();
     let (mut runs, mut attempts) = (0, 0);
+    let mut problems: Vec<String> = silenced.iter().map(|(_, said)| said.clone()).collect();
     for job in jobs {
+        // A job after a node that failed would not run.
+        let after_failed = (upstream.get(&job.node).into_iter().flatten())
+            .find(|n| silenced.iter().any(|(s, _)| s == *n));
+        if let Some(failed) = after_failed {
+            problems.push(format!("{} would not run: {failed} failed first", job.node));
+            lines.push((job, None, Vec::new()));
+            continue;
+        }
         let waits: Vec<String> = index(&job.node)
             .map(|i| after(i as u32))
             .unwrap_or_default()
@@ -869,10 +885,11 @@ fn say_plan(
             })
             .collect();
         println!(
-            "{{\"plan\":true,\"kind\":{},\"version\":{},\"jobs\":[{}],\"runs\":{runs},\"attempts\":{attempts}}}",
+            "{{\"plan\":true,\"kind\":{},\"version\":{},\"jobs\":[{}],\"runs\":{runs},\"attempts\":{attempts},\"problems\":{}}}",
             quote(&ask.kind),
             quote(&crate::hash::hex(&version)),
-            listed.join(",")
+            listed.join(","),
+            texts(&problems)
         );
     } else {
         println!("oj make {} would run these jobs, in this order:", ask.kind);
@@ -904,8 +921,14 @@ fn say_plan(
             }
         }
         println!("{runs} may run, {attempts} of them cost an attempt");
+        for problem in &problems {
+            println!("note: {problem}");
+        }
     }
-    Ok(Ended::Done)
+    match silenced.is_empty() {
+        true => Ok(Ended::Done),
+        false => Ok(Ended::Failed),
+    }
 }
 
 /// Say the report: every job with what happened to it, every output with

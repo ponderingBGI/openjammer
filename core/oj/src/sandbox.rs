@@ -528,11 +528,14 @@ pub struct Sandbox {
     /// Nodes whose job was stopped because their inputs changed: the next
     /// job is asked once the inputs have stayed as they are until then.
     cooling: HashMap<String, (Instant, Seen)>,
-    /// In [`Sandbox::once`] mode, the jobs each job comes after: a job is
+    /// In [`Sandbox::once`] mode, the nodes each job comes after: a job is
     /// not run when one of them failed or was stopped.
     pub upstream: HashMap<String, Vec<String>>,
-    /// The jobs that failed or were stopped, in [`Sandbox::once`] mode.
+    /// The nodes that failed or were stopped, in [`Sandbox::once`] mode.
     ended_badly: HashSet<String>,
+    /// In [`Sandbox::once`] mode, the nodes that are not jobs and were
+    /// silenced, each with what [`Sandbox::faults`] says of it.
+    pub silenced: Vec<(String, String)>,
     /// Nodes whose `busy` goes back to 0 at their next run: a job that
     /// waited was stopped.
     settle: HashSet<String>,
@@ -611,6 +614,7 @@ impl Sandbox {
             cooling: HashMap::new(),
             upstream: HashMap::new(),
             ended_badly: HashSet::new(),
+            silenced: Vec::new(),
             settle: HashSet::new(),
         })
     }
@@ -2044,9 +2048,15 @@ impl Sandbox {
             self.faults
                 .push(format!("node '{node}' failed a job: {reason}"));
         } else {
-            self.faults
-                .push(format!("node '{node}' was silenced: {reason}"));
+            let said = format!("node '{node}' was silenced: {reason}");
+            if self.once {
+                self.silenced.push((node.clone(), said.clone()));
+            }
+            self.faults.push(said);
             plan.target = Target::Faulted;
+        }
+        if self.once {
+            self.ended_badly.insert(node.clone());
         }
         silence(step, io);
     }

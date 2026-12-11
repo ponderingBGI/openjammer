@@ -1056,6 +1056,94 @@ fn a_second_ctrl_c_kills_a_worker_that_does_not_stop_and_says_stopped() {
     );
 }
 
+/// A sandboxed kind that is not a job and fails each time it runs, as
+/// `how` says: `trap` (it panics), `time` (it runs for too long) or
+/// `memory` (it asks for more than its kind may use).
+fn failing_kind(place: &Place, how: &str) -> String {
+    let id = format!("test.{how}");
+    let (manifest, source) = match how {
+        "trap" => (
+            "out n value\n",
+            "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    let at = p.frames as usize + 1;\n    let _ = [0u8; 1][at];\n    p.set(OUT_N, 1.0);\n}\n",
+        ),
+        "time" => (
+            "out n value\n",
+            "pub struct State { n: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    for i in 0..4_000_000_000u32 {\n        s.n = s.n.wrapping_mul(31).wrapping_add(i) ^ (s.n >> 3);\n    }\n    p.set(OUT_N, 1.0);\n}\n",
+        ),
+        _ => (
+            "limit memory 2\nout n value\nout picture value picture\n",
+            "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    p.new_picture(OUT_PICTURE, 1024, 512);\n    p.set(OUT_N, 1.0);\n}\n",
+        ),
+    };
+    place.write(
+        &format!("kinds/{id}/kind.oj"),
+        &format!("kind {id}\n{manifest}"),
+    );
+    place.write(&format!("kinds/{id}/kind.rs"), source);
+    place.write(&format!("kinds/{id}/README.md"), "Fails each time.\n");
+    id
+}
+
+#[test]
+fn make_fails_and_writes_nothing_when_a_node_that_is_not_a_job_fails() {
+    let place = Place::new("silenced");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    // On its own: a trap, a run too long, too much memory.
+    for how in ["trap", "time", "memory"] {
+        let id = failing_kind(&place, how);
+        let ran = place.oj(&["make", &id, "--out", how, "--json"]);
+        assert_eq!(ran.code, Some(1), "{how}: {} {}", ran.out, ran.err);
+        let report = ran.out.lines().last().unwrap();
+        assert_eq!(field(report, "status"), "failed", "{report}");
+        assert!(report.contains("node 'make' was silenced"), "{report}");
+        assert!(report.contains(r#""outputs":[]"#), "{report}");
+        let left = std::fs::read_dir(place.dir.join(how)).map_or(0, |d| d.count());
+        assert_eq!(left, 0, "{how}: a file was written");
+    }
+    // Upstream of a paid job: the job does not run.
+    failing_kind(&place, "trap");
+    place.write(
+        "kinds/test.after/kind.oj",
+        "kind test.after\nout picture value picture <- paint.picture\n",
+    );
+    place.write(
+        "kinds/test.after/patch.oj",
+        "node bad test.trap\nnode paint test.paint prompt=\"x\"\nwire bad.n -> paint.pause\n",
+    );
+    place.write("kinds/test.after/README.md", "A job after a trap.\n");
+    let ran = place.oj(&["make", "test.after", "--out", "a", "--json"]);
+    assert_eq!(ran.code, Some(1), "{} {}", ran.out, ran.err);
+    assert!(
+        !ran.out.contains(r#""event":"started""#),
+        "the paid job ran: {}",
+        ran.out
+    );
+    let report = ran.out.lines().last().unwrap();
+    assert_eq!(field(report, "status"), "failed", "{report}");
+    assert!(report.contains("node 'make/bad' was silenced"), "{report}");
+    let paint = &report[report.find(r#""node":"make/paint""#).expect(report)..];
+    assert_eq!(field(paint, "status"), "not run", "{report}");
+    assert!(report.contains(r#""outputs":[]"#), "{report}");
+    assert!(!place.dir.join("a/picture.png").exists());
+    // Without --json, the same: a failure, said.
+    let ran = place.oj(&["make", "test.after", "--out", "a"]);
+    assert_eq!(ran.code, Some(1), "{} {}", ran.out, ran.err);
+    assert!(ran.out.contains("make/bad"), "{}", ran.out);
+    // The plan says so too, and counts no run of the job after it.
+    let plan = place.oj(&["make", "test.after", "--plan", "--json"]);
+    assert_eq!(plan.code, Some(1), "{} {}", plan.out, plan.err);
+    assert!(
+        plan.out.contains("node 'make/bad' was silenced"),
+        "{}",
+        plan.out
+    );
+    assert!(
+        plan.out.contains(r#""runs":0,"attempts":0"#),
+        "{}",
+        plan.out
+    );
+}
+
 #[test]
 fn make_clears_only_the_files_it_writes() {
     let place = Place::new("clears");
