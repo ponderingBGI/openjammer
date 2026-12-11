@@ -158,6 +158,26 @@ describe('the inputs a Picture card shows while a wire is dragged', () => {
         act(() => useCanvasStore.getState().stopConnecting());
     });
 
+    it('inside a group, a picture wire from the Inputs panel opens no hidden input either: the group\'s port says it is a picture', () => {
+        const group: Kind = { id: 'group.pics', dir: null, patch: true, in: [{ name: 'photo', flow: 'value', type: 'picture', inside: ['gen.image'] }, { name: 'rate', flow: 'value', type: 'number', inside: ['gen.take'] }], out: [] };
+        KINDS.set(group.id, group);
+        try {
+            const { container } = card(['node gen picture.codex', 'node box group.pics'], undefined, 'gen');
+            const nodes = new Map(useGraphStore.getState().nodes);
+            nodes.set('box/__in', { id: 'box/__in', type: 'input-panel', category: 'routing', position: { x: 0, y: 0 }, data: { portLabels: { photo: 'photo', rate: 'rate' } }, ports: [], parentId: 'box', childIds: [], specialNodes: [] });
+            act(() => useGraphStore.setState({ nodes }));
+            act(() => useCanvasStore.getState().startConnecting('box/__in', 'photo'));
+            expect(inputs(container)).toEqual([]);
+            act(() => useCanvasStore.getState().stopConnecting());
+            // A number from the panel: the hidden inputs open, as for any wire that is not a picture.
+            act(() => useCanvasStore.getState().startConnecting('box/__in', 'rate'));
+            expect(inputs(container)).toContain('take');
+            act(() => useCanvasStore.getState().stopConnecting());
+        } finally {
+            KINDS.delete(group.id);
+        }
+    });
+
     it('a Photo does not open its file socket for a picture wire either: it takes bytes', () => {
         const photoInputs = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.oj-port[data-node-id="photo"][data-port-id="file"]')];
         const { container } = card(['node photo picture.file', 'node other picture.file', 'node lfo ctl.lfo'], undefined, 'photo');
