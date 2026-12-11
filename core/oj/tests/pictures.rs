@@ -21,6 +21,7 @@ fn oj_with(env: &[(&str, &str)], args: &[&str]) -> Ran {
         .args(args)
         .env("OJ_STORE", "")
         .env_remove("OPENAI_API_KEY")
+        .env_remove("OJ_IMAGES_KEY")
         .env_remove("OJ_CODEX")
         .env_remove("OJ_AGY")
         .envs(env.iter().copied())
@@ -1626,6 +1627,51 @@ fn picture_openai_sends_the_openai_key_only_to_openai() {
         out.lines().filter(|l| l.ends_with(" other")).count(),
         8,
         "{out}"
+    );
+}
+
+#[test]
+fn picture_openai_never_sends_the_openai_key_to_another_address() {
+    let scratch = Scratch::new("openai-keys");
+    let grants = scratch.path("grants");
+    let made = png(4, 4, 2, 3, &samples(4, 4, 3, 5));
+    let server = Fake::start(move |_, _| {
+        (
+            200,
+            json(&format!(
+                r#"{{"data": [{{"b64_json": "{}"}}]}}"#,
+                base64(&made)
+            )),
+        )
+    });
+    let url = format!("url=http://{}/v1", server.address());
+    let out = scratch.path("out");
+    let keys = |env: &[(&str, &str)], prompt: &str| {
+        let mut all = vec![("OJ_GRANTS", grants.as_str())];
+        all.extend_from_slice(env);
+        assert!(oj_with(&all, &["grant", "picture.openai"]).ok);
+        server.forget();
+        let (ran, _) = run_node(&all, "picture.openai", &[&url, prompt], &out);
+        assert!(ran.ok, "{} {}", ran.out, ran.err);
+        server
+            .seen()
+            .iter()
+            .map(|r| r.header("authorization").map(str::to_string))
+            .collect::<Vec<_>>()
+    };
+    // The person's OpenAI key is set, and the patch names another address:
+    // the request goes out with no key at all.
+    assert_eq!(
+        keys(&[("OPENAI_API_KEY", "sk-person")], "prompt=a fox"),
+        [None]
+    );
+    // With a key for other addresses, that key and never the OpenAI one.
+    assert_eq!(
+        keys(
+            &[("OPENAI_API_KEY", "sk-person"), ("OJ_IMAGES_KEY", "other")],
+            "prompt=a hare"
+        ),
+        [Some("Bearer other".to_string())]
     );
 }
 

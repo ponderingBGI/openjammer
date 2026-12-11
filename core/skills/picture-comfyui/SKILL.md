@@ -5,7 +5,7 @@ description: Make or change a picture with a ComfyUI server from an Openjammer p
 
 # Pictures with ComfyUI, for agents
 
-`picture.comfyui` is a worker kind: it sends one ComfyUI workflow to a ComfyUI server, waits, and gives the patch one picture. Read `core/SKILL.md` first for patches and `oj`; this adds what is particular to ComfyUI. The kind's README (`core/kinds/picture.comfyui/README.md`) lists every input.
+`picture.comfyui` is a worker kind: it sends one ComfyUI workflow to a ComfyUI server, follows it, and gives the patch one picture and a line of text, `said`. It has the generator ports of `picture.codex` (`prompt`, `image` to `image4`, `shape`, `take`, `picture`, `said`), then its own. Read `core/SKILL.md` first for patches and `oj`; this adds what is particular to ComfyUI. The kind's README (`core/kinds/picture.comfyui/README.md`) lists every input.
 
 The server, its models and its GPU are the person's. You steer the patch; you do not install, download, start or stop anything on the server unless they ask.
 
@@ -15,7 +15,7 @@ The server, its models and its GPU are the person's. You steer the patch; you do
 2. Add or edit the node, with `checkpoint` left empty unless the server already told you a name, and wire `picture` into a `picture.out` so there is something to look at:
 
    ```bash
-   oj op song.oj 'node gen picture.comfyui prompt="a lighthouse at dusk, oil painting" seed=7'
+   oj op song.oj 'node gen picture.comfyui prompt="a lighthouse at dusk, oil painting" shape="wide"'
    oj op song.oj node show picture.out
    oj op song.oj wire gen.picture '->' show.picture
    ```
@@ -23,7 +23,7 @@ The server, its models and its GPU are the person's. You steer the patch; you do
 3. `oj check <patch>`.
 4. Find out what the server has and set `checkpoint` to a name it listed (next section).
 5. `oj render <patch> --seconds 1 --pictures DIR`. One second is enough: the job runs once, not in time.
-6. Read the line it prints, then open `DIR/show.png` and look at it. Only then say what was made.
+6. Read the line it prints and `said` (`oj make picture.comfyui ... --json` has it in the report), then open `DIR/show.png` and look at it. Only then say what was made.
 
 A render that worked says `jobs: 1 ran, 0 answered from kept results` and `wrote DIR/show.png`. A patch with no `audio.out` also says there is no audio to write; that is not a failure.
 
@@ -46,16 +46,17 @@ A model the server does not have is for the person to fetch: tell them the file 
 ## Change what is asked, nothing else
 
 - To change a value, `oj op <patch> set gen.<input> <value>`. Do not delete the node and build it again: the wires and the kept results of the other nodes stay as they are.
-- The exact values the person gave go into the inputs: their words in `prompt`, their size, their seed. A default is not an answer to a request that named a value. `width` and `height` are rounded down to a multiple of 8; say the size that was used when that changed what they asked for. With a picture wired into `image` the shipped workflow takes the size of that picture and `width` and `height` do nothing: for another size, change the picture before it goes in, and read the size of the PNG that came out.
-- The same inputs give the kept picture, without asking the server (`jobs: 0 ran, 1 answered from kept results`). That is right when nothing changed. For another picture of the same thing, change `seed`.
-- The server is not part of what a result is kept under. After the person changed models on the server, set `seed` to a value this node has not had before to get a fresh picture: a seed it had earlier is answered with the picture kept from then.
-- A picture in: wire it into `image`. A photo or a picture file the person gave is a `picture.file` node (`oj blob add song.oj photo.jpg ref.file`, then wire `ref.picture` into `image`), or `image=@photo.jpg` with `oj make`; PNG and JPEG are read, turned upright, at most 4096 a side. The picture is uploaded and changed by the prompt, and `strength` says how much (0 keeps it, 1 makes a new one). Wire the picture the person gave; do not leave an example picture in its place.
+- The exact values the person gave go into the inputs: their words in `prompt`, their shape, their seed. A default is not an answer to a request that named a value. A proportion goes in `shape` (`wide`, `16:9`) and the short side in `size` (512 for Stable Diffusion 1.5, 1024 for SDXL and Flux). An exact size in pixels goes in `width` and `height`, which then win over `shape`. Sizes are rounded to a multiple of 8; `said` says the size that was used, so say it when that changed what they asked for. With a picture wired into `image` the shipped workflow takes the size of that picture and the shape does nothing: for another size, change the picture before it goes in, and read the size of the PNG that came out.
+- A seed the person named: `seed=<it>` with `take=1`. Take *n* is seed + *n* - 1, and `said` says the seed used.
+- The same inputs give the kept picture, without asking the server (`jobs: 0 ran, 1 answered from kept results`). That is right when nothing changed. For another picture of the same thing, change `take`.
+- The server is not part of what a result is kept under. After the person changed models on the server, set `take` to a value this node has not had before to get a fresh picture: a take it had earlier is answered with the picture kept from then.
+- A picture in: wire it into `image`. A photo or a picture file the person gave is a `picture.file` node (`oj blob add song.oj photo.jpg ref.file`, then wire `ref.picture` into `image`), or `image=@photo.jpg` with `oj make`; PNG and JPEG are read, turned upright, at most 4096 a side. The picture is uploaded and changed by the prompt, and `strength` says how much (0 keeps it, 1 makes a new one). Wire the picture the person gave; do not leave an example picture in its place. The shipped workflows take only `image`; pictures in `image2` to `image4` reach a workflow of your own as `$image2` to `$image4`, and `said` names the ones not used.
 
 ## More than one picture
 
 A node gives one picture: the first a `SaveImage` node saved. A batch size inside the workflow does not give the patch more.
 
-- Variations of one thing: one node for each, alike but for `seed`.
+- Variations of one thing: one node for each, alike but for `take`.
 - Different styles or subjects: one node for each with its own `prompt`. Build the shared text once with `text.join` if it is long.
 - Each node is its own job and is kept on its own, so changing one does not run the others again.
 
@@ -69,11 +70,11 @@ Write a workflow of your own only for what they cannot do: a model family that l
 
 1. Copy the kind's folder to `kinds/picture.comfyui/` beside the patch. Do not edit `core/kinds/picture.comfyui` for one patch's sake.
 2. Put the workflow in its `workflows/` folder in ComfyUI's API format (**Export (API)**; a workflow saved the ordinary way is refused). Start from a workflow the person exported, or from a shipped one. Do not write node class names or their inputs from memory: a server lists its own at `/object_info`, and the person can export a working graph faster than you can guess one.
-3. Put `"$prompt"`, `"$seed"` and the other names where the patch should fill a value in. Only the names in the README exist; anything else that starts with `$` is refused. A value that has no input of the kind (a LoRA name, a sampler) is written into the workflow as it is, copied from what the server lists.
+3. Put `"$prompt"`, `"$seed"`, `"$image2"` and the other names where the patch should fill a value in. Only the names in the README exist; anything else that starts with `$` is refused. A value that has no input of the kind (a LoRA name, a sampler) is written into the workflow as it is, copied from what the server lists.
 4. End it in a `SaveImage` node, or no picture comes back.
 5. Set `workflow="<name>"` on the node and ask the person to run `oj grant` again: the yes covers the folder as it was, and the workflow is part of it.
 
-A workflow with nodes that call a paid service spends the person's credits on every job that is not answered from a kept result. Ask before the first run of such a workflow, and do not change `seed` to "try again" without their word.
+A workflow with nodes that call a paid service spends the person's credits on every job that is not answered from a kept result. Ask before the first run of such a workflow, and do not change `take` to "try again" without their word.
 
 ## When it fails
 
@@ -85,7 +86,7 @@ A workflow with nodes that call a paid service spends the person's credits on ev
 | `cannot reach ComfyUI at ...`, `did not answer in ...` | no server at that address | say which address; ask whether ComfyUI runs there or `server` should be another. Do not start one, and do not try again in a loop |
 | `name a checkpoint` / `ComfyUI has no checkpoint` | the list of what the server has follows | choose from the list |
 | `ComfyUI refused the workflow: ...` | the server checked the graph and names the node, the input and often the allowed values | mend that input from the values it gives |
-| `ComfyUI failed the job in node N (Class): ...` | a node raised while running | read the reason. `out of memory`: the graph may be fine; lower `width` and `height` or use a smaller model, and say what you changed. Anything else: mend that node's inputs |
+| `ComfyUI failed the job in node N (Class): ...` | a node raised while running | read the reason. `out of memory`: the graph may be fine; lower `size` (or `width` and `height`) or use a smaller model, and say what you changed. Anything else: mend that node's inputs |
 | `ComfyUI did not finish in N s` | it was still working; the worker asked the server to drop the job, and does not know whether it did | raise `wait` for a slow model, tell the person the earlier job may still be running on the server, and render again only once they say its queue is empty. Do not send the same job again to "hurry" it: that can put a second one on the same GPU |
 | `the workflow saved no picture` | no `SaveImage` or `PreviewImage` ran | add one |
 | `is not in ComfyUI's API format` | it was saved the ordinary way | export it with **Export (API)** |
@@ -95,13 +96,13 @@ Name a cause only from a line you read. Anything else is a guess, and say so whe
 ## Before you say it is done
 
 - A render that ended well proves a picture came back, not what is on it. Open the PNG. Say what you see, or say you did not look.
-- Compare the request with the patch: every picture asked for, the model named, the size, the seed.
+- Compare the request with the patch and with `said`: every picture asked for, the model named, the size, the seed.
 - If you changed the patch and did not render, say the picture shown is the one from before.
 - Say when you used another model, size or workflow than was asked, and why.
 
 ## What this kind does not do yet
 
-One picture out for each node: no video, no sound, no several pictures from one job. Progress is coarse (sent, started, fetched). It does not install custom nodes or download models, and it does not read ComfyUI's canvas format. Say so when a task needs one of these; do not work around it by reaching the server some other way.
+One picture out for each node: no video, no sound, no several pictures from one job. It does not install custom nodes or download models, and it does not read ComfyUI's canvas format. Say so when a task needs one of these; do not work around it by reaching the server some other way.
 
 ## Where this comes from
 
