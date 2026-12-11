@@ -271,14 +271,15 @@ struct FileNode {
 #[derive(Clone, Debug)]
 pub enum JobNews {
     /// It waits: its turn, while its kind's worker runs another node's
-    /// job (a served patch only); or the bytes of a `blob:` constant it is
-    /// made from, which are not here yet (`missing`). Said once, when it
-    /// begins to wait.
+    /// job (a served patch only); the bytes of a `blob:` constant it is
+    /// made from, which are not here yet; or a press, its kind costs a run
+    /// and nothing kept answers its inputs. Said once, when it begins to
+    /// wait.
     Waiting {
         /// The node.
         node: String,
-        /// Whether it waits for bytes, not for its worker.
-        missing: bool,
+        /// What it waits for.
+        waits: Waits,
     },
     /// A worker began it.
     Started {
@@ -331,6 +332,79 @@ pub enum JobNews {
         /// The kind's version.
         version: [u8; 32],
     },
+}
+
+/// What a job waits for (see [`JobNews::Waiting`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waits {
+    /// Its worker, busy with another node's job.
+    Worker,
+    /// The bytes of a `blob:` constant it is made from.
+    Missing,
+    /// A press (`make <node>`): its kind costs a run, so a served patch
+    /// runs it only when a person asks.
+    Press,
+}
+
+/// What a press (`make <node>`) came to, once the node ran with the inputs
+/// it was pressed for (see [`Sandbox::press`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    /// A job began for them.
+    Started,
+    /// It waits for its worker, busy with another node's job, and runs
+    /// next.
+    Waiting,
+    /// It waits for the bytes of a blob and runs once they come, still
+    /// pressed.
+    Missing,
+    /// A kept result answered them: no job ran.
+    Kept,
+    /// A job for these very inputs runs already: none more began.
+    Running,
+    /// The node's outputs are for these inputs already: nothing began.
+    Done,
+    /// Its inputs changed before a job began: the press is let go, and the
+    /// node waits for another.
+    Dropped,
+    /// The job could not begin (its program could not start, or its kind
+    /// is not allowed): the job's failure says why.
+    Failed,
+    /// `cancel` took the press back before a job began.
+    Stopped,
+    /// The node is gone, or no longer a worker's job.
+    Gone,
+}
+
+impl Pressed {
+    /// How a served patch says it, after `making <node>`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Pressed::Started => "started",
+            Pressed::Waiting => "waiting",
+            Pressed::Missing => "waiting missing",
+            Pressed::Kept => "kept",
+            Pressed::Running => "running",
+            Pressed::Done => "done",
+            Pressed::Dropped => "waiting press",
+            Pressed::Failed => "failed",
+            Pressed::Stopped => "stopped",
+            Pressed::Gone => "gone",
+        }
+    }
+}
+
+/// A press waiting for its node's next run (see [`Sandbox::press`]).
+struct Arm {
+    /// The inputs it is for: none until the node next runs, when it takes
+    /// the ones the node has then, after every edit asked before the press.
+    seen: Option<Seen>,
+    /// Whether it was bound while bytes the node is made from were not
+    /// here: then only its numbers and texts hold it, since the pictures
+    /// change once the bytes come.
+    lacked: bool,
+    /// Whether what it came to was said already (it waits for bytes).
+    told: bool,
 }
 
 /// The inputs a job node last ran with, to see cheaply that nothing changed.
@@ -841,6 +915,17 @@ pub struct Sandbox {
     /// The keys made for jobs that are not answered yet, by node, with the
     /// inputs they were made of: not hashed again meanwhile.
     keys: HashMap<String, (Seen, [u8; 32])>,
+    /// The nodes of a kind that costs a run that wait for a press, in a
+    /// served patch, with the inputs they wait with and their key: nothing
+    /// kept answered those, and no job runs for them until a press.
+    held: HashMap<String, (Seen, [u8; 32])>,
+    /// The presses not yet come to anything, by node.
+    armed: HashMap<String, Arm>,
+    /// What presses came to, for whoever pressed: by node, in order.
+    pub pressed: Vec<(String, Pressed)>,
+    /// The nodes whose last job, for the inputs they last ran with, failed
+    /// or was stopped: a press runs them again.
+    unfinished: HashSet<String>,
 }
 
 impl Sandbox {
@@ -926,6 +1011,10 @@ impl Sandbox {
             keying: HashMap::new(),
             key_asks: 0,
             keys: HashMap::new(),
+            held: HashMap::new(),
+            armed: HashMap::new(),
+            pressed: Vec::new(),
+            unfinished: HashSet::new(),
         })
     }
 
@@ -1155,6 +1244,18 @@ impl Sandbox {
             .retain(|node, _| waiting.contains(node.as_str()));
         self.cooling
             .retain(|node, _| waiting.contains(node.as_str()));
+        self.held.retain(|node, _| waiting.contains(node.as_str()));
+        self.unfinished.retain(|node| here.contains(node.as_str()));
+        // A press for a node that is gone, or no longer a worker's job,
+        // comes to nothing, and whoever pressed hears so.
+        let gone: Vec<String> = (self.armed.keys())
+            .filter(|node| !waiting.contains(node.as_str()))
+            .cloned()
+            .collect();
+        for node in gone {
+            self.armed.remove(&node);
+            self.pressed.push((node, Pressed::Gone));
+        }
         self.settle.retain(|node| here.contains(node.as_str()));
         let sources = program.all_steps().filter_map(|step| {
             let source = matches!(targets[step.kind as usize], Target::Notes(_));
@@ -1690,6 +1791,15 @@ impl Sandbox {
     /// outputs it had. A job that waits for its worker is taken out of the
     /// line. Returns the node's kind, or why there is nothing to stop.
     pub fn cancel_job(&mut self, node: &str) -> Result<String, String> {
+        // A press not come to anything yet is taken back with the job.
+        let unpressed = match self.armed.remove(node) {
+            Some(arm) if !arm.told => {
+                self.pressed.push((node.to_string(), Pressed::Stopped));
+                true
+            }
+            Some(_) => true,
+            None => false,
+        };
         let running = (0..self.worked.len()).find(|&w| {
             (self.worked[w].job.as_ref()).is_some_and(|j| j.node == node && j.stopped.is_none())
         });
@@ -1699,6 +1809,16 @@ impl Sandbox {
         }
         let at = self.node_ids.iter().position(|n| n == node);
         let kind = at.map(|at| self.kind_of.get(at).cloned().unwrap_or_default());
+        if unpressed && !self.cooling.contains_key(node) && !self.queued.contains_key(node) {
+            let kind = kind.unwrap_or_default();
+            self.news(JobNews::Stopped {
+                node: node.to_string(),
+                kind: kind.clone(),
+                version: [0; 32],
+                seconds: 0.0,
+            });
+            return Ok(kind);
+        }
         // A job that waits for its inputs to stay still, or for its worker,
         // is not asked.
         let waiting = (self.cooling.remove(node).map(|(_, seen)| seen))
@@ -1706,6 +1826,7 @@ impl Sandbox {
         if let Some(seen) = waiting {
             self.queued.remove(node);
             self.seen.insert(node.to_string(), seen);
+            self.unfinished.insert(node.to_string());
             self.settle.insert(node.to_string());
             let kind = kind.unwrap_or_default();
             self.news(JobNews::Stopped {
@@ -1738,6 +1859,81 @@ impl Sandbox {
                 "node '{node}' is a job of a kind that runs in the sandbox: it runs within one \
                  step of the engine and is over before a request is heard, so it cannot be stopped"
             )),
+        }
+    }
+
+    /// Press a node (`make <node>`): run its job for the inputs it has at
+    /// its next run, which come after every edit asked before the press.
+    /// A node whose kind costs a run waits for this in a served patch; a
+    /// press also runs again a job that failed or was stopped. What it
+    /// came to is put in [`Sandbox::pressed`] once the node has run: a
+    /// press whose inputs change before a job begins is let go, and one
+    /// for inputs a job runs for already, or that the node's outputs are
+    /// for, begins nothing. Refused, with why, for a node that is no
+    /// worker's job.
+    pub fn press(&mut self, node: &str) -> Result<(), String> {
+        let Some(at) = self.node_ids.iter().position(|n| n == node) else {
+            return Err(format!("there is no node '{node}'"));
+        };
+        match self.plan.get(at).copied() {
+            Some(Plan {
+                target: Target::Worker(_),
+                job: true,
+                ..
+            }) => {}
+            Some(Plan {
+                target: Target::NotAllowed(r),
+                job: true,
+                ..
+            }) => {
+                let why = self.refusals.get(r).cloned().unwrap_or_default();
+                return Err(format!(
+                    "node '{node}' is not made: its kind is not allowed on this computer yet ({why})"
+                ));
+            }
+            Some(plan) if plan.job => {
+                return Err(format!(
+                    "node '{node}' is a job of a kind that runs in the sandbox: it costs nothing and \
+                     runs by itself when its inputs change, so there is nothing to press"
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "node '{node}' is not a job: only a job is made by a press"
+                ));
+            }
+        }
+        // Pressed again before the first came to anything: one press, for
+        // the inputs the node has at its next run.
+        self.armed.insert(
+            node.to_string(),
+            Arm {
+                seen: None,
+                lacked: false,
+                told: false,
+            },
+        );
+        Ok(())
+    }
+
+    /// Whether a press waits for its node to run, to take the inputs it
+    /// has then.
+    pub fn presses_unbound(&self) -> bool {
+        self.armed.values().any(|arm| arm.seen.is_none())
+    }
+
+    /// Say what a press of `node` came to, and let it go unless `stays`
+    /// (it waits for bytes, still pressed).
+    fn pressed_to(&mut self, node: &str, came: Pressed, stays: bool) {
+        let Some(arm) = self.armed.get_mut(node) else {
+            return;
+        };
+        if !arm.told {
+            self.pressed.push((node.to_string(), came));
+        }
+        arm.told = true;
+        if !stays {
+            self.armed.remove(node);
         }
     }
 
@@ -1799,6 +1995,7 @@ impl Sandbox {
             this.fault(step, io, &why);
             Sandbox::own(step, io, false, 0.0);
             this.seen.insert(node.clone(), seen.clone());
+            this.unfinished.insert(node.clone());
             this.news(JobNews::Failed {
                 node: node.clone(),
                 kind: kind.clone(),
@@ -1822,6 +2019,7 @@ impl Sandbox {
             }
             Sandbox::own(step, io, false, 0.0);
             self.seen.insert(node.clone(), seen);
+            self.unfinished.insert(node.clone());
             self.news(JobNews::Stopped {
                 node,
                 kind,
@@ -1911,6 +2109,7 @@ impl Sandbox {
         {
             if let Some(job) = self.worked[w].job.take() {
                 Sandbox::own(step, io, false, 0.0);
+                self.unfinished.insert(job.node.clone());
                 self.seen.insert(job.node, job.seen);
             }
             return true;
@@ -1969,6 +2168,7 @@ impl Sandbox {
                 self.fault(step, io, &reason);
                 Sandbox::own(step, io, false, 0.0);
                 self.seen.insert(job.node.clone(), job.seen);
+                self.unfinished.insert(job.node.clone());
                 self.news(JobNews::Failed {
                     node: job.node,
                     kind: job.kind,
@@ -2008,6 +2208,7 @@ impl Sandbox {
                 kept: false,
             })));
         }
+        self.unfinished.remove(&job.node);
         self.seen.insert(job.node, job.seen);
         true
     }
@@ -2112,11 +2313,19 @@ impl Sandbox {
         }
         let mut numbers = Vec::new();
         let mut blobs = Vec::new();
-        for input in &step.ins {
+        // Which of the blobs are texts: a press made while bytes were
+        // missing holds to those (see `Arm::lacked`).
+        let mut texts = Vec::new();
+        let in_types = self.job_ports.get(&self.kind_of[step.node as usize]);
+        for (at, input) in step.ins.iter().enumerate() {
             match input.slot {
                 Slot::Value(_) => numbers.push(io.value(input).to_bits()),
                 Slot::Colour(_) => numbers.extend(io.colour(input).map(f32::to_bits)),
-                Slot::Blob(_) => blobs.push(io.blob(input).clone()),
+                Slot::Blob(_) => {
+                    blobs.push(io.blob(input).clone());
+                    let ty = in_types.and_then(|(ins, _)| ins.get(at)).map(|(_, ty)| ty);
+                    texts.push(ty.is_some_and(|ty| ty == "text"));
+                }
                 Slot::Stream(_) | Slot::Event(_) => {}
             }
         }
@@ -2147,11 +2356,29 @@ impl Sandbox {
                 && other.numbers == seen.numbers
                 && other.blobs.iter().zip(&seen.blobs).all(same)
         };
+        // The same numbers and texts: what a press made while bytes were
+        // missing holds to.
+        let same_words = |other: &Seen| {
+            let same =
+                |((a, b), text): ((&Blob, &Blob), &bool)| !*text || Blob::ptr_eq(a, b) || a == b;
+            other.identity == seen.identity
+                && other.numbers == seen.numbers
+                && other.blobs.iter().zip(&seen.blobs).zip(&texts).all(same)
+        };
+        // A kind that costs a run, in a served patch: its job runs only
+        // when a person presses (`make <node>`), unless a kept result
+        // answers its inputs.
+        let costs = self.live
+            && matches!(plan.target, Target::Worker(w) if self.worked[w].spec.costs.is_some());
         // The job its worker runs for this node now.
         if let Target::Worker(w) = plan.target {
             let job = self.worked[w].job.as_ref().filter(|j| j.node == node);
-            if let Some(job) = job {
-                if job.stopped.is_some() || same(&job.seen) {
+            if let Some((stopped, for_these)) = job.map(|j| (j.stopped.is_some(), same(&j.seen))) {
+                if stopped || for_these {
+                    if !stopped {
+                        // Pressed while it runs for these very inputs.
+                        self.pressed_to(&node, Pressed::Running, false);
+                    }
                     self.poll_job(w, step, io, Duration::ZERO);
                     return;
                 }
@@ -2166,14 +2393,20 @@ impl Sandbox {
                     .insert(node.clone(), (Instant::now() + COOLING, seen.clone()));
             }
         }
-        if self.seen.get(&node).is_some_and(same) {
+        // A press runs again a job that failed or was stopped for the
+        // inputs the node last ran with.
+        let again = self.armed.contains_key(&node) && self.unfinished.contains(&node);
+        if !again && self.seen.get(&node).is_some_and(same) {
             // Back to what the node last ran for: nothing is asked, and
             // nothing waits for its worker any more.
+            self.pressed_to(&node, Pressed::Done, false);
             if self.cooling.remove(&node).is_some() | self.queued.remove(&node).is_some() {
                 Sandbox::own(step, io, false, 1.0);
             }
-            if self.lacking.remove(&node) {
-                // It no longer waits for bytes: said as a wait taken back.
+            if self.lacking.remove(&node) | self.held.remove(&node).is_some() {
+                // It no longer waits for bytes, or for a press: said as a
+                // wait taken back.
+                Sandbox::own(step, io, false, 1.0);
                 self.news(JobNews::Stopped {
                     node: node.clone(),
                     kind: kind.clone(),
@@ -2193,11 +2426,39 @@ impl Sandbox {
             }
             self.cooling.remove(&node);
         }
+        // It waits for a press already, with these inputs: nothing to ask.
+        let pressed = self.armed.contains_key(&node)
+            || (self.queued.get(&node)).is_some_and(|waiting| same(&waiting.seen));
+        if costs && !pressed && self.held.get(&node).is_some_and(|(b, _)| same(b)) {
+            return;
+        }
         // No job is asked while a picture file is being read: its picture
         // is on its way, and a job asked now would be asked again for it
         // (and might cost twice).
         if self.reading_files() {
             return;
+        }
+        // A press is for the inputs the node has at its first run after
+        // it (once the files it reads are read), and is let go when they
+        // change before a job begins.
+        if let Some(arm) = self.armed.get(&node) {
+            let holds = match &arm.seen {
+                None => true,
+                Some(at) if arm.lacked => same_words(at),
+                Some(at) => same(at),
+            };
+            match (holds, arm.seen.is_some()) {
+                (true, true) => {}
+                (false, _) if costs => self.pressed_to(&node, Pressed::Dropped, false),
+                // Bound now; a free kind's press follows its inputs.
+                _ => {
+                    let lacked = self.lacks_bytes(step, io);
+                    if let Some(arm) = self.armed.get_mut(&node) {
+                        arm.seen = Some(seen.clone());
+                        arm.lacked = lacked;
+                    }
+                }
+            }
         }
         if let Target::NotAllowed(r) = plan.target {
             let why = self.refusals.get(r).cloned().unwrap_or_default();
@@ -2218,6 +2479,8 @@ impl Sandbox {
                     version: identity,
                 });
             }
+            self.pressed_to(&node, Pressed::Failed, false);
+            self.unfinished.insert(node.clone());
             self.seen.insert(node, seen);
             return;
         }
@@ -2225,10 +2488,14 @@ impl Sandbox {
         // another computer, before a photo's bytes come, a generator would
         // run from the words alone (and might cost). It runs once they come.
         if self.lacks_bytes(step, io) {
+            // Missing bytes are said over a press waited for; a press made
+            // meanwhile waits for them, still pressed.
+            self.held.remove(&node);
+            self.pressed_to(&node, Pressed::Missing, true);
             if self.lacking.insert(node.clone()) {
                 self.news(JobNews::Waiting {
                     node: node.clone(),
-                    missing: true,
+                    waits: Waits::Missing,
                 });
             }
             return;
@@ -2242,9 +2509,8 @@ impl Sandbox {
         let held = matches!(plan.target, Target::Worker(_)) && crate::native_code_held_back();
         let known = match self.queued.get(&node) {
             Some(waiting) if same(&waiting.seen) => Some(waiting.key),
-            _ => self
-                .keys
-                .get(&node)
+            _ => (self.keys.get(&node))
+                .or_else(|| self.held.get(&node))
                 .filter(|(b, _)| same(b))
                 .map(|(_, k)| *k),
         };
@@ -2300,6 +2566,9 @@ impl Sandbox {
         self.keys.remove(&node);
         if let Found::Kept(kept) = found {
             self.queued.remove(&node);
+            self.held.remove(&node);
+            self.unfinished.remove(&node);
+            self.pressed_to(&node, Pressed::Kept, false);
             for (slot, item) in outs.iter().zip(kept) {
                 match item {
                     Kept::Number(v) => io.set_value(*slot, v),
@@ -2336,6 +2605,23 @@ impl Sandbox {
             self.seen.insert(node, seen);
             return;
         }
+        // Nothing kept answers them, and nobody pressed: a kind that costs
+        // a run waits, its outputs as they were, until a person asks.
+        let pressed = self.armed.contains_key(&node)
+            || (self.queued.get(&node)).is_some_and(|waiting| same(&waiting.seen));
+        if costs && !pressed {
+            // Out of the line for its worker too, if its inputs changed
+            // while it waited there.
+            self.queued.remove(&node);
+            Sandbox::own(step, io, false, 0.0);
+            self.held.insert(node.clone(), (seen, key));
+            self.news(JobNews::Waiting {
+                node,
+                waits: Waits::Press,
+            });
+            return;
+        }
+        self.held.remove(&node);
         match plan.target {
             Target::Worker(w) if self.live => {
                 // One job at a time: this one waits for the one before.
@@ -2343,15 +2629,22 @@ impl Sandbox {
                     if !self.queued.contains_key(&node) {
                         self.news(JobNews::Waiting {
                             node: node.clone(),
-                            missing: false,
+                            waits: Waits::Worker,
                         });
                     }
+                    self.pressed_to(&node, Pressed::Waiting, false);
                     self.queued.insert(node, Queued { seen, key });
                     Sandbox::own(step, io, true, 0.0);
                     return;
                 }
                 self.queued.remove(&node);
-                self.start_job(w, step, io, key, seen);
+                let began = self.start_job(w, step, io, key, seen);
+                let came = if began {
+                    Pressed::Started
+                } else {
+                    Pressed::Failed
+                };
+                self.pressed_to(&node, came, false);
             }
             Target::Worker(w) => {
                 if self.start_job(w, step, io, key, seen) {
@@ -2421,6 +2714,13 @@ impl Sandbox {
         jobs.extend(self.queued.keys().map(|node| (node.clone(), None)));
         jobs.sort_by(|a, b| a.0.cmp(&b.0));
         jobs
+    }
+
+    /// The nodes that wait for a press, for `jobs`.
+    pub fn jobs_held(&self) -> Vec<String> {
+        let mut nodes: Vec<String> = self.held.keys().cloned().collect();
+        nodes.sort();
+        nodes
     }
 }
 

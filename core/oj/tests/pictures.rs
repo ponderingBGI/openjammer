@@ -3067,6 +3067,15 @@ fn picture_banana_in_a_served_patch_ends_agy_on_cancel_and_on_new_inputs() {
         }
     };
 
+    // Its kind costs a run: it runs once pressed, when the engine listens.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !tell("make gen").ok {
+        assert!(
+            std::time::Instant::now() < until,
+            "the engine did not listen"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     // Stopped with cancel: the job says it stopped, and agy, what it left
     // behind and the copy of the sign-in are gone.
     both_started(0);
@@ -3080,12 +3089,15 @@ fn picture_banana_in_a_served_patch_ends_agy_on_cancel_and_on_new_inputs() {
     agy_ended("cancel", &started, &homes);
 
     // New inputs while it works: the job for the old ones ends the same way,
-    // and the job for the new ones starts.
+    // and the job for the new ones starts once pressed.
     assert!(tell("set gen.take 2").ok);
+    assert!(tell("make gen").ok);
     both_started(2);
     let (first, first_homes) = agy_pids(&person);
     assert!(tell("set gen.take 3").ok);
     agy_ended("new inputs", &first[2..], &first_homes[2..]);
+    assert_eq!(agy_pids(&person).0.len(), 4, "a job ran with no press");
+    assert!(tell("make gen").ok);
     both_started(4);
     let (all, all_homes) = agy_pids(&person);
     assert!(tell("cancel gen").ok);

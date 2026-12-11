@@ -118,6 +118,9 @@ const LISTING_PATIENCE: Duration = Duration::from_secs(3);
 /// Lines to a client that may wait behind its `devices` or `fetch` answers:
 /// past that the answers not made yet are given up, and they are said.
 const LISTING_HOLDS: usize = 1024;
+/// How long a press may hold the requests that come after it, while its
+/// node has not run yet (see `Service::press_holds`).
+const PRESS_HOLDS: Duration = Duration::from_millis(250);
 /// How many `fetch` answers one client may wait for at once: what each
 /// costs while it waits is a few words, its bytes are read when its turn
 /// comes ([`FETCH_BYTES`]).
@@ -537,6 +540,9 @@ impl Waiting {
 enum Wait {
     Devices(u64),
     Fetch(u64),
+    /// A press (`make <node>`), answered once the node ran with the inputs
+    /// it was pressed for.
+    Make(u64),
 }
 
 /// A `fetch` the fetching thread answers: for whom, which, and the bytes.
@@ -735,6 +741,15 @@ struct Service {
     listings: u64,
     /// Fetches asked for so far.
     fetches: u64,
+    /// Presses asked for so far.
+    presses: u64,
+    /// The presses not answered yet: each one's number, its client and its
+    /// node.
+    pressing: Vec<(u64, u64, String)>,
+    /// Since when a press waits for its node to run, so that it takes the
+    /// inputs the node has after every request asked before it: no request
+    /// is heard meanwhile (for [`PRESS_HOLDS`] at most).
+    press_holds: Option<Instant>,
     /// The fetches that wait for their turn on the fetching thread.
     fetch_queue: FetchQueue,
     /// Where fetches go to the thread that reads and writes out their
@@ -1168,6 +1183,9 @@ pub fn serve(
         gave_way,
         listings: 0,
         fetches: 0,
+        presses: 0,
+        pressing: Vec::new(),
+        press_holds: None,
         fetch_queue: FetchQueue::default(),
         fetcher: None,
         discovering: None,
@@ -2661,6 +2679,14 @@ impl Service {
             if over && !(first && heard == 0) {
                 break;
             }
+            // A press takes the inputs its node has once it runs: what is
+            // asked after it waits for that run.
+            if self
+                .press_holds
+                .is_some_and(|since| since.elapsed() < PRESS_HOLDS)
+            {
+                break;
+            }
             heard += 1;
             // A request that waited for its client to read comes first,
             // once the client has read.
@@ -2722,6 +2748,9 @@ impl Service {
             sandbox.pictured.clear();
             printed.append(&mut sandbox.printed);
         });
+        if !self.player.sandbox.presses_unbound() {
+            self.press_holds = None;
+        }
         let nodes = &self.player.engine().program().nodes;
         let named = printed.into_iter();
         named
@@ -3819,6 +3848,11 @@ impl Service {
                 Wait::Devices(_) => Self::listed_lines(None, None, Err(why.to_string())),
                 Wait::Fetch(_) => vec![
                     format!("why the blob was not fetched: {why}"),
+                    "refused".to_string(),
+                ],
+                // The press stands: what it comes to is said as job news.
+                Wait::Make(_) => vec![
+                    format!("why what the press came to is not said here: {why}"),
                     "refused".to_string(),
                 ],
             };
@@ -4924,6 +4958,14 @@ impl Service {
             ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),
             ["pixels", port, most] => self.pixels(port, Some(most)).map(|line| vec![line]),
             ["cancel", node] => self.cancel_job(node),
+            // Answered once the node ran with the inputs it was pressed for.
+            ["make", node] => match self.press(client, node) {
+                Ok(()) => return,
+                Err(why) => Err(why),
+            },
+            ["make", ..] => Err(vec![
+                "expected: make <node>, the node whose job to run".to_string(),
+            ]),
             ["cancel", ..] => Err(vec![
                 "expected: cancel <node>, the node whose job to stop".to_string(),
             ]),
@@ -4957,6 +4999,8 @@ impl Service {
                     .collect();
                 let lacking = sandbox.jobs_lacking().into_iter();
                 lines.extend(lacking.map(|node| format!("waiting {node} missing")));
+                let held = sandbox.jobs_held().into_iter();
+                lines.extend(held.map(|node| format!("waiting {node} press")));
                 Ok(lines)
             }
             ["patch"] => Ok(self
@@ -5144,7 +5188,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, results, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, cancel, results, stop or bye)"
             )]),
         };
         match answer {
@@ -6423,7 +6467,7 @@ impl Service {
     /// the history beside the patch. How far a job is, is told at most every
     /// [`JOB_PROGRESS`] for each job, its last word always.
     fn take_job_news(&mut self) {
-        use crate::sandbox::JobNews;
+        use crate::sandbox::{JobNews, Waits};
         self.take_kept_pictures();
         // What the history's writer kept since, off this thread.
         for why in self.history.settle() {
@@ -6434,8 +6478,12 @@ impl Service {
         let now = Instant::now();
         for news in std::mem::take(&mut self.player.sandbox.job_news) {
             match news {
-                JobNews::Waiting { node, missing } => {
-                    let why = if missing { " missing" } else { "" };
+                JobNews::Waiting { node, waits } => {
+                    let why = match waits {
+                        Waits::Worker => "",
+                        Waits::Missing => " missing",
+                        Waits::Press => " press",
+                    };
                     self.tell_all(&format!("job {node} waiting{why}"))
                 }
                 JobNews::Started { node, .. } => {
@@ -6514,6 +6562,55 @@ impl Service {
         for line in due {
             self.tell_all(&line);
         }
+        self.answer_presses();
+    }
+
+    /// Press a node (`make <node>`): its job runs for the inputs it has at
+    /// its next run, after every edit asked before. Answered with what the
+    /// press came to, once it came to something (see
+    /// [`crate::sandbox::Pressed`]); refused at once for a node that is no
+    /// worker's job.
+    fn press(&mut self, client: u64, node: &str) -> Result<(), Vec<String>> {
+        self.player.sandbox.press(node).map_err(|e| vec![e])?;
+        let Some(found) = self.clients.get_mut(&client) else {
+            return Ok(());
+        };
+        self.presses += 1;
+        let id = self.presses;
+        found.waiting.push_back(Waiting {
+            what: Wait::Make(id),
+            wanted: None,
+            since: Instant::now(),
+            answer: None,
+            held: Vec::new(),
+        });
+        self.pressing.push((id, client, node.to_string()));
+        self.press_holds = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Answer the presses that came to something: `making <node> <what>`.
+    fn answer_presses(&mut self) {
+        let came = std::mem::take(&mut self.player.sandbox.pressed);
+        for (node, what) in came {
+            let (answered, open): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pressing)
+                .into_iter()
+                .partition(|(_, _, n)| *n == node);
+            self.pressing = open;
+            for (id, client, _) in answered {
+                let lines = match what {
+                    crate::sandbox::Pressed::Gone => vec![
+                        format!("why node '{node}' is gone, or no longer a job a worker runs: nothing was made"),
+                        "refused".to_string(),
+                    ],
+                    _ => vec![format!("making {node} {}", what.word()), "ok".to_string()],
+                };
+                self.answer_wait(client, |w| *w == Wait::Make(id), lines);
+            }
+        }
+        let clients = &self.clients;
+        self.pressing
+            .retain(|(_, client, _)| clients.contains_key(client));
     }
 
     fn output(&self, port: &str) -> Result<(Slot, String), Vec<String>> {
