@@ -118,7 +118,11 @@ export function NodeCanvas() {
         });
         return () => {
             unsubscribe();
+            // Cancelled, the frame resets nothing: the canvas hidden behind
+            // another surface (`CanvasActivity`) would ask for none when shown.
             if (signalUpdateFrame.current !== null) cancelAnimationFrame(signalUpdateFrame.current);
+            signalUpdateFrame.current = null;
+            signalUpdateScheduled.current = false;
         };
     }, []);
 
@@ -444,6 +448,8 @@ export function NodeCanvas() {
     const cursorPublishFrame = useRef<number | null>(null);
     useEffect(() => () => {
         if (cursorPublishFrame.current !== null) cancelAnimationFrame(cursorPublishFrame.current);
+        cursorPublishFrame.current = null;
+        cursorPublishScheduled.current = false;
     }, []);
 
     /** Where the pointer last was over the canvas (screen), for a paste where the pointer is. */

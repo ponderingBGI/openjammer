@@ -94,4 +94,27 @@ describe('the canvas behind another surface', () => {
             off();
         }
     });
+
+    it('on the core, a typed note held while the surface changes sounds until its key is let go', () => {
+        // The core's keys are taken outside the canvas (`installCoreKeys`, from `coreGraph`).
+        _resetCoreModeForTests(true);
+        const sent: string[] = [];
+        const session = { note: async (line: string) => (sent.push(line), { ok: true, lines: [], reasons: [] }) } as unknown as CoreSession;
+        const off = installCoreKeys(session, () => 'keys', () => () => undefined);
+        try {
+            const panel = (shown: boolean) => <CanvasActivity shown={shown}><PlayPanel node={node('keys')} kind="keys.in" /></CanvasActivity>;
+            const { rerender } = render(panel(true));
+            act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyZ', key: 'z', bubbles: true })); });
+            const [held] = useCoreKeys.getState().down.keys ?? [];
+            expect(held).toBeDefined();
+            act(() => rerender(panel(false)));
+            expect(useCoreKeys.getState().down.keys).toEqual([held]);
+            expect(sent.some((line) => / off /.test(line))).toBe(false);
+            act(() => { window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyZ', key: 'z', bubbles: true })); });
+            expect(useCoreKeys.getState().down.keys).toBeUndefined();
+            expect(sent.at(-1)).toMatch(/off/);
+        } finally {
+            off();
+        }
+    });
 });
