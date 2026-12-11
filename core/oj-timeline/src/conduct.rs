@@ -46,7 +46,7 @@ use crate::song::{Curve, Lane, Note, Song, Target};
 use oj_core::Event;
 use oj_transport::tempo::Map;
 use oj_transport::Follower;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// The most notes one track holds on at once. A note past these is not
@@ -511,6 +511,10 @@ fn note_off(frame: usize, key: u8) -> Event {
 pub struct Conductor {
     song: Song,
     players: Vec<Player>,
+    /// Where each track node's player is in `players`, so that a block of
+    /// many tracks finds each without looking through all of them. Made
+    /// again whenever `players` changes, in [`Conductor::prepare`].
+    at: HashMap<String, usize>,
     /// The beats of the frames of each transport the tracks follow.
     clocks: Vec<Clock>,
     /// Whether the timeline records.
@@ -559,8 +563,9 @@ impl Conductor {
     pub fn prepare(&mut self, nodes: &[(String, Option<String>)]) {
         // A track that goes while it records ends its pass where it got to,
         // and what it recorded is still read.
+        let staying: HashSet<&str> = nodes.iter().map(|(node, _)| node.as_str()).collect();
         for player in &mut self.players {
-            if nodes.iter().any(|(node, _)| *node == player.node) {
+            if staying.contains(player.node.as_str()) {
                 continue;
             }
             let at = player.taken_to.unwrap_or(0.0);
@@ -569,10 +574,10 @@ impl Conductor {
             self.orphans
                 .extend(player.marks.drain(..).map(|m| (node.clone(), m)));
         }
-        self.players
-            .retain(|p| nodes.iter().any(|(node, _)| *node == p.node));
+        self.players.retain(|p| staying.contains(p.node.as_str()));
+        self.index();
         for (node, transport) in nodes {
-            match self.players.iter_mut().find(|p| p.node == *node) {
+            match self.at.get(node.as_str()).map(|&at| &mut self.players[at]) {
                 Some(player) => {
                     if player.transport != *transport {
                         player.release_all(0);
@@ -580,7 +585,10 @@ impl Conductor {
                     }
                     player.transport.clone_from(transport);
                 }
-                None => self.players.push(Player::new(node, transport.clone())),
+                None => {
+                    self.at.insert(node.clone(), self.players.len());
+                    self.players.push(Player::new(node, transport.clone()));
+                }
             }
         }
         let followed: Vec<&str> = self
@@ -646,10 +654,29 @@ impl Conductor {
         })
     }
 
+    /// Where each player is, made again after `players` changed.
+    fn index(&mut self) {
+        self.at.clear();
+        for (at, player) in self.players.iter().enumerate() {
+            // The first player of a node, as a search in order finds it.
+            self.at.entry(player.node.clone()).or_insert(at);
+        }
+    }
+
+    /// The player of the track node `node`.
+    fn player(&self, node: &str) -> Option<&Player> {
+        self.at.get(node).map(|&at| &self.players[at])
+    }
+
+    /// The player of the track node `node`, to change.
+    fn player_mut(&mut self, node: &str) -> Option<&mut Player> {
+        self.at.get(node).map(|&at| &mut self.players[at])
+    }
+
     /// The transport a lane follows: the one its track's node follows, or
     /// the patch's one transport when its track has no node.
     fn lane_transport(&self, lane: &Lane) -> Option<&str> {
-        match self.players.iter().find(|p| p.node == lane.track) {
+        match self.player(&lane.track) {
             Some(player) => player.transport.as_deref(),
             None if self.stands.len() == 1 => Some(self.stands[0].node.as_str()),
             None => None,
@@ -738,7 +765,7 @@ impl Conductor {
     /// the block that ran last, by frame, in order, each with its pass (see
     /// [`Mark::Begin`]): for its `start` and `stop` outputs.
     pub fn edges(&self, node: &str) -> &[(u32, bool, u32)] {
-        (self.players.iter().find(|p| p.node == node)).map_or(&[], |p| p.edges.as_slice())
+        self.player(node).map_or(&[], |p| p.edges.as_slice())
     }
 
     /// Play the recorded sound of the track node `node` in this block into
@@ -749,9 +776,10 @@ impl Conductor {
     /// moves to its new value by [`GAIN_STEP`] a frame. Called once a
     /// block for each track, after its transport ran.
     pub fn sound(&mut self, node: &str, rate: f32, left: &mut [f32], right: &mut [f32]) {
-        let Some(player) = self.players.iter_mut().find(|p| p.node == node) else {
+        let Some(&at) = self.at.get(node) else {
             return;
         };
+        let player = &mut self.players[at];
         let Player {
             segments, levels, ..
         } = player;
@@ -847,7 +875,7 @@ impl Conductor {
 
     /// Whether the track node `node` is recording a pass now.
     pub fn capturing(&self, node: &str) -> bool {
-        self.players.iter().any(|p| p.node == node && p.capturing)
+        self.player(node).is_some_and(|p| p.capturing)
     }
 
     /// How far each track that records a pass has got, in beats: the
@@ -876,7 +904,7 @@ impl Conductor {
     /// Whether the track node `node` is armed, said before its transport
     /// runs in a block, so that what the transport plays already knows.
     pub fn arm(&mut self, node: &str, armed: bool) {
-        if let Some(player) = self.players.iter_mut().find(|p| p.node == node) {
+        if let Some(player) = self.player_mut(node) {
             player.armed = armed;
             player.arm_said = true;
         }
@@ -961,9 +989,10 @@ impl Conductor {
         armed: bool,
         emit: &mut dyn FnMut(Event) -> bool,
     ) {
-        let Some(player) = self.players.iter_mut().find(|p| p.node == node) else {
+        let Some(&at) = self.at.get(node) else {
             return;
         };
+        let player = &mut self.players[at];
         // The arm its transport played by, when it was said, is the one it
         // records by too: one value for the block.
         if !std::mem::take(&mut player.arm_said) {
@@ -1094,7 +1123,7 @@ impl Conductor {
     /// sounds. A host that takes the node or its wire away gives these to
     /// the instrument itself.
     pub fn held(&self, node: &str) -> Vec<Event> {
-        let Some(player) = self.players.iter().find(|p| p.node == node) else {
+        let Some(player) = self.player(node) else {
             return Vec::new();
         };
         let channel_key = |e: &Event| {
