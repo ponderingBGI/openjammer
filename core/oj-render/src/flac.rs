@@ -20,12 +20,18 @@ pub const MAX_CHANNELS: usize = 8;
 /// `bits`.
 pub fn bytes(samples: &[i32], channels: usize, rate: u32, bits: u32) -> Result<Vec<u8>, String> {
     let mut encoder = Encoder::new(channels, rate, bits)?;
-    let mut body = Vec::with_capacity(samples.len() * bits as usize / 16 + 64);
-    encoder.push(samples, &mut body);
-    let mut out = encoder.finish(&mut body)?;
-    out.extend(body);
+    // One buffer: room for the head first, filled in once it is known, so
+    // the frames are never copied.
+    let mut out = Vec::with_capacity(HEAD + samples.len() * bits as usize / 16 + 64);
+    out.resize(HEAD, 0);
+    encoder.push(samples, &mut out);
+    let head = encoder.finish(&mut out)?;
+    out[..HEAD].copy_from_slice(&head);
     Ok(out)
 }
+
+/// The bytes of a file's head: `fLaC` and the STREAMINFO block.
+const HEAD: usize = 42;
 
 /// A FLAC file written a piece at a time: its frames as their samples come,
 /// and its head (STREAMINFO, which counts the frames and carries their MD5)
@@ -106,7 +112,7 @@ impl Encoder {
         if self.frames >= 1 << 36 {
             return Err(format!("{} frames are more than FLAC counts", self.frames));
         }
-        let mut head = Vec::with_capacity(42);
+        let mut head = Vec::with_capacity(HEAD);
         head.extend(b"fLaC");
         // STREAMINFO, the last metadata block (the high bit), 34 bytes.
         head.extend([0x80, 0, 0, 34]);
