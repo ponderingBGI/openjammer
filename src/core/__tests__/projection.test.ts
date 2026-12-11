@@ -1,3 +1,4 @@
+import { generatorOf, JOB_OUTPUTS } from '../corePictures';
 import { describe, expect, it } from 'vitest';
 import { KNOWN_PLUGIN_IDS } from '../../engine/types';
 import { FACE_TABLE, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND, faceForKind } from '../faces';
@@ -124,8 +125,10 @@ describe('the face table', () => {
             const kind = KINDS.get(id)!;
             expect(node.data.pluginLoadError, id).toBeUndefined();
             // Every port, in order, under a socket id unique on the node that names its core port.
-            // A midi.in's knob, fader and pad outputs show only as its map gives them (below).
-            expect(node.ports.map((p) => corePortName(p.id)), id).toEqual([...kind.in, ...kind.out.filter((p) => !isMappedOutput(id, p.name))].map((p) => p.name));
+            // A midi.in's knob, fader and pad outputs show only as its map gives them (below);
+            // a Picture card's busy and progress only once wired (its wash and pill show them).
+            const shown = (p: { name: string }) => !isMappedOutput(id, p.name) && !(generatorOf(kind) && JOB_OUTPUTS.has(p.name));
+            expect(node.ports.map((p) => corePortName(p.id)), id).toEqual([...kind.in, ...kind.out.filter(shown)].map((p) => p.name));
             expect(new Set(node.ports.map((p) => p.id)).size, id).toBe(node.ports.length);
             if (faceForKind(id)) expect(node.pluginId, id).toBeUndefined();
             else expect(node.pluginId, id).toBe(`core:${id}`);

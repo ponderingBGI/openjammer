@@ -22,6 +22,7 @@
  * insufficient, `@tanstack/react-virtual` is the natural next step.
  */
 
+import { inWebCore } from '../../core/coreSwitch';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
 import { useDebounce } from 'use-debounce';
@@ -264,13 +265,14 @@ function DevLogPanelInner() {
                             <Button variant="ghost" onClick={clear} title="Clear all log entries">
                                 Clear
                             </Button>
-                            <Button
+                            {/* The agent runs in the desktop app and edits the patch: a page authors no nodes. */}
+                            {!inWebCore() && <Button
                                 variant="primary"
                                 onClick={askAi}
                                 title="Open the AI assistant seeded to diagnose + fix this from the logs"
                             >
                                 Ask AI to fix this
-                            </Button>
+                            </Button>}
                         </>
                     }
                     onClose={close}

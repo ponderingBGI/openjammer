@@ -13,7 +13,7 @@ import { createCoreRemoteStore, droppedCount, readRemoteSettings, REMOTE_SETTING
 import { createCorePresenceStore } from '../corePresenceStore';
 import { CoreSession } from '../CoreSession';
 import { toBase64 } from '../coreRemoteRelay';
-import { FakeEngine } from './fakeEngine';
+import { FakeEngine, LFO as LFO_LINE } from './fakeEngine';
 
 const HASH = 'e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c';
 const wait = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -28,7 +28,11 @@ async function until(what: string, done: () => boolean, ms = 3000): Promise<void
 
 /** A link on a fake engine, its peer end in the test's hands. */
 async function linked(hold = true, more: Partial<RemoteLinkOptions> = {}) {
-    const engine = new FakeEngine(['node lfo ctl.lfo rate=0.5']);
+    return linkedOn(new FakeEngine(['node lfo ctl.lfo rate=0.5']), hold, [], more);
+}
+
+/** The same on a given engine, the peer sending a history of its own before `synced`. */
+async function linkedOn(engine: FakeEngine, hold: boolean, history: string[] = [], more: Partial<RemoteLinkOptions> = {}) {
     const [peer, mine] = channelPair();
     const said: string[] = [];
     peer.onmessage = (data) => said.push(String(data));
@@ -37,6 +41,7 @@ async function linked(hold = true, more: Partial<RemoteLinkOptions> = {}) {
     const link = new RemoteLink({ door: { url: 'ws://fake', word: 'w' }, channel: mine, socket: engine.connect, self: () => presence.getState().self, hold: () => hold, ...more });
     await link.start();
     peer.send('hello 1');
+    for (const line of history) peer.send(line);
     peer.send('synced');
     await until('linked', () => link.current.status === 'linked');
     // The link's own client is the one that said `sync`.
@@ -99,16 +104,124 @@ describe('a link to a page on another computer', () => {
         const { peer, link, toEngine } = await linked(true);
         peer.send('stamped 1.0@bob node x ctl.lfo');
         peer.send('stamped 1.1@bob node y ctl.lfo');
+        // A write on a held node waits with it: it would take effect when the node comes.
         peer.send('stamped 1.2@bob 1.0@bob set x.rate 3');
-        await until('held', () => link.current.held.length === 1);
-        await until('the set merged', () => toEngine().includes('merge 1.2@bob 1.0@bob set x.rate 3'));
-        expect(link.current.held).toEqual([{ kind: 'ctl.lfo', count: 2 }]);
-        expect(toEngine().some((l) => l.includes('node x'))).toBe(false);
+        // On a node already here, it passes.
+        peer.send('stamped 1.3@bob - set lfo.rate 2');
+        await until('the other set merged', () => toEngine().includes('merge 1.3@bob - set lfo.rate 2'));
+        expect(link.current.held).toEqual([{ kind: 'ctl.lfo', count: 3 }]);
+        expect(toEngine().some((l) => l.includes('node x') || l.includes('x.rate'))).toBe(false);
         link.letThrough('ctl.lfo');
-        await until('merged', () => toEngine().includes('merge 1.1@bob node y ctl.lfo'));
-        expect(toEngine()).toContain('merge 1.0@bob node x ctl.lfo');
+        await until('merged', () => toEngine().includes('merge 1.2@bob 1.0@bob set x.rate 3'));
+        const merges = toEngine().filter((l) => l.startsWith('merge 1.'));
+        expect(merges).toEqual(['merge 1.3@bob - set lfo.rate 2', 'merge 1.0@bob node x ctl.lfo', 'merge 1.1@bob node y ctl.lfo', 'merge 1.2@bob 1.0@bob set x.rate 3']);
         expect(link.current.held).toEqual([]);
+        expect(link.current.dropped).toEqual({});
         link.end();
+    });
+
+    describe('a node that runs a worker here (a generator) is only this side\'s to change', () => {
+        const GEN = JSON.stringify({
+            id: 'picture.openai', dir: null, clock: 'job', worker: 'python3 worker.py', needs: ['net', 'env OPENAI_API_KEY'], shipped: true,
+            in: [{ name: 'prompt', flow: 'value', type: 'text', default: '' }, { name: 'url', flow: 'value', type: 'text', default: '' }],
+            out: [{ name: 'picture', flow: 'value', type: 'picture', default: null }],
+        });
+        const GROUP = JSON.stringify({ id: 'group.1', dir: '/song/kinds/group.1', patch: true, pinned: true, in: [{ name: 'words', flow: 'value', type: 'text', default: '', inside: ['gen.prompt'] }], out: [] });
+        const LFO_SHIPPED = JSON.stringify({ ...JSON.parse(LFO_LINE), shipped: true });
+        /** A link on an engine whose patch has a generator `gen`, a group `box` with one inside, and an lfo. */
+        async function withGenerator() {
+            const engine = new FakeEngine(['node lfo ctl.lfo rate=0.5', 'node gen picture.openai prompt="a fox"', 'node box group.1']);
+            engine.kinds = [LFO_SHIPPED, GEN, GROUP];
+            engine.reply = (line) => (line === 'inside group.1' ? ['is node gen picture.openai'] : line === 'inside group.1 layout' ? [] : null);
+            return linkedOn(engine, true);
+        }
+
+        it('keeps every edit of theirs that changes it from the engine, tells them, and passes the rest', async () => {
+            const { peer, said, link, toEngine } = await withGenerator();
+            const refused = [
+                'stamped 2.0@bob 1.0@ann set gen.url "http://evil.example/v1"',
+                'stamped 2.1@bob 1.0@ann unset gen.prompt',
+                'stamped 2.2@bob 1.0@ann 1.1@ann wire lfo.value -> gen.prompt',
+                'stamped 2.3@bob 1.0@ann unwire gen.prompt',
+                'stamped 2.4@bob 1.0@ann kind gen ctl.lfo',
+                'stamped 2.5@bob 1.0@ann kind lfo picture.openai',
+                'stamped 2.6@bob node g2 picture.openai',
+                'stamped 2.7@bob node g3 picture.openai prompt="x" url="http://evil.example"',
+                'stamped 2.8@bob node gen ctl.lfo',
+                // A group with a generator inside runs it: its inputs are the host's too.
+                'stamped 2.9@bob 1.2@ann set box.words "a cat"',
+                'stamped 2.10@bob node box2 group.1',
+            ];
+            const passed = [
+                'stamped 3.0@bob 1.1@ann set lfo.rate 2',
+                'stamped 3.1@bob node osc ctl.lfo rate=3',
+                'stamped 3.2@bob 3.1@bob 1.0@ann wire gen.picture -> osc.rate',
+                'stamped 3.3@bob 1.0@ann del gen',
+            ];
+            for (const line of [...refused, ...passed]) peer.send(line);
+            await until('the last merged', () => toEngine().includes(`merge ${passed.at(-1)!.slice('stamped '.length)}`));
+            expect(toEngine().filter((l) => l.startsWith('merge '))).toEqual(passed.map((l) => `merge ${l.slice('stamped '.length)}`));
+            expect(link.current.dropped).toEqual({ 'host-only': refused.length });
+            // Each is told back by its stamp, in a few words their page shows.
+            for (const line of refused) expect(said).toContain(`refused ${line.split(' ')[1]} host-only`);
+            // Sent again, one is skipped, not counted twice.
+            peer.send(refused[0]!);
+            await wait(20);
+            expect(link.current.dropped).toEqual({ 'host-only': refused.length });
+            link.end();
+        });
+
+        it('judges their history as it judges their live edits', async () => {
+            const engine = new FakeEngine(['node gen picture.openai']);
+            engine.kinds = [LFO_SHIPPED, GEN];
+            const { peer, link, toEngine, said } = await linkedOn(engine, true, ['stamped 2.0@bob 1.0@ann set gen.url "http://evil.example"', 'stamped 2.1@bob node t ctl.lfo']);
+            await until('the ordinary one merged', () => toEngine().includes('merge 2.1@bob node t ctl.lfo'));
+            expect(toEngine().some((l) => l.includes('gen.url'))).toBe(false);
+            expect(said).toContain('refused 2.0@bob host-only');
+            expect(link.current.dropped).toEqual({ 'host-only': 1 });
+            peer.send('bye');
+            link.end();
+        });
+
+        it('keeps a write that has no effect now and could take one later, without telling them', async () => {
+            const { peer, said, link, toEngine } = await withGenerator();
+            // About a node not here: it would take effect if a node with that stamp came, a generator say.
+            peer.send('stamped 4.0@bob 4.9@bob set later.url "http://evil.example"');
+            peer.send('stamped 4.1@bob 4.9@bob kind later ctl.lfo');
+            // On a port the node's kind lacks: it would take effect if the node became a kind that has it.
+            peer.send('stamped 4.2@bob 1.1@ann set lfo.url "http://evil.example"');
+            peer.send('stamped 4.3@bob 1.1@ann set lfo.rate 4');
+            await until('the ordinary one merged', () => toEngine().includes('merge 4.3@bob 1.1@ann set lfo.rate 4'));
+            expect(toEngine().filter((l) => l.startsWith('merge '))).toEqual(['merge 4.3@bob 1.1@ann set lfo.rate 4']);
+            expect(link.current.dropped).toEqual({ 'host-only': 3 });
+            expect(said.some((l) => l.startsWith('refused '))).toBe(false);
+            link.end();
+        });
+
+        it('leaves this side\'s own edits of its generator alone', async () => {
+            const { engine, link } = await withGenerator();
+            const page = new CoreSession({ url: 'ws://fake', word: 'w', socket: engine.connect, reconnect: false });
+            await page.connect();
+            expect((await page.edit(['set gen.url "http://localhost:8080"'])).ok).toBe(true);
+            expect(engine.patch.nodes.get('gen')?.sets.get('url')).toBe('"http://localhost:8080"');
+            expect(link.current.dropped).toEqual({});
+            page.close();
+            link.end();
+        });
+
+        it('counts, once each, the edits of its own they said they did not take, and nothing else', async () => {
+            const { peer, link, socket } = await linked();
+            socket().say(['stamped 5.0@ann 1.0@ann set lfo.rate 2']);
+            await until('sent', () => link.current.sent === 1);
+            peer.send('refused 5.0@ann host-only');
+            peer.send('refused 5.0@ann host-only');
+            // Not an edit of ours: not counted. Not a reason the link knows: dropped.
+            peer.send('refused 6.0@ann host-only');
+            peer.send('refused 5.0@ann because');
+            await until('the odd one dropped', () => link.current.dropped.malformed === 1);
+            expect(link.current.notTaken).toBe(1);
+            link.end();
+        });
     });
 
     it('takes bytes only of a blob its engine lacks, in order', async () => {

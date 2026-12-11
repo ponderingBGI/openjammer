@@ -3536,5 +3536,95 @@
       }
     ],
     "shipped": true
+  },
+  {
+    "id": "timeline.track",
+    "dir": null,
+    "in": [
+      {
+        "name": "clock",
+        "flow": "event",
+        "type": "trigger",
+        "from": "ctl.transport.beat"
+      },
+      {
+        "name": "input",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "arm",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      },
+      {
+        "name": "recording",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "start",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      },
+      {
+        "name": "stop",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      },
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "zero"
+      },
+      {
+        "name": "gain",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "pan",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "muted",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
   }
 ]

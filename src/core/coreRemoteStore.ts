@@ -30,8 +30,7 @@ export interface RemoteSettings {
     /**
      * Hold back an edit from the other computer that adds a node of a kind, or
      * gives a node a kind, which is neither shipped with Openjammer nor pinned
-     * by this patch, or which sends to an outside service or costs an attempt
-     * (shipped or not), until the person here lets that kind through. On by default.
+     * by this patch, until the person here lets that kind through. On by default.
      */
     holdUnpinnedKinds: boolean;
 }
@@ -55,6 +54,8 @@ export interface CoreRemoteState {
     sent: number;
     /** Edits of this side that could not be sent: a character or a length the link does not carry. */
     unsent: number;
+    /** Edits of this side their engine was not given: only they may change a generator of theirs. */
+    notTaken: number;
     settings: RemoteSettings;
     /** Make an invitation to send. */
     invite: () => Promise<void>;
@@ -117,6 +118,7 @@ export function createCoreRemoteStore(storage: Pick<Storage, 'getItem'> | null =
         received: 0,
         sent: 0,
         unsent: 0,
+        notTaken: 0,
         settings: readRemoteSettings(storage),
         // Until a session is attached there is no engine to link.
         invite: idle,

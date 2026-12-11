@@ -25,6 +25,9 @@
 //!   solo, for the patch's own `audio.pan` and `audio.out` to apply; its
 //!   `level` is the gain, or 0 when the track is not heard, for an
 //!   `audio.gain` on the track's own sound before a bus other sounds share.
+//! - [`host`]: what a host does to play a song on a patch, the same in the
+//!   `oj` engine and in the engine in a page (`oj-web`), and [`wav`], the
+//!   reader of the sounds a song plays.
 //! - [`take`] and [`journal`]: what a recording put down, made into the
 //!   song pass by pass, and kept on disk as it comes so that a take
 //!   survives an engine that is killed.
@@ -38,9 +41,29 @@
 #![warn(missing_docs)]
 
 pub mod conduct;
+pub mod host;
 pub mod journal;
 pub mod song;
 pub mod take;
+pub mod wav;
+
+use std::cmp::Ordering;
+
+/// Sorts `items` as `sort_by` does, keeping items that compare equal in the
+/// order they came. Each `sort_by` builds a sort of its own for its type and
+/// order, about 5 KB each in the page's engine; this one builds a single sort,
+/// of indices, and only moves the items itself.
+pub(crate) fn sort_by<T>(items: &mut Vec<T>, order: impl Fn(&T, &T) -> Ordering) {
+    let at = places(items.len(), &|a, b| order(&items[a], &items[b]));
+    let mut taken: Vec<Option<T>> = items.drain(..).map(Some).collect();
+    items.extend(at.into_iter().filter_map(|i| taken[i].take()));
+}
+
+fn places(len: usize, order: &dyn Fn(usize, usize) -> Ordering) -> Vec<usize> {
+    let mut at: Vec<usize> = (0..len).collect();
+    at.sort_by(|&a, &b| order(a, b));
+    at
+}
 
 pub use conduct::{Conductor, Mark, Mix};
 pub use song::Song;

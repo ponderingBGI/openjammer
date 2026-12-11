@@ -66,6 +66,7 @@ import {
     kindForNewNode,
     moveLines,
     takeCopy,
+    swapLines,
     typeSwapLines,
     type CoreClip,
     type CoreModel,
@@ -144,6 +145,8 @@ interface Item {
     started?: boolean;
     /** Called once the engine has answered the item. */
     after?: (ok: boolean) => void;
+    /** Send the lines at once, so they land between the same two blocks (`CoreSession.edit`). */
+    together?: boolean;
     /**
      * Ask for each line on its own and keep every one the engine takes, still
      * as one step of undo; the lines it refused are put here with its reason.
@@ -190,10 +193,18 @@ export interface CoreGraphBinding {
     /**
      * Set one input to a constant as written (`blob:<hash>:kick.wav`), or with
      * `null` return it to the kind's default (`unset`), as one step of undo.
-     * `more` sets or unsets other inputs of the same node in that same step.
-     * Resolves to whether the engine took it.
+     * `more` sets or unsets other inputs of the same node in that same step,
+     * sent at once so that they land between the same two blocks (a job runs
+     * once for all of them). Resolves to whether the engine took it.
      */
     setInput(nodeId: string, port: string, constant: string | null, label?: string, more?: Readonly<Record<string, string | null>>): Promise<boolean>;
+    /**
+     * Give a node another kind in its place (`kind <id> <kind>`), as one step
+     * of undo: it keeps its id, and the constants and wires of the ports the
+     * new kind has with the same flow and type (the Picture card's generator
+     * mark). Resolves to the engine's answer, with its reasons when refused.
+     */
+    swapKind(nodeId: string, kind: string, label?: string): Promise<CoreEditResult>;
     /**
      * Ask for ops (patch lines, and layout lines prefixed `layout `) one at a
      * time, keeping each the engine takes, as ONE step of undo: an import.
@@ -571,7 +582,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const result: CoreEditResult = item.each
                     ? await editEach(item, asked, item.each)
                     : asked.length
-                      ? await session.edit(asked, (line, undo) => taken(item, line, undo))
+                      ? await session.edit(asked, (line, undo) => taken(item, line, undo), { together: item.together })
                       : { ok: true, undo: [], reasons: [] };
                 if (detached) return;
                 // An import keeps the lines the engine took.
@@ -1276,7 +1287,26 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     const line = (input: string, value: string | null) => (value === null ? `unset ${local}.${input}` : `set ${local}.${input} ${value}`);
                     return scopedLines(level.kind, [line(port, constant), ...Object.entries(more).map(([input, value]) => line(input, value))]);
                 };
-                enqueue({ build, record: true, label, after: (ok) => resolve(ok && !lost) });
+                // Several inputs of one node land together: a job sees one change, not one per input.
+                enqueue({ build, record: true, label, together: Object.keys(more).length > 0, after: (ok) => resolve(ok && !lost) });
+            });
+        },
+        swapKind(nodeId, kind, label = 'Change kind') {
+            const { holder, local } = splitStoreId(nodeId);
+            return new Promise<CoreEditResult>((resolve) => {
+                // Refused here (no such node, a kind the engine does not have): said as refused, not as done.
+                let refusedHere: string | null = null;
+                const build = () => {
+                    const level = scope(holder);
+                    if (!level) {
+                        refusedHere = `there is no node '${nodeId}'`;
+                        return [];
+                    }
+                    const lines = swapLines(level.model, local, kind);
+                    if ('refused' in lines) refusedHere = lines.refused;
+                    return 'refused' in lines ? [] : scopedLines(level.kind, lines);
+                };
+                enqueue({ build, record: true, label, answered: (result) => resolve(refusedHere === null ? result : { ok: false, undo: [], reasons: [refusedHere] }) });
             });
         },
         async groupSelected() {

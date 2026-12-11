@@ -155,19 +155,6 @@ enum Target {
     Faulted,
 }
 
-/// A value input that a lane of the song moves.
-#[derive(Clone, Copy, Debug)]
-struct Aim {
-    node: u32,
-    slot: Slot,
-    /// What the patch sets it to: what it is given back while its lane
-    /// does not play.
-    constant: f32,
-    /// The lane, counted in the conductor's lanes; none once the lane is
-    /// gone, until the program is compiled again.
-    lane: Option<usize>,
-}
-
 #[derive(Clone, Copy)]
 struct Plan {
     target: Target,
@@ -478,25 +465,15 @@ pub struct Sandbox {
     /// The timeline's conductor: the song, and the notes of each
     /// `timeline.track` node.
     pub timeline: crate::timeline::Conductor,
-    /// For each `timeline.track` node, the inputs its `notes` output leads
-    /// to: the node, its kind and the input.
-    track_feeds: HashMap<String, Vec<(String, String, usize)>>,
     /// Each `timeline.track` node with the transport it follows and its
     /// `arm` input, said to the conductor before the transport runs.
     track_arms: Vec<(String, String, Option<oj_core::Input>)>,
-    /// Notes that a track node or wire taken away left on, to let go of on
-    /// the instrument itself: the node, its input and the note off. Whoever
-    /// prepared the program gives them to its engine and empties this.
-    pub let_go: Vec<(String, usize, oj_core::Event)>,
-    /// Every number value input of the program that nothing is wired to,
-    /// by `node.port`: the node, where the input is read and the constant
-    /// it holds. A lane of the song may move any of them.
-    movable: HashMap<String, (u32, Slot, f32)>,
-    /// The inputs the song's lanes move, in the order of their nodes.
-    aims: Vec<Aim>,
-    /// For each node of the program, where its inputs start in `aims` and
-    /// how many it has there.
-    aimed: Vec<(u32, u32)>,
+    /// What each `timeline.track` node leads to, and the notes a track node
+    /// or wire taken away left on, to let go of on the instrument itself:
+    /// whoever prepared the program gives them to its engine.
+    pub left: oj_timeline::host::Left,
+    /// The value inputs the song's lanes move.
+    aims: oj_timeline::host::Aims,
     /// The nodes of plugin kinds and the processes that host them.
     pub plugins: crate::plugins::Hosts,
     /// The results of jobs.
@@ -601,12 +578,9 @@ impl Sandbox {
             notes: crate::notes::Inbox::default(),
             transports: crate::transport::Transports::default(),
             timeline: crate::timeline::Conductor::new(),
-            track_feeds: HashMap::new(),
             track_arms: Vec::new(),
-            let_go: Vec::new(),
-            movable: HashMap::new(),
-            aims: Vec::new(),
-            aimed: Vec::new(),
+            left: oj_timeline::host::Left::default(),
+            aims: oj_timeline::host::Aims::default(),
             plugins: crate::plugins::Hosts::new(max_block),
             results: Results::default(),
             seen: HashMap::new(),
@@ -641,7 +615,7 @@ impl Sandbox {
     ///
     /// A note a `timeline.track` node holds on, on an instrument that stays,
     /// is let go of when the node or its wire to the instrument goes: it is
-    /// put in [`Sandbox::let_go`] for the engine to give.
+    /// kept in [`Sandbox::left`] for the engine to be given.
     pub fn prepare(&mut self, program: &Program, library: &Library) -> Result<(), String> {
         self.prepare_tracks(program, library, true)
     }
@@ -882,12 +856,8 @@ impl Sandbox {
             }
         }
         if settle {
-            let feeds: HashMap<_, _> = tracks
-                .iter()
-                .map(|(node, _, _)| (node.clone(), crate::timeline::feeds(program, node)))
-                .collect();
-            self.let_go_of_left(program, &feeds);
-            self.track_feeds = feeds;
+            let nodes = tracks.iter().map(|(node, _, _)| node.as_str());
+            self.left.settle(program, &self.timeline, nodes);
         }
         self.track_arms = (tracks.iter())
             .filter_map(|(node, transport, _)| {
@@ -899,9 +869,9 @@ impl Sandbox {
             .collect();
         let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
         self.timeline.prepare(&followed);
-        self.movable = movable(program, library);
-        self.aims.clear();
-        self.aim();
+        let lanes = self.timeline.lanes();
+        let spec = |kind: &str| library.kinds.get(kind).map(|found| &found.spec);
+        self.aims.prepare(program, spec, lanes);
         let plugged: Vec<_> = program
             .all_steps()
             .filter(|step| matches!(targets[step.kind as usize], Target::Plugin))
@@ -955,40 +925,6 @@ impl Sandbox {
             .find(|step| matches!(targets[step.kind as usize], Target::Out))
             .map(|step| step.node);
         Ok(())
-    }
-
-    /// Let go of the notes each track holds on the instruments it no longer
-    /// leads to, the track or the wire being gone, where the instrument
-    /// stays as the same kind. It runs before the conductor forgets a track
-    /// that is gone.
-    fn let_go_of_left(
-        &mut self,
-        program: &Program,
-        feeds: &HashMap<String, Vec<(String, String, usize)>>,
-    ) {
-        for (track, was) in &self.track_feeds {
-            let offs = self.timeline.held(track);
-            if offs.is_empty() {
-                continue;
-            }
-            let now = feeds.get(track);
-            for (node, kind, input) in was {
-                let fed = (node.clone(), kind.clone(), *input);
-                if now.is_some_and(|now| now.contains(&fed)) {
-                    continue;
-                }
-                let stays = program.all_steps().any(|step| {
-                    program.nodes[step.node as usize] == *node
-                        && program.kinds[step.kind as usize] == *kind
-                });
-                if !stays {
-                    continue;
-                }
-                for &off in &offs {
-                    self.let_go.push((node.clone(), *input, off));
-                }
-            }
-        }
     }
 
     fn load(&mut self, id: &str, wasm: &[u8], spec: &KindSpec) -> Result<Loaded, String> {
@@ -1107,12 +1043,7 @@ impl Runner for Sandbox {
     fn run(&mut self, step: &Step, io: &mut Io<'_>) {
         // The inputs the song's lanes move hold the lanes' values for this
         // block, or their own constants where a lane does not play.
-        if let Some(&(start, count)) = self.aimed.get(step.node as usize) {
-            for aim in &self.aims[start as usize..(start + count) as usize] {
-                let lane = aim.lane.and_then(|lane| self.timeline.lane_value(lane));
-                io.set_value(aim.slot, lane.unwrap_or(aim.constant));
-            }
-        }
+        self.aims.set(step.node, &self.timeline, io);
         let plan = self.plan[step.node as usize];
         let k = match plan.target {
             Target::Wasm(k) => k,
@@ -1184,54 +1115,9 @@ impl Runner for Sandbox {
                 }
                 return;
             }
-            // Before time starts, only its place in the mix: an output it
-            // leads to starts at its level.
-            Target::Track(_) if io.frames == 0 => return self.give_mix(step, io),
             Target::Track(connected) => {
                 let node = &self.node_ids[step.node as usize];
-                // Inputs: clock, input, arm. Outputs: notes, recording, start,
-                // stop, audio, gain, pan, muted, level.
-                let input = step.ins.get(1).map_or(&[][..], |i| io.events(i));
-                // Copied, so that the output can be written while it is read:
-                // at most one block's events, on the stack.
-                let mut heard = [oj_core::Event::default(); oj_core::EVENTS_PER_BLOCK];
-                let count = input.len().min(heard.len());
-                heard[..count].copy_from_slice(&input[..count]);
-                let armed = step.ins.get(2).is_some_and(|i| io.value(i) >= 0.5);
-                let out = step.outs.first().copied();
-                let mut give = |event| out.is_some_and(|slot| io.emit(slot, event));
-                self.timeline
-                    .play(node, connected, &heard[..count], armed, &mut give);
-                if let Some(slot @ Slot::Value(_)) = step.outs.get(1).copied() {
-                    io.set_value(slot, self.timeline.capturing(node) as u8 as f32);
-                }
-                self.give_mix(step, io);
-                // Where a pass began and ended, for a recorder of sound: a
-                // trigger of 1, which also carries the pass beside its
-                // number, so that a recorder's take is known for its pass.
-                let (start, stop) = (step.outs.get(2).copied(), step.outs.get(3).copied());
-                for &(frame, begins, pass) in self.timeline.edges(node) {
-                    let slot = if begins { start } else { stop };
-                    if let Some(slot) = slot {
-                        let event = oj_core::Event {
-                            frame,
-                            data: [1.0f32.to_bits(), pass, 0],
-                        };
-                        io.emit(slot, event);
-                    }
-                }
-                // Its recorded sound, on both sides of `audio`.
-                let rate = io.sample_rate;
-                let mut sides = [[0.0f32; oj_timeline::conduct::MOST_FRAMES]; 2];
-                let frames = io.frames.min(oj_timeline::conduct::MOST_FRAMES);
-                let [left, right] = &mut sides;
-                self.timeline
-                    .sound(node, rate, &mut left[..frames], &mut right[..frames]);
-                for (channel, side) in sides.iter().enumerate() {
-                    let out = io.channel_out(step, 4, channel);
-                    let n = out.len().min(frames);
-                    out[..n].copy_from_slice(&side[..n]);
-                }
+                oj_timeline::host::run_track(&mut self.timeline, node, connected, step, io);
                 return;
             }
             Target::Worker(_) | Target::NotAllowed(_) => return self.run_job(plan, step, io),
@@ -1260,65 +1146,7 @@ impl Sandbox {
     /// inputs they name. Not called while a block runs.
     pub fn set_song(&mut self, song: crate::timeline::Song) {
         self.timeline.set_song(song);
-        self.aim();
-    }
-
-    /// Work out which inputs the song's lanes move. An input whose lane is
-    /// gone is given its constant back on its next run, and kept so until
-    /// the program is compiled again.
-    fn aim(&mut self) {
-        let mut aims: Vec<Aim> = (self.aims.iter())
-            .map(|aim| Aim { lane: None, ..*aim })
-            .collect();
-        for (i, lane) in self.timeline.lanes().iter().enumerate() {
-            let crate::timeline::Target::Input(target) = &lane.target else {
-                continue;
-            };
-            let Some(&(node, slot, constant)) = self.movable.get(target) else {
-                continue;
-            };
-            match aims.iter_mut().find(|a| a.slot == slot) {
-                // The first lane of an input moves it.
-                Some(aim) if aim.lane.is_some() => {}
-                Some(aim) => aim.lane = Some(i),
-                None => aims.push(Aim {
-                    node,
-                    slot,
-                    constant,
-                    lane: Some(i),
-                }),
-            }
-        }
-        aims.sort_by_key(|a| a.node);
-        let mut aimed = vec![(0, 0); self.node_ids.len()];
-        for (at, aim) in aims.iter().enumerate() {
-            if let Some(entry) = aimed.get_mut(aim.node as usize) {
-                if entry.1 == 0 {
-                    entry.0 = at as u32;
-                }
-                entry.1 += 1;
-            }
-        }
-        self.aims = aims;
-        self.aimed = aimed;
-    }
-
-    /// Give a `timeline.track` node's place in the mix, from the song, on
-    /// its `gain`, `pan` and `muted` outputs.
-    fn give_mix(&self, step: &Step, io: &mut Io<'_>) {
-        let node = &self.node_ids[step.node as usize];
-        let mix = self.timeline.mix(node);
-        let values = [
-            (5, mix.gain),
-            (6, mix.pan),
-            (7, mix.muted as u8 as f32),
-            (8, mix.level()),
-        ];
-        for (at, value) in values {
-            if let Some(slot @ Slot::Value(_)) = step.outs.get(at).copied() {
-                io.set_value(slot, value);
-            }
-        }
+        self.aims.aim(self.timeline.lanes());
     }
 
     /// Run an `audio.in` node: its `audio` is the device's channel that
@@ -2218,37 +2046,6 @@ fn kept_of(slot: Slot, io: &Io<'_>) -> Kept {
         Slot::Blob(_) => Kept::Blob(io.blob_out(slot).clone()),
         _ => Kept::Number(io.value_out(slot)),
     }
-}
-
-/// Every number value input of `program` that nothing is wired to, by
-/// `node.port`: the node, where it is read and the constant it holds.
-fn movable(program: &Program, library: &Library) -> HashMap<String, (u32, Slot, f32)> {
-    let wired: std::collections::HashSet<u32> = (program.all_steps())
-        .flat_map(|step| step.outs.iter())
-        .filter_map(|slot| match slot {
-            Slot::Value(v) => Some(*v),
-            _ => None,
-        })
-        .collect();
-    let mut found = HashMap::new();
-    for step in program.all_steps() {
-        let Some(kind) = library.kinds.get(&program.kinds[step.kind as usize]) else {
-            continue;
-        };
-        let node = &program.nodes[step.node as usize];
-        for (input, port) in step.ins.iter().zip(&kind.spec.ins) {
-            let Slot::Value(v) = input.slot else { continue };
-            if wired.contains(&v) {
-                continue;
-            }
-            let constant = program.values.get(v as usize).copied().unwrap_or(0.0);
-            found.insert(
-                format!("{node}.{}", port.name),
-                (step.node, input.slot, constant),
-            );
-        }
-    }
-    found
 }
 
 #[cfg(test)]

@@ -1,0 +1,275 @@
+/**
+ * The Picture card: typing runs nothing, Enter or Make sets the words (one
+ * step), the same words ask again through `take`, the shape goes with the
+ * words, a failure is a pill of a few words with the reason on hover, a
+ * generator not allowed shows the command with Copy, and the mark swaps the
+ * generator in place. Few words on the card, no native tooltips.
+ */
+
+import type { ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CorePictureCard } from '../../components/Nodes/CorePictureCard';
+import { manifestForDynamic } from '../../engine/manifest';
+import { useCoreRuntime } from '../coreRuntime';
+import { CoreValueHub } from '../coreValues';
+import type { CoreNotice } from '../coreGraph';
+import { generatorOf } from '../corePictures';
+import { _forgetPicturesForTests } from '../corePictureFeed';
+import { useCorePicture } from '../useCorePicture';
+import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
+import { docFromLines, type Kind } from '../protocol';
+import shipped from './fixtures/kinds.json';
+
+const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+
+async function card(lines: string[], id = 'gen', sockets?: ReactNode) {
+    const model: CoreModel = { kinds: KINDS, patch: docFromLines(lines), layout: docFromLines([]) };
+    const node = projectGraph(model, emptyOverlay()).nodes.get(id)!;
+    const kind = KINDS.get(model.patch.nodes.get(id)!.kind)!;
+    const manifest = manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind));
+    session.patch = model.patch;
+    const shown = render(<CorePictureCard node={node} kind={kind} generator={generatorOf(kind)!} manifest={manifest} sockets={sockets} />);
+    // The first picture is asked for at once; its answer lands before the test looks.
+    await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    return shown;
+}
+
+const setInput = vi.fn(async (..._args: unknown[]) => true);
+const swapKind = vi.fn(async (_node: string, kind: string) => (kind === 'picture.comfyui'
+    ? { ok: false, undo: [], reasons: ["kind 'picture.comfyui' is run by a program on this computer ('python3 -B -E -s worker.py') and needs: net. If you trust this version of it, allow it with: oj grant picture.comfyui"] }
+    : { ok: true, undo: [], reasons: [] }));
+const notices = new Set<(notice: CoreNotice) => void>();
+const session = {
+    values: new Map<string, string>(),
+    patch: docFromLines([]),
+    kinds: KINDS,
+    on: () => () => {},
+    watch: async () => ({ ok: true, lines: [], reasons: [] }),
+    unwatch: async () => ({ ok: true, lines: [], reasons: [] }),
+    request: vi.fn(async (line: string) => ({ ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 0x0` }], reasons: [] })),
+};
+const emptyPixels = session.request.getMockImplementation()!;
+
+beforeEach(() => {
+    const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], () => {});
+    const binding = {
+        session,
+        setInput,
+        swapKind,
+        onNotice: (listener: (notice: CoreNotice) => void) => {
+            notices.add(listener);
+            return () => notices.delete(listener);
+        },
+    };
+    useCoreRuntime.setState({ hub, binding: binding as never, status: 'live' });
+});
+
+afterEach(() => {
+    cleanup();
+    setInput.mockClear();
+    swapKind.mockClear();
+    notices.clear();
+    session.values.clear();
+    session.request.mockImplementation(emptyPixels);
+    _forgetPicturesForTests(session);
+    useCoreRuntime.setState({ hub: null, binding: null, status: 'idle', engine: undefined });
+});
+
+const OPENAI = ['node gen picture.openai prompt="a quiet harbour"'];
+const prompt = () => screen.getByRole('textbox', { name: 'gen prompt' });
+
+/** The words a person reads on the card: its text, without what only a screen reader hears. */
+function visibleWords(element: HTMLElement): string[] {
+    const copy = element.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll('[hidden], .sr-only, textarea').forEach((hidden) => hidden.remove());
+    const placeholder = element.querySelector('textarea')?.getAttribute('placeholder') ?? '';
+    return `${copy.textContent ?? ''} ${element.querySelector('textarea')?.value ? '' : placeholder}`.split(/\s+/).filter(Boolean);
+}
+
+describe('the Picture card', () => {
+    it('says little: a frame, the field and Make', async () => {
+        const { container } = await card(['node gen picture.openai']);
+        const root = container.querySelector<HTMLElement>('[data-picture-card="gen"]')!;
+        expect(root.dataset.pictureState).toBe('empty');
+        // The header says Picture: with it, under six words.
+        expect(visibleWords(root).length + 1).toBeLessThan(6);
+        expect(container.querySelector('[title]')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Make' })).toBeTruthy();
+        expect(screen.getByRole('group', { name: 'Shape' })).toBeTruthy();
+    });
+
+    it('runs nothing while typing; Enter sets the words as one step, Shift+Enter is a new line', async () => {
+        await card(OPENAI);
+        fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+        expect(setInput).not.toHaveBeenCalled();
+        fireEvent.keyDown(prompt(), { key: 'Enter', shiftKey: true });
+        expect(setInput).not.toHaveBeenCalled();
+        fireEvent.keyDown(prompt(), { key: 'Enter' });
+        expect(setInput).toHaveBeenCalledTimes(1);
+        expect(setInput).toHaveBeenCalledWith('gen', 'prompt', '"a lighthouse"', 'Make picture', {});
+    });
+
+    it('asks again with the same words by turning take', async () => {
+        await card([...OPENAI.map((line) => `${line} take=4`)]);
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        expect(setInput).toHaveBeenCalledWith('gen', 'take', '5', 'Another take');
+    });
+
+    it('sets the shape with the words, in sizes the kind takes', async () => {
+        await card(OPENAI);
+        fireEvent.click(screen.getByRole('button', { name: 'Wide' }));
+        expect(setInput).not.toHaveBeenCalled();
+        expect(screen.getByRole('button', { name: 'Wide' }).getAttribute('aria-pressed')).toBe('true');
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        // Square to wide changes the width alone: one op, one change of the job's inputs.
+        expect(setInput).toHaveBeenCalledWith('gen', 'width', '1536', 'Make picture', {});
+    });
+
+    it('sends the words and a changed shape in one step', async () => {
+        await card(['node gen picture.openai prompt="a quiet harbour" width=1536 height=1024']);
+        fireEvent.click(screen.getByRole('button', { name: 'Tall' }));
+        fireEvent.change(prompt(), { target: { value: 'a tower' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        expect(setInput).toHaveBeenCalledTimes(1);
+        expect(setInput).toHaveBeenCalledWith('gen', 'prompt', '"a tower"', 'Make picture', { width: '1024', height: '1536' });
+    });
+
+    it('shows a failure as a pill of a few words, the reason on hover', async () => {
+        const { container } = await card(OPENAI);
+        act(() => notices.forEach((listener) => listener({ level: 'failed', node: 'gen', text: "node 'gen' failed a job: the worker failed: the service says to slow down or that the account has no credit (HTTP 429): You exceeded your current quota." })));
+        const pill = await screen.findByText('Limit reached');
+        expect(pill.closest('[data-picture-failure]')?.getAttribute('data-picture-failure')).toBe('limit');
+        const described = pill.closest('[aria-describedby]')!.getAttribute('aria-describedby')!.split(' ');
+        expect(described.map((id) => container.ownerDocument.getElementById(id)?.textContent).join(' ')).toContain('HTTP 429');
+        // Another node's failure is not this card's.
+        act(() => notices.forEach((listener) => listener({ level: 'failed', node: 'other', text: "node 'other' failed a job: the worker failed: set OPENAI_API_KEY to your key" })));
+        expect(screen.queryByText('Not signed in')).toBeNull();
+    });
+
+    it('lists the generators, and a refused swap says Not allowed yet with the command to copy', async () => {
+        await card(OPENAI);
+        fireEvent.click(screen.getByRole('button', { name: 'Generator: Images API' }));
+        const menu = screen.getByRole('menu', { name: 'Generators' });
+        expect(within(menu).getByText('ComfyUI')).toBeTruthy();
+        // ComfyUI and ChatGPT are not allowed on this computer yet.
+        expect(within(menu).getAllByText('Not allowed')).toHaveLength(2);
+        fireEvent.click(within(menu).getByText('ComfyUI'));
+        expect(swapKind).toHaveBeenCalledWith('gen', 'picture.comfyui', 'Change generator');
+        const pill = await screen.findByRole('button', { name: 'gen: Not allowed yet' });
+        fireEvent.click(pill);
+        expect(screen.getByText('oj grant picture.comfyui')).toBeTruthy();
+        expect(screen.getByRole('button', { name: /Copy/ })).toBeTruthy();
+    });
+
+    it('names the patch in the command when the desktop app serves it', async () => {
+        useCoreRuntime.setState({ engine: { state: 'running', patch: '/home/me/Songs/one.oj', door: { url: 'ws://127.0.0.1:1', word: 'w' }, pid: 1, restarts: 0 } as never });
+        await card(OPENAI);
+        fireEvent.click(screen.getByRole('button', { name: 'Generator: Images API' }));
+        fireEvent.click(within(screen.getByRole('menu', { name: 'Generators' })).getByText('ComfyUI'));
+        fireEvent.click(await screen.findByRole('button', { name: 'gen: Not allowed yet' }));
+        expect(screen.getByText('oj grant picture.comfyui /home/me/Songs/one.oj')).toBeTruthy();
+    });
+
+    it('keeps everything else under More', async () => {
+        await card(OPENAI);
+        expect(screen.queryByRole('textbox', { name: 'gen model' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
+        expect(screen.getByRole('textbox', { name: 'gen model' })).toBeTruthy();
+        expect(screen.getByRole('textbox', { name: 'gen url' })).toBeTruthy();
+    });
+
+    it('does not offer Make as ready with no words: it stays focusable and says why', async () => {
+        await card(['node gen picture.openai']);
+        const make = screen.getByRole('button', { name: 'Make' });
+        expect(make.getAttribute('aria-disabled')).toBe('true');
+        expect(make.hasAttribute('disabled')).toBe(false);
+        const described = make.getAttribute('aria-describedby')!.split(' ');
+        expect(described.map((id) => document.getElementById(id)?.textContent).join(' ')).toContain('Type what to make');
+        fireEvent.click(make);
+        expect(setInput).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(prompt());
+        // Words make it ready.
+        fireEvent.change(prompt(), { target: { value: 'a kite' } });
+        expect(screen.getByRole('button', { name: 'Make' }).getAttribute('aria-disabled')).toBe('false');
+    });
+
+    it('makes another take when a wire gives the words', async () => {
+        await card(['node words text.join', 'node gen picture.openai take=2', 'wire words.text -> gen.prompt']);
+        const make = screen.getByRole('button', { name: 'Make' });
+        expect(make.getAttribute('aria-disabled')).toBe('false');
+        fireEvent.click(make);
+        expect(setInput).toHaveBeenCalledWith('gen', 'take', '3', 'Another take');
+    });
+
+    it('draws a small picture in the empty frame, with no words in it', async () => {
+        const { container } = await card(['node gen picture.openai']);
+        const frame = container.querySelector<HTMLElement>('.core-picture-card__frame')!;
+        expect(frame.querySelector('svg[data-picture-empty-glyph]')).not.toBeNull();
+        expect(visibleWords(frame)).toEqual([]);
+    });
+
+    it('puts the picture\'s sockets on the picture\'s own row', async () => {
+        const { container } = await card(OPENAI, 'gen', <span data-port-id="picture">socket</span>);
+        const row = container.querySelector('.core-picture-card__row')!;
+        expect(row.querySelector('.core-picture-card__frame')).not.toBeNull();
+        expect(row.querySelector('[data-picture-sockets] [data-port-id="picture"]')).not.toBeNull();
+        // The card starts with the picture.
+        expect(container.querySelector('[data-picture-card]')!.firstElementChild).toBe(row);
+    });
+
+    it('works for the contract kind: shape as text, take, and what it said as the picture\'s hint', async () => {
+        const pixels = Buffer.from(new Uint8Array(2 * 2 * 4).fill(90)).toString('base64');
+        session.request.mockImplementation(async (line: string) => ({ ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 2x2 ${pixels}` }], reasons: [] }));
+        session.values.set('gen.said', 'gpt-image-2 · 1024x1024');
+        await card(['node gen picture.codex prompt="a red kite" take=7']);
+        const shown = await screen.findByRole('img', { name: 'gpt-image-2 · 1024x1024' });
+        const hinted = shown.closest('[aria-describedby]')!;
+        expect(hinted.getAttribute('tabindex')).toBe('0');
+        expect(hinted.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.textContent).join(' ')).toContain('gpt-image-2 · 1024x1024');
+        expect(screen.getByRole('button', { name: 'Generator: ChatGPT' })).toBeTruthy();
+        // Shape is the text input: Wide with the same words sets it alone.
+        fireEvent.click(screen.getByRole('button', { name: 'Wide' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        expect(setInput).toHaveBeenCalledWith('gen', 'shape', '"wide"', 'Make picture', {});
+        setInput.mockClear();
+        // The first Make settles (the same picture: asked once more, a moment later) before Make is ready again.
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        expect(setInput).toHaveBeenCalledWith('gen', 'take', '8', 'Another take');
+    });
+});
+
+describe('a picture that nothing says changed', () => {
+    it('is polled only while on screen, and asked for again when it comes back', async () => {
+        vi.useFakeTimers();
+        try {
+            session.request.mockClear();
+            const { rerender, unmount } = renderHook(({ visible }) => useCorePicture('plasma.picture', { side: 256, poll: 500, visible }), { initialProps: { visible: false } });
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(2000);
+            });
+            // Once on mount, and nothing more while off screen.
+            expect(session.request).toHaveBeenCalledTimes(1);
+            rerender({ visible: true });
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(1100);
+            });
+            // At once on coming back, then each 500 ms.
+            expect(session.request.mock.calls.length).toBeGreaterThanOrEqual(3);
+            const seen = session.request.mock.calls.length;
+            rerender({ visible: false });
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(2000);
+            });
+            expect(session.request).toHaveBeenCalledTimes(seen);
+            unmount();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

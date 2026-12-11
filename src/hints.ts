@@ -109,6 +109,21 @@ export const HINTS = {
         explain: 'Connected: play the keys. Per-row tuning appears when a Keyboard’s rows arrive as a group.',
     },
 
+    // ── The Picture card (generator kinds) ──────────────────────────────────
+    pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },
+    picturePrompt: { hint: 'What to make', keys: 'Enter', explain: 'Enter makes the picture. Shift+Enter starts a new line.' },
+    pictureMake: { hint: 'Make', keys: 'Enter', explain: 'Makes the picture. With the same words, it makes another take.' },
+    pictureNoWords: { hint: 'Describe a picture first', explain: 'Type what to make, then press Make.' },
+    pictureBusy: { hint: 'Making', explain: 'Seconds so far. The last picture stays until the new one comes.' },
+    pictureSquare: { hint: 'Square', explain: 'The next picture is square.' },
+    pictureWide: { hint: 'Wide', explain: 'The next picture is wider than tall.' },
+    pictureTall: { hint: 'Tall', explain: 'The next picture is taller than wide.' },
+    pictureMore: { hint: 'More settings', explain: 'Model, seed and everything else this generator takes.' },
+    pictureGenerator: { hint: 'Generator', explain: 'Choose another generator. The words and wires stay.' },
+    pictureGrant: { hint: 'Not allowed yet', explain: 'This generator runs a program on this computer. Allow it once with the command, then press Make.' },
+    pictureCopy: { hint: 'Copy the command' },
+    pictureOut: { hint: 'No picture', explain: 'Wire a picture into it.' },
+
     // ── Export ──────────────────────────────────────────────────────────────
     exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },
 
@@ -145,31 +160,33 @@ export const HINTS = {
     remoteLost: { hint: 'Link lost', explain: 'The other page left or the connection dropped. Invite again to relink.' },
     remoteHold: {
         hint: 'Hold unpinned kinds',
-        explain: 'Keeps the other computer from running plugin code on yours, or a kind that sends to an outside service or counts against your plan, until you let that kind through.',
+        explain: 'Keeps the other computer from running plugin code on yours until you let that kind through.',
     },
     remoteTravels: {
         hint: 'What travels',
-        explain: 'Only edits, who is here and missing samples travel; what you take is saved on this computer.',
+        explain: 'Only edits, who is here and missing samples travel; what you take is saved on this computer. Generators stay each person’s own.',
     },
-    remoteDropped: { hint: 'Dropped', explain: 'Only edits, presence and missing samples are taken; anything else is dropped.' },
+    remoteDropped: { hint: 'Dropped', explain: 'Only edits, presence and missing samples are taken; anything else is dropped, and so is an edit of a generator: only you change those.' },
+    remoteHostOnly: { hint: 'Not taken', explain: 'A generator runs with the keys and plan of the computer it is on, so each person adds and changes only their own. Your edit stays in your copy.' },
     remoteRefused: { hint: 'Refused', explain: 'A refused edit is not sent again. A sample is asked for again a few times.' },
     remoteUnsent: { hint: 'Not sent', explain: 'An edit with a line break or another control character, or a very long one, cannot travel.' },
 
     // ── The engine in a page (`?core=web`) ───────────────────────────────────
     pageCannot: {
         hint: 'In a browser',
-        explain: 'A page has no song, recording, sound card, input, plugin or network kind, and learns no control. The desktop app has them.',
+        explain: 'A page has no sound card, input, plugin or network kind, records no sound, and learns no control. The desktop app has them.',
     },
     pageNoInput: { hint: 'No input in a page', explain: 'A page hears no sound card. The desktop app does.' },
     pageRename: { hint: 'Rename', explain: 'The project in this browser. Every edit is kept as you make it, with its versions.' },
     pageVersions: { hint: 'Versions', explain: 'Every edit is kept. Choose a version to go back to it, or to name it.' },
     pageReadOnly: { hint: 'Open in another tab', explain: 'Another tab has this project open: edit it there.' },
+    pageRecording: { hint: 'Recording', explain: 'Stop recording to go back to a version.' },
     pageNotSaved: { hint: 'Not saved', explain: 'This browser keeps no files for the page, so edits last until it closes.' },
     pageNoEngine: { hint: 'No engine', explain: 'The engine in this page did not start.' },
     pageReload: { hint: 'Reload', explain: 'This page and its engine are of different builds. A reload brings both of one build.' },
     pageOldSong: { hint: 'Bring in the old song', explain: 'As a new project. The old one is left as it is.' },
     pageOutput: { hint: 'This browser', explain: 'A page plays on the system’s sound output: choose it in the system’s sound settings.' },
-    pageNoRecord: { hint: 'No recording in a page', explain: 'A take is kept by an engine beside its patch. The desktop app records.' },
+    pageNoRecord: { hint: 'No sound takes in a page', explain: 'A page hears no input, so it records notes only. The desktop app records sound.' },
 
     // ── Jam session (the browser-only session) ───────────────────────────────
     jamTransport: { hint: 'How to connect', explain: 'Same browser: tabs on this computer. LAN: another device, by pasting codes.' },

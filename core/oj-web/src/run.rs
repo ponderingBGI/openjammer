@@ -114,6 +114,9 @@ enum Target {
     /// `keys.in` or `midi.in`: gives the notes the page plays to it, as on
     /// the `oj` host (`note`).
     Notes(oj_notes::Source),
+    /// `timeline.track`: plays a track of the song, as on the `oj` host;
+    /// whether its `notes` output leads anywhere.
+    Track(bool),
     /// A node that failed, or whose kind cannot run here.
     Silent,
 }
@@ -229,9 +232,35 @@ pub struct Stage {
     transports: oj_transport::Transports,
     /// Notes the page played, waiting for the block that holds their frame.
     notes: oj_notes::Inbox,
+    /// The song and what each `timeline.track` node plays of it, as the
+    /// `oj` host plays them (`oj_timeline::host`).
+    timeline: oj_timeline::Conductor,
+    /// The value inputs the song's lanes move.
+    aims: oj_timeline::host::Aims,
+    /// Each `timeline.track` node with the transport it follows and its
+    /// `arm` input, said to the conductor before the transport runs.
+    track_arms: Vec<(String, String, Option<oj_core::Input>)>,
+    /// Sounds of the song that could not be played, said once each.
+    said_unplayable: BTreeSet<[u8; 32]>,
+    /// What each track leads to, and the notes a track or its wire taken
+    /// away left on, let go of on the instrument itself.
+    left: oj_timeline::host::Left,
 }
 
 impl Stage {
+    /// The events due on an input of a node in the next block, for tests.
+    #[cfg(test)]
+    pub(crate) fn due(&self, node: &str, input: usize) -> Vec<oj_core::Event> {
+        let Some(going) = &self.going else {
+            return Vec::new();
+        };
+        let program = going.engine.program();
+        let Some(at) = program.nodes.iter().position(|n| n == node) else {
+            return Vec::new();
+        };
+        going.engine.due(at as u32, input).collect()
+    }
+
     /// Take in a kind's module that the page instantiated: how large its
     /// memory is now and what its `oj_state_bytes()` says. Returns the
     /// number the page keeps it under.
@@ -442,6 +471,8 @@ impl Stage {
                 ("keys.in", _) => Target::Notes(oj_notes::Source::Keys),
                 ("midi.in", _) => Target::Notes(oj_notes::Source::Midi),
                 ("ctl.transport", _) => Target::Transport,
+                // Whether its notes lead anywhere is known below.
+                (oj_timeline::TRACK_KIND, _) => Target::Track(false),
                 (_, Some(k)) if !same(k) => {
                     why = Some(format!(
                         "its kind '{id}' changed since its module was loaded: load the module again"
@@ -497,7 +528,34 @@ impl Stage {
             let id = &program.kinds[step.kind as usize];
             (id == "ctl.transport").then(|| program.nodes[step.node as usize].as_str())
         });
-        self.transports.prepare(transports);
+        let transports: Vec<String> = transports.map(str::to_string).collect();
+        self.transports
+            .prepare(transports.iter().map(String::as_str));
+        self.timeline.transports(&transports);
+        let tracks = oj_timeline::host::tracks(
+            &program,
+            &|kind| program.kinds[kind as usize] == oj_timeline::TRACK_KIND,
+            &|kind| program.kinds[kind as usize] == "ctl.transport",
+        );
+        for (node, _, connected) in &tracks {
+            if let Some(at) = program.nodes.iter().position(|n| n == node) {
+                plan[at].target = Target::Track(*connected);
+            }
+        }
+        self.track_arms = (tracks.iter())
+            .filter_map(|(node, transport, _)| {
+                let step = program
+                    .all_steps()
+                    .find(|step| program.nodes[step.node as usize] == *node)?;
+                Some((node.clone(), transport.clone()?, step.ins.get(2).copied()))
+            })
+            .collect();
+        let nodes = tracks.iter().map(|(node, _, _)| node.as_str());
+        self.left.settle(&program, &self.timeline, nodes);
+        let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
+        self.timeline.prepare(&followed);
+        let lanes = self.timeline.lanes();
+        self.aims.prepare(&program, |kind| kinds.get(kind), lanes);
         let sources = program.all_steps().filter_map(|step| {
             let id = &program.kinds[step.kind as usize];
             (id == "keys.in" || id == "midi.in").then(|| program.nodes[step.node as usize].as_str())
@@ -517,6 +575,7 @@ impl Stage {
             Some(mut going) => {
                 let fresh = going.beat.swap(going.engine.program(), engine.program());
                 engine.carry(&going.engine);
+                self.left.give(&mut engine);
                 // A clock that is new has not run yet: like at the start, it
                 // runs once for no frames so that its rate is known.
                 for clock in fresh.into_iter().rev() {
@@ -705,6 +764,8 @@ impl Stage {
                 self.notes.begin(going.beat.done(), frames);
                 // A transport tells the frame its status holds from, as on the `oj` host.
                 self.transports.begin(going.beat.done(), frames);
+                // What each transport says of where it stands is this block's.
+                self.timeline.begin_block();
                 self.heard.clear();
                 self.heard.resize(frames * going.channels, 0.0);
             }
@@ -714,6 +775,7 @@ impl Stage {
         if index >= going.engine.schedule(clock).len() {
             if clock == AUDIO {
                 self.notes.end();
+                self.left.ran();
                 going.beat.pass(frames);
                 self.audio_done = true;
             }
@@ -730,6 +792,9 @@ impl Stage {
 
     /// Start one node. True when the page has work to do for it.
     fn begin(&mut self, plan: &mut [Plan], step: &Step, io: &mut Io<'_>) -> bool {
+        // The inputs the song's lanes move hold the lanes' values for this
+        // block, or their own constants where a lane does not play.
+        self.aims.set(step.node, &self.timeline, io);
         let planned = plan[step.node as usize];
         let k = match planned.target {
             Target::Wasm(k) => k,
@@ -769,7 +834,21 @@ impl Stage {
             Target::Quiet => return false,
             Target::Transport => {
                 let node = self.node(step);
-                self.transports.run(&node, step, io);
+                // Whether each of its tracks is armed in this block, before
+                // what it plays is worked out.
+                for (track, transport, arm) in &self.track_arms {
+                    if *transport == node {
+                        let armed = arm.is_some_and(|i| io.value(&i) >= 0.5);
+                        self.timeline.arm(track, armed);
+                    }
+                }
+                let timeline: &mut dyn oj_transport::Follower = &mut self.timeline;
+                self.transports.run_with(&node, step, io, Some(timeline));
+                // Where it stood, for the lanes that follow it.
+                if let Some(transport) = self.transports.get(&node) {
+                    let (now, next) = (transport.head().position, transport.position());
+                    self.timeline.stood(&node, now, next);
+                }
                 for problem in core::mem::take(&mut self.transports.problems) {
                     self.tell(format!("problem {problem}"));
                 }
@@ -778,6 +857,11 @@ impl Stage {
             Target::Notes(source) => {
                 let node = self.node(step);
                 self.notes.run(&node, source, step, io);
+                return false;
+            }
+            Target::Track(connected) => {
+                let node = self.node(step);
+                oj_timeline::host::run_track(&mut self.timeline, &node, connected, step, io);
                 return false;
             }
             Target::Silent => {
@@ -980,8 +1064,9 @@ impl Stage {
         let mut held: usize = self.given.values().map(|blob| blob.len()).sum();
         if held > KEPT {
             let named = engine.stored();
+            let sounds = self.timeline.song().sounds();
             self.given.retain(|hash, blob| {
-                let keep = named.contains_key(hash) || held <= KEPT;
+                let keep = named.contains_key(hash) || sounds.contains(hash) || held <= KEPT;
                 if !keep {
                     held -= blob.len();
                 }
@@ -1017,7 +1102,96 @@ impl Stage {
             going.engine.give(&hash, &bytes);
         }
         self.said_missing.remove(&hash);
+        self.said_unplayable.remove(&hash);
         self.given.insert(hash, bytes);
+        self.feed_sounds();
+    }
+
+    /// The bytes the page gave under this hash.
+    pub fn given(&self, hash: &[u8; 32]) -> Option<&Blob> {
+        self.given.get(hash)
+    }
+
+    /// Play `song` from the next block on, its lanes moving the inputs they
+    /// name, as the `oj` host plays a song.
+    pub fn set_song(&mut self, song: oj_timeline::Song) {
+        self.timeline.set_song(song);
+        self.aims.aim(self.timeline.lanes());
+        self.timeline.forget_sounds();
+        self.feed_sounds();
+    }
+
+    /// The song that plays.
+    pub fn song(&self) -> &oj_timeline::Song {
+        self.timeline.song()
+    }
+
+    /// Say once each sound the song plays that the page has not given
+    /// decoded: `missing sound:<hash>`. A page decodes a sound off its audio
+    /// thread and gives it with [`Stage::give_sound`].
+    fn feed_sounds(&mut self) {
+        for hash in self.timeline.sounds_wanted() {
+            if !self.said_unplayable.contains(&hash) && self.said_missing.insert(hash) {
+                self.tell(format!("missing sound:{}", oj_core::hash::hex(&hash)));
+            }
+        }
+    }
+
+    /// A sound the song plays, decoded by the page.
+    pub fn give_sound(&mut self, hash: [u8; 32], sound: oj_timeline::conduct::Sound) {
+        self.said_missing.remove(&hash);
+        self.said_unplayable.remove(&hash);
+        self.timeline.give_sound(hash, sound);
+    }
+
+    /// A sound the song plays that the page could not decode: said once,
+    /// and not asked for again.
+    pub fn unplayable(&mut self, hash: [u8; 32], why: &str) {
+        if self.said_unplayable.insert(hash) {
+            self.tell(format!(
+                "problem the song plays blob:{}, which cannot be played: {why}",
+                oj_core::hash::hex(&hash)
+            ));
+        }
+    }
+
+    /// The sounds the song plays that the page has not given decoded.
+    pub fn sounds_wanted(&self) -> Vec<[u8; 32]> {
+        self.timeline.sounds_wanted()
+    }
+
+    /// Record from now on (inside `punch`, in beats, when one is given), or
+    /// stop: the armed tracks record what is played into them while their
+    /// transport plays.
+    pub fn record(&mut self, on: bool, punch: Option<(f64, f64)>) {
+        self.timeline.record(on, punch);
+    }
+
+    /// Whether the song records, and where.
+    pub fn recording(&self) -> (bool, Option<(f64, f64)>) {
+        self.timeline.recording()
+    }
+
+    /// What the tracks recorded since this was last asked, whether a
+    /// transport stopped the recording, and how many marks were lost.
+    pub fn recorded(&mut self, out: &mut Vec<(String, oj_timeline::Mark)>) -> (bool, usize) {
+        let lost = self.timeline.drain(out);
+        (self.timeline.stopped_recording(), lost)
+    }
+
+    /// The transports of the patch that runs.
+    pub fn transports(&mut self) -> &mut oj_transport::Transports {
+        &mut self.transports
+    }
+
+    /// The frames of sound made so far.
+    pub fn done(&self) -> u64 {
+        self.going.as_ref().map_or(0, |going| going.beat.done())
+    }
+
+    /// The sample rate the patch runs at; none before `run`.
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
     }
 
     /// Whether the page gave the bytes of this hash.

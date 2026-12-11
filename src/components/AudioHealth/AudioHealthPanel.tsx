@@ -23,7 +23,7 @@ import { isTauri } from '../../audio/executor';
 import { gatherDiagnostics } from '../../utils/diagnostics';
 import './AudioHealthPanel.css';
 import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
-import { isCoreMode } from '../../core/coreSwitch';
+import { inWebCore, isCoreMode } from '../../core/coreSwitch';
 import { useCoreFacts } from '../../core/useCoreFacts';
 import { coreHealthView, type CoreFacts } from '../../core/coreHealth';
 
@@ -206,9 +206,10 @@ export function AudioHealthPanel() {
                 <Button variant="secondary" className="ah-footer__btn" onClick={openSettings}>
                     Open Settings
                 </Button>
-                <Button variant="primary" className="ah-footer__btn" onClick={askAi}>
+                {/* The agent runs in the desktop app and edits the patch: a page authors no nodes. */}
+                {!inWebCore() && <Button variant="primary" className="ah-footer__btn" onClick={askAi}>
                     Ask AI to fix
-                </Button>
+                </Button>}
             </footer>
         </Modal>
     );

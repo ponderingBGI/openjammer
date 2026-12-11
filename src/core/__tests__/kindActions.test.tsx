@@ -40,7 +40,8 @@ describe('kind actions', () => {
         const actions = kindActions(kinds, () => {});
         expect(actions).toHaveLength(kinds.length);
         const groups = [...new Set(actions.map((a) => a.group))];
-        expect(groups).toEqual(['Sound', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture']);
+        // A family the table does not know (the song's `timeline.track`) comes last, its prefix title-cased.
+        expect(groups).toEqual(['Sound', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Timeline']);
         expect(actions.filter((a) => a.group === 'Play').map((a) => a.title)).toEqual(['Add Keys in', 'Add MIDI in']);
         const sound = actions.filter((a) => a.group === 'Sound').map((a) => a.title);
         expect(sound).toEqual([...sound].sort());
@@ -56,7 +57,9 @@ describe('kind actions', () => {
         const actions = kindActions([plugin('vst3.acme.zed', 'vst3', 'Zed'), plugin('clap.com.acme.mid', 'clap', 'Mid'), plugin('au.acme.alpha', 'au', 'Alpha'), ...kinds], () => {});
         const plugins = actions.filter((a) => a.group === 'Plugins');
         expect(plugins.map((a) => a.title)).toEqual(['Add Alpha', 'Add Mid', 'Add Zed']);
-        expect(actions.at(-1)!.group).toBe('Plugins');
+        // After every group the table knows; only a family it does not know comes later.
+        expect(actions.filter((a) => a.group !== 'Timeline').at(-1)!.group).toBe('Plugins');
+        expect(actions.at(-1)!.group).toBe('Timeline');
         expect(kindGroup('vst3.acme.zed')).toBe('Plugins');
         expect(kindGroup('au.acme.alpha')).toBe('Plugins');
     });

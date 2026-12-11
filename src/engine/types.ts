@@ -145,7 +145,9 @@ export type NodeCategory =
     | 'effects'
     | 'routing'
     | 'output'
-    | 'utility';
+    | 'utility'
+    /** A kind that makes pictures from words (the Picture card): its card shows no category chip. */
+    | 'picture';
 
 /**
  * How a node's control surface is presented (frozen v1, mirrors the manifest

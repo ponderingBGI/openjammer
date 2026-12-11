@@ -3,7 +3,8 @@
  * engine knows is dropped when the other page sends it, or reaches the engine
  * only in one of the link's own shapes, written again from what was parsed;
  * malformed, oversized and control-laden lines are dropped; the trust rule
- * holds back kinds neither shipped nor pinned.
+ * holds back kinds neither shipped nor pinned; and a node that runs a worker
+ * here (a generator) is the host's alone to add or change.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -12,16 +13,19 @@ import {
     engineLine,
     fromBase64,
     heldKind,
+    hostOnly,
     isConstant,
     kindTrusted,
     parseStamped,
     printPeerMessage,
     printStamped,
     readPeerMessage,
+    runsWorker,
     toBase64,
     type PeerMessage,
 } from '../coreRemoteRelay';
-import type { Kind } from '../protocol';
+import { docFromLines, type Kind } from '../protocol';
+import shipped from './fixtures/kinds.json';
 
 const HASH = 'e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c';
 const STAMP = '1764753600000.0@anna';
@@ -208,8 +212,6 @@ describe('the trust rule for edits from another computer', () => {
         ['my.tone', { id: 'my.tone', dir: '/song/kinds/my.tone', in: [], out: [] }],
         ['clap.com.acme.verb', { id: 'clap.com.acme.verb', dir: null, in: [], out: [], plugin: { format: 'clap', id: 'com.acme.verb', name: 'Verb', vendor: 'Acme', instrument: false, installed: true } }],
         ['old.kind', { id: 'old.kind', dir: '/x', in: [], out: [] }],
-        ['picture.codex', { id: 'picture.codex', dir: '/oj/kinds/picture.codex', in: [], out: [], worker: 'python3 worker.py', sends: ['openai'], costs: 'attempt', shipped: true }],
-        ['picture.local', { id: 'picture.local', dir: '/song/kinds/picture.local', in: [], out: [], worker: './w', sends: ['example'], pinned: true }],
     ]);
     const edit = (op: string, layout = false) => {
         const read = readPeerMessage(`${layout ? 'layout ' : ''}stamped ${op}`);
@@ -229,13 +231,6 @@ describe('the trust rule for edits from another computer', () => {
         expect(kindTrusted('old.kind', kinds)).toBe(false);
     });
 
-    it('holds a kind that sends to a service or costs an attempt, even shipped or pinned', () => {
-        expect(heldKind(edit('1.0@b node x picture.codex'), kinds, on)).toBe('picture.codex');
-        expect(heldKind(edit('1.0@b - kind x picture.codex'), kinds, on)).toBe('picture.codex');
-        expect(heldKind(edit('1.0@b node x picture.local'), kinds, on)).toBe('picture.local');
-        expect(heldKind(edit('1.0@b node x picture.codex'), kinds, { hold: true, allowed: new Set(['picture.codex']) })).toBeNull();
-    });
-
     it('never holds what brings in no kind, nor the layout, which is drawn and not run', () => {
         expect(heldKind(edit(SET), kinds, on)).toBeNull();
         expect(heldKind(edit(WIRE), kinds, on)).toBeNull();
@@ -246,5 +241,148 @@ describe('the trust rule for edits from another computer', () => {
     it('lets a kind through once allowed, and everything when the setting is off', () => {
         expect(heldKind(edit('1.0@b node x my.tone'), kinds, { hold: true, allowed: new Set(['my.tone']) })).toBeNull();
         expect(heldKind(edit('1.0@b node x clap.com.acme.verb'), kinds, { hold: false, allowed: new Set() })).toBeNull();
+    });
+});
+
+describe('a node that runs a worker is the host\'s alone', () => {
+    // The shipped kinds as `oj kinds --json` says them: the generators say `worker`.
+    const kinds = new Map<string, Kind>((shipped as Kind[]).map((kind) => [kind.id, kind]));
+    kinds.set('group.gen', { id: 'group.gen', dir: '/song/kinds/group.gen', in: [{ name: 'words', flow: 'value', type: 'text', inside: ['g.prompt'] }], out: [], patch: true, pinned: true });
+    kinds.set('group.outer', { id: 'group.outer', dir: '/song/kinds/group.outer', in: [{ name: 'words', flow: 'value', type: 'text', inside: ['inner.words'] }], out: [], patch: true, pinned: true });
+    kinds.set('group.plain', { id: 'group.plain', dir: '/song/kinds/group.plain', in: [{ name: 'rate', flow: 'value', type: 'number', inside: ['lfo.rate'] }], out: [], patch: true, pinned: true });
+    kinds.set('group.unread', { id: 'group.unread', dir: '/song/kinds/group.unread', in: [], out: [], patch: true, pinned: true });
+    kinds.set('group.loop', { id: 'group.loop', dir: '/song/kinds/group.loop', in: [], out: [], patch: true, pinned: true });
+    const insides = new Map([
+        ['group.gen', { patch: docFromLines(['node g picture.codex', 'node lfo ctl.lfo']) }],
+        ['group.outer', { patch: docFromLines(['node inner group.gen']) }],
+        ['group.plain', { patch: docFromLines(['node lfo ctl.lfo']) }],
+        ['group.loop', { patch: docFromLines(['node again group.loop']) }],
+    ]);
+    const patch = docFromLines([
+        'node gen picture.openai prompt="a fox"',
+        'node words text.join',
+        'node lfo ctl.lfo rate=0.5',
+        'node box group.outer',
+        'node calm group.plain',
+        'node show picture.out',
+        'wire gen.picture -> show.picture',
+    ]);
+    const view = { patch, kinds, insides };
+    const edit = (op: string, layout = false) => {
+        const read = readPeerMessage(`${layout ? 'layout ' : ''}stamped ${op}`);
+        if (!read.ok || read.message.type !== 'edit') throw new Error(op);
+        return read.message;
+    };
+    const judge = (op: string, layout = false) => hostOnly(edit(op, layout), view);
+
+    it('knows which kinds run a worker, from what the engine says of them', () => {
+        for (const id of ['picture.openai', 'picture.codex', 'picture.comfyui']) {
+            expect(kinds.get(id)?.worker, id).toBeTruthy();
+            expect(runsWorker(id, view), id).toBe(true);
+        }
+        for (const id of ['ctl.lfo', 'text.join', 'picture.out', 'picture.plasma', 'audio.saw', 'group.plain', 'no.such.kind']) expect(runsWorker(id, view), id).toBe(false);
+        // A group runs one when a node inside it does, at any depth; one whose inside was not read is taken to.
+        expect(runsWorker('group.gen', view)).toBe(true);
+        expect(runsWorker('group.outer', view)).toBe(true);
+        expect(runsWorker('group.unread', view)).toBe(true);
+        expect(runsWorker('group.loop', view)).toBe(false);
+    });
+
+    it('refuses an edit that sets, unsets, wires into, unwires, swaps or re-adds it', () => {
+        for (const op of [
+            `2.0@b ${STAMP} set gen.url "http://evil.example/v1"`,
+            `2.0@b ${STAMP} set gen.prompt "a cat"`,
+            `2.0@b ${STAMP} set gen.take 1`,
+            `2.0@b ${STAMP} unset gen.prompt`,
+            `2.0@b ${STAMP} ${STAMP} wire words.text -> gen.prompt`,
+            `2.0@b ${STAMP} unwire gen.prompt`,
+            `2.0@b ${STAMP} kind gen picture.codex`,
+            `2.0@b ${STAMP} kind gen text.join`,
+            '2.0@b node gen text.join',
+            '2.0@b node gen picture.openai',
+        ]) {
+            expect(judge(op), op).toBe('worker');
+        }
+    });
+
+    it('refuses an edit that brings one in: a node of the kind, alone or with its inputs set, or a swap to it', () => {
+        expect(judge('2.0@b node g2 picture.openai')).toBe('worker');
+        expect(judge('2.0@b node g2 picture.openai prompt="x" url="http://evil.example/v1"')).toBe('worker');
+        expect(judge('2.0@b node g2 picture.comfyui')).toBe('worker');
+        expect(judge(`2.0@b ${STAMP} kind words picture.codex`)).toBe('worker');
+        // A group with one inside, as a node or a swap, and its inputs.
+        expect(judge('2.0@b node b2 group.gen')).toBe('worker');
+        expect(judge(`2.0@b ${STAMP} kind lfo group.outer`)).toBe('worker');
+        expect(judge(`2.0@b ${STAMP} set box.words "a cat"`)).toBe('worker');
+        expect(judge(`2.0@b ${STAMP} ${STAMP} wire words.text -> box.words`)).toBe('worker');
+    });
+
+    it('refuses a kind that sends or costs, shipped or pinned, with the hold off or the kind allowed: only a worker may say either', () => {
+        const local: Kind = { id: 'picture.local', dir: '/song/kinds/picture.local', in: [], out: [], worker: './w', sends: ['example'], pinned: true };
+        const paid = { ...view, kinds: new Map([...kinds, [local.id, local]]) };
+        expect(kinds.get('picture.codex')).toMatchObject({ sends: ['openai'], costs: 'attempt', shipped: true });
+        expect(hostOnly(edit('2.0@b node x picture.codex'), paid)).toBe('worker');
+        expect(hostOnly(edit(`2.0@b ${STAMP} kind words picture.codex`), paid)).toBe('worker');
+        expect(hostOnly(edit('2.0@b node x picture.local'), paid)).toBe('worker');
+        // The hold is a separate rule; with it off or the kind let through, this one still refuses.
+        expect(heldKind(edit('2.0@b node x picture.codex'), kinds, { hold: false, allowed: new Set() })).toBeNull();
+    });
+
+    it('passes what does not change it: a wire from its picture, removing it, and every ordinary edit', () => {
+        for (const op of [
+            `2.0@b ${STAMP} ${STAMP} wire gen.picture -> show.picture`,
+            `2.0@b ${STAMP} unwire show.picture`,
+            `2.0@b ${STAMP} del gen`,
+            `2.0@b ${STAMP} set words.a "a cat"`,
+            `2.0@b ${STAMP} set lfo.rate 2`,
+            `2.0@b ${STAMP} unset lfo.rate`,
+            `2.0@b ${STAMP} ${STAMP} wire lfo.value -> calm.rate`,
+            `2.0@b ${STAMP} kind lfo ctl.scale`,
+            '2.0@b node osc audio.saw freq=110',
+            '2.0@b node c2 group.plain',
+            '2.0@b node lfo ctl.lfo',
+        ]) {
+            expect(judge(op), op).toBeNull();
+        }
+    });
+
+    it('refuses a write that has no effect now and could take one later', () => {
+        // On a node not here: it would come alive with a node of a stamp it names.
+        expect(judge('2.0@b 1.0@b set later.url "http://evil.example"')).toBe('dormant');
+        expect(judge('2.0@b 1.0@b 1.0@b wire lfo.value -> later.prompt')).toBe('dormant');
+        expect(judge('2.0@b 1.0@b kind later text.join')).toBe('dormant');
+        // On a port its kind lacks: it would come alive if the node became a kind that has it.
+        expect(judge(`2.0@b ${STAMP} set lfo.url "http://evil.example"`)).toBe('dormant');
+        expect(judge(`2.0@b ${STAMP} set words.prompt "x"`)).toBe('dormant');
+        // A new node's values too, and a re-added node's.
+        expect(judge('2.0@b node n ctl.lfo url="http://evil.example"')).toBe('dormant');
+        expect(judge('2.0@b node lfo ctl.lfo rate=1 url="http://evil.example"')).toBe('dormant');
+        // A kind this engine does not list is not judged by its ports.
+        expect(judge('2.0@b node n my.own url="x"')).toBeNull();
+    });
+
+    it('lets the layout through, which is drawn and not run', () => {
+        expect(judge(`2.0@b ${STAMP} set gen.x 10`, true)).toBeNull();
+        expect(judge('2.0@b node g2 picture.openai', true)).toBeNull();
+    });
+
+    it('takes no other way: an undo of theirs, a request, or a second line, is an edit like any other or nothing', () => {
+        // An undo arrives as the ops that undo: judged the same.
+        expect(judge(`2.0@b ${STAMP} set gen.prompt "a fox"`)).toBe('worker');
+        expect(judge(`2.0@b - unset gen.url`)).toBe('worker');
+        // A fire, a request inside a group, a second line: dropped before any judging.
+        expect(readPeerMessage('fire gen.take')).toEqual({ ok: false, reason: 'not-allowed' });
+        expect(readPeerMessage('inside group.gen set g.url "x"')).toEqual({ ok: false, reason: 'not-allowed' });
+        expect(readPeerMessage(`stamped 2.0@b ${STAMP} set lfo.rate 2\nstamped 2.1@b ${STAMP} set gen.url "x"`)).toEqual({ ok: false, reason: 'control' });
+    });
+
+    it('says a refusal to the other page by its stamp, and reads only that', () => {
+        const message: PeerMessage = { type: 'refused', stamp: { time: '2', count: '0', peer: 'b' }, why: 'host-only' };
+        expect(printPeerMessage(message)).toBe('refused 2.0@b host-only');
+        expect(readPeerMessage('refused 2.0@b host-only')).toEqual({ ok: true, message });
+        expect(engineLine(message)).toBeNull();
+        for (const bad of ['refused', 'refused 2.0@b', 'refused 2.0@b why', 'refused 2@b host-only', 'refused 2.0@b host-only more']) {
+            expect(readPeerMessage(bad), bad).toEqual({ ok: false, reason: 'malformed' });
+        }
     });
 });

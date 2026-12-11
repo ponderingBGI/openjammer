@@ -164,6 +164,16 @@ describe('the graph binding', () => {
         expect(useHistoryStore.getState().entries).toEqual([]);
     });
 
+    it('says a kind swap it cannot send is refused, not done, and sends nothing', async () => {
+        const { engine, binding: b } = await attach();
+        expect(await b.swapKind('lfo', 'picture.nothing')).toMatchObject({ ok: false, reasons: ["the engine does not know the kind 'picture.nothing'"] });
+        expect(await b.swapKind('gone', 'ctl.lfo')).toMatchObject({ ok: false, reasons: ["there is no node 'gone'"] });
+        expect(engine.sent.filter((line) => line.startsWith('kind '))).toEqual([]);
+        expect(useHistoryStore.getState().entries).toEqual([]);
+        // The kind it already has: nothing to do, and done.
+        expect(await b.swapKind('lfo', 'ctl.lfo')).toMatchObject({ ok: true });
+    });
+
     it('tells whoever waits on an edit that a detach cut it off', async () => {
         const { engine, binding: b } = await attach();
         engine.held = true;

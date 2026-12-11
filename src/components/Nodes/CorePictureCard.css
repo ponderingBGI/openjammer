@@ -1,0 +1,297 @@
+/*
+ * The Picture card: the picture fills the card, one line to type in and
+ * Make under it, the shapes and More under that. The card is about 320 px
+ * wide with its frame; the picture keeps its shape inside the frame.
+ */
+.core-picture-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    width: 296px;
+    min-width: 0;
+}
+
+/* The picture's own row: the frame, and its output sockets on its right edge. */
+.core-picture-card__row {
+    position: relative;
+    display: flex;
+    min-width: 0;
+}
+
+.core-picture-card__sockets {
+    position: absolute;
+    top: 50%;
+    right: -23px;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--space-sm);
+    z-index: 1;
+}
+
+.core-picture-card__frame {
+    position: relative;
+    width: 100%;
+    max-height: 420px;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--bg-tertiary);
+    box-shadow: var(--shadow-inset);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.core-picture-card__picture {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+    outline: none;
+}
+
+.core-picture-card__picture:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+.core-picture-card__picture .core-picture__canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.core-picture-card__empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+}
+
+.core-picture-card__empty .oj-empty-cue__glyph {
+    display: inline-flex;
+    color: var(--text-muted);
+}
+
+/* While the job runs: a soft wash that moves slowly across the picture. */
+.core-picture-card__wash {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+        100deg,
+        transparent 20%,
+        color-mix(in oklab, var(--audio-ink) 22%, transparent) 42%,
+        color-mix(in oklab, var(--bg-primary) 55%, transparent) 52%,
+        color-mix(in oklab, var(--audio-ink) 22%, transparent) 62%,
+        transparent 80%
+    );
+    background-size: 250% 100%;
+    animation: core-picture-wash 2.4s ease-in-out infinite;
+}
+
+@keyframes core-picture-wash {
+    from { background-position: 120% 0; }
+    to { background-position: -20% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .core-picture-card__wash {
+        animation: none;
+        background: color-mix(in oklab, var(--audio-ink) 10%, transparent);
+    }
+}
+
+/* The generator mark, top left; the one pill, top right. Both sit on a solid
+   ground so they read over any picture. */
+.core-picture-card__mark-box {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 2;
+}
+
+.core-picture-card__mark.oj-btn {
+    width: 26px;
+    height: 26px;
+    min-width: 26px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklab, var(--bg-primary) 88%, transparent);
+    color: var(--text-secondary);
+    box-shadow: var(--shadow-raised);
+}
+
+.core-picture-card__mark.oj-btn:hover,
+.core-picture-card__mark.oj-btn[aria-expanded='true'] {
+    color: var(--text-primary);
+    background: var(--bg-primary);
+}
+
+.core-picture-card__menu {
+    position: absolute;
+    top: 30px;
+    left: 0;
+    min-width: 180px;
+    z-index: var(--z-popover);
+}
+
+.core-picture-card__choice {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-sm);
+    width: 100%;
+}
+
+.core-picture-card__choice > :first-child {
+    flex: 1 1 auto;
+}
+
+.core-picture-card__choice-pill.oj-status-pill {
+    font-weight: 500;
+}
+
+.core-picture-card__status {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 2;
+    display: flex;
+    justify-content: flex-end;
+    max-width: calc(100% - 44px);
+}
+
+.core-picture-card__status:empty {
+    display: none;
+}
+
+.core-picture-card__pill.oj-status-pill {
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    padding: 3px 9px;
+    /* A tint on a solid ground: readable over a bright or a dark picture. */
+    background-image: linear-gradient(var(--pill-tint, transparent), var(--pill-tint, transparent));
+    background-color: var(--bg-primary);
+    box-shadow: var(--shadow-raised);
+}
+
+.core-picture-card__pill.oj-status-pill--info { --pill-tint: color-mix(in oklab, var(--audio-ink) 14%, transparent); }
+.core-picture-card__pill.oj-status-pill--bad { --pill-tint: color-mix(in oklab, var(--accent-danger) 16%, transparent); }
+.core-picture-card__pill.oj-status-pill--warn { --pill-tint: color-mix(in oklab, var(--accent-warning) 24%, transparent); }
+
+.core-picture-card__pill:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+}
+
+.core-picture-card__pill--button {
+    border: none;
+    cursor: pointer;
+}
+
+.core-picture-card__grant {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+}
+
+.core-picture-card__grant-box {
+    margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-xs);
+    padding: var(--space-sm);
+    max-width: 260px;
+    border-radius: var(--radius-md);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-overlay);
+}
+
+.core-picture-card__command {
+    display: block;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-all;
+    user-select: all;
+}
+
+.core-picture-card__copy {
+    display: flex;
+    justify-content: flex-end;
+}
+
+/* The words and Make. */
+.core-picture-card__ask {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--space-xs);
+}
+
+.core-picture-card__prompt.oj-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 32px;
+    max-height: calc(4 * 1.4em + 14px);
+    padding: 6px 10px;
+    resize: none;
+    overflow-y: auto;
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+}
+
+.core-picture-card__make.oj-btn {
+    flex: none;
+    height: 32px;
+    padding: 0 14px;
+}
+
+/* The shapes and More: quiet icons. */
+.core-picture-card__tools {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+}
+
+.core-picture-card__shapes {
+    display: flex;
+    gap: 2px;
+}
+
+.core-picture-card__more {
+    margin-left: auto;
+}
+
+.core-picture-card__shape.oj-btn,
+.core-picture-card__more.oj-btn {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    padding: 0;
+}
+
+.core-picture-card__more-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+}
+
+/* A chosen shape, or More open: pressed in, not the loud accent Make has. */
+.core-picture-card__shape.oj-btn.is-active,
+.core-picture-card__more.oj-btn.is-active {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-pressed);
+}

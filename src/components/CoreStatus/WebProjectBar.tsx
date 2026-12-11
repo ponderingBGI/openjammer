@@ -16,6 +16,7 @@ import { inWebCore } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { OTHER_BUILD } from '../../core/web/webAssets';
 import { useWebProject } from '../../core/web/webProjectStore';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { versionLabel, versionTime } from '../../core/web/versionWords';
 import './WebProjectBar.css';
 
@@ -67,6 +68,8 @@ function Versions() {
     const versions = useWebProject((s) => s.versions);
     const actions = useWebProject((s) => s.actions);
     const readOnly = useWebProject((s) => s.save === 'readonly');
+    // A take still being made would land in the version put back: Back waits for the stop.
+    const recording = useArrangementStore((s) => s.isRecording);
     const [open, setOpen] = useState(false);
     const [chosen, setChosen] = useState<string | null>(null);
     const [naming, setNaming] = useState<string | null>(null);
@@ -146,7 +149,7 @@ function Versions() {
                                     {selected && naming === null && (
                                         <span className="oj-web-versions__acts">
                                             {index > 0 && (
-                                                <Button variant="primary" disabled={busy || readOnly} hint={readOnly ? HINTS.pageReadOnly : undefined} onClick={(event) => { event.stopPropagation(); back(row.id); }}>
+                                                <Button variant="primary" disabled={busy || readOnly || recording} hint={readOnly ? HINTS.pageReadOnly : recording ? HINTS.pageRecording : undefined} onClick={(event) => { event.stopPropagation(); back(row.id); }}>
                                                     Go back
                                                 </Button>
                                             )}

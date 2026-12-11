@@ -325,6 +325,11 @@ test('the song this browser kept before comes in once as a project of its own, t
     await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(3);
     await expect(offer).toHaveCount(0);
+    // Some of its samples are not in this browser: what did not come is said once it opens.
+    const report = page.getByRole('dialog', { name: 'Imported Old song' });
+    await expect(report.getByRole('list', { name: 'Left behind' })).toBeVisible();
+    await report.getByRole('button', { name: 'Done' }).click();
+    await expect(report).toHaveCount(0);
     await page.getByRole('button', { name: 'Versions' }).click();
     await expect(page.getByTestId('web-version').last()).toContainText('Imported');
     expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
@@ -335,6 +340,8 @@ test('the song this browser kept before comes in once as a project of its own, t
     await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBe(nodes);
     await expect(offer).toHaveCount(0);
+    // Said once: not again when it opens again.
+    await expect(page.getByRole('dialog', { name: 'Imported Old song' })).toHaveCount(0);
     expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
     expect(errors).toEqual([]);
 });
@@ -509,25 +516,103 @@ test('the help says what a page cannot do, in a hover hint', async ({ page }) =>
     await expect(page.locator('.oj-help__explain')).toContainText('The desktop app');
 });
 
-test('a page holds no song: the canvas is its one surface, and a recorder says it keeps no takes', async ({ page }) => {
+type SongSession = { request(line: string): Promise<{ ok: boolean; lines: Array<{ head: string; rest: string }> }>; kinds: Map<string, unknown>; edit(lines: string[]): Promise<{ ok: boolean }> };
+
+/** What the engine in the page answers to a request, as its lines. */
+const asked = (page: Page, line: string) =>
+    page.evaluate((line) => (window as unknown as { __ojCore: { session: SongSession } }).__ojCore.session.request(line).then((a) => a.lines.map((l) => `${l.head} ${l.rest}`)), line);
+
+test('a song in a page: the arrangement is a surface, its tracks play on the patch, are kept, and a version goes back to before them', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/?core=web');
     await opened(page);
-    // No switch to the arrangement, and its key leaves the page on the canvas.
-    await expect(page.getByRole('tablist', { name: 'Editing surface' })).toHaveCount(0);
-    await expect(page.getByText('Arrangement', { exact: true })).toHaveCount(0);
-    await page.mouse.click(1000, 700);
-    await page.keyboard.press('Tab');
-    await expect(page.locator('[data-surface-root="arrangement"]')).toBeHidden();
-    await expect(page.locator('[data-canvas-node-root="osc"]')).toBeVisible();
-    // The song's track is not a kind the page offers.
-    const kinds = await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.kinds.has('timeline.track'));
-    expect(kinds).toBe(false);
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: SongSession } }).__ojCore.session.kinds.has('timeline.track'))).toBe(true);
+    // The way to the arrangement is back.
+    const surfaces = page.getByRole('tablist', { name: 'Editing surface' });
+    await expect(surfaces).toBeVisible();
+    // The example is quiet, so what is heard is the song.
+    await quieten(page);
+    await surfaces.getByRole('tab', { name: /Arrangement/ }).click();
+    await expect(page.locator('[data-surface-root="arrangement"]')).toBeVisible();
+    // No sound takes and no agent in a page.
+    await expect(page.getByRole('button', { name: 'Record audio' })).toHaveCount(0);
+    await page.getByRole('button', { name: "Start from 'Paper Sketch'" }).click();
 
+    // The song is the engine's, beside the patch, with a timeline.track for each track.
+    await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(1);
+    await expect.poll(async () => (await asked(page, 'patch')).filter((l) => l.includes(' timeline.track')).length).toBeGreaterThan(1);
+    const tracks = (await asked(page, 'song')).filter((l) => / track /.test(l)).length;
+    const first = /name="([^"]+)"/.exec((await asked(page, 'song')).find((l) => / track /.test(l))!)![1]!;
+    await expect(page.getByRole('list', { name: 'Tracks' }).getByText(first, { exact: true }).first()).toBeVisible();
+
+    // It plays on the patch's transport, and is heard.
+    await asked(page, 'transport play');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.001);
+    await asked(page, 'transport stop');
+
+    // Kept as it was made: a reload brings the song back.
+    await page.reload();
+    await opened(page);
+    await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length).toBe(tracks);
+
+    // The first version is from before the song: going back to it takes the song away, as one more version.
+    await page.getByRole('button', { name: 'Versions' }).click();
+    const rows = page.getByTestId('web-version');
+    await expect(rows.first()).toBeVisible();
+    await rows.last().click();
+    await page.getByRole('button', { name: 'Go back' }).click();
+    await expect.poll(async () => (await asked(page, 'song')).length).toBe(0);
+    await expect.poll(async () => (await asked(page, 'patch')).filter((l) => l.includes(' timeline.track')).length).toBe(0);
+    await expect(rows.first()).toContainText('Back to');
+    expect(errors).toEqual([]);
+});
+
+test('a recorder in a page says it takes no sound', async ({ page }) => {
+    await page.goto('/?core=web');
+    await opened(page);
     expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node rec audio.recorder', 'layout node rec place x=40 y=420']).then((a) => a.ok))).toBe(true);
     const pill = node(page, 'rec').getByText('No takes', { exact: true });
     await expect(pill).toBeVisible();
-    await expect(pill).toHaveAccessibleDescription(/desktop app records/);
+    await expect(pill).toHaveAccessibleDescription(/records notes only/);
     await expect(node(page, 'rec').getByRole('button', { name: 'Record', exact: true })).toHaveCount(0);
+});
+
+test('a sound the song plays is decoded in a worker of its own, and the audio thread is given it decoded', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const workers: string[] = [];
+    page.on('worker', (worker) => workers.push(worker.url()));
+    await page.goto('/?core=web');
+    await opened(page);
+    await quieten(page);
+    // A sound the project keeps: loaded on a node, as a drop gives it.
+    expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node smp audio.sample', 'layout node smp place x=40 y=460']).then((a) => a.ok))).toBe(true);
+    await page.locator('[data-core-sample-input="smp"]').setInputFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: toneWav() });
+    await expect.poll(() => keptBlobs(page)).toHaveLength(1);
+    const [hash] = await keptBlobs(page);
+
+    // What the canvas asks of a file dropped on a track: its length and peaks, decoded off the audio thread.
+    const said = await asked(page, `song sound ${hash}`);
+    expect(said.find((l) => l.startsWith(`sound ${hash} `))).toMatch(/ frames=4800 rate=48000 channels=1 peaks="/);
+    expect(workers.some((url) => url.includes('ojEngineWorker'))).toBe(true);
+
+    // A song that plays it, and a sound the project does not hold.
+    await page.getByRole('tablist', { name: 'Editing surface' }).getByRole('tab', { name: /Arrangement/ }).click();
+    await page.getByRole('button', { name: "Start from 'Paper Sketch'" }).click();
+    await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
+    const track = /\bnode (\S+) track( |$)/.exec((await asked(page, 'song')).find((l) => /\bnode \S+ track( |$)/.test(l))!)![1]!;
+    const gone = 'e'.repeat(64);
+    for (const line of [
+        `song node tonea audio sound=blob:${hash}:tone.wav`,
+        `song node tonec clip track="${track}" source="tonea"`,
+        `song node gonea audio sound=blob:${gone}:gone.wav`,
+        `song node gonec clip track="${track}" source="gonea"`,
+    ])
+        expect((await asked(page, line)).some((l) => l.startsWith('undo '))).toBe(true);
+    // The engine that plays is given the kept one decoded; the other stays missing, said once.
+    await expect.poll(async () => (await asked(page, 'missing')).filter((l) => l.startsWith('missing sound:')), { timeout: 20_000 }).toEqual([`missing sound:${gone}`]);
+    expect(errors).toEqual([]);
 });
 
 test('an engine that stops is said as No engine and plays silence', async ({ page }) => {

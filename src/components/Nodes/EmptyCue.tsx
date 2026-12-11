@@ -15,7 +15,7 @@ const nowhere = () => null;
  * sampler's "Load audio…"): keyboard focus on that control says the sentence,
  * as hovering the cue does.
  */
-export function EmptyCue({ glyph, children, words, className, withControl = false }: { glyph: string; children: ReactNode; words: HintEntry; className?: string; withControl?: boolean }) {
+export function EmptyCue({ glyph, children, words, className, withControl = false }: { glyph: ReactNode; children: ReactNode; words: HintEntry; className?: string; withControl?: boolean }) {
     const ref = useRef<HTMLParagraphElement>(null);
     useFocusWithinHint(ref, words, withControl ? parentOf : nowhere);
     return (

@@ -47,6 +47,7 @@ export function RemoteLinkSection() {
     const held = useCoreRemote((s) => s.held);
     const dropped = useCoreRemote((s) => s.dropped);
     const unsent = useCoreRemote((s) => s.unsent);
+    const notTaken = useCoreRemote((s) => s.notTaken);
     const settings = useCoreRemote((s) => s.settings);
     const { invite, acceptAnswer, join, leave, letThrough, setHoldUnpinnedKinds } = useCoreRemote.getState();
     const [joining, setJoining] = useState(false);
@@ -181,6 +182,14 @@ export function RemoteLinkSection() {
                 <Hint {...HINTS.remoteRefused}>
                     <p className="collab-remote-note">
                         Your engine refused {refused} {refused === 1 ? 'edit or sample piece' : 'edits or sample pieces'} from {who}. Link again to match copies.
+                    </p>
+                </Hint>
+            )}
+
+            {notTaken > 0 && (
+                <Hint {...HINTS.remoteHostOnly}>
+                    <p className="collab-remote-note">
+                        Only {who} changes their generators{notTaken > 1 ? ` (${notTaken})` : ''}.
                     </p>
                 </Hint>
             )}

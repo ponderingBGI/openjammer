@@ -20,6 +20,7 @@
 import { folded, liveFaceOf, panelDraws, panelShows } from './liveFaces';
 import { hiddenOutputCount, shownOutputs } from './coreControllers';
 import { hiddenInputCount } from './shownInputs';
+import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
 import { isPluginParam, PLUGIN_OWN, pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import { KNOB_LIMIT, LONG_TABLE } from '../components/params/paramModel';
@@ -190,7 +191,9 @@ export function portsOf(model: CoreModel, id: string): PortDefinition[] {
     if (kind) {
         const inputs = new Set(kind.in.map((port) => port.name));
         // A `midi.in` shows the knob, fader and pad outputs its map gives or a wire reads.
-        const outputs = shownOutputs(kind.id, kind.out, writtenText(model, id, 'map'), (output) => readsOutput(model, `${id}.${output}`));
+        const outputs = shownOutputs(kind.id, kind.out, writtenText(model, id, 'map'), (output) => readsOutput(model, `${id}.${output}`))
+            // The Picture card shows a job's busy and progress as its wash and pill: their sockets only once read.
+            .filter((port) => !JOB_OUTPUTS.has(port.name) || !generatorOf(kind) || readsOutput(model, `${id}.${port.name}`));
         return [
             ...kind.in.map((port): PortDefinition => {
                 const follows = followedOutput(model, id, port);
@@ -272,6 +275,8 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
     // A control kind gives numbers and triggers: the transport's `phase` is a
     // stream, but it is a clock to follow, not a sound to hear.
     if (kind.id.startsWith('ctl.')) return 'utility';
+    // A generator is a Picture; `picture.out` and the other picture kinds stay utilities.
+    if (generatorOf(kind)) return 'picture';
     const streamIn = kind.in.some((p) => p.flow === 'stream');
     const streamOut = kind.out.some((p) => p.flow === 'stream');
     if (kind.converts) return 'routing';
@@ -286,6 +291,7 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'audio.out': 'Sound out',
     'keys.in': 'Keys in',
     'midi.in': 'MIDI in',
+    'picture.out': 'Picture out',
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
@@ -300,6 +306,8 @@ export function kindLabel(kind: string): string {
 
 /** The name a person reads for a kind: a plugin's own name, else {@link kindLabel}. */
 export function kindTitle(kind: Kind): string {
+    // A generator is a Picture, named by what a person knows it as (plan decision 3).
+    if (!kind.plugin && generatorOf(kind)) return `Picture · ${familyOf(kind.id).name}`;
     return kind.plugin?.name || kindLabel(kind.id);
 }
 
@@ -309,7 +317,8 @@ export function genericDefinition(kind: Kind): NodeDefinition {
     return {
         type: 'effect',
         category: categoryOf(kind),
-        name: kindTitle(kind),
+        // On the canvas the card is a Picture; its mark says which generator.
+        name: generatorOf(kind) ? 'Picture' : kindTitle(kind),
         description: kind.plugin ? `${kind.plugin.name} by ${kind.plugin.vendor} (${kind.id}, a plugin)` : `${kind.id} (a core kind)`,
         ui: 'auto',
         defaultPorts: [],
@@ -343,7 +352,9 @@ export function paramsHeight(count: number): number {
 function outputsHeight(kind: Kind | undefined): number {
     // What a live panel shows itself has no readout (`PANEL_OUTPUTS`).
     const shown = (kind?.out.filter((port) => port.flow === 'value' && !panelShows(kind.id, port.name)).length ?? 0) - (kind ? hiddenOutputCount(kind) : 0);
-    return shown ? 14 + 22 * shown : 0;
+    // A picture output is a thumbnail, about 64 px tall (`CoreOutputs`).
+    const pictures = kind?.out.filter((port) => port.flow === 'value' && port.type === 'picture').length ?? 0;
+    return shown ? 14 + 22 * shown + 48 * pictures : 0;
 }
 
 /**
@@ -353,7 +364,7 @@ function outputsHeight(kind: Kind | undefined): number {
  */
 function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
     // A fresh node hides the inputs its kind shows only once they are of use (`shownInputs.ts`); a wired one shows.
-    const hidden = hiddenInputCount(kind.id, wired);
+    const hidden = hiddenInputCount(kind.id, wired, kind);
     // What the live panel draws itself has no dial or row below it (`PANEL_INPUTS`).
     const own = kind.in.filter((port) => !panelDraws(kind.id, port.name));
     // What is behind More is one button until it is opened (`FOLDED_INPUTS`).
@@ -366,6 +377,21 @@ function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
     // Trigger buttons wrap, about four to a row of a 200 px card.
     const triggers = Math.ceil(triggerInputs(kind).length / 4);
     return 40 + 32 * Math.max(1, kind.in.length - hidden, kind.out.length - hiddenOutputCount(kind)) + paramsHeight(dials) + 36 * rows + 32 * triggers + outputsHeight(kind) + more + 24;
+}
+
+/**
+ * About how big the Picture card draws (`CorePictureCard.tsx`): a square
+ * frame 296 px wide, the words and Make, the shapes and More, and above the
+ * frame the sockets of the reference pictures and of what a wire drives. The
+ * picture's own sockets (`picture`, `said`) sit on the frame's right edge and
+ * take no row.
+ */
+function pictureCardSize(kind: Kind, wired: readonly string[]): { width: number; height: number } {
+    const generator = generatorOf(kind)!;
+    const sockets = generator.images.length + wired.filter((port) => !generator.images.some((image) => image.name === port)).length;
+    // A row of sockets is 32 px a socket, and the 12 px gap under it.
+    const socketRows = sockets ? 32 * sockets + 12 : 0;
+    return { width: 320, height: 40 + Math.round(296 / shapeRatio('square')) + 40 + 36 + socketRows + 22 * wired.length + 24 };
 }
 
 function sizeOf(model: CoreModel, id: string): { width: number; height: number } {
@@ -381,6 +407,7 @@ function sizeOf(model: CoreModel, id: string): { width: number; height: number }
         const dims = getNodeDefinition(face.type).dimensions;
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
+    if (generatorOf(kind)) return pictureCardSize(kind!, Object.keys(drivenInputs(model, id)));
     const live = liveFaceOf(kind, node?.kind);
     // The dial panel lays its dials in one row, about 78 px each.
     const dials = kind ? Math.min(6, kind.in.filter(isNumberInput).length) : 0;
