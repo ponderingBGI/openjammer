@@ -269,6 +269,15 @@ describe('the Picture card', () => {
         expect(swapKind).toHaveBeenCalledWith('gen', 'picture.codex', 'Change generator');
     });
 
+    it('narrows the frame to a tall picture, so the picture fills it', async () => {
+        const pixels = Buffer.from(new Uint8Array(2 * 3 * 4).fill(90)).toString('base64');
+        session.request.mockImplementation(async (line: string) => ({ ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 2x3 ${pixels}` }], reasons: [] }));
+        const { container } = await card(['node gen picture.banana prompt="a sailboat" shape="tall"']);
+        await screen.findByRole('img');
+        const frame = container.querySelector<HTMLElement>('.core-picture-card__frame')!;
+        expect(Number(frame.style.getPropertyValue('--picture-ratio'))).toBeCloseTo(2 / 3);
+        expect(frame.style.aspectRatio).toMatch(/^0\.66/);
+    });
 });
 
 describe('a picture that nothing says changed', () => {
