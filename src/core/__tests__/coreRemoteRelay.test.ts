@@ -324,6 +324,16 @@ describe('a node that runs a worker is the host\'s alone', () => {
         expect(readPeerMessage('stamped 2.0@b node photo picture.file file=/etc/passwd')).toEqual({ ok: false, reason: 'malformed' });
     });
 
+    it('a reference added on the other page: its photo and its place pass, its wire into the generator does not', () => {
+        // The lines a Picture card makes (`pictureRefs.ts`), stamped by the other page.
+        expect(judge(`2.0@b node gen_ref picture.file file=blob:${HASH}:boat.png`)).toBeNull();
+        expect(judge('2.0@b node gen_ref place x=-260 y=40', true)).toBeNull();
+        expect(judge(`2.0@b ${STAMP} ${STAMP} wire gen_ref.picture -> gen.image`)).toBe('worker');
+        // Going back to a take: the generator's own inputs stay the host's.
+        expect(judge(`2.0@b ${STAMP} set gen.prompt "a boat"`)).toBe('worker');
+        expect(judge(`2.0@b ${STAMP} set gen.take 2`)).toBe('worker');
+    });
+
     it('refuses an edit that brings one in: a node of the kind, alone or with its inputs set, or a swap to it', () => {
         expect(judge('2.0@b node g2 picture.openai')).toBe('worker');
         expect(judge('2.0@b node g2 picture.openai prompt="x" url="http://evil.example/v1"')).toBe('worker');

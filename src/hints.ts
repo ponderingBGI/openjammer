@@ -128,6 +128,20 @@ export const HINTS = {
     pictureGrant: { hint: 'Not allowed yet', explain: 'This generator runs a program on this computer. Allow it once with the command, then press Make.' },
     pictureCopy: { hint: 'Copy the command' },
     pictureOut: { hint: 'No picture', explain: 'Wire a picture into it.' },
+    // Reference slots, above the words: each is the input socket of one reference.
+    pictureRefAdd: { hint: 'Add a reference', keys: 'Enter', explain: 'Drop or paste a photo on the card, or press to choose one. It becomes a Photo node, wired in here.' },
+    pictureRef: { hint: 'Reference', keys: 'Delete', explain: 'A picture this generator starts from. Drag it onto another Picture to use it there too.' },
+    pictureRefRemove: { hint: 'Remove reference', keys: 'Delete', explain: 'Unwires it. A photo added here goes too, unless something else uses it.' },
+    pictureRefReading: { hint: 'Reading the photo', explain: 'Nothing is made until it is read.' },
+    pictureRefFailed: { hint: 'Cannot read it', explain: 'Nothing was wired. Try a PNG or a JPEG.' },
+    // The takes strip, under the picture.
+    pictureTake: { hint: 'Back to this take', keys: 'Enter', explain: 'Brings back its picture and its words, at no cost. Drag it out to start from it.' },
+    pictureTakeShown: { hint: 'Shown now', explain: 'The take the picture shows. Drag it out to start from it.' },
+    pictureTakeGone: { hint: 'Its photo is gone', explain: 'The photo it was made from is no longer beside the patch, so it cannot come back for free.' },
+    // A Photo node (`picture.file`).
+    photoEmpty: { hint: 'Drop a photo', keys: 'Enter', explain: 'Drop, paste or choose a PNG or a JPEG. It is kept beside the patch.' },
+    photoReplace: { hint: 'Replace', keys: 'Enter', explain: 'Drop, paste or choose another photo.' },
+    photoWeb: { hint: 'Photos need the desktop app', explain: 'The engine in a page cannot read photos yet.' },
 
     // ── Export ──────────────────────────────────────────────────────────────
     exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },

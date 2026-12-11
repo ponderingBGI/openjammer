@@ -295,10 +295,11 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
  * wire brings now. Under the generic face, and under a bespoke one, whose own
  * control for that input stays (and sets a constant the wire overrides).
  */
-export function CoreDrivenList({ node, kind }: { node: GraphNode; kind: Kind }) {
+export function CoreDrivenList({ node, kind, skip }: { node: GraphNode; kind: Kind; skip?: ReadonlySet<string> }) {
     const driven = ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const session = useCoreRuntime((state) => state.binding?.session);
-    const rows = kind.in.filter((port) => port.flow === 'value' && port.name in driven);
+    // What the card shows itself (a Picture card's references, as its slots) is not listed again.
+    const rows = kind.in.filter((port) => port.flow === 'value' && port.name in driven && !skip?.has(port.name));
     if (!rows.length) return null;
     // The output a wire comes from, read from the session: not a store
     // subscription, or every face would render again on any edit anywhere.

@@ -246,4 +246,34 @@ describe('the graph binding', () => {
         expect(history.entries).toHaveLength(1);
         expect(history.entries[0]).toMatchObject({ label: 'Agent: two', verbs: [{ domain: 'core', verb: { lines: ['set lfo.rate 2'] } }], inverse: [{ domain: 'core', verb: { lines: ['set lfo.rate 0.5'] } }] });
     });
+    it('records an edit asked for unrecorded before with the next one, as ONE step that undoes both (a photo, then its wire)', async () => {
+        const { engine, binding: b } = await attach();
+        const first = await b.applyEdit(() => ['set lfo.rate 2'], 'Add reference', { record: false });
+        expect(first).toMatchObject({ ok: true, undo: ['set lfo.rate 0.5'] });
+        expect(useHistoryStore.getState().entries).toHaveLength(0);
+        await b.applyEdit(() => ['set lfo.rate 3'], 'Add reference', { prior: { lines: first.lines, undo: first.undo } });
+        const history = useHistoryStore.getState();
+        expect(history.entries).toHaveLength(1);
+        expect(history.entries[0]).toMatchObject({
+            label: 'Add reference',
+            verbs: [{ domain: 'core', verb: { lines: ['set lfo.rate 2', 'set lfo.rate 3'] } }],
+            inverse: [{ domain: 'core', verb: { lines: ['set lfo.rate 2', 'set lfo.rate 0.5'] } }],
+        });
+        useHistoryStore.getState().undo();
+        await b.idle();
+        await turn();
+        expect(engine.sets.get('lfo.rate')).toBe('0.5');
+    });
+
+    it('sends the lines of an edit asked together before any is answered', async () => {
+        const { engine, binding: b } = await attach();
+        engine.held = true;
+        const asking = b.applyEdit(() => ['set lfo.rate 2', 'set lfo.rate 3'], 'Back to a take', { together: true });
+        while (!engine.sent.includes('set lfo.rate 2')) await turn();
+        await turn();
+        expect(engine.sent.filter((line) => line.startsWith('set '))).toEqual(['set lfo.rate 2', 'set lfo.rate 3']);
+        engine.release();
+        expect((await asking).ok).toBe(true);
+        expect(useHistoryStore.getState().entries).toHaveLength(1);
+    });
 });

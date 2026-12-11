@@ -71,6 +71,9 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { useInputShown } from '../../core/shownInputs';
 import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
+
+/** The host kind that reads a photo kept beside the patch (`core/pictureRefs.ts`): its card is the picture alone. */
+const PHOTO_KIND = 'picture.file';
 import { drivenFacePaths } from '../../core/faces';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { focusEditor, isPluginParam, PLUGIN_OWN, pluginFaceParams, toggleEditor, useCorePlugins } from '../../core/corePlugins';
@@ -421,10 +424,14 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         if (PLUGIN_OWN.has(port.name)) return false;
         return !isPluginParam(port) || faceParams.has(port.name);
     };
-    const inputPorts = node.ports.filter(p => p.direction === 'input' && onFace(p.id));
-    // A Picture card draws its picture's sockets (the picture, `said`) on the picture's own row, not above it.
-    const pictureGenerator = coreKind && node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) && getDynamicPlugin(node.pluginId) && coreParts() ? generatorOf(coreKind) : null;
-    const onPictureRow = (portId: string) => pictureGenerator !== null && (portId === pictureGenerator.picture.name || portId === pictureGenerator.said?.name);
+    // A Picture card draws its picture's sockets (the picture, `said`) on the picture's own row, not above it,
+    // and its references' sockets as its slots, above the words. A Photo's sockets sit on its frame's edge too.
+    const onCoreCard = coreKind && node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) && getDynamicPlugin(node.pluginId) && coreParts();
+    const pictureGenerator = onCoreCard ? generatorOf(coreKind) : null;
+    const photo = onCoreCard && coreKind.id === PHOTO_KIND;
+    const isSlot = (portId: string) => pictureGenerator !== null && pictureGenerator.images.some((port) => port.name === portId);
+    const inputPorts = node.ports.filter(p => p.direction === 'input' && onFace(p.id) && !isSlot(p.id));
+    const onPictureRow = (portId: string) => (pictureGenerator !== null && (portId === pictureGenerator.picture.name || portId === pictureGenerator.said?.name)) || Boolean(photo);
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id));
 
     // M5: resolve the DISPLAY definition — prefers the OPEN dynamic plugin (set via
@@ -489,7 +496,13 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         if (dynamic && node.pluginId && generator) {
             const shownOutputs = outputs.filter((port) => port.name !== generator.picture.name && port.name !== generator.said?.name && !JOB_OUTPUTS.has(port.name));
             const sockets = node.ports.filter((port) => port.direction === 'output' && onPictureRow(port.id)).map((port) => renderPort({ ...port, hideExternalLabel: true }, 'output'));
-            return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={manifestForDynamic(node.pluginId, dynamic)} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
+            const slots = new Set(generator.images.map((port) => port.name));
+            return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={manifestForDynamic(node.pluginId, dynamic)} sockets={sockets} socket={slotSocket} /><CoreDrivenList node={node} kind={coreKind} skip={slots} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
+        }
+        // A Photo: the picture alone, its sockets on the frame's edge.
+        if (dynamic && photo) {
+            const sockets = node.ports.filter((port) => port.direction === 'output').map((port) => renderPort({ ...port, hideExternalLabel: true }, 'output'));
+            return <><core.CorePhotoCard node={node} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /></>;
         }
         if (dynamic && node.pluginId) {
             return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
@@ -535,6 +548,20 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 return <div>Unknown node type</div>;
             }
         }
+    };
+
+    /** What makes a Picture card's reference slot the socket of its input: a wire lands on it (`CorePictureRefs.tsx`). */
+    const slotSocket = (portId: string) => {
+        const port = node.ports.find((p) => p.id === portId);
+        return {
+            'data-node-id': node.id,
+            'data-port-id': portId,
+            'data-port-type': port?.type,
+            'data-port-connected': hasConnection(portId) || undefined,
+            onMouseUp: (e: React.MouseEvent) => handlePortMouseUp(portId, e),
+            onMouseEnter: () => handlePortMouseEnter(portId),
+            onMouseLeave: handlePortMouseLeave,
+        };
     };
 
     const renderPort = (port: GraphNode['ports'][number], side: 'input' | 'output') => {

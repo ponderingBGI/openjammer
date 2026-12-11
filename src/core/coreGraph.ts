@@ -162,6 +162,8 @@ interface Item {
     history?: boolean;
     /** What the lines taken so far left, noted as each was answered (`coreUndoGuard.ts`). */
     noted?: Map<string, string>;
+    /** An edit asked for before without a record: this one's step of undo takes it back too (`applyEdit`). */
+    prior?: { lines: readonly string[]; undo: readonly string[] };
 }
 
 /** Something the engine or this binding said a person should know. */
@@ -229,11 +231,21 @@ export interface CoreGraphBinding {
      * returns null to ask for nothing. With `record: false` the edit is not
      * put in the history (an undo being applied). Resolves to the engine's
      * answer and the lines that were asked for.
+     *
+     * Options: `together` sends every line at once, so they land between the
+     * same two blocks (a job sees one change: going back to a take).
+     * `holder` asks at the level inside a node (a store id; null or absent:
+     * the top), with `build` given that level's model and claimed names, and
+     * the lines put inside its kind there; a `layout node` line keeps the
+     * places of nodes the page laid out. `prior` is an edit this page asked
+     * for before with `record: false` (its lines and their undo): the step of
+     * undo recorded for this one takes it back too, so two edits a moment
+     * apart (a photo added, then wired once it is read) are ONE step.
      */
     applyEdit(
         build: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null,
         label: string,
-        options?: { record?: boolean },
+        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: { lines: readonly string[]; undo: readonly string[] } },
     ): Promise<CoreEditResult & { lines: string[] }>;
     /**
      * Bind the next controller moved or key pressed that a `midi.in` hears to
@@ -614,6 +626,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         item.batch.undoLines = [...result.undo, ...item.batch.undoLines];
                         const noted = keep(item.noted, [...item.batch.doLines, ...item.batch.undoLines]);
                         if (noted) item.batch.noted = noted;
+                    } else if (item.record && item.prior && result.ok) {
+                        // One step for both edits: what it expects is read now, with both in the patch.
+                        recordEntry([...item.prior.lines, ...kept], [...result.undo, ...item.prior.undo], item.label);
                     } else if (item.record && result.undo.length) {
                         recordEntry(kept, result.undo, item.label, keep(item.noted, [...kept, ...result.undo]));
                     }
@@ -1381,12 +1396,21 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             });
         },
         applyEdit(build, label, options) {
+            const holder = options?.holder ?? null;
             return new Promise((resolve) => {
                 enqueue({
-                    build: () => build(model(), reserved) ?? [],
+                    build: () => {
+                        if (holder === null) return build(model(), reserved) ?? [];
+                        const level = scope(holder);
+                        if (!level) return [];
+                        const lines = build(level.model, reservedOf(levelOf(level))) ?? [];
+                        return lines.length ? scopedLines(level.kind, keepPlaces(level, lines)) : [];
+                    },
                     record: options?.record !== false,
                     batch: null,
                     label,
+                    together: options?.together,
+                    prior: options?.prior,
                     answered: (result, lines) => resolve({ ...result, lines }),
                 });
             });

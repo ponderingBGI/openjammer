@@ -24,6 +24,12 @@
  *   generators and swaps the node's kind in place (`kind <id> <kind>`). Where
  *   the kind sends the words and whether it uses a plan is in its hover only.
  * - Everything else the kind takes is under More.
+ * - References (`image` .. `image4`): a row of small slots above the words,
+ *   each the socket of one input (`CorePictureRefs.tsx`). A photo dropped
+ *   anywhere on the card, pasted while it has focus, or chosen with the plus
+ *   becomes a Photo node to the left of the card, wired in (`corePhotos.ts`).
+ * - Takes: under the picture, what the node made before, from the second
+ *   on. One goes back for free, words and all; one dragged out starts anew.
  */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -59,7 +65,12 @@ import {
     type Shape,
 } from '../../core/corePictures';
 import { CORE_DRIVEN_KEY, isTextInput } from '../../core/projection';
-import { formatNumber, quoteText, type Kind } from '../../core/protocol';
+import { addReference, goBackToTake, removeReference, SLOT_DRAG_TYPE, TAKE_DRAG_TYPE, takeToReference, wireReference } from '../../core/corePhotos';
+import { photoFiles, takeWords, type Take } from '../../core/pictureRefs';
+import { splitStoreId } from '../../core/coreGroups';
+import { ReferenceSlots, TakesStrip, type SlotPending, type SocketProps } from './CorePictureRefs';
+import { useTakes } from '../../core/useCoreTakes';
+import { formatNumber, quoteText, unquoteText, type Kind } from '../../core/protocol';
 import { HINTS } from '../../hints';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { CopyButton } from '../Collab/CopyButton';
@@ -284,10 +295,12 @@ function MoreSettings({ node, manifest, kind, generator, driven }: { node: Graph
 
 // ---- the card ---------------------------------------------------------------------------
 
-export const CorePictureCard = memo(function CorePictureCard({ node, kind, generator, manifest, sockets }: {
+export const CorePictureCard = memo(function CorePictureCard({ node, kind, generator, manifest, sockets, socket }: {
     node: GraphNode; kind: Kind; generator: Generator; manifest: PluginManifest;
     /** The output sockets (the picture, `said`), drawn on the picture's own row at the frame's right edge. */
     sockets?: ReactNode;
+    /** What makes a reference slot the socket of its input, for wires (`NodeWrapper`). */
+    socket?: SocketProps;
 }) {
     const binding = useCoreRuntime((state) => state.binding);
     const root = useRef<HTMLDivElement>(null);
@@ -307,7 +320,9 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     });
     const busyOut = useCoreValue(generator.job ? `${node.id}.busy` : null);
     const { live, job, jobs } = useCoreJob(generator.job ? node.id : null);
-    const said = useCoreValue(generator.said ? `${node.id}.${generator.said.name}` : null);
+    const saidValue = useCoreValue(generator.said ? `${node.id}.${generator.said.name}` : null);
+    // A text output's value comes quoted, as a patch writes it.
+    const said = saidValue === undefined ? undefined : unquoteText(saidValue);
 
     // ---- the words
     const [draft, setDraft] = useState(prompt);
@@ -454,7 +469,86 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     const showSaid = said && said.trim() ? said : null;
 
     const makeReady = Boolean(binding) && !busy && hasWords;
-    return <div ref={root} className="core-picture-card" data-picture-card={node.id} data-picture-state={status} onMouseDown={(event) => event.stopPropagation()}>
+
+    // ---- references: dropped, pasted or chosen photos, and slots taken away
+    const [pending, setPending] = useState<SlotPending>(null);
+    const [over, setOver] = useState(false);
+    const picker = useRef<HTMLInputElement>(null);
+    const takesRefs = generator.images.length > 0;
+    const addFiles = (files: File[]) => {
+        if (!binding || !takesRefs || !files.length) return;
+        void (async () => {
+            for (const file of files) {
+                setPending({ state: 'reading' });
+                const outcome = await addReference(binding, node.id, generator, file);
+                setPending(outcome.ok ? null : { state: 'failed', why: outcome.why });
+                if (!outcome.ok) break;
+            }
+        })();
+    };
+    const remove = (port: string) => {
+        if (!binding) return;
+        setPending(null);
+        void removeReference(binding, node.id, port);
+    };
+    /** Whether a drag carries what the slots take: photos, a slot of another Picture, a take. */
+    const carries = (types: readonly string[]) => takesRefs && (types.includes('Files') || types.includes(SLOT_DRAG_TYPE) || types.includes(TAKE_DRAG_TYPE));
+    const drop = (event: React.DragEvent) => {
+        if (!binding || !carries(event.dataTransfer.types)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setOver(false);
+        const slot = event.dataTransfer.getData(SLOT_DRAG_TYPE);
+        const take = event.dataTransfer.getData(TAKE_DRAG_TYPE);
+        if (slot) {
+            const { from, node: other } = JSON.parse(slot) as { from: string; node: string };
+            // Another Picture at the same level: its reference, wired here too.
+            if (other !== node.id && splitStoreId(other).holder === splitStoreId(node.id).holder) void wireReference(binding, node.id, generator, from);
+        } else if (take) {
+            const { picture: hash } = JSON.parse(take) as { picture: string };
+            setPending({ state: 'reading' });
+            void takeToReference(binding, node.id, generator, hash).then(() => setPending(null));
+        } else {
+            addFiles(photoFiles(event.dataTransfer.files));
+        }
+    };
+
+    // ---- takes
+    const { takes, here, more } = useTakes(node.id);
+    const back = (take: Take) => {
+        if (!binding) return;
+        if (!promptFrom) setDraft(takeWords(take, generator.prompt.name));
+        setChosenShape(null);
+        void goBackToTake(binding, node.id, kind, take, here).then((changed) => {
+            if (changed) void feed?.settle();
+        });
+    };
+
+    return <div
+        ref={root}
+        className={`core-picture-card${over ? ' is-drop-target' : ''}`}
+        data-picture-card={node.id}
+        data-picture-state={status}
+        onMouseDown={(event) => event.stopPropagation()}
+        onDragOver={(event) => {
+            if (!carries(event.dataTransfer.types)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            event.dataTransfer.dropEffect = event.dataTransfer.types.includes(SLOT_DRAG_TYPE) ? 'link' : 'copy';
+            if (!over) setOver(true);
+        }}
+        onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+        }}
+        onDrop={drop}
+        onPaste={(event) => {
+            const files = photoFiles(event.clipboardData?.files);
+            if (!takesRefs || !files.length) return;
+            event.preventDefault();
+            event.stopPropagation();
+            addFiles(files);
+        }}
+    >
         <div className="core-picture-card__row">
         <div className="core-picture-card__frame" style={{ aspectRatio: `${Math.max(0.5, Math.min(2, ratio))}` }} data-busy={busy || undefined}>
             {picture
@@ -479,6 +573,38 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         </div>
         {sockets && <div className="core-picture-card__sockets" data-picture-sockets>{sockets}</div>}
         </div>
+        {generator.job && <TakesStrip nodeId={node.id} generator={generator} kind={kind} takes={takes} here={here} more={more} onBack={back} busy={busy} />}
+        {takesRefs && <>
+            <ReferenceSlots
+                nodeId={node.id}
+                generator={generator}
+                driven={driven}
+                socket={socket}
+                pending={pending}
+                over={over}
+                onChoose={() => {
+                    setPending(null);
+                    picker.current?.click();
+                }}
+                onRemove={remove}
+                onRowMouseUp={(port, event) => {
+                    const props = socket?.(port);
+                    props?.onMouseUp?.(event);
+                }}
+            />
+            <input
+                ref={picker}
+                type="file"
+                accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+                multiple
+                hidden
+                data-picture-picker={node.id}
+                onChange={(event) => {
+                    addFiles(photoFiles(event.target.files));
+                    event.target.value = '';
+                }}
+            />
+        </>}
         <div className="core-picture-card__ask">
             <Hint {...HINTS.picturePrompt}>
                 <textarea
