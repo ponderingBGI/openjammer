@@ -53,7 +53,7 @@ pub fn write(path: &Path, width: u32, height: u32, rgba: &[u8]) -> std::io::Resu
 }
 
 /// The CRC-32 a PNG chunk ends with, over its name and its body.
-fn crc(name: &[u8], body: &[u8]) -> u32 {
+pub(crate) fn crc(name: &[u8], body: &[u8]) -> u32 {
     let mut crc = !0u32;
     for byte in name.iter().chain(body.iter()) {
         crc ^= *byte as u32;
@@ -69,11 +69,7 @@ fn crc(name: &[u8], body: &[u8]) -> u32 {
 }
 
 /// The most pixels a PNG file read here may have: what a picture may hold.
-const MOST_PIXELS: u64 = (crate::sandbox::MAX_BLOB as u64 - 16) / 4;
-
-/// The largest PNG file read here: an uncompressed one of [`MOST_PIXELS`]
-/// at 16 bits a sample and four samples, with room for its chunks.
-pub const LARGEST_FILE: u64 = MOST_PIXELS * 8 + (64 << 20);
+pub const MOST_PIXELS: u64 = (crate::sandbox::MAX_BLOB as u64 - 16) / 4;
 
 /// A chunk of a PNG file: its name and its body.
 type Chunk<'a> = ([u8; 4], &'a [u8]);
@@ -128,6 +124,48 @@ fn chunks(bytes: &[u8]) -> Result<Vec<Chunk<'_>>, String> {
     }
 }
 
+/// The EXIF data of a PNG file (its `eXIf` chunk, from its TIFF header),
+/// when it has one before its pixels. Only the chunks' lengths are read.
+pub fn exif(bytes: &[u8]) -> Option<&[u8]> {
+    let mut rest = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n")?;
+    loop {
+        let length = u32::from_be_bytes(rest.get(..4)?.try_into().ok()?) as usize;
+        let name = rest.get(4..8)?;
+        let body = rest.get(8..8usize.checked_add(length)?)?;
+        match name {
+            b"eXIf" => return Some(body),
+            b"IDAT" | b"IEND" => return None,
+            _ => rest = rest.get(length.checked_add(12)?..)?,
+        }
+    }
+}
+
+/// A picture's pixels as the bytes of a PNG file, compressed: what a
+/// picture kept as a blob is (`results keep`). [`write`] writes them
+/// without compression, quicker for a render.
+pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    assert_eq!(rgba.len(), width as usize * height as usize * 4);
+    let mut rows = Vec::with_capacity(rgba.len() + height as usize);
+    for row in rgba.chunks(width as usize * 4) {
+        rows.push(0);
+        rows.extend_from_slice(row);
+    }
+    let data = miniz_oxide::deflate::compress_to_vec_zlib(&rows, 6);
+    drop(rows);
+    let mut header = Vec::with_capacity(13);
+    header.extend_from_slice(&width.to_be_bytes());
+    header.extend_from_slice(&height.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
+    let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
+    for (name, body) in [(b"IHDR", &header), (b"IDAT", &data), (b"IEND", &Vec::new())] {
+        file.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        file.extend_from_slice(name);
+        file.extend_from_slice(body);
+        file.extend_from_slice(&crc(name, body).to_be_bytes());
+    }
+    file
+}
+
 /// A PNG file's width and height, from its header alone.
 pub fn size(bytes: &[u8]) -> Option<(u32, u32)> {
     let head = bytes.get(16..24)?;
@@ -154,6 +192,13 @@ pub fn read(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
 /// with its width and height. At most the inflated pixels and the picture
 /// are held at once.
 pub fn read_picture(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    read_picture_of(bytes, MOST_PIXELS)
+}
+
+/// [`read_picture`], for a picture of at most `most` pixels (the bytes it
+/// gives are not a picture the engine holds when there are more than
+/// [`MOST_PIXELS`]: a caller makes it smaller first).
+pub fn read_picture_of(bytes: &[u8], most: u64) -> Result<(u32, u32, Vec<u8>), String> {
     let found = chunks(bytes)?;
     let get = |name: &[u8; 4]| found.iter().find(|(n, _)| n == name).map(|(_, b)| *b);
     let head = get(b"IHDR").ok_or("the PNG file has no header")?;
@@ -182,7 +227,7 @@ pub fn read_picture(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     if interlace != 0 {
         return Err("interlaced PNG files are not read here: save it without interlacing".into());
     }
-    if width == 0 || height == 0 || width as u64 * height as u64 > MOST_PIXELS {
+    if width == 0 || height == 0 || width as u64 * height as u64 > most {
         return Err(format!("a PNG of {width} by {height} is not read here"));
     }
     if colour == 3 && palette.is_empty() {
@@ -352,6 +397,26 @@ mod tests {
             (b"IDAT", data),
             (b"IEND", Vec::new()),
         ])
+    }
+
+    #[test]
+    fn an_encoded_png_reads_back_and_its_exif_is_found() {
+        let rgba: Vec<u8> = (0..7 * 5 * 4).map(|i| (i * 13) as u8).collect();
+        let png = encode(7, 5, &rgba);
+        assert_eq!(read(&png).unwrap(), (7, 5, rgba));
+        assert_eq!(exif(&png), None);
+        let with = file(&[
+            (b"IHDR", header(1, 1, 8, 6)),
+            (b"eXIf", b"MM\0*rest".to_vec()),
+            (
+                b"IDAT",
+                miniz_oxide::deflate::compress_to_vec_zlib(&[0, 1, 2, 3, 4], 6),
+            ),
+            (b"IEND", Vec::new()),
+        ]);
+        assert_eq!(exif(&with), Some(&b"MM\0*rest"[..]));
+        assert!(read(&with).is_ok());
+        assert_eq!(exif(&with[..30]), None);
     }
 
     #[test]

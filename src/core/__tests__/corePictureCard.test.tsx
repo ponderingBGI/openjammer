@@ -9,6 +9,7 @@
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getHintState, resetHints } from '@openjammer/oj-ui';
 import { CorePictureCard } from '../../components/Nodes/CorePictureCard';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useCoreRuntime } from '../coreRuntime';
@@ -180,8 +181,8 @@ describe('the Picture card', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Generator: Images API' }));
         const menu = screen.getByRole('menu', { name: 'Generators' });
         expect(within(menu).getByText('ComfyUI')).toBeTruthy();
-        // ComfyUI and ChatGPT are not allowed on this computer yet.
-        expect(within(menu).getAllByText('Not allowed')).toHaveLength(2);
+        // ComfyUI, ChatGPT and Gemini are not allowed on this computer yet.
+        expect(within(menu).getAllByText('Not allowed')).toHaveLength(3);
         fireEvent.click(within(menu).getByText('ComfyUI'));
         expect(swapKind).toHaveBeenCalledWith('gen', 'picture.comfyui', 'Change generator');
         const pill = await screen.findByRole('button', { name: 'gen: Not allowed yet' });
@@ -267,6 +268,49 @@ describe('the Picture card', () => {
         });
         fireEvent.click(screen.getByRole('button', { name: 'Make' }));
         expect(setInput).toHaveBeenCalledWith('gen', 'take', '8', 'Another take');
+    });
+
+    it('works for picture.banana: Gemini in the mark, shape as text, model and wait under More', async () => {
+        await card(['node gen picture.banana prompt="a sailboat" take=2']);
+        const mark = screen.getByRole('button', { name: 'Generator: Gemini' });
+        expect(mark.getAttribute('data-generator')).toBe('picture.banana');
+        // The three shapes, set as the text the kind takes.
+        expect(within(screen.getByRole('group', { name: 'Shape' })).getAllByRole('button').map((button) => button.getAttribute('data-shape'))).toEqual(['square', 'wide', 'tall']);
+        fireEvent.click(screen.getByRole('button', { name: 'Tall' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        expect(setInput).toHaveBeenCalledWith('gen', 'shape', '"tall"', 'Make picture', {});
+        // Make settles (asked once more, a moment later) before the test goes on, so nothing is left to land in the next test.
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+        });
+        // Model and wait are under More, nothing else.
+        expect(screen.queryByRole('textbox', { name: 'gen model' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
+        const more = document.querySelector<HTMLElement>('[data-picture-more]')!;
+        expect(within(more).getByRole('textbox', { name: 'gen model' })).toBeTruthy();
+        expect(more.textContent).toMatch(/wait/i);
+        expect(within(more).queryByRole('textbox', { name: 'gen prompt' })).toBeNull();
+        expect(more.textContent).not.toMatch(/image|shape|take/i);
+        // The mark lists every generator, this one chosen; the others swap in place.
+        fireEvent.click(mark);
+        const menu = screen.getByRole('menu', { name: 'Generators' });
+        expect(within(menu).getAllByRole('menuitem').map((item) => item.getAttribute('data-generator-choice'))).toEqual(['picture.codex', 'picture.comfyui', 'picture.banana', 'picture.openai']);
+        expect(within(menu).getByRole('menuitem', { current: true }).getAttribute('data-generator-choice')).toBe('picture.banana');
+        fireEvent.click(within(menu).getByText('ChatGPT'));
+        expect(swapKind).toHaveBeenCalledWith('gen', 'picture.codex', 'Change generator');
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+        });
+    });
+
+    it('narrows the frame to a tall picture, so the picture fills it', async () => {
+        const pixels = Buffer.from(new Uint8Array(2 * 3 * 4).fill(90)).toString('base64');
+        session.request.mockImplementation(async (line: string) => ({ ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 2x3 ${pixels}` }], reasons: [] }));
+        const { container } = await card(['node gen picture.banana prompt="a sailboat" shape="tall"']);
+        await screen.findByRole('img');
+        const frame = container.querySelector<HTMLElement>('.core-picture-card__frame')!;
+        expect(Number(frame.style.getPropertyValue('--picture-ratio'))).toBeCloseTo(2 / 3);
+        expect(frame.style.aspectRatio).toMatch(/^0\.66/);
     });
 });
 
@@ -390,6 +434,22 @@ describe('the generator mark', () => {
         const root = container.querySelector<HTMLElement>('[data-picture-card="gen"]')!;
         const words = visibleWords(root).join(' ');
         expect(words).not.toContain('OpenAI');
+        expect(words).not.toContain('plan');
+    });
+
+    it('says that Gemini sends to Google and uses your plan, on hover only', async () => {
+        const { container } = await card(['node gen picture.banana prompt="a red kite"']);
+        const mark = screen.getByRole('button', { name: 'Generator: Gemini' });
+        expect(mark.getAttribute('data-outside')).toBe('Sends to Google. Uses your plan.');
+        const described = mark.getAttribute('aria-describedby')!.split(' ');
+        expect(described.map((id) => document.getElementById(id)?.textContent).join(' ')).toContain('Sends to Google. Uses your plan.');
+        // The bubble on hover: the generator's name, then where and what.
+        fireEvent.pointerEnter(mark, { pointerType: 'mouse' });
+        expect(getHintState().target?.hint).toBe('Gemini. Sends to Google. Uses your plan.');
+        fireEvent.pointerLeave(mark, { pointerType: 'mouse' });
+        resetHints();
+        const words = visibleWords(container.querySelector<HTMLElement>('[data-picture-card="gen"]')!).join(' ');
+        expect(words).not.toContain('Google');
         expect(words).not.toContain('plan');
     });
 

@@ -266,13 +266,15 @@ describe('CoreSession', () => {
         await session.bind('m.k3', false);
         expect(door.heard.at(-1)).toBe('bind m.k3 off');
         const seen: string[] = [];
-        session.on('kept', (h) => seen.push(`kept ${h}`));
+        session.on('kept', (h, from) => seen.push(from ? `kept ${h} from ${from}` : `kept ${h}`));
         session.on('bound', (ref, entry, undo) => seen.push(`bound ${ref} ${entry} [${undo}]`));
         session.on('unbound', (ref) => seen.push(`unbound ${ref}`));
         door.say(`kept ${hash}`);
+        // A result's picture kept beside the patch (`results keep <picture>`) names the picture it came from.
+        door.say(`kept ${hash} ${'e'.repeat(64)}`);
         door.say('bound m.k3 21 set m.map "k1=74 k2=71"');
         door.say('unbound m.p1');
-        expect(seen).toEqual([`kept ${hash}`, 'bound m.k3 21 [set m.map "k1=74 k2=71"]', 'unbound m.p1']);
+        expect(seen).toEqual([`kept ${hash}`, `kept ${hash} from ${'e'.repeat(64)}`, 'bound m.k3 21 [set m.map "k1=74 k2=71"]', 'unbound m.p1']);
     });
 
     it('sends the bytes of a keep when the kept said meanwhile is of another hash', async () => {
