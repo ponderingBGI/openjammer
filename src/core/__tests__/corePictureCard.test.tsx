@@ -84,6 +84,8 @@ beforeEach(() => {
         session,
         setInput,
         swapKind,
+        // The binding's press: `make <node>`, sent right behind the edits asked before it.
+        press: (node: string) => session.request(`make ${node}`),
         onNotice: (listener: (notice: CoreNotice) => void) => {
             notices.add(listener);
             return () => notices.delete(listener);
@@ -514,6 +516,79 @@ describe('the Picture card on an engine that runs only what is pressed', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Make' }));
         await wait(0);
         expect(setInput).toHaveBeenCalledWith('gen', 'take', '5', 'Another take');
+    });
+
+    it('dims the last picture while it waits for a press, quietly, and shows it at full strength once made or kept', async () => {
+        liveEngine();
+        const pixels = Buffer.from(new Uint8Array(2 * 2 * 4).fill(120)).toString('base64');
+        session.request.mockImplementation(async (line: string) => (line === 'jobs' ? jobsAnswer : { ok: true, lines: [{ head: 'pixels', rest: `${line.split(' ')[1]} 2x2 ${pixels}` }], reasons: [] }));
+        const { container } = await card(OPENAI);
+        expect(await screen.findByRole('img')).toBeTruthy();
+        const frame = () => container.querySelector<HTMLElement>('.core-picture-card__frame')!;
+        expect(frame().dataset.behind).toBeUndefined();
+        tell('job gen waiting press');
+        expect(frame().dataset.behind).toBe('true');
+        // No words, no mark: the same words as at rest.
+        const root = container.querySelector<HTMLElement>('[data-picture-card="gen"]')!;
+        expect(root.querySelector('[data-picture-busy], [data-picture-failure]')).toBeNull();
+        // Make is the ready, primary control.
+        const make = screen.getByRole('button', { name: 'Make' });
+        expect(make.getAttribute('aria-disabled')).toBe('false');
+        expect(make.className).toContain('oj-btn--primary');
+        tell('job gen done kept 0.000');
+        expect(frame().dataset.behind).toBeUndefined();
+        tell('job gen waiting press');
+        tell('job gen started');
+        expect(frame().dataset.behind).toBeUndefined();
+    });
+
+    it('turns no take when its own picture is made but the press began a job downstream', async () => {
+        liveEngine();
+        session.request.mockImplementation(async (line: string) => {
+            if (line === 'jobs') return jobsAnswer;
+            if (line.startsWith('make ')) return { ok: true, lines: [{ head: 'making', rest: 'gen done' }, { head: 'making', rest: 'next started' }], reasons: [] };
+            return emptyPixels(line);
+        });
+        await card([...OPENAI.map((line) => `${line} take=4`)]);
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        await wait(0);
+        expect(setInput).not.toHaveBeenCalled();
+        expect(presses()).toHaveLength(1);
+    });
+
+    it('latches live with one small icon, its state in the tint alone, set with `live <node> on|off` and following the news', async () => {
+        liveEngine();
+        session.request.mockImplementation(async (line: string) => {
+            if (line === 'jobs') return jobsAnswer;
+            if (line.startsWith('live ')) return { ok: true, lines: [{ head: 'live', rest: line.slice('live '.length) }], reasons: [] };
+            return emptyPixels(line);
+        });
+        const { container } = await card(OPENAI);
+        const latch = screen.getByRole('button', { name: 'Live' });
+        expect(latch.textContent).toBe('');
+        expect(latch.getAttribute('aria-pressed')).toBe('false');
+        await act(async () => {
+            fireEvent.click(latch);
+        });
+        expect(session.request).toHaveBeenCalledWith('live gen on');
+        expect(screen.getByRole('button', { name: 'Live' }).getAttribute('aria-pressed')).toBe('true');
+        expect(screen.getByRole('button', { name: 'Live' }).className).toContain('is-active');
+        // No word says it: the card's words are those of a card at rest.
+        expect(visibleWords(container.querySelector<HTMLElement>('[data-picture-card="gen"]')!)).not.toContain('Live');
+        // Turned off elsewhere on this machine (another window): the news says so.
+        act(() => heard.get('live')?.forEach((listener) => listener('gen', false)));
+        expect(screen.getByRole('button', { name: 'Live' }).getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('starts latched when `jobs` lists the node live, and has no latch on an engine that does not say its jobs', async () => {
+        liveEngine([{ head: 'live', rest: 'gen' }]);
+        await card(OPENAI);
+        expect(screen.getByRole('button', { name: 'Live' }).getAttribute('aria-pressed')).toBe('true');
+        cleanup();
+        _forgetJobsForTests(session);
+        jobsAnswer = { ok: false, lines: [], reasons: ["unknown request 'jobs'"] };
+        await card(OPENAI);
+        expect(screen.queryByRole('button', { name: 'Live' })).toBeNull();
     });
 
     it('rests while it waits for a press: no pill, no failure, Make ready, the state not busy', async () => {

@@ -6,12 +6,11 @@
  * generator says (`starting`, `asking`, `making`, `fetching`) a quarter of
  * `pause` apart, and draws a 96 x 64 picture whose colour follows the words
  * and the take. It says `sends example` and `costs attempt`, as a paid kind
- * would, so the card's hover has something to say and a served patch runs it
- * only when pressed (`make <node>`).
+ * would, so the card's hover has something to say.
  *
- * `test.refs` says neither: a kind that costs nothing, which a served patch
- * runs whenever its inputs change, as before presses. The two keep both
- * behaviours under test.
+ * `test.refs` says neither. In a served patch both wait for a press (`make
+ * <node>` at them or above them): every worker's job does, `costs` or not.
+ * Only a job that runs in the sandbox runs by itself.
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -19,7 +18,7 @@ import { join } from 'node:path';
 
 export const STAND_IN_KIND = 'test.picture';
 
-/** The same stand-in with reference pictures, `image` and `image2`, which tint what it draws; it costs nothing. */
+/** The same stand-in with reference pictures, `image` and `image2`, which tint what it draws; it says no `costs`, and waits for a press all the same. */
 export const STAND_IN_REFS_KIND = 'test.refs';
 
 const manifest = (kind: string, images: number, costs: boolean) => [

@@ -209,6 +209,8 @@ export interface CoreSessionEvents {
     render: (id: number, news: RenderNews) => void;
     /** A worker's job, from an engine that runs jobs beside the patch: `job <node> waiting|started|progress ...|done ...|failed ...|stopped` (`coreJobs.ts`). */
     job: (node: string, news: JobNews) => void;
+    /** A node's live latch was turned on or off on this machine (`live <node> on|off`): the engine presses it by itself while on (`coreJobs.ts`). */
+    live: (node: string, on: boolean) => void;
 }
 
 /** The patch inside a kind made of a patch, and its own layout. */
@@ -335,7 +337,7 @@ export class CoreSession {
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(),
-        kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(),
+        kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
     };
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
@@ -815,6 +817,15 @@ export class CoreSession {
             case 'gone':
                 if (rest) this.emit('gone', rest);
                 return;
+            case 'live': {
+                // The answer to `live <node> on|off`, and `jobs` lists each latched node (`live <node>`);
+                // said to every client too when a latch changes.
+                const first = this.waiting[0]?.line;
+                if (first === 'jobs' || first?.startsWith('live ')) this.waiting[0]!.lines.push(said);
+                const [node, state] = rest.split(' ');
+                if (node && (state === 'on' || state === 'off')) this.emit('live', node, state === 'on');
+                return;
+            }
             case 'job': {
                 const heard = parseJobNews(rest);
                 if (heard) this.emit('job', heard.node, heard.news);

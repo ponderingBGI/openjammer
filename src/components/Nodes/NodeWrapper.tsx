@@ -523,7 +523,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 if (port.id === 'picture') return socket;
                 return <span key={port.id} className="core-photo-card__more-socket" data-socket-at-rest={hasConnection(port.id) ? 'shown' : 'hidden'}>{socket}</span>;
             });
-            return <><core.CorePhotoCard node={node} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /></>;
+            return <><core.CorePhotoCard node={node} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /><core.CoreMakeDownstream nodeId={node.id} /></>;
         }
         if (dynamic && node.pluginId) {
             return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;

@@ -23,6 +23,7 @@ import { join } from 'node:path';
 import { createElement, useMemo } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { CoreFace } from '../../components/Nodes/CoreFace';
 import { CorePictureCard } from '../../components/Nodes/CorePictureCard';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
@@ -63,6 +64,14 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
     let binding: CoreGraphBinding;
     const news: string[] = [];
     const notices: CoreNotice[] = [];
+
+    /** The face of an ordinary node (a text node) as the canvas draws it. */
+    function Face({ id }: { id: string }) {
+        const node = useGraphStore((state) => state.nodes.get(id));
+        const kind = page.kinds.get(page.patch.nodes.get(id)?.kind ?? '');
+        const manifest = useMemo(() => (kind ? manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)) : null), [kind]);
+        return node && kind && manifest ? createElement(CoreFace, { node, manifest, kind }) : null;
+    }
 
     /** The card of a node as the canvas draws it, kept current from the graph. */
     function Card({ id }: { id: string }) {
@@ -287,6 +296,84 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
             expect(news).not.toContain('gen started');
         } finally {
             asked.mockRestore();
+        }
+    }, 90_000);
+    it('a prompt feeding two Pictures: typing runs nothing, Enter makes each once, typed again they rest dimmed with Make on the prompt, undo is kept and free', async () => {
+        for (const line of [
+            'node words text.join a="a harbour" b=""',
+            `node one ${STAND_IN_KIND} pause=0.2`,
+            `node two ${STAND_IN_KIND} take=2 pause=0.2`,
+            'wire words.text -> one.prompt',
+            'wire words.text -> two.prompt',
+        ]) expect((await page.request(line)).ok).toBe(true);
+        await binding.idle();
+        render(createElement('div', null, createElement(Face, { id: 'words' }), createElement(Card, { id: 'one' }), createElement(Card, { id: 'two' })));
+        await until('the engine known to say its jobs', () => jobsOf(page).live === true);
+        await until('both wait for a press', () => jobsOf(page).waitsForPress('one') && jobsOf(page).waitsForPress('two')).catch(async (error: Error) => {
+            throw new Error(`${error.message}: ${JSON.stringify({ news, held: [...jobsOf(page).heldNodes()], jobs: (await page.request("jobs")).lines })}`);
+        });
+        const asked = vi.spyOn(page, 'request');
+        const presses = () => asked.mock.calls.filter(([line]) => line.startsWith('make ')).map(([line]) => line);
+        const started = (node: string) => news.filter((heard) => heard === `${node} started`).length;
+        const behind = (node: string) => root(node)?.querySelector('[data-behind]') ?? null;
+        const field = () => screen.getByRole('textbox', { name: 'words a' });
+        try {
+            // Typing: nothing is pressed, nothing runs.
+            news.length = 0;
+            fireEvent.change(field(), { target: { value: 'a lighthouse' } });
+            await act(() => wait(600));
+            expect(presses()).toEqual([]);
+            expect(news.filter((heard) => heard.endsWith(' started'))).toEqual([]);
+
+            // Enter: the words, then one press at the prompt; each Picture is made once.
+            fireEvent.keyDown(field(), { key: 'Enter' });
+            await until('both made', () => news.includes('one done') && news.includes('two done'));
+            expect(presses()).toEqual(['make words']);
+            expect([started('one'), started('two')]).toEqual([1, 1]);
+            expect(page.patch.nodes.get('words')!.sets.get('a')).toBe('"a lighthouse"');
+            await until('full strength', () => !behind('one') && !behind('two'));
+            expect(document.querySelector('[data-core-make="words"]')).toBeNull();
+
+            // Typed again and left: saved, not made. The pictures rest dimmed, Make shows on the prompt.
+            news.length = 0;
+            fireEvent.change(field(), { target: { value: 'a tower' } });
+            fireEvent.blur(field());
+            await until('both wait for a press', () => news.includes('one waiting press') && news.includes('two waiting press'));
+            await until('dimmed', () => behind('one') && behind('two'));
+            await until('Make on the prompt', () => document.querySelector('[data-core-make="words"]'));
+            expect(presses()).toEqual(['make words']);
+            expect(news.filter((heard) => heard.endsWith(' started'))).toEqual([]);
+
+            // Undo: back to the words they were made for. The wait is taken back, free; no Make, full strength.
+            useHistoryStore.getState().undo();
+            await until('the waits taken back', () => news.includes('one stopped') && news.includes('two stopped'));
+            await until('full strength again', () => !behind('one') && !behind('two'));
+            await until('no Make on the prompt', () => !document.querySelector('[data-core-make="words"]'));
+
+            // Redo, then the Make on the prompt: both made for the tower, once each.
+            useHistoryStore.getState().redo();
+            const make = await until('Make on the prompt', () => screen.queryByRole('button', { name: 'words: Make' }));
+            news.length = 0;
+            fireEvent.click(make);
+            await until('both made for the tower', () => news.includes('one done') && news.includes('two done'));
+            expect([started('one'), started('two')]).toEqual([1, 1]);
+            expect(presses()).toEqual(['make words', 'make words']);
+
+            // Undo to the lighthouse, made before: answered from what was kept, at once, free.
+            news.length = 0;
+            useHistoryStore.getState().undo();
+            const entries = useHistoryStore.getState().entries.map((entry) => entry.label);
+            await until('both kept', () => news.includes('one done kept') && news.includes('two done kept')).catch((error: Error) => {
+                throw new Error(`${error.message}: ${JSON.stringify({ news, entries, a: page.patch.nodes.get('words')?.sets.get('a') })}`);
+            });
+            expect(news.filter((heard) => heard.endsWith(' started'))).toEqual([]);
+            expect(page.patch.nodes.get('words')!.sets.get('a')).toBe('"a lighthouse"');
+            await until('full strength', () => !behind('one') && !behind('two'));
+            expect(document.querySelector('[data-core-make="words"]')).toBeNull();
+            expect(presses()).toEqual(['make words', 'make words']);
+        } finally {
+            asked.mockRestore();
+            for (const node of ['one', 'two', 'words']) await page.request(`del ${node}`);
         }
     }, 90_000);
 });

@@ -332,4 +332,44 @@ describe('the graph binding', () => {
             engine.release();
         }
     });
+
+    it('sends a press right behind the edit it follows, with no answer waited for between them', async () => {
+        const { engine, binding: b } = await attach();
+        engine.held = true;
+        try {
+            const editing = b.setInput('lfo', 'rate', '2', 'Set rate');
+            const pressing = b.press('lfo');
+            // Both are on their way before either is answered: the press costs no round trip.
+            expect(engine.sent.slice(-2)).toEqual(['set lfo.rate 2', 'make lfo']);
+            engine.release();
+            expect(await editing).toBe(true);
+            expect((await pressing).ok).toBe(true);
+            // A press is not an edit: nothing more in undo.
+            expect(useHistoryStore.getState().entries.map((e) => e.label)).toEqual(['Set rate']);
+        } finally {
+            engine.release();
+        }
+    });
+
+    it('sends a press behind edits still waiting their turn only once their turn came, never ahead of them', async () => {
+        const { engine, binding: b } = await attach();
+        engine.held = true;
+        try {
+            const first = b.setInput('lfo', 'rate', '2', 'A');
+            const second = b.setInput('lfo', 'rate', '3', 'B');
+            const pressing = b.press('lfo');
+            await turn();
+            // The second edit waits for the first's answer; the press waits behind it.
+            expect(engine.sent.filter((line) => line.startsWith('set ') || line.startsWith('make '))).toEqual(['set lfo.rate 2']);
+            engine.release();
+            await first;
+            expect(await until(() => engine.sent.includes('make lfo'))).toBe(true);
+            const order = engine.sent.filter((line) => line.startsWith('set ') || line.startsWith('make '));
+            expect(order).toEqual(['set lfo.rate 2', 'set lfo.rate 3', 'make lfo']);
+            await second;
+            expect((await pressing).ok).toBe(true);
+        } finally {
+            engine.release();
+        }
+    });
 });

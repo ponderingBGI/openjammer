@@ -60,6 +60,13 @@
     align-items: center;
     justify-content: center;
     outline: none;
+    transition: opacity var(--motion-fast);
+}
+
+/* Behind: the inputs changed and the picture is not made for them yet. The last picture stays, quietly
+   dimmed (no text, no mark); made, or answered from a kept one, it is at full strength again. */
+.core-picture-card__frame[data-behind] .core-picture-card__picture {
+    opacity: 0.55;
 }
 
 .core-picture-card__picture:focus-visible {
@@ -275,6 +282,46 @@
     min-width: 66px;
     padding: 0 14px;
     justify-content: center;
+}
+
+/* Make and its live latch: one capsule, the latch a narrow end of it. */
+.core-picture-card__make-group {
+    display: inline-flex;
+    flex: none;
+    align-items: stretch;
+}
+
+.core-picture-card__make-group:has(.core-picture-card__live) .core-picture-card__make.oj-btn {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+}
+
+.core-picture-card__live.oj-btn {
+    width: 22px;
+    min-width: 22px;
+    height: 32px;
+    padding: 0;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    margin-left: 1px;
+    /* Not latched: a quiet end of Make's capsule, so Make never looks cut off. */
+    background: var(--bg-tertiary);
+    color: var(--text-muted);
+}
+
+.core-picture-card__live.oj-btn:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+/* Latched: the latch takes Make's own fill, so the whole button reads live by its tint alone. */
+.core-picture-card__live.oj-btn.is-active {
+    background: var(--accent-primary);
+    color: var(--text-on-accent);
+}
+
+.core-picture-card__live.oj-btn.is-active:hover {
+    background: var(--accent-secondary);
 }
 
 /* The shapes and More: quiet icons. */

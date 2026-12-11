@@ -5,12 +5,19 @@
  * that comes in while they run (`running <node> <n> [<word>]`, `waiting
  * <node>`). A node's job is stopped with `cancel <node>`.
  *
- * **Pressed.** A kind that costs a run (`costs attempt`) runs in a served
- * patch only when a person presses: `make <node>` ({@link CoreJobs.make}).
- * Until then a node whose inputs no kept result answers says `job <node>
- * waiting press` (`jobs`: `waiting <node> press`) and keeps its picture.
- * That is a resting state, not a job: {@link CoreJobs.waitsForPress} says it,
- * and the node has no {@link Job}.
+ * **Pressed.** Every worker's job runs in a served patch only when the
+ * person confirms: `make <node>` ({@link CoreJobs.make}) at that node or at
+ * any node upstream of it (a press flows downstream, `coreConfirm.ts`). Until
+ * then a node whose inputs no kept result answers says `job <node> waiting
+ * press` (`jobs`: `waiting <node> press`) and keeps its picture. That is a
+ * resting state, not a job: {@link CoreJobs.waitsForPress} says it, and the
+ * node has no {@link Job}. Jobs inside the sandbox (free, instant) run by
+ * themselves.
+ *
+ * **Live.** A job node may be latched live on this machine (`live <node>
+ * on|off`, {@link CoreJobs.setLive}): the engine then presses it by itself
+ * once its inputs have stayed still a moment. `jobs` lists `live <node>`, and
+ * every client hears `live <node> on|off` when it changes.
  *
  * **Which engine.** An engine that runs jobs beside the patch knows `jobs`;
  * an older one, which holds everything while a job runs and says no `job`
@@ -94,6 +101,33 @@ export interface Job {
  */
 export type MakeOutcome = 'started' | 'waiting' | 'waiting missing' | 'kept' | 'running' | 'done' | 'waiting press' | 'failed' | 'stopped' | 'refused' | 'gone';
 
+/** What a press came to at each job node it reached, in the engine's order (`making <node> <what>` lines). */
+export interface Reached {
+    node: string;
+    outcome: MakeOutcome;
+}
+
+const KNOWN_OUTCOMES: readonly MakeOutcome[] = ['started', 'waiting', 'waiting missing', 'kept', 'running', 'done', 'waiting press', 'failed', 'stopped', 'gone'];
+
+/**
+ * Read a press's answer (`making <node> <what>` once per job node it reached,
+ * then `ok`): what came of it at `node` itself, and at each node reached. A
+ * press at a node with no job downstream reaches none, and is `done`; one at a
+ * node that is no job is read by the first node it reached. An engine from
+ * before presses flowed says one line, its node's.
+ */
+export function readMaking(answer: CoreAnswer, node: string): { outcome: MakeOutcome; reached: Reached[] } {
+    const reached: Reached[] = [];
+    for (const line of answer.lines) {
+        if (line.head !== 'making') continue;
+        const [at, ...rest] = line.rest.split(' ');
+        const said = rest.join(' ') as MakeOutcome;
+        if (at) reached.push({ node: at, outcome: KNOWN_OUTCOMES.includes(said) ? said : 'started' });
+    }
+    const own = reached.find((each) => each.node === node) ?? reached[0];
+    return { outcome: own?.outcome ?? 'done', reached };
+}
+
 /** What the board needs of a session. */
 export type JobsSession = Pick<CoreSession, 'request' | 'on'>;
 
@@ -104,6 +138,10 @@ export class CoreJobs {
     private readonly jobs = new Map<string, Job>();
     /** The nodes that wait for a press. */
     private readonly held = new Set<string>();
+    /** While `jobs` is asked: the news heard meanwhile, to be said again after its answer. */
+    private asking: Array<() => void> | null = null;
+    /** The nodes latched live on this machine: the engine presses them by itself. */
+    private readonly latched = new Set<string>();
     private readonly listeners = new Set<() => void>();
     private readonly ends = new Set<(node: string, end: JobEnd) => void>();
     private readonly offs: Array<() => void> = [];
@@ -112,6 +150,7 @@ export class CoreJobs {
     constructor(session: JobsSession) {
         this.session = session;
         this.offs.push(session.on('job', (node, news) => this.hear(node, news)));
+        this.offs.push(session.on('live', (node, on) => this.latch(node, on)));
         this.offs.push(session.on('loaded', () => void this.ask()));
         void this.ask();
     }
@@ -147,15 +186,37 @@ export class CoreJobs {
         return this.held.has(node);
     }
 
-    /** Press a node (`make <node>`): its job runs for the inputs it has once every edit asked before is in. */
-    async make(node: string): Promise<{ outcome: MakeOutcome; answer: CoreAnswer }> {
-        const answer = await this.session.request(`make ${node}`);
-        if (answer.gone) return { outcome: 'gone', answer };
-        if (!answer.ok) return { outcome: 'refused', answer };
-        const making = answer.lines.find((line) => line.head === 'making');
-        const said = making?.rest.split(' ').slice(1).join(' ') ?? '';
-        const known: readonly MakeOutcome[] = ['started', 'waiting', 'waiting missing', 'kept', 'running', 'done', 'waiting press', 'failed', 'stopped'];
-        return { outcome: known.includes(said as MakeOutcome) ? (said as MakeOutcome) : 'started', answer };
+    /** The nodes that wait for a press now. */
+    heldNodes(): ReadonlySet<string> {
+        return this.held;
+    }
+
+    /** Whether a node is latched live on this machine. */
+    isLive(node: string): boolean {
+        return this.latched.has(node);
+    }
+
+    /**
+     * Press a node (`make <node>`): every worker's job at it and downstream of it
+     * runs for the inputs it has once every edit asked before is in. `ask` sends
+     * the request (the binding's `press`, which goes out right behind the edits
+     * queued before it); by default it is asked at once.
+     */
+    async make(node: string, ask: () => Promise<CoreAnswer> = () => this.session.request(`make ${node}`)): Promise<{ outcome: MakeOutcome; answer: CoreAnswer; reached: Reached[] }> {
+        const answer = await ask();
+        if (answer.gone) return { outcome: 'gone', answer, reached: [] };
+        if (!answer.ok) return { outcome: 'refused', answer, reached: [] };
+        return { ...readMaking(answer, node), answer };
+    }
+
+    /** Latch a job node live, or let it go (`live <node> on|off`): this machine's own choice, never a peer's. */
+    async setLive(node: string, on: boolean): Promise<CoreAnswer> {
+        const answer = await this.session.request(`live ${node} ${on ? 'on' : 'off'}`);
+        if (answer.ok) {
+            const said = answer.lines.find((line) => line.head === 'live' && line.rest.split(' ')[0] === node)?.rest.split(' ')[1];
+            this.latch(node, said ? said === 'on' : on);
+        }
+        return answer;
     }
 
     /** Stop a node's job, or take it out of the line (`cancel <node>`). */
@@ -176,7 +237,22 @@ export class CoreJobs {
 
     /** Ask what runs now: the answer also says whether this engine knows jobs at all. */
     private async ask(): Promise<void> {
+        // News heard while `jobs` is asked is said again once its answer is in:
+        // lines that came in the same read as the answer are heard before this
+        // continuation runs, and the answer would otherwise wipe them.
+        const late: Array<() => void> = [];
+        this.asking = late;
         const answer = await this.session.request('jobs');
+        if (this.asking === late) this.asking = null;
+        try {
+            this.take(answer);
+        } finally {
+            for (const again of late) again();
+        }
+    }
+
+    /** Take what `jobs` answered. */
+    private take(answer: CoreAnswer): void {
         if (answer.gone) return;
         if (!answer.ok) {
             // An engine from before jobs ran beside the patch: it says no news.
@@ -187,11 +263,14 @@ export class CoreJobs {
         const at = now();
         const heard = new Map<string, Job>();
         this.held.clear();
+        this.latched.clear();
         for (const line of answer.lines) {
             const [node, amount, word] = line.rest.split(' ');
             if (!node) continue;
             const was = this.jobs.get(node);
-            if (line.head === 'waiting' && amount === 'press') {
+            if (line.head === 'live') {
+                this.latched.add(node);
+            } else if (line.head === 'waiting' && amount === 'press') {
                 this.held.add(node);
             } else if (line.head === 'waiting') {
                 heard.set(node, { phase: 'waiting', since: was?.phase === 'waiting' ? was.since : at, amount: 0, word: null });
@@ -204,7 +283,16 @@ export class CoreJobs {
         this.changed(true);
     }
 
-    private hear(node: string, news: JobNews): void {
+    private latch(node: string, on: boolean): void {
+        this.asking?.push(() => this.latch(node, on));
+        if (this.latched.has(node) === on) return;
+        if (on) this.latched.add(node);
+        else this.latched.delete(node);
+        this.changed();
+    }
+
+    private hear(node: string, news: JobNews, again = false): void {
+        this.asking?.push(() => this.hear(node, news, true));
         const at = now();
         const was = this.jobs.get(node);
         const press = news.what === 'waiting' && news.waits === 'press';
@@ -231,7 +319,8 @@ export class CoreJobs {
                 this.jobs.delete(node);
         }
         this.changed(true);
-        if (news.what === 'done' || news.what === 'failed' || news.what === 'stopped') {
+        // Said again after an answer to `jobs`: its end was told already.
+        if (!again && (news.what === 'done' || news.what === 'failed' || news.what === 'stopped')) {
             for (const end of this.ends) end(node, news.what);
         }
     }

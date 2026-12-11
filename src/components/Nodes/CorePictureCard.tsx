@@ -6,14 +6,20 @@
  *   Empty, the frame shows a glyph.
  * - One field for the words and Make. Typing runs nothing; Enter or Make sets
  *   `prompt` (and the shape chosen, in the same step of undo), then presses
- *   (`make <node>`): a kind that costs a run runs only when pressed, and an
- *   undo or a change upstream runs nothing (a kept picture still answers at
- *   once). When the picture is for these inputs already, Make bumps `take`
- *   (or `seed`) and presses again, for another take. An engine from before
- *   presses runs a job when its inputs change, so there Make only edits.
- *   Shift+Enter is a new line. Waiting for a press is a resting state: the
- *   picture stays, Make is ready, and the takes strip rings no take while
- *   the inputs are not those of a take.
+ *   (`make <node>`): a worker's job runs only when pressed, and an undo or a
+ *   change upstream runs nothing (a kept picture still answers at once). The
+ *   edit and the press go out together (the binding's `press`, right behind
+ *   the edit), and the press flows on to every generator downstream. When the
+ *   picture is for these inputs already (and nothing downstream began), Make
+ *   bumps `take` (or `seed`) and presses again, for another take. An engine
+ *   from before presses runs a job when its inputs change, so there Make only
+ *   edits. Shift+Enter is a new line. Waiting for a press is a resting state:
+ *   the last picture stays, slightly dimmed (no text, no mark), Make is the
+ *   ready control, and the takes strip rings no take while the inputs are not
+ *   those of a take.
+ * - Live: a small latch at Make's end (`live <node> on|off`, this machine's
+ *   own choice). Latched, its tint says so, and the engine makes a new picture
+ *   by itself once the inputs stay still a moment.
  * - While the job runs: a soft wash over the picture and one pill with the
  *   worker's word (`asking`, `making`) beside the seconds, or "Queued" while
  *   it waits for its kind's worker. An engine that runs jobs beside the patch
@@ -107,6 +113,9 @@ const SHAPE_HINTS = { square: HINTS.pictureSquare, wide: HINTS.pictureWide, tall
 
 /** Stop: a filled square, the one glyph every player knows. */
 const STOP_GLYPH = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor" /></svg>;
+
+/** Live: a small bolt, the generator answering as fast as the hands move. */
+const LIVE_GLYPH = svg(<path d="M9 1.8L3.8 9h3.8l-.8 5.2L12.2 7H8.4L9 1.8z" />, 12);
 
 const MORE_GLYPH = svg(<><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" /><path d="M5.5 3v3M10.5 6.5v3M7 10v3" /></>);
 
@@ -439,16 +448,21 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         };
         void run(async () => {
             if (live !== true || !jobs) return edit ? edit() : anotherTake();
-            // The edit, then one press: a kind that costs a run runs only when pressed.
-            if (edit && !(await edit())) return false;
-            const pressed = await jobs.make(node.id);
+            // The edit and one press go out together (the press right behind the edit): a worker's job runs only when pressed,
+            // here and downstream of this node.
+            const editing = edit ? edit() : Promise.resolve(true);
+            const pressed = await jobs.make(node.id, () => binding.press(node.id));
+            const edited = await editing;
             // An engine from before presses ran the job when its inputs changed.
             const unknown = pressed.outcome === 'refused' && pressed.answer.reasons.some((why) => why.startsWith("unknown request 'make'"));
-            if (unknown) return edit ? true : anotherTake();
-            if (edit || pressed.outcome !== 'done') return pressed.outcome !== 'refused' && pressed.outcome !== 'gone';
+            if (unknown) return edit ? edited : anotherTake();
+            if (!edited) return false;
+            // Something downstream began: the press was for it, not for another take here.
+            const elsewhere = pressed.reached.some((each) => each.node !== node.id && each.outcome !== 'done' && each.outcome !== 'running');
+            if (edit || pressed.outcome !== 'done' || elsewhere) return pressed.outcome !== 'refused' && pressed.outcome !== 'gone';
             // The picture is for these inputs already: another take, pressed.
             if (!(await anotherTake())) return false;
-            const again = await jobs.make(node.id);
+            const again = await jobs.make(node.id, () => binding.press(node.id));
             return again.outcome !== 'refused' && again.outcome !== 'gone';
         });
     };
@@ -491,6 +505,15 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     const showSaid = said && said.trim() ? said : null;
 
     const makeReady = Boolean(binding) && !busy && hasWords;
+    // Behind: its inputs changed and nothing kept answers them. The last picture stays, quietly dimmed, until it is made.
+    const behind = live === true && !busy && Boolean(jobs?.waitsForPress(node.id));
+    // Live: the engine makes it by itself once its inputs stay still a moment. This machine's own choice.
+    const latched = live === true && Boolean(jobs?.isLive(node.id));
+    const canLatch = live === true && Boolean(jobs) && generator.job && Boolean(kind.worker);
+    const toggleLive = () => {
+        if (!jobs) return;
+        void jobs.setLive(node.id, !latched);
+    };
 
     // ---- references: dropped, pasted or chosen photos, and slots taken away
     const [pending, setPending] = useState<SlotPending>(null);
@@ -594,7 +617,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         }}
     >
         <div className="core-picture-card__row">
-        <div className="core-picture-card__frame" style={{ aspectRatio: `${frameRatio}`, '--picture-ratio': frameRatio } as CSSProperties} data-busy={busy || undefined}>
+        <div className="core-picture-card__frame" style={{ aspectRatio: `${frameRatio}`, '--picture-ratio': frameRatio } as CSSProperties} data-busy={busy || undefined} data-behind={behind && picture ? true : undefined}>
             {picture
                 ? <Hint hint={showSaid}><span className="core-picture-card__picture" tabIndex={showSaid ? 0 : undefined}><PictureCanvas picture={picture} label={showSaid ?? (prompt || 'Picture')} /></span></Hint>
                 : <div className="core-picture-card__empty"><EmptyCue glyph={EMPTY_GLYPH} words={HINTS.pictureEmpty}>{null}</EmptyCue></div>}
@@ -665,27 +688,41 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                 />
             </Hint>
             {/* Not ready, it stays focusable (aria-disabled), so a keyboard user hears why. */}
-            {canStop
-                ? <Button
-                    variant="secondary"
-                    className="core-picture-card__make core-picture-card__make--stop"
-                    hint={HINTS.pictureStop}
-                    aria-label={HINTS.pictureStop.hint}
-                    onClick={stop}
-                    data-picture-stop
+            <div className="core-picture-card__make-group" data-live={latched || undefined}>
+                {canStop
+                    ? <Button
+                        variant="secondary"
+                        className="core-picture-card__make core-picture-card__make--stop"
+                        hint={HINTS.pictureStop}
+                        aria-label={HINTS.pictureStop.hint}
+                        onClick={stop}
+                        data-picture-stop
+                    >
+                        {STOP_GLYPH}
+                    </Button>
+                    : <Button
+                        variant="primary"
+                        className="core-picture-card__make"
+                        hint={busy ? HINTS.pictureBusy : hasWords ? HINTS.pictureMake : HINTS.pictureNoWords}
+                        aria-disabled={!makeReady}
+                        onClick={make}
+                        data-picture-make
+                        data-picture-behind={behind || undefined}
+                    >
+                        Make
+                    </Button>}
+                {canLatch && <IconButton
+                    className="core-picture-card__live"
+                    label={HINTS.pictureLive.hint}
+                    hint={latched ? HINTS.pictureLiveOn : HINTS.pictureLive}
+                    active={latched}
+                    aria-pressed={latched}
+                    onClick={toggleLive}
+                    data-picture-live
                 >
-                    {STOP_GLYPH}
-                </Button>
-                : <Button
-                    variant="primary"
-                    className="core-picture-card__make"
-                    hint={busy ? HINTS.pictureBusy : hasWords ? HINTS.pictureMake : HINTS.pictureNoWords}
-                    aria-disabled={!makeReady}
-                    onClick={make}
-                    data-picture-make
-                >
-                    Make
-                </Button>}
+                    {LIVE_GLYPH}
+                </IconButton>}
+            </div>
         </div>
         <PictureTools
             node={node}
