@@ -16,11 +16,15 @@ export function ExportHost() {
     // Mounted from the first open on, so that closing it is as before.
     const [wanted, setWanted] = useState(false);
     useEffect(() => {
+        // Only a head start: if it fails (a reload or a lost network cuts it
+        // short), nothing is wrong yet. The first open imports it again, and
+        // that is where a failure is the page's to report.
+        const warm = () => void loadExportDialog().catch(() => {});
         if (typeof window.requestIdleCallback !== 'function') {
-            const timer = window.setTimeout(() => void loadExportDialog(), 2_000);
+            const timer = window.setTimeout(warm, 2_000);
             return () => window.clearTimeout(timer);
         }
-        const idle = window.requestIdleCallback(() => void loadExportDialog(), { timeout: 10_000 });
+        const idle = window.requestIdleCallback(warm, { timeout: 10_000 });
         return () => window.cancelIdleCallback(idle);
     }, []);
     const arrangement = useArrangementStore((state) => state.arrangement);

@@ -260,9 +260,10 @@ export function AppMenuBar() {
         return () => { live = false; };
     }, [desktopCore, servedPatch, engineState]);
     // The browser export opens a folder picker, which must come within the
-    // click's gesture: have its module in hand before the click.
+    // click's gesture: have its module in hand before the click. A head start
+    // that fails is no error yet: the export imports it again, and says so.
     useEffect(() => {
-        if (coreMode && !desktopCore) void import('../../core/coreExport');
+        if (coreMode && !desktopCore) void import('../../core/coreExport').catch(() => {});
     }, [coreMode, desktopCore]);
 
     // Continuous sources (loopers). The transport GESTURE plays the song when one
