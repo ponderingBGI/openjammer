@@ -75,9 +75,8 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         ui: 'react', // KeyboardVisualNode (schematic switch)
         defaultPorts: [
             // The three ROW bundles + the PEDAL — and nothing else. These are what
-            // a rig plugs into an instrument: `resolveKeyboardNotes` /
-            // `connectionActivity` resolve a keyboard's source port for row N by
-            // NAME ("Row N"), and the pedal by the id `pedal`.
+            // a rig plugs into an instrument: a rig names a keyboard's source
+            // port for row N by NAME ("Row N"), and the pedal by the id `pedal`.
             //
             // There is deliberately NO port per key. This node used to advertise
             // 31 of them; a cable from one connected, drew a socket row on the

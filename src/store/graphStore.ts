@@ -52,7 +52,7 @@ export function migrateNodePorts(node: GraphNode): GraphNode {
         .filter(port => !(node.type === 'looper' && port.id === 'sample-out'))
         // A TOP-LEVEL `keyboard-visual` used to advertise one output per key. Those
         // ports connected, drew a socket and routed nothing (only `Row 1..3` / `pedal`
-        // are resolved by `resolveKeyboardNotes` and `getConnectionsForRow`), so they
+        // were ever resolved), so they
         // are gone from the registry — drop them from saved sessions too, and the
         // cables that lied get dropped with them by `connectionPortsExist`. The MIRROR
         // inside a `keyboard` container keeps its per-key ports: those are really wired
