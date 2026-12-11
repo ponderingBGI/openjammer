@@ -12,34 +12,38 @@
  * They sit above the generic face's dials. The old keyboard and sampler faces
  * are bound to the old engine's keyboard modes and buffers, so what is reused
  * is what they are drawn with: `KeyTile` keys, the sampler's slot and its
- * `WaveformView` clip card. Notes go out as `note` requests (`coreKeys`), not
+ * `WaveformView` clip card, with the old clip editor's crop handles. A
+ * `keys.in` shows its number key (modes 1 to 9, `keysModes.ts`). Notes go out as `note` requests (`coreKeys`), not
  * as edits; a sample goes to the engine as a blob and the input names it.
  */
 
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { EmptyCue } from './EmptyCue';
 import { HINTS } from '../../hints';
-import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, KeyTile, List, ListRow, Meter, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, Kbd, KeyTile, List, ListRow, Meter, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, looperMute } from '../../core/liveFaces';
 import type { GraphNode } from '../../engine/types';
-import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY } from '../../core/coreKeys';
+import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY, PLAYABLE_KINDS } from '../../core/coreKeys';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
-import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, CORE_KIND_KEY, isBlobConstant } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, type SampleLoad } from '../../core/coreSamples';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
+import { useAudioStore } from '../../store/audioStore';
 import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
 import { changeAudio, listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { formatDb, meterScale } from '../../utils/meterScale';
 import { ControllerPanel } from './CoreControllerPanel';
 import { SamplerPanel } from './CoreSamplerPanel';
 import { VoicePicker } from './CoreVoicePicker';
+import { SampleCrop } from './CoreSampleCrop';
+import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
 import './RecorderNode.css';
 import './MicrophoneNode.css';
@@ -116,12 +120,26 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
     const octave = useCoreKeys((state) => state.octave);
     const midi = useCoreKeys((state) => state.midi[node.id]);
     const midiProblem = useCoreKeys((state) => state.midiProblem[node.id]);
-    const live = playing || (selected && kind === 'keys.in');
+    // Its number key (`keysModes.ts`), and whether that mode is the one on.
+    const number = useCoreKeys((state) => (kind === 'keys.in' ? state.modes.get(node.id) : undefined));
+    const mode = useAudioStore((state) => state.currentMode);
+    const moded = number !== undefined && mode === number;
+    // Play pressed on another node that can play takes the keys first (`playedNode`).
+    const played = useCoreKeys((state) => state.playing);
+    const elsewhere = useGraphStore((state) => {
+        if (played === null || played === node.id) return false;
+        const other = state.nodes.get(played)?.data as Record<string, unknown> | undefined;
+        return PLAYABLE_KINDS.has(String(other?.[CORE_KIND_KEY] ?? ''));
+    });
+    const live = playing || (!elsewhere && (moded || (mode === 1 && selected && kind === 'keys.in')));
     // In a page, a midi.in plays what the browser's devices play once MIDI is pressed.
     const page = inWebCore();
     const state = live ? `Keys play · octave ${octave >= 0 ? '+' : ''}${octave}` : kind === 'keys.in' || page ? 'Choose it to play' : 'Plays its devices';
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         <div className="core-play__bar">
+            {number !== undefined && <Hint {...HINTS.keysMode} keys={String(number)}>
+                <Kbd custom={moded} className={`core-play__mode${moded ? ' is-on' : ''}`} aria-label={`${node.id} number key ${number}`} data-core-keys-mode={number}>{number}</Kbd>
+            </Hint>}
             <Button
                 variant={playing ? 'primary' : 'secondary'}
                 aria-pressed={playing}
@@ -426,9 +444,23 @@ export function LooperPanel({ node }: { node: GraphNode }) {
     </div>;
 }
 
-/** `audio.sample`: the sample it plays, a well to drop or choose another, and a missing one supplied. */
+/** A number input of a node, or its default when it has none. */
+function numberOf(node: GraphNode, port: string, fallback: number): number {
+    const value = Number((node.data as Record<string, unknown>)[port]);
+    return Number.isFinite(value) ? value : fallback;
+}
+
+/** `audio.sample`: the sample it plays and its crop, a well to drop or choose another, and a missing one supplied. */
 export function SamplePanel({ node }: { node: GraphNode }) {
     const binding = useCoreRuntime((state) => state.binding);
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const crop: Crop = { start: numberOf(node, 'start', 0), end: numberOf(node, 'end', 1) };
+    const driven = ((node.data as Record<string, unknown>).coreDriven ?? {}) as Record<string, string>;
+    // The edges that moved, in one edit, so one undo puts the crop back.
+    const setCrop = (next: Crop) => updateNodeData<NodeData>(node.id, {
+        ...(next.start !== crop.start ? { start: next.start } : {}),
+        ...(next.end !== crop.end ? { end: next.end } : {}),
+    });
     const constant = String((node.data as Record<string, unknown>).sample ?? '');
     const ref = parseBlobRef(constant);
     const missing = useCoreLive((state) => (ref ? state.missing.get(ref.hash) : undefined));
@@ -486,11 +518,12 @@ export function SamplePanel({ node }: { node: GraphNode }) {
             {shown && !missing ? (
                 <>
                     <Hint {...HINTS.samplerDrop} describe={false}><WaveformView
-                        className="sampler-clip"
+                        className={`sampler-clip${isCropped(crop) ? ' core-sample__clip--cropped' : ''}`}
                         peaks={shown.peaks}
-                        durationLabel={`${shown.seconds.toFixed(2)} s`}
+                        durationLabel={`${(shown.seconds * Math.max(0, crop.end - crop.start)).toFixed(2)} s`}
                         name={ref?.name || 'sample'}
                         dropTarget={over}
+                        overlay={<SampleCrop crop={crop} onCrop={setCrop} label={node.id} driven={{ start: driven.start, end: driven.end }} />}
                     /></Hint>
                     {/* Dropping is not the only way: a key reaches the picker too. */}
                     <Button variant="ghost" className="core-sample__replace" onClick={() => fileRef.current?.click()}>

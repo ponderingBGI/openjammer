@@ -1,5 +1,6 @@
 /**
- * A stand-in for an OpenAI-compatible images endpoint (`POST /v1/images/generations`),
+ * A stand-in for an OpenAI-compatible images endpoint (`POST /v1/images/generations`,
+ * and `POST /v1/images/edits` with pictures in, as multipart form data),
  * on 127.0.0.1, for `picture.openai` without the network: it answers as
  * `core/oj/tests/pictures.rs` has the service answer. The picture is a small
  * landscape whose colours follow the words, so two prompts give two pictures.
@@ -7,6 +8,8 @@
  * - `Authorization: Bearer sk-test` is the key it takes; any other is HTTP 401.
  * - A prompt with `credit` in it is HTTP 429 (no credit left); an empty one is HTTP 400.
  * - `delayMs` holds every answer that long, so a test can see a job running.
+ * - `keys` keeps the Authorization header of every request (`null` when it had none),
+ *   so a test sees which key went where.
  */
 
 import { createServer, type IncomingMessage, type Server } from 'node:http';
@@ -14,8 +17,10 @@ import { deflateSync } from 'node:zlib';
 
 export interface StandIn {
     url: string;
-    /** The JSON bodies it was sent, oldest first. */
+    /** The JSON bodies it was sent, oldest first; an edit as its fields, with `images` the number of pictures. */
     seen: Array<Record<string, unknown>>;
+    /** The Authorization header of every request, oldest first: `null` when it had none. */
+    keys: Array<string | null>;
     close(): Promise<void>;
 }
 
@@ -113,24 +118,41 @@ export function landscape(words: string, width: number, height: number): Uint8Ar
     return rgba;
 }
 
-function body(request: IncomingMessage): Promise<string> {
+function body(request: IncomingMessage): Promise<Buffer> {
     return new Promise((resolve) => {
-        let text = '';
-        request.on('data', (piece) => (text += String(piece)));
-        request.on('end', () => resolve(text));
+        const pieces: Buffer[] = [];
+        request.on('data', (piece: Buffer) => pieces.push(piece));
+        request.on('end', () => resolve(Buffer.concat(pieces)));
     });
+}
+
+/** The text fields of a multipart form, and how many files named `image[]` or `image` it holds.
+ *  The form is split as bytes (a file part is not text); each text field is read as UTF-8, as the worker writes it. */
+function formFields(form: Buffer): Record<string, unknown> {
+    const fields: Record<string, unknown> = { images: 0 };
+    for (const part of form.toString('latin1').split(/\r\n--[^\r\n]*/)) {
+        const named = /name="([^"]+)"(; filename="[^"]*")?/.exec(part);
+        if (!named) continue;
+        if (named[2]) fields.images = (fields.images as number) + 1;
+        else fields[named[1]!] = Buffer.from(part.slice(part.indexOf('\r\n\r\n') + 4), 'latin1').toString('utf8');
+    }
+    return fields;
 }
 
 /** Start the stand-in. Pictures are half the asked size, at most 768 px, to stay quick. */
 export async function startImagesStandIn(options: { delayMs?: number } = {}): Promise<StandIn> {
     const seen: StandIn['seen'] = [];
+    const keys: StandIn['keys'] = [];
     const server: Server = createServer(async (request, response) => {
         const send = (status: number, value: unknown) => {
             response.writeHead(status, { 'Content-Type': 'application/json', Connection: 'close' });
             response.end(JSON.stringify(value));
         };
-        if (request.method !== 'POST' || request.url !== '/v1/images/generations') return send(404, { error: { message: 'not here' } });
-        const json = JSON.parse((await body(request)) || '{}') as Record<string, unknown>;
+        keys.push(request.headers.authorization ?? null);
+        const edit = request.url === '/v1/images/edits';
+        if (request.method !== 'POST' || (request.url !== '/v1/images/generations' && !edit)) return send(404, { error: { message: 'not here' } });
+        const sent = await body(request);
+        const json = edit ? formFields(sent) : JSON.parse(sent.toString('utf8') || '{}') as Record<string, unknown>;
         seen.push(json);
         if (options.delayMs) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
         if (request.headers.authorization !== 'Bearer sk-test') return send(401, { error: { message: 'Incorrect API key provided.', type: 'invalid_request_error' } });
@@ -150,6 +172,7 @@ export async function startImagesStandIn(options: { delayMs?: number } = {}): Pr
     return {
         url: `http://127.0.0.1:${port}/v1`,
         seen,
+        keys,
         close: () => new Promise((resolve) => {
             server.closeAllConnections?.();
             server.close(() => resolve());

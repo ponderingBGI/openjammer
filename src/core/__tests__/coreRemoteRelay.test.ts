@@ -109,6 +109,16 @@ describe('what the other page may send', () => {
         expect(readPeerMessage('layout stamped 1.0@b - live gen on').ok).toBe(false);
     });
 
+    it('never passes on a workflow import: only this side\'s person adds a kind beside the patch', () => {
+        const hash = 'a'.repeat(64);
+        for (const line of [`workflow add ${hash}`, 'workflow add', `workflow ${hash}`, ` workflow add ${hash}`, `workflow\tadd ${hash}`]) {
+            expect(readPeerMessage(line).ok, line).toBe(false);
+        }
+        expect(readPeerMessage(`workflow add ${hash}`)).toEqual({ ok: false, reason: 'not-allowed' });
+        expect(readPeerMessage(`stamped 1.0@b - workflow add ${hash}`).ok).toBe(false);
+        expect(readPeerMessage(`layout stamped 1.0@b - workflow add ${hash}`).ok).toBe(false);
+    });
+
     it('takes an edit only with its stamp, and says it to the engine as a merge', () => {
         for (const text of [NODE, SET, WIRE, `1764753600003.0@anna ${STAMP} del osc`, `1.0@b - unset osc.level`, `1.0@b - unwire osc.freq`, `1.0@b ${STAMP} kind osc audio.sine`]) {
             const read = readPeerMessage(`stamped ${text}`);

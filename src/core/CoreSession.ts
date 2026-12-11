@@ -304,6 +304,8 @@ const ANSWER_HEADS = new Set([
     'stored', 'keeping', 'binding',
     // `who` answers with this client's number first.
     'you',
+    // `workflow add` answers `workflow <name>`, `workflow binds ...` and `workflow note "..."`.
+    'workflow',
     // `song sound <hash>` answers what the song says of a sound kept beside the patch.
     'sound',
     // `render` answers with the render's number, `render cancel` with the one it stops.
@@ -981,10 +983,18 @@ export class CoreSession {
             const answer = await sent[at]!;
             if (!answer.ok && !answer.gone) {
                 // The lines asked for after it were heard too: what of them was taken is taken back with the rest.
+                let lost: CoreAnswer | null = null;
                 for (let later = at + 1; later < sent.length; later++) {
                     const heard = await sent[later]!;
                     if (heard.ok) steps.push({ line: lines[later]!, undo: undoOfLine(lines[later]!, heard) });
+                    else if (heard.gone) lost ??= heard;
                 }
+                // Gone while they were read: nothing can be taken back, and a line asked for and not answered may have been taken.
+                if (lost && (steps.length || !lost.unsent)) {
+                    const reasons = answer.reasons.length ? answer.reasons : [`the engine refused: ${line}`];
+                    return { ok: false, undo: back(), reasons: [...reasons, 'the connection to the engine went away while the edit was being asked for'], gone: true, unknown: true, took: steps.map((step) => step.line) };
+                }
+                if (lost) return refused(answer.reasons.length ? answer.reasons : [`the engine refused: ${line}`], true);
             }
             if (answer.gone && (steps.length || !answer.unsent)) {
                 // Asked for, and gone before the answer: what was taken stays taken.

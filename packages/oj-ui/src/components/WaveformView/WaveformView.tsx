@@ -20,6 +20,8 @@ export interface WaveformViewProps extends Omit<HTMLAttributes<HTMLDivElement>, 
     dropTarget?: boolean;
     /** Whether the card is HTML5-draggable (native drag for library drops). */
     draggable?: boolean;
+    /** Drawn over the trace, in its box: a crop's handles, say. */
+    overlay?: ReactNode;
 }
 
 /**
@@ -38,6 +40,7 @@ export function WaveformView({
     dragging = false,
     dropTarget = false,
     draggable = false,
+    overlay,
     className,
     title,
     ...rest
@@ -64,6 +67,7 @@ export function WaveformView({
                         showCenterLine
                         height={40}
                     />
+                    {overlay}
                     {cropped ? (
                         <span className="oj-waveform-view__crop" aria-label="Cropped region">
                             Cropped

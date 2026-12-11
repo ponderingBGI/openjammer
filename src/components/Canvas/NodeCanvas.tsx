@@ -39,6 +39,7 @@ const WaveformEditorModal = lazy(() =>
 );
 import { PresenceOverlay } from '../Collab/PresenceOverlay';
 import { registerBindingSet } from '../../keymap/registry';
+import { runHistory } from '../../keymap/history';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { useCollabStore } from '../../store/collabStore';
 import { useCorePresence } from '../../core/corePresenceStore';
@@ -158,8 +159,6 @@ export function NodeCanvas() {
     const clearSelection = useGraphStore((s) => s.clearSelection);
     const deleteSelected = useGraphStore((s) => s.deleteSelected);
     const selectNodesInRect = useGraphStore((s) => s.selectNodesInRect);
-    const undo = useGraphStore((s) => s.undo);
-    const redo = useGraphStore((s) => s.redo);
     const copySelected = useGraphStore((s) => s.copySelected);
     const pasteClipboard = useGraphStore((s) => s.pasteClipboard);
     const duplicateSelected = useGraphStore((s) => s.duplicateSelected);
@@ -682,11 +681,17 @@ export function NodeCanvas() {
             e.preventDefault();
             const binding = useCoreRuntime.getState().binding;
             const dropPhotos = coreParts()?.dropPhotosOnCanvas;
-            if (!binding || !dropPhotos) return;
+            const dropWorkflows = coreParts()?.dropWorkflowsOnCanvas;
+            if (!binding || !dropPhotos || !dropWorkflows) return;
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
             // The level the photos were let go at, with where: the canvas may show another by the time they are sent.
             const holder = useCanvasNavigationStore.getState().currentViewNodeId;
-            const { ids } = await dropPhotos(binding, e.dataTransfer.files, at, holder);
+            // The list goes when the drop event ends: what was dropped is kept here first.
+            const files = Array.from(e.dataTransfer.files);
+            // A ComfyUI workflow (API format, a JSON file) becomes a ComfyUI card that runs it; photos a Photo node each, below it.
+            const workflows = await dropWorkflows(binding, files, at, holder);
+            const photos = await dropPhotos(binding, files, workflows.ids.length ? { x: at.x, y: at.y + workflows.ids.length * 320 } : at, holder);
+            const ids = [...workflows.ids, ...photos.ids];
             if (ids.length && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
             return;
         }
@@ -923,17 +928,8 @@ export function NodeCanvas() {
              * onto a bare key — the mode gate is what keeps that rebinding safe.
              */
             if (COMMAND_ACTIONS.has(actionId ?? '') && (e.ctrlKey || e.metaKey || currentMode === 1)) {
-                if (actionId === 'edit.undo') {
-                    e.preventDefault();
-                    undo();
-                    return;
-                }
-
-                if (actionId === 'edit.redo') {
-                    e.preventDefault();
-                    redo();
-                    return;
-                }
+                // History is the same handler Studio binds (`keymap/history.ts`).
+                if (runHistory(actionId ?? '', e, true)) return;
 
                 // The four clipboard/selection verbs run the SAME functions the
                 // right-click menu runs — one body each, two routes (HA-26).
@@ -1334,7 +1330,7 @@ export function NodeCanvas() {
             window.removeEventListener('keyup', handleKeyUp);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: ROW_KEYS (recreated each render), contextMenu/selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
-    }, [deleteSelected, toggleGhostMode, undo, redo, startConnecting, setCurrentMode, enterNode, exitToParent, allNodes, currentViewNodeId, copySelected, pasteClipboard, duplicateSelected, selectedClipIds, removeClip]);
+    }, [deleteSelected, toggleGhostMode, startConnecting, setCurrentMode, enterNode, exitToParent, allNodes, currentViewNodeId, copySelected, pasteClipboard, duplicateSelected, selectedClipIds, removeClip]);
 
     // Collaboration presence (U23): publish current view level + node selection
     // whenever they change. No-op when no session is active.

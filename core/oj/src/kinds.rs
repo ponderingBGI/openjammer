@@ -1108,6 +1108,20 @@ impl Library {
                     needs.join(","),
                     allowed.contains(id)
                 );
+                // The workflows in its folder and the names each says, so
+                // that a page shows only the inputs a workflow takes.
+                let workflows = found.dir.as_deref().map(crate::comfyui::workflows_of);
+                if let Some(workflows) = workflows.filter(|w| !w.is_empty()) {
+                    let each = workflows.iter().map(|(name, says)| {
+                        let says: Vec<String> = says.iter().map(|s| quote(s)).collect();
+                        format!("{}:[{}]", quote(name), says.join(","))
+                    });
+                    let _ = write!(
+                        more,
+                        ",\"workflows\":{{{}}}",
+                        each.collect::<Vec<_>>().join(",")
+                    );
+                }
             }
             let ours = match &found.dir {
                 Some(dir) => dir.starts_with(&shipped),

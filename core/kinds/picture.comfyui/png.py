@@ -18,21 +18,31 @@ class NotPicture(Exception):
     """The bytes are not a PNG this decoder reads."""
 
 
+# The largest picture read: a damaged or hostile file fails with a line
+# instead of filling the worker's memory.
+LONGEST_SIDE = 8192
+MOST_PIXELS = 1 << 24
+
+
 def decode(data):
-    """Read a PNG file into (width, height, RGBA bytes)."""
+    """Read a PNG file into (width, height, RGBA bytes). It is held to one
+    header, which comes first, to a size read here, and to pixels that
+    unpack to exactly what that header says, unpacked no further than that."""
     if not data.startswith(SIGNATURE):
         kind = "a JPEG" if data[:3] == b"\xff\xd8\xff" else (
             "a WebP" if data[8:12] == b"WEBP" else "not a PNG")
         raise NotPicture(f"the picture it sent is {kind} ({len(data)} bytes)")
-    at, idat, palette, alpha, head = 8, [], b"", b"", None
+    at, idat, palette, alpha, heads = 8, [], b"", b"", []
     while at + 8 <= len(data):
         length, name = struct.unpack(">I4s", data[at:at + 8])
         body = data[at + 8:at + 8 + length]
         if len(body) != length:
             raise NotPicture("the PNG is cut short")
+        if not heads and name != b"IHDR":
+            raise NotPicture("the PNG does not start with its header")
         at += 12 + length
         if name == b"IHDR":
-            head = struct.unpack(">IIBBBBB", body[:13])
+            heads.append(body)
         elif name == b"PLTE":
             palette = body
         elif name == b"tRNS":
@@ -41,27 +51,42 @@ def decode(data):
             idat.append(body)
         elif name == b"IEND":
             break
-    if head is None:
+    if not heads:
         raise NotPicture("the PNG has no header")
-    width, height, depth, colour, _, _, interlace = head
+    if len(heads) > 1:
+        raise NotPicture("the PNG has more than one header")
+    if len(heads[0]) != 13:
+        raise NotPicture("the PNG's header is damaged")
+    width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", heads[0])
+    if width == 0 or height == 0 or width > LONGEST_SIDE or height > LONGEST_SIDE \
+            or width * height > MOST_PIXELS:
+        raise NotPicture(f"a PNG of {width} by {height} is not read here: at most "
+                         f"{LONGEST_SIDE} pixels a side and {MOST_PIXELS >> 20} megapixels")
     if colour not in CHANNELS or depth not in (8, 16) or (colour == 3 and depth != 8):
         raise NotPicture(f"PNGs of {depth} bits in colour type {colour} are not read here")
     if interlace:
         raise NotPicture("interlaced PNGs are not read here")
-    if width == 0 or height == 0 or width * height > 1 << 26:
-        raise NotPicture(f"a PNG of {width} by {height} is not read here")
-    try:
-        raw = zlib.decompress(b"".join(idat))
-    except zlib.error as e:
-        raise NotPicture(f"the PNG's pixels are damaged ({e})")
     step = CHANNELS[colour] * depth // 8
     stride = width * step
-    if len(raw) < height * (stride + 1):
+    size = height * (stride + 1)
+    unpack = zlib.decompressobj()
+    try:
+        raw = unpack.decompress(b"".join(idat), size + 1)
+    except zlib.error as e:
+        raise NotPicture(f"the PNG's pixels are damaged ({e})")
+    if len(raw) > size:
+        raise NotPicture("the PNG's pixels unpack to more than its header says")
+    if len(raw) < size or not unpack.eof:
         raise NotPicture("the PNG has fewer pixels than its header says")
-    rows = unfilter(raw, height, stride, step)
-    if depth == 16:
-        rows = rows[0::2]  # the high byte of each sample
-    return width, height, to_rgba(rows, colour, palette, alpha)
+    try:
+        rows = unfilter(raw, height, stride, step)
+        if depth == 16:
+            rows = rows[0::2]  # the high byte of each sample
+        return width, height, to_rgba(rows, colour, palette, alpha)
+    except NotPicture:
+        raise
+    except Exception:
+        raise NotPicture("the PNG is damaged")
 
 
 def unfilter(raw, height, stride, step):

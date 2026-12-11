@@ -22,6 +22,7 @@ import { parseSoundLine } from './coreSong';
 import { firstTransport } from './coreTransport';
 import { parseConst, type CoreDoc } from './protocol';
 import { positionOf } from './projection';
+import { keysModes } from './keysModes';
 import { useGraphStore } from '../store/graphStore';
 
 /** How far to the right of what a patch shows an import lands. */
@@ -75,7 +76,7 @@ export async function planImport(binding: CoreGraphBinding, json: unknown, sampl
     const at = shown.length ? { x: Math.max(...shown.map((p) => p.x)) + 260 + GAP, y: Math.min(...shown.map((p) => p.y)) } : undefined;
     // The song the patch has, as the engine says it now: the old song joins it.
     const song = (await binding.session.loadSong()) ?? binding.session.song;
-    const made = await importOldProject(json, model.kinds, { taken, ...(at ? { at } : {}), sample, sound, song, transport: patchTransport(model.patch) });
+    const made = await importOldProject(json, model.kinds, { taken, keysTaken: keysModes(model).values(), ...(at ? { at } : {}), sample, sound, song, transport: patchTransport(model.patch) });
     return { ...made, report: { ...made.report, beside: at !== undefined } };
 }
 

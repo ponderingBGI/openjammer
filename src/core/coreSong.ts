@@ -925,6 +925,8 @@ export function attachCoreSong(session: CoreSession): () => void {
     const edits = new EditLog();
     /** Track nodes asked for and not made yet, to arm once they are. */
     const armWhenMade = new Map<string, 'midi' | 'audio'>();
+    /** Of those, the ones whose node came, with their arming queued. */
+    const armQueued = new Set<string>();
     /** Passes the engine recorded, waiting for their clip to be in the arrangement to get an undo step. */
     let tookWaiting: Array<{ track: string; clip: string; source: string; made: boolean }> = [];
     /** Sound sources the engine made since its last `took`: a take made the one it names only if it is among them. */
@@ -1114,12 +1116,28 @@ export function attachCoreSong(session: CoreSession): () => void {
         void session.transport(words, node);
     };
 
+    /**
+     * The lines that arm `node`, armed before it came, now that it is here,
+     * and it no longer waits; none when it does not wait or is not here. A
+     * track waits until those lines are asked for, so that a Record queued
+     * before them asks for them first (see `record`).
+     */
+    const armMade = (node: string): string[] => {
+        const as = armWhenMade.get(node);
+        if (as === undefined || session.patch.nodes.get(node)?.kind !== TRACK_KIND) return [];
+        armWhenMade.delete(node);
+        return as === 'audio' ? armAudioLines(session.patch, node, true) : armLines(session.patch, node, true);
+    };
+
     /** What the patch says of recording: the armed tracks and the click. */
     const syncRecording = () => {
-        for (const [node, as] of [...armWhenMade]) {
-            if (session.patch.nodes.get(node)?.kind !== TRACK_KIND) continue;
-            armWhenMade.delete(node);
-            patchEdit(() => (as === 'audio' ? armAudioLines(session.patch, node, true) : armLines(session.patch, node, true)));
+        for (const node of armWhenMade.keys()) {
+            if (armQueued.has(node) || session.patch.nodes.get(node)?.kind !== TRACK_KIND) continue;
+            armQueued.add(node);
+            patchEdit(() => {
+                armQueued.delete(node);
+                return armMade(node);
+            });
         }
         const state = store.getState();
         const armed = [...armedTracks(session.patch), ...[...armWhenMade.keys()].map(arrangementId)].sort();
@@ -1290,6 +1308,8 @@ export function attachCoreSong(session: CoreSession): () => void {
                 else armWhenMade.delete(node);
                 return null;
             }
+            // What is asked now is what counts, not an arm that waited for the node.
+            armWhenMade.delete(node);
             // A track that records sound is armed for it: by its recorder, or as asked.
             patchEdit(() => {
                 const audio = as === 'audio' || (as === undefined && trackRecorder(session.patch, node) !== null);
@@ -1307,6 +1327,17 @@ export function attachCoreSong(session: CoreSession): () => void {
             const generation = ++playGeneration;
             const cancelled = () => disposed || generation !== playGeneration;
             queue = queue.then(async () => {
+                if (cancelled()) return;
+                // A track armed before its node came, whose node came while
+                // this waited, is armed before the engine records: its arm,
+                // otherwise queued when the ops are next followed, would come
+                // after the take began.
+                for (const node of [...armWhenMade.keys()]) {
+                    const ops = armMade(node);
+                    if (!ops.length) continue;
+                    const armed = await session.edit(ops, undefined, { ahead: EDIT_LINES_AHEAD });
+                    if (!armed.ok && !disposed) useArrangementStore.setState({ transportError: `The patch refused: ${armed.reasons.join('; ')}` });
+                }
                 if (cancelled()) return;
                 const answer = await session.request(`record on${range}`);
                 if (!answer.ok) {

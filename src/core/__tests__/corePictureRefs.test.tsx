@@ -36,8 +36,11 @@ import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type
 import { docFromLines, type Kind } from '../protocol';
 import { SLOT_DRAG_TYPE, TAKE_DRAG_TYPE } from '../corePhotos';
 import shipped from './fixtures/kinds.json';
+import older from './fixtures/olderGenerators.json';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+/** With generators of the older shape: `my.paint` takes one picture, `my.sized` none. */
+const WITH_OLDER = new Map([...KINDS, ...(older as Kind[]).map((kind) => [kind.id, kind] as const)]);
 const H1 = 'a'.repeat(64);
 const H2 = 'b'.repeat(64);
 const pics = ['1', '2', '3', '4'].map((d) => d.repeat(64));
@@ -69,10 +72,10 @@ const session = {
 const notices = new Set<(notice: CoreNotice) => void>();
 
 function cardOf(lines: string[], id = 'gen') {
-    const model: CoreModel = { kinds: KINDS, patch: docFromLines(lines), layout: docFromLines([]) };
+    const model: CoreModel = { kinds: WITH_OLDER, patch: docFromLines(lines), layout: docFromLines([]) };
     session.patch = model.patch;
     const node = projectGraph(model, emptyOverlay()).nodes.get(id)!;
-    const kind = KINDS.get(model.patch.nodes.get(id)!.kind)!;
+    const kind = WITH_OLDER.get(model.patch.nodes.get(id)!.kind)!;
     const manifest = manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind));
     return { node, kind, manifest };
 }
@@ -157,15 +160,22 @@ describe('reference slots', () => {
     });
 
     it('a kind with one picture input gets one slot, and none once it is used; a kind with none no row', async () => {
-        await card(['node gen picture.comfyui']);
+        await card(['node gen my.paint']);
         expect(document.querySelectorAll('[data-picture-slot]')).toHaveLength(1);
         cleanup();
-        await card(['node gen picture.comfyui', 'node p picture.fill', 'wire p.picture -> gen.image']);
+        await card(['node gen my.paint', 'node p picture.fill', 'wire p.picture -> gen.image']);
         expect(slot('image')!.dataset.slotState).toBe('filled');
         expect(screen.queryByRole('button', { name: 'Add a reference' })).toBeNull();
         cleanup();
-        await card(['node gen picture.openai']);
+        await card(['node gen my.sized']);
         expect(screen.queryByRole('group', { name: 'References' })).toBeNull();
+        // ComfyUI and the images API take four, as every generator on the contract.
+        for (const id of ['picture.comfyui', 'picture.openai']) {
+            cleanup();
+            await card([`node gen ${id}`]);
+            expect(document.querySelectorAll('[data-picture-slot]'), id).toHaveLength(1);
+            expect(screen.getByRole('button', { name: 'Add a reference' })).toBeTruthy();
+        }
     });
 
     it('a wire let go over the row lands on the free slot', async () => {
@@ -203,14 +213,14 @@ describe('reference slots', () => {
     });
 
     it('takes as many photos as there are free slots, and no drop when none is free', async () => {
-        await card(['node gen picture.comfyui']);
+        await card(['node gen my.paint']);
         fireEvent.drop(document.querySelector('[data-picture-card="gen"]')!, { dataTransfer: { types: ['Files'], files: [photo('a.png'), photo('b.png')], getData: () => '' } });
         await vi.waitFor(() => expect(flows.addReference).toHaveBeenCalledTimes(1));
         await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
         expect(flows.addReference).toHaveBeenCalledTimes(1);
         cleanup();
         flows.addReference.mockClear();
-        await card(['node gen picture.comfyui', 'node p picture.fill', 'wire p.picture -> gen.image']);
+        await card(['node gen my.paint', 'node p picture.fill', 'wire p.picture -> gen.image']);
         const root = document.querySelector<HTMLElement>('[data-picture-card="gen"]')!;
         const over = fireEvent.dragOver(root, { dataTransfer: { types: ['Files'], files: [] } });
         // Not taken: the canvas under it may have it (a Photo node).

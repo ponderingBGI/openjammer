@@ -1,9 +1,13 @@
 /// Where the sample is being played, in frames of the file, and whether it
-/// is playing.
+/// is playing: 0 still, 1 playing, 2 triggered before its bytes came.
 pub struct State {
     at: f64,
     playing: u32,
 }
+
+/// A trigger that came before the bytes: it starts at the crop when they
+/// come.
+const WAITING: u32 = 2;
 
 /// What the header of a WAV file says about its sound.
 struct Wav {
@@ -98,6 +102,13 @@ impl Wav {
     }
 }
 
+/// The frames `start` to `end` mark, as parts of `frames`, the end not
+/// played.
+fn crop(frames: usize, start: f32, end: f32) -> (usize, usize) {
+    let at = |part: f32| ((part.clamp(0.0, 1.0) as f64 * frames as f64 + 0.5) as usize).min(frames);
+    (at(start), at(end))
+}
+
 pub fn process(state: &mut State, p: &Ports) {
     let bytes = p.bytes(IN_SAMPLE);
     let found = wav(bytes);
@@ -108,13 +119,33 @@ pub fn process(state: &mut State, p: &Ports) {
         Some(wav) => wav.rate as f64 / p.sample_rate as f64 * p.value(IN_SPEED) as f64,
         None => 0.0,
     };
+    // The part that plays, in frames of the file: `start` to `end` as parts
+    // of its length. An end at or before the start plays nothing.
+    let (first, last) = match &found {
+        Some(wav) => crop(wav.frames, p.value(IN_START), p.value(IN_END)),
+        None => (0, 0),
+    };
+    // Bytes that come after a trigger play from the crop's start.
+    if found.is_some() && state.playing == WAITING {
+        state.at = first as f64;
+        state.playing = u32::from(first < last);
+    }
     let mut next = 0;
     for frame in 0..p.frames {
-        // A trigger starts the sample again on its own frame.
+        // A trigger starts the sample again on its own frame; without bytes
+        // it waits for them.
         while next < events.len() && events[next].frame as usize <= frame {
-            state.at = 0.0;
-            state.playing = 1;
+            state.at = first as f64;
+            state.playing = match found {
+                Some(_) => u32::from(first < last),
+                None => WAITING,
+            };
             next += 1;
+        }
+        // An end moved before where it plays stops it before a frame past
+        // the end is heard.
+        if state.playing == 1 && found.is_some() && state.at >= last as f64 {
+            state.playing = 0;
         }
         let Some(wav) = found.as_ref().filter(|_| state.playing == 1) else {
             for channel in 0..wide {
@@ -124,9 +155,10 @@ pub fn process(state: &mut State, p: &Ports) {
         };
         let whole = state.at as usize;
         let part = (state.at - whole as f64) as f32;
+        // Nothing past the end of the part is heard, even between two frames.
         let read = |channel: usize| {
             let a = wav.sample(bytes, whole, channel);
-            if part == 0.0 {
+            if part == 0.0 || whole + 1 >= last {
                 return a;
             }
             a + (wav.sample(bytes, whole + 1, channel) - a) * part
@@ -143,7 +175,7 @@ pub fn process(state: &mut State, p: &Ports) {
             }
         }
         state.at += step;
-        if state.at >= wav.frames as f64 {
+        if state.at >= last as f64 {
             state.playing = 0;
         }
     }

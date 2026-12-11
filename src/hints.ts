@@ -59,6 +59,10 @@ export const HINTS = {
     samplerRoot: { hint: 'Root note', explain: 'The key that plays the sample at its own pitch. Scroll a semitone, click to type a MIDI number; -1 leaves it to the file.' },
     samplerClip: { hint: 'Drag to copy', explain: 'Drag onto the canvas, a track or another sampler. Drop another file here to replace it.' },
     samplerDrop: { hint: 'Drop to replace', explain: 'Drop another file here to play it instead.' },
+    keysMode: { hint: 'Its number key', explain: 'Press it to play this keyboard from anywhere; 1 or Esc lets go. While playing, Shift and a number changes keyboard.' },
+    cropStart: { hint: 'Start', explain: 'Drag to where the sample starts playing.' },
+    cropEnd: { hint: 'End', explain: 'Drag to where the sample stops.' },
+    cropWired: { hint: 'Wired', explain: 'A wire sets this edge. Unwire it to drag it.' },
     samplerEmpty: { hint: 'Choose or drop', explain: 'Choose a file, or drop a file, a take or a library sample here.' },
     samplerMissing: { hint: 'Not on this computer', explain: 'Its bytes are not here: drop the file or choose it.' },
     samplerNoSamples: { hint: 'No samples yet', explain: 'Add samples in View > Library, or drop a file on the sampler.' },
@@ -124,10 +128,12 @@ export const HINTS = {
     // The generator mark's hover, for a kind that sends what it is given away or uses a plan: `{service}` is filled in.
     pictureSends: { hint: 'Sends to {service}.' },
     pictureCosts: { hint: 'Uses your plan.' },
+    pictureCostsPaid: { hint: 'Each picture is paid.' },
+    pictureCostsCounted: { hint: 'Each picture counts as a run.' },
     pictureSquare: { hint: 'Square', explain: 'The next picture is square.' },
     pictureWide: { hint: 'Wide', explain: 'The next picture is wider than tall.' },
     pictureTall: { hint: 'Tall', explain: 'The next picture is taller than wide.' },
-    pictureMore: { hint: 'More settings', explain: 'Model, seed and everything else this generator takes.' },
+    pictureMore: { hint: 'More settings', explain: 'Model, server, size and everything else this generator takes.' },
     pictureGenerator: { hint: 'Generator', explain: 'Choose another generator. The words and wires stay.' },
     pictureGrant: { hint: 'Not allowed yet', explain: 'This generator runs a program on this computer. Allow it once with the command, then press Make.' },
     pictureCopy: { hint: 'Copy the command' },
@@ -144,11 +150,24 @@ export const HINTS = {
     pictureTakeShown: { hint: 'Shown now', explain: 'The take the picture shows. Drag it out to start from it.' },
     pictureTakeGone: { hint: 'Its photo is gone', explain: 'The photo it was made from is no longer beside the patch, so it cannot come back for free.' },
     pictureTakeChanged: { hint: 'Its inputs changed', explain: 'Something it was made from that is wired in, or fed from outside the group, holds something else now, so it cannot come back for free.' },
+    pictureStudio: { hint: 'Open in Studio', explain: 'This generator alone, as large as the window. What you make there is here too.' },
+    // Studio: one generator and its pictures, the same patch with no nodes shown.
+    studioEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make. Drop a photo anywhere to start from it.' },
+    studioCount: { hint: 'Takes per Make', keys: '↑ ↓', explain: 'Make makes this many takes, one after another. Stop ends the row.' },
+    studioComing: { hint: 'Coming', explain: 'A take of this row. It is made when the one before it is done.' },
+    studioGenerator: { hint: 'Show this generator', explain: 'Each generator of the patch, with the picture it shows now.' },
+    studioAdd: { hint: 'Another generator', explain: 'Adds a generator to the patch, beside the others. It makes nothing until you press Make.' },
+    studioWeb: { hint: 'Pictures need the desktop app', explain: 'The engine in a page runs no generator. The desktop app does.' },
+    studioWaiting: { hint: 'Waiting for the engine', explain: 'Studio shows the patch once the engine has said what it holds.' },
+    studioNone: { hint: 'No generator here', explain: 'This engine has no generator kind. The desktop app ships ChatGPT and Gemini.' },
     // A Photo node (`picture.file`).
     photoEmpty: { hint: 'Drop a photo', keys: 'Enter', explain: 'Drop, paste or choose a PNG or a JPEG. It is kept beside the patch.' },
     photoReplace: { hint: 'Replace', keys: 'Enter', explain: 'Drop, paste or choose another photo.' },
     photoWeb: { hint: 'Photos need the desktop app', explain: 'The engine in a page cannot read photos yet.' },
     photoNotTaken: { hint: 'A photo was not taken', explain: 'It could not be sent beside the patch.' },
+    // A ComfyUI workflow (API format) dropped on the canvas: a ComfyUI card that runs it.
+    workflowWeb: { hint: 'Workflows need the desktop app', explain: 'The engine in a page runs no ComfyUI.' },
+    workflowNotTaken: { hint: 'Workflow not taken', explain: 'The file is not a ComfyUI workflow the card can run.' },
 
     // ── Export ──────────────────────────────────────────────────────────────
     exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },
@@ -252,3 +271,24 @@ export const HINTS = {
 } as const satisfies Record<string, HintEntry>;
 
 export type HintId = keyof typeof HINTS;
+
+/**
+ * The inputs a generator keeps under More on the Picture card, by port name:
+ * a few words each. A kind's input not named here shows its name alone.
+ */
+export const PICTURE_INPUT_HINTS: Readonly<Record<string, HintEntry>> = {
+    model: { hint: 'Model', explain: 'The model\'s name at the service.' },
+    wait: { hint: 'Longest wait', explain: 'Seconds before the picture is given up.' },
+    negative: { hint: 'What to keep out' },
+    checkpoint: { hint: 'Model file on the server', explain: 'Empty: Make lists the ones the server has.' },
+    steps: { hint: 'Sampler steps' },
+    cfg: { hint: 'How closely it follows the words' },
+    strength: { hint: 'How much a picture in changes', explain: '0 keeps it, 1 makes a new one.' },
+    workflow: { hint: 'Your own workflow', explain: 'A file in the kind\'s workflows folder, named without .json.' },
+    server: { hint: 'ComfyUI server', explain: 'Its address. This computer\'s unless set.' },
+    size: { hint: 'Short side', explain: 'The shape gives the long side. 512 for SD 1.5, 1024 for SDXL and Flux.' },
+    width: { hint: 'Exact width', explain: '0: from the shape. Set, the shape is not used.' },
+    height: { hint: 'Exact height', explain: '0: from the shape. Set, the shape is not used.' },
+    seed: { hint: 'First take\'s seed', explain: 'Each take adds one.' },
+    url: { hint: 'Service address', explain: 'Your OpenAI key goes only to api.openai.com. OJ_IMAGES_KEY goes only to OJ_IMAGES_URL.' },
+};

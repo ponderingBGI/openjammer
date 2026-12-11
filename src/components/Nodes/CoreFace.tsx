@@ -22,7 +22,7 @@
  */
 
 import { memo, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { Button, IconButton, Input, Hint } from '@openjammer/oj-ui';
+import { Button, IconButton, Input, Hint, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isTextInput } from '../../core/projection';
@@ -54,7 +54,7 @@ const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { node
     </li>;
 });
 
-export function TextRow({ node, port, value }: { node: GraphNode; port: KindPort; value: string }) {
+export function TextRow({ node, port, value, hint }: { node: GraphNode; port: KindPort; value: string; hint?: HintEntry }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const binding = useCoreRuntime((state) => state.binding);
     const [draft, setDraft] = useState(value);
@@ -67,25 +67,26 @@ export function TextRow({ node, port, value }: { node: GraphNode; port: KindPort
     const commit = () => {
         if (draft !== value) updateNodeData<NodeData>(node.id, { [port.name]: draft });
     };
+    const field = <Input
+        aria-label={`${node.id} ${port.name}`}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                // Saved, and confirmed: what this node feeds is made with it, the press right behind the edit.
+                commit();
+                confirmAt(binding, node.id, draft !== value);
+            }
+            if (event.key === 'Escape') setDraft(value);
+            // Typing is not playing: keys stay in the field.
+            event.stopPropagation();
+        }}
+        onMouseDown={(event) => event.stopPropagation()}
+    />;
     return <label className="core-face__row">
         <span className="core-face__name">{port.name}</span>
-        <Input
-            aria-label={`${node.id} ${port.name}`}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={commit}
-            onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                    // Saved, and confirmed: what this node feeds is made with it, the press right behind the edit.
-                    commit();
-                    confirmAt(binding, node.id, draft !== value);
-                }
-                if (event.key === 'Escape') setDraft(value);
-                // Typing is not playing: keys stay in the field.
-                event.stopPropagation();
-            }}
-            onMouseDown={(event) => event.stopPropagation()}
-        />
+        {hint ? <Hint {...hint}>{field}</Hint> : field}
     </label>;
 }
 

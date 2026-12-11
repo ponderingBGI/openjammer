@@ -9,6 +9,7 @@
 
 import { getNodeDefinition } from '../engine/registry';
 import type { PortDefinition, SerializedWorkflow } from '../engine/types';
+import { isKeyboardKind, lowestFreeKeyboardMode } from '../store/keyboardModes';
 import type { RigSpec } from './types';
 
 function endpoint(text: string): { ref: string; port?: string } {
@@ -36,6 +37,16 @@ export function rigWorkflow(spec: RigSpec): SerializedWorkflow {
             ports: definition.defaultPorts.map((port) => ({ ...port })),
         };
     });
+    // Each keyboard gets its number 2 to 9 as the old store gave it when it
+    // was added (`store/keyboardModes.ts`): the lowest free one, in order.
+    const claimed = new Set<number>();
+    for (const node of nodes) {
+        if (!isKeyboardKind(node.type)) continue;
+        const kept = (node.data as { assignedKey?: unknown }).assignedKey;
+        const mode = typeof kept === 'number' && Number.isInteger(kept) && kept >= 2 && kept <= 9 && !claimed.has(kept) ? kept : lowestFreeKeyboardMode(claimed);
+        claimed.add(mode);
+        (node.data as { assignedKey?: number }).assignedKey = mode;
+    }
     const byRef = new Map(nodes.map((node) => [node.id, node]));
     const connections = spec.wires.flatMap((wire, index) => {
         const from = endpoint(wire.from);

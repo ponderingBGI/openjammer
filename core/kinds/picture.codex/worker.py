@@ -29,6 +29,11 @@ REFERENCES = ("image", "image2", "image3", "image4")
 LONGEST_PROMPT = 8000
 # A picture file larger than this is not read.
 LARGEST_FILE = 64 << 20
+# A line of Codex's output longer than this is read in pieces.
+LONGEST_LINE = 1 << 20
+# At most this many of those pieces wait to be read as events: past that,
+# Codex waits on the pipe for the worker to catch up.
+WAITING_LINES = 8
 INSTALL = "install it with `bun add -g @openai/codex`, sign in with `codex login`, then run the patch again"
 
 # How Codex's own sandbox holds the commands it runs and the files it may
@@ -212,21 +217,35 @@ class Run(Group):
         super().__init__(words, folder, env)
         self.until = time.monotonic() + wait
         self.wait = wait
-        self.lines = queue.Queue()
+        self.lines = queue.Queue(WAITING_LINES)
+        self.closed = threading.Event()  # nothing reads the lines any more
         self.said_last = []  # the end of what it wrote to its error output
         threading.Thread(target=self.pump, daemon=True).start()
         threading.Thread(target=self.drain, daemon=True).start()
 
     def pump(self):
-        for line in self.process.stdout:
-            self.lines.put(line)
-        self.lines.put(None)
+        for line in iter(lambda: self.process.stdout.readline(LONGEST_LINE), b""):
+            if not self.hand_over(line):
+                return
+        self.hand_over(None)
+
+    def hand_over(self, line):
+        """Put `line` where `events` reads it, waiting while WAITING_LINES
+        wait there already, so that Codex waits on the pipe. False once
+        nothing reads them any more (`closed`: the answer ended, however)."""
+        while not self.closed.is_set():
+            try:
+                self.lines.put(line, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
 
     def drain(self):
-        for line in self.process.stderr:
+        for line in iter(lambda: self.process.stderr.readline(LONGEST_LINE), b""):
             line = line.decode("utf-8", "replace").strip()
             if line:
-                self.said_last = (self.said_last + [line])[-20:]
+                self.said_last = (self.said_last + [line[:2000]])[-20:]
 
     def events(self):
         """Each line of its output, as a dict when it is JSON and else as a
@@ -282,6 +301,7 @@ def make(inputs):
         try:
             return answer_of(run, shape, note, model, attached)
         finally:
+            run.closed.set()
             # However the answer ended, nothing of this run is left running.
             if Run.current is run:
                 run.stop()

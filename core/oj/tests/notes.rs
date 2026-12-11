@@ -1346,14 +1346,24 @@ fn a_wait_another_page_replaces_is_told_to_the_first_and_is_not_its_to_take_back
         said.ends_with(&["unbound m.k2".to_string(), "binding m.k2 off".to_string()]),
         "{said:?}"
     );
-    // A wait whose asker left (`oj tell`) anyone may take back.
+    // A wait whose asker left (`oj tell`) anyone may take back. That `oj
+    // tell` has ended does not mean the engine has seen it leave yet: until
+    // it has, the wait is still its asker's, and taking it back is a quiet
+    // no-op, so ask again for a while.
     let (ok, told) = oj(&["tell", &patch, "bind n.k2"]);
     assert!(ok, "{told}");
-    let said = first.ask("bind n.k2 off");
-    assert!(
-        said.ends_with(&["unbound n.k2".to_string(), "binding n.k2 off".to_string()]),
-        "{said:?}"
-    );
+    let taken_back = |said: &[String]| {
+        said.ends_with(&["unbound n.k2".to_string(), "binding n.k2 off".to_string()])
+    };
+    let until = Instant::now() + Duration::from_secs(10);
+    let said = loop {
+        let said = first.ask("bind n.k2 off");
+        if taken_back(&said) || Instant::now() > until {
+            break said;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(taken_back(&said), "{said:?}");
     let (ok, said) = client.ask("note n cc 23 1");
     assert!(ok, "{said:?}");
     assert!(!said.iter().any(|l| l.starts_with("bound ")), "{said:?}");

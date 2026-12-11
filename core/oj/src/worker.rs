@@ -61,7 +61,7 @@ impl Allowed {
     pub fn from_needs(needs: &[(String, String)]) -> Result<Allowed, String> {
         let mut allowed = Allowed::default();
         let folder = |path: &str| {
-            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let home = person_home(std::env::var_os("HOME"), std::env::var_os("USERPROFILE"));
             match (path.strip_prefix("~/"), home) {
                 (Some(rest), Some(home)) => Ok(home.join(rest)),
                 _ if Path::new(path).is_absolute() => Ok(PathBuf::from(path)),
@@ -100,6 +100,19 @@ impl Allowed {
         }
         Ok(allowed)
     }
+}
+
+/// The person's folder that `~/` names in a `needs files` line: `HOME`, or
+/// on Windows, which has none, `USERPROFILE`. An empty value is none, and
+/// one that is not absolute is none either, so that `~/x` is never taken
+/// from the kind's folder.
+fn person_home(
+    home: Option<std::ffi::OsString>,
+    profile: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let set = |value: Option<std::ffi::OsString>| value.filter(|v| !v.is_empty());
+    let home = PathBuf::from(set(home).or_else(|| set(profile))?);
+    home.is_absolute().then_some(home)
 }
 
 /// Whether `name` can be a program's name on the path: a plain file name.
@@ -595,7 +608,8 @@ impl Worker {
         if let Some(path) = path {
             run.env("PATH", path);
         }
-        for name in ["HOME", "LANG"]
+        // USERPROFILE is the home folder on Windows, where there is no HOME.
+        for name in ["HOME", "USERPROFILE", "LANG"]
             .iter()
             .copied()
             .chain(allowed.env.iter().map(String::as_str))
@@ -1041,6 +1055,24 @@ mod tests {
         );
         assert_eq!(home_folder(Some("".into())), None);
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn a_home_that_is_empty_or_not_absolute_is_no_home() {
+        let absolute = std::env::temp_dir();
+        let some = |v: &str| Some(std::ffi::OsString::from(v));
+        let given = Some(absolute.clone().into_os_string());
+        assert_eq!(person_home(given.clone(), None), Some(absolute.clone()));
+        // Windows has no HOME: USERPROFILE is the person's folder there.
+        assert_eq!(person_home(None, given.clone()), Some(absolute.clone()));
+        assert_eq!(person_home(some(""), given.clone()), Some(absolute));
+        // Never a folder taken from where the kind runs.
+        assert_eq!(person_home(None, None), None);
+        assert_eq!(person_home(some(""), some("")), None);
+        assert_eq!(person_home(None, some("")), None);
+        assert_eq!(person_home(some("home/a"), None), None);
+        assert_eq!(person_home(None, some("a")), None);
+        assert_eq!(person_home(some("."), given), None);
     }
 
     #[test]

@@ -17,20 +17,23 @@ import { manifestForDynamic } from '../../engine/manifest';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import type { CoreNotice } from '../coreGraph';
-import { generatorOf } from '../corePictures';
+import { askPromptFocus, generatorOf } from '../corePictures';
 import { _forgetPicturesForTests, SETTLE_AGAIN_MS } from '../corePictureFeed';
 import { _forgetJobsForTests, parseJobNews } from '../coreJobs';
 import { useCoreJob, useCorePicture } from '../useCorePicture';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
+import older from './fixtures/olderGenerators.json';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+/** Generators of the shape the images API and ComfyUI had before the contract (`my.sized`: width and height; `my.paint`: one picture, a seed, no sends). They are not in the session's list of generators. */
+const WITH_OLDER = new Map([...KINDS, ...(older as Kind[]).map((kind) => [kind.id, kind] as const)]);
 
 async function card(lines: string[], id = 'gen', sockets?: ReactNode) {
-    const model: CoreModel = { kinds: KINDS, patch: docFromLines(lines), layout: docFromLines([]) };
+    const model: CoreModel = { kinds: WITH_OLDER, patch: docFromLines(lines), layout: docFromLines([]) };
     const node = projectGraph(model, emptyOverlay()).nodes.get(id)!;
-    const kind = KINDS.get(model.patch.nodes.get(id)!.kind)!;
+    const kind = WITH_OLDER.get(model.patch.nodes.get(id)!.kind)!;
     const manifest = manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind));
     session.patch = model.patch;
     const shown = render(<CorePictureCard node={node} kind={kind} generator={generatorOf(kind)!} manifest={manifest} sockets={sockets} />);
@@ -149,8 +152,77 @@ describe('the Picture card', () => {
         expect(setInput).toHaveBeenCalledWith('gen', 'take', '5', 'Another take');
     });
 
-    it('sets the shape with the words, in sizes the kind takes', async () => {
+    it('sets the shape with the words, as a shape for a kind on the contract', async () => {
         await card(OPENAI);
+        fireEvent.click(screen.getByRole('button', { name: 'Wide' }));
+        expect(setInput).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        // An exact size at 0 already is not sent again: one op.
+        expect(setInput).toHaveBeenCalledWith('gen', 'shape', '"wide"', 'Make picture', {});
+    });
+
+    it('reads an older patch\'s exact size as its shape, and a shape chosen sets the size back to 0', async () => {
+        await card(['node gen picture.comfyui prompt="a quiet harbour" width=768 height=512']);
+        expect(screen.getByRole('button', { name: 'Wide' }).getAttribute('aria-pressed')).toBe('true');
+        fireEvent.click(screen.getByRole('button', { name: 'Tall' }));
+        fireEvent.change(prompt(), { target: { value: 'a tower' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        expect(setInput).toHaveBeenCalledTimes(1);
+        expect(setInput).toHaveBeenCalledWith('gen', 'prompt', '"a tower"', 'Make picture', { shape: '"tall"', width: '0', height: '0' });
+    });
+
+    it('sets the size back to 0 when the shape chosen is the one an older patch\'s exact size already has', async () => {
+        for (const [kindId, size] of [['picture.comfyui', ' size=1024'], ['picture.openai', '']] as const) {
+            const { rerender } = await card([`node gen ${kindId} prompt="a quiet harbour" width=768 height=512`]);
+            expect(screen.getByRole('button', { name: 'Wide' }).getAttribute('aria-pressed')).toBe('true');
+            fireEvent.click(screen.getByRole('button', { name: 'Wide' }));
+            expect(setInput).not.toHaveBeenCalled();
+            // The long side changes (ComfyUI's `size`); the exact size still wins over it until Make sets it back.
+            const model: CoreModel = { kinds: WITH_OLDER, patch: docFromLines([`node gen ${kindId} prompt="a quiet harbour" width=768 height=512${size}`]), layout: docFromLines([]) };
+            const kind = WITH_OLDER.get(kindId)!;
+            rerender(<CorePictureCard node={projectGraph(model, emptyOverlay()).nodes.get('gen')!} kind={kind} generator={generatorOf(kind)!} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} />);
+            expect(screen.getByRole('button', { name: 'Wide' }).getAttribute('aria-pressed')).toBe('true');
+            fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+            expect(setInput, kindId).toHaveBeenCalledTimes(1);
+            expect(setInput, kindId).toHaveBeenCalledWith('gen', 'shape', '"wide"', 'Make picture', { width: '0', height: '0' });
+            cleanup();
+            setInput.mockClear();
+        }
+    });
+
+    it('sends nothing more for the shape already shown when no exact size is set', async () => {
+        for (const kindId of ['picture.comfyui', 'picture.openai']) {
+            await card([`node gen ${kindId} prompt="a quiet harbour" take=4`]);
+            expect(screen.getByRole('button', { name: 'Square' }).getAttribute('aria-pressed')).toBe('true');
+            fireEvent.click(screen.getByRole('button', { name: 'Square' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+            // The same words and shape: another take, and no edit of the shape.
+            expect(setInput, kindId).toHaveBeenCalledTimes(1);
+            expect(setInput, kindId).toHaveBeenCalledWith('gen', 'take', '5', 'Another take');
+            cleanup();
+            setInput.mockClear();
+        }
+    });
+
+    it('shows no shape as chosen when an older patch\'s exact size is none of them', async () => {
+        const pressed = () => ['Square', 'Wide', 'Tall'].filter((name) => screen.getByRole('button', { name }).getAttribute('aria-pressed') === 'true');
+        // A width alone, as some older patches set it: not Square.
+        await card(['node gen picture.comfyui prompt="a red kite" width=768']);
+        expect(pressed()).toEqual([]);
+        // Square chosen then sets it, and the width goes back to 0 (the height is 0 already: not sent).
+        fireEvent.click(screen.getByRole('button', { name: 'Square' }));
+        expect(pressed()).toEqual(['Square']);
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        expect(setInput).toHaveBeenCalledWith('gen', 'shape', '"square"', 'Make picture', { width: '0' });
+    });
+
+    it('shows no shape as chosen for an exact size of other sides than the shapes have', async () => {
+        await card(['node gen picture.comfyui prompt="a red kite" width=1000 height=512']);
+        for (const name of ['Square', 'Wide', 'Tall']) expect(screen.getByRole('button', { name }).getAttribute('aria-pressed'), name).toBe('false');
+    });
+
+    it('sets the shape with the words, in sizes the kind takes', async () => {
+        await card(['node gen my.sized prompt="a quiet harbour"']);
         fireEvent.click(screen.getByRole('button', { name: 'Wide' }));
         expect(setInput).not.toHaveBeenCalled();
         expect(screen.getByRole('button', { name: 'Wide' }).getAttribute('aria-pressed')).toBe('true');
@@ -160,7 +232,7 @@ describe('the Picture card', () => {
     });
 
     it('sends the words and a changed shape in one step', async () => {
-        await card(['node gen picture.openai prompt="a quiet harbour" width=1536 height=1024']);
+        await card(['node gen my.sized prompt="a quiet harbour" width=1536 height=1024']);
         fireEvent.click(screen.getByRole('button', { name: 'Tall' }));
         fireEvent.change(prompt(), { target: { value: 'a tower' } });
         fireEvent.click(screen.getByRole('button', { name: 'Make' }));
@@ -209,7 +281,48 @@ describe('the Picture card', () => {
         expect(screen.queryByRole('textbox', { name: 'gen model' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
         expect(screen.getByRole('textbox', { name: 'gen model' })).toBeTruthy();
-        expect(screen.getByRole('textbox', { name: 'gen url' })).toBeTruthy();
+        const url = screen.getByRole('textbox', { name: 'gen url' });
+        // Each with a few words on hover.
+        const said = url.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.textContent).join(' ');
+        expect(said).toContain('Your OpenAI key goes only to api.openai.com');
+    });
+
+    it('keeps ComfyUI\'s own inputs under More, the server too, each with its hint', async () => {
+        const { container } = await card(['node gen picture.comfyui prompt="a red kite"']);
+        expect(screen.getByRole('button', { name: 'Generator: ComfyUI' })).toBeTruthy();
+        // On the card: the words, the shapes and four reference slots; nothing of ComfyUI's own.
+        expect(screen.queryByRole('textbox', { name: 'gen server' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
+        for (const name of ['negative', 'checkpoint', 'workflow', 'server']) expect(screen.getByRole('textbox', { name: `gen ${name}` })).toBeTruthy();
+        const server = screen.getByRole('textbox', { name: 'gen server' }) as HTMLInputElement;
+        expect(server.value).toBe('127.0.0.1:8188');
+        const hints = [...container.querySelectorAll('.oj-hint-desc')].map((hint) => hint.textContent ?? '');
+        for (const words of ['This computer\'s unless set', 'Make lists the ones the server has', 'Sampler steps', 'The shape gives the long side']) {
+            expect(hints.some((hint) => hint.includes(words)), words).toBe(true);
+        }
+        const more = container.querySelector<HTMLElement>('[data-picture-more]')!;
+        expect(more.textContent).not.toMatch(/\.\.\.|…/);
+        // Whole numbers as whole numbers, with their unit; decimals where they count.
+        expect(more.textContent).toContain('20');
+        expect(more.textContent).toContain('600 s');
+        expect(more.textContent).toContain('7.00');
+        expect(more.textContent).not.toMatch(/20\.00|600\.00|512\.00/);
+        // The inputs kept for older patches stay out of the way at their defaults.
+        for (const name of ['seed', 'width', 'height']) expect(within(more).queryByText(name, { exact: true }), name).toBeNull();
+    });
+
+    it('shows an older patch\'s seed and size under More, since it sets them', async () => {
+        const { container } = await card(['node gen picture.comfyui prompt="a red kite" seed=7 width=768']);
+        fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
+        const more = container.querySelector<HTMLElement>('[data-picture-more]')!;
+        expect(within(more).queryByText('seed', { exact: true })).toBeTruthy();
+        expect(within(more).queryByText('width', { exact: true })).toBeTruthy();
+        expect(within(more).queryByText('height', { exact: true })).toBeNull();
+        // Rows, each on one line, as with five inputs: More looks the same at any number.
+        expect(more.querySelector('.auto-param-panel--rows')).not.toBeNull();
+        expect(more.querySelectorAll('.oj-param-row')).toHaveLength(7);
+        const hints = [...container.querySelectorAll('.oj-hint-desc')].map((hint) => hint.textContent ?? '');
+        for (const words of ['0: from the shape', 'Each take adds one']) expect(hints.some((hint) => hint.includes(words)), words).toBe(true);
     });
 
     it('does not offer Make as ready with no words: it stays focusable and says why', async () => {
@@ -641,6 +754,20 @@ describe('the Picture card on an engine that runs only what is pressed', () => {
         expect(screen.queryByRole('button', { name: 'Live' })).toBeNull();
     });
 
+    it('a Make answered by a kept result, no end said, rests once the picture is read: not busy, Make ready, no Stop', async () => {
+        pressing('kept');
+        const { container } = await card(OPENAI);
+        fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        await wait(0);
+        expect(presses()).toHaveLength(1);
+        // No job runs: the card is busy only while it reads the kept picture, a moment.
+        await wait(SETTLE_AGAIN_MS * 2);
+        expect(container.querySelector<HTMLElement>('[data-picture-card="gen"]')!.dataset.pictureState).not.toBe('busy');
+        expect(screen.getByRole('button', { name: 'Make' }).getAttribute('aria-disabled')).toBe('false');
+        expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    });
+
     it('rests while it waits for a press: no pill, no failure, Make ready, the state not busy', async () => {
         pressing();
         const { container } = await card(OPENAI);
@@ -685,8 +812,16 @@ describe('the generator mark', () => {
     });
 
     it('says nothing of it for a kind that sends nowhere', async () => {
+        await card(['node gen my.paint prompt="a red kite"']);
+        expect(screen.getByRole('button', { name: 'Generator: Paint' }).hasAttribute('data-outside')).toBe(false);
+    });
+
+    it('says that ComfyUI sends to a server and counts each picture, and the images API is paid', async () => {
         await card(['node gen picture.comfyui prompt="a red kite"']);
-        expect(screen.getByRole('button', { name: 'Generator: ComfyUI' }).hasAttribute('data-outside')).toBe(false);
+        expect(screen.getByRole('button', { name: 'Generator: ComfyUI' }).getAttribute('data-outside')).toBe('Sends to a ComfyUI server. Each picture counts as a run.');
+        cleanup();
+        await card(OPENAI);
+        expect(screen.getByRole('button', { name: 'Generator: Images API' }).getAttribute('data-outside')).toBe('Sends to OpenAI. Each picture is paid.');
     });
 });
 
@@ -809,5 +944,68 @@ describe('a picture inside a group', () => {
             Object.assign(session, was);
             delete (session as { insides?: unknown }).insides;
         }
+    });
+});
+
+describe('a ComfyUI card on a workflow of your own', () => {
+    /** ComfyUI as the engine lists it with a copy beside the patch: its workflows by name, with the `$` names each says. */
+    function withWorkflows<T>(workflows: Record<string, string[]>, then: () => Promise<T>): Promise<T> {
+        const shippedComfy = WITH_OLDER.get('picture.comfyui')!;
+        WITH_OLDER.set('picture.comfyui', { ...shippedComfy, workflows });
+        return then().finally(() => WITH_OLDER.set('picture.comfyui', shippedComfy));
+    }
+    const moreNames = (container: HTMLElement) => {
+        fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
+        const more = container.querySelector<HTMLElement>('[data-picture-more]')!;
+        const rows = [...more.querySelectorAll('.oj-param-row')].map((row) => row.textContent ?? '');
+        const texts = ['negative', 'checkpoint', 'workflow', 'server'].filter((name) => within(more).queryByRole('textbox', { name: `gen ${name}` }));
+        return { rows, texts };
+    };
+
+    it('shows under More only what the workflow binds, and always where it runs', () => withWorkflows({ 'flux-1a2b3c4d': ['height', 'prompt', 'seed', 'steps', 'width'] }, async () => {
+        const { container } = await card(['node gen picture.comfyui prompt="a red kite" workflow="flux-1a2b3c4d"']);
+        const { rows, texts } = moreNames(container);
+        // No $negative, $checkpoint, $cfg or $strength: no rows for them.
+        expect(texts).toEqual(['workflow', 'server']);
+        expect(rows.some((row) => row.includes('steps'))).toBe(true);
+        expect(rows.some((row) => row.includes('size'))).toBe(true);
+        expect(rows.some((row) => row.includes('wait'))).toBe(true);
+        for (const name of ['cfg', 'strength']) expect(rows.some((row) => row.includes(name)), name).toBe(false);
+    }));
+
+    it('with no Steps in the workflow shows no Steps row', () => withWorkflows({ mine: ['prompt'] }, async () => {
+        const { container } = await card(['node gen picture.comfyui prompt="a red kite" workflow="mine"']);
+        const { rows, texts } = moreNames(container);
+        expect(texts).toEqual(['workflow', 'server']);
+        for (const name of ['steps', 'cfg', 'strength', 'size']) expect(rows.some((row) => row.includes(name)), name).toBe(false);
+    }));
+
+    it('shows everything for the shipped workflows and for a workflow the kind does not list', () => withWorkflows({ mine: ['prompt'] }, async () => {
+        for (const line of ['node gen picture.comfyui prompt="a red kite"', 'node gen picture.comfyui prompt="a red kite" workflow="upscale"']) {
+            const { container } = await card([line]);
+            const { texts } = moreNames(container);
+            expect(texts).toEqual(['negative', 'checkpoint', 'workflow', 'server']);
+            cleanup();
+        }
+    }));
+
+    it('shows no shapes for a workflow that binds neither width nor height, and shows them for one that binds either', () => withWorkflows({ upscaler: ['image'], tall: ['height', 'prompt'], mine: ['prompt', 'width'] }, async () => {
+        await card(['node gen picture.comfyui prompt="a red kite" workflow="upscaler"']);
+        expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'More settings' })).toBeTruthy();
+        for (const name of ['tall', 'mine', 'upscale']) {
+            cleanup();
+            await card([`node gen picture.comfyui prompt="a red kite" workflow="${name}"`]);
+            expect(screen.getByRole('group', { name: 'Shape' }), name).toBeTruthy();
+        }
+    }));
+
+    it('takes the keys in its prompt field when it was just made from a dropped workflow, once', async () => {
+        askPromptFocus('gen');
+        await card(['node gen picture.comfyui workflow="mine"']);
+        expect(document.activeElement).toBe(prompt());
+        cleanup();
+        await card(['node gen picture.comfyui workflow="mine"']);
+        expect(document.activeElement).not.toBe(prompt());
     });
 });

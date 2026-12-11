@@ -18,10 +18,9 @@ import subprocess
 import sys
 import time
 
-from talk import Failed, fail, say
+from talk import Failed, fail
+from talk import progress as told
 
-# The longest line the engine reads, its new line included.
-LINE = 4096
 # How long the program has to stop when it is told to, before it is killed.
 GRACE = 5
 # The same when the engine is ending this worker, which waits 3 s for it.
@@ -30,8 +29,8 @@ GRACE_ENDING = 1
 
 def progress(amount, word):
     """How far the job is, and a word for what it is doing, for the person
-    who waits: starting, asking, making, fetching."""
-    say(f"progress {amount:.2f} {word}")
+    who waits: starting, asking, making, fetching (`talk.progress`)."""
+    told(amount, word)
 
 
 def shown(words, longest=100):
@@ -42,13 +41,8 @@ def shown(words, longest=100):
 
 def failing(reason):
     """Send `fail` with `reason` on one line that fits the engine's limit,
-    counted in bytes and cut where a character ends. (The shared `talk.py`
-    counts characters; it gets this limit when the other kinds change.)"""
-    words = " ".join(str(reason).split()).encode()
-    room = LINE - len(b"fail \n")
-    if len(words) > room:
-        words = words[:room - 3].decode("utf-8", "ignore").encode() + b"..."
-    fail(words.decode())
+    counted in bytes and cut where a character ends (`talk.fail`)."""
+    fail(reason)
 
 
 def parent_death_signal():

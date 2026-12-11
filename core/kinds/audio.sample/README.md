@@ -1,9 +1,10 @@
 # audio.sample
 
-Plays a sound kept as stored bytes: a WAV file named in the patch by its hash. Each trigger on `play` starts it from the beginning, on the trigger's own frame, and it plays once to its end.
+Plays a sound kept as stored bytes: a WAV file named in the patch by its hash. Each trigger on `play` starts it on the trigger's own frame and plays it once: the whole sample, or the part between `start` and `end` when it is cropped.
 
 - `sample` takes a WAV file of 16-bit whole numbers or of 32-bit floats, mono or stereo, at any sample rate. Put one in with `oj blob add song.oj kick.wav kick.sample`. Anything else, or no bytes yet, is silence.
 - `speed` plays it faster or slower, and higher or lower with it. 1 plays it at its own rate, whatever the patch's rate is.
+- `start` and `end` crop it: the part that plays, as parts of its length (0 is its start, 1 its end). A trigger starts the part at `start` and it stops at `end`; an end at or before the start plays nothing. A trigger that comes before the bytes plays the part from `start` when they come, and an end moved before where it plays stops it at once. The defaults play the whole sample.
 - `level` scales it. The number a trigger carries is not used.
 - The output is stereo when what reads it takes stereo. A mono file is heard on both sides, and a stereo file is mixed to one channel for a mono reader.
 - One voice: a trigger while it plays starts it again.

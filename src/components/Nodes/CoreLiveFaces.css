@@ -13,6 +13,12 @@
     gap: var(--space-xs);
 }
 
+/* Its number key: a keycap, tinted while its mode is the one on. */
+.core-play__mode.is-on {
+    background: color-mix(in srgb, var(--accent-primary) 18%, var(--bg-node));
+    border-color: var(--accent-primary);
+}
+
 .core-play__state {
     margin-left: auto;
     font-family: var(--font-mono);
@@ -81,6 +87,21 @@
 
 .core-sample {
     width: 208px;
+}
+
+/* The length stands clear of the end handle's bar and grip at 1. */
+.core-sample .oj-waveform-view__duration {
+    right: calc(var(--space-xs) + 10px);
+}
+
+/* Cropped: no word on the trace (nothing may sit over a crop handle). The
+   washed-out ends show it, and the length, which is then the cropped one,
+   becomes an accent-tinted pill. */
+.core-sample__clip--cropped .oj-waveform-view__duration {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--accent-primary) 18%, var(--bg-node));
+    box-shadow: inset 0 0 0 1px var(--accent-primary);
+    border-radius: var(--radius-pill);
 }
 
 .core-sample__replace.oj-btn {

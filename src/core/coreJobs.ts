@@ -146,6 +146,7 @@ export class CoreJobs {
     private readonly unkept = new Set<string>();
     private readonly listeners = new Set<() => void>();
     private readonly ends = new Set<(node: string, end: JobEnd) => void>();
+    private readonly begins = new Set<(node: string) => void>();
     private readonly offs: Array<() => void> = [];
     private state: { live: boolean | null; version: number } = { live: null, version: 0 };
 
@@ -181,6 +182,15 @@ export class CoreJobs {
     onEnd(listener: (node: string, end: JobEnd) => void): () => void {
         this.ends.add(listener);
         return () => this.ends.delete(listener);
+    }
+
+    /**
+     * Told when a node's job begins: it `started`, or waits its turn for its
+     * worker or for bytes. Waiting for a press is no job, and is not told.
+     */
+    onBegin(listener: (node: string) => void): () => void {
+        this.begins.add(listener);
+        return () => this.begins.delete(listener);
     }
 
     /** Whether a node waits for a press: its inputs changed, and nothing kept answers them. */
@@ -240,6 +250,7 @@ export class CoreJobs {
         this.offs.forEach((off) => off());
         this.listeners.clear();
         this.ends.clear();
+        this.begins.clear();
     }
 
     private changed(live = this.state.live): void {
@@ -331,9 +342,12 @@ export class CoreJobs {
                 this.jobs.delete(node);
         }
         this.changed(true);
-        // Said again after an answer to `jobs`: its end was told already.
-        if (!again && (news.what === 'done' || news.what === 'failed' || news.what === 'stopped')) {
+        // Said again after an answer to `jobs`: its beginning or end was told already.
+        if (again) return;
+        if (news.what === 'done' || news.what === 'failed' || news.what === 'stopped') {
             for (const end of this.ends) end(node, news.what);
+        } else if (news.what === 'started' || (news.what === 'waiting' && !press)) {
+            for (const begin of this.begins) begin(node);
         }
     }
 }

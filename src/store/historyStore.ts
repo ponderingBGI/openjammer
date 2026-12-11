@@ -5,7 +5,7 @@ import type { GraphVerb } from './graphVerbs';
 import type { LibraryVerb } from './libraryVerbs';
 import { useEditingContextStore } from './editingContextStore';
 import { useClipboardStore } from './clipboardStore';
-import type { SurfaceId } from './uiViewStore';
+import type { EditingSurfaceId as SurfaceId } from './uiViewStore';
 
 export type HistoryScope = 'graph' | 'arrangement' | 'pianoroll' | 'mixed';
 

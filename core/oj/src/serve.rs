@@ -45,6 +45,9 @@
 //!   place; `ungroup <node>` takes such a node apart; `inside <kind> ...`
 //!   reads and changes the patch a kind of the project is made of (see
 //!   [`crate::group`]).
+//! - `workflow add <hash> [<name>]` makes the ComfyUI workflow a client
+//!   kept beside the patch (`keep`) one of the copy of `picture.comfyui`
+//!   beside the patch ([`crate::comfyui`]): never a path, never a run.
 //! - `stop` ends the service and `bye` ends the conversation.
 //!
 //! To every client the engine says `op <op>` for each op it took from anyone,
@@ -292,6 +295,8 @@ enum Door {
     Tcp(std::net::TcpListener),
     /// WebSocket conversations that are open, from [`welcome`].
     Web(Receiver<std::net::TcpStream>),
+    /// A WebSocket door not yet let in on: [`greet_at`] welcomes it.
+    Listening(std::net::TcpListener),
 }
 
 /// The most clients that may be opening a conversation with a WebSocket
@@ -351,6 +356,7 @@ impl Door {
                 let end = move || drop(end.shutdown(std::net::Shutdown::Both));
                 Ok(((Box::new(read), Box::new(stream)), Box::new(end)))
             }
+            Door::Listening(_) => Err(std::io::Error::other("the door is not let in on yet")),
             Door::Web(opened) => {
                 let gone = |_| std::io::Error::other("the door is gone");
                 let stream = opened.recv().map_err(gone)?;
@@ -1293,17 +1299,6 @@ pub fn serve(
         }
     };
     player.prime();
-    // The input starts once the slow work of starting is done, so that it
-    // is not heard from a backlog, and before anything listens.
-    if let Some(Err(e)) = input.as_mut().map(crate::input::Input::start) {
-        if !lenient {
-            return Err(vec![e]);
-        }
-        let line = format!("problem the sound input: {e}: the patch hears no input");
-        eprintln!("note: {}", &line["problem ".len()..]);
-        gave_way.push(line);
-        input = None;
-    }
 
     let at = meeting_point(path);
     let secret = if options.tcp.is_some() || cfg!(not(unix)) {
@@ -1318,8 +1313,11 @@ pub fn serve(
     let song_text = Arc::new(Mutex::new(song_text));
     let saves = Arc::new(AtomicU64::new(0));
     let song_saves = Arc::new(AtomicU64::new(0));
-    greet_at(door, tx.clone(), secret.clone(), false);
     let web = web_door(path);
+    // The doors are let in on once the sound has started: until then they
+    // are this function's, so that a start that fails closes them as it
+    // returns, and an address is free again for the next service.
+    let mut doors = vec![(door, secret.clone(), false)];
     if let Some(address) = &options.ws {
         // A page cannot read the file the word is in: whoever opens the
         // page gives it the word.
@@ -1329,7 +1327,7 @@ pub fn serve(
             let _ = std::fs::remove_file(&at);
             vec![format!("{}: {e}", web.display())]
         })?;
-        greet_at(door, tx.clone(), word, true);
+        doors.push((door, word, true));
     }
     let back = tx.clone();
     look_at_files(
@@ -1423,9 +1421,29 @@ pub fn serve(
         _serving: serving,
     };
     service.want_midi();
+    sound::start_as_tests_ask();
     // The ring is filled before the device starts, so that it starts with
     // sound and not with an underrun.
     service.play(None);
+    // The input starts once that fill is made, just before the device
+    // starts. The fill is made at once, far faster than any input takes,
+    // so one started earlier would be read dry by it, a block short at
+    // start-up; started here the fill hears silence, and the input is
+    // heard from its first frame at the pace the device plays. Nothing
+    // was heard from it yet if it cannot start.
+    if let Some(Err(e)) = service.input.as_mut().map(crate::input::Input::start) {
+        if !lenient {
+            let _ = std::fs::remove_file(&at);
+            if options.ws.is_some() {
+                let _ = std::fs::remove_file(&web);
+            }
+            return Err(vec![e]);
+        }
+        let line = format!("problem the sound input: {e}: the patch hears no input");
+        eprintln!("note: {}", &line["problem ".len()..]);
+        service.gave_way.push(line);
+        service.input = None;
+    }
     if let Some(sound) = &mut service.sound {
         if !sound.waiting() {
             // Started before the ring was filled.
@@ -1438,6 +1456,9 @@ pub fn serve(
             }
             return Err(vec![e]);
         }
+    }
+    for (door, word, page) in doors {
+        greet_at(door, service.said.clone(), word, page);
     }
     let playing = service.sound.is_some().then(|| service.audio_line());
     ready(&at.display().to_string(), playing.as_deref());
@@ -1703,7 +1724,7 @@ fn listen_web(at: &Path, address: &str, word: &str) -> std::io::Result<Door> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(at)?;
     writeln!(file, "ws://{} {word}", listener.local_addr()?)?;
-    Ok(Door::Web(welcome(listener)))
+    Ok(Door::Listening(listener))
 }
 
 /// How many clients still have a thread that writes to them.
@@ -1714,6 +1735,10 @@ static WRITING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
     // Clients are numbered across every door.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let door = match door {
+        Door::Listening(listener) => Door::Web(welcome(listener)),
+        door => door,
+    };
     std::thread::spawn(move || {
         loop {
             let Ok(((read, mut write), end)) = door.open() else {
@@ -4683,6 +4708,65 @@ impl Service {
         Ok(vec![format!("keeping {hex}")])
     }
 
+    /// `workflow add <hash> [<stem>]`: the ComfyUI workflow whose bytes a
+    /// client kept beside the patch (`keep`, then `blob` pieces) becomes one
+    /// of the copy of `picture.comfyui` in the kinds folder beside the
+    /// patch, made from the shipped kind when it is not there
+    /// ([`crate::comfyui::add`]). The answer is its name, the names it says
+    /// and what a person should know of it:
+    ///
+    /// ```text
+    /// workflow <name>
+    /// workflow binds <name> ...
+    /// workflow note "<text>"
+    /// ```
+    ///
+    /// Only bytes are taken, never a path. Nothing is sent, pressed or
+    /// allowed: the copy is a version of the kind the person has not
+    /// allowed, so its nodes run once they allow it. The kinds are read
+    /// again before the answer, so a node of it added right after is
+    /// checked against the copy; every client is told `kinds changed`.
+    fn add_workflow(&mut self, hex: &str, stem: &str) -> Result<Vec<String>, Vec<String>> {
+        let hash = crate::hash::parse_hex(hex)
+            .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
+        let file = self.store.own.join(hex);
+        let small =
+            std::fs::metadata(&file).is_ok_and(|m| m.len() <= crate::comfyui::MOST_BYTES as u64);
+        let bytes = small.then(|| std::fs::read(&file).ok()).flatten();
+        let Some(bytes) = bytes.filter(|b| crate::hash::of(b) == hash) else {
+            return Err(vec![if small {
+                format!("the bytes of {hex} are not beside the patch: keep them first")
+            } else {
+                format!(
+                    "this file is too large for a workflow ({} MB at most), or not kept",
+                    crate::comfyui::MOST_BYTES >> 20
+                )
+            }]);
+        };
+        let kinds = self.own_kinds()?;
+        let shipped = kinds::shipped_root().join(crate::comfyui::KIND);
+        let added = crate::comfyui::add(&kinds, &shipped, stem, &bytes).map_err(|e| vec![e])?;
+        self.find_kinds();
+        let problems = self.rebuild().err().unwrap_or_default();
+        // What the kinds list says is allowed follows the copy at once.
+        self.allowed = self.library.allowed_workers();
+        self.allowed_at = Instant::now();
+        self.tell_all(&format!("kinds changed {}", crate::comfyui::KIND));
+        for problem in problems {
+            self.tell_all(&format!("problem {problem}"));
+        }
+        let bound = added.converted.bound.iter().map(String::as_str);
+        let mut lines = vec![
+            format!("workflow {}", added.name),
+            format!("workflow binds {}", bound.collect::<Vec<_>>().join(" "))
+                .trim_end()
+                .to_string(),
+        ];
+        let notes = added.converted.notes.iter();
+        lines.extend(notes.map(|n| format!("workflow note {}", Const::Text(n.clone()))));
+        Ok(lines)
+    }
+
     /// The bytes of a blob the patch names, or of a render this engine
     /// made, as `blob` lines. A file beside the patch that it does not name
     /// is listed by `blobs` but not given: a page sees the bytes of what the
@@ -5487,6 +5571,12 @@ impl Service {
             ["render", rest @ ..] => self.render(rest),
             ["blobs"] => Ok(self.blobs()),
             ["keep", hash, size] => self.keep(client, hash, size),
+            ["workflow", "add", hash] => self.add_workflow(hash, ""),
+            ["workflow", "add", hash, stem] => self.add_workflow(hash, stem),
+            ["workflow", ..] => Err(vec![
+                "expected: workflow add <hash> [<name>], a ComfyUI workflow kept beside the patch"
+                    .to_string(),
+            ]),
             ["blob", rest @ ..] => self.take_piece(client, rest),
             ["sync"] => self.start_sync_in_turn().map(|()| {
                 // A layout that cannot be read does not keep the patch from
@@ -5567,7 +5657,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
         if let Some(found) = self.clients.get_mut(&client).filter(|_| edit) {
@@ -7817,6 +7907,53 @@ mod tests {
             .collect();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(seen, ["kind.oj", "settings.layout"]);
+    }
+
+    #[test]
+    fn an_input_that_does_not_start_leaves_its_addresses_free() {
+        std::env::set_var(sound::TEST_DEVICES, "1");
+        let root = std::env::temp_dir().join(format!("oj-unstarted-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let patch = root.join("p.oj");
+        std::fs::write(
+            &patch,
+            "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n",
+        )
+        .unwrap();
+        let free = || {
+            let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            held.local_addr().unwrap().to_string()
+        };
+        let (tcp, ws) = (free(), free());
+        let options = Options {
+            patch: patch.clone(),
+            kinds: Vec::new(),
+            sample_rate: 48_000,
+            tcp: Some(tcp.clone()),
+            ws: Some(ws.clone()),
+            sound: Some(null(sound::NULL)),
+            input: Some(crate::input::Settings {
+                device: Some(sound::UNSTARTABLE.into()),
+                file: None,
+                latency_ms: 40.0,
+            }),
+            midi: Some(crate::midi::Virtual::default().maker()),
+            or_default: false,
+        };
+        let said = serve(&options, &mut |_, _| panic!("it served")).unwrap_err();
+        assert!(
+            said.iter().any(|e| e.contains("does not start")),
+            "{said:?}"
+        );
+        // Both addresses are free again at once, for the next service in
+        // this process.
+        for address in [&tcp, &ws] {
+            assert!(
+                std::net::TcpListener::bind(address.as_str()).is_ok(),
+                "{address} is still held"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

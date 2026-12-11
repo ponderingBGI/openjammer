@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { docFromLines } from '../protocol';
+import { keptMode, keysModes, lowestFreeMode, newKeysMode, nodeOfMode, unkeptMode, type KeysModel } from '../keysModes';
+
+function model(patch: string[], layout: string[] = []): KeysModel {
+    return { patch: docFromLines(patch), layout: docFromLines(layout) };
+}
+
+describe('the number keys of the keyboards', () => {
+    it('takes the lowest free number from 2 to 9, and shares the first when all are taken', () => {
+        expect(lowestFreeMode(new Set())).toBe(2);
+        expect(lowestFreeMode(new Set([2, 3, 5]))).toBe(4);
+        expect(lowestFreeMode(new Set([2, 3, 4, 5, 6, 7, 8, 9]))).toBe(2);
+    });
+
+    it('keeps the number a place keeps, gives the first holder a shared one, and numbers the rest in order', () => {
+        const m = model(
+            ['node a keys.in', 'node b keys.in', 'node c keys.in', 'node d audio.out', 'node e keys.in'],
+            ['node a place key=5', 'node b place key=5', 'node e place key=12', 'node d place key=2'],
+        );
+        expect(keptMode(m, 'a')).toBe(5);
+        expect(keptMode(m, 'e')).toBeUndefined();
+        expect([...keysModes(m)]).toEqual([['a', 5], ['b', 2], ['c', 3], ['e', 4]]);
+        expect(nodeOfMode(keysModes(m), 3)).toBe('c');
+        expect(nodeOfMode(keysModes(m), 9)).toBeNull();
+        expect(newKeysMode(m)).toBe(6);
+        expect(newKeysMode(m, [6])).toBe(7);
+        expect(unkeptMode(m, 'a')).toBeUndefined();
+        expect(unkeptMode(m, 'b')).toBe(2);
+        expect(unkeptMode(m, 'd')).toBeUndefined();
+    });
+
+    it('moves no number when another keyboard comes or goes', () => {
+        const before = model(['node a keys.in', 'node b keys.in', 'node c keys.in'], ['node a place key=2', 'node b place key=3', 'node c place key=4']);
+        const without = model(['node a keys.in', 'node c keys.in'], ['node a place key=2', 'node c place key=4']);
+        expect(keysModes(without).get('c')).toBe(keysModes(before).get('c'));
+        // The freed number goes to the next new one.
+        expect(newKeysMode(without)).toBe(3);
+    });
+});

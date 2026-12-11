@@ -37,7 +37,9 @@ pub const NULL: &str = "null";
 /// With this set in the environment, `oj serve` also knows the devices
 /// [`UNSTARTABLE`] and [`LOSING`], for tests of what happens when a device
 /// opens and then does not start, or is lost; set to `slow`, listing the
-/// devices also takes ten seconds.
+/// devices also takes ten seconds; set to `late`, a served patch is held
+/// [`LATE_START`] before it first fills the ring to its device, as an
+/// engine is on a busy computer.
 pub const TEST_DEVICES: &str = "OJ_TEST_DEVICES";
 /// A device that opens and never starts, known with [`TEST_DEVICES`] only.
 pub const UNSTARTABLE: &str = "null-unstartable";
@@ -55,6 +57,20 @@ fn testing() -> bool {
 pub fn wait_as_tests_ask() {
     if std::env::var(TEST_DEVICES).as_deref() == Ok("slow") {
         std::thread::sleep(Duration::from_secs(10));
+    }
+}
+
+/// How long a served patch is held before it first fills the ring to its
+/// device when [`TEST_DEVICES`] says `late`: more than an input at the
+/// usual latency needs to start being read, less than the fill.
+pub const LATE_START: Duration = Duration::from_millis(25);
+
+/// Hold a served patch before it first fills the ring to its device, as
+/// long as a test asks: [`LATE_START`] when [`TEST_DEVICES`] says `late`,
+/// else not at all.
+pub fn start_as_tests_ask() {
+    if std::env::var(TEST_DEVICES).as_deref() == Ok("late") {
+        std::thread::sleep(LATE_START);
     }
 }
 /// The latency when none is asked for, in milliseconds.
