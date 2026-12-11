@@ -18,7 +18,7 @@ import { addMarker, createClip, deleteTime, duplicateClips, insertTime, loopRang
 import { gridTicks } from '../../store/editingContextStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { isCoreMode } from '../../core/coreSwitch';
+import { inWebCore, isCoreMode } from '../../core/coreSwitch';
 import './ArrangementSurface.css';
 import './DragGhost.css';
 import './gestureHandles.css';
@@ -285,7 +285,8 @@ export function ArrangementSurface({ active, visible = active, transition, songN
                     </div>
                     <div className="arrangement-empty-card">
                         <h1>An empty page.</h1>
-                        <p>Start a sketch or ask the agent. Ctrl+Z undoes anything.</p>
+                        {/* The agent runs in the desktop app: a page offers no agent. */}
+                        <p>{inWebCore() ? 'Start a sketch.' : 'Start a sketch or ask the agent.'} Ctrl+Z undoes anything.</p>
                         {/*
                          * Every way IN is named here (spec 8.3 / D13). Two starters
                          * for "show me something that already sounds", and two paths
@@ -301,8 +302,9 @@ export function ArrangementSurface({ active, visible = active, transition, songN
                                 store.setArrangement(EMPTY_TRACK_ARRANGEMENT);
                                 store.armTrack(EMPTY_TRACK_ARRANGEMENT.tracks[0]!.id, true);
                             }}>Record something</Button>}
-                            {isCoreMode() && <Button onClick={() => {
+                            {isCoreMode() && !inWebCore() && <Button onClick={() => {
                                 // On the core a track records sound through a recorder of its own, fed by the sound card's input.
+                                // A page hears no input: it records notes only.
                                 const store = useArrangementStore.getState();
                                 store.setArrangement(EMPTY_TRACK_ARRANGEMENT);
                                 store.armTrack(EMPTY_TRACK_ARRANGEMENT.tracks[0]!.id, true, 'audio');

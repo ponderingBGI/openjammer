@@ -2,7 +2,9 @@
  * Bring a project up in the engine of a page: the kinds are known already;
  * this gives the engine a peer name, so every edit it takes is stamped, and
  * then either the project's log (merged, never loaded, so the stamps stay
- * the project's) or, for a new project, its starting patch.
+ * the project's) or, for a new project, its starting patch; and the song
+ * beside the patch, from the ops the log keeps of it or the one it starts
+ * with.
  *
  * Pure: the AudioWorklet runs it, and so do the tests, on the same engine.
  */
@@ -23,6 +25,8 @@ export interface ProjectStart {
     lenient?: boolean;
     /** A kept project: its log, as `readLog` read it. */
     log?: Stamped;
+    /** A new project: the song it starts with, as a song file holds it. */
+    song?: string;
 }
 
 export interface Booted {
@@ -64,6 +68,36 @@ function loadSide(engine: Engine, layout: boolean, text: string, lenient: boolea
     if (dropped) problems.push(`${dropped} line${dropped === 1 ? '' : 's'} of the ${layout ? 'layout' : 'patch'} could not be taken`);
 }
 
+/** The lines of an answer that start with `word `, with it taken off. */
+const said = (answer: string, word: string) =>
+    answer
+        .split('\n')
+        .filter((l) => l.startsWith(`${word} `))
+        .map((l) => l.slice(word.length + 1));
+
+/**
+ * Load the song: whole, or, when the engine cannot read it whole (an op that
+ * no longer applies), op by op, leaving out those it refuses. The ops it
+ * says it took are returned, to keep.
+ */
+function loadSong(engine: Engine, ops: readonly string[], problems: string[]): string[] {
+    if (!ops.length) return [];
+    const whole = engine.say(`song load\n${ops.join('\n')}`);
+    if (ok(whole)) {
+        problems.push(...said(whole, 'problem').map((p) => `the song: ${p}`));
+        return said(whole, 'song');
+    }
+    let dropped = 0;
+    const taken: string[] = [];
+    for (const op of ops) {
+        if (!op.trim() || op.trim().startsWith('#')) continue;
+        if (ok(engine.say(`song ${op}`))) taken.push(op);
+        else dropped++;
+    }
+    if (dropped) problems.push(`${dropped} kept edit${dropped === 1 ? '' : 's'} of the song could not be read`);
+    return taken;
+}
+
 /**
  * Start a project in an engine that knows its kinds. `peer` names this page's
  * edits (letters, digits, `.`, `_`, `-`); `rate` is the page's sample rate.
@@ -76,6 +110,8 @@ export function bootProject(engine: Engine, start: ProjectStart, peer: string, r
         if (!ok(named)) throw new Error(whys(named).join('; ') || 'the engine took no peer name');
         mergeSide(engine, false, start.log.patch, problems);
         mergeSide(engine, true, start.log.layout, problems);
+        // The log holds the song already: nothing of it is kept again.
+        loadSong(engine, start.log.song ?? [], problems);
     } else {
         if (start.patch) loadSide(engine, false, start.patch, !!start.lenient, problems);
         if (start.layout) loadSide(engine, true, start.layout, true, problems);
@@ -83,6 +119,9 @@ export function bootProject(engine: Engine, start: ProjectStart, peer: string, r
         const named = engine.say(`peer ${peer}`);
         if (!ok(named)) throw new Error(whys(named).join('; ') || 'the engine took no peer name');
         stamped = stampsOf(named.split('\n'));
+        // The song it starts with is its first ops of the song.
+        const song = loadSong(engine, (start.song ?? '').split('\n'), problems);
+        if (song.length) stamped.song = song;
     }
     const started = engine.say(`run ${rate}`);
     const running = ok(started);

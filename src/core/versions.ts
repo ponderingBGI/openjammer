@@ -3,7 +3,7 @@
  * ever has to think about saving.
  *
  * A version is a place in the project's log (how many bytes of it there were)
- * together with a snapshot of the patch and its layout at that place, as an
+ * together with a snapshot of the patch, its layout and its song at that place, as an
  * engine says them (`patch` and `layout`, the `is` and `at` lines with their
  * word taken off). The log alone could rebuild any of them, but a snapshot
  * makes going back one `load`, and it is what would let the log be shortened
@@ -32,10 +32,12 @@
 /** Why a version was taken. */
 export type VersionWhy = 'open' | 'edit' | 'before' | 'back';
 
-/** The patch and its layout, as text an engine loads. */
+/** The patch and its layout, as text an engine loads, and the song beside them. */
 export interface Snapshot {
     patch: string;
     layout: string;
+    /** The song, as a song file holds it; none for a project that has none, or a version from before songs were kept. */
+    song?: string;
 }
 
 export interface Version extends Snapshot {
@@ -126,7 +128,7 @@ export function readVersions(text: string): Version[] {
     const out: Version[] = [];
     for (const item of list as Array<Partial<Version>>) {
         if (!item || typeof item !== 'object') continue;
-        const { id, time, why, summary, patch, layout, at } = item;
+        const { id, time, why, summary, patch, layout, at, song } = item;
         if (typeof id !== 'string' || typeof time !== 'number' || !Number.isFinite(time)) continue;
         if (typeof patch !== 'string' || typeof layout !== 'string') continue;
         const version: Version = {
@@ -139,6 +141,7 @@ export function readVersions(text: string): Version[] {
             layout,
             at: typeof at === 'number' && at >= 0 ? at : 0,
         };
+        if (typeof song === 'string' && song) version.song = song;
         const name = typeof item.name === 'string' ? cleanVersionName(item.name) : '';
         if (name) version.name = name;
         if (typeof item.to === 'number' && Number.isFinite(item.to)) version.to = item.to;
@@ -162,7 +165,7 @@ export interface KeeperHost {
     later(ms: number, run: () => void): () => void;
 }
 
-const same = (a: Snapshot | undefined, b: Snapshot) => !!a && a.patch === b.patch && a.layout === b.layout;
+const same = (a: Snapshot | undefined, b: Snapshot) => !!a && a.patch === b.patch && a.layout === b.layout && (a.song ?? '') === (b.song ?? '');
 
 /**
  * Takes a project's versions as it is edited, keeps them bounded, and goes
@@ -290,6 +293,7 @@ export class VersionKeeper {
             layout: taken.layout,
             at: taken.at,
         };
+        if (taken.song) version.song = taken.song;
         if (taken.to !== undefined) version.to = taken.to;
         this.versions = compact([...this.versions, version], time);
         this.phrases = [];

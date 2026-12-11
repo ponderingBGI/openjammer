@@ -23,6 +23,15 @@ export interface OjWebExports {
     oj_failed(why: number): void;
     oj_heard(): number;
     oj_heard_len(): number;
+    oj_bytes(): number;
+    oj_bytes_len(): number;
+}
+
+/** A sound of the song, decoded: for each frame one sample per channel. */
+export interface DecodedSound {
+    rate: number;
+    channels: number;
+    samples: Float32Array;
 }
 
 /** What a kind's module exports. */
@@ -79,11 +88,58 @@ export class WebEngine {
 
     /** Give the bytes a `blob:` constant names: `ok`, or `why ...` and `refused`. */
     give(hash: string, bytes: Uint8Array): string {
-        const head = encodeUtf8(`blob ${hash}\n`);
-        const all = new Uint8Array(head.length + bytes.length);
-        all.set(head);
-        all.set(bytes, head.length);
-        return this.ask(all);
+        return this.askWithBody(`blob ${hash}`, bytes);
+    }
+
+    /**
+     * Decode a sound of the song from its file's bytes (`sound <hash>`): the
+     * line the engine says of it (`sound <hash> frames=... peaks=...`) and
+     * its samples, or why not. Done off the audio thread, in an engine of
+     * its own.
+     */
+    decode(hash: string, bytes: Uint8Array): { line: string; sound: DecodedSound } | { why: string } {
+        const answer = this.askWithBody(`sound ${hash}`, bytes);
+        if (!answer.endsWith('ok')) return { why: reasons(answer).join('; ') || answer };
+        const line = answer.split('\n')[0]!;
+        const rate = Number(/ rate=(\d+)/.exec(line)?.[1]);
+        const channels = Number(/ channels=(\d+)/.exec(line)?.[1]);
+        const raw = this.bytesView();
+        const samples = new Float32Array(raw.byteLength / 4);
+        new Uint8Array(samples.buffer).set(raw);
+        return { line, sound: { rate, channels, samples } };
+    }
+
+    /** Give the song a sound decoded elsewhere (`sound <hash> <rate> <channels>`): `ok`, or `why` lines and `refused`. */
+    giveSound(hash: string, sound: DecodedSound): string {
+        const bytes = new Uint8Array(sound.samples.buffer, sound.samples.byteOffset, sound.samples.byteLength);
+        return this.askWithBody(`sound ${hash} ${sound.rate} ${sound.channels}`, bytes);
+    }
+
+    /** A sound of the song that could not be decoded: said once as a problem, not asked for again. */
+    unplayable(hash: string, why: string): string {
+        return this.askWithBody(`sound ${hash} unplayable`, encodeUtf8(why));
+    }
+
+    /** The bytes the last request left (`oj_bytes`): a copy. */
+    bytes(): Uint8Array {
+        return this.bytesView().slice();
+    }
+
+    /** The bytes the last request left, as a view into the engine's memory: good until the next call. */
+    bytesView(): Uint8Array {
+        const wasm = this.wasm;
+        return new Uint8Array(wasm.memory.buffer, wasm.oj_bytes(), wasm.oj_bytes_len());
+    }
+
+    /** A request of a first line and bytes, written straight into the engine's memory: a long sound is not copied twice. */
+    private askWithBody(head: string, body: Uint8Array): string {
+        const first = encodeUtf8(`${head}\n`);
+        const wasm = this.wasm;
+        const at = wasm.oj_request(first.length + body.length);
+        const into = new Uint8Array(wasm.memory.buffer, at, first.length + body.length);
+        into.set(first);
+        into.set(body, first.length);
+        return this.answerOf(wasm.oj_say(Date.now()));
     }
 
     private ask(request: Uint8Array): string {
@@ -91,7 +147,11 @@ export class WebEngine {
         // The place first: the memory may grow, and then its buffer is a new one.
         const at = wasm.oj_request(request.length);
         new Uint8Array(wasm.memory.buffer, at, request.length).set(request);
-        const length = wasm.oj_say(Date.now());
+        return this.answerOf(wasm.oj_say(Date.now()));
+    }
+
+    private answerOf(length: number): string {
+        const wasm = this.wasm;
         return decodeUtf8(new Uint8Array(wasm.memory.buffer, wasm.oj_answer(), length).slice());
     }
 
@@ -253,6 +313,8 @@ export function reasons(answer: string): string[] {
 export interface RunsBlocks {
     say(text: string): string;
     give(hash: string, bytes: Uint8Array): string;
+    giveSound(hash: string, sound: DecodedSound): string;
+    unplayable(hash: string, why: string): string;
     block(frames: number): Heard;
 }
 
@@ -280,6 +342,16 @@ export class GuardedEngine {
 
     give(hash: string, bytes: Uint8Array): string {
         return this.guard(() => this.engine.give(hash, bytes));
+    }
+
+    /** A sound of the song, decoded off the audio thread (`sound <hash> <rate> <channels>`). */
+    giveSound(hash: string, sound: DecodedSound): string {
+        return this.guard(() => this.engine.giveSound(hash, sound));
+    }
+
+    /** A sound of the song that could not be decoded, said once. */
+    unplayable(hash: string, why: string): string {
+        return this.guard(() => this.engine.unplayable(hash, why));
     }
 
     /** One block, or null once the engine stopped (the page plays silence). */

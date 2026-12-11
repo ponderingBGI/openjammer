@@ -2,7 +2,8 @@
  * The sounds of the page's project: the bytes its `blob:` constants name, kept
  * in the project's folder under their hash (`webStorage.ts`), and the requests
  * a served engine answers about them, answered here for the engine in the
- * page (`blobs`, `keep`, `blob` pieces, `fetch`).
+ * page (`blobs`, `keep`, `blob` pieces, `fetch`, and the bytes `song sound`
+ * reads).
  *
  * These are answered on the main thread, not on the audio thread: the bytes
  * live in the page's files, base64 is the main thread's, and a large sample is
@@ -21,6 +22,10 @@ import { BLOB_MAX, BLOB_PIECE, blobLines, parseBlobRef, sha256Hex } from '../cor
 import { quoteText } from '../protocol';
 import { READ_ONLY } from './webDoor';
 import { isBlobHash, type ProjectStorage } from './webStorage';
+import type { DecodedSound } from './webEngine';
+
+/** Decode a sound file off the audio thread (`webDecode.ts`): what the engine says of it and its samples, or why not. */
+export type SoundDecoder = (hash: string, bytes: Uint8Array) => Promise<{ line: string; sound: DecodedSound } | { why: string }>;
 
 /** What the engine said, when a request was asked: the patch's text and the hashes it lacks. */
 export interface BlobContext {
@@ -33,6 +38,10 @@ export interface BlobAnswer {
     text: string;
     give?: { hash: string; bytes: Uint8Array };
     tell?: string[];
+    /** Once the bytes are given, the engine's answer to this request is the answer. */
+    ask?: string;
+    /** A sound of the song, decoded, for the engine to play: given before the text is the answer. */
+    sound?: { hash: string; sound: DecodedSound };
 }
 
 /** The blobs a patch's text names: by hash, with the names and the inputs that name them. */
@@ -109,13 +118,23 @@ export class BlobDesk {
     private readonly failed: (why: string) => void;
     /** Called once everything that had failed was written. */
     private readonly caughtUp: () => void;
+    /** Decodes a sound of the song off the audio thread; without one the engine reads the bytes itself. */
+    private readonly decode: SoundDecoder | null;
 
-    constructor(storage: ProjectStorage | null, id: string | null, writes: boolean, failed: (why: string) => void = () => {}, caughtUp: () => void = () => {}) {
+    constructor(
+        storage: ProjectStorage | null,
+        id: string | null,
+        writes: boolean,
+        failed: (why: string) => void = () => {},
+        caughtUp: () => void = () => {},
+        decode: SoundDecoder | null = null,
+    ) {
         this.storage = storage;
         this.id = id;
         this.writes = writes;
         this.failed = failed;
         this.caughtUp = caughtUp;
+        this.decode = decode;
     }
 
     /** Whether a blob or the library's list failed to be written and was not written since. */
@@ -265,6 +284,8 @@ export class BlobDesk {
                 return this.piece(words.slice(1), context);
             case 'fetch':
                 return words.length === 2 ? this.fetch(words[1]!, context) : refuse('expected: fetch <hash>');
+            case 'song':
+                return words[1] === 'sound' && words.length === 3 ? this.sound(words[2]!) : null;
             default:
                 return null;
         }
@@ -348,6 +369,22 @@ export class BlobDesk {
         const bytes = await this.bytes(hash);
         if (!bytes) return refuse(`the bytes of blob ${hash} are not here either`);
         return ok(...blobLines(hash, bytes));
+    }
+
+    /**
+     * `song sound`: what the song says of a sound the project holds. It is
+     * decoded here, off the audio thread, and goes to the engine decoded;
+     * without a decoder its bytes go and the engine reads them. Only bytes
+     * the project holds, by their hash: a file is never named.
+     */
+    private async sound(hash: string): Promise<BlobAnswer> {
+        if (!isBlobHash(hash)) return refuse(`'${hash}' is not a hash: 64 small hex digits`);
+        const bytes = await this.bytes(hash);
+        if (!bytes) return refuse(`no blob ${hash} is kept in this project`);
+        if (!this.decode) return { text: '', give: { hash, bytes }, ask: `song sound ${hash}` };
+        const decoded = await this.decode(hash, bytes);
+        if ('why' in decoded) return refuse(decoded.why);
+        return { ...ok(decoded.line), sound: { hash, sound: decoded.sound } };
     }
 
     /** Keep a blob for the library from now on; a list whose write failed is written again. */

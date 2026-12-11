@@ -6,10 +6,11 @@
 //! sandbox runs the conductor and serve reads and writes the song; neither
 //! knows what a song holds.
 
-use oj_core::{Op, Patch, Program, Slot, NO_EVENTS};
+use oj_core::{Op, Patch};
 use oj_timeline::take::Kept;
 use std::path::Path;
 
+pub use oj_timeline::host::{decode, feeds, kept, take_name, tracks};
 pub use oj_timeline::song::{check, file, Lane, Target};
 pub use oj_timeline::{Conductor, Song, KIND, TRACK_KIND};
 
@@ -126,99 +127,20 @@ pub fn change_with(
     Ok(Some((turn, text, song, ops)))
 }
 
-/// Apply ops to a song read from `file` and write it, in its turn.
+/// Apply ops to a song read from `file` and write it, in its turn, as
+/// [`oj_timeline::host::change`] applies them.
 fn apply(
     file: &Path,
     mut text: String,
     mut song: Patch,
     ops: &[Op],
 ) -> Result<(String, Patch, Vec<Op>), Vec<String>> {
-    let was_wrong = check(&song).is_err();
-    let mut undo = Vec::new();
-    for op in ops {
-        let back = song.apply(op).map_err(|e| vec![e.to_string()])?;
-        undo.splice(0..0, back);
-    }
-    if let Err(problems) = check(&song) {
-        if !was_wrong {
-            return Err(problems);
-        }
-    }
+    let undo = oj_timeline::host::change(&mut song, ops)?;
     for op in ops {
         crate::add_op(&mut text, op);
     }
     crate::replace(file, &text).map_err(|e| vec![format!("{}: {e}", file.display())])?;
     Ok((text, song, undo))
-}
-
-/// The `timeline.track` nodes of a program, each with the transport it
-/// follows, and whether its `notes` output leads anywhere. `is_track` and
-/// `is_transport` say which kinds of the program those are, by index.
-///
-/// A track follows the transport whose `beat` its `clock` input reads: the
-/// wire the patch has, or the one the compiler implies when the patch has
-/// one transport. A track that reads no transport plays nothing.
-pub fn tracks(
-    program: &Program,
-    is_track: &dyn Fn(u32) -> bool,
-    is_transport: &dyn Fn(u32) -> bool,
-) -> Vec<(String, Option<String>, bool)> {
-    let read = |slot: Slot| {
-        slot != Slot::Event(NO_EVENTS)
-            && program
-                .all_steps()
-                .any(|step| step.ins.iter().any(|input| input.slot == slot))
-    };
-    program
-        .all_steps()
-        .filter(|step| is_track(step.kind))
-        .map(|step| {
-            let clock = step.ins.first().map(|input| input.slot);
-            let transport = program
-                .all_steps()
-                .filter(|t| is_transport(t.kind))
-                .find(|t| {
-                    clock.is_some_and(|c| c != Slot::Event(NO_EVENTS))
-                        && t.outs.first().copied() == clock
-                })
-                .map(|t| program.nodes[t.node as usize].clone());
-            let connected = step.outs.first().is_some_and(|&out| read(out));
-            (
-                program.nodes[step.node as usize].clone(),
-                transport,
-                connected,
-            )
-        })
-        .collect()
-}
-
-/// The inputs that the `notes` output of the track node `track` leads to,
-/// each as the node, its kind and the input's place among its kind's
-/// inputs. Empty when the node is not there or leads nowhere.
-pub fn feeds(program: &Program, track: &str) -> Vec<(String, String, usize)> {
-    let Some(out) = program
-        .all_steps()
-        .find(|step| program.nodes[step.node as usize] == track)
-        .and_then(|step| step.outs.first().copied())
-    else {
-        return Vec::new();
-    };
-    if out == Slot::Event(NO_EVENTS) {
-        return Vec::new();
-    }
-    let mut feeds = Vec::new();
-    for step in program.all_steps() {
-        for (at, input) in step.ins.iter().enumerate() {
-            if input.slot == out {
-                feeds.push((
-                    program.nodes[step.node as usize].clone(),
-                    program.kinds[step.kind as usize].clone(),
-                    at,
-                ));
-            }
-        }
-    }
-    feeds
 }
 
 /// What `oj check` notes of the lanes of `song` against `patch`: a lane
@@ -258,57 +180,6 @@ pub fn lane_notes(patch: &Patch, kinds: &oj_core::Kinds, song: &Patch) -> Vec<St
         }
     }
     notes
-}
-
-/// The name a pass gets in `song`: `Take <n>`, one more than the highest
-/// take its sources and clips are named after.
-pub fn take_name(song: &Patch) -> String {
-    let most = song
-        .nodes
-        .iter()
-        .filter(|n| matches!(n.kind.as_str(), "midi" | "audio" | "clip"))
-        .flat_map(|n| n.sets.iter())
-        .filter_map(|(port, value)| match value {
-            oj_core::Const::Text(t) if port == "name" => {
-                t.strip_prefix("Take ")?.parse::<u32>().ok()
-            }
-            _ => None,
-        })
-        .max()
-        .unwrap_or(0);
-    format!("Take {}", most + 1)
-}
-
-/// What the song says of a recorded sound: its bytes, a WAV file named by
-/// `hash`, read for their length, rate, channels and picture.
-pub fn kept(hash: [u8; 32], file_name: &str, bytes: &[u8]) -> Result<Kept, String> {
-    let sound = crate::wav::parse(bytes)?;
-    let channels = sound.channels.max(1);
-    Ok(Kept {
-        hash,
-        file_name: file_name.to_string(),
-        frames: (sound.samples.len() / channels) as u64,
-        rate: sound.rate,
-        channels: channels as u16,
-        peaks: oj_timeline::take::peaks(&sound.samples, channels),
-    })
-}
-
-/// A sound a song plays, decoded from its bytes for the conductor.
-pub fn decode(bytes: &[u8]) -> Result<oj_timeline::conduct::Sound, String> {
-    let sound = crate::wav::parse(bytes)?;
-    Ok(oj_timeline::conduct::Sound {
-        channels: sound.channels.clamp(1, 2),
-        samples: match sound.channels {
-            1 | 2 => sound.samples.into(),
-            // More than two channels: the first two are played.
-            n => (sound.samples.chunks(n))
-                .flat_map(|frame| [frame[0], frame[1]])
-                .collect::<Vec<f32>>()
-                .into(),
-        },
-        rate: sound.rate as f32,
-    })
 }
 
 /// Give the conductor the sounds its song plays that it lacks, read from

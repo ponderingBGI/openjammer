@@ -15,3 +15,7 @@ oj-core = { path = "../oj-core" }
 oj-transport = { path = "../oj-transport" }
 # Notes played live, `keys.in` and `midi.in`, run here as the `oj` host runs them.
 oj-notes = { path = "../oj-notes" }
+# The timeline, `timeline.track` and the song, played here as the `oj` host
+# plays them. Its journal of takes writes files, which a page has none of:
+# it is not used here.
+oj-timeline = { path = "../oj-timeline" }

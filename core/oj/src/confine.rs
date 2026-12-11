@@ -157,10 +157,14 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
     };
     let mut read = vec![PathBuf::from(dir)];
     let mut write = vec![PathBuf::from(scratch)];
+    let mut parent = None;
     let program = loop {
         match (args.next(), args.next()) {
             (Some(flag), Some(path)) if flag == "--read" => read.push(path.into()),
             (Some(flag), Some(path)) if flag == "--write" => write.push(path.into()),
+            (Some(flag), Some(pid)) if flag == "--parent" => {
+                parent = pid.to_str().and_then(|pid| pid.parse::<u32>().ok())
+            }
             (Some(dashes), Some(program)) if dashes == "--" => break program,
             _ => {
                 eprintln!("oj __worker is run by oj itself");
@@ -168,6 +172,10 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
             }
         }
     };
+    if !stop_with(parent) {
+        eprintln!("oj __worker: the engine that started it has ended");
+        return 1;
+    }
     let confined = confine_worker(&read, &write, net == "net");
     if !confined {
         if must == "must" {
@@ -194,6 +202,25 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
     eprintln!("{why}");
     println!("{WORKER_REFUSED}\t{why}");
     1
+}
+
+/// Ask to be told to stop (`SIGTERM`, kept across the program it becomes)
+/// when the engine that started it ends, so that a worker does not outlive
+/// the engine; the worker then ends what it started. Returns false when
+/// `parent` has already ended.
+#[cfg(target_os = "linux")]
+fn stop_with(parent: Option<u32>) -> bool {
+    use rustix::process::{getppid, set_parent_process_death_signal, Signal};
+    let Some(parent) = parent else {
+        return true;
+    };
+    let _ = set_parent_process_death_signal(Some(Signal::TERM));
+    getppid().is_some_and(|now| now.as_raw_nonzero().get() as u32 == parent)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn stop_with(_: Option<u32>) -> bool {
+    true
 }
 
 #[cfg(target_os = "linux")]

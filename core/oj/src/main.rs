@@ -1063,6 +1063,13 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
         if what != "program" {
             continue;
         }
+        if cfg!(not(unix)) {
+            println!(
+                "    the worker is not confined on this system and keeps your PATH, where it finds {}",
+                detail.trim()
+            );
+            continue;
+        }
         // The program is yours, found on your path each time the worker
         // starts: what it is now is shown, and the yes is not tied to it.
         let path = std::env::var_os("PATH");

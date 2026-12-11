@@ -110,7 +110,37 @@ describe('BlobDesk', () => {
         expect((await d.answer(`fetch ${hash}`, context))!.text).toBe([...blobLines(hash, b), 'ok'].join('\n'));
         expect((await d.answer(`fetch ${hash}`, { patch: '', lacking: [] }))!.text).toMatch(/names no blob/);
         expect((await d.answer(`fetch ${absent}`, context))!.text).toMatch(/not here/);
-        expect(await d.answer('song sound x', context)).toBeNull();
+        // A sound for the song: the bytes the project holds go to the engine, which reads them.
+        expect((await d.answer('song sound x', context))!.text).toMatch(/not a hash/);
+        expect((await d.answer(`song sound ${absent}`, context))!.text).toMatch(/no blob .* is kept/);
+        const sound = (await d.answer(`song sound ${hash}`, context))!;
+        expect(sound.give).toEqual({ hash, bytes: b });
+        expect(sound.ask).toBe(`song sound ${hash}`);
+        expect(await d.answer('song', context)).toBeNull();
+    });
+
+    it('decodes a sound for the song off the audio thread when it has a decoder, and says why one is no sound', async () => {
+        const world = memory();
+        const meta = await world.storage.create('A');
+        const { bytes: b, hash } = await blob(64);
+        await world.storage.writeBlob(meta.id, hash, b);
+        const decoded: string[] = [];
+        const samples = new Float32Array(2);
+        const d = new BlobDesk(world.storage, meta.id, true, () => {}, () => {}, async (h, bytes) => {
+            decoded.push(`${h} ${bytes.length}`);
+            return bytes[0] === 0xff ? { why: 'no RIFF' } : { line: `sound ${h} frames=2 rate=48000 channels=1 peaks="0"`, sound: { rate: 48000, channels: 1, samples } };
+        });
+        await d.open();
+        const context = { patch: '', lacking: [] };
+        const sound = (await d.answer(`song sound ${hash}`, context))!;
+        expect(decoded).toEqual([`${hash} 64`]);
+        expect(sound.text).toBe(`sound ${hash} frames=2 rate=48000 channels=1 peaks="0"\nok`);
+        expect(sound.sound).toEqual({ hash, sound: { rate: 48000, channels: 1, samples } });
+        expect(sound.give).toBeUndefined();
+        const odd = new Uint8Array(8).fill(0xff);
+        const oddHash = await sha256Hex(odd);
+        await d.put(oddHash, odd);
+        expect((await d.answer(`song sound ${oddHash}`, context))!.text).toBe('why no RIFF\nrefused');
     });
 
     it('writes again a blob a write cut short left shorter than its bytes', async () => {

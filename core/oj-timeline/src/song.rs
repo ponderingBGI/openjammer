@@ -435,7 +435,7 @@ pub fn parse_points(text: &str) -> Result<Vec<(f64, f32)>, String> {
             }
         }
     }
-    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    crate::sort_by(&mut points, |a, b| a.0.total_cmp(&b.0));
     Ok(points)
 }
 
@@ -578,8 +578,13 @@ fn uncovered(from: f64, to: f64, over: &[(f64, f64)]) -> Vec<(f64, f64)> {
 impl Song {
     /// The sounds the song's tracks play, by the hash of their bytes.
     pub fn sounds(&self) -> std::collections::BTreeSet<[u8; 32]> {
-        let all = self.tracks.values().flat_map(|t| t.audio.iter());
-        all.map(|a| a.sound).collect()
+        // One by one, not `collect`: collecting sorts a copy first, and that
+        // sort alone is 30 KB of the page's engine.
+        let mut sounds = std::collections::BTreeSet::new();
+        for audio in self.tracks.values().flat_map(|t| t.audio.iter()) {
+            sounds.insert(audio.sound);
+        }
+        sounds
     }
 
     /// The song a checked song file holds, as tracks of notes.
@@ -602,32 +607,28 @@ impl Song {
         for node in song.nodes.iter().filter(|n| n.kind == "note") {
             notes_of.entry(text(node, "of")).or_default().push(node);
         }
-        let sources: BTreeMap<&str, &Node> = song
-            .nodes
-            .iter()
-            .filter(|n| n.kind == "midi" || (n.kind == "audio" && blob(n, "sound").is_some()))
-            .map(|n| (n.id.as_str(), n))
-            .collect();
-        let mut tracks: BTreeMap<String, Track> = song
-            .nodes
-            .iter()
-            .filter(|n| n.kind == "track")
-            .map(|n| {
-                let muted = number(n, "mute", 0.0) >= 0.5;
-                let solo = number(n, "solo", 0.0) >= 0.5;
-                let audible = !muted && (!any_solo || solo);
-                (
-                    n.id.clone(),
-                    Track {
-                        audible,
-                        gain: number(n, "gain", 1.0).clamp(0.0, 4.0) as f32,
-                        pan: number(n, "pan", 0.0).clamp(-1.0, 1.0) as f32,
-                        notes: Vec::new(),
-                        audio: Vec::new(),
-                    },
-                )
-            })
-            .collect();
+        // Maps filled one by one, not collected: collecting sorts a copy
+        // first, and each such sort is kilobytes of the page's engine.
+        let mut sources: BTreeMap<&str, &Node> = BTreeMap::new();
+        let mut tracks: BTreeMap<String, Track> = BTreeMap::new();
+        for n in &song.nodes {
+            if n.kind == "midi" || (n.kind == "audio" && blob(n, "sound").is_some()) {
+                sources.insert(n.id.as_str(), n);
+            }
+        }
+        for n in song.nodes.iter().filter(|n| n.kind == "track") {
+            let muted = number(n, "mute", 0.0) >= 0.5;
+            let solo = number(n, "solo", 0.0) >= 0.5;
+            let audible = !muted && (!any_solo || solo);
+            let track = Track {
+                audible,
+                gain: number(n, "gain", 1.0).clamp(0.0, 4.0) as f32,
+                pan: number(n, "pan", 0.0).clamp(-1.0, 1.0) as f32,
+                notes: Vec::new(),
+                audio: Vec::new(),
+            };
+            tracks.insert(n.id.clone(), track);
+        }
         // The clips each track plays, with where they lie and their layer.
         let clips: Vec<&Node> = song
             .nodes
@@ -733,12 +734,12 @@ impl Song {
                 })
             })
             .collect();
-        lanes.sort_by(|a, b| a.id.cmp(&b.id));
+        crate::sort_by(&mut lanes, |a, b| a.id.cmp(&b.id));
         for track in tracks.values_mut() {
-            track
-                .notes
-                .sort_by(|a, b| a.on.total_cmp(&b.on).then(a.key.cmp(&b.key)));
-            track.audio.sort_by(|a, b| a.on.total_cmp(&b.on));
+            crate::sort_by(&mut track.notes, |a, b| {
+                a.on.total_cmp(&b.on).then(a.key.cmp(&b.key))
+            });
+            crate::sort_by(&mut track.audio, |a, b| a.on.total_cmp(&b.on));
         }
         Song { ppq, tracks, lanes }
     }
