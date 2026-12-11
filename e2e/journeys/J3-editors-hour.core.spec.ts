@@ -3,7 +3,7 @@ import { normalizeArrangement } from '../../src/song/normalize';
 import { applyVerbs, type Verb } from '../../src/song/verbs';
 import type { Arrangement } from '../../src/song/types';
 import type { EditVerb } from '../../src/store/historyStore';
-import { loadCoreFixture as loadFixture, needsPageCore, pageCoreReady, pointerDrag, snapshot, skipWithoutPageFiles } from './coreSupport';
+import { editsSaved, loadCoreFixture as loadFixture, needsPageCore, pageCoreReady, pointerDrag, snapshot, skipWithoutPageFiles } from './coreSupport';
 
 /**
  * J3 on the new core, in a page: every edit family of the arrangement, by
@@ -169,6 +169,8 @@ test('@journey J3 Editor\'s Hour on the core — every edit family converges wit
     const placed = (document: Arrangement) => document.tracks
         .flatMap((track) => track.clips.map((clip) => [track.name, clip.startTick, clip.lengthTick, clip.sourceStart ?? 0].map((v) => (typeof v === 'number' ? Math.round(v) : v)).join(' ')))
         .sort();
+    // Every edit is the engine's and on disk before the reload: the reload is not a crash (J4 is).
+    await editsSaved(page);
     await page.reload();
     await pageCoreReady(page);
     await expect.poll(async () => placed(await snapshot(page) as Arrangement), { timeout: 20_000 }).toEqual(placed(finalDocument));

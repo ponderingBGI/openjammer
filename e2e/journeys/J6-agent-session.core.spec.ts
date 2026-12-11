@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { AgentEvent } from '../../src/ai';
 import type { Arrangement } from '../../src/song/types';
-import { loadCoreFixture as loadFixture, needsPageCore, pageCoreReady, showArrangement, snapshot, skipWithoutPageFiles } from './coreSupport';
+import { editsSaved, loadCoreFixture as loadFixture, needsPageCore, pageCoreReady, showArrangement, snapshot, skipWithoutPageFiles } from './coreSupport';
 
 /**
  * J6 on the new core, in a page. The agent runs in the desktop app on both
@@ -94,6 +94,7 @@ test('@journey J6 Agent Session on the core — agent and human share one undo h
     // What follows is about what the page keeps: a browser that lets it keep no files plays unsaved.
     await skipWithoutPageFiles(page);
     // The engine keeps what the shared history left: no agent track, the new tempo and gain.
+    await editsSaved(page);
     await page.reload();
     await pageCoreReady(page);
     await showArrangement(page);

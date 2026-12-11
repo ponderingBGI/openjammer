@@ -141,6 +141,20 @@ export async function askEngine(page: Page, line: string): Promise<string[]> {
     }, line);
 }
 
+/**
+ * Wait until every song edit the page has queued is answered by the engine
+ * and, in a page that keeps files, every edit the engine kept is on disk: a
+ * barrier before a reload, or before reading the song the engine holds. It
+ * fails on an edit the engine refused. A test hook of the page
+ * (`__ojWebCore.saved`, `webCore.ts`), as `__ojWebCore` is.
+ */
+export async function editsSaved(page: Page): Promise<void> {
+    const saved = await page.evaluate(() => (window as unknown as { __ojWebCore: { saved(): Promise<{ refused: string[]; written: boolean | null; why?: string }> } }).__ojWebCore.saved());
+    expect(saved.refused, 'the engine refused none of the song edits').toEqual([]);
+    expect(saved.why, 'the engine answered').toBeUndefined();
+    if (saved.written !== null) expect(saved.written, 'every edit the engine kept is on disk').toBe(true);
+}
+
 /** How many tracks the song in the engine holds. */
 export async function engineTrackCount(page: Page): Promise<number> {
     return (await askEngine(page, 'song')).filter((l) => /\bnode \S+ track( |$)/.test(l)).length;
