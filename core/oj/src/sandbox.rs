@@ -1147,6 +1147,9 @@ impl Runner for Sandbox {
     }
 }
 
+/// How far a running job is, from 0 to 1, and its worker's word.
+pub type Running = (f32, Option<String>);
+
 impl Sandbox {
     /// Play another song from the next block on, its lanes moving the
     /// inputs they name. Not called while a block runs.
@@ -2018,7 +2021,7 @@ impl Sandbox {
     /// The job each node of a worker runs now, with how far it is and its
     /// word, or waits to run (none): for a client that comes in while jobs
     /// run.
-    pub fn jobs_running(&self) -> Vec<(String, Option<(f32, Option<String>)>)> {
+    pub fn jobs_running(&self) -> Vec<(String, Option<Running>)> {
         let mut jobs: Vec<_> = (self.worked.iter())
             .filter_map(|w| w.job.as_ref())
             .filter(|job| job.stopped.is_none())
