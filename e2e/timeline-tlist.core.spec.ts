@@ -572,13 +572,14 @@ test.describe('W6-E2E §4 — keyboard (core)', () => {
      * `src/components/__tests__/canvasLevelGrammar.test.tsx`.
      */
     test('T19b — Level grammar: canvas E enters the selected Song node', async ({ page }) => {
-        test.fixme(true, 'Product gap: the core has no Song node, and E on a track\'s timeline.track node does not open the arrangement');
         // On the core the song is the timeline beside the patch: there is no
         // Song node. What stands for it on the canvas is a track's node
         // (`timeline.track`), the node a track of the song plays through.
         await openCorePaperSketch(page);
         await showCanvas(page);
-        const track = (await snapshot(page) as { tracks: Array<{ ref: string }> }).tracks[0]!.ref;
+        // A track's `ref` is the instrument it plays; its own node is the timeline.track.
+        const track = (await askEngine(page, 'patch')).map((l) => /\bnode (\S+) timeline\.track\b/.exec(l)?.[1]).find(Boolean)!;
+        expect(track, 'the song has a timeline.track node').toBeTruthy();
         const node = page.locator(`[data-canvas-node-root="${track}"]`);
         await node.click({ position: { x: 40, y: 10 } });
         await page.keyboard.press('e');
