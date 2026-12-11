@@ -335,8 +335,33 @@ pub fn connect(patch: &Path) -> Result<Conversation, String> {
 /// how many lines it has not written yet. A message in the queue may hold
 /// many lines; the queue holds at most [`BACKLOG`] messages.
 struct Outbox {
-    lines: SyncSender<String>,
+    lines: SyncSender<Message>,
     queued: Arc<AtomicUsize>,
+}
+
+/// What is said to a client at once: one line, or the lines of one thing
+/// (the whole answer to a request, or what the others are told of one
+/// change), with how many lines it is, so that nobody counts them.
+#[derive(Clone)]
+struct Message {
+    text: String,
+    lines: usize,
+}
+
+impl Message {
+    fn one(line: String) -> Message {
+        Message {
+            text: line,
+            lines: 1,
+        }
+    }
+
+    fn all(lines: &[String]) -> Message {
+        Message {
+            text: lines.join("\n"),
+            lines: lines.len(),
+        }
+    }
 }
 
 impl Outbox {
@@ -524,7 +549,7 @@ struct Waiting {
     /// The lines said to the client since it asked, to be said after the
     /// answer so that answers keep their order. The requests are heard at
     /// once: a note off never waits for the sound system or the disk.
-    held: Vec<String>,
+    held: Vec<Message>,
 }
 
 impl Drop for Waiting {
@@ -1558,7 +1583,7 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
                 continue;
             };
             let client = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            let (out, lines) = mpsc::sync_channel::<String>(BACKLOG);
+            let (out, lines) = mpsc::sync_channel::<Message>(BACKLOG);
             let queued = Arc::new(AtomicUsize::new(0));
             let outbox = Outbox {
                 lines: out,
@@ -1573,13 +1598,13 @@ fn greet_at(door: Door, tx: Sender<Said>, word: String, page: bool) {
             WRITING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             std::thread::spawn(move || {
                 for message in lines {
-                    if writeln!(write, "{message}")
+                    if writeln!(write, "{}", message.text)
                         .and_then(|()| write.flush())
                         .is_err()
                     {
                         break;
                     }
-                    queued.fetch_sub(line_count(&message), Ordering::Relaxed);
+                    queued.fetch_sub(message.lines, Ordering::Relaxed);
                 }
                 WRITING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 // The engine let this client go, or it stopped reading:
@@ -3830,21 +3855,25 @@ impl Service {
         }
     }
 
+    fn tell(&mut self, client: u64, line: &str) {
+        self.say(client, Message::one(line.to_string()));
+    }
+
     /// Say a message to a client: one line, or several said at once, which
     /// take one place in its queue. Held behind its `devices` or `fetch`
     /// answers if it waits for some.
-    fn tell(&mut self, client: u64, line: &str) {
+    fn say(&mut self, client: u64, message: Message) {
         let Some(found) = self.clients.get_mut(&client) else {
             return;
         };
         if !found.waiting.is_empty() {
-            let held = (found.waiting.iter())
+            let held: usize = (found.waiting.iter())
                 .flat_map(|w| &w.held)
-                .map(|held| line_count(held))
-                .sum::<usize>();
+                .map(|held| held.lines)
+                .sum();
             if held < LISTING_HOLDS {
                 if let Some(last) = found.waiting.back_mut() {
-                    last.held.push(line.to_string());
+                    last.held.push(message);
                 }
                 return;
             }
@@ -3852,7 +3881,7 @@ impl Service {
             // that the client hears on.
             self.give_up_waits(client, "too much was said to it meanwhile");
         }
-        self.send(client, line);
+        self.send_owned(client, message);
     }
 
     /// Answer what a client waits for (the first wait not answered yet that
@@ -3877,12 +3906,13 @@ impl Service {
             if let Wait::Fetch(id) = done.what {
                 fetched.push(id);
             }
-            said.extend(done.answer.take().into_iter().flatten());
+            let answer = done.answer.take().into_iter().flatten();
+            said.extend(answer.map(Message::one));
             said.append(&mut done.held);
         }
         // Moved, not copied: a fetch's lines are its whole file.
-        for line in said {
-            self.send_owned(client, line);
+        for message in said {
+            self.send_owned(client, message);
         }
         // Said: the room their bytes took is free for the fetches after.
         for id in fetched {
@@ -4024,17 +4054,12 @@ impl Service {
         }
     }
 
-    /// Write a line to a client, now.
-    fn send(&mut self, client: u64, line: &str) {
-        self.send_owned(client, line.to_string());
-    }
-
-    /// [`Service::send`], with the message moved to the client's writer.
-    fn send_owned(&mut self, client: u64, line: String) {
+    /// Write a message to a client, now: moved to the client's writer.
+    fn send_owned(&mut self, client: u64, message: Message) {
         let full = match self.clients.get(&client) {
             Some(found) => {
-                (found.out.queued).fetch_add(line_count(&line), Ordering::Relaxed);
-                found.out.lines.try_send(line).is_err()
+                (found.out.queued).fetch_add(message.lines, Ordering::Relaxed);
+                found.out.lines.try_send(message).is_err()
             }
             None => false,
         };
@@ -4045,11 +4070,11 @@ impl Service {
     }
 
     fn tell_all(&mut self, line: &str) {
-        self.tell_all_but(None, line);
+        self.tell_all_but(None, &Message::one(line.to_string()));
     }
 
     /// Say a message to every client that has greeted, but `but`.
-    fn tell_all_but(&mut self, but: Option<u64>, line: &str) {
+    fn tell_all_but(&mut self, but: Option<u64>, message: &Message) {
         let greeted: Vec<u64> = self
             .clients
             .iter()
@@ -4057,7 +4082,7 @@ impl Service {
             .map(|(id, _)| *id)
             .collect();
         for client in greeted {
-            self.tell(client, line);
+            self.say(client, message.clone());
         }
     }
 
@@ -4084,7 +4109,7 @@ impl Service {
                 );
             }
             Said::Joined(_, out, _, _) => {
-                let _ = out.lines.try_send("refused".to_string());
+                let _ = out.lines.try_send(Message::one("refused".to_string()));
             }
             Said::Left(client) => self.drop_client(client),
             Said::Line(client, line, at) => match self.clients.get_mut(&client) {
@@ -5294,7 +5319,7 @@ impl Service {
             }
             Err(reasons) => refusal(reasons),
         };
-        self.tell(client, &lines.join("\n"));
+        self.say(client, Message::all(&lines));
     }
 
     /// What a client says of itself (`here <fields>`): kept as the last thing
@@ -5455,7 +5480,7 @@ impl Service {
         // it hears them before its undo lines, as with every edit, and a
         // batch is never two long messages to it at once.
         let mut told: Vec<String> = ops.iter().map(|op| format!("song {op}")).collect();
-        self.tell_all_but(Some(client), &told.join("\n"));
+        self.tell_all_but(Some(client), &Message::all(&told));
         told.extend(changed.undo.iter().map(|op| format!("undo {op}")));
         Ok(told)
     }
@@ -6916,12 +6941,6 @@ fn song_now(known: &Mutex<String>) -> Result<String, String> {
                 .to_string(),
         ),
     }
-}
-
-/// The lines of a message said to a client at once: what it counts for in
-/// how far behind the client is.
-fn line_count(message: &str) -> usize {
-    1 + message.bytes().filter(|b| *b == b'\n').count()
 }
 
 /// A refusal as it is said: a `why` line for each line of each reason, and
