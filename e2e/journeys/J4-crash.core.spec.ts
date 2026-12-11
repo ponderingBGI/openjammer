@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Arrangement } from '../../src/song/types';
 import { arrangementForExport } from '../../src/song/project';
 import { installWebMidiShim, VirtualMidiInput } from '../helpers/midi';
-import { askEngine, loadCoreFixture, needsPageCore, openCoreStarter, pageCoreReady, pointerDrag, showArrangement, showCanvas, snapshot } from './coreSupport';
+import { askEngine, skipWithoutPageFiles, loadCoreFixture, needsPageCore, openCoreStarter, pageCoreReady, pointerDrag, showArrangement, showCanvas, snapshot } from './coreSupport';
 
 /**
  * J4 on the new core, in a page. There is nothing to recover on the core:
@@ -59,6 +59,7 @@ test('@journey J4 Crash on the core — an unclean mid-edit reload keeps the pat
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await openCoreStarter(page, 'First Light');
+    await skipWithoutPageFiles(page);
     const clip = page.locator('.arrangement-clip').first();
     await pointerDrag(page, clip, 46);
     // And an edit of the patch beside it: a node added, with its place.

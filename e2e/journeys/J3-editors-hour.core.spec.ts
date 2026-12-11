@@ -3,7 +3,7 @@ import { normalizeArrangement } from '../../src/song/normalize';
 import { applyVerbs, type Verb } from '../../src/song/verbs';
 import type { Arrangement } from '../../src/song/types';
 import type { EditVerb } from '../../src/store/historyStore';
-import { loadCoreFixture as loadFixture, needsPageCore, pageCoreReady, pointerDrag, snapshot } from './coreSupport';
+import { loadCoreFixture as loadFixture, needsPageCore, pageCoreReady, pointerDrag, snapshot, skipWithoutPageFiles } from './coreSupport';
 
 /**
  * J3 on the new core, in a page: every edit family of the arrangement, by
@@ -162,6 +162,8 @@ test('@journey J3 Editor\'s Hour on the core — every edit family converges wit
     expect(history.cursor).toBeGreaterThan(8);
     expect(history.scopes.slice(0, history.cursor).every((scope) => scope === 'arrangement')).toBe(true);
 
+    // What follows is about what the page keeps: a browser that lets it keep no files plays unsaved.
+    await skipWithoutPageFiles(page);
     // The song is the engine's, kept in the project: a reload brings back every clip where the edits left it.
     // The engine keeps whole ticks; a split at a playhead between ticks leaves a fraction on the page.
     const placed = (document: Arrangement) => document.tracks

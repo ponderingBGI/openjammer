@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { assertAudiblePeak, decodeWav } from '../helpers/audio';
 import type { Arrangement } from '../../src/song/types';
-import { assertCoreSongLength, CORE_PAGE, exportSong, needsPageCore, openEmptyCoreProject, pageCoreReady, showArrangement, snapshot, touchPage } from './coreSupport';
+import { assertCoreSongLength, CORE_PAGE, skipWithoutPageFiles, exportSong, needsPageCore, openEmptyCoreProject, pageCoreReady, showArrangement, snapshot, touchPage } from './coreSupport';
 
 /**
  * J5 on the new core, in a page: the installed page, with its engine and
@@ -27,6 +27,7 @@ test('@journey J5 Offline on the core — installed PWA composes, edits, exports
     await page.addInitScript(() => localStorage.setItem('oj-onboarding-v1', JSON.stringify({ exp: 'pro', goal: 'jam', theme: 'light' })));
     await page.goto(CORE_PAGE);
     await pageCoreReady(page);
+    await skipWithoutPageFiles(page);
     await expect.poll(() => page.evaluate(async () => {
         if (!('serviceWorker' in navigator)) return false;
         await navigator.serviceWorker.ready;

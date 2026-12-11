@@ -60,14 +60,21 @@ export async function pageCoreReady(page: Page): Promise<void> {
 }
 
 /**
- * Open the default page on the core, and leave its sound running.
- *
- * By default the first run is pre-answered, as `support.ts`'s `bootApp` does
- * it. On the core the first run never opens over a patch with nodes in it,
- * and a page's first project is the shipped example, so nothing floats over
- * the stage either way. A browser starts a page's sound on a person's first
- * touch: a click on the empty top bar is that touch, and changes nothing.
+ * Whether this browser lets a page keep its files: the page writes every file
+ * through `createWritable` (`webStorage.ts`). Without it the page plays the
+ * example unsaved, with the `Not saved` pill, and has no projects to make.
  */
+export const pageKeepsFiles = (page: Page) =>
+    page.evaluate(() =>
+        typeof navigator.storage?.getDirectory === 'function'
+        && typeof FileSystemFileHandle !== 'undefined'
+        && typeof (FileSystemFileHandle.prototype as unknown as { createWritable?: unknown }).createWritable === 'function');
+
+/** Skip a journey about what the page keeps in a browser that lets it keep nothing. */
+export async function skipWithoutPageFiles(page: Page): Promise<void> {
+    test.skip(!(await pageKeepsFiles(page)), 'this browser cannot write a page\'s files (no createWritable): the page plays unsaved, and this journey is about what it keeps');
+}
+
 export interface CoreBootOptions extends BootOptions {
     /**
      * Which project the journey plays in. `empty` (the default) makes a new,
@@ -78,6 +85,15 @@ export interface CoreBootOptions extends BootOptions {
     project?: 'empty' | 'example';
 }
 
+/**
+ * Open the default page on the core, and leave its sound running.
+ *
+ * By default the first run is pre-answered, as `support.ts`'s `bootApp` does
+ * it. On the core the first run never opens over a patch with nodes in it,
+ * and a page's first project is the shipped example, so nothing floats over
+ * the stage either way. A browser starts a page's sound on a person's first
+ * touch: a click on the empty top bar is that touch, and changes nothing.
+ */
 export async function bootCore(page: Page, options: CoreBootOptions = {}): Promise<void> {
     const { skipOnboarding = true, firstRun = false, project = 'empty' } = options;
     if (!firstRun) {
@@ -91,7 +107,10 @@ export async function bootCore(page: Page, options: CoreBootOptions = {}): Promi
     }
     await page.goto(CORE_PAGE);
     await pageCoreReady(page);
-    if (project === 'empty') await openEmptyCoreProject(page);
+    if (project === 'empty') {
+        if (await pageKeepsFiles(page)) await openEmptyCoreProject(page);
+        else await emptyThePatch(page);
+    }
     if (!skipOnboarding) return;
     await touchPage(page);
 }
@@ -211,9 +230,29 @@ export async function openEmptyCoreProject(page: Page): Promise<void> {
         .toBe(0);
 }
 
+/**
+ * In a browser that keeps no files there are no projects to make: the
+ * example's nodes are taken out instead, through the engine's session, so the
+ * canvas is as empty as a new project's.
+ */
+async function emptyThePatch(page: Page): Promise<void> {
+    await page.evaluate(async () => {
+        const session = (window as unknown as { __ojCore: { session: PageSession } }).__ojCore.session;
+        const ids = [...session.patch.nodes.keys()];
+        if (ids.length) await session.edit(ids.map((id) => `del ${id}`));
+    });
+    await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __ojCore: { session: PageSession } }).__ojCore.session.patch.nodes.size))
+        .toBe(0);
+}
+
 /** A genuinely new visitor on the core, on an empty project, the first run up. */
 export async function bootCoreFirstRun(page: Page): Promise<void> {
-    await bootCore(page, { firstRun: true, skipOnboarding: false, project: 'empty' });
+    await page.goto(CORE_PAGE);
+    await pageCoreReady(page);
+    // The first run opens over an empty project, which a page that keeps no files cannot make.
+    await skipWithoutPageFiles(page);
+    await openEmptyCoreProject(page);
     await expect(onboardingOverlay(page)).toHaveCount(1, { timeout: 30_000 });
 }
 
@@ -256,4 +295,25 @@ export function assertCoreSongLength(wav: DecodedWav, songSeconds: number, bpm: 
     const fourBeats = (4 * 60) / bpm;
     expect(wav.durationSeconds).toBeGreaterThanOrEqual(songSeconds - 0.01);
     assertMusicalDuration(wav, songSeconds + fourBeats / 2, fourBeats / 2 + 0.2);
+}
+
+/** How loud the engine's node plays now: the RMS of a few blocks, read off an analyser beside it (as `e2e/core-web.spec.ts`). */
+export function loudness(page: Page): Promise<number> {
+    return page.evaluate(async () => {
+        const web = (window as unknown as { __ojWebCore: { context: AudioContext; node: AudioWorkletNode } }).__ojWebCore;
+        const probe = web as unknown as { analyser?: AnalyserNode };
+        if (!probe.analyser) {
+            probe.analyser = web.context.createAnalyser();
+            probe.analyser.fftSize = 2048;
+            web.node.connect(probe.analyser);
+        }
+        const samples = new Float32Array(2048);
+        let most = 0;
+        for (let i = 0; i < 5; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            probe.analyser.getFloatTimeDomainData(samples);
+            most = Math.max(most, Math.sqrt(samples.reduce((sum, s) => sum + s * s, 0) / samples.length));
+        }
+        return most;
+    });
 }
