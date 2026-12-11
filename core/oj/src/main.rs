@@ -34,7 +34,7 @@ oj: run Openjammer patches
                                          too, with no patch written, and keep
                                          its outputs in DIR (<port>.png for a
                                          picture, .txt for a text or number);
-                                         @file gives a picture (a PNG) or bytes;
+                                         @file gives a picture (PNG, JPEG) or bytes;
                                          --takes N makes N takes, its take input
                                          set from 1 to N, into DIR/take-<n>/;
                                          --json prints progress as JSON lines

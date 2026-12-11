@@ -36,6 +36,7 @@ oj make picture.codex prompt="a lighthouse at dusk, gouache" shape=wide --plan  
 oj make picture.codex prompt="a lighthouse at dusk, gouache" shape=wide --out DIR --json
 oj make picture.codex prompt="..." image=@DIR/picture.png --out DIR2              # start from that picture
 oj make picture.codex prompt="..." --takes 3 --out DIR3                            # three takes, DIR3/take-1/ ...
+oj make picture.codex prompt="the same person, in a red coat" image=@portrait.jpg --out DIR4   # a photo the person gave
 ```
 
 Read the report's `status`, each job's `said` and `reason`, then open `DIR/picture.png` and look at it. `--plan` costs nothing: run it first when the person counts their limit. Ctrl-C (or SIGTERM to `oj make`) stops Codex too, and the report says `stopped`.
@@ -43,9 +44,10 @@ Read the report's `status`, each job's `said` and `reason`, then open `DIR/pictu
 ## Inputs
 
 - `prompt`: the person's words, as they gave them. It goes to Codex as a description, so write what the picture shows, not instructions to Codex.
-- `image` to `image4`: wire the pictures the person gave. `image` is the one to start from or to follow; the others are references. Say in the prompt what to take from each ("the face from the second picture").
+- `image` to `image4`: wire the pictures the person gave. A photo or a picture file becomes a `picture.file` node: `oj op song.oj node ref picture.file`, `oj blob add song.oj portrait.jpg ref.file`, `oj op song.oj wire ref.picture '->' gen.image`. PNG and JPEG are read, turned upright, at most 4096 a side; `ref.said` says what was read or why it could not be. `image` is the one to start from or to follow; the others are references. Say in the prompt what to take from each ("the face from the second picture").
 - `shape`: `square`, `wide` (3:2) or `tall` (2:3). Other proportions get the nearest of these three, and `said` says so: tell the person.
 - `take`: change it for another picture of the same prompt. The same inputs give the kept picture without asking Codex. For four variations, make four nodes that differ in `take`.
+- Going back to an earlier picture costs nothing: `oj tell song.oj results gen` lists them with their inputs; set those again (and `ref.file` to the `via.image=ref.file:blob:<hash>` it names) and the kept picture answers. `oj tell song.oj results keep <hash>` keeps one as a PNG beside the patch, to start the next picture from.
 - `model`: leave it empty unless the person named a model. A name that Codex does not have fails with Codex's own reason.
 
 ## When it fails

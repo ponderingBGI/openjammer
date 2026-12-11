@@ -98,6 +98,25 @@ impl Player {
         lacking
     }
 
+    /// Give the engine the bytes of every `blob:` constant it has not been
+    /// given yet that `store` holds in memory already; nothing is read.
+    /// Returns the hashes it still lacks.
+    pub fn stock_held(&mut self, store: &mut Store) -> Vec<[u8; 32]> {
+        let mut lacking = Vec::new();
+        let stored = self.engine.stored();
+        for (hash, given) in &stored {
+            if *given {
+                continue;
+            }
+            match store.held(hash) {
+                Some(blob) => drop(self.engine.give(hash, &blob)),
+                None => lacking.push(*hash),
+            }
+        }
+        store.forget_all_but(&stored.into_keys().collect());
+        lacking
+    }
+
     /// Give every input that names `hash` these bytes, which the caller
     /// checked. Returns whether one does.
     pub fn give(&mut self, hash: &[u8; 32], blob: &oj_core::Blob) -> bool {
@@ -145,6 +164,45 @@ impl Player {
         library: &Library,
         store: Option<&mut Store>,
     ) -> Result<(), String> {
+        self.swap_with(program, library, |player| {
+            if let Some(store) = store {
+                // What it lacks is said by whoever stocks it again.
+                let _ = player.stock(store);
+            }
+        })
+    }
+
+    /// [`Player::swap_stocked`], giving only the bytes `store` holds in
+    /// memory and those in files of at most `most` bytes: larger ones are
+    /// for the caller to read elsewhere and give (a served patch reads them
+    /// beside its engine).
+    pub fn swap_stocked_within(
+        &mut self,
+        program: Program,
+        library: &Library,
+        store: &mut Store,
+        most: u64,
+    ) -> Result<(), String> {
+        self.swap_with(program, library, |player| {
+            for hash in player.stock_held(store) {
+                let small = (store.locate(&hash)).is_some_and(|(file, _)| {
+                    std::fs::metadata(file).is_ok_and(|m| m.len() <= most)
+                });
+                if small {
+                    if let Ok(blob) = store.get(&hash) {
+                        player.give(&hash, &blob);
+                    }
+                }
+            }
+        })
+    }
+
+    fn swap_with(
+        &mut self,
+        program: Program,
+        library: &Library,
+        stock: impl FnOnce(&mut Player),
+    ) -> Result<(), String> {
         if let Err(reason) = self.sandbox.prepare(&program, library) {
             // Getting ready may have stopped half way: put the old plan back.
             let _ = self.sandbox.restore(self.engine.program(), library);
@@ -159,10 +217,7 @@ impl Player {
         // one that the new engine dropped, its input being wired anew, are
         // given again: each as often as it was let go of.
         self.sandbox.left.give(&mut self.engine);
-        if let Some(store) = store {
-            // What it lacks is said by whoever stocks it again.
-            let _ = self.stock(store);
-        }
+        stock(self);
         self.start_plugins();
         // A clock that is new has not run yet: like at the start, it runs
         // once for no frames so that its rate is known.

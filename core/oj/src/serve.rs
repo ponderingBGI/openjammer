@@ -449,6 +449,57 @@ impl Fate {
 /// How often a render says how far it has got, at most.
 const RENDER_PROGRESS: Duration = Duration::from_millis(200);
 
+/// The largest blob a served patch reads and checks on the engine's own
+/// thread when an edit names it (about a millisecond); larger ones are read
+/// beside it ([`Stocker`]).
+const READ_IN_PLACE: u64 = 1 << 20;
+
+/// Whether the file at `file` is small enough to read in place.
+fn small_file(file: &Path) -> bool {
+    std::fs::metadata(file).is_ok_and(|m| m.len() <= READ_IN_PLACE)
+}
+
+/// Reads the files of blobs a served patch names, and checks them against
+/// their hash, on a thread of its own, one at a time.
+struct Stocker {
+    ask: std::sync::mpsc::Sender<([u8; 32], PathBuf)>,
+    answers: std::sync::mpsc::Receiver<([u8; 32], Result<oj_core::Blob, crate::blobs::Lack>)>,
+}
+
+impl Stocker {
+    /// Start the thread. None when no thread can be made.
+    fn start() -> Option<Stocker> {
+        let (ask, asked) = std::sync::mpsc::channel::<([u8; 32], PathBuf)>();
+        let (answer, answers) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("oj-blob-reader".to_string())
+            .spawn(move || {
+                for (hash, file) in asked {
+                    let read = crate::blobs::read_checked(&file, &hash);
+                    if answer.send((hash, read)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Stocker { ask, answers })
+    }
+
+    /// Ask for the file of `hash` to be read. False when the thread is gone.
+    fn ask(&self, hash: [u8; 32], file: PathBuf) -> bool {
+        self.ask.send((hash, file)).is_ok()
+    }
+
+    /// What was read since, without waiting.
+    fn answers(&self) -> Vec<([u8; 32], Result<oj_core::Blob, crate::blobs::Lack>)> {
+        self.answers.try_iter().collect()
+    }
+}
+
+/// A result's picture kept beside the patch as a PNG file: for whom, the
+/// picture's hash in the history, and the blob's hash or why there is none.
+type KeptPicture = (u64, [u8; 32], Result<[u8; 32], String>);
+
 /// An answer a client waits for that is made off the engine's thread (a
 /// `devices` listing, a `fetch`), and what was said to it since it asked.
 struct Waiting {
@@ -657,6 +708,13 @@ struct Service {
     store: crate::blobs::Store,
     /// Blobs whose bytes are not here, with what was said about them.
     lacking: std::collections::BTreeMap<[u8; 32], String>,
+    /// Reads the files of blobs the patch names beside the engine; started
+    /// when an edit first names one that is not held in memory.
+    stocker: Option<Stocker>,
+    /// The blobs it reads now.
+    stocking: std::collections::HashSet<[u8; 32]>,
+    /// Blobs whose file it found damaged, with why: not read again.
+    unreadable: HashMap<[u8; 32], crate::blobs::Lack>,
     /// `missing` lines to say once the request that found them is done: an
     /// edit that names a blob is passed on before its bytes are asked for,
     /// so that a linked copy names it when it is asked.
@@ -720,6 +778,15 @@ struct Service {
     rendered: std::collections::HashSet<[u8; 32]>,
     /// The results its job nodes made, beside the patch.
     history: crate::history::History,
+    /// Pictures of results being kept beside the patch as PNG files
+    /// (`results keep`), made on threads of their own: for whom, the
+    /// result's picture, and the blob's hash or why there is none.
+    kept_pictures: (
+        std::sync::mpsc::Sender<KeptPicture>,
+        std::sync::mpsc::Receiver<KeptPicture>,
+    ),
+    /// How many of them are being made now (at most one).
+    keeping_results: usize,
     /// Earlier results' pictures as `pixels <hash> <side>` last answered,
     /// so that a page drawing its takes again does not read and hash each
     /// file again on the engine's thread. Bounded (see `Service::pixels`).
@@ -940,6 +1007,9 @@ pub fn serve(
     let mut player = Player::with_sandbox(program, &loaded.library, sample_rate, sandbox)
         .map_err(|e| vec![e])?;
     player.sandbox.results.dir = crate::results_dir();
+    // A node's earlier results lie beside the patch: going back to one is
+    // answered from there when the shared folder does not hold it.
+    player.sandbox.results.history = Some(crate::history::dir(path));
     // A served patch is heard as it is made: a plugin that is late is let
     // go for that block rather than waited for.
     player.sandbox.plugins.live = true;
@@ -1047,6 +1117,8 @@ pub fn serve(
     let allowed = loaded.library.allowed_workers();
     let mut service = Service {
         history: crate::history::History::open(path),
+        kept_pictures: std::sync::mpsc::channel(),
+        keeping_results: 0,
         thumbs: Default::default(),
         job_told: HashMap::new(),
         allowed,
@@ -1086,6 +1158,9 @@ pub fn serve(
         taken: Vec::new(),
         store,
         lacking,
+        stocker: None,
+        stocking: Default::default(),
+        unreadable: HashMap::new(),
         arriving: HashMap::new(),
         keeping: Default::default(),
         unsaid: Vec::new(),
@@ -2493,6 +2568,7 @@ impl Service {
             for fault in std::mem::take(&mut self.player.sandbox.faults) {
                 self.tell_all(&format!("failed {fault}"));
             }
+            self.take_stocked();
             self.take_job_news();
             // Ctrl-C or SIGTERM: the service ends as a `stop` ends it.
             if crate::stop_asked() {
@@ -4054,8 +4130,10 @@ impl Service {
         }
         let program = compile(&self.patch, &self.specs)
             .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        // The bytes it names in small files are given at once; larger ones
+        // are read beside the engine (`restock`).
         self.player
-            .swap_stocked(program, &self.library, Some(&mut self.store))
+            .swap_stocked_within(program, &self.library, &mut self.store, READ_IN_PLACE)
             .map_err(|e| vec![e])?;
         self.running.clone_from(&self.specs);
         self.broken = false;
@@ -4071,10 +4149,43 @@ impl Service {
     fn restock(&mut self) {
         let named = crate::blobs::named(&self.patch);
         let mut lacking = std::collections::BTreeMap::new();
-        for (hash, lack) in self.player.stock(&mut self.store) {
-            let line =
-                crate::blobs::say_lack(&self.path, &self.store, &hash, named.get(&hash), &lack);
-            lacking.insert(hash, line);
+        // Bytes held in memory are given at once. Those in a file are read
+        // and checked beside the engine (a photo or a sound can be hundreds
+        // of megabytes) and given when they are: meanwhile the inputs that
+        // name them are empty, and no job made from them is asked.
+        for hash in self.player.stock_held(&mut self.store) {
+            if self.stocking.contains(&hash) {
+                continue;
+            }
+            let lack = match self.unreadable.get(&hash) {
+                Some(lack) => Err(lack.clone()),
+                None => match self.store.locate(&hash) {
+                    None => Err(crate::blobs::Lack::Missing),
+                    // A small file is read at once (a millisecond or so), so
+                    // that a node put in has its bytes from its first run.
+                    Some((file, _)) if small_file(&file) => self.store.get(&hash).map(|blob| {
+                        self.player.give(&hash, &blob);
+                    }),
+                    Some((file, _)) => {
+                        if self.stocker.is_none() {
+                            self.stocker = Stocker::start();
+                        }
+                        let asked = (self.stocker.as_ref()).is_some_and(|s| s.ask(hash, file));
+                        if asked {
+                            self.stocking.insert(hash);
+                            continue;
+                        }
+                        self.store.get(&hash).map(|blob| {
+                            self.player.give(&hash, &blob);
+                        })
+                    }
+                },
+            };
+            if let Err(lack) = lack {
+                let line =
+                    crate::blobs::say_lack(&self.path, &self.store, &hash, named.get(&hash), &lack);
+                lacking.insert(hash, line);
+            }
         }
         let new: Vec<String> = lacking
             .keys()
@@ -4110,6 +4221,35 @@ impl Service {
             name: format!("{node}.state"),
         };
         self.ops_in_turn(&[format!("set {node}.state {constant}")])
+    }
+
+    /// Give the running patch the bytes read beside the engine since. Bytes
+    /// that turned out damaged are said as lacking, as before.
+    fn take_stocked(&mut self) {
+        let Some(stocker) = &self.stocker else {
+            return;
+        };
+        let read = stocker.answers();
+        if read.is_empty() {
+            return;
+        }
+        for (hash, blob) in read {
+            self.stocking.remove(&hash);
+            match blob {
+                Ok(blob) => {
+                    self.store.remember(hash, blob.clone());
+                    self.player.give(&hash, &blob);
+                }
+                Err(lack) => {
+                    self.unreadable.insert(hash, lack);
+                }
+            }
+        }
+        self.restock();
+        let unsaid = std::mem::take(&mut self.unsaid);
+        for line in unsaid {
+            self.tell_all(&line);
+        }
     }
 
     /// `missing` lines for every blob whose bytes are not here.
@@ -4793,6 +4933,9 @@ impl Service {
                 "'stop' takes nothing after it and ends the engine; 'cancel <node>' stops a node's job"
                     .to_string(),
             ]),
+            ["results", "keep", hash] if crate::hash::parse_hex(hash).is_some() => {
+                self.keep_result(client, hash)
+            }
             ["results", node] => Ok(self.history.list(node, RESULTS)),
             ["results", node, count] => match count.parse::<usize>() {
                 Ok(count) if (1..=crate::history::MOST_PER_NODE).contains(&count) => {
@@ -4803,17 +4946,19 @@ impl Service {
                     crate::history::MOST_PER_NODE
                 )]),
             },
-            ["jobs"] => Ok(self
-                .player
-                .sandbox
-                .jobs_running()
-                .into_iter()
-                .map(|(node, running)| match running {
-                    Some((amount, Some(word))) => format!("running {node} {amount:.3} {word}"),
-                    Some((amount, None)) => format!("running {node} {amount:.3}"),
-                    None => format!("waiting {node}"),
-                })
-                .collect()),
+            ["jobs"] => {
+                let sandbox = &self.player.sandbox;
+                let mut lines: Vec<String> = (sandbox.jobs_running().into_iter())
+                    .map(|(node, running)| match running {
+                        Some((amount, Some(word))) => format!("running {node} {amount:.3} {word}"),
+                        Some((amount, None)) => format!("running {node} {amount:.3}"),
+                        None => format!("waiting {node}"),
+                    })
+                    .collect();
+                let lacking = sandbox.jobs_lacking().into_iter();
+                lines.extend(lacking.map(|node| format!("waiting {node} missing")));
+                Ok(lines)
+            }
             ["patch"] => Ok(self
                 .patch
                 .ops()
@@ -6216,11 +6361,70 @@ impl Service {
         Ok(Vec::new())
     }
 
+    /// Keep a picture (or other bytes) a result of this patch holds as a
+    /// blob beside the patch, so that a `picture.file` node can show it
+    /// after the history has let it go: a picture as a PNG file, other
+    /// bytes as they are. Only a hash a result names is taken. The file is
+    /// read, made and written on a thread of its own; everyone hears
+    /// `kept <blob> <hash>` once it lies beside the patch.
+    fn keep_result(&mut self, client: u64, hex: &str) -> Result<Vec<String>, Vec<String>> {
+        let hash = crate::hash::parse_hex(hex).unwrap_or_default();
+        if !self.history.names(&hash) {
+            return Err(vec![format!(
+                "no result of this patch holds {hex}: ask results <node> for the ones it has"
+            )]);
+        }
+        // One at a time: each holds a picture of up to 256 MiB and its PNG.
+        if self.keeping_results > 0 {
+            return Err(vec![
+                "a picture is being kept beside the patch already: ask again once kept is said"
+                    .to_string(),
+            ]);
+        }
+        let dir = crate::history::dir(&self.path);
+        let own = self.store.own.clone();
+        let tell = self.kept_pictures.0.clone();
+        let made = std::thread::Builder::new()
+            .name("oj-keep-result".to_string())
+            .spawn(move || {
+                let kept = crate::history::file_in(&dir, &hash).and_then(|bytes| {
+                    let bytes = match crate::sandbox::picture_size(&bytes) {
+                        Some((w, h)) if w > 0 && h > 0 => {
+                            crate::png::encode(w, h, &bytes[crate::sandbox::PICTURE_HEAD..])
+                        }
+                        _ => bytes.to_vec(),
+                    };
+                    crate::blobs::put_in(&own, &bytes)
+                });
+                let _ = tell.send((client, hash, kept));
+            });
+        made.map_err(|e| vec![format!("cannot keep it now: {e}")])?;
+        self.keeping_results += 1;
+        Ok(vec![format!("keeping {hex}")])
+    }
+
+    /// Say the results' pictures that were kept beside the patch since.
+    fn take_kept_pictures(&mut self) {
+        let done: Vec<KeptPicture> = self.kept_pictures.1.try_iter().collect();
+        for (client, hash, kept) in done {
+            self.keeping_results = self.keeping_results.saturating_sub(1);
+            let hex = crate::hash::hex(&hash);
+            match kept {
+                Ok(blob) => self.tell_all(&format!("kept {} {hex}", crate::hash::hex(&blob))),
+                Err(why) => self.tell(
+                    client,
+                    &format!("problem the picture {hex} could not be kept beside the patch: {why}"),
+                ),
+            }
+        }
+    }
+
     /// Tell the clients what happened to jobs, and keep what they made in
     /// the history beside the patch. How far a job is, is told at most every
     /// [`JOB_PROGRESS`] for each job, its last word always.
     fn take_job_news(&mut self) {
         use crate::sandbox::JobNews;
+        self.take_kept_pictures();
         // What the history's writer kept since, off this thread.
         for why in self.history.settle() {
             self.tell_all(&format!(
@@ -6230,7 +6434,10 @@ impl Service {
         let now = Instant::now();
         for news in std::mem::take(&mut self.player.sandbox.job_news) {
             match news {
-                JobNews::Waiting { node } => self.tell_all(&format!("job {node} waiting")),
+                JobNews::Waiting { node, missing } => {
+                    let why = if missing { " missing" } else { "" };
+                    self.tell_all(&format!("job {node} waiting{why}"))
+                }
                 JobNews::Started { node, .. } => {
                     self.job_told.insert(
                         node.clone(),
