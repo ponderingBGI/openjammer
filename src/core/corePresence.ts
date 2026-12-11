@@ -20,7 +20,7 @@
  * a pointer only as two finite numbers, and the ids only as words.
  */
 
-import type { PeerPresence } from '../collab/types';
+import type { PeerPresence } from './peerPresence';
 import type { Position } from '../engine/types';
 import type { CoreSession, CoreStatus } from './CoreSession';
 import { quoteText, unquoteText, words } from './protocol';

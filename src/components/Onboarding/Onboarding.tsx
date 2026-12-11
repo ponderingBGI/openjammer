@@ -18,7 +18,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { applyTheme, getSavedThemeId, getThemeById, saveThemeId } from '@openjammer/oj-tokens';
-import { isTauri } from '../../audio/executor';
+import { isTauri } from '../../ai/tauri';
 import {
     DEFAULT_ANSWERS,
     type OnboardingAnswers,

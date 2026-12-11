@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import type { CapturedNote } from '@openjammer/oj-protocol';
+import type { CapturedNote } from '../../core/wire';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 

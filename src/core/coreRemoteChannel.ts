@@ -18,7 +18,7 @@
  * message, as text. The channel is encrypted by WebRTC (DTLS) end to end.
  */
 
-import { DEFAULT_ICE, waitForIce } from '../collab/transport/ManualWebRTCTransport';
+import { DEFAULT_ICE, waitForIce } from './webrtcIce';
 
 /** The STUN server both pages ask for their own address, as the panel names it. */
 export const STUN_SERVER = 'stun.l.google.com';

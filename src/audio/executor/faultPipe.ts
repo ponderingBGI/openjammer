@@ -13,13 +13,77 @@
  * {@link ingestEngineEvents} performs the store + health side effects.
  */
 
-import type { Event as EngineEvent } from '../../../packages/oj-protocol-ts/src/index';
-import { useLogStore } from '../../store/logStore';
+import type { Event as EngineEvent, EventKind, Source } from '../../../packages/oj-protocol-ts/src/index';
+import { useLogStore, type LogEntryInput, type LogFields } from '../../store/logStore';
 import { setEngineHealth } from '../../store/engineHealthStore';
 import { setNodePluginLoadError } from './pluginLoadError';
 import { reportPluginFault } from '../../store/pluginFaultStore';
 import { useGraphStore } from '../../store/graphStore';
 import { resolveNodeDefinition } from '../../engine/registry';
+
+// ============================================================================
+// Engine `Event` → `LogEntry` mapping (pure; moved from logStore in C2)
+// ============================================================================
+
+/** Map a `Source` to the conventional short scope tag used for faceting. */
+function sourceScope(source: Source): string {
+    switch (source) {
+        case 'Engine':
+            return 'engine';
+        case 'Wasm':
+            return 'wasm';
+        case 'Native':
+            return 'native';
+        case 'Ui':
+            return 'ui';
+    }
+}
+
+/**
+ * Render an `EventKind` into a `(message, fields)` pair. Externally-tagged
+ * variants (single-key objects) carry their payload into `fields`; the bare
+ * unit-string variants become a plain message.
+ */
+export function describeEventKind(kind: EventKind): { message: string; fields?: LogFields } {
+    if (typeof kind === 'string') {
+        return { message: kind };
+    }
+    if ('Xrun' in kind) {
+        return { message: `Xrun: ${kind.Xrun.dropped} dropped`, fields: { dropped: kind.Xrun.dropped } };
+    }
+    if ('NodeFault' in kind) {
+        const { node, fault } = kind.NodeFault;
+        return { message: `NodeFault: ${fault} (node ${node})`, fields: { node, fault } };
+    }
+    if ('LooperEdge' in kind) {
+        const { node, from, to } = kind.LooperEdge;
+        return {
+            message: `LooperEdge: ${from} -> ${to} (node ${node})`,
+            fields: { node, from, to },
+        };
+    }
+    // Message — the only String-carrying variant.
+    const { code, text } = kind.Message;
+    return { message: text, fields: { code } };
+}
+
+/**
+ * Convert an L2-decoded ojproto `Event` into a `LogEntry` (sans id/ts, which
+ * the store stamps). Pure and exported for direct testing.
+ */
+export function engineEventToEntry(event: EngineEvent): LogEntryInput {
+    const { message, fields } = describeEventKind(event.kind);
+    return {
+        level: event.severity,
+        source: event.source,
+        scope: sourceScope(event.source),
+        message,
+        // ts_us is engine microseconds; convert to ms for the wall-clock column.
+        ts: Math.round(event.ts_us / 1000),
+        ...(fields !== undefined ? { fields } : {}),
+        ...(event.corr_id !== 0 ? { corr: event.corr_id } : {}),
+    };
+}
 
 /**
  * Coalesce a batch of engine events so a per-block fault storm collapses to a
@@ -189,7 +253,7 @@ export function ingestEngineEvents(events: readonly EngineEvent[]): void {
     let sawDeviceLost = false;
     const coalesced = coalesceEvents(events);
     for (const ev of coalesced) {
-        store.ingestEngineEvent(ev);
+        store.append(engineEventToEntry(ev));
         const kind = ev.kind;
         if (typeof kind === 'object' && ('NodeFault' in kind || 'Xrun' in kind)) {
             sawFault = true;

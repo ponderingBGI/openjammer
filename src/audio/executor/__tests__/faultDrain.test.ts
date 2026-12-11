@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { Event as EngineEvent } from '../../../../packages/oj-protocol-ts/src/index';
 import { coalesceEvents } from '../OjcoreNativeExecutor';
-import { ingestEngineEvents, logNewlyDegradedStubs, remapFaultNodes } from '../faultPipe';
+import { engineEventToEntry, ingestEngineEvents, logNewlyDegradedStubs, remapFaultNodes } from '../faultPipe';
 import { useEngineHealthStore, setEngineHealth } from '../../../store/engineHealthStore';
 import { useLogStore, _resetLogStoreForTests } from '../../../store/logStore';
 
@@ -190,5 +190,70 @@ describe('ingestEngineEvents (the shared fault sink, both tiers)', () => {
         ingestEngineEvents([]);
         expect(useLogStore.getState().entries).toHaveLength(0);
         expect(useEngineHealthStore.getState().health).toBe('IDLE');
+    });
+});
+
+describe('engine events into the log (moved from logStore.test in C2)', () => {
+    beforeEach(() => _resetLogStoreForTests());
+
+    it('maps a unit-variant EventKind to a LogEntry', () => {
+        const event: EngineEvent = {
+            v: 1,
+            seq: 7,
+            severity: 'Info',
+            kind: 'Lifecycle',
+            source: 'Engine',
+            ts_us: 5_000_000,
+            corr_id: 0,
+        };
+
+        useLogStore.getState().append(engineEventToEntry(event));
+        const [entry] = useLogStore.getState().entries;
+        expect(entry.level).toBe('Info');
+        expect(entry.source).toBe('Engine');
+        expect(entry.scope).toBe('engine');
+        expect(entry.message).toBe('Lifecycle');
+        // ts_us (microseconds) → ts (milliseconds).
+        expect(entry.ts).toBe(5000);
+        // corr_id 0 means "no correlation".
+        expect(entry.corr).toBeUndefined();
+    });
+
+    it('maps a struct-variant EventKind (NodeFault) including corr id', () => {
+        const event: EngineEvent = {
+            v: 1,
+            seq: 8,
+            severity: 'Warn',
+            kind: { NodeFault: { node: 3, fault: 'OverBudget' } },
+            source: 'Wasm',
+            ts_us: 1234,
+            corr_id: 42,
+        };
+
+        useLogStore.getState().append(engineEventToEntry(event));
+        const [entry] = useLogStore.getState().entries;
+        expect(entry.level).toBe('Warn');
+        expect(entry.scope).toBe('wasm');
+        expect(entry.message).toContain('NodeFault');
+        expect(entry.message).toContain('OverBudget');
+        expect(entry.fields).toEqual({ node: 3, fault: 'OverBudget' });
+        expect(entry.corr).toBe(42);
+    });
+
+    it('engineEventToEntry maps an Xrun payload into fields (pure)', () => {
+        const event: EngineEvent = {
+            v: 1,
+            seq: 1,
+            severity: 'Error',
+            kind: { Xrun: { dropped: 9 } },
+            source: 'Engine',
+            ts_us: 0,
+            corr_id: 0,
+        };
+
+        const entry = engineEventToEntry(event);
+        expect(entry.level).toBe('Error');
+        expect(entry.message).toBe('Xrun: 9 dropped');
+        expect(entry.fields).toEqual({ dropped: 9 });
     });
 });

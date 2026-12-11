@@ -18,9 +18,10 @@
 
 import type { Transport, TransportEvents, TransportFrame } from './Transport';
 import { decodeFrame, encodeFrame } from './Transport';
+import { DEFAULT_ICE, IceGatheringError, waitForIce } from '../../core/webrtcIce';
 
-/** Public STUN is a best-effort default; callers can provide controlled ICE infrastructure. */
-export const DEFAULT_ICE: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+export { DEFAULT_ICE, IceGatheringError, waitForIce, type IceGatheringResult } from '../../core/webrtcIce';
+
 const DEFAULT_ICE_GATHERING_TIMEOUT_MS = 8_000;
 
 export interface ManualWebRTCTransportOptions {
@@ -28,23 +29,6 @@ export interface ManualWebRTCTransportOptions {
     iceServers?: RTCIceServer[];
     /** Maximum wait for non-trickle ICE gathering before using viable local candidates. */
     iceGatheringTimeoutMs?: number;
-}
-
-/** Actionable failure (or degraded-success warning) from non-trickle ICE gathering. */
-export class IceGatheringError extends Error {
-    readonly code: 'ICE_GATHERING_ABORTED' | 'ICE_GATHERING_NO_CANDIDATES' | 'ICE_GATHERING_TIMEOUT';
-    readonly candidateErrorCount: number;
-
-    constructor(
-        code: IceGatheringError['code'],
-        message: string,
-        candidateErrorCount = 0,
-    ) {
-        super(message);
-        this.name = 'IceGatheringError';
-        this.code = code;
-        this.candidateErrorCount = candidateErrorCount;
-    }
 }
 
 /** Base64-encode an SDP blob into a shareable code. */
@@ -57,94 +41,9 @@ function decodeSignal(code: string): RTCSessionDescriptionInit {
     return JSON.parse(atob(code)) as RTCSessionDescriptionInit;
 }
 
-export interface IceGatheringResult {
-    candidateErrorCount: number;
-    timedOut: boolean;
-}
-
 interface ReadyWaiter {
     resolve: () => void;
     reject: (error: Error) => void;
-}
-
-/**
- * Wait for non-trickle ICE without allowing a blocked STUN server to hang the
- * manual signaling UI forever. Candidate errors are observations, not an
- * immediate terminal failure: host candidates can still support LAN peers.
- */
-export function waitForIce(
-    pc: RTCPeerConnection,
-    timeoutMs: number,
-    signal: AbortSignal,
-): Promise<IceGatheringResult> {
-    if (signal.aborted) {
-        return Promise.reject(new IceGatheringError(
-            'ICE_GATHERING_ABORTED',
-            'ICE gathering was cancelled before it started.',
-        ));
-    }
-    if (pc.iceGatheringState === 'complete') {
-        return Promise.resolve({ candidateErrorCount: 0, timedOut: false });
-    }
-
-    return new Promise((resolve, reject) => {
-        let candidateErrorCount = 0;
-        let settled = false;
-        const cleanup = () => {
-            clearTimeout(timer);
-            pc.removeEventListener('icecandidateerror', onCandidateError);
-            pc.removeEventListener('icegatheringstatechange', onGatheringStateChange);
-            pc.removeEventListener('signalingstatechange', onSignalingStateChange);
-            signal.removeEventListener('abort', onAbort);
-        };
-        const finish = (result: IceGatheringResult) => {
-            if (settled) return;
-            settled = true;
-            cleanup();
-            resolve(result);
-        };
-        const fail = (error: IceGatheringError) => {
-            if (settled) return;
-            settled = true;
-            cleanup();
-            reject(error);
-        };
-        const onCandidateError = () => {
-            candidateErrorCount += 1;
-        };
-        const onGatheringStateChange = () => {
-            if (pc.iceGatheringState === 'complete') {
-                finish({ candidateErrorCount, timedOut: false });
-            }
-        };
-        const onSignalingStateChange = () => {
-            if (pc.signalingState === 'closed') {
-                fail(new IceGatheringError(
-                    'ICE_GATHERING_ABORTED',
-                    'The peer connection closed while gathering ICE candidates.',
-                    candidateErrorCount,
-                ));
-            }
-        };
-        const onAbort = () => fail(new IceGatheringError(
-            'ICE_GATHERING_ABORTED',
-            'ICE gathering was cancelled.',
-            candidateErrorCount,
-        ));
-
-        const timer = setTimeout(
-            () => finish({ candidateErrorCount, timedOut: true }),
-            timeoutMs,
-        );
-        pc.addEventListener('icecandidateerror', onCandidateError);
-        pc.addEventListener('icegatheringstatechange', onGatheringStateChange);
-        pc.addEventListener('signalingstatechange', onSignalingStateChange);
-        signal.addEventListener('abort', onAbort, { once: true });
-        // Close the event-registration race if the browser completed gathering
-        // between the initial state check and installing the listeners.
-        onGatheringStateChange();
-        onSignalingStateChange();
-    });
 }
 
 export class ManualWebRTCTransport implements Transport {

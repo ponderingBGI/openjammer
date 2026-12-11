@@ -7,8 +7,9 @@
  * mis-feature — every consumer reads ONE descriptor instead of probing
  * `isTauri()` / `getInvoke()` / `backend.available()` ad hoc.
  *
- * The descriptor is returned by the active {@link Executor.getCapabilities}
- * (native = {@link DESKTOP_CAPABILITIES}, browser = {@link BROWSER_CAPABILITIES}).
+ * The descriptor is {@link platformCapabilities}: the desktop row
+ * ({@link DESKTOP_CAPABILITIES}) inside the desktop app, the browser row
+ * ({@link BROWSER_CAPABILITIES}) in a page.
  * It is the platform CEILING: e.g. `agent: 'pi-subprocess'` says "this platform
  * CAN drive a local Pi subprocess", while *runtime* availability (Pi actually
  * installed + its RPC vocabulary recognised) is refined later by the M1 spawn
@@ -104,6 +105,15 @@ export const BROWSER_CAPABILITIES: EngineCapabilities = {
     learning: 'local-only',
     sandbox: 'none',
 };
+
+/**
+ * The capabilities of where this page runs: the desktop row inside the desktop
+ * app (its webview has `window.__TAURI__`), the browser row otherwise.
+ */
+export function platformCapabilities(): EngineCapabilities {
+    const desktop = typeof window !== 'undefined' && Boolean((window as unknown as { __TAURI__?: unknown }).__TAURI__);
+    return desktop ? DESKTOP_CAPABILITIES : BROWSER_CAPABILITIES;
+}
 
 /**
  * Exhaustiveness guard for capability `switch`es. Reaching it is a TYPE error at

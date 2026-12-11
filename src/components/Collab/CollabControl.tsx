@@ -23,7 +23,7 @@ import { HINTS } from '../../hints';
 import { CopyButton } from './CopyButton';
 import { inWebCore } from '../../core/coreSwitch';
 import { useCorePresence } from '../../core/corePresenceStore';
-import type { PeerPresence } from '../../collab/types';
+import type { PeerPresence } from '../../core/peerPresence';
 import { RemoteLinkSection } from './RemoteLinkSection';
 import './CollabControl.css';
 

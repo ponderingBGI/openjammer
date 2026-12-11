@@ -1,4 +1,4 @@
-import type { CaptureResult, CapturedNote } from '@openjammer/oj-protocol';
+import type { CaptureResult, CapturedNote } from '../core/wire';
 import type { LiveNoteEvent } from '../audio/executor/timelinePlayback';
 import type { Arrangement, ArrangementNote, ArrangementTrack } from './types';
 import type { Verb } from './verbs';

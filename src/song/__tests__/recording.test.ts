@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CaptureResult } from '@openjammer/oj-protocol';
+import type { CaptureResult } from '../../core/wire';
 import type { Arrangement } from '../types';
 import { captureResultToVerbs, pairCapturedNotes, punchRecordState, wasmTapToCapturedNote } from '../recording';
 

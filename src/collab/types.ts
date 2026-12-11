@@ -120,31 +120,8 @@ export function fromCrdtConnection(conn: CrdtConnection): Connection {
 // Presence (ephemeral — never persisted into the document)
 // ============================================================================
 
-/** Live presence for a single peer. Lives in Loro's EphemeralStore. */
-/** The colours a person is given on the canvas, as the tint of their name pill and their pointer. */
-export const PEER_COLORS: readonly string[] = [
-    '#ef4444', '#f97316', '#eab308', '#22c55e',
-    '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899',
-];
-
-export interface PeerPresence {
-    /** Stable per-tab peer id (matches the Loro doc peer id when known). */
-    peerId: string;
-    /** Display name (user-chosen, defaults to "Peer N"). */
-    name: string;
-    /** Color used to tint this peer's cursor/selection in the UI. */
-    color: string;
-    /** Live cursor position in CANVAS coordinates (null if unknown). */
-    cursor: Position | null;
-    /** The canvas level (parent node id, or null for root) the peer is viewing. */
-    viewNodeId: string | null;
-    /** Node ids the peer currently has selected. */
-    selection: string[];
-    /** Epoch ms of the last presence update (used for stale eviction). */
-    lastSeen: number;
-    /** On the core: a person on another computer, whose page is linked to this engine's patch. */
-    remote?: boolean;
-}
+export { PEER_COLORS, type PeerPresence } from '../core/peerPresence';
+import type { PeerPresence } from '../core/peerPresence';
 
 // ============================================================================
 // Session

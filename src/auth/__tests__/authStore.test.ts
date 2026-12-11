@@ -22,8 +22,9 @@ let caps = DESKTOP_CAPABILITIES;
 const invokeMock = vi.fn();
 let invokeAvailable = true;
 
-vi.mock('../../audio/executor', () => ({
-    getExecutor: () => ({ getCapabilities: () => caps }),
+vi.mock('../../engine/capabilities', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../engine/capabilities')>()),
+    platformCapabilities: () => caps,
 }));
 
 vi.mock('../../ai/tauri', () => ({

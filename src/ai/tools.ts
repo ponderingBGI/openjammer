@@ -24,7 +24,7 @@
 
 import type { GraphStoreApi } from './graphAdapter';
 import type { Connection, GraphNode } from '../engine/types';
-import type { Severity, Source } from '@openjammer/oj-protocol';
+import type { Severity, Source } from '../core/wire';
 import type { Verb } from '../song/verbs';
 import type {
     AddConnectionArgs,

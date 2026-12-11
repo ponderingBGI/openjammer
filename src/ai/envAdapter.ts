@@ -17,7 +17,7 @@
  * interactive latency hint" is as undoable as any graph edit.
  */
 
-import type { Severity } from '@openjammer/oj-protocol';
+import type { Severity } from '../core/wire';
 import {
     useLogStore,
     filterEntries,

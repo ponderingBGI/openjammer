@@ -1,10 +1,10 @@
 // Authoring-side mirror of ojcore's immutable tempo-map arithmetic. Wire field
 // names stay snake_case because serde_json preserves the ojproto Rust names.
 
-import { PPQ, type TempoMap, type TempoPoint } from '@openjammer/oj-protocol';
+import { PPQ, type TempoMap, type TempoPoint } from '../core/wire';
 import type { Arrangement } from './types';
 
-export type { MeterPoint, TempoMap, TempoPoint } from '@openjammer/oj-protocol';
+export type { MeterPoint, TempoMap, TempoPoint } from '../core/wire';
 
 const DEFAULT_SAMPLE_RATE = 48_000;
 const DEFAULT_TIME_SIGNATURE: readonly [number, number] = [4, 4];

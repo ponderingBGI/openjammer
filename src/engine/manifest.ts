@@ -23,16 +23,16 @@ import {
 } from './dynamicRegistry';
 // The ONE closed PrimitiveKind set, imported from the wire-contract SSOT so this
 // file never holds a fourth hand-written copy that can drift (see below).
-import type { PrimitiveKind } from '../../packages/oj-protocol-ts/src/index';
+import type { PrimitiveKind } from '../core/wire';
 
 // ============================================================================
 // Manifest types (mirror crates/ojcore/src/manifest.rs + oj-plugin-v1.json)
 // ============================================================================
 
 /**
- * CLOSED PrimitiveKind the RT loop lowers a manifest `id` to. DERIVED from the
- * single wire-contract SSOT (`@openjammer/oj-protocol` `PRIMITIVE_KINDS`, itself
- * pinned to `ojproto::PrimitiveKind` and `schemas/primitive-kinds.json`) and
+ * CLOSED PrimitiveKind the RT loop lowers a manifest `id` to. DERIVED from
+ * `PRIMITIVE_KINDS` (`src/core/wire.ts`, pinned to `schemas/primitive-kinds.json`
+ * by `primitive-kinds-parity.test.ts`) and
  * re-exported here — NEVER a fourth hand-written copy. The previous hand copy
  * silently omitted `Looper`/`Recorder`, which is exactly what lowered the looper
  * node to a `Delay`; deriving the type makes that class of drift impossible.

@@ -25,7 +25,7 @@ import type { ParamDecl } from '../engine/manifest';
 import type { WorkflowPlan } from './plan';
 import type { Verb } from '../song/verbs';
 import type { TimelineOp } from '../song/ops';
-import type { Severity } from '@openjammer/oj-protocol';
+import type { Severity } from '../core/wire';
 
 // ============================================================================
 // Port summaries — the lean port shape the read tools relay to the agent

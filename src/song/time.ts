@@ -5,7 +5,7 @@
 // owns the lowering to the render schedule; this is the authoring/display layer.
 
 import type { Arrangement } from './types';
-import { PPQ } from '@openjammer/oj-protocol';
+import { PPQ } from '../core/wire';
 import {
     buildTempoMap,
     secondsToTick as mapSecondsToTick,

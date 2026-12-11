@@ -16,7 +16,7 @@
  * factory are thin sugar over the one {@link log} entry point.
  */
 
-import type { Severity } from '@openjammer/oj-protocol';
+import type { Severity } from '../core/wire';
 import { useLogStore, type LogFields } from '../store/logStore';
 
 /**

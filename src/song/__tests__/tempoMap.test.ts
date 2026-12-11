@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TempoMap } from '@openjammer/oj-protocol';
+import type { TempoMap } from '../../core/wire';
 import {
     buildTempoMap,
     secondsToTick,

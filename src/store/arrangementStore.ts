@@ -19,7 +19,7 @@ import { applyVerbs, type Verb } from '../song/verbs';
 import { unboundTracks } from '../song/bindTrack';
 import { arrangementLengthTicks } from '../song/time';
 import type { Arrangement, AudioSource } from '../song/types';
-import type { CapturedNote } from '@openjammer/oj-protocol';
+import type { CapturedNote } from '../core/wire';
 import { captureResultToVerbs, recordBindings, trackRecordKind, wasmTapToCapturedNote, type RecordTrackBinding } from '../song/recording';
 import { logger } from '../utils/log';
 import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVerb, type TransportSnapshot } from './historyStore';

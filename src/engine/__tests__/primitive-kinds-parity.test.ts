@@ -6,7 +6,7 @@
  * Rust↔TS↔schema seam has silently drifted — the exact failure that left the
  * looper mislabeled (it was missing from one of two TS declarations). This test
  * pins the TWO node-readable declarations against the SSOT list:
- *   • the TS `PRIMITIVE_KINDS` tuple (which the `PrimitiveKind` type derives from), and
+ *   • the app's `PRIMITIVE_KINDS` tuple (`src/core/wire.ts`, which the manifest's `PrimitiveKind` derives from), and
  *   • the `kind` enum in `schemas/oj-plugin-v1.json`.
  * The THIRD declaration — the Rust `ojproto::PrimitiveKind` enum — is pinned to
  * the same list by `primitive_kind_matches_ssot_list` in `wire_shapes.rs` (Rust
@@ -16,7 +16,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PRIMITIVE_KINDS } from '@openjammer/oj-protocol';
+import { PRIMITIVE_KINDS } from '../../core/wire';
 
 function readJson(rel: string): unknown {
     return JSON.parse(readFileSync(resolve(process.cwd(), rel), 'utf-8'));

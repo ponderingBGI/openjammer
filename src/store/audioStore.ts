@@ -5,12 +5,11 @@
 import { create } from 'zustand';
 import { getExecutor } from '../audio/executor';
 import { resumeAudio } from '../audio/audioContext';
-import type { LatencyClassification } from '../audio/executor/latency';
+import type { LatencyClassification } from '../core/latency';
 import { getConnectionsForRow, getConnectionsForPedal } from '../utils/connectionActivity';
 import { getMidiVoiceRouter } from '../midi/routing';
 
-// Re-exported for back-compat: the classification type now lives with the
-// latency seam (`audio/executor/latency`), its single source of truth.
+// Re-exported for back-compat: the classification type lives in `core/latency`.
 export type { LatencyClassification };
 
 // ============================================================================
