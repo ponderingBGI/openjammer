@@ -74,7 +74,8 @@ pub struct Kept {
 pub const PEAKS: usize = 256;
 
 /// A picture of a sound, for a page to draw: for each of [`PEAKS`] equal
-/// parts of it, the loudest sample of any channel there, from 0 to 255, in
+/// parts of it, the loudest sample of any channel there that plays (the
+/// first two, as [`crate::host::decode`] plays them), from 0 to 255, in
 /// two hex digits. A long sound is read a sample in a few.
 pub fn peaks(samples: &[f32], channels: usize) -> String {
     let channels = channels.max(1);
@@ -85,7 +86,7 @@ pub fn peaks(samples: &[f32], channels: usize) -> String {
         let (from, to) = (part * frames / PEAKS, (part + 1) * frames / PEAKS);
         let mut most = 0.0f32;
         for frame in (from..to.max(from + 1).min(frames)).step_by(step) {
-            for channel in 0..channels {
+            for channel in 0..channels.min(2) {
                 most = most.max(samples[frame * channels + channel].abs());
             }
         }
@@ -964,5 +965,12 @@ node c0 clip track=\"bass\" source=\"m\" at=0 len=7680",
         assert_eq!(&p[2..4], "00");
         assert_eq!(&p[2 * 150..2 * 150 + 2], "80");
         assert_eq!(peaks(&[], 1), "00".repeat(PEAKS));
+        // A third channel is not played, so it is not pictured.
+        let mut three = vec![0.0f32; 3 * 512];
+        three[2] = 1.0;
+        three[3 * 300 + 1] = 0.5;
+        let p = peaks(&three, 3);
+        assert_eq!(&p[0..2], "00");
+        assert_eq!(&p[300 * PEAKS / 512 * 2..][..2], "80");
     }
 }
