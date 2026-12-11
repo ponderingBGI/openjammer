@@ -243,11 +243,29 @@ describe('the Picture card', () => {
         const server = screen.getByRole('textbox', { name: 'gen server' }) as HTMLInputElement;
         expect(server.value).toBe('127.0.0.1:8188');
         const hints = [...container.querySelectorAll('.oj-hint-desc')].map((hint) => hint.textContent ?? '');
-        for (const words of ['This computer\'s unless set', 'Make lists the ones the server has', 'Sampler steps', 'The shape gives the long side', '0: from the shape', 'Each take adds one']) {
+        for (const words of ['This computer\'s unless set', 'Make lists the ones the server has', 'Sampler steps', 'The shape gives the long side']) {
             expect(hints.some((hint) => hint.includes(words)), words).toBe(true);
         }
         const more = container.querySelector<HTMLElement>('[data-picture-more]')!;
         expect(more.textContent).not.toMatch(/\.\.\.|…/);
+        // Whole numbers as whole numbers, with their unit; decimals where they count.
+        expect(more.textContent).toContain('20');
+        expect(more.textContent).toContain('600 s');
+        expect(more.textContent).toContain('7.00');
+        expect(more.textContent).not.toMatch(/20\.00|600\.00|512\.00/);
+        // The inputs kept for older patches stay out of the way at their defaults.
+        for (const name of ['seed', 'width', 'height']) expect(within(more).queryByText(name, { exact: true }), name).toBeNull();
+    });
+
+    it('shows an older patch\'s seed and size under More, since it sets them', async () => {
+        const { container } = await card(['node gen picture.comfyui prompt="a red kite" seed=7 width=768']);
+        fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
+        const more = container.querySelector<HTMLElement>('[data-picture-more]')!;
+        expect(within(more).queryByText('seed', { exact: true })).toBeTruthy();
+        expect(within(more).queryByText('width', { exact: true })).toBeTruthy();
+        expect(within(more).queryByText('height', { exact: true })).toBeNull();
+        const hints = [...container.querySelectorAll('.oj-hint-desc')].map((hint) => hint.textContent ?? '');
+        for (const words of ['0: from the shape', 'Each take adds one']) expect(hints.some((hint) => hint.includes(words)), words).toBe(true);
     });
 
     it('does not offer Make as ready with no words: it stays focusable and says why', async () => {

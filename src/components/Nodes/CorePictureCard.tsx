@@ -287,7 +287,7 @@ const hintOf = (name: string) => PICTURE_INPUT_HINTS[name];
 
 /** Under More: everything the kind takes that the card does not draw. */
 function MoreSettings({ node, manifest, kind, generator, driven }: { node: GraphNode; manifest: PluginManifest; kind: Kind; generator: Generator; driven: Record<string, string> }) {
-    const ports = moreInputs(kind, generator).filter((port) => !(port.name in driven));
+    const ports = moreInputs(kind, generator, node.data as Record<string, unknown>).filter((port) => !(port.name in driven));
     const names = new Set(ports.map((port) => port.name));
     const inside = useMemo<PluginManifest>(
         () => ({ ...manifest, params: manifest.params.map((param) => (names.has(param.name) ? param : { ...param, hidden: true })) }),
@@ -699,7 +699,7 @@ function PictureTools({ node, manifest, kind, generator, driven, shape, canShape
     shape: Shape; canShape: boolean; onShape: (shape: Shape) => void;
 }) {
     const [open, setOpen] = useState(false);
-    const hasMore = moreInputs(kind, generator).some((port) => !(port.name in driven));
+    const hasMore = moreInputs(kind, generator, node.data as Record<string, unknown>).some((port) => !(port.name in driven));
     if (!canShape && !hasMore) return null;
     return <>
         <div className="core-picture-card__tools" onKeyDown={(event) => {

@@ -63,6 +63,8 @@ export interface ParamDecl {
     hidden?: boolean;
     readOnly?: boolean;
     valueText?: string;
+    /** The unit shown after its value ("s", "Hz"), from a kind's `unit=`. */
+    suffix?: string;
 }
 
 /** Declares a node's port topology (audio + control, in + out) + per-audio-port

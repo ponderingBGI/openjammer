@@ -105,6 +105,20 @@ describe('generators, by their ports', () => {
         expect(moreInputs(CODEX, generatorOf(CODEX)!).map((port) => port.name)).toEqual(['model', 'wait']);
     });
 
+    it('keeps an input that is there for older patches out of More until a patch sets it', () => {
+        const comfy = KINDS.get('picture.comfyui')!;
+        const names = (values: Record<string, unknown>) => moreInputs(comfy, generatorOf(comfy)!, values).map((port) => port.name);
+        expect(names({})).toEqual(['negative', 'checkpoint', 'steps', 'cfg', 'strength', 'workflow', 'server', 'wait', 'size']);
+        expect(names({ seed: 1, width: 0, height: '0' })).toEqual(['negative', 'checkpoint', 'steps', 'cfg', 'strength', 'workflow', 'server', 'wait', 'size']);
+        expect(names({ seed: 7, width: 768 })).toEqual(['negative', 'checkpoint', 'steps', 'cfg', 'strength', 'workflow', 'server', 'wait', 'size', 'width', 'seed']);
+        const openai = KINDS.get('picture.openai')!;
+        expect(moreInputs(openai, generatorOf(openai)!, {}).map((port) => port.name)).toEqual(['model', 'url', 'wait']);
+        expect(moreInputs(openai, generatorOf(openai)!, { height: 1536 }).map((port) => port.name)).toEqual(['model', 'url', 'wait', 'height']);
+        // Inputs of other kinds with the same names are not older-patch inputs.
+        const sized = OLDER.get('my.sized')!;
+        expect(moreInputs(sized, generatorOf(sized)!, {}).map((port) => port.name)).toEqual(['model', 'url', 'wait']);
+    });
+
     it('shows only the reference pictures as sockets until one is wired', () => {
         const comfy = KINDS.get('picture.comfyui')!;
         const read = () => undefined;

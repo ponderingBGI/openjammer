@@ -6,15 +6,7 @@ import { HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../..
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { useGraphStore } from '../../store/graphStore';
 import './AutoParamPanel.css';
-import { formatParamValue, KNOB_LIMIT, LONG_TABLE, seededParamIds, togglePinnedParam } from './paramModel';
-
-function stepFor(param: ParamDecl): number {
-    if (param.stepped) return 1;
-    const span = param.max - param.min;
-    if (span <= 0) return 0.01;
-    const raw = span / 100;
-    return 10 ** Math.floor(Math.log10(raw));
-}
+import { formatParam, KNOB_LIMIT, LONG_TABLE, seededParamIds, stepFor, togglePinnedParam } from './paramModel';
 
 /*
  * Above KNOB_LIMIT parameters the panel is a TABLE and rows are the right shape:
@@ -86,7 +78,7 @@ export function AutoParamPanel({ node, manifest, hints }: { node: GraphNode; man
             log={log}
             defaultValue={param.default}
             disabled={param.readOnly}
-            format={(next) => formatParamValue(next, param.valueText)}
+            format={(next) => formatParam(param, next)}
             onChange={(next) => { if (Number.isFinite(next)) updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }}
             onCommit={() => endGesture()}
             onPointerDown={() => beginGesture()}
@@ -99,7 +91,7 @@ export function AutoParamPanel({ node, manifest, hints }: { node: GraphNode; man
         const value = typeof stored === 'number' && Number.isFinite(stored) ? stored : param.default;
         const label = displayName(param);
         const hint = hints?.(param.name);
-        const element = <ParamRow key={`${inPinned ? 'pin' : 'all'}:${param.id}`} label={label} value={value} valueText={formatParamValue(value, param.valueText)} min={param.min} max={param.max} step={stepFor(param)} readOnly={param.readOnly} pinned={pinned.includes(param.id)} onLabelClick={() => updateNodeData<NodeData>(node.id, { pinnedParams: togglePinnedParam(pinned, param.id) })} onGestureStart={beginGesture} onGestureEnd={endGesture} onChange={(next) => { if (!Number.isFinite(next)) return; updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }} />;
+        const element = <ParamRow key={`${inPinned ? 'pin' : 'all'}:${param.id}`} label={label} value={value} valueText={formatParam(param, value)} min={param.min} max={param.max} step={stepFor(param)} readOnly={param.readOnly} pinned={pinned.includes(param.id)} onLabelClick={() => updateNodeData<NodeData>(node.id, { pinnedParams: togglePinnedParam(pinned, param.id) })} onGestureStart={beginGesture} onGestureEnd={endGesture} onChange={(next) => { if (!Number.isFinite(next)) return; updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }} />;
         return hint ? <Hint key={`${inPinned ? 'pin' : 'all'}:${param.id}`} {...hint}>{element}</Hint> : element;
     };
 

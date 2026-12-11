@@ -135,9 +135,31 @@ export function generatorShowsInput(generator: Generator, input: string): boolea
     return generator.images.some((port) => port.name === input);
 }
 
-/** The inputs a generator keeps under More: all it has but those the card draws and the pictures. */
-export function moreInputs(kind: Kind, generator: Generator): KindPort[] {
-    return kind.in.filter((port) => !generator.drawn.has(port.name) && !generator.images.includes(port) && port.flow === 'value');
+/**
+ * The inputs a kind keeps only so that a patch from before the generator
+ * contract still loads and makes the same picture (each kind's README, "A
+ * patch from before `shape`"). By kind and input name, never by node.
+ */
+export const OLD_PATCH_INPUTS: Readonly<Record<string, readonly string[]>> = {
+    'picture.comfyui': ['seed', 'width', 'height'],
+    'picture.openai': ['width', 'height'],
+};
+
+/** Whether `port` is an input of `kind` kept for older patches, and its node leaves it at its default. */
+export function restingOldInput(kind: Kind, port: KindPort, values: Readonly<Record<string, unknown>>): boolean {
+    if (!OLD_PATCH_INPUTS[kind.id]?.includes(port.name)) return false;
+    const value = values[port.name];
+    return value === undefined || value === null || value === port.default || (typeof port.default === 'number' && Number(value) === port.default);
+}
+
+/**
+ * The inputs a generator keeps under More: all it has but those the card
+ * draws and the pictures. With the node's `values`, an input kept for older
+ * patches is left out while it is at its default, and shown once a patch sets it.
+ */
+export function moreInputs(kind: Kind, generator: Generator, values?: Readonly<Record<string, unknown>>): KindPort[] {
+    return kind.in.filter((port) => !generator.drawn.has(port.name) && !generator.images.includes(port) && port.flow === 'value'
+        && !(values && restingOldInput(kind, port, values)));
 }
 
 // ---- shape ----------------------------------------------------------------------
