@@ -2924,14 +2924,19 @@ fn say_within(patch: &str, lines: &[&str], last: &str, seconds: u64) -> (String,
 fn a_press_that_cannot_come_to_anything_yet_is_answered_and_holds_nobody() {
     let place = Place::new("press-late");
     assert!(place.oj(&["grant", "test.free"]).ok);
-    // `free`'s inputs change at every block (an LFO into `take`): its job is
-    // never asked, so a press of it cannot come to anything yet.
+    // `free` is made from a photo whose bytes are not here: its job cannot
+    // begin until they come, so a press of it cannot come to anything yet.
+    // (Not an LFO into `take`: its value stands still between two runs at
+    // the start, and the same values come back each cycle, so a press
+    // there can find its key made and begin.)
+    let hex = sha256_hex(&photo("baseline.jpg"));
     let patch = place.write(
         "l.oj",
-        "node tone ctl.lfo rate=3
-node free test.free prompt=\"sky\" pause=0.1
-\
-         wire tone.value -> free.take\n",
+        &format!(
+            "node photo picture.file file=blob:{hex}:photo.jpg\n\
+             node free test.free prompt=\"sky\" pause=0.1\n\
+             wire photo.picture -> free.image\n"
+        ),
     );
     let _serving = Serving::start(&place, &patch);
     // Its answer comes all the same, and so do the answers asked after it.
