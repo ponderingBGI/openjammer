@@ -98,8 +98,19 @@ struct Fake {
     seen: Arc<Mutex<Vec<Request>>>,
 }
 
+/// What a fake does with a request to open a WebSocket: it is given the
+/// stream, the request and every request seen so far, on a thread of its own.
+type Upgrade = Arc<dyn Fn(TcpStream, Request, Arc<Mutex<Vec<Request>>>) + Send + Sync>;
+
 impl Fake {
     fn start(answer: impl Fn(&Request, &[Request]) -> Answer + Send + 'static) -> Fake {
+        Fake::start_with(answer, None)
+    }
+
+    fn start_with(
+        answer: impl Fn(&Request, &[Request]) -> Answer + Send + 'static,
+        upgrade: Option<Upgrade>,
+    ) -> Fake {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -110,6 +121,15 @@ impl Fake {
                 let Some(request) = read_request(&stream) else {
                     continue;
                 };
+                if let Some(upgrade) = upgrade
+                    .as_ref()
+                    .filter(|_| request.header("upgrade") == Some("websocket"))
+                {
+                    kept.lock().unwrap().push(request.clone());
+                    let (upgrade, kept) = (upgrade.clone(), kept.clone());
+                    std::thread::spawn(move || upgrade(stream, request, kept));
+                    continue;
+                }
                 let (status, body) = {
                     let mut seen = kept.lock().unwrap();
                     let said = answer(&request, &seen);
@@ -359,8 +379,154 @@ fn uploaded_png(body: &[u8]) -> Vec<u8> {
 /// A fake ComfyUI. What it does is chosen by words in the prompt it is sent:
 /// `slow` never finishes, `broken` fails in a node, `garbled` hands over a
 /// file that is not a PNG, and `refuse` is refused when it is sent.
+///
+/// It has ComfyUI's WebSocket too (`/ws?clientId=...`): once the job of
+/// that client is posted it says, as ComfyUI does, that the job started,
+/// a preview picture, a ping, its steps (1 to 4 of 4, and a step of another
+/// client's job between them), and that it ended; only then does its
+/// history have the job. A job posted with `slow` gets only its start.
 fn fake_comfyui(picture: Vec<u8>) -> Fake {
-    Fake::start(move |request, before| {
+    let finished: Arc<Mutex<Vec<String>>> = Arc::default();
+    let told = finished.clone();
+    let upgrade: Upgrade =
+        Arc::new(move |stream, request, seen| comfyui_websocket(stream, &request, &seen, &told));
+    Fake::start_with(
+        move |request, before| {
+            let answer = comfyui_answer(&picture, request, before);
+            // While a WebSocket follows the job, its history waits for it to end there.
+            if request.path.starts_with("/history/") && answer.1 != b"{}" {
+                let id = &request.path["/history/".len()..];
+                let client = posted_client(before);
+                let watched = before.iter().any(|r| {
+                    client.is_some()
+                        && r.path == format!("/ws?clientId={}", client.as_deref().unwrap())
+                });
+                if watched && !finished.lock().unwrap().iter().any(|f| f == id) {
+                    return (200, json("{}"));
+                }
+            }
+            answer
+        },
+        Some(upgrade),
+    )
+}
+
+/// The `client_id` of the last job posted.
+fn posted_client(before: &[Request]) -> Option<String> {
+    let posted = before.iter().rev().find(|r| r.path == "/prompt")?.text();
+    Some(
+        posted
+            .split("\"client_id\": \"")
+            .nth(1)?
+            .split('"')
+            .next()?
+            .to_string(),
+    )
+}
+
+/// One frame from a server: not masked.
+fn ws_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut frame = vec![0x80 | opcode];
+    match payload.len() {
+        n if n < 126 => frame.push(n as u8),
+        n if n < 65536 => {
+            frame.push(126);
+            frame.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+        n => {
+            frame.push(127);
+            frame.extend_from_slice(&(n as u64).to_be_bytes());
+        }
+    }
+    frame.extend_from_slice(payload);
+    frame
+}
+
+fn comfyui_websocket(
+    mut stream: TcpStream,
+    request: &Request,
+    seen: &Mutex<Vec<Request>>,
+    finished: &Mutex<Vec<String>>,
+) {
+    let key = request.header("sec-websocket-key").unwrap_or_default();
+    let _ = stream.write_all(
+        format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+            oj::ws::accept_key(key)
+        )
+        .as_bytes(),
+    );
+    let client = request
+        .path
+        .split("clientId=")
+        .nth(1)
+        .unwrap_or("")
+        .to_string();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let posted = loop {
+        let found = seen.lock().unwrap().iter().rev().find_map(|r| {
+            let text = r.text();
+            (r.path == "/prompt" && text.contains(&format!("\"client_id\": \"{client}\"")))
+                .then_some(text)
+        });
+        if let Some(found) = found {
+            break found;
+        }
+        if std::time::Instant::now() > until {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let id = posted
+        .split("\"prompt_id\": \"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+    let text = |body: String| ws_frame(1, body.as_bytes());
+    let mut frames = vec![
+        text(
+            r#"{"type": "status", "data": {"status": {"exec_info": {"queue_remaining": 1}}}}"#
+                .into(),
+        ),
+        text(format!(
+            r#"{{"type": "execution_start", "data": {{"prompt_id": "{id}", "timestamp": 1}}}}"#
+        )),
+    ];
+    if !posted.contains("slow") {
+        for step in 1..=4 {
+            frames.push(text(format!(
+                r#"{{"type": "progress", "data": {{"value": {step}, "max": 4, "prompt_id": "{id}", "node": "3"}}}}"#
+            )));
+            if step == 2 {
+                frames.push(ws_frame(2, &[1u8; 70_000]));
+                frames.push(ws_frame(9, b"still there?"));
+                frames.push(text(
+                    r#"{"type": "progress", "data": {"value": 9, "max": 10, "prompt_id": "another", "node": "3"}}"#.into(),
+                ));
+            }
+        }
+        frames.push(text(format!(
+            r#"{{"type": "executing", "data": {{"node": null, "prompt_id": "{id}"}}}}"#
+        )));
+    }
+    for frame in frames {
+        if stream.write_all(&frame).is_err() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    finished.lock().unwrap().push(id);
+    // Held open until the worker lets go.
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+    let mut sink = [0u8; 1024];
+    while matches!(stream.read(&mut sink), Ok(n) if n > 0) {}
+}
+
+fn comfyui_answer(picture: &[u8], request: &Request, before: &[Request]) -> Answer {
+    {
         let posted = before
             .iter()
             .rev()
@@ -438,12 +604,12 @@ fn fake_comfyui(picture: Vec<u8>) -> Fake {
                 // A picture in comes back as it went: the upload, unchanged.
                 match before.iter().rev().find(|r| r.path == "/upload/image") {
                     Some(upload) if posted.contains("up.png") => (200, uploaded_png(&upload.body)),
-                    _ => (200, picture.clone()),
+                    _ => (200, picture.to_vec()),
                 }
             }
             _ => (404, json("{}")),
         }
-    })
+    }
 }
 
 fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
@@ -793,10 +959,14 @@ fn picture_openai_makes_a_picture_with_an_images_endpoint() {
         )
     };
     let patch = write("a quiet harbour");
+    // The stand-in is not OpenAI's own address, so its key is OJ_IMAGES_KEY.
     let run = |key: &str| {
-        let mut env = vec![("OJ_GRANTS", grants.as_str())];
+        let mut env = vec![
+            ("OJ_GRANTS", grants.as_str()),
+            ("OPENAI_API_KEY", "sk-openai-only"),
+        ];
         if !key.is_empty() {
-            env.push(("OPENAI_API_KEY", key));
+            env.push(("OJ_IMAGES_KEY", key));
         }
         oj_with(
             &env,
@@ -820,11 +990,14 @@ fn picture_openai_makes_a_picture_with_an_images_endpoint() {
         &[("OJ_GRANTS", &grants)],
         &["grant", "picture.openai", &patch],
     );
-    assert!(
-        ran.ok && ran.out.contains("needs env OPENAI_API_KEY"),
-        "{}",
-        ran.out
-    );
+    for line in [
+        "needs env OPENAI_API_KEY",
+        "needs env OJ_IMAGES_KEY",
+        "sends its inputs to openai",
+        "costs an attempt each time it runs",
+    ] {
+        assert!(ran.ok && ran.out.contains(line), "{line}: {}", ran.out);
+    }
 
     let ran = run("sk-test");
     assert!(ran.ok, "{}", ran.err);
@@ -847,20 +1020,40 @@ fn picture_openai_makes_a_picture_with_an_images_endpoint() {
     let expected: Vec<u8> = grey.iter().flat_map(|g| [*g, *g, *g, 255]).collect();
     shows(&shown, 5, 4, &expected);
 
+    // The person's OpenAI key never goes to another address: with only
+    // OPENAI_API_KEY set, the stand-in is asked with no key at all.
     write("a quiet harbour");
+    server.forget();
     let ran = run("");
     assert!(
-        !ran.ok && ran.err.contains("set OPENAI_API_KEY to your key"),
+        !ran.ok
+            && ran.err.contains(
+                "the service wants a key (HTTP 401): set OJ_IMAGES_KEY to your key for it"
+            ),
         "{}",
         ran.err
     );
+    let seen = server.seen();
+    assert!(!seen.is_empty());
+    for request in &seen {
+        assert_eq!(request.header("authorization"), None, "{request:?}");
+        assert!(
+            !format!("{request:?}").contains("sk-openai-only"),
+            "{request:?}"
+        );
+    }
     let ran = run("sk-wrong");
     assert!(
         ran.err.contains(
-            "the service refused the key in OPENAI_API_KEY (HTTP 401): Incorrect API key provided."
+            "the service refused the key in OJ_IMAGES_KEY (HTTP 401): Incorrect API key provided."
         ),
         "{}",
         ran.err
+    );
+    // The key that was sent is the one for other addresses, as it was given.
+    assert_eq!(
+        server.seen().last().unwrap().header("authorization"),
+        Some("Bearer sk-wrong")
     );
     write("no credit");
     let ran = run("sk-test");
@@ -893,6 +1086,546 @@ fn picture_openai_makes_a_picture_with_an_images_endpoint() {
         )),
         "{}",
         ran.err
+    );
+}
+
+/// Run one generator node once, as `oj make <kind> ... --json` does, and
+/// give what it printed and the words it said on the way. Every test of
+/// what a node does when it runs goes through here, so that a change in
+/// when a node runs (a press of Make) changes one place.
+fn run_node(env: &[(&str, &str)], kind: &str, inputs: &[&str], out: &str) -> (Ran, Vec<String>) {
+    let mut args = vec!["make", kind];
+    args.extend_from_slice(inputs);
+    args.extend_from_slice(&["--out", out, "--json"]);
+    let ran = oj_with(env, &args);
+    let progress = ran
+        .out
+        .lines()
+        .filter(|l| l.contains(r#""event":"progress""#))
+        .map(|l| {
+            let amount = l
+                .split(r#""progress":"#)
+                .nth(1)
+                .unwrap()
+                .split(',')
+                .next()
+                .unwrap();
+            let word = l
+                .split(r#""word":""#)
+                .nth(1)
+                .map(|w| w.split('"').next().unwrap())
+                .unwrap_or("");
+            format!("{word} {amount}")
+        })
+        .collect();
+    (ran, progress)
+}
+
+/// The text a node said, from its `said.txt`.
+fn said_in(out: &str) -> String {
+    std::fs::read_to_string(format!("{out}/said.txt")).unwrap_or_default()
+}
+
+/// The ports of a kind as `oj kinds --json` gives them: (inputs, outputs).
+fn ports_of(kind: &str) -> (Vec<String>, Vec<String>, String) {
+    let ran = oj_with(&[], &["kinds", "--json"]);
+    assert!(ran.ok, "{}", ran.err);
+    let entry = ran
+        .out
+        .split(&format!(r#""id":"{kind}""#))
+        .nth(1)
+        .unwrap()
+        .split(r#"{"id":""#)
+        .next()
+        .unwrap()
+        .to_string();
+    let names = |side: &str| -> Vec<String> {
+        let list = entry
+            .split(&format!(r#""{side}":["#))
+            .nth(1)
+            .unwrap()
+            .split("}]")
+            .next()
+            .unwrap();
+        list.split(r#""name":""#)
+            .skip(1)
+            .map(|n| n.split('"').next().unwrap().to_string())
+            .collect()
+    };
+    (names("in"), names("out"), entry)
+}
+
+#[test]
+fn every_generator_has_the_contract_ports_in_the_same_order() {
+    let (codex, codex_out, _) = ports_of("picture.codex");
+    let contract = &codex[..7];
+    assert_eq!(
+        contract,
+        ["prompt", "image", "image2", "image3", "image4", "shape", "take"]
+    );
+    for (kind, own) in [
+        (
+            "picture.comfyui",
+            vec![
+                "negative",
+                "checkpoint",
+                "steps",
+                "cfg",
+                "strength",
+                "workflow",
+                "server",
+                "wait",
+                "size",
+                "width",
+                "height",
+                "seed",
+            ],
+        ),
+        (
+            "picture.openai",
+            vec!["model", "url", "wait", "width", "height"],
+        ),
+    ] {
+        let (ins, outs, entry) = ports_of(kind);
+        assert_eq!(&ins[..7], contract, "{kind}");
+        assert_eq!(&ins[7..], own, "{kind}");
+        assert_eq!(outs[..2], codex_out[..2], "{kind}");
+        assert!(entry.contains(r#""costs":"attempt""#), "{kind}: {entry}");
+    }
+    assert!(ports_of("picture.comfyui")
+        .2
+        .contains(r#""sends":["comfyui"]"#));
+    assert!(ports_of("picture.openai")
+        .2
+        .contains(r#""sends":["openai"]"#));
+}
+
+#[test]
+fn picture_comfyui_follows_the_contract() {
+    let scratch = Scratch::new("comfyui-contract");
+    let grants = scratch.path("grants");
+    let env = [("OJ_GRANTS", grants.as_str())];
+    let rgb = samples(8, 8, 3, 5);
+    let server = fake_comfyui(png(8, 8, 2, 3, &rgb));
+    let address = format!("server={}", server.address());
+    let ran = oj_with(&env, &["grant", "picture.comfyui"]);
+    assert!(
+        ran.ok
+            && ran.out.contains("sends its inputs to comfyui")
+            && ran.out.contains("costs an attempt each time it runs"),
+        "{} {}",
+        ran.out,
+        ran.err
+    );
+    let out = scratch.path("out");
+    let checkpoint = "checkpoint=v1-5-pruned-emaonly.safetensors";
+    let sent = |inputs: &[&str]| -> (Ran, Vec<String>, String) {
+        server.forget();
+        let mut all = vec![checkpoint, address.as_str()];
+        all.extend_from_slice(inputs);
+        let (ran, progress) = run_node(&env, "picture.comfyui", &all, &out);
+        let prompt = server
+            .seen()
+            .iter()
+            .find(|r| r.path == "/prompt")
+            .map(Request::text)
+            .unwrap_or_default();
+        (ran, progress, prompt)
+    };
+
+    // The take is the seed: `seed` is where the takes start, 1 unless set,
+    // so an older patch that set a seed makes the same picture as before.
+    for (inputs, seed) in [
+        (&["prompt=a fox"][..], 1),
+        (&["prompt=a fox", "take=3"], 3),
+        (&["prompt=a fox", "seed=7"], 7),
+        (&["prompt=a fox", "seed=7", "take=2"], 8),
+    ] {
+        let (ran, _, prompt) = sent(inputs);
+        assert!(ran.ok, "{inputs:?}: {}", ran.err);
+        assert!(
+            prompt.contains(&format!(r#""seed": {seed},"#)),
+            "{inputs:?}: {prompt}"
+        );
+        assert!(
+            said_in(&out).contains(&format!("seed {seed}")),
+            "{}",
+            said_in(&out)
+        );
+    }
+
+    // The size comes from the shape, on `size` as the short side, unless
+    // the patch sets `width` or `height` as an older one did (the other is
+    // then 512, as it was).
+    for (inputs, width, height) in [
+        (&["prompt=a fox"][..], 512, 512),
+        (&["prompt=a fox", "shape=wide"], 768, 512),
+        (&["prompt=a fox", "shape=tall", "size=1024"], 1024, 1536),
+        (&["prompt=a fox", "shape=16:9"], 912, 512),
+        (&["prompt=a fox", "shape=1:4", "size=2048"], 1024, 4096),
+        (&["prompt=a fox", "width=768"], 768, 512),
+        (
+            &["prompt=a fox", "width=640", "height=384", "shape=tall"],
+            640,
+            384,
+        ),
+    ] {
+        let (ran, _, prompt) = sent(inputs);
+        assert!(ran.ok, "{inputs:?}: {}", ran.err);
+        assert!(
+            prompt.contains(&format!(r#""width": {width}, "height": {height}"#)),
+            "{inputs:?}: {prompt}"
+        );
+    }
+    assert!(
+        said_in(&out).contains("Width and height are set, so shape tall is not used"),
+        "{}",
+        said_in(&out)
+    );
+
+    // `said` says what was used, in one line; the progress moves with the
+    // steps the WebSocket tells, and the words are those of every generator.
+    let (ran, progress, _) = sent(&["prompt=a fox", "shape=wide"]);
+    assert!(ran.ok, "{}", ran.err);
+    assert_eq!(
+        said_in(&out),
+        "ComfyUI, v1-5-pruned-emaonly.safetensors, 8x8 (wide), seed 1"
+    );
+    assert_eq!(
+        progress,
+        [
+            "sending 0.050",
+            "queued 0.100",
+            "making 0.150",
+            "making 0.320",
+            "making 0.500",
+            "making 0.670",
+            "making 0.850",
+            "fetching 0.900"
+        ],
+        "{}",
+        ran.out
+    );
+    assert!(ran.out.contains(r#""said":"ComfyUI, v1-5"#), "{}", ran.out);
+
+    // Without a WebSocket (an older server, a proxy) the history alone
+    // says when it is done.
+    let plain = fake_comfyui_without_websocket(png(8, 8, 2, 3, &rgb));
+    let (ran, progress) = run_node(
+        &env,
+        "picture.comfyui",
+        &[
+            "prompt=a fox",
+            checkpoint,
+            &format!("server={}", plain.address()),
+        ],
+        &out,
+    );
+    assert!(ran.ok, "{}", ran.err);
+    assert_eq!(progress.first().map(String::as_str), Some("sending 0.050"));
+    assert_eq!(progress.last().map(String::as_str), Some("fetching 0.900"));
+
+    // References: the shipped workflows take one picture, and say so.
+    let picture = scratch.write("ref.png", "");
+    std::fs::write(&picture, png(4, 4, 2, 3, &samples(4, 4, 3, 6))).unwrap();
+    let image = format!("image=@{picture}");
+    let image2 = format!("image2=@{picture}");
+    let (ran, _, prompt) = sent(&["prompt=rain", &image, &image2]);
+    assert!(ran.ok, "{}", ran.err);
+    assert!(prompt.contains(r#""class_type": "VAEEncode""#), "{prompt}");
+    assert_eq!(
+        said_in(&out),
+        "ComfyUI, v1-5-pruned-emaonly.safetensors, 4x4 (square), seed 1, from image at strength 0.6. \
+         Image2 not used: the shipped workflows take one picture, in 'image'"
+    );
+    // A picture and no words is still asked: picture to picture.
+    let (ran, _, _) = sent(&["prompt=", &image]);
+    assert!(ran.ok, "{}", ran.err);
+    // No words and no picture: nothing is asked of the server.
+    let (ran, _, _) = sent(&["prompt="]);
+    assert!(
+        !ran.ok && ran.out.contains("write what to make in 'prompt'"),
+        "{}",
+        ran.out
+    );
+    assert!(server.seen().is_empty(), "{:?}", server.seen());
+
+    // A server that is not there: one line with what to do.
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap();
+    let away = gone.local_addr().unwrap().to_string();
+    drop(gone);
+    let (ran, _) = run_node(
+        &env,
+        "picture.comfyui",
+        &["prompt=x", checkpoint, &format!("server={away}")],
+        &out,
+    );
+    assert!(
+        ran.out.contains(&format!(
+            "cannot reach ComfyUI at http://{away}: Connection refused. Start ComfyUI there, or set 'server' to where it runs"
+        )),
+        "{}",
+        ran.out
+    );
+    let (ran, _, _) = sent(&["prompt=x", "shape=round"]);
+    assert!(
+        ran.out
+            .contains("shape is square, wide, tall or two numbers such as 16:9, found 'round'"),
+        "{}",
+        ran.out
+    );
+}
+
+/// A fake ComfyUI that has no WebSocket, as an older server or a proxy.
+fn fake_comfyui_without_websocket(picture: Vec<u8>) -> Fake {
+    Fake::start(move |request, before| comfyui_answer(&picture, request, before))
+}
+
+#[test]
+fn picture_comfyui_hands_more_pictures_to_a_workflow_of_your_own() {
+    let scratch = Scratch::new("comfyui-refs");
+    let grants = scratch.path("grants");
+    let rgb = samples(6, 6, 3, 2);
+    let server = fake_comfyui(png(6, 6, 2, 3, &rgb));
+    let shipped = core_dir().join("kinds/picture.comfyui");
+    let copy = scratch.0.join("kinds/picture.comfyui");
+    for file in [
+        "kind.oj",
+        "README.md",
+        "worker.py",
+        "png.py",
+        "talk.py",
+        "workflows/txt2img.json",
+        "workflows/img2img.json",
+    ] {
+        std::fs::create_dir_all(copy.join(file).parent().unwrap()).unwrap();
+        std::fs::copy(shipped.join(file), copy.join(file)).unwrap();
+    }
+    scratch.write(
+        "kinds/picture.comfyui/workflows/faces.json",
+        r#"{"1": {"class_type": "LoadImage", "inputs": {"image": "$image"}},
+            "2": {"class_type": "LoadImage", "inputs": {"image": "$image2"}},
+            "3": {"class_type": "Mine", "inputs": {"a": ["1", 0], "b": ["2", 0], "seed": "$seed", "take": "$take", "w": "$width"}},
+            "9": {"class_type": "SaveImage", "inputs": {"images": ["3", 0]}}}"#,
+    );
+    let patch = |more: &str| {
+        scratch.write(
+            "faces.oj",
+            &format!(
+                "node a picture.plasma seed=1 width=4 height=4\nnode b picture.plasma seed=2 width=5 height=3\n\
+                 node gen picture.comfyui prompt=\"two faces\" workflow=\"faces\" take=4 server=\"{}\" {more}\n\
+                 node show picture.out\nwire a.picture -> gen.image\nwire gen.picture -> show.picture\n",
+                server.address()
+            ),
+        )
+    };
+    let granted = [("OJ_GRANTS", grants.as_str())];
+    let render = |patch: &str| {
+        oj_with(
+            &granted,
+            &[
+                "render",
+                patch,
+                "--seconds",
+                "0.2",
+                "--pictures",
+                &scratch.path("pictures"),
+            ],
+        )
+    };
+    let one = patch("");
+    assert!(oj_with(&granted, &["grant", "picture.comfyui", &one]).ok);
+    let ran = render(&one);
+    assert!(
+        !ran.ok
+            && ran
+                .err
+                .contains("this workflow needs a picture: wire one into 'image2'"),
+        "{}",
+        ran.err
+    );
+    let two = scratch.write(
+        "faces.oj",
+        &(std::fs::read_to_string(&one).unwrap()
+            + "wire b.picture -> gen.image2\nwire b.picture -> gen.image3\n"),
+    );
+    server.forget();
+    let ran = render(&two);
+    assert!(ran.ok, "{}", ran.err);
+    let seen = server.seen();
+    assert_eq!(seen.iter().filter(|r| r.path == "/upload/image").count(), 2);
+    let sent = seen.iter().find(|r| r.path == "/prompt").unwrap().text();
+    assert!(sent.contains(r#""seed": 4, "take": 4, "w": 512"#), "{sent}");
+}
+
+#[test]
+fn picture_openai_follows_the_contract_and_edits_with_pictures() {
+    let scratch = Scratch::new("openai-contract");
+    let grants = scratch.path("grants");
+    let made = png(6, 4, 2, 3, &samples(6, 4, 3, 7));
+    let server = Fake::start(move |request, _| {
+        if request.header("authorization") != Some("Bearer other-key") {
+            return (401, json(r#"{"error": {"message": "no key"}}"#));
+        }
+        match request.path.as_str() {
+            "/v1/images/generations" | "/v1/images/edits" => (
+                200,
+                json(&format!(
+                    r#"{{"data": [{{"b64_json": "{}", "revised_prompt": "a fox, at night"}}]}}"#,
+                    base64(&made)
+                )),
+            ),
+            _ => (404, json("{}")),
+        }
+    });
+    let env = [
+        ("OJ_GRANTS", grants.as_str()),
+        ("OJ_IMAGES_KEY", "other-key"),
+    ];
+    assert!(oj_with(&env, &["grant", "picture.openai"]).ok);
+    let url = format!("url=http://{}/v1", server.address());
+    let out = scratch.path("out");
+    let run = |inputs: &[&str]| {
+        server.forget();
+        let mut all = vec![url.as_str()];
+        all.extend_from_slice(inputs);
+        run_node(&env, "picture.openai", &all, &out)
+    };
+    for (inputs, size) in [
+        (&["prompt=a fox"][..], "1024x1024"),
+        (&["prompt=a fox", "shape=wide"], "1536x1024"),
+        (&["prompt=a fox", "shape=tall"], "1024x1536"),
+        (&["prompt=a fox", "shape=16:9"], "1536x1024"),
+        (
+            &["prompt=a fox", "shape=wide", "model=dall-e-3"],
+            "1792x1024",
+        ),
+        (&["prompt=a fox", "width=1536"], "1536x1024"),
+    ] {
+        let (ran, _) = run(inputs);
+        assert!(ran.ok, "{inputs:?}: {}", ran.err);
+        let sent = server.seen()[0].text();
+        assert!(
+            sent.contains(&format!(r#""size": "{size}""#)),
+            "{inputs:?}: {sent}"
+        );
+    }
+    let (ran, progress) = run(&["prompt=a fox", "shape=16:9"]);
+    assert!(ran.ok);
+    let host = server.address();
+    assert_eq!(
+        said_in(&out),
+        format!(
+            "images at {host}, gpt-image-1, 6x4 (16:9). 16:9 was asked; gpt-image-1 makes 1536x1024, the nearest. \
+             It changed the prompt to: a fox, at night"
+        )
+    );
+    assert_eq!(
+        progress,
+        ["sending 0.050", "making 0.200", "fetching 0.950"]
+    );
+
+    // Pictures in: the edits endpoint, each as image[].
+    let picture = scratch.write("ref.png", "");
+    std::fs::write(&picture, png(3, 3, 2, 3, &samples(3, 3, 3, 8))).unwrap();
+    let (image, image2) = (format!("image=@{picture}"), format!("image2=@{picture}"));
+    let (ran, _) = run(&["prompt=make it night", &image, &image2]);
+    assert!(ran.ok, "{}", ran.err);
+    let seen = server.seen();
+    assert_eq!(seen[0].path, "/v1/images/edits");
+    let body = seen[0].text();
+    assert_eq!(body.matches(r#"name="image[]""#).count(), 2, "{body}");
+    for part in [
+        "name=\"model\"\r\n\r\ngpt-image-1",
+        "name=\"prompt\"\r\n\r\nmake it night",
+        "name=\"size\"\r\n\r\n1024x1024",
+    ] {
+        assert!(body.contains(part), "{part}");
+    }
+    assert!(
+        said_in(&out).contains("from image, image2"),
+        "{}",
+        said_in(&out)
+    );
+    // dall-e-2 takes one picture, and says so; dall-e-3 takes none.
+    let (ran, _) = run(&["prompt=night", "model=dall-e-2", &image, &image2]);
+    assert!(ran.ok, "{}", ran.err);
+    assert_eq!(
+        server.seen()[0].text().matches(r#"name="image""#).count(),
+        1
+    );
+    assert!(
+        said_in(&out).contains("Image2 not used: dall-e-2 takes one picture"),
+        "{}",
+        said_in(&out)
+    );
+    let (ran, _) = run(&["prompt=night", "model=dall-e-3", &image]);
+    assert!(
+        ran.out
+            .contains("dall-e-3 takes no picture in: use gpt-image-1, or unwire image"),
+        "{}",
+        ran.out
+    );
+
+    // No words: nothing is asked, as of every generator.
+    let (ran, _) = run(&["prompt="]);
+    assert!(
+        !ran.ok && ran.out.contains("write what to make in 'prompt'"),
+        "{}",
+        ran.out
+    );
+    assert!(server.seen().is_empty());
+}
+
+/// picture.openai's choice of key for each address, read from the worker
+/// itself with both keys set. Argument: the kind's folder.
+const OPENAI_KEYS: &str = r##"
+import os, sys
+sys.path.insert(0, sys.argv[1])
+sys.stdin = open(os.devnull)
+os.environ["OPENAI_API_KEY"] = "sk-person"
+os.environ["OJ_IMAGES_KEY"] = "other"
+import worker
+for url in ["https://api.openai.com/v1", "https://api.openai.com/v1/", "https://API.openai.com/v1",
+            "https://api.openai.com:443/v1", "http://api.openai.com/v1", "https://api.openai.com/v2",
+            "https://api.openai.com.evil.example/v1", "https://api.openai.com@evil.example/v1",
+            "https://evil.example/v1?https://api.openai.com/v1", "https://api.openai.com:8443/v1",
+            "https://user:pw@api.openai.com/v1", "https://evil.example#@api.openai.com/v1"]:
+    print(url, worker.key_for(url.rstrip("/"))[1])
+"##;
+
+#[test]
+fn picture_openai_sends_the_openai_key_only_to_openai() {
+    let ran = Command::new("python3")
+        .args(["-B", "-c", OPENAI_KEYS])
+        .arg(core_dir().join("kinds/picture.openai"))
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&ran.stdout);
+    assert!(
+        ran.status.success(),
+        "{out} {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let person: Vec<&str> = out
+        .lines()
+        .filter(|l| l.ends_with(" sk-person"))
+        .map(|l| l.split(' ').next().unwrap())
+        .collect();
+    assert_eq!(
+        person,
+        [
+            "https://api.openai.com/v1",
+            "https://api.openai.com/v1/",
+            "https://API.openai.com/v1",
+            "https://api.openai.com:443/v1"
+        ],
+        "{out}"
+    );
+    assert_eq!(
+        out.lines().filter(|l| l.ends_with(" other")).count(),
+        8,
+        "{out}"
     );
 }
 
