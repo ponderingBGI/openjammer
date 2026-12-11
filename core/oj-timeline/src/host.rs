@@ -364,7 +364,8 @@ pub fn take_name(song: &Patch) -> String {
         })
         .max()
         .unwrap_or(0);
-    format!("Take {}", most + 1)
+    // Counted past the largest name read, so `Take 4294967295` is followed, not wrapped to 0.
+    format!("Take {}", u64::from(most) + 1)
 }
 
 /// What each `timeline.track` node led to, kept from one program to the
@@ -450,5 +451,24 @@ impl Left {
     /// Say a block ran: the notes let go of were given.
     pub fn ran(&mut self) {
         self.released = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_take_is_named_one_past_the_largest_take_even_the_largest_number() {
+        let song = |text: &str| Patch::parse(text).unwrap();
+        assert_eq!(take_name(&song("node a track")), "Take 1");
+        assert_eq!(
+            take_name(&song("node a midi name=\"Take 7\"\nnode b clip name=\"Take 3\"")),
+            "Take 8"
+        );
+        assert_eq!(
+            take_name(&song("node a midi name=\"Take 4294967295\"")),
+            "Take 4294967296"
+        );
     }
 }
