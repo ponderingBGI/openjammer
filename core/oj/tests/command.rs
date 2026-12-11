@@ -5094,12 +5094,10 @@ fn a_patch_served_in_safe_mode_starts_no_worker() {
     let read = || oj_with(&granted, &["tell", &patch, "watch", "w.a"]).out;
 
     let mut safe = serve(true);
-    // A new input runs the job again; what the engine says of it is heard.
-    let heard = oj_with(
-        &granted,
-        &["tell", &patch, "set", "w.n", "2", "--listen", "2"],
-    )
-    .out;
+    // A new input, pressed (every worker's job waits for a press): what the
+    // engine says of the job is heard.
+    assert!(oj_with(&granted, &["tell", &patch, "set", "w.n", "2"]).ok);
+    let heard = oj_with(&granted, &["tell", &patch, "make", "w", "--listen", "2"]).out;
     assert!(heard.contains("held back in Safe Mode"), "{heard}");
     assert!(read().contains("value w.a 0"), "{}", read());
     oj_with(&granted, &["tell", &patch, "stop"]);
@@ -5107,6 +5105,11 @@ fn a_patch_served_in_safe_mode_starts_no_worker() {
 
     let mut open = serve(false);
     let began = std::time::Instant::now();
+    let press = || oj_with(&granted, &["tell", &patch, "make", "w"]);
+    while !press().out.starts_with("making w") {
+        assert!(began.elapsed().as_secs() < 20, "never pressed");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     while !read().contains("value w.a 7") {
         assert!(
             began.elapsed().as_secs() < 20,
@@ -5168,6 +5171,11 @@ fn a_kept_worker_result_is_not_reused_in_safe_mode() {
     // A normal run keeps the job's result in the store.
     let mut open = serve(false);
     let began = std::time::Instant::now();
+    let press = || oj_with(&granted, &["tell", &patch, "make", "w"]);
+    while !press().out.starts_with("making w") {
+        assert!(began.elapsed().as_secs() < 20, "never pressed");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     while !read().contains("value w.a 7") {
         assert!(
             began.elapsed().as_secs() < 20,
@@ -5181,7 +5189,8 @@ fn a_kept_worker_result_is_not_reused_in_safe_mode() {
 
     // The same job in Safe Mode, same inputs and rate: not answered from it.
     let mut safe = serve(true);
-    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let heard = oj_with(&granted, &["tell", &patch, "make", "w", "--listen", "1.5"]).out;
+    assert!(heard.contains("held back in Safe Mode"), "{heard}");
     assert!(read().contains("value w.a 0"), "{}", read());
     oj_with(&granted, &["tell", &patch, "stop"]);
     let _ = safe.wait();

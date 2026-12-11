@@ -53,6 +53,10 @@ const ENGINE_REQUESTS = [
     'record on', 'record off', 'record', 'render song tail=auto bits=24 format=flac name=x.flac', 'render cancel', 'hello oj 1 word',
     // A node's job and its earlier results.
     'cancel gen', 'cancel', 'stop gen', 'jobs', 'results gen', 'results gen 5', `pixels ${HASH}`, `pixels ${HASH} 64`,
+    // A press runs a job that may cost the host's plan: only the host's own page presses.
+    'make gen', 'make box/gen', 'make', 'make prompt',
+    // A live latch has the engine press by itself: only the host's own page latches.
+    'live gen on', 'live gen off', 'live box/gen on', 'live',
     // Keeping a result's picture beside the patch writes a file there: the host's own request.
     `results keep ${HASH}`,
     // The link's own words, which the engine also knows: they pass only as the link writes them.
@@ -84,6 +88,25 @@ describe('what the other page may send', () => {
         // The engine's `missing` (no hash) and `hello oj 1 <word>` do not read as the link's.
         expect(readPeerMessage('missing')).toEqual({ ok: false, reason: 'malformed' });
         expect(readPeerMessage('hello oj 1 word')).toEqual({ ok: false, reason: 'malformed' });
+    });
+
+    it('never passes on a press: a job that costs runs only when this side\'s person asks', () => {
+        for (const line of ['make gen', 'make box/gen', 'make', ' make gen', 'make gen\tnow']) {
+            const read = readPeerMessage(line);
+            expect(read.ok, line).toBe(false);
+        }
+        expect(readPeerMessage('make gen')).toEqual({ ok: false, reason: 'not-allowed' });
+        // Nor inside an edit: a stamped line is read as an op, and `make` is none.
+        expect(readPeerMessage('stamped 1.0@b - make gen').ok).toBe(false);
+    });
+
+    it('never passes on a live latch: the engine presses by itself only for this side\'s person', () => {
+        for (const line of ['live gen on', 'live gen off', 'live box/gen on', 'live', ' live gen on', 'live gen\ton']) {
+            expect(readPeerMessage(line).ok, line).toBe(false);
+        }
+        expect(readPeerMessage('live gen on')).toEqual({ ok: false, reason: 'not-allowed' });
+        expect(readPeerMessage('stamped 1.0@b - live gen on').ok).toBe(false);
+        expect(readPeerMessage('layout stamped 1.0@b - live gen on').ok).toBe(false);
     });
 
     it('takes an edit only with its stamp, and says it to the engine as a merge', () => {

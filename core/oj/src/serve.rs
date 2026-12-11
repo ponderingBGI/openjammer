@@ -118,6 +118,70 @@ const LISTING_PATIENCE: Duration = Duration::from_secs(3);
 /// Lines to a client that may wait behind its `devices` or `fetch` answers:
 /// past that the answers not made yet are given up, and they are said.
 const LISTING_HOLDS: usize = 1024;
+/// Where this computer writes down its live nodes (`live <node> on`):
+/// `OJ_LIVE`, or `~/.config/openjammer/live`. One line each: the node, a
+/// tab, and the full path of its patch. A patch never says which of its
+/// nodes are live, so a patch from someone else, a copy, or another
+/// person's edit never makes this computer spend: on a fresh computer every
+/// node starts not live.
+pub fn live_file() -> PathBuf {
+    match (std::env::var_os("OJ_LIVE"), std::env::var_os("HOME")) {
+        (Some(file), _) => PathBuf::from(file),
+        (None, Some(home)) => Path::new(&home).join(".config/openjammer/live"),
+        (None, None) => PathBuf::from("openjammer-live"),
+    }
+}
+
+/// The patch as [`live_file`] names it: its full path.
+fn live_name(patch: &Path) -> String {
+    let full = std::fs::canonicalize(patch).unwrap_or_else(|_| patch.to_path_buf());
+    full.display().to_string()
+}
+
+/// The live nodes of the patch at `patch` on this computer.
+fn read_live(patch: &Path) -> Vec<String> {
+    let name = live_name(patch);
+    let text = std::fs::read_to_string(live_file()).unwrap_or_default();
+    (text.lines())
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(_, of)| *of == name)
+        .map(|(node, _)| node.to_string())
+        .collect()
+}
+
+/// Write down that `node` of the patch at `patch` is live, or no longer:
+/// in a turn of its own and replaced in one step, as the grants are.
+fn write_live(patch: &Path, node: &str, on: bool) -> Result<(), String> {
+    let file = live_file();
+    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
+    file.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .map_err(fail)?;
+    let _turn = crate::turn(&file).map_err(fail)?;
+    let entry = format!("{node}\t{}", live_name(patch));
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut lines: Vec<&str> = text.lines().filter(|line| *line != entry).collect();
+    if on {
+        lines.push(&entry);
+    }
+    let mut text = lines.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    crate::replace(&file, &text).map_err(fail)
+}
+
+/// The jobs one press reached, each with what it came to so far.
+type Reached = Vec<(String, Option<crate::sandbox::Pressed>)>;
+
+/// How long a press may hold the requests that come after it, while its
+/// node has not run yet (see `Service::press_holds`).
+const PRESS_HOLDS: Duration = Duration::from_millis(250);
+/// How long a press may come to nothing before it is answered that it
+/// waits (see `Sandbox::presses_late`): its client's later answers wait
+/// behind it.
+const PRESS_PATIENCE: Duration = Duration::from_secs(3);
 /// How many `fetch` answers one client may wait for at once: what each
 /// costs while it waits is a few words, its bytes are read when its turn
 /// comes ([`FETCH_BYTES`]).
@@ -541,6 +605,9 @@ impl Waiting {
 enum Wait {
     Devices(u64),
     Fetch(u64),
+    /// A press (`make <node>`), answered once the node ran with the inputs
+    /// it was pressed for.
+    Make(u64),
 }
 
 /// A `fetch` the fetching thread answers: for whom, which, and the bytes.
@@ -796,6 +863,16 @@ struct Service {
     listings: u64,
     /// Fetches asked for so far.
     fetches: u64,
+    /// Presses asked for so far.
+    presses: u64,
+    /// The presses not answered yet: each one's number, its client, and
+    /// the jobs it reached, each with what it came to so far.
+    pressing: Vec<(u64, u64, Reached)>,
+    /// Since when a press waits for its node to run, so that it takes the
+    /// inputs the node has after every request asked before it: no request
+    /// is heard meanwhile (for [`PRESS_HOLDS`] at most, from the first of
+    /// the presses that wait; it is let go once none waits).
+    press_holds: Option<Instant>,
     /// The fetches that wait for their turn on the fetching thread.
     fetch_queue: FetchQueue,
     /// Where fetches go to the thread that reads and writes out their
@@ -1067,6 +1144,9 @@ pub fn serve(
     // shows it and the person can allow it while the patch runs.
     let mut sandbox = crate::sandbox::Sandbox::new(crate::BLOCK).map_err(|e| vec![e])?;
     sandbox.live = true;
+    // Only the nodes this computer made live for this patch are: never
+    // what the patch file or another person says.
+    sandbox.latched = read_live(path).into_iter().collect();
     sandbox.refuse_unallowed = false;
     sandbox.keep_news = true;
     let mut player = Player::with_sandbox(program, &loaded.library, sample_rate, sandbox)
@@ -1234,6 +1314,9 @@ pub fn serve(
         gave_way,
         listings: 0,
         fetches: 0,
+        presses: 0,
+        pressing: Vec::new(),
+        press_holds: None,
         fetch_queue: FetchQueue::default(),
         fetcher: None,
         discovering: None,
@@ -2727,6 +2810,14 @@ impl Service {
             if over && !(first && heard == 0) {
                 break;
             }
+            // A press takes the inputs its node has once it runs: what is
+            // asked after it waits for that run.
+            if self
+                .press_holds
+                .is_some_and(|since| since.elapsed() < PRESS_HOLDS)
+            {
+                break;
+            }
             heard += 1;
             // A request that waited for its client to read comes first,
             // once the client has read.
@@ -2788,6 +2879,9 @@ impl Service {
             sandbox.pictured.clear();
             printed.append(&mut sandbox.printed);
         });
+        if !self.player.sandbox.presses_unbound() {
+            self.press_holds = None;
+        }
         let nodes = &self.player.engine().program().nodes;
         let named = printed.into_iter();
         named
@@ -3902,6 +3996,11 @@ impl Service {
                 ],
                 Wait::Fetch(_) => vec![
                     format!("why the blob was not fetched: {why}"),
+                    "refused".to_string(),
+                ],
+                // The press stands: what it comes to is said as job news.
+                Wait::Make(_) => vec![
+                    format!("why what the press came to is not said here: {why}"),
                     "refused".to_string(),
                 ],
             };
@@ -5041,6 +5140,21 @@ impl Service {
                 Err(why) => Err(why),
             },
             ["cancel", node] => self.cancel_job(node),
+            // Answered once the node ran with the inputs it was pressed for.
+            ["make", node] => match self.press(client, node) {
+                // No worker's job below the node: nothing to make.
+                Ok(false) => Ok(Vec::new()),
+                Ok(true) => return,
+                Err(why) => Err(why),
+            },
+            ["live", node, on @ ("on" | "off")] => self.latch(client, node, *on == "on"),
+            ["live", ..] => Err(vec![
+                "expected: live <node> on|off, whether the engine makes the node by itself once its inputs rest"
+                    .to_string(),
+            ]),
+            ["make", ..] => Err(vec![
+                "expected: make <node>, the node whose job to run".to_string(),
+            ]),
             ["cancel", ..] => Err(vec![
                 "expected: cancel <node>, the node whose job to stop".to_string(),
             ]),
@@ -5074,6 +5188,10 @@ impl Service {
                     .collect();
                 let lacking = sandbox.jobs_lacking().into_iter();
                 lines.extend(lacking.map(|node| format!("waiting {node} missing")));
+                let held = sandbox.jobs_held().into_iter();
+                lines.extend(held.map(|node| format!("waiting {node} press")));
+                let live = sandbox.jobs_live().into_iter();
+                lines.extend(live.map(|node| format!("live {node}")));
                 Ok(lines)
             }
             ["patch"] => Ok(self
@@ -5261,7 +5379,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, results, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
         match answer {
@@ -6540,7 +6658,7 @@ impl Service {
     /// the history beside the patch. How far a job is, is told at most every
     /// [`JOB_PROGRESS`] for each job, its last word always.
     fn take_job_news(&mut self) {
-        use crate::sandbox::JobNews;
+        use crate::sandbox::{JobNews, Waits};
         self.take_kept_pictures();
         // What the history's writer kept since, off this thread.
         for why in self.history.settle() {
@@ -6551,8 +6669,12 @@ impl Service {
         let now = Instant::now();
         for news in std::mem::take(&mut self.player.sandbox.job_news) {
             match news {
-                JobNews::Waiting { node, missing } => {
-                    let why = if missing { " missing" } else { "" };
+                JobNews::Waiting { node, waits } => {
+                    let why = match waits {
+                        Waits::Worker => "",
+                        Waits::Missing => " missing",
+                        Waits::Press => " press",
+                    };
                     self.tell_all(&format!("job {node} waiting{why}"))
                 }
                 JobNews::Started { node, .. } => {
@@ -6631,6 +6753,116 @@ impl Service {
         for line in due {
             self.tell_all(&line);
         }
+        self.answer_presses();
+    }
+
+    /// Press a node (`make <node>`): a confirm there, which flows on to
+    /// every worker's job below it (see [`crate::sandbox::Sandbox::press`]).
+    /// Answered once each job it reached came to something, one line each,
+    /// nearest first: `making <job> <what>` (see
+    /// [`crate::sandbox::Pressed`]). Returns whether an answer waits (no
+    /// job below the node: nothing to make, answered at once); refused at
+    /// once for a node that is not there or not allowed yet.
+    fn press(&mut self, client: u64, node: &str) -> Result<bool, Vec<String>> {
+        let jobs = self.player.sandbox.press(node).map_err(|e| vec![e])?;
+        if jobs.is_empty() {
+            return Ok(false);
+        }
+        let Some(found) = self.clients.get_mut(&client) else {
+            return Ok(true);
+        };
+        self.presses += 1;
+        let id = self.presses;
+        found.waiting.push_back(Waiting {
+            what: Wait::Make(id),
+            wanted: None,
+            since: Instant::now(),
+            answer: None,
+            held: Vec::new(),
+        });
+        let jobs = jobs.into_iter().map(|job| (job, None)).collect();
+        self.pressing.push((id, client, jobs));
+        // One hold while presses wait to be bound: a press made while they
+        // still wait (one that cannot be bound yet, pressed again and
+        // again) does not hold every client once more.
+        self.press_holds.get_or_insert_with(Instant::now);
+        Ok(true)
+    }
+
+    /// Answer the presses whose every job came to something: `making
+    /// <job> <what>`, one line each. A press whose jobs are all gone is
+    /// refused.
+    fn answer_presses(&mut self) {
+        use crate::sandbox::Pressed;
+        self.player.sandbox.presses_late(PRESS_PATIENCE);
+        let came = std::mem::take(&mut self.player.sandbox.pressed);
+        for (node, what) in came {
+            for (_, _, jobs) in &mut self.pressing {
+                for (job, said) in jobs.iter_mut() {
+                    if *job == node && said.is_none() {
+                        *said = Some(what);
+                    }
+                }
+            }
+        }
+        let (answered, open): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pressing)
+            .into_iter()
+            .partition(|(_, _, jobs)| jobs.iter().all(|(_, said)| said.is_some()));
+        self.pressing = open;
+        for (id, client, jobs) in answered {
+            let gone = jobs.iter().all(|(_, said)| *said == Some(Pressed::Gone));
+            let lines = match gone {
+                true => {
+                    let names: Vec<&str> = jobs.iter().map(|(job, _)| job.as_str()).collect();
+                    vec![
+                        format!(
+                            "why node '{}' is gone, or no longer a job a worker runs: nothing was made",
+                            names.join("', '")
+                        ),
+                        "refused".to_string(),
+                    ]
+                }
+                false => {
+                    let mut lines: Vec<String> = (jobs.iter())
+                        .map(|(job, said)| {
+                            format!("making {job} {}", said.unwrap_or(Pressed::Gone).word())
+                        })
+                        .collect();
+                    lines.push("ok".to_string());
+                    lines
+                }
+            };
+            self.answer_wait(client, |w| *w == Wait::Make(id), lines);
+        }
+        let clients = &self.clients;
+        self.pressing
+            .retain(|(_, client, _)| clients.contains_key(client));
+    }
+
+    /// Turn a node live or not (`live <node> on|off`), on this computer
+    /// only: written down beside this computer's other choices (see
+    /// [`live_file`]), never in the patch, so that a patch from someone
+    /// else, or another person's edit, never makes this computer spend.
+    /// Every client hears `live <node> on|off`.
+    fn latch(&mut self, client: u64, node: &str, on: bool) -> Result<Vec<String>, Vec<String>> {
+        self.player.sandbox.latch(node, on).map_err(|e| vec![e])?;
+        if let Err(why) = write_live(&self.path, node, on) {
+            // It holds while the patch is served; it is not kept.
+            self.tell_all(&format!(
+                "problem the live node {node} could not be kept: {why}"
+            ));
+        }
+        // Whoever asked hears it in the answer, everyone else as news.
+        let word = if on { "on" } else { "off" };
+        let line = format!("live {node} {word}");
+        let others: Vec<u64> = (self.clients.iter())
+            .filter(|(id, c)| c.greeted && **id != client)
+            .map(|(id, _)| *id)
+            .collect();
+        for other in others {
+            self.tell(other, &line);
+        }
+        Ok(vec![line])
     }
 
     fn output(&self, port: &str) -> Result<(Slot, String), Vec<String>> {

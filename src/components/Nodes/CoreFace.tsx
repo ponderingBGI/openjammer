@@ -7,6 +7,11 @@
  *   carries a value, what it brings now.
  * - A text input is a text field, a colour input a colour well. Each is written
  *   when the person is done (Enter or leaving the field; the well on change).
+ * - Saving and making are two things (`coreConfirm.ts`): a change is sent at
+ *   once and runs no worker's job; Enter in a field, or on a focused dial, is
+ *   also the confirm, `make <node>`, which makes every worker's job this node
+ *   feeds. When one of those waits for a press, the node's header shows one
+ *   small Make ({@link CoreMakeDownstream}, placed by `NodeWrapper`).
  * - A `bytes` input (a sampler's zone, a SoundFont, an impulse response) is a
  *   well: drop a file on it or choose one, and it becomes a blob the engine
  *   keeps; a blob the patch names whose bytes are not here can be supplied.
@@ -17,7 +22,7 @@
  */
 
 import { memo, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { Button, Input, Hint, type HintEntry } from '@openjammer/oj-ui';
+import { Button, IconButton, Input, Hint, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isTextInput } from '../../core/projection';
@@ -35,6 +40,8 @@ import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { PLUGIN_OWN, pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
 import { CorePluginFace } from './CorePluginFace';
+import { confirmAt, useBehindDownstream } from '../../core/coreConfirm';
+import { HINTS } from '../../hints';
 import './CoreFace.css';
 
 const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { nodeId: string; port: KindPort; from: string; source: KindPort | undefined }) {
@@ -49,6 +56,7 @@ const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { node
 
 export function TextRow({ node, port, value, hint }: { node: GraphNode; port: KindPort; value: string; hint?: HintEntry }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const binding = useCoreRuntime((state) => state.binding);
     const [draft, setDraft] = useState(value);
     // What the engine holds changed (an undo, another client): the field follows.
     const [held, setHeld] = useState(value);
@@ -65,7 +73,11 @@ export function TextRow({ node, port, value, hint }: { node: GraphNode; port: Ki
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
-            if (event.key === 'Enter') commit();
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                // Saved, and confirmed: what this node feeds is made with it, the press right behind the edit.
+                commit();
+                confirmAt(binding, node.id);
+            }
             if (event.key === 'Escape') setDraft(value);
             // Typing is not playing: keys stay in the field.
             event.stopPropagation();
@@ -274,7 +286,16 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !deviceInput(kind.id, port.name) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
     // A plugin's state is saved from its panel, not loaded from a file.
     const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && !panelDraws(kind.id, port.name) && !(kind.plugin && port.name === 'state'));
-    return <div className="core-face">
+    const binding = useCoreRuntime((state) => state.binding);
+    // Enter on a focused dial or slider confirms what it set (the dial sent its value as it moved).
+    const confirmDial = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.key !== 'Enter' || !(event.target instanceof HTMLElement)) return;
+        const dial = event.target.getAttribute('role') === 'slider' || (event.target instanceof HTMLInputElement && event.target.type === 'range');
+        if (!dial || !confirmAt(binding, node.id)) return;
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    return <div className="core-face" onKeyDown={confirmDial}>
         <TriggerRow node={node} kind={kind} driven={driven} />
         {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}
         {more.length > 0 && <MoreFold node={node} manifest={manifest} ports={more} hint={FOLD_HINTS[kind.id]} />}
@@ -315,4 +336,32 @@ export function CoreDrivenList({ node, kind, skip }: { node: GraphNode; kind: Ki
             return <DrivenRow key={port.name} nodeId={node.id} port={port} from={from} source={sourceOf(from)} />;
         })}
     </ul>;
+}
+
+/** Make: a filled spark, the card's Make said as a glyph. */
+const MAKE_GLYPH = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M8 1.8c.5 3.4 2.4 5.6 6.2 6.2-3.8.6-5.7 2.8-6.2 6.2-.5-3.4-2.4-5.6-6.2-6.2 3.8-.6 5.7-2.8 6.2-6.2z" fill="currentColor" /></svg>;
+
+/**
+ * One small Make on a node whose changes a worker's job downstream has not
+ * made yet (it waits for a press): `make <node>`, which makes every one of
+ * them with what this node holds now. Gone once nothing downstream is behind.
+ */
+export function CoreMakeDownstream({ nodeId }: { nodeId: string }) {
+    const binding = useCoreRuntime((state) => state.binding);
+    const behind = useBehindDownstream(nodeId);
+    if (!behind) return null;
+    return <div className="core-face__make" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
+        // Space and Enter press the button; they reach no canvas shortcut.
+        if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
+    }}>
+        <IconButton
+            className="core-face__make-button"
+            label={`${nodeId}: ${HINTS.makeDownstream.hint}`}
+            hint={HINTS.makeDownstream}
+            onClick={() => confirmAt(binding, nodeId)}
+            data-core-make={nodeId}
+        >
+            {MAKE_GLYPH}
+        </IconButton>
+    </div>;
 }
