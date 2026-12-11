@@ -250,10 +250,23 @@ struct Client {
 
 impl Client {
     fn new(patch: &Path) -> Client {
+        let (client, read) = Client::paused(patch);
+        let _ = read.send(());
+        client
+    }
+
+    /// A client that reads nothing the engine says until it is told to,
+    /// as one whose reading is held up: the engine's lines to it wait in
+    /// its queue and in the socket meanwhile.
+    fn paused(patch: &Path) -> (Client, mpsc::Sender<()>) {
         let (mut read, write) = oj::serve::connect(patch).unwrap();
         let (tx, lines) = mpsc::channel();
+        let (go, gate) = mpsc::channel::<()>();
         std::thread::spawn(move || {
             use std::io::BufRead;
+            if gate.recv().is_err() {
+                return;
+            }
             let mut line = String::new();
             while read.read_line(&mut line).is_ok_and(|n| n > 0) {
                 if tx.send(line.trim_end().to_string()).is_err() {
@@ -262,13 +275,23 @@ impl Client {
                 line.clear();
             }
         });
-        Client { lines, write }
+        (Client { lines, write }, go)
     }
 
     /// Say a request and read the lines up to its `ok` or `refused`.
     fn ask(&mut self, line: &str) -> (Vec<String>, bool) {
+        self.say(line);
+        self.answer()
+    }
+
+    /// Say a request and read nothing yet.
+    fn say(&mut self, line: &str) {
         writeln!(self.write, "{line}").unwrap();
         self.write.flush().unwrap();
+    }
+
+    /// Read the lines up to the next `ok` or `refused`.
+    fn answer(&self) -> (Vec<String>, bool) {
         let mut lines = Vec::new();
         loop {
             let line = self
@@ -476,6 +499,132 @@ fn a_client_changes_the_song_by_many_ops_at_once_all_or_none() {
     assert!(ok, "{lines:?}");
     let (lines, _) = one.ask("song");
     assert!(lines.is_empty(), "{lines:?}");
+    one.ask("stop");
+    served.join().unwrap();
+}
+
+/// Serve `path` on a thread of its own, once it listens.
+fn serving(path: &Path) -> std::thread::JoinHandle<()> {
+    let options = oj::serve::Options {
+        patch: path.to_path_buf(),
+        kinds: Vec::new(),
+        sample_rate: RATE,
+        tcp: None,
+        ws: None,
+        sound: None,
+        input: None,
+        midi: None,
+        or_default: false,
+    };
+    let (listening, heard) = mpsc::channel();
+    let served = std::thread::spawn(move || {
+        oj::serve::serve(&options, &mut |_, _| {
+            let _ = listening.send(());
+        })
+        .unwrap();
+    });
+    heard
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the service listens within a minute");
+    served
+}
+
+/// A `song ops` request as full as one may be: a `midi` node `m<k>` and
+/// its notes.
+fn full_batch(k: usize) -> String {
+    let mut ops = vec![format!("node m{k} midi len=3840")];
+    let notes = 1..oj_timeline::host::MOST_OPS;
+    ops.extend(notes.map(|i| format!("node m{k}.n{i} note of=\"m{k}\" at={i} key=40")));
+    format!("song ops {}", ops.join("; "))
+}
+
+/// How many of `lines` start with `start`.
+fn starting(lines: &[String], start: &str) -> usize {
+    lines.iter().filter(|l| l.starts_with(start)).count()
+}
+
+#[test]
+fn a_full_batch_reaches_clients_that_read_slowly_and_nobody_is_let_go() {
+    let scratch = Scratch::new("serve-slow");
+    let path = scratch.write("p.oj", &PATCH.replace("bpm=120", "bpm=120 autoplay=0"));
+    let served = serving(&path);
+    let most = oj_timeline::host::MOST_OPS;
+    let mut watcher = Client::new(&path);
+    let (mut one, one_reads) = Client::paused(&path);
+    let (mut other, other_reads) = Client::paused(&path);
+    // The one who asks reads nothing while the engine answers the largest
+    // batch there is, and then the whole song: every line of both waits.
+    // Another client reads nothing either while the batch is told.
+    one.say(&full_batch(0));
+    one.say("song");
+    // A third reads as it comes, and so knows when the batch was told.
+    let last = most - 1;
+    assert_eq!(
+        watcher.until(&format!("song node m0.n{last}")),
+        format!("song node m0.n{last} note of=\"m0\" at={last} key=40")
+    );
+    // Asked after the batch was told: answered once the engine has said all
+    // it says for it, to everyone.
+    assert!(watcher.ask("time").1);
+    assert!(watcher.ask("time").1);
+    one_reads.send(()).unwrap();
+    other_reads.send(()).unwrap();
+    // The one who asked hears every op, every undo, and its `ok`.
+    let (lines, ok) = one.answer();
+    assert!(ok, "{:?}", lines.last());
+    assert_eq!(starting(&lines, "song node m0"), most);
+    assert_eq!(starting(&lines, "undo del m0"), most);
+    assert_eq!(lines.len(), 2 * most);
+    // Then the whole song, line by line.
+    let (lines, ok) = one.answer();
+    assert!(ok, "{:?}", lines.last());
+    assert_eq!(starting(&lines, "at node m0"), most);
+    // The other hears every op, and is still there to be answered.
+    let mut told = 0;
+    while told < most {
+        let line = other
+            .lines
+            .recv_timeout(Duration::from_secs(10))
+            .expect("every op is told within ten seconds");
+        told += usize::from(line.starts_with("song node m0"));
+    }
+    assert!(other.ask("time").1);
+    assert!(one.ask("time").1);
+    one.ask("stop");
+    served.join().unwrap();
+}
+
+#[test]
+fn the_requests_of_a_big_song_in_a_row_all_get_through() {
+    let scratch = Scratch::new("serve-row");
+    let path = scratch.write("p.oj", &PATCH.replace("bpm=120", "bpm=120 autoplay=0"));
+    let served = serving(&path);
+    let most = oj_timeline::host::MOST_OPS;
+    // Eleven full requests, as many as the hundred-track song takes, said
+    // one after the other without waiting for an answer.
+    let requests = 11;
+    let mut one = Client::new(&path);
+    let other = Client::new(&path);
+    for k in 0..requests {
+        one.say(&full_batch(k));
+    }
+    for k in 0..requests {
+        let (lines, ok) = one.answer();
+        assert!(ok, "request {k}: {:?}", lines.last());
+        assert_eq!(starting(&lines, &format!("song node m{k}")), most);
+        assert_eq!(starting(&lines, &format!("undo del m{k}")), most);
+    }
+    let mut told = 0;
+    while told < requests * most {
+        let line = other
+            .lines
+            .recv_timeout(Duration::from_secs(10))
+            .expect("every op is told within ten seconds");
+        told += usize::from(line.starts_with("song node m"));
+    }
+    let (lines, ok) = one.ask("song");
+    assert!(ok);
+    assert_eq!(starting(&lines, "at node m"), requests * most);
     one.ask("stop");
     served.join().unwrap();
 }

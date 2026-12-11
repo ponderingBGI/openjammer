@@ -495,7 +495,7 @@ oj tell song.oj watch lfo.value --listen 2   # what a port holds, as it changes
 oj tell song.oj stop
 ```
 
-A client says `hello oj 1` and then one request a line. `oj tell` does the greeting for you and prints the answer. A client may send many requests at once: while more than 2048 lines it was told wait to be written to it, its next requests wait, and are answered in order once it has read. A client 4096 lines behind, or with more than 4096 requests waiting, does not read, and is let go.
+A client says `hello oj 1` and then one request a line. `oj tell` does the greeting for you and prints the answer. A client may send many requests at once: while more than 2048 lines it was told wait to be written to it, its next requests wait, and are answered in order once it has read. A client 4096 messages behind, or with more than 4096 requests waiting, does not read, and is let go. A message is a line, or the lines said at once for one thing: the whole answer to a request, or what the others are told of one change (all the ops of a `song ops`). So a long answer, or a large batch, never has anyone let go on its own. At the WebSocket door every line is still a text message of its own.
 
 | Request | Answer |
 |---|---|
