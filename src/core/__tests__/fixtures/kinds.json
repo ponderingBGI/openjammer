@@ -55,7 +55,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.convolution",
@@ -114,7 +115,8 @@
         "unit": "s",
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.delay",
@@ -167,7 +169,8 @@
         "as": "audio",
         "fail": "bypass"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.distortion",
@@ -212,7 +215,8 @@
         "as": "audio",
         "fail": "bypass"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.envelope",
@@ -253,7 +257,8 @@
         "default": 0,
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.filter",
@@ -307,7 +312,8 @@
         "as": "audio",
         "fail": "bypass"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.gain",
@@ -330,6 +336,15 @@
         "min": 0,
         "max": 4,
         "unit": "x"
+      },
+      {
+        "name": "glide",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "unit": "s"
       }
     ],
     "out": [
@@ -344,7 +359,8 @@
         "as": "audio",
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.in",
@@ -392,7 +408,8 @@
         "default": 0,
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.limiter",
@@ -428,7 +445,8 @@
         "as": "audio",
         "fail": "bypass"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.looper",
@@ -610,7 +628,8 @@
         "unit": "s",
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.lowpass",
@@ -644,7 +663,8 @@
         ],
         "fail": "bypass"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.mix",
@@ -677,7 +697,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.mono",
@@ -707,7 +728,8 @@
       "audio",
       "2",
       "1"
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.multiply",
@@ -740,7 +762,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.out",
@@ -802,7 +825,8 @@
         "default": 0,
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.pan",
@@ -813,7 +837,8 @@
         "flow": "stream",
         "type": "audio",
         "formats": [
-          "1"
+          "1",
+          "2"
         ]
       },
       {
@@ -835,7 +860,8 @@
         ],
         "fail": "bypass"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.pluck",
@@ -874,7 +900,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.poly",
@@ -947,7 +974,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.recorder",
@@ -1013,7 +1041,8 @@
         "unit": "s",
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.reverb",
@@ -1063,7 +1092,8 @@
         ],
         "fail": "bypass"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.sample",
@@ -1110,7 +1140,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.sampler",
@@ -1347,7 +1378,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.saw",
@@ -1381,7 +1413,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.sine",
@@ -1415,7 +1448,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.soundfont",
@@ -1504,7 +1538,8 @@
         "fail": "zero"
       }
     ],
-    "memory": 1024
+    "memory": 1024,
+    "shipped": true
   },
   {
     "id": "audio.string",
@@ -1578,7 +1613,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.subtract",
@@ -1611,7 +1647,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.sweep",
@@ -1623,6 +1660,9 @@
         "type": "audio",
         "formats": [
           "1"
+        ],
+        "inside": [
+          "lp.audio"
         ]
       },
       {
@@ -1632,7 +1672,10 @@
         "default": 0.5,
         "min": 0.001,
         "max": 100,
-        "unit": "Hz"
+        "unit": "Hz",
+        "inside": [
+          "lfo.rate"
+        ]
       },
       {
         "name": "low",
@@ -1641,7 +1684,10 @@
         "default": 200,
         "min": 20,
         "max": 20000,
-        "unit": "Hz"
+        "unit": "Hz",
+        "inside": [
+          "span.low"
+        ]
       },
       {
         "name": "high",
@@ -1650,7 +1696,10 @@
         "default": 2400,
         "min": 20,
         "max": 20000,
-        "unit": "Hz"
+        "unit": "Hz",
+        "inside": [
+          "span.high"
+        ]
       }
     ],
     "out": [
@@ -1661,10 +1710,14 @@
         "formats": [
           "1"
         ],
+        "inside": [
+          "lp.audio"
+        ],
         "fail": "zero"
       }
     ],
-    "patch": true
+    "patch": true,
+    "shipped": true
   },
   {
     "id": "audio.voice",
@@ -1772,7 +1825,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.widen",
@@ -1802,7 +1856,8 @@
       "audio",
       "1",
       "2"
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "audio.width",
@@ -1835,7 +1890,8 @@
         ],
         "fail": "bypass"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "colour.hsv",
@@ -1884,7 +1940,8 @@
         ],
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "colour.mix",
@@ -1934,7 +1991,8 @@
         ],
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "colour.split",
@@ -1981,7 +2039,8 @@
         "default": 0,
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "ctl.add",
@@ -2008,7 +2067,8 @@
         "default": 0,
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "ctl.lfo",
@@ -2032,7 +2092,8 @@
         "default": 0,
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "ctl.multiply",
@@ -2059,7 +2120,8 @@
         "default": 0,
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "ctl.print",
@@ -2082,7 +2144,8 @@
       }
     ],
     "out": [],
-    "clock": "own"
+    "clock": "own",
+    "shipped": true
   },
   {
     "id": "ctl.probe",
@@ -2123,7 +2186,8 @@
       }
     ],
     "out": [],
-    "clock": "own"
+    "clock": "own",
+    "shipped": true
   },
   {
     "id": "ctl.pulse",
@@ -2146,7 +2210,8 @@
         "type": "trigger",
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "ctl.scale",
@@ -2181,7 +2246,8 @@
         "default": 0,
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "ctl.subtract",
@@ -2208,7 +2274,8 @@
         "default": 0,
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "ctl.transport",
@@ -2388,7 +2455,8 @@
         ],
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "keys.in",
@@ -2446,7 +2514,8 @@
         "default": 0,
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "midi.in",
@@ -2664,7 +2733,8 @@
         "default": 0,
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "note.steps",
@@ -2763,7 +2833,8 @@
         "type": "note",
         "fail": "zero"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "picture.average",
@@ -2799,7 +2870,8 @@
         "default": 0,
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "picture.blend",
@@ -2843,7 +2915,8 @@
         ],
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "picture.codex",
@@ -2959,6 +3032,10 @@
       }
     ],
     "clock": "job",
+    "sends": [
+      "openai"
+    ],
+    "costs": "attempt",
     "worker": "python3 -B -E -s worker.py",
     "needs": [
       "net",
@@ -2966,7 +3043,8 @@
       "files write ~/.codex",
       "env OJ_CODEX"
     ],
-    "allowed": false
+    "allowed": false,
+    "shipped": true
   },
   {
     "id": "picture.comfyui",
@@ -3107,7 +3185,8 @@
     "needs": [
       "net"
     ],
-    "allowed": false
+    "allowed": false,
+    "shipped": true
   },
   {
     "id": "picture.fill",
@@ -3173,7 +3252,8 @@
         ],
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "picture.openai",
@@ -3269,7 +3349,8 @@
       "net",
       "env OPENAI_API_KEY"
     ],
-    "allowed": false
+    "allowed": false,
+    "shipped": true
   },
   {
     "id": "picture.out",
@@ -3295,7 +3376,8 @@
       }
     ],
     "out": [],
-    "clock": "own"
+    "clock": "own",
+    "shipped": true
   },
   {
     "id": "picture.plasma",
@@ -3388,7 +3470,8 @@
         "fail": "zero"
       }
     ],
-    "clock": "job"
+    "clock": "job",
+    "shipped": true
   },
   {
     "id": "text.join",
@@ -3421,7 +3504,8 @@
         "default": "",
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   },
   {
     "id": "text.number",
@@ -3450,6 +3534,7 @@
         "default": "",
         "fail": "hold"
       }
-    ]
+    ],
+    "shipped": true
   }
 ]
