@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { nextCount, TakeSeries, type SeriesState } from '../pictureSeries';
 import type { JobEnd } from '../coreJobs';
 
-function rig({ another = async () => true }: { another?: (node: string) => Promise<boolean> } = {}) {
+function rig({ another = async () => true }: { another?: (node: string) => Promise<boolean | 'answered'> } = {}) {
     const listeners = new Set<(node: string, end: JobEnd) => void>();
     const states: SeriesState[] = [];
     const deps = {
@@ -45,6 +45,21 @@ describe('a row of takes', () => {
         expect(deps.another).toHaveBeenCalledTimes(3);
         expect(await done).toBe('done');
         expect(series.state).toMatchObject({ total: 4, done: 4, running: false, ended: 'done' });
+    });
+
+    it('a next take answered at once by a kept result counts as done, with no job end to wait for', async () => {
+        let asked = 0;
+        const { series, deps, end } = rig({ another: async () => (++asked === 1 ? 'answered' : true) });
+        const done = series.begin(3, async () => 'gen');
+        await Promise.resolve();
+        await end('gen', 'done');
+        await Promise.resolve();
+        await Promise.resolve();
+        // The second was answered from what was kept: the third is asked for at once.
+        expect(deps.another).toHaveBeenCalledTimes(2);
+        expect(series.state).toMatchObject({ done: 2, running: true });
+        await end('gen', 'done');
+        expect(await done).toBe('done');
     });
 
     it('a row of one is Make alone', async () => {
