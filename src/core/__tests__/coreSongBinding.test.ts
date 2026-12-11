@@ -17,7 +17,7 @@ import { trackParamsRevision } from '../../song/automation';
 import type { CoreAnswer, CoreSession } from '../CoreSession';
 import { attachCoreSong, songBeingRead } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
-import { SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitSongOps, type CoreDoc } from '../protocol';
+import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitSongOps, type CoreDoc } from '../protocol';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const OK: CoreAnswer = { ok: true, lines: [], reasons: [] };
@@ -66,12 +66,14 @@ class HeldSession {
         return { ok: answer.ok, undo: answer.lines.filter((l) => l.head === 'undo').map((l) => `song ${l.rest}`), reasons: answer.reasons };
     }
 
-    /** Patch edits asked, each as its ops. */
+    /** Patch edits asked, each as its ops, and how. */
     edits: string[][] = [];
+    editOptions: Array<{ together?: boolean; ahead?: number } | undefined> = [];
 
     /** The engine takes each op of the edit, and tells everyone, before it answers. */
-    async edit(lines: string[]): Promise<{ ok: boolean; undo: string[]; reasons: string[] }> {
+    async edit(lines: string[], _taken?: unknown, options?: { together?: boolean; ahead?: number }): Promise<{ ok: boolean; undo: string[]; reasons: string[] }> {
         this.edits.push([...lines]);
+        this.editOptions.push(options);
         await Promise.resolve();
         for (const line of lines) this.patchOp(line);
         return { ok: true, undo: [], reasons: [] };
@@ -325,6 +327,8 @@ describe('the mixer on a core session', () => {
         const wires = session.edits.flat();
         expect(wires).toContain('wire t.gain -> o.volume');
         expect(wires).toContain('wire t.muted -> o.mute');
+        // A few lines ahead of their answers, not one round trip each.
+        expect(session.editOptions).toEqual(session.edits.map(() => ({ ahead: EDIT_LINES_AHEAD })));
         expect(session.patch.wires.get('o.volume')).toBe('t.gain');
         store.commitGesture();
         await answerAll(session);

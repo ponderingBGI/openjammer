@@ -143,6 +143,16 @@ export function isOpLine(line: string): boolean {
 export const SONG_OPS_MOST = 4096;
 export const SONG_OPS_BYTES = 512 * 1024;
 
+/**
+ * How many lines of a long edit are asked for ahead of their answers. A page
+ * makes each on the audio thread, between two blocks, at a cost that grows
+ * with the patch: about 0.3 to 0.7 ms each in a debug build with a hundred
+ * tracks (`build:core-web --debug`). Measured binding a hundred tracks' 1,101
+ * lines in Chromium: four ahead take 1.7 s where one took 2.1 s, with as
+ * many dropped blocks as one; sixteen take 1.0 s and drop twice as many.
+ */
+export const EDIT_LINES_AHEAD = 4;
+
 /** How many bytes `text` takes in UTF-8. */
 function utf8Length(text: string): number {
     let bytes = 0;

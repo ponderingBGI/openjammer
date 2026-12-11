@@ -51,7 +51,7 @@ import { setSongTransportDriver, songTransportDriven, useArrangementStore, type 
 import { buildTempoMap, tickToSample } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreSession } from './CoreSession';
-import { cloneDoc, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
+import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
 import { useCoreRuntime } from './coreRuntime';
 import { EditLog, setSongQueue } from './coreSongQueue';
@@ -1023,7 +1023,8 @@ export function attachCoreSong(session: CoreSession): () => void {
                 edits.answer(at);
                 return;
             }
-            const result = await session.edit(ops);
+            // Asked a few ahead of their answers: a hundred tracks' nodes are 1,101 lines.
+            const result = await session.edit(ops, undefined, { ahead: EDIT_LINES_AHEAD });
             const why = result.ok ? undefined : `The patch refused: ${result.reasons.join('; ')}`;
             edits.answer(at, why);
             if (disposed) return;
