@@ -41,7 +41,8 @@ import { attachCoreLive } from './coreLiveStore';
 import { attachCorePlugins } from './corePlugins';
 import { attachCoreTransport } from './coreTransport';
 import { attachCoreSong } from './coreSong';
-import { installCoreKeys, playedNode } from './coreKeys';
+import { installCoreKeys, playedNode, setKeysModes } from './coreKeys';
+import { keysModes } from './keysModes';
 import { CoreValueHub } from './coreValues';
 import { inDesktopCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
@@ -394,6 +395,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const started = performance.now();
         const state = store.getState();
         const slice = keepUnchanged(state, projectAll(model(), view));
+        // The number keys follow the keyboards of the top level (`keysModes.ts`).
+        setKeysModes(keysModes(model()));
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const keep = <T,>(set: Set<T>, has: (item: T) => boolean) => ([...set].every(has) ? set : new Set([...set].filter(has)));

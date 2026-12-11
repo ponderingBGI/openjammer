@@ -63,6 +63,7 @@ export const HINTS = {
     samplerRoot: { hint: 'Root note', explain: 'The key that plays the sample at its own pitch. Scroll a semitone, click to type a MIDI number; -1 leaves it to the file.' },
     samplerClip: { hint: 'Drag to copy', explain: 'Drag onto the canvas, a track or another sampler. Drop another file here to replace it.' },
     samplerDrop: { hint: 'Drop to replace', explain: 'Drop another file here to play it instead.' },
+    keysMode: { hint: 'Its number key', explain: 'Press it to play this keyboard from anywhere; 1 or Esc lets go. While playing, Shift and a number changes keyboard.' },
     cropStart: { hint: 'Start', explain: 'Drag to where the sample starts playing.' },
     cropEnd: { hint: 'End', explain: 'Drag to where the sample stops.' },
     samplerEmpty: { hint: 'Choose or drop', explain: 'Choose a file, or drop a file, a take or a library sample here.' },

@@ -17,6 +17,7 @@
  *   what is inside groups is put under its holder by `coreGroups.ts`.
  */
 
+import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { folded, liveFaceOf, panelDraws, panelShows } from './liveFaces';
 import { hiddenOutputCount, shownOutputs } from './coreControllers';
 import { hiddenInputCount } from './shownInputs';
@@ -702,12 +703,16 @@ export function againLines(
     const names = new Map<string, string>();
     const claimed = new Set(reserved);
     const lines: string[] = [];
+    // A pasted keys.in is a new keyboard: the next free number, not the original's.
+    const modes: number[] = [];
     for (const node of clip.nodes) {
         const name = freeName(model, node.id.replace(/\d+$/, '') || node.id, claimed);
         claimed.add(name);
         names.set(node.id, name);
         lines.push([`node ${name} ${node.kind}`, ...node.sets.map(([port, value]) => `${port}=${value}`)].join(' '));
-        lines.push(`layout node ${name} place x=${round(node.at.x + dx)} y=${round(node.at.y + dy)}`);
+        const key = node.kind === KEYS_KIND ? newKeysMode(model, modes) : undefined;
+        if (key !== undefined) modes.push(key);
+        lines.push(`layout node ${name} place x=${round(node.at.x + dx)} y=${round(node.at.y + dy)}${key !== undefined ? ` key=${key}` : ''}`);
     }
     for (const wire of clip.wires) {
         const [source, output] = splitRef(wire.from);
@@ -752,7 +757,7 @@ export function addNodeLines(
         id,
         lines: [
             [`node ${id} ${kind}`, ...words].join(' '),
-            ...(position ? [`layout node ${id} place x=${round(position.x)} y=${round(position.y)}`] : []),
+            ...(position ? [`layout node ${id} place x=${round(position.x)} y=${round(position.y)}${kind === KEYS_KIND ? ` key=${newKeysMode(model)}` : ''}`] : []),
         ],
     };
 }
@@ -798,16 +803,24 @@ export function deleteLines(model: CoreModel, nodeIds: Iterable<string>, inputs:
  */
 export function moveLines(model: CoreModel, overlay: CoreOverlay, positions: ReadonlyMap<string, Position>): string[] {
     const lines: string[] = [];
+    // A keyboard's number goes into its place with it (`keysModes.ts`).
+    const modes = keysModes(model);
+    const key = (id: string) => {
+        const n = unkeptMode(model, id, modes);
+        return n === undefined ? '' : ` key=${n}`;
+    };
     for (const id of model.patch.nodes.keys()) {
         if (positions.has(id) || hasPlace(model, id)) continue;
         const at = positionOf(model, overlay, id);
-        lines.push(`layout node ${id} place x=${round(at.x)} y=${round(at.y)}`);
+        lines.push(`layout node ${id} place x=${round(at.x)} y=${round(at.y)}${key(id)}`);
     }
     for (const [id, at] of positions) {
         if (!model.patch.nodes.has(id)) continue;
         const [x, y] = [round(at.x), round(at.y)];
-        if (hasPlace(model, id)) lines.push(`layout set ${id}.x ${x}`, `layout set ${id}.y ${y}`);
-        else lines.push(`layout node ${id} place x=${x} y=${y}`);
+        if (hasPlace(model, id)) {
+            lines.push(`layout set ${id}.x ${x}`, `layout set ${id}.y ${y}`);
+            if (key(id)) lines.push(`layout set ${id}.key ${modes.get(id)}`);
+        } else lines.push(`layout node ${id} place x=${x} y=${y}${key(id)}`);
     }
     return lines;
 }

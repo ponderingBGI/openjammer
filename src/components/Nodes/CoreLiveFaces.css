@@ -13,6 +13,12 @@
     gap: var(--space-xs);
 }
 
+/* Its number key: a keycap, tinted while its mode is the one on. */
+.core-play__mode.is-on {
+    background: color-mix(in srgb, var(--accent-primary) 18%, var(--bg-node));
+    border-color: var(--accent-primary);
+}
+
 .core-play__state {
     margin-left: auto;
     font-family: var(--font-mono);

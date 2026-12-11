@@ -847,7 +847,7 @@ oj tell song.oj layout set lp.y 200        # or through the engine, which tells 
 
 | Kind | What it is | Inputs |
 |---|---|---|
-| `place` | where the patch node of the same id is drawn | `x`, `y`, `z`, `w`, `h` (0 lets the canvas choose), `colour`, `folded`, `text` (a name the canvas shows for the node, such as a group's) |
+| `place` | where the patch node of the same id is drawn | `x`, `y`, `z`, `w`, `h` (0 lets the canvas choose), `colour`, `folded`, `key` (the number key, 2 to 9, that plays a `keys.in` on the React canvas; 0 for none), `text` (a name the canvas shows for the node, such as a group's) |
 | `draw.rect` | a box, to frame a group | `x`, `y`, `z`, `w`, `h`, `colour`, `fill`, `line`, `round`, `text` |
 | `draw.text` | a note | `x`, `y`, `z`, `w`, `text`, `size`, `colour` |
 | `draw.arrow` | an arrow from `x`,`y` to `x2`,`y2`; `from` and `to` name items its ends follow | `x`, `y`, `z`, `x2`, `y2`, `from`, `to`, `colour`, `line`, `text` |
