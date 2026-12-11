@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { buildPaperSketchForCore } from '../../song/songs/paperSketch';
 import { normalizeArrangement } from '../../song/normalize';
 import type { Arrangement } from '../../song/types';
-import { armAudioLines, armedTracks, bringSound, parseSoundLine, soundSource, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepGains, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackInputNode, trackInstrument, trackPatchLines, trackRecorder } from '../coreSong';
+import { armAudioLines, armedTracks, bringSound, parseSoundLine, soundSource, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepGains, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackBindings, trackInputNode, trackPatchLines, trackRecorder } from '../coreSong';
 import { applyOp, cloneDoc, docFromLines, parseOp } from '../protocol';
 import { trackRecordKind, trackRecordInput } from '../../song/recording';
 import { idOfName, setSongNames } from '../coreSongNotes';
@@ -222,7 +222,8 @@ describe('the song on the core', () => {
         expect(trackPatchLines(SONG, PATCH, new Set(['t1'])).lines).toEqual([]);
         const made = cloneDoc(none);
         for (const line of lines) applyOp(made, parseOp(line)!);
-        expect(trackInstrument(made, 'bass_1')).toBe('bass_5f1-voice');
+        const song = songFromArrangement(SONG);
+        expect(trackBindings(song, made, songNames(song.nodes.keys())).refs.get('bass_1')).toBe('bass_5f1-voice');
     });
 
     it('keeps a take\'s layer through the song', () => {
