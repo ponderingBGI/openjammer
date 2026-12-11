@@ -17,3 +17,10 @@
         display: none;
     }
 }
+
+/* Three segments on a narrow window: tighter, so they keep clear of the menus beside them. */
+@media (max-width: 820px) {
+    .oj-surface-switcher .oj-seg__btn {
+        padding: 6px 9px;
+    }
+}

@@ -237,6 +237,18 @@ export function takesOf(lines: ReadonlyArray<{ head: string; rest: string }>): T
     return lines.filter((line) => line.head === 'result').map((line) => parseTake(line.rest)).filter((take): take is Take => take !== null && take.picture !== null);
 }
 
+/**
+ * The take Make asks for when the words and shape are the same: one past the
+ * node's own and every take it made before (a take already made would be
+ * answered from what was kept, and make no new picture), back to the least
+ * past the most the port takes.
+ */
+export function nextTake(now: number, takes: readonly Take[], port: { name: string; min?: number; max?: number }): number {
+    const used = takes.map((take) => Number(take.inputs.get(port.name))).filter((value) => Number.isFinite(value));
+    const next = Math.floor(Math.max(now, ...used)) + 1;
+    return next > (port.max ?? Infinity) ? (port.min ?? 0) : next;
+}
+
 /** The words a take was made from, as the field shows them. */
 export function takeWords(take: Take, port = 'prompt'): string {
     const written = take.inputs.get(port);

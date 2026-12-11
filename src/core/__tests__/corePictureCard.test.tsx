@@ -754,6 +754,20 @@ describe('the Picture card on an engine that runs only what is pressed', () => {
         expect(screen.queryByRole('button', { name: 'Live' })).toBeNull();
     });
 
+    it('a Make answered by a kept result, no end said, rests once the picture is read: not busy, Make ready, no Stop', async () => {
+        pressing('kept');
+        const { container } = await card(OPENAI);
+        fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Make' }));
+        await wait(0);
+        expect(presses()).toHaveLength(1);
+        // No job runs: the card is busy only while it reads the kept picture, a moment.
+        await wait(SETTLE_AGAIN_MS * 2);
+        expect(container.querySelector<HTMLElement>('[data-picture-card="gen"]')!.dataset.pictureState).not.toBe('busy');
+        expect(screen.getByRole('button', { name: 'Make' }).getAttribute('aria-disabled')).toBe('false');
+        expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    });
+
     it('rests while it waits for a press: no pill, no failure, Make ready, the state not busy', async () => {
         pressing();
         const { container } = await card(OPENAI);

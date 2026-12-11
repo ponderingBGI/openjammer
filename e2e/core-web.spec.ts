@@ -548,10 +548,14 @@ test('a song in a page: the arrangement is a surface, its tracks play on the pat
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.001);
     await asked(page, 'transport stop');
 
-    // Kept as it was made: a reload brings the song back.
+    // Kept as it was made: a reload brings the song back, on the surface the project was left on.
     await page.reload();
-    await opened(page);
+    await expect(page.locator('[data-surface-root="arrangement"]')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('list', { name: 'Tracks' }).getByText(first, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length).toBe(tracks);
+    // The patch came back with it: every node of the example, as the canvas showed them before the reload.
+    const example = ['lfo', 'sweep', 'osc', 'lp', 'out'];
+    await expect.poll(async () => (await asked(page, 'patch')).filter((l) => example.some((id) => l.startsWith(`is node ${id} `))).length).toBe(example.length);
 
     // The first version is from before the song: going back to it takes the song away, as one more version.
     await page.getByRole('button', { name: 'Versions' }).click();

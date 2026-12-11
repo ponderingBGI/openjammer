@@ -1,0 +1,278 @@
+/**
+ * The parts a Picture face is made of, shared by the Picture card
+ * (`CorePictureCard.tsx`) and Studio (`Studio/StudioSurface.tsx`): the
+ * glyphs, the one pill (making, queued, a failure, Allow), the generator
+ * mark and its list, Make that becomes Stop, the three shapes, More and what
+ * is under it. What they do comes from one hook (`usePictureMaker.ts`).
+ */
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, dismissHint, getHintState, Hint, IconButton, IconCheck, Menu, MenuItem, StatusPill } from '@openjammer/oj-ui';
+import type { GraphNode } from '../../engine/types';
+import type { PluginManifest } from '../../engine/manifest';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { allowWorkerFromApp, FAILURE_WORDS, familyOf, grantCommand, moreInputs, outsideOf, SHAPES, type Generator, type Shape } from '../../core/corePictures';
+import { FAMILY_GLYPHS, LIVE_GLYPH, MORE_GLYPH, SHAPE_GLYPHS, STOP_GLYPH } from './corePictureGlyphs';
+import { isTextInput } from '../../core/projection';
+import type { Kind } from '../../core/protocol';
+import { HINTS, PICTURE_INPUT_HINTS } from '../../hints';
+import { AutoParamPanel } from '../params/AutoParamPanel';
+import { CopyButton } from '../Collab/CopyButton';
+import { TextRow } from './CoreFace';
+import type { Failure, PictureMaker } from './usePictureMaker';
+
+const SHAPE_HINTS = { square: HINTS.pictureSquare, wide: HINTS.pictureWide, tall: HINTS.pictureTall } as const;
+
+const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
+
+// ---- the pill ---------------------------------------------------------------------------
+
+/** The pill a failure shows; "Not allowed yet" opens the command to allow it. */
+export function FailurePill({ failure, nodeId }: { failure: Failure; nodeId: string }) {
+    const engine = useCoreRuntime((state) => state.engine);
+    const [open, setOpen] = useState(false);
+    const box = useRef<HTMLDivElement>(null);
+    const words = FAILURE_WORDS[failure.kind];
+    const command = failure.kind === 'grant' ? grantCommand(failure.reason, failure.about, engine?.patch) : null;
+    const allow = failure.kind === 'grant' ? allowWorkerFromApp() : null;
+    // The engine's reason names the command; one with the patch added is said after it.
+    const hint = command && !failure.reason.includes(command) ? `${failure.reason} ${command}` : failure.reason;
+    useEffect(() => {
+        if (!open) return undefined;
+        const away = (event: PointerEvent) => {
+            if (!box.current?.contains(event.target as Node)) setOpen(false);
+        };
+        document.addEventListener('pointerdown', away, true);
+        return () => document.removeEventListener('pointerdown', away, true);
+    }, [open]);
+    if (!command) {
+        return <StatusPill status="bad" hint={hint} className="core-picture-card__pill" data-picture-failure={failure.kind} tabIndex={0} aria-label={`${nodeId}: ${words}`}>{words}</StatusPill>;
+    }
+    return <div ref={box} className="core-picture-card__grant" onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+            event.stopPropagation();
+            setOpen(false);
+            box.current?.querySelector<HTMLButtonElement>('button')?.focus();
+        }
+    }}>
+        <Hint hint={hint} explain={HINTS.pictureGrant.explain}>
+            <button
+                type="button"
+                className="oj-status-pill oj-status-pill--warn core-picture-card__pill core-picture-card__pill--button"
+                data-status="warn"
+                data-picture-failure={failure.kind}
+                aria-expanded={open}
+                aria-label={`${nodeId}: ${words}`}
+                onClick={() => setOpen((was) => !was)}
+            >
+                {words}
+            </button>
+        </Hint>
+        {open && <div className="core-picture-card__grant-box" role="group" aria-label="Allow this generator">
+            {allow
+                ? <Button variant="primary" onClick={() => void allow(failure.about).then((ok) => ok && setOpen(false))}>Allow</Button>
+                : <>
+                    <code className="core-picture-card__command" data-grant-command>{command}</code>
+                    <Hint {...HINTS.pictureCopy}><span className="core-picture-card__copy"><CopyButton text={command} /></span></Hint>
+                </>}
+        </div>}
+    </div>;
+}
+
+/** The one pill over the picture: making with the seconds, queued, or a failure. Nothing when there is nothing to say. */
+export function PictureStatus({ maker, label }: { maker: Pick<PictureMaker, 'busy' | 'queued' | 'job' | 'elapsed' | 'shownFailure'>; label: string }) {
+    const { busy, queued, job, elapsed, shownFailure } = maker;
+    // A pill pointed at and then replaced (Failed, then Not signed in) says no leave: its bubble
+    // would stay with the old reason. When the pill changes, its bubble (or one whose element is gone) goes.
+    const pill = busy ? (queued ? 'queued' : 'busy') : shownFailure ? `${shownFailure.kind}:${shownFailure.reason}` : '';
+    const box = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const at = getHintState().target?.element;
+        if (at && (!at.isConnected || box.current?.contains(at))) dismissHint();
+    }, [pill]);
+    return <div ref={box} className="core-picture-card__status" role="status" aria-live="polite">
+        {busy && queued
+            ? <StatusPill status="idle" hint={HINTS.pictureQueued} className="core-picture-card__pill" data-picture-busy="queued">
+                {HINTS.pictureQueued.hint}
+            </StatusPill>
+            : busy
+                ? <StatusPill status="info" hint={HINTS.pictureBusy} className="core-picture-card__pill" data-picture-busy={job?.word ?? ''}>
+                    {/* The worker's word changes rarely and is said; the seconds are not, every second. */}
+                    {job?.word && <span className="core-picture-card__word" data-picture-word>{job.word}</span>}
+                    <span aria-hidden="true">{elapsed}</span>
+                    {!job?.word && <span className="sr-only">Making</span>}
+                </StatusPill>
+                : shownFailure && <FailurePill failure={shownFailure} nodeId={label} />}
+    </div>;
+}
+
+// ---- the generator mark ------------------------------------------------------------------
+
+/** The generator mark: which generator, and the others to choose from. */
+export function GeneratorMark({ kind, kinds, onChoose, className }: { kind: Kind; kinds: Kind[]; onChoose: (kind: string) => void; className?: string }) {
+    const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
+    const box = useRef<HTMLDivElement>(null);
+    const family = familyOf(kind.id);
+    // Where the words go and what a run uses: said here, on hover, and nowhere on the card.
+    const outside = outsideOf(kind);
+    useEffect(() => {
+        if (!open) return undefined;
+        const away = (event: PointerEvent) => {
+            if (!box.current?.contains(event.target as Node)) setOpen(false);
+        };
+        document.addEventListener('pointerdown', away, true);
+        // The list takes the keyboard: its first row is focused.
+        box.current?.querySelector<HTMLElement>('.oj-menu-item')?.focus();
+        return () => document.removeEventListener('pointerdown', away, true);
+    }, [open]);
+    const close = () => {
+        setOpen(false);
+        trigger.current?.focus();
+    };
+    return <div ref={box} className={['core-picture-card__mark-box', className].filter(Boolean).join(' ')} onKeyDown={(event) => event.stopPropagation()}>
+        <IconButton
+            ref={trigger}
+            className="core-picture-card__mark"
+            label={`Generator: ${family.name}`}
+            hint={{ hint: outside ? `${family.name}. ${outside}` : `${family.name} · ${kind.id}`, explain: outside ? `${outside} ${HINTS.pictureGenerator.explain}` : HINTS.pictureGenerator.explain }}
+            data-outside={outside ?? undefined}
+            aria-expanded={open}
+            aria-haspopup="menu"
+            data-generator={kind.id}
+            onClick={() => setOpen((was) => !was)}
+        >
+            {FAMILY_GLYPHS[family.glyph]}
+        </IconButton>
+        {open && <Menu ariaLabel="Generators" className="core-picture-card__menu" onEscape={close}>
+            {kinds.map((other) => {
+                const named = familyOf(other.id);
+                const current = other.id === kind.id;
+                const refused = other.worker !== undefined && other.allowed === false;
+                return <MenuItem
+                    key={other.id}
+                    data-generator-choice={other.id}
+                    leadingIcon={FAMILY_GLYPHS[named.glyph]}
+                    label={<span className="core-picture-card__choice">
+                        <span>{named.name}</span>
+                        {current && <IconCheck size={14} aria-label="Chosen" />}
+                        {refused && !current && <StatusPill status="idle" className="core-picture-card__choice-pill">Not allowed</StatusPill>}
+                    </span>}
+                    aria-current={current || undefined}
+                    onSelect={() => {
+                        close();
+                        if (!current) onChoose(other.id);
+                    }}
+                />;
+            })}
+        </Menu>}
+    </div>;
+}
+
+// ---- Make, the shapes, More ----------------------------------------------------------------
+
+/**
+ * Make, or Stop while a job the engine can stop runs (or `stopping` says a
+ * row of takes runs), with its live latch at its end where the node can be
+ * latched. Not ready, Make stays focusable (aria-disabled), so a keyboard
+ * user hears why.
+ */
+export function MakeButton({ maker, onMake, onStop, stopping }: {
+    maker: Pick<PictureMaker, 'canStop' | 'busy' | 'hasWords' | 'makeReady' | 'behind' | 'latched' | 'liveUnkept' | 'canLatch' | 'toggleLive'>;
+    onMake: () => void;
+    onStop: () => void;
+    /** Stop shows whatever the job board says: a row of takes between two jobs is still running. */
+    stopping?: boolean;
+}) {
+    const { canStop, busy, hasWords, makeReady, behind, latched, liveUnkept, canLatch, toggleLive } = maker;
+    return <div className="core-picture-card__make-group" data-live={latched || undefined}>
+        {canStop || stopping
+            ? <Button
+                variant="secondary"
+                className="core-picture-card__make core-picture-card__make--stop"
+                hint={HINTS.pictureStop}
+                aria-label={HINTS.pictureStop.hint}
+                onClick={onStop}
+                data-picture-stop
+            >
+                {STOP_GLYPH}
+            </Button>
+            : <Button
+                variant="primary"
+                className="core-picture-card__make"
+                hint={busy ? HINTS.pictureBusy : hasWords ? HINTS.pictureMake : HINTS.pictureNoWords}
+                aria-disabled={!makeReady}
+                onClick={onMake}
+                data-picture-make
+                data-picture-behind={behind || undefined}
+            >
+                Make
+            </Button>}
+        {canLatch && <IconButton
+            className="core-picture-card__live"
+            label={HINTS.pictureLive.hint}
+            hint={liveUnkept ? HINTS.pictureLiveUnkept : latched ? HINTS.pictureLiveOn : HINTS.pictureLive}
+            active={latched}
+            aria-pressed={latched}
+            onClick={toggleLive}
+            data-picture-live
+        >
+            {LIVE_GLYPH}
+        </IconButton>}
+    </div>;
+}
+
+/** The three shapes. */
+export function ShapeIcons({ shape, onShape }: { shape: Shape | null; onShape: (shape: Shape) => void }) {
+    return <div className="core-picture-card__shapes" role="group" aria-label="Shape">
+        {SHAPES.map((each) => <IconButton
+            key={each}
+            className="core-picture-card__shape"
+            label={SHAPE_HINTS[each].hint}
+            hint={SHAPE_HINTS[each]}
+            active={each === shape}
+            aria-pressed={each === shape}
+            data-shape={each}
+            onClick={() => onShape(each)}
+        >
+            {SHAPE_GLYPHS[each]}
+        </IconButton>)}
+    </div>;
+}
+
+/** The button that opens More. */
+export function MoreToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+    return <IconButton
+        className="core-picture-card__more"
+        label="More settings"
+        hint={HINTS.pictureMore}
+        active={open}
+        aria-expanded={open}
+        data-picture-more-toggle
+        onClick={onToggle}
+    >
+        {MORE_GLYPH}
+    </IconButton>;
+}
+
+/** A More input's few words (`hints.ts`). */
+const hintOf = (name: string) => PICTURE_INPUT_HINTS[name];
+
+/** Under More: everything the kind takes that the card does not draw. */
+export function MoreSettings({ node, manifest, kind, generator, driven }: { node: GraphNode; manifest: PluginManifest; kind: Kind; generator: Generator; driven: Record<string, string> }) {
+    const ports = moreInputs(kind, generator, node.data as Record<string, unknown>).filter((port) => !(port.name in driven));
+    const names = new Set(ports.map((port) => port.name));
+    const inside = useMemo<PluginManifest>(
+        () => ({ ...manifest, params: manifest.params.map((param) => (names.has(param.name) ? param : { ...param, hidden: true })) }),
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- the names are the content of `ports`
+        [manifest, [...names].join(',')],
+    );
+    const data = node.data as Record<string, unknown>;
+    const texts = ports.filter(isTextInput);
+    return <div className="core-picture-card__more-panel" data-picture-more>
+        {inside.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={inside} hints={hintOf} rows />}
+        {texts.length > 0 && <div className="core-face__rows">
+            {texts.map((port) => <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} hint={hintOf(port.name)} />)}
+        </div>}
+    </div>;
+}

@@ -511,6 +511,24 @@ describe('the jobs an engine says', () => {
         expect(ended).toEqual(['one done', 'two failed']);
     });
 
+    it('tells when a job begins: started, or waiting its turn; waiting for a press is no job', async () => {
+        const { session, news } = fakeSession({ ok: true, lines: [], reasons: [] });
+        const board = new CoreJobs(session);
+        await flush();
+        const begun: string[] = [];
+        const off = board.onBegin((node) => begun.push(node));
+        news('one waiting press');
+        news('one waiting');
+        news('two waiting missing');
+        news('one started');
+        news('one progress 0.500 making');
+        news('one stopped');
+        expect(begun).toEqual(['one', 'two', 'one']);
+        off();
+        news('two started');
+        expect(begun).toEqual(['one', 'two', 'one']);
+    });
+
     it('reads a job that waits for missing bytes as one that waits', async () => {
         const { session, news } = fakeSession({ ok: true, lines: [{ head: 'waiting', rest: 'gen missing' }], reasons: [] });
         const board = new CoreJobs(session);
