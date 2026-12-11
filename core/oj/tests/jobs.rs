@@ -1538,6 +1538,16 @@ fn hash_names_what_an_output_holds_now_as_a_take_names_its_input() {
             .find(|l| l.starts_with("result gen ") && l.contains("from a picture"))
             .map(str::to_string)
     };
+    // `test.paint` costs a run: each node is pressed, `up` first.
+    until("up waits for a press", || {
+        serving
+            .tell(&place, "jobs")
+            .out
+            .contains("waiting up press")
+    });
+    assert!(serving.tell(&place, "make up").ok);
+    until("a take of up", || takes_of(&serving, &place, "up") == 1);
+    assert!(serving.tell(&place, "make gen").ok);
     until("a take of gen made from up's picture", || take().is_some());
     let line = take().unwrap();
     let was = line
