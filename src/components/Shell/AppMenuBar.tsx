@@ -8,7 +8,7 @@
  * from the LIVE keymap, so a rebound key is never advertised wrong.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
@@ -31,14 +31,22 @@ import { oneAtATime } from '../../core/oneAtATime';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { desktopProjects, exportDesktopProject, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
 import { useImportReport } from '../Dialogs/importReportStore';
-import { ImportReportDialog } from '../Dialogs/ImportReportDialog';
-import { CoreRelinkDialog } from '../Dialogs/CoreRelinkDialog';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { toggleLoopers, useLoopers } from '../../core/coreLoopers';
 import { askDesktopProjectOrSay, newProjectInvoker, requestNewProject, useNewProjectDialog, type NewProjectIntent } from './newProjectDialog';
 import { isTauri } from '../../audio/executor';
+
+// The import report is read only after an import, the relink sheet only on the
+// core: both load when first needed, not with the page (the entry chunk stays
+// under the build's 900 kB limit).
+const ImportReportDialog = lazy(() =>
+    import('../Dialogs/ImportReportDialog').then((m) => ({ default: m.ImportReportDialog })),
+);
+const CoreRelinkDialog = lazy(() =>
+    import('../Dialogs/CoreRelinkDialog').then((m) => ({ default: m.CoreRelinkDialog })),
+);
 
 /**
  * A question the menu bar has to ask before it does something irreversible.
@@ -231,6 +239,7 @@ export function AppMenuBar() {
     // On the core (browser or desktop) the File menu imports old projects into
     // the served patch and exports the patch as a core project folder.
     const coreMode = isCoreMode();
+    const importReportShown = useImportReport((s) => s.report !== null);
     const servedPatch = useCoreRuntime((s) => s.engine?.patch);
     // The app records a project as recent when it runs (before it says so), so the list is read again then.
     const engineState = useCoreRuntime((s) => s.engine?.state);
@@ -921,8 +930,10 @@ export function AppMenuBar() {
             )}
 
             {/* What an import of an old project brought, and what it could not. */}
-            <ImportReportDialog />
-            {coreMode && <CoreRelinkDialog />}
+            <Suspense fallback={null}>
+                {importReportShown && <ImportReportDialog />}
+                {coreMode && <CoreRelinkDialog />}
+            </Suspense>
 
             {/* Hidden File Input */}
             <input
