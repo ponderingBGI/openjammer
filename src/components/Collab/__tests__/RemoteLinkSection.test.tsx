@@ -70,6 +70,20 @@ describe('Across computers', () => {
         expect(screen.queryByText(/dropped/)).toBeNull();
     });
 
+    it('says in a few words that only they change their generators, with the reason in its hint', () => {
+        useCoreRemote.setState({ status: 'linked', peerName: 'Ann', notTaken: 1 });
+        const { unmount } = render(<RemoteLinkSection />);
+        const note = screen.getByText('Only Ann changes their generators.');
+        const description = document.getElementById(note.getAttribute('aria-describedby')!)!.textContent!;
+        expect(description).toMatch(/keys and plan of the computer it is on/);
+        // Not counted with what was dropped or refused here.
+        expect(screen.queryByText(/dropped|refused/)).toBeNull();
+        unmount();
+        useCoreRemote.setState({ notTaken: 3 });
+        render(<RemoteLinkSection />);
+        expect(screen.getByText('Only Ann changes their generators (3).')).toBeTruthy();
+    });
+
     it('says a lost link in words and offers a fresh invitation', () => {
         useCoreRemote.setState({ status: 'lost', detail: 'Ann left.', peerName: 'Ann' });
         render(<RemoteLinkSection />);

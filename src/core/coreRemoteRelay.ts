@@ -12,6 +12,7 @@
  *     here <fields>                            who they are and where their pointer is
  *     missing <hash>                           they lack the bytes of a blob the patch names
  *     blob <hash> <size> <offset> <base64>     a piece of bytes they asked for
+ *     refused <stamp> host-only                an edit of ours their engine was not given: only they may make it
  *     bye                                      they leave
  *
  * Everything from the other page is read as said by a stranger. A line is
@@ -28,7 +29,7 @@
 
 import { parsePresence, presenceFields } from './corePresence';
 import type { PeerPresence } from '../collab/types';
-import { printOp, words, type CoreOp, type Kind } from './protocol';
+import { printOp, words, type CoreDoc, type CoreOp, type Kind } from './protocol';
 
 /** The version of the link between two pages, said in `hello`. */
 export const LINK_VERSION = 1;
@@ -66,7 +67,9 @@ export type DropReason =
     /** An edit whose stamp was seen before with another op: someone wrote a stamp that is not theirs. */
     | 'stamp'
     /** An edit or a piece of a sample that passed the link and that this side's engine refused (`coreRemote.ts`). */
-    | 'refused';
+    | 'refused'
+    /** An edit only this side's person may make (`hostOnly`): it touches a node that runs a worker here, or could come to. */
+    | 'host-only';
 
 /** A stamp of the core: `<time>.<count>@<peer>`. */
 export interface Stamp {
@@ -92,6 +95,8 @@ export type PeerMessage =
     | { type: 'synced' }
     | { type: 'here'; presence: PeerPresence }
     | { type: 'missing'; hash: string }
+    /** Their engine was not given an edit of ours with this stamp: only they may make it. */
+    | { type: 'refused'; stamp: Stamp; why: 'host-only' }
     | { type: 'blob'; hash: string; size: number; offset: number; bytes: Uint8Array }
     | { type: 'bye' };
 
@@ -139,7 +144,8 @@ export function parseStamp(word: string): Stamp | null {
     return { time: BigInt(time).toString(), count: String(Number(count)), peer };
 }
 
-function printStamp(stamp: Stamp): string {
+/** A stamp as one word, as the engine writes it. */
+export function printStamp(stamp: Stamp): string {
     return `${stamp.time}.${stamp.count}@${stamp.peer}`;
 }
 
@@ -337,6 +343,11 @@ export function readPeerMessage(raw: unknown, now = Date.now()): PeerReading {
         }
         case 'missing':
             return HASH.test(rest) ? { ok: true, message: { type: 'missing', hash: rest } } : drop('malformed');
+        case 'refused': {
+            const w = rest.split(' ');
+            const stamp = w.length === 2 && w[1] === 'host-only' ? parseStamp(w[0]!) : null;
+            return stamp ? { ok: true, message: { type: 'refused', stamp, why: 'host-only' } } : drop('malformed');
+        }
         case 'blob': {
             const w = rest.split(' ');
             if (w.length !== 4 || !HASH.test(w[0]!)) return drop('malformed');
@@ -369,6 +380,8 @@ export function printPeerMessage(message: PeerMessage): string {
             return `here ${presenceFields(message.presence)}`;
         case 'missing':
             return `missing ${message.hash}`;
+        case 'refused':
+            return `refused ${printStamp(message.stamp)} ${message.why}`;
         case 'blob':
             return `blob ${message.hash} ${message.size} ${message.offset} ${toBase64(message.bytes)}`;
     }
@@ -377,7 +390,7 @@ export function printPeerMessage(message: PeerMessage): string {
 /**
  * The line to say to this side's engine for a message from the other page,
  * written from the parsed form; null for a message that is the link's own
- * business (`hello`, `synced`, `missing`, `bye`), which never reaches the
+ * business (`hello`, `synced`, `missing`, `refused`, `bye`), which never reaches the
  * engine as it came. Presence goes on marked `remote=yes`.
  */
 export function engineLine(message: PeerMessage): string | null {
@@ -408,6 +421,89 @@ export function kindBrought(edit: StampedEdit): string | null {
 export function kindTrusted(kind: string, kinds: ReadonlyMap<string, Kind>): boolean {
     const found = kinds.get(kind);
     return found?.shipped === true || found?.pinned === true;
+}
+
+/**
+ * Whether a node of this kind runs a worker: a program of its own, which may
+ * reach the network, read the host's keys and spend the host's subscription
+ * (`kinds` says `"worker"`). A kind made of a patch runs one when a node
+ * inside it does, at any depth; one whose inside was not read is taken to
+ * (the strict way). A kind this engine does not list runs nothing here.
+ */
+export function runsWorker(kind: string, view: PatchView, seen = new Set<string>()): boolean {
+    const found = view.kinds.get(kind);
+    if (!found) return false;
+    if (found.worker) return true;
+    if (!found.patch || seen.has(kind)) return false;
+    seen.add(kind);
+    const inside = view.insides.get(kind);
+    if (!inside) return true;
+    for (const node of inside.patch.nodes.values()) if (runsWorker(node.kind, view, seen)) return true;
+    return false;
+}
+
+/** This engine's patch as the link reads it to judge an edit from the other computer. */
+export interface PatchView {
+    patch: CoreDoc;
+    kinds: ReadonlyMap<string, Kind>;
+    /** The patch inside each kind made of a patch, as read so far (`CoreSession.insides`). */
+    insides: ReadonlyMap<string, { patch: CoreDoc }>;
+}
+
+/**
+ * Why an edit from the other computer is kept from this engine for good:
+ * - `worker`: it adds a node that runs a worker, gives a node such a kind, or
+ *   sets, wires into, unwires, swaps or re-adds such a node. Only the person
+ *   whose computer runs it may: its inputs choose where it connects and what
+ *   it spends. The other page is told.
+ * - `dormant`: it writes an input that has no effect now and could take one
+ *   later: on a node not in this patch (a `set` names the additions of its
+ *   node, and takes effect if one of them comes, a worker among them), or on
+ *   a port the node's kind does not have, a new node's values among them (it
+ *   would take effect if the node became a kind that has it).
+ */
+export type HostOnly = 'worker' | 'dormant';
+
+/** The node an op is about, and the input it writes (null for the node as a whole). */
+export function opTarget(op: CoreOp): { id: string; port: string | null } | null {
+    const split = (ref: string) => ({ id: ref.slice(0, ref.lastIndexOf('.')), port: ref.slice(ref.lastIndexOf('.') + 1) });
+    switch (op.op) {
+        case 'node':
+        case 'kind':
+            return { id: op.id, port: null };
+        case 'set':
+        case 'unset':
+            return split(op.ref);
+        case 'wire':
+        case 'unwire':
+            return split(op.to);
+        case 'del':
+            return null;
+    }
+}
+
+/**
+ * Whether an edit from the other computer is the host's alone (see
+ * {@link HostOnly}), judged on this engine's patch as it is now; null when it
+ * may pass. A `del` always may, and so may the layout, which is drawn and not
+ * run. A wire FROM a worker's output may: it changes what reads the picture,
+ * not what makes it.
+ */
+export function hostOnly(message: Extract<PeerMessage, { type: 'edit' }>, view: PatchView): HostOnly | null {
+    if (message.layout) return null;
+    const op = message.edit.op;
+    const target = opTarget(op);
+    if (!target) return null;
+    const brought = kindBrought(message.edit);
+    if (brought !== null && runsWorker(brought, view)) return 'worker';
+    const node = view.patch.nodes.get(target.id);
+    if (node && runsWorker(node.kind, view)) return 'worker';
+    if (op.op !== 'node' && !node) return 'dormant';
+    // A value on a port the kind lacks (a kind this engine does not list is not judged so).
+    const kind = view.kinds.get(op.op === 'node' ? op.kind : node!.kind);
+    const ports = op.op === 'node' ? op.sets.map(([port]) => port) : target.port === null ? [] : [target.port];
+    if (kind && ports.some((name) => !kind.in.some((port) => port.name === name))) return 'dormant';
+    return null;
 }
 
 /** The kind a remote edit needs let through first, or null when it may pass now. */

@@ -164,9 +164,10 @@ export const HINTS = {
     },
     remoteTravels: {
         hint: 'What travels',
-        explain: 'Only edits, who is here and missing samples travel; what you take is saved on this computer.',
+        explain: 'Only edits, who is here and missing samples travel; what you take is saved on this computer. Generators stay each person’s own.',
     },
-    remoteDropped: { hint: 'Dropped', explain: 'Only edits, presence and missing samples are taken; anything else is dropped.' },
+    remoteDropped: { hint: 'Dropped', explain: 'Only edits, presence and missing samples are taken; anything else is dropped, and so is an edit of a generator: only you change those.' },
+    remoteHostOnly: { hint: 'Not taken', explain: 'A generator runs with the keys and plan of the computer it is on, so each person adds and changes only their own. Your edit stays in your copy.' },
     remoteRefused: { hint: 'Refused', explain: 'A refused edit is not sent again. A sample is asked for again a few times.' },
     remoteUnsent: { hint: 'Not sent', explain: 'An edit with a line break or another control character, or a very long one, cannot travel.' },
 
