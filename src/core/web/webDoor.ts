@@ -287,6 +287,11 @@ export class WebHub {
             return;
         }
         const request = line.trim();
+        // The log keeps one line an edit: one with a carriage return inside could be taken and never kept.
+        if (request.includes('\r')) {
+            client.send(refusal('a request is one line, with no carriage return inside it'));
+            return;
+        }
         if (this.options.aside && ASIDE.test(request)) {
             this.answerAside(client, request, this.options.aside);
             return;

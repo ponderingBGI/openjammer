@@ -75,6 +75,21 @@ describe('WebHub', () => {
         ]);
     });
 
+    it('refuses a request with a carriage return inside it, which the log could not keep, and takes one ending in one', () => {
+        const kept: Stamped[] = [];
+        const table = engine({ song: 'ok', set: 'undo set osc.level 0.4\nstamped 1@p set osc.level 0\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
+        const a = client(hub);
+        const b = client(hub);
+        a.say('song node\rbass track');
+        expect(a.heard.slice(1)).toEqual(['why a request is one line, with no carriage return inside it', 'refused']);
+        expect(b.heard.slice(1)).toEqual([]);
+        expect(table.asked).toEqual([]);
+        expect(kept).toEqual([]);
+        a.say('set osc.level 0\r');
+        expect(kept).toEqual([{ patch: ['1@p set osc.level 0'], layout: [] }]);
+    });
+
     it('tells no one of an op the engine refused', () => {
         const hub = new WebHub(engine({ del: 'why no node x\nrefused' }), 'w', () => SOUND);
         const a = client(hub);
