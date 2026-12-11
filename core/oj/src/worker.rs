@@ -484,8 +484,10 @@ impl Worker {
         // helper keeps the group when it becomes the program.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut run, 0);
-        let mut child =
-            spawn(run).map_err(|e| format!("cannot start {}: {e}", program.display()))?;
+        let mut child = spawn(run).map_err(|e| {
+            let _ = std::fs::remove_dir_all(&scratch);
+            format!("cannot start {}: {e}", program.display())
+        })?;
         let mut stdin = child.stdin.take().ok_or("the worker has no input")?;
         let stdout = child.stdout.take().ok_or("the worker has no output")?;
         // The worker waits when it says more than the engine has read, so
@@ -631,15 +633,14 @@ impl Worker {
             until: Instant::now() + GRACE,
         };
         // Seen to by the thread that ends workers, so that the engine never
-        // waits here; where no such thread could be made, here.
+        // waits here.
         let sent = match ender() {
             Some(ender) => ender.send(ending).map_err(|e| e.0),
             None => Err(ending),
         };
-        if let Err(mut ending) = sent {
-            while !ending.over() && Instant::now() < ending.until {
-                std::thread::sleep(Duration::from_millis(10));
-            }
+        // Without that thread the worker is not given its grace: waiting
+        // here would hold up the engine, so what is left of it is killed.
+        if let Err(ending) = sent {
             ending.finish();
         }
     }

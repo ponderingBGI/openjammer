@@ -754,4 +754,69 @@ fn a_served_worker_runs_one_job_at_a_time_and_a_waiting_job_can_be_stopped() {
             .starts_with("result two")
     });
     assert!(serving.tell(&place, "results one").out.trim() == "ok");
+    // A waiting job whose inputs go back to those two last ran for waits
+    // no more: it leaves the line and two is not busy.
+    assert!(serving.tell(&place, "set one.pause 21").ok);
+    until("one runs again", || {
+        serving.tell(&place, "jobs").out.contains("running one ")
+    });
+    assert!(serving.tell(&place, "set two.pause 0.3").ok);
+    until("two waits", || {
+        serving.tell(&place, "jobs").out.contains("running two ")
+    });
+    assert!(serving.tell(&place, "set two.pause 0.2").ok);
+    until("two left the line", || {
+        !serving.tell(&place, "jobs").out.contains("running two ")
+    });
+    let busy = place.oj(&["tell", &patch, "watch", "two.busy"]).out;
+    assert!(busy.contains("value two.busy 0"), "{busy}");
+    assert!(serving.tell(&place, "stop one").ok);
+}
+
+#[test]
+fn inputs_that_change_while_a_job_runs_ask_once_and_going_back_asks_nothing() {
+    let place = Place::new("back");
+    let patch = place.write("s.oj", "node gen test.paint prompt=\"boat\" pause=0.1\n");
+    assert!(place.oj(&["grant", "test.paint", &patch]).ok);
+    let serving = Serving::start(&place, &patch);
+    let count = |pause: &str| {
+        let results = serving.tell(&place, "results gen").out;
+        results
+            .lines()
+            .filter(|l| l.contains(&format!("in.pause={pause} ")))
+            .count()
+    };
+    until("the first picture", || count("0.1") == 1);
+
+    // A long job, then the inputs go back to those of the picture the node
+    // shows: the job is stopped, nothing is asked, busy is 0 again.
+    assert!(serving.tell(&place, "set gen.pause 30").ok);
+    until("the long job runs", || {
+        serving.tell(&place, "jobs").out.contains("running gen")
+    });
+    let listening = serving.listen(&place, "watch gen.busy", 2.0);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(serving.tell(&place, "set gen.pause 0.1").ok);
+    let said = heard(listening);
+    assert!(said.contains("job gen stopped"), "{said}");
+    let last = said
+        .lines()
+        .filter(|l| l.starts_with("value gen.busy"))
+        .last();
+    assert_eq!(last, Some("value gen.busy 0"), "{said}");
+    assert!(!serving.tell(&place, "jobs").out.contains("gen"));
+    assert_eq!(count("0.1"), 1);
+
+    // Moved on while a job runs: the job for where it came to rest runs,
+    // and none for a value it only passed through is kept.
+    assert!(serving.tell(&place, "set gen.pause 30").ok);
+    until("the long job runs again", || {
+        serving.tell(&place, "jobs").out.contains("running gen")
+    });
+    for pause in ["0.25", "0.2"] {
+        assert!(serving.tell(&place, &format!("set gen.pause {pause}")).ok);
+    }
+    until("the job for 0.2", || count("0.2") == 1);
+    assert_eq!(count("0.25"), 0);
+    assert_eq!(count("30"), 0);
 }

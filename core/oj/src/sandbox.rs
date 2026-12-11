@@ -86,6 +86,11 @@ impl wasmtime::ResourceLimiter for Limits {
 /// How often the watchdog ticks. A kind stuck for two ticks is stopped.
 const TICK: Duration = Duration::from_millis(50);
 
+/// How long a node's inputs must stay as they are, after its running job
+/// was stopped because they changed, before the job for them is asked: a
+/// worker is not started again at every tick of a moving slider.
+const COOLING: Duration = Duration::from_millis(250);
+
 struct Loaded {
     memory: Memory,
     process: TypedFunc<(i32, i32, i32, f32), ()>,
@@ -537,6 +542,9 @@ pub struct Sandbox {
     job_ports: HashMap<String, JobPorts>,
     /// Jobs that wait for their worker, by node.
     queued: HashMap<String, Queued>,
+    /// Nodes whose job was stopped because their inputs changed: the next
+    /// job is asked once the inputs have stayed as they are until then.
+    cooling: HashMap<String, (Instant, Seen)>,
     /// Nodes whose `busy` goes back to 0 at their next run: a job that
     /// waited was stopped.
     settle: HashSet<String>,
@@ -615,6 +623,7 @@ impl Sandbox {
             kind_of: Vec::new(),
             job_ports: HashMap::new(),
             queued: HashMap::new(),
+            cooling: HashMap::new(),
             settle: HashSet::new(),
         })
     }
@@ -833,7 +842,12 @@ impl Sandbox {
                 self.worked[w].job = None;
             }
         }
-        self.queued.retain(|node, _| here.contains(node.as_str()));
+        // A node waits for a worker only while it is still a worker's node.
+        let waiting: HashSet<&str> = workers_now.iter().map(|(_, node)| *node).collect();
+        self.queued
+            .retain(|node, _| waiting.contains(node.as_str()));
+        self.cooling
+            .retain(|node, _| waiting.contains(node.as_str()));
         self.settle.retain(|node| here.contains(node.as_str()));
         let sources = program.all_steps().filter_map(|step| {
             let source = matches!(targets[step.kind as usize], Target::Notes(_));
@@ -1515,8 +1529,13 @@ impl Sandbox {
         }
         let at = self.node_ids.iter().position(|n| n == node);
         let kind = at.map(|at| self.kind_of.get(at).cloned().unwrap_or_default());
-        if let Some(waiting) = self.queued.remove(node) {
-            self.seen.insert(node.to_string(), waiting.seen);
+        // A job that waits for its inputs to stay still, or for its worker,
+        // is not asked.
+        let waiting = (self.cooling.remove(node).map(|(_, seen)| seen))
+            .or_else(|| self.queued.remove(node).map(|q| q.seen));
+        if let Some(seen) = waiting {
+            self.queued.remove(node);
+            self.seen.insert(node.to_string(), seen);
             self.settle.insert(node.to_string());
             let kind = kind.unwrap_or_default();
             self.news(JobNews::Stopped {
@@ -1648,31 +1667,41 @@ impl Sandbox {
         };
         let worked = &mut self.worked[w];
         let patience = Duration::from_secs_f32(time_limit(&worked.spec));
-        let begun = match &mut worked.running {
-            Some(worker) => Ok(worker),
-            // The program is started some time after the person's yes was
-            // looked up, so the folder is looked at again just before.
-            none => crate::kinds::folder_now(&worked.dir)
-                .and_then(|now| {
-                    match now == worked.folder {
+        // A worker that ended while it waited (it failed, or was killed)
+        // is not this job's fault: it gets one fresh program.
+        let mut begun = Err(String::new());
+        for again in [false, true] {
+            let had = worked.running.is_some();
+            begun = match &mut worked.running {
+                Some(worker) => Ok(worker),
+                // The program is started some time after the person's yes was
+                // looked up, so the folder is looked at again just before.
+                none => crate::kinds::folder_now(&worked.dir)
+                    .and_then(|now| {
+                        match now == worked.folder {
                     true => Ok(()),
                     false => Err(
                         "the files of its kind changed after they were allowed: run the patch again"
                             .to_string(),
                     ),
                 }
-                })
-                .and_then(|()| {
-                    Worker::start(
-                        Library::helper().map(PathBuf::as_path),
-                        &worked.dir,
-                        &worked.spec.worker,
-                        &worked.allowed,
-                    )
-                })
-                .map(|worker| none.insert(worker)),
+                    })
+                    .and_then(|()| {
+                        Worker::start(
+                            Library::helper().map(PathBuf::as_path),
+                            &worked.dir,
+                            &worked.spec.worker,
+                            &worked.allowed,
+                        )
+                    })
+                    .map(|worker| none.insert(worker)),
+            }
+            .and_then(|worker| worker.begin(&items, patience));
+            match (&begun, had, again) {
+                (Err(_), true, false) => worked.running = None,
+                _ => break,
+            }
         }
-        .and_then(|worker| worker.begin(&items, patience));
         if let Err(why) = begun {
             return fail(self, io, why);
         }
@@ -1841,12 +1870,21 @@ impl Sandbox {
                     item.port
                 ));
             };
-            let text = String::from_utf8_lossy(&item.bytes);
-            let numbers: Vec<f32> = text
-                .split(',')
-                .filter_map(|word| word.trim().parse().ok())
-                .filter(|v: &f32| v.is_finite())
-                .collect();
+            // Only numbers, colours and texts are read as text: a picture
+            // is not, so it is not copied for it.
+            let wordy = matches!(port.ty.as_str(), "number" | "colour" | "text");
+            let text = match wordy {
+                true => String::from_utf8_lossy(&item.bytes),
+                false => std::borrow::Cow::Borrowed(""),
+            };
+            let numbers: Vec<f32> = match port.ty.as_str() {
+                "number" | "colour" => text
+                    .split(',')
+                    .filter_map(|word| word.trim().parse().ok())
+                    .filter(|v: &f32| v.is_finite())
+                    .collect(),
+                _ => Vec::new(),
+            };
             match (port.ty.as_str(), numbers.as_slice()) {
                 ("number", [v]) => publish.push((*slot, Kept::Number(*v))),
                 ("colour", [r, g, b, a]) => publish.push((*slot, Kept::Colour([*r, *g, *b, *a]))),
@@ -1932,13 +1970,34 @@ impl Sandbox {
                     self.poll_job(w, step, io, Duration::ZERO);
                     return;
                 }
-                // It is for inputs the node no longer has.
+                // It is for inputs the node no longer has. The next job
+                // waits until the inputs stay still (see `COOLING`), so
+                // that a slider moved through a job does not start a
+                // worker at each tick.
                 self.end_job(w);
                 self.worked[w].job = None;
+                Sandbox::own(step, io, true, 0.0);
+                self.cooling
+                    .insert(node.clone(), (Instant::now() + COOLING, seen.clone()));
             }
         }
         if self.seen.get(&node).is_some_and(same) {
+            // Back to what the node last ran for: nothing is asked, and
+            // nothing waits for its worker any more.
+            if self.cooling.remove(&node).is_some() | self.queued.remove(&node).is_some() {
+                Sandbox::own(step, io, false, 1.0);
+            }
             return;
+        }
+        if let Some((until, before)) = self.cooling.get_mut(&node) {
+            if !same(before) {
+                *until = Instant::now() + COOLING;
+                *before = seen.clone();
+            }
+            if Instant::now() < *until {
+                return;
+            }
+            self.cooling.remove(&node);
         }
         if let Target::NotAllowed(r) = plan.target {
             let why = self.refusals.get(r).cloned().unwrap_or_default();
