@@ -29,6 +29,7 @@ import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
 import { MINILAB3_MAP } from './coreControllers';
 import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { carrySong, readOldSong, type PatchTransport, type SongCarried, type SongContext } from './importOldSong';
+import { FIRST_KEYS_MODE, KEYS_KIND, LAST_KEYS_MODE } from './keysModes';
 
 /** One node of an old project, as either format writes it. */
 interface OldNode {
@@ -517,7 +518,19 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
         ...all.map((node) => [`node ${node.id} ${node.kind}`, ...[...node.sets].map(([port, value]) => `${port}=${value}`)].join(' ')),
         ...[...wires].map(([target, source]) => `wire ${source} -> ${target}`),
     ];
-    const layout = all.map((node) => `node ${node.id} place ${place(node.at)}`);
+    // An old keyboard's number (2 to 9, `assignedKey`) goes with it into its
+    // place as `key`, on the top level where numbers are played, unless an
+    // earlier keyboard of this import already holds it: then the page gives
+    // it the lowest free one, as it does a keyboard that kept none.
+    const keysTaken = new Set<number>();
+    const keyOf = (node: NewNode) => {
+        if (node.kind !== KEYS_KIND || (groups.has(levelOf(node.old)) && made.get(node.old.id) === node)) return '';
+        const n = node.old.data.assignedKey;
+        if (typeof n !== 'number' || !Number.isInteger(n) || n < FIRST_KEYS_MODE || n > LAST_KEYS_MODE || keysTaken.has(n)) return '';
+        keysTaken.add(n);
+        return ` key=${n}`;
+    };
+    const layout = all.map((node) => `node ${node.id} place ${place(node.at)}${keyOf(node)}`);
 
     // ---- the groups, innermost first --------------------------------------------
     const lines: string[] = [];
