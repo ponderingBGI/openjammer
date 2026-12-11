@@ -2038,6 +2038,124 @@ fn a_kind_that_costs_a_run_runs_only_when_pressed() {
 }
 
 #[test]
+fn a_pressed_job_runs_to_its_end_when_its_inputs_change_and_then_waits_for_a_press() {
+    let place = Place::new("press-finish");
+    assert!(place.oj(&["grant", "test.paint"]).ok);
+    assert!(place.oj(&["grant", "test.free"]).ok);
+    // `gen` costs a run and takes its words from a text node upstream; a
+    // job of either kind takes a second and a half.
+    let patch = place.write(
+        "f.oj",
+        "node words text.join a=\"boat\" b=\"\"\nnode gen test.paint pause=1.5\n\
+         wire words.text -> gen.prompt\nnode free test.free prompt=\"sky\" pause=1.5\n",
+    );
+    let serving = Serving::start(&place, &patch);
+    let takes = |node: &str| takes_of(&serving, &place, node);
+    until("gen waits for a press", || {
+        serving
+            .tell(&place, "jobs")
+            .out
+            .contains("waiting gen press")
+    });
+
+    // Pressed for "boat"; someone types upstream while it runs: the job
+    // the person paid for is not stopped. It finishes, its result is kept
+    // under "boat", its picture and words are on the node's outputs, and
+    // then, nothing kept answering "ship", the node waits for a press.
+    let listening = serving.listen(&place, "jobs", 4.5);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(serving
+        .tell(&place, "make gen")
+        .out
+        .contains("making gen started"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(serving.tell(&place, "set words.a \"ship\"").ok);
+    until("the take of boat", || takes("gen") == 1);
+    until("gen waits for a press for ship", || {
+        serving
+            .tell(&place, "jobs")
+            .out
+            .contains("waiting gen press")
+    });
+    let said = heard(listening);
+    assert!(!said.contains("job gen stopped"), "{said}");
+    assert_eq!(said.matches("job gen started").count(), 1, "{said}");
+    let done = said.find("job gen done ran").expect(&said);
+    let waits = said.rfind("job gen waiting press").expect(&said);
+    assert!(done < waits, "done, then waiting press: {said}");
+    let newest = serving.tell(&place, "results gen 1").out;
+    assert!(newest.contains(r#"in.prompt="boat""#), "{newest}");
+    let shown = serving.tell(&place, "watch gen.said").out;
+    assert!(shown.contains("made boat take 1"), "{shown}");
+    let busy = serving.tell(&place, "watch gen.busy").out;
+    assert!(busy.contains("value gen.busy 0"), "{busy}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(takes("gen"), 1, "nothing ran for ship without a press");
+
+    // Back to "boat": its kept result answers, free.
+    assert!(serving.tell(&place, "set words.a \"boat\"").ok);
+    // Pressed for "boat" again with take 2, then "ship" typed and pressed
+    // while that job runs: the second press waits for the first job, which
+    // runs to its end, and then runs once, for "ship".
+    let listening = serving.listen(&place, "jobs", 6.0);
+    std::thread::sleep(Duration::from_millis(300));
+    let said = say_at_once(
+        &patch,
+        &["hello oj 1", "set gen.take 2", "make gen"],
+        "making gen",
+    );
+    assert!(said.contains("making gen started"), "{said}");
+    std::thread::sleep(Duration::from_millis(300));
+    let said = say_at_once(
+        &patch,
+        &["hello oj 1", "set words.a \"ship\"", "make gen"],
+        "making gen",
+    );
+    assert!(said.contains("making gen waiting"), "{said}");
+    let again = serving.tell(&place, "make gen");
+    assert!(again.ok, "{}", again.out);
+    until("both takes", || takes("gen") == 3);
+    let said = heard(listening);
+    assert!(!said.contains("job gen stopped"), "{said}");
+    assert_eq!(said.matches("job gen started").count(), 2, "{said}");
+    let results = serving.tell(&place, "results gen 2").out;
+    assert!(results.contains(r#"in.prompt="ship""#), "{results}");
+    assert!(results.contains(r#"in.prompt="boat""#), "{results}");
+
+    // `cancel` still stops a pressed job, inputs changed or not; nothing
+    // runs after it by itself.
+    assert!(serving.tell(&place, "set gen.take 3").ok);
+    assert!(serving
+        .tell(&place, "make gen")
+        .out
+        .contains("making gen started"));
+    assert!(serving.tell(&place, "set gen.take 4").ok);
+    std::thread::sleep(Duration::from_millis(200));
+    let listening = serving.listen(&place, "jobs", 1.5);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(serving.tell(&place, "cancel gen").ok);
+    let said = heard(listening);
+    assert!(said.contains("job gen stopped"), "{said}");
+    assert!(!said.contains("job gen started"), "{said}");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(takes("gen"), 3);
+
+    // A free kind keeps today's way: new inputs stop its job, and the job
+    // for them runs.
+    until("the free job ran", || takes("free") == 1);
+    let listening = serving.listen(&place, "jobs", 5.0);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(serving.tell(&place, "set free.take 2").ok);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(serving.tell(&place, "set free.take 3").ok);
+    until("the free job for take 3", || takes("free") == 2);
+    let said = heard(listening);
+    assert!(said.contains("job free stopped"), "{said}");
+    let newest = serving.tell(&place, "results free 1").out;
+    assert!(newest.contains("in.take=3 "), "{newest}");
+}
+
+#[test]
 fn a_press_is_let_go_when_the_inputs_change_before_its_job_begins() {
     let place = Place::new("press-change");
     assert!(place.oj(&["grant", "test.paint"]).ok);

@@ -2287,7 +2287,9 @@ impl Sandbox {
     /// `busy` and `progress`, and each run of the node hears how it goes.
     /// A worker runs one job at a time, so a node whose worker is busy waits
     /// its turn, `busy` already. A job whose node's inputs change while it
-    /// runs is stopped and the new one is asked for.
+    /// runs is stopped and the new one is asked for, unless its kind costs
+    /// a run (it was pressed for): then it runs to its end, and the node is
+    /// answered for its new inputs after.
     fn run_job(&mut self, plan: Plan, step: &Step, io: &mut Io<'_>) {
         let node = self.node_ids[step.node as usize].clone();
         if self.settle.remove(&node) {
@@ -2382,10 +2384,45 @@ impl Sandbox {
                     self.poll_job(w, step, io, Duration::ZERO);
                     return;
                 }
-                // It is for inputs the node no longer has. The next job
-                // waits until the inputs stay still (see `COOLING`), so
-                // that a slider moved through a job does not start a
-                // worker at each tick.
+                // It is for inputs the node no longer has. A job a person
+                // pressed for and pays for runs to its end: its result is
+                // kept under the inputs it was pressed for, and is put on
+                // the node's outputs (the last picture made, as a node
+                // waiting for a press shows an older one). Once it is done
+                // the node is answered for the inputs it has then: a kept
+                // result, or `waiting press`. Only `cancel`, the node
+                // going, or the engine ending stops it.
+                if costs {
+                    if !self.reading_files() {
+                        // A press for the new inputs is bound now, and runs
+                        // once this job is done: it waits for the worker.
+                        let holds = self.armed.get(&node).map(|arm| match &arm.seen {
+                            None => true,
+                            Some(at) if arm.lacked => same_words(at),
+                            Some(at) => same(at),
+                        });
+                        match holds {
+                            Some(false) => self.pressed_to(&node, Pressed::Dropped, false),
+                            Some(true) => {
+                                let lacked = self.lacks_bytes(step, io);
+                                if let Some(arm) = self.armed.get_mut(&node) {
+                                    if arm.seen.is_none() {
+                                        arm.seen = Some(seen.clone());
+                                        arm.lacked = lacked;
+                                    }
+                                }
+                                self.pressed_to(&node, Pressed::Waiting, true);
+                            }
+                            None => {}
+                        }
+                    }
+                    self.poll_job(w, step, io, Duration::ZERO);
+                    return;
+                }
+                // A free kind's job is stopped, and the next one waits
+                // until the inputs stay still (see `COOLING`), so that a
+                // slider moved through a job does not start a worker at
+                // each tick.
                 self.end_job(w);
                 self.worked[w].job = None;
                 Sandbox::own(step, io, true, 0.0);
