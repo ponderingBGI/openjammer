@@ -496,6 +496,25 @@ describe('TransportPillHost', () => {
             expect(transport).toHaveBeenLastCalledWith('seek 0', 'clock');
         });
 
+        it('shows Stop recording only once the engine\'s transport rolls, and a press before then does nothing', async () => {
+            const record = vi.spyOn(useArrangementStore.getState(), 'record');
+            useArrangementStore.getState().setArrangement(buildBeatSong());
+            // Record was pressed: the engine records once its transport rolls.
+            useArrangementStore.setState({ armedTrackIds: ['x'], isRecording: true, isPlaying: true, transportPending: 'play' });
+            await act(async () => {
+                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            });
+            const button = screen.getByRole('button', { name: 'Record' });
+            expect(button.getAttribute('aria-pressed')).toBe('false');
+            fireEvent.click(button);
+            expect(record).not.toHaveBeenCalled();
+            // It rolls: now it records.
+            act(() => useArrangementStore.setState({ transportPending: null }));
+            expect(screen.getByRole('button', { name: 'Stop recording' }).getAttribute('aria-pressed')).toBe('true');
+            record.mockRestore();
+            useArrangementStore.setState({ armedTrackIds: [], isRecording: false, isPlaying: false });
+        });
+
         it('follows the transport\'s watched bpm through a glide that says no status', async () => {
             await act(async () => {
                 render(<TransportPillHost onRequestAudio={vi.fn()} />);
