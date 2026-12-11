@@ -99,6 +99,20 @@ pub struct Session {
     /// Bytes the last request left for the page: a sound decoded, or a
     /// render's file. At [`oj_bytes`].
     bytes: Vec<u8>,
+    /// The patch as it is now, compiled: once for each change of the patch
+    /// or of the kinds. An op is checked with it, and the stage runs the
+    /// program it made, so an edit compiles the patch once.
+    compiled: Option<Compiled>,
+    /// The patch or the kinds changed since the stage last took a program.
+    changed: bool,
+}
+
+/// What the patch as it is now compiles to.
+enum Compiled {
+    /// It compiles: to this program, until the stage takes it.
+    Fine(Option<Box<oj_core::Program>>),
+    /// It does not, for these reasons.
+    Broken(Vec<String>),
 }
 
 type Answer = Result<Vec<String>, Vec<String>>;
@@ -242,9 +256,45 @@ impl Session {
         &self.bytes
     }
 
-    /// Start a block of sound of the running patch, see [`Stage::run`].
+    /// Start a block of sound of the running patch, see [`Stage::run`]. An
+    /// edit of the patch or of the kinds since the last block is taken in
+    /// first, with the program the edit was checked with.
     pub fn run(&mut self, frames: usize) {
-        self.stage.run(&self.main.patch, &self.kinds, frames);
+        if self.stage.running() && (self.changed || self.stage.stale()) {
+            self.changed = false;
+            let program = self.program().ok();
+            self.stage.edited(program, &self.kinds);
+        }
+        self.stage.run(frames);
+    }
+
+    /// The patch or the kinds changed: what it compiles to is not known.
+    fn touched(&mut self) {
+        self.compiled = None;
+        self.changed = true;
+    }
+
+    /// What the patch as it is now compiles to, compiled if it is not known.
+    fn compiled(&mut self) -> &mut Compiled {
+        let (patch, kinds) = (&self.main.patch, &self.kinds);
+        self.compiled
+            .get_or_insert_with(|| match compile(patch, kinds) {
+                Ok(program) => Compiled::Fine(Some(Box::new(program))),
+                Err(errors) => Compiled::Broken(texts(&errors)),
+            })
+    }
+
+    /// The program of the patch as it is now, for the stage to run: the
+    /// one compiled when the patch last changed, else compiled again.
+    fn program(&mut self) -> Result<oj_core::Program, Vec<String>> {
+        match self.compiled() {
+            Compiled::Fine(program) => match program.take() {
+                Some(program) => Ok(*program),
+                // The stage took it before: a module loaded since asks again.
+                None => compile(&self.main.patch, &self.kinds).map_err(|errors| texts(&errors)),
+            },
+            Compiled::Broken(why) => Err(why.clone()),
+        }
     }
 
     /// What runs the kinds, for whoever drives it without the exports.
@@ -259,13 +309,14 @@ impl Session {
         }
     }
 
-    /// What is wrong with a patch, or with a layout.
-    fn problems(&self, layout: bool, patch: &Patch) -> Vec<String> {
+    /// What is wrong with the patch as it is now, or with the layout.
+    fn problems(&mut self, layout: bool) -> Vec<String> {
         match layout {
-            true => check_layout(patch).err().unwrap_or_default(),
-            false => compile(patch, &self.kinds)
-                .err()
-                .map_or(Vec::new(), |errors| texts(&errors)),
+            true => check_layout(&self.layout.patch).err().unwrap_or_default(),
+            false => match self.compiled() {
+                Compiled::Fine(_) => Vec::new(),
+                Compiled::Broken(why) => why.clone(),
+            },
         }
     }
 
@@ -279,7 +330,7 @@ impl Session {
             ["kind"] if !layout => {
                 let kind = parse_kind(body).map_err(|errors| texts(&errors))?;
                 self.kinds.insert(kind.id.clone(), kind);
-                self.stage.kinds_changed();
+                self.touched();
                 Ok(Vec::new())
             }
             ["inside", kind] if !layout => {
@@ -295,7 +346,7 @@ impl Session {
                     )]
                 })?;
                 spec.patch = Some(patch);
-                self.stage.kinds_changed();
+                self.touched();
                 Ok(Vec::new())
             }
             ["module", kind, memory, state] if !layout => {
@@ -329,7 +380,9 @@ impl Session {
             ["run", rate] if !layout => {
                 let rate = rate.parse::<u32>().ok().filter(|rate| *rate > 0);
                 let rate = rate.ok_or_else(|| vec!["expected: run <sample rate in Hz>".to_string()])?;
-                self.stage.start(&self.main.patch, &self.kinds, rate)?;
+                let program = self.program()?;
+                self.stage.start(program, &self.kinds, rate);
+                self.changed = false;
                 Ok(Vec::new())
             }
             ["kinds"] if !layout => Ok(self.kinds_json()),
@@ -449,10 +502,13 @@ impl Session {
                     false => Patch::parse_with(body, &self.kinds),
                 }
                 .map_err(|errors| texts(&errors))?;
-                let problems = self.problems(layout, &patch);
-                if !problems.is_empty() {
-                    return Err(problems);
-                }
+                // The program it compiles to is the one the stage runs next.
+                let compiled = match layout {
+                    true => check_layout(&patch).map(|()| None),
+                    false => compile(&patch, &self.kinds)
+                        .map(Some)
+                        .map_err(|errors| texts(&errors)),
+                }?;
                 // With a peer name, loading is an edit like any other.
                 let ops = diff(&self.side(layout).patch, &patch);
                 let mut lines = Vec::new();
@@ -462,6 +518,10 @@ impl Session {
                     }
                 }
                 self.side(layout).patch = patch;
+                if !layout {
+                    self.touched();
+                    self.compiled = Some(Compiled::Fine(compiled.map(Box::new)));
+                }
                 Ok(lines)
             }
             [] | ["patch"] if layout || !words.is_empty() => {
@@ -470,7 +530,7 @@ impl Session {
                 Ok(ops.iter().map(|op| format!("{said} {op}")).collect())
             }
             ["check"] => {
-                let problems = self.problems(layout, &self.side_ref(layout).patch);
+                let problems = self.problems(layout);
                 match problems.is_empty() {
                     true => Ok(Vec::new()),
                     false => Err(problems),
@@ -720,13 +780,6 @@ impl Session {
         self.kinds.iter().map(|(id, spec)| json(id, spec)).collect()
     }
 
-    fn side_ref(&self, layout: bool) -> &Side {
-        match layout {
-            true => &self.layout,
-            false => &self.main,
-        }
-    }
-
     /// Stamp an op that was made here, if there is a peer name. The op is
     /// stamped on the doc as it was before the op.
     fn stamp(&mut self, layout: bool, op: &Op, now: u64) -> Option<String> {
@@ -745,9 +798,7 @@ impl Session {
         let op = Op::parse(line)
             .map_err(|e| vec![e.to_string()])?
             .ok_or_else(|| vec!["empty op".to_string()])?;
-        let sound = self
-            .problems(layout, &self.side_ref(layout).patch)
-            .is_empty();
+        let sound = self.problems(layout).is_empty();
         // A swap drops what does not fit the new kind: the kinds are
         // looked at for that op alone.
         let kinds = match op {
@@ -759,10 +810,30 @@ impl Session {
             .patch
             .apply_with(&op, &kinds)
             .map_err(|e| vec![e.to_string()])?;
-        let problems = self.problems(layout, &self.side_ref(layout).patch);
+        // What the patch compiled to before, kept for an op taken back.
+        let before = match layout {
+            true => None,
+            false => {
+                let before = (self.compiled.take(), self.changed);
+                self.changed = true;
+                Some(before)
+            }
+        };
+        let problems = self.problems(layout);
         if sound && !problems.is_empty() {
             for op in &undo {
                 let _ = self.side(layout).patch.apply(op);
+            }
+            // Taking back a new node, a new wire or a value leaves the
+            // patch as it was, and so what it compiled to; another op
+            // taken back may leave its wires or values in another order.
+            if let Some((compiled, changed)) = before {
+                match op {
+                    Op::Node { .. } | Op::Wire(_) | Op::Set { .. } => {
+                        (self.compiled, self.changed) = (compiled, changed);
+                    }
+                    _ => self.touched(),
+                }
             }
             return Err(problems);
         }
@@ -825,7 +896,10 @@ impl Session {
             .map(|op| format!("{said} {op}"))
             .collect();
         side.patch = merged;
-        let problems = self.problems(layout, &self.side_ref(layout).patch);
+        if !layout {
+            self.touched();
+        }
+        let problems = self.problems(layout);
         lines.extend(
             problems
                 .iter()

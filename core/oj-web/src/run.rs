@@ -13,8 +13,8 @@
 //! trust runs this in a worker thread, which it can end.
 
 use oj_core::abi::{self, Layout, Placed, Shelf, MAX_BLOB};
-use oj_core::{compile, Beat, Blob, Const, Engine, Io, Kinds, Patch, Program, Slot, Step, AUDIO};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use oj_core::{Beat, Blob, Const, Engine, Io, Kinds, Program, Slot, Step, AUDIO};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 /// The most frames one block may have: the size a page's audio thread asks for.
 pub const BLOCK: usize = 128;
@@ -145,7 +145,8 @@ struct Seen {
 
 /// What was noted for a node when the page was given work for it.
 struct Pending {
-    node: String,
+    /// The node, as the running program counts them.
+    node: u32,
     module: usize,
     job: bool,
     /// Whether its state had been filled with zero before.
@@ -187,11 +188,13 @@ pub struct Stage {
     /// with them may still run.
     retired: Vec<usize>,
     states: BTreeMap<String, State>,
-    going: Option<Going>,
+    /// Boxed: each step of a block takes it out and puts it back, which
+    /// then moves a pointer, not the engine.
+    going: Option<Box<Going>>,
     /// The ids of the nodes that run, as the program counts them.
     names: Vec<String>,
-    /// The patch that was last compiled, so an edit is seen.
-    ran: Option<Patch>,
+    /// A module was loaded since the program was planned: it is planned
+    /// again before the next block.
     stale: bool,
     /// Samples of the last audio block: for each frame one per channel.
     heard: Vec<f32>,
@@ -345,21 +348,14 @@ impl Stage {
         self.outlets.len()
     }
 
-    /// The kinds changed: one was said anew, or the patch inside one. What
-    /// runs is compiled again before the next block.
-    pub fn kinds_changed(&mut self) {
-        self.stale = true;
+    /// Whether a module was loaded since the program was planned, so that
+    /// it wants planning again before the next block.
+    pub fn stale(&self) -> bool {
+        self.stale
     }
 
-    /// Run `patch` from now on, at this sample rate.
-    pub fn start(
-        &mut self,
-        patch: &Patch,
-        kinds: &Kinds,
-        sample_rate: u32,
-    ) -> Result<(), Vec<String>> {
-        let program = compile(patch, kinds)
-            .map_err(|e| e.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+    /// Run `program`, the patch compiled, from now on, at this sample rate.
+    pub fn start(&mut self, program: Program, kinds: &Kinds, sample_rate: u32) {
         self.sample_rate = sample_rate;
         self.going = None;
         self.states.clear();
@@ -377,9 +373,23 @@ impl Stage {
         }
         self.stop_block();
         self.swap(program, kinds);
-        self.ran = Some(patch.clone());
         self.stale = false;
-        Ok(())
+    }
+
+    /// Take in an edit before the next block: the patch or the kinds
+    /// changed, or a module was loaded. `program` is the patch compiled
+    /// now, or nothing when it does not compile, which leaves the program
+    /// before running.
+    pub fn edited(&mut self, program: Option<Program>, kinds: &Kinds) {
+        if self.going.is_none() {
+            return;
+        }
+        // A block the page did not finish is let go.
+        self.stop_block();
+        if let Some(program) = program {
+            self.swap(program, kinds);
+        }
+        self.stale = false;
     }
 
     /// Let go of the block under way. What was noted for a node the page
@@ -387,13 +397,17 @@ impl Stage {
     /// copied again, and a state that was to be filled with zero still is.
     fn stop_block(&mut self) {
         if let Some(pending) = self.pending.take() {
+            let node = self
+                .names
+                .get(pending.node as usize)
+                .map_or("", String::as_str);
             if pending.job {
-                self.seen.remove(&pending.node);
+                self.seen.remove(node);
             }
             if let Some(module) = self.modules.held.get_mut(&pending.module) {
                 module.shelf.clear();
             }
-            if let Some(state) = self.states.get_mut(&pending.node) {
+            if let Some(state) = self.states.get_mut(node) {
                 state.clean = pending.was_clean;
             }
         }
@@ -416,46 +430,60 @@ impl Stage {
             };
             program.nodes.len()
         ];
+        // Each node by its id, so that planning takes a time in proportion
+        // to the patch.
+        let mut named: HashMap<&str, usize> = HashMap::new();
+        for (at, node) in program.nodes.iter().enumerate() {
+            named.entry(node.as_str()).or_insert(at);
+        }
         // A node that is gone gives its state back, so that a node added
         // later under its id starts new and a long session does not grow.
         let modules = &mut self.modules.held;
         self.states.retain(|node, state| {
-            let stays = program.nodes.contains(node);
+            let stays = named.contains_key(node.as_str());
             if let (false, Some(module)) = (stays, modules.get_mut(&state.module)) {
                 module.free.push(state.at);
             }
             stays
         });
-        self.failed.retain(|node, _| program.nodes.contains(node));
-        self.seen.retain(|node, _| program.nodes.contains(node));
-        self.shown.retain(|node, _| program.nodes.contains(node));
+        self.failed
+            .retain(|node, _| named.contains_key(node.as_str()));
+        self.seen
+            .retain(|node, _| named.contains_key(node.as_str()));
+        self.shown
+            .retain(|node, _| named.contains_key(node.as_str()));
         // An output keeps its fader and meter only while its node is still
         // an output: one that was another kind meanwhile starts again.
-        let outs: Vec<&String> = (program.all_steps())
+        let outs: HashSet<&str> = (program.all_steps())
             .filter(|step| program.kinds[step.kind as usize] == "audio.out")
-            .map(|step| &program.nodes[step.node as usize])
+            .map(|step| program.nodes[step.node as usize].as_str())
             .collect();
-        self.outlets.retain(|node, _| outs.contains(&node));
+        self.outlets.retain(|node, _| outs.contains(node.as_str()));
         let mut absent = BTreeMap::new();
         let mut outs = BTreeMap::new();
+        // Whether each module still fits its kind, found once per module.
+        let mut fits: HashMap<usize, bool> = HashMap::new();
         for step in program.all_steps() {
             let node = &program.nodes[step.node as usize];
             let id = &program.kinds[step.kind as usize];
             let spec = kinds.get(id);
             let job = spec.is_some_and(|spec| spec.job);
-            if let Some(spec) = spec {
+            if let Some(spec) = spec.filter(|_| !outs.contains_key(id)) {
                 let ports = spec.outs.iter();
-                let named = ports.map(|p| (p.name.clone(), p.ty.clone())).collect();
-                outs.entry(id.clone()).or_insert_with(|| named);
+                let named: Vec<_> = ports.map(|p| (p.name.clone(), p.ty.clone())).collect();
+                outs.insert(id.clone(), named);
             }
             // A module is used only for the kind it was loaded for: after
             // its kind.oj changed, its ports lie elsewhere.
-            let same = |k: usize| {
-                let loaded = &self.modules[k].layout;
-                spec.is_some_and(|spec| *loaded == Layout::new(spec, loaded.table, BLOCK))
-            };
+            let module = self.by_kind.get(id).copied();
+            let same = module.is_some_and(|k| {
+                *fits.entry(k).or_insert_with(|| {
+                    let loaded = &self.modules[k].layout;
+                    spec.is_some_and(|spec| *loaded == Layout::new(spec, loaded.table, BLOCK))
+                })
+            });
             let mut why = None;
-            let mut target = match (id.as_str(), self.by_kind.get(id).copied()) {
+            let mut target = match (id.as_str(), module) {
                 ("audio.out", _) => Target::Out,
                 ("ctl.print", _) => Target::Print,
                 ("picture.out", _) => Target::Picture,
@@ -473,7 +501,7 @@ impl Stage {
                 ("ctl.transport", _) => Target::Transport,
                 // Whether its notes lead anywhere is known below.
                 (oj_timeline::TRACK_KIND, _) => Target::Track(false),
-                (_, Some(k)) if !same(k) => {
+                (_, Some(_)) if !same => {
                     why = Some(format!(
                         "its kind '{id}' changed since its module was loaded: load the module again"
                     ));
@@ -538,15 +566,18 @@ impl Stage {
             &|kind| program.kinds[kind as usize] == "ctl.transport",
         );
         for (node, _, connected) in &tracks {
-            if let Some(at) = program.nodes.iter().position(|n| n == node) {
+            if let Some(&at) = named.get(node.as_str()) {
                 plan[at].target = Target::Track(*connected);
             }
         }
+        // The step of each node, the first of its id.
+        let mut steps: HashMap<u32, &Step> = HashMap::new();
+        for step in program.all_steps() {
+            steps.entry(step.node).or_insert(step);
+        }
         self.track_arms = (tracks.iter())
             .filter_map(|(node, transport, _)| {
-                let step = program
-                    .all_steps()
-                    .find(|step| program.nodes[step.node as usize] == *node)?;
+                let step = steps.get(&(*named.get(node.as_str())? as u32))?;
                 Some((node.clone(), transport.clone()?, step.ins.get(2).copied()))
             })
             .collect();
@@ -581,24 +612,24 @@ impl Stage {
                 for clock in fresh.into_iter().rev() {
                     self.clocks.push_front((clock, 0));
                 }
-                self.going = Some(Going {
+                self.going = Some(Box::new(Going {
                     engine,
                     beat: going.beat,
                     plan,
                     channels,
                     primed: going.primed,
                     outs,
-                });
+                }));
             }
             None => {
-                self.going = Some(Going {
+                self.going = Some(Box::new(Going {
                     beat: Beat::new(engine.program(), self.sample_rate, MAIN_RATE),
                     engine,
                     plan,
                     channels,
                     primed: false,
                     outs,
-                });
+                }));
             }
         }
     }
@@ -638,22 +669,14 @@ impl Stage {
 
     /// Start a block of `frames` frames of sound, at most [`BLOCK`], and
     /// every tick of another clock that falls inside it. The page then asks
-    /// [`Stage::todo`] until it says there is nothing left. An edit of the
-    /// patch since the last block is taken in first; a patch that does not
-    /// compile now leaves the one before running.
-    pub fn run(&mut self, patch: &Patch, kinds: &Kinds, frames: usize) {
+    /// [`Stage::todo`] until it says there is nothing left. An edit is taken
+    /// in before, with [`Stage::edited`].
+    pub fn run(&mut self, frames: usize) {
         if self.going.is_none() {
             return;
         }
         // A block the page did not finish is let go.
         self.stop_block();
-        if self.stale || self.ran.as_ref() != Some(patch) {
-            if let Ok(program) = compile(patch, kinds) {
-                self.swap(program, kinds);
-            }
-            self.ran = Some(patch.clone());
-            self.stale = false;
-        }
         let Some(going) = &mut self.going else { return };
         // Before time starts, every node on the main clock or on a clock of
         // its own runs once for no frames, so its values exist.
@@ -804,9 +827,14 @@ impl Stage {
                 // channels than the patch has fills the rest with its last.
                 // At its volume, muted or not, and metered.
                 let wide = (self.heard.len() / io.frames.max(1)).max(1);
-                let node = self.node(step);
-                let outlet = self.outlets.entry(node).or_default();
-                outlet.hear(step, io, &mut self.heard, wide);
+                let node = self.names[step.node as usize].as_str();
+                // Its name is copied only the first time, not every block.
+                if !self.outlets.contains_key(node) {
+                    self.outlets.insert(node.to_string(), Default::default());
+                }
+                if let Some(outlet) = self.outlets.get_mut(node) {
+                    outlet.hear(step, io, &mut self.heard, wide);
+                }
                 return false;
             }
             Target::Print => {
@@ -855,13 +883,13 @@ impl Stage {
                 return false;
             }
             Target::Notes(source) => {
-                let node = self.node(step);
-                self.notes.run(&node, source, step, io);
+                let node = self.names[step.node as usize].as_str();
+                self.notes.run(node, source, step, io);
                 return false;
             }
             Target::Track(connected) => {
-                let node = self.node(step);
-                oj_timeline::host::run_track(&mut self.timeline, &node, connected, step, io);
+                let node = self.names[step.node as usize].as_str();
+                oj_timeline::host::run_track(&mut self.timeline, node, connected, step, io);
                 return false;
             }
             Target::Silent => {
@@ -869,11 +897,12 @@ impl Stage {
                 return false;
             }
         };
-        let node = self.node(step);
+        // Its name is looked at where it is, not copied every block.
+        let node = self.names[step.node as usize].as_str();
         if planned.job {
             let seen = job_inputs(k, step, io);
             let same = |(a, b): (&Blob, &Blob)| Blob::ptr_eq(a, b) || a == b;
-            if self.seen.get(&node).is_some_and(|was| {
+            if self.seen.get(node).is_some_and(|was| {
                 was.module == k
                     && was.numbers == seen.numbers
                     && was.blobs.len() == seen.blobs.len()
@@ -883,7 +912,7 @@ impl Stage {
             }
             // The same inputs give the same result, also when it is a
             // failure: the node waits for other ones either way.
-            self.seen.insert(node.clone(), seen);
+            self.seen.insert(node.to_string(), seen);
             self.fresh = true;
         }
         let fresh = self.fresh;
@@ -926,16 +955,17 @@ impl Stage {
         let k = k as u32;
         // A node starts with a state of zeros, and a job starts with one
         // every time: it is a function of its inputs.
-        let clean = self.states.get(&node).is_some_and(|state| state.clean);
+        let node = self.names[step.node as usize].as_str();
+        let clean = self.states.get(node).is_some_and(|state| state.clean);
         if (!clean || fresh) && module.state_bytes > 0 {
             let state = [planned.state as u32, 0, module.state_bytes as u32];
             self.queue.push_back(order(ZERO, k, state, 0));
         }
-        if let Some(state) = self.states.get_mut(&node) {
+        if let Some(state) = self.states.get_mut(node) {
             state.clean = true;
         }
         self.pending = Some(Pending {
-            node,
+            node: step.node,
             module: k as usize,
             job: planned.job,
             was_clean: clean,
