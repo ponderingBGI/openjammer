@@ -15,7 +15,7 @@ const toasts = vi.hoisted(() => ({ warning: vi.fn() }));
 vi.mock('../coreSwitch', async (original) => ({ ...(await original<typeof import('../coreSwitch')>()), inWebCore: () => web.on }));
 vi.mock('sonner', () => ({ toast: toasts }));
 
-import { _forgetToldForTests, addReference, dropPhotosOnCanvas, dropTakeOnCanvas, fetchTakes, goBackToTake, keepTake, removeReference, takeThumb } from '../corePhotos';
+import { _forgetToldForTests, fedFromOutside, addReference, dropPhotosOnCanvas, dropTakeOnCanvas, fetchTakes, goBackToTake, keepTake, removeReference, takeThumb } from '../corePhotos';
 import type { CoreGraphBinding, CoreNotice } from '../coreGraph';
 import type { CoreAnswer } from '../CoreSession';
 import { generatorOf } from '../corePictures';
@@ -166,6 +166,21 @@ describe('a reference', () => {
         expect(wire.lines).toEqual([]);
         // Taken back unrecorded, as a file that could not be read is.
         expect(fake.asked[2]!.options).toMatchObject({ record: false });
+    });
+
+    it('inside a group: an input a port of the group feeds is not free, and what feeds it is read one level up', () => {
+        const group: Kind = { ...(KINDS.get('picture.fill') as Kind), id: 'group.box', in: [{ name: 'image', flow: 'value', type: 'picture', inside: ['gen.image'] }], out: [] };
+        const session = {
+            kinds: new Map([...KINDS, ['group.box', group]]),
+            patch: docFromLines(['node photo picture.file', 'node g group.box', 'wire photo.picture -> g.image']),
+            layout: docFromLines([]),
+            insides: new Map([['group.box', { patch: docFromLines(['node gen picture.codex']), layout: docFromLines([]) }]]),
+        };
+        expect(fedFromOutside(session, 'g', 'gen', codex)).toEqual(new Map([['image', 'photo.picture']]));
+        expect(fedFromOutside(session, null, 'gen', codex)).toEqual(new Map());
+        // A port wired to nothing outside: fed still, by nothing.
+        session.patch = docFromLines(['node g group.box']);
+        expect(fedFromOutside(session, 'g', 'gen', codex)).toEqual(new Map([['image', null]]));
     });
 
     it('refuses a file larger than a blob may be, sending nothing', async () => {

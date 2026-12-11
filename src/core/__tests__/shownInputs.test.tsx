@@ -50,7 +50,7 @@ function card(lines: string[], layers: string | undefined, id = 'loop') {
     };
     if (layers !== undefined) values.set('loop.layers', layers);
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
-    useCoreRuntime.setState({ hub, binding: { session } as never, status: 'live' });
+    useCoreRuntime.setState({ hub, binding: { session, onNotice: () => () => {} } as never, status: 'live' });
     useGraphStore.setState({ nodes: projected.nodes, connections: projected.connections });
     return render(<NodeWrapper node={projected.nodes.get(id)!} />);
 }
@@ -140,5 +140,21 @@ describe('the outputs a Photo shows', () => {
         cleanup();
         const wired = card(['node photo picture.file', 'node gen picture.codex', 'wire photo.said -> gen.prompt'], undefined, 'photo');
         expect(outputs(wired.container)).toEqual(['picture', 'said']);
+    });
+});
+
+describe('the inputs a Picture card shows while a wire is dragged', () => {
+    const inputs = (container: HTMLElement) =>
+        [...container.querySelectorAll<HTMLElement>('.oj-port[data-node-id="gen"][data-port-id]')].map((el) => el.dataset.portId!).filter((id) => !['picture', 'said'].includes(id));
+
+    it('shows its hidden inputs for a number or a text, and none for a picture: its slots take that, and the card does not jump', () => {
+        const { container } = card(['node gen picture.codex', 'node fill picture.fill', 'node lfo ctl.lfo'], undefined, 'gen');
+        expect(inputs(container)).toEqual([]);
+        act(() => useCanvasStore.getState().startConnecting('lfo', 'value'));
+        expect(inputs(container)).toContain('take');
+        act(() => useCanvasStore.getState().stopConnecting());
+        act(() => useCanvasStore.getState().startConnecting('fill', 'picture'));
+        expect(inputs(container)).toEqual([]);
+        act(() => useCanvasStore.getState().stopConnecting());
     });
 });

@@ -131,6 +131,7 @@ export const HINTS = {
     // Reference slots, above the words: each is the input socket of one reference.
     pictureRefAdd: { hint: 'Add a reference', keys: 'Enter', explain: 'Drop or paste a photo on the card, or press to choose one. It becomes a Photo node, wired in here.' },
     pictureRef: { hint: 'Reference', keys: 'Delete', explain: 'A picture this generator starts from. Drag it onto another Picture to use it there too.' },
+    pictureRefOutside: { hint: 'From outside the group', explain: 'A port of the group feeds it. Change it where the group is.' },
     pictureRefRemove: { hint: 'Remove reference', keys: 'Delete', explain: 'Unwires it. A photo added here goes too, unless something else uses it.' },
     pictureRefReading: { hint: 'Reading the photo', explain: 'Nothing is made until it is read.' },
     pictureRefFailed: { hint: 'Cannot read it', explain: 'Nothing was wired. Try a PNG or a JPEG.' },

@@ -35,10 +35,16 @@ export const PHOTO_SAID = 'said';
 
 // ---- slots ---------------------------------------------------------------------------
 
-/** One slot of the row: the picture input it is, and what is wired into it (`node.port`), or null. */
+/**
+ * One slot of the row: the picture input it is, and what is wired into it
+ * (`node.port` at the card's level), or null. `outside`: a port of the group
+ * the card is in feeds it, and `from` is then the store ref of what is wired
+ * into that port (`g/photo.picture` one level up), or null when nothing is.
+ */
 export interface ReferenceSlot {
     port: string;
     from: string | null;
+    outside?: true;
 }
 
 /**
@@ -46,15 +52,25 @@ export interface ReferenceSlot {
  * the first free one (`free`), or none when all are used. `driven` is what a
  * wire drives, by input (`CORE_DRIVEN_KEY`).
  */
-export function referenceSlots(generator: Pick<Generator, 'images'>, driven: Readonly<Record<string, string>>): { filled: ReferenceSlot[]; free: string | null } {
-    const filled = generator.images.filter((port) => driven[port.name]).map((port) => ({ port: port.name, from: driven[port.name]! }));
-    const free = generator.images.find((port) => !driven[port.name])?.name ?? null;
+export function referenceSlots(
+    generator: Pick<Generator, 'images'>,
+    driven: Readonly<Record<string, string>>,
+    outside: ReadonlyMap<string, string | null> = new Map(),
+): { filled: ReferenceSlot[]; free: string | null } {
+    const filled = generator.images.flatMap((port): ReferenceSlot[] => {
+        if (driven[port.name]) return [{ port: port.name, from: driven[port.name]! }];
+        return outside.has(port.name) ? [{ port: port.name, from: outside.get(port.name) ?? null, outside: true }] : [];
+    });
+    const free = generator.images.find((port) => !driven[port.name] && !outside.has(port.name))?.name ?? null;
     return { filled, free };
 }
 
-/** The first picture input of a generator that no wire leads to, in the patch as it is now; null when all are used. */
-export function freeImageInput(model: CoreModel, gen: string, generator: Pick<Generator, 'images'>): string | null {
-    return generator.images.find((port) => !model.patch.wires.has(`${gen}.${port.name}`))?.name ?? null;
+/**
+ * The first picture input of a generator that no wire leads to, in the patch
+ * as it is now, nor a port of the group it is in (`fed`); null when all are used.
+ */
+export function freeImageInput(model: CoreModel, gen: string, generator: Pick<Generator, 'images'>, fed: ReadonlySet<string> = new Set()): string | null {
+    return generator.images.find((port) => !model.patch.wires.has(`${gen}.${port.name}`) && !fed.has(port.name))?.name ?? null;
 }
 
 /** The base of the names of the photo nodes a card makes for a generator. */
@@ -248,14 +264,27 @@ export function takeGone(take: Take, here: ReadonlySet<string>): TakeGone {
  * (not `picture:-`) that no `picture.file` at this level gave (another
  * generator's, or a photo inside a group). Going back is free only when
  * each holds the same picture now: `from` is what is wired there now
- * (`node.port`), or null when nothing is.
+ * (`node.port`), or null when nothing is. An input a port of the group the
+ * card is in feeds (`outside`) is always one: `from` is then what feeds the
+ * port, as a store ref.
  */
-export function unsureInputs(take: Take, model: CoreModel, gen: string, kind: Kind | undefined): Array<{ port: string; hash: string; from: string | null }> {
-    const unsure: Array<{ port: string; hash: string; from: string | null }> = [];
+export function unsureInputs(
+    take: Take,
+    model: CoreModel,
+    gen: string,
+    kind: Kind | undefined,
+    outside: ReadonlyMap<string, string | null> = new Map(),
+): Array<{ port: string; hash: string; from: string | null; outside?: true }> {
+    const unsure: Array<{ port: string; hash: string; from: string | null; outside?: true }> = [];
     for (const [port, value] of take.inputs) {
         if (kind?.in.find((p) => p.name === port)?.type !== 'picture') continue;
         const hash = /^picture:([0-9a-f]{64}):/.exec(value)?.[1];
         if (!hash) continue;
+        // Fed by a port of the group: what feeds that port, one level up (a store ref).
+        if (outside.has(port)) {
+            unsure.push({ port, hash, from: outside.get(port) ?? null, outside: true });
+            continue;
+        }
         const via = take.via.get(port);
         if (via && !via.node.includes('/')) continue;
         unsure.push({ port, hash, from: model.patch.wires.get(`${gen}.${port}`) ?? null });
@@ -299,7 +328,8 @@ export function takeIsCurrent(take: Take, model: CoreModel, gen: string, kind: K
  * without, that a wire fills now, is let go. Null when nothing changes.
  *
  * `names` gives the name a photo's file is known by (`blobs`), for the
- * constant to read well; `place` where a new photo node goes.
+ * constant to read well; `place` where a new photo node goes; `fed` the
+ * picture inputs a port of the group the card is in feeds, left alone.
  */
 export function goBackLines(
     take: Take,
@@ -312,6 +342,7 @@ export function goBackLines(
         const first = referencePlace(model, gen);
         return { x: first.x, y: first.y + n * (nodeSize(model, PHOTO_KIND).height + GAP_Y) };
     },
+    fed: ReadonlySet<string> = new Set(),
 ): string[] {
     const lines: string[] = [];
     const made = new Set(claimed);
@@ -323,6 +354,8 @@ export function goBackLines(
         const to = `${gen}.${port}`;
         const wired = model.patch.wires.get(to);
         if (spec.type === 'picture') {
+            // Fed by a port of the group the card is in: what feeds it is outside, not set from here.
+            if (fed.has(port)) continue;
             const via = take.via.get(port);
             if (via) {
                 // A node inside a group is not set from here.

@@ -63,6 +63,26 @@ describe('reference slots', () => {
     });
 });
 
+describe('a card inside a group whose ports feed its picture inputs', () => {
+    // `in image value picture -> gen.image`: the group's port, wired outside, feeds gen.image inside.
+    const fed = new Map([['image', 'outer.picture']]);
+
+    it('shows an input fed from outside as a filled slot, from outside: no wire of its own to take away', () => {
+        expect(referenceSlots(codex, {}, fed)).toEqual({ filled: [{ port: 'image', from: 'outer.picture', outside: true }], free: 'image2' });
+        // The port wired to nothing outside: still not free (the engine refuses a wire into it).
+        expect(referenceSlots(comfy, {}, new Map([['image', null]]))).toEqual({ filled: [{ port: 'image', from: null, outside: true }], free: null });
+    });
+
+    it('never offers such an input as free, and going back leaves it alone', () => {
+        const m = model(['node gen picture.codex prompt="a ship"']);
+        expect(freeImageInput(m, 'gen', codex, new Set(fed.keys()))).toBe('image2');
+        expect(freeImageInput(model(['node gen picture.comfyui']), 'gen', comfy, new Set(['image']))).toBeNull();
+        const take = parseTake(`gen k at=1 kind=picture.codex in.prompt="a boat" in.image=picture:${H2}:9x9 out.picture=picture:${PIC}:9x9 via.image=photo.file:blob:${H2}`)!;
+        const kind = KINDS.get('picture.codex');
+        expect(goBackLines(take, m, new Set(), 'gen', kind, new Map(), undefined, new Set(['image']))).toEqual(['set gen.prompt "a boat"']);
+    });
+});
+
 describe('the photo a card makes', () => {
     it('is named after the card, the next free name each time', () => {
         const m = model(['node gen picture.codex', 'node gen_ref picture.file']);

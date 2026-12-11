@@ -19,7 +19,7 @@ import { HINTS } from '../hints';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
 import { claimFailures, failureOf, parsePixels, type CorePicture, type Generator } from './corePictures';
-import type { Kind } from './protocol';
+import { splitRef, type Kind } from './protocol';
 import { scopeOf, splitStoreId } from './coreGroups';
 import { addNodeLines, type CoreModel } from './projection';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
@@ -59,6 +59,41 @@ function levelOf(storeId: string): { holder: string | null; local: string } {
 export function levelModel(binding: Pick<CoreGraphBinding, 'model' | 'session'>, holder: string | null): CoreModel | null {
     return scopeOf(binding.model(), binding.session.insides ?? new Map(), holder)?.model ?? null;
 }
+
+/**
+ * The picture inputs of a generator (`local`, at the level inside `holder`)
+ * that a port of the group it is in feeds, each with the store ref of what
+ * is wired into that port one level up, or null when nothing is. Empty at
+ * the top of the patch.
+ */
+export function fedFromOutside(
+    session: Pick<CoreSession, 'kinds' | 'patch' | 'layout'> & { insides?: CoreSession['insides'] },
+    holder: string | null,
+    local: string,
+    generator: Pick<Generator, 'images'>,
+): Map<string, string | null> {
+    const fed = new Map<string, string | null>();
+    if (holder === null) return fed;
+    const root: CoreModel = { kinds: session.kinds, patch: session.patch, layout: session.layout };
+    const insides = session.insides ?? new Map();
+    const level = scopeOf(root, insides, holder);
+    const group = level?.kind ? session.kinds.get(level.kind) : undefined;
+    const { holder: above, local: groupNode } = splitStoreId(holder);
+    const outer = scopeOf(root, insides, above);
+    for (const port of group?.in ?? []) {
+        for (const to of port.inside ?? []) {
+            const [node, input] = splitRef(to);
+            if (node !== local || !generator.images.some((image) => image.name === input)) continue;
+            const from = outer?.model.patch.wires.get(`${groupNode}.${port.name}`);
+            fed.set(input, from ? storeIdOf(above, from) : null);
+        }
+    }
+    return fed;
+}
+
+/** The picture inputs a port of the group fed, as `freeImageInput` and `goBackLines` take them. */
+const fedHere = (binding: Pick<CoreGraphBinding, 'session'>, holder: string | null, local: string, generator: Pick<Generator, 'images'>) =>
+    new Set(fedFromOutside(binding.session, holder, local, generator).keys());
 
 /** Why a photo is not taken: every picture input is in use. */
 const ALL_IN_USE = 'every reference is in use';
@@ -141,7 +176,8 @@ export async function addReference(binding: CoreGraphBinding, gen: string, gener
     const { holder, local } = levelOf(gen);
     // No input left to take it: nothing is sent or made.
     const now = levelModel(binding, holder);
-    if (now && !(port && !now.patch.wires.has(`${local}.${port}`)) && !freeImageInput(now, local, generator)) return { ok: false, why: ALL_IN_USE };
+    const fed = fedHere(binding, holder, local, generator);
+    if (now && !(port && !now.patch.wires.has(`${local}.${port}`) && !fed.has(port)) && !freeImageInput(now, local, generator, fed)) return { ok: false, why: ALL_IN_USE };
     const sent = await sendPhoto(binding.session, file);
     if ('why' in sent) return { ok: false, why: sent.why };
     let id = '';
@@ -173,7 +209,7 @@ export async function addReference(binding: CoreGraphBinding, gen: string, gener
         }
         let into: string | null = null;
         const wired = await binding.applyEdit((model) => {
-            into = port && !model.patch.wires.has(`${local}.${port}`) ? port : freeImageInput(model, local, generator);
+            into = port && !model.patch.wires.has(`${local}.${port}`) && !fed.has(port) ? port : freeImageInput(model, local, generator, fed);
             if (!into || !model.patch.nodes.has(id)) return null;
             return wireLines(model, `${id}.${PHOTO_PICTURE}`, `${local}.${into}`);
         }, label, { holder, together: true, prior: { lines: made.lines, undo: made.undo } });
@@ -200,8 +236,9 @@ export async function removeReference(binding: CoreGraphBinding, gen: string, po
 /** Wire a picture output (`node.port`, at the same level) into a generator's free picture input. One step. */
 export async function wireReference(binding: CoreGraphBinding, gen: string, generator: Pick<Generator, 'images'>, from: string): Promise<boolean> {
     const { holder, local } = levelOf(gen);
+    const fed = fedHere(binding, holder, local, generator);
     const result = await binding.applyEdit((model) => {
-        const port = freeImageInput(model, local, generator);
+        const port = freeImageInput(model, local, generator, fed);
         return port && !from.startsWith(`${local}.`) ? wireLines(model, from, `${local}.${port}`) : null;
     }, 'Add reference', { holder });
     return result.ok && result.lines.length > 0;
@@ -324,16 +361,19 @@ async function markOf(session: Pick<CoreSession, 'request'>, what: string): Prom
 export async function goBackToTake(binding: CoreGraphBinding, gen: string, kind: Kind | undefined, take: Take, names: ReadonlyMap<string, string>): Promise<BackOutcome> {
     const { holder, local } = levelOf(gen);
     const now = levelModel(binding, holder);
-    for (const input of now ? unsureInputs(take, now, local, kind) : []) {
+    const images = { images: (kind?.in ?? []).filter((port) => port.type === 'picture') };
+    const outside = fedFromOutside(binding.session, holder, local, images);
+    for (const input of now ? unsureInputs(take, now, local, kind, outside) : []) {
         if (!input.from) return 'gone';
-        const [was, is] = await Promise.all([markOf(binding.session, input.hash), markOf(binding.session, storeIdOf(holder, input.from))]);
+        const [was, is] = await Promise.all([markOf(binding.session, input.hash), markOf(binding.session, input.outside ? input.from : storeIdOf(holder, input.from))]);
         if (!was || was !== is) return 'gone';
     }
+    const fed = new Set(outside.keys());
     const result = await binding.applyEdit((model, claimed) => {
         const lines = goBackLines(take, model, claimed, local, kind, names, (n) => {
             const first = referencePlace(model, local, drawnAt(holder));
             return { x: first.x, y: first.y + n * 256 };
-        });
+        }, fed);
         return lines.length ? lines : null;
     }, 'Back to a take', { holder, together: true });
     return !result.ok ? 'refused' : result.lines.length ? 'changed' : 'same';
@@ -378,8 +418,9 @@ export async function takeToReference(binding: CoreGraphBinding, gen: string, ge
     const blob = await keepTake(binding.session, hash);
     if (!blob) return false;
     const { holder, local } = levelOf(gen);
+    const fed = fedHere(binding, holder, local, generator);
     const result = await binding.applyEdit((model, claimed) => {
-        const port = freeImageInput(model, local, generator);
+        const port = freeImageInput(model, local, generator, fed);
         if (!port) return null;
         const photo = photoNodeLines(model, claimed, local, `blob:${blob}:take.png`, referencePlace(model, local, drawnAt(holder)));
         return [...photo.lines, `wire ${photo.id}.${PHOTO_PICTURE} -> ${local}.${port}`];

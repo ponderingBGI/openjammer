@@ -60,41 +60,52 @@ function useKindAt(holder: string | null, node: string | undefined): string | un
     return useCoreRuntime((state) => (node ? levelOf(state.binding?.session, holder)?.patch.nodes.get(node)?.kind : undefined));
 }
 
-/** A filled slot: what is wired in, small, with a remove control on hover or focus. */
+/**
+ * A filled slot: what is wired in, small, with a remove control on hover or
+ * focus. One a port of the group the card is in feeds (`slot.outside`) shows
+ * what feeds the port, one level up; its wire is outside, so it has no
+ * remove control and does not drag.
+ */
 function FilledSlot({ nodeId, slot, socket, onRemove }: { nodeId: string; slot: ReferenceSlot; socket: Record<string, unknown>; onRemove: () => void }) {
     const { holder } = splitStoreId(nodeId);
-    const [source] = splitRef(slot.from!);
-    const sourceId = holder ? `${holder}/${source}` : source;
-    const sourceKind = useKindAt(holder, source);
+    // What comes in, as a store ref: at the card's level, or (fed from outside) already one.
+    const ref = slot.from ? (slot.outside || !holder ? slot.from : `${holder}/${slot.from}`) : null;
+    const sourceId = ref ? splitRef(ref)[0] : null;
+    const at = sourceId ? splitStoreId(sourceId) : null;
+    const sourceKind = useKindAt(at?.holder ?? null, at?.local);
     const job = useCoreRuntime((s) => (sourceKind ? s.binding?.session.kinds.get(sourceKind)?.clock === 'job' : false));
     const box = useRef<HTMLDivElement>(null);
     const visible = useOnScreen(box);
-    const { state } = useCorePicture(`${sourceId}.${splitRef(slot.from!)[1]}`, { side: SLOT_SIDE, node: sourceId, job, poll: job ? 0 : 1000, visible });
+    const { state } = useCorePicture(ref, { side: SLOT_SIDE, node: sourceId ?? undefined, job, poll: job ? 0 : 1000, visible });
     const isPhoto = sourceKind === PHOTO_KIND;
     const said = useCoreValue(isPhoto ? `${sourceId}.${PHOTO_SAID}` : null);
-    const hint = (isPhoto && said && unquoteText(said).trim()) || slot.from!;
+    const named = slot.from ?? HINTS.pictureRefOutside.hint;
+    const hint = (isPhoto && said && unquoteText(said).trim()) || named;
+    const own = !slot.outside;
     return <div
         ref={box}
         className="core-picture-slot core-picture-slot--filled"
         role="group"
-        aria-label={`${slot.port}: ${slot.from}`}
+        aria-label={`${slot.port}: ${named}`}
         data-picture-slot={slot.port}
         data-slot-state="filled"
-        draggable
+        data-slot-outside={slot.outside || undefined}
+        draggable={own || undefined}
         onDragStart={(event) => {
+            if (!own) return;
             event.dataTransfer.setData(SLOT_DRAG_TYPE, JSON.stringify({ from: slot.from, node: nodeId }));
             event.dataTransfer.effectAllowed = 'link';
         }}
         {...socket}
     >
-        <Hint hint={hint} explain={HINTS.pictureRef.explain} keys={HINTS.pictureRef.keys}>
+        <Hint hint={hint} explain={own ? HINTS.pictureRef.explain : HINTS.pictureRefOutside.explain} keys={own ? HINTS.pictureRef.keys : undefined}>
             <span
                 className="core-picture-slot__face"
                 tabIndex={0}
                 role="img"
                 aria-label={`Reference ${slot.port}${hint !== slot.from ? `: ${hint}` : ''}`}
                 onKeyDown={(event) => {
-                    if (event.key === 'Delete' || event.key === 'Backspace') {
+                    if (own && (event.key === 'Delete' || event.key === 'Backspace')) {
                         event.preventDefault();
                         event.stopPropagation();
                         // A focused element taken away says no blur: its hint would stay. The keyboard goes on from the plus.
@@ -105,10 +116,10 @@ function FilledSlot({ nodeId, slot, socket, onRemove }: { nodeId: string; slot: 
                     }
                 }}
             >
-                {state.picture ? <PictureCanvas picture={state.picture} label={slot.from!} className="core-picture-slot__thumb" /> : null}
+                {state.picture ? <PictureCanvas picture={state.picture} label={named} className="core-picture-slot__thumb" /> : null}
             </span>
         </Hint>
-        <Hint {...HINTS.pictureRefRemove}>
+        {own && <Hint {...HINTS.pictureRefRemove}>
             <button
                 type="button"
                 className="core-picture-slot__remove"
@@ -123,7 +134,7 @@ function FilledSlot({ nodeId, slot, socket, onRemove }: { nodeId: string; slot: 
             >
                 {REMOVE_GLYPH}
             </button>
-        </Hint>
+        </Hint>}
     </div>;
 }
 
@@ -132,10 +143,12 @@ function FilledSlot({ nodeId, slot, socket, onRemove }: { nodeId: string; slot: 
  * `onChoose` opens the file picker for the free slot; `onRemove` takes a
  * slot away; `onDropRef` takes a slot or a take dragged here from elsewhere.
  */
-export const ReferenceSlots = memo(function ReferenceSlots({ nodeId, generator, driven, socket, pending, over, onChoose, onRemove, onRowMouseUp }: {
+export const ReferenceSlots = memo(function ReferenceSlots({ nodeId, generator, driven, outside, socket, pending, over, onChoose, onRemove, onRowMouseUp }: {
     nodeId: string;
     generator: Pick<Generator, 'images'>;
     driven: Readonly<Record<string, string>>;
+    /** The inputs a port of the group the card is in feeds, with what feeds each (`fedFromOutside`). */
+    outside?: ReadonlyMap<string, string | null>;
     socket?: SocketProps;
     pending: SlotPending;
     /** A photo is dragged over the card: the free slot is where it goes. */
@@ -145,7 +158,7 @@ export const ReferenceSlots = memo(function ReferenceSlots({ nodeId, generator, 
     /** A wire let go over the row, not on a slot: it lands on the free slot. */
     onRowMouseUp?: (port: string, event: ReactMouseEvent) => void;
 }) {
-    const { filled, free } = referenceSlots(generator, driven);
+    const { filled, free } = referenceSlots(generator, driven, outside);
     if (!generator.images.length) return null;
     const freeState = pending?.state ?? (over ? 'over' : 'empty');
     const freeHint = pending?.state === 'failed' ? pending.why : pending?.state === 'reading' ? HINTS.pictureRefReading.hint : HINTS.pictureRefAdd.hint;
@@ -163,7 +176,7 @@ export const ReferenceSlots = memo(function ReferenceSlots({ nodeId, generator, 
         {/* Where a wire into a reference ends: the card's left edge, on this row. Before the slots, so the
             canvas (which measures a wire from the first element that names its port) ends it here, not on a
             slot inside the card, where it ran under the card and came out of its edge at no slot's height. */}
-        {filled.map((slot) => {
+        {filled.filter((slot) => !slot.outside).map((slot) => {
             const props = socket?.(slot.port);
             return props ? <span key={`end:${slot.port}`} className="core-picture-slots__end" aria-hidden="true" data-picture-slot-end data-node-id={props['data-node-id'] as string} data-port-id={slot.port} /> : null;
         })}

@@ -195,7 +195,7 @@ describe.skipIf(SKIP)('references and takes on a real engine', () => {
         const junk = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
         drop(junk, 'junk.png');
         await until('the slot failed', () => slot('image2')?.dataset.slotState === 'failed', 60_000);
-        expect(slot('image2')!.getAttribute('aria-label')).toMatch(/^Add a reference: .*PNG/);
+        expect(slot('image2')!.getAttribute('aria-label')).toBe('Add a reference: this PNG is damaged');
         expect(page.patch.wires.has('gen.image2')).toBe(false);
         expect([...page.patch.nodes.keys()].sort()).toEqual(['gen', 'gen_ref']);
         expect(useHistoryStore.getState().entries.length).toBe(before);

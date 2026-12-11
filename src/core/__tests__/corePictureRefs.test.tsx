@@ -397,6 +397,35 @@ describe('the takes strip', () => {
         }
     });
 
+    it('inside a group, an input the group\'s port feeds is a filled slot from outside: no remove, no drag, not free', async () => {
+        const group = { ...KINDS.get('picture.fill')!, id: 'group.box', in: [{ name: 'image', flow: 'value', type: 'picture', inside: ['gen.image'] }], out: [] } as Kind;
+        KINDS.set('group.box', group);
+        const inside = { kinds: KINDS, patch: docFromLines([GEN]), layout: docFromLines([]) };
+        (session as unknown as { insides: Map<string, unknown> }).insides = new Map([['group.box', { patch: inside.patch, layout: inside.layout }]]);
+        session.patch = docFromLines(['node photo picture.file', 'node g group.box', 'wire photo.picture -> g.image']);
+        session.values.set('photo.said', '"PNG 9x9"');
+        const local = projectGraph(inside, emptyOverlay()).nodes.get('gen')!;
+        const kind = KINDS.get('picture.codex')!;
+        const manifest = manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind));
+        try {
+            render(<CorePictureCard node={{ ...local, id: 'g/gen' }} kind={kind} generator={generatorOf(kind)!} manifest={manifest} socket={socket} />);
+            const filled = slot('image')!;
+            expect(filled.dataset.slotState).toBe('filled');
+            expect(filled.dataset.slotOutside).toBe('true');
+            expect(filled.getAttribute('draggable')).toBeNull();
+            expect(filled.querySelector('[data-slot-remove]')).toBeNull();
+            // Its words are read where the photo is, one level up.
+            await vi.waitFor(() => expect(screen.getByRole('img', { name: 'Reference image: PNG 9x9' })).toBeTruthy());
+            expect(slot('image2')!.dataset.slotState).toBe('empty');
+            // Delete on it does nothing: its wire is outside.
+            fireEvent.keyDown(filled.querySelector('.core-picture-slot__face')!, { key: 'Delete' });
+            expect(flows.removeReference).not.toHaveBeenCalled();
+        } finally {
+            delete (session as unknown as { insides?: unknown }).insides;
+            KINDS.delete('group.box');
+        }
+    });
+
     it('dims a take whose photo is gone: its hint says so, and a click does nothing', async () => {
         results = [result(1, 'a kite', `via.image=gen_ref.file:blob:${H1}`), result(0, 'a boat', `via.image=gen_ref.file:blob:${H2}`)];
         blobs = [{ hash: H1, size: 9, where: 'here', name: 'a.png', readers: [] }, { hash: H2, size: 0, where: 'missing', name: 'b.png', readers: [] }];

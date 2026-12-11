@@ -65,7 +65,7 @@ import {
     type Shape,
 } from '../../core/corePictures';
 import { CORE_DRIVEN_KEY, isTextInput } from '../../core/projection';
-import { addReference, goBackToTake, removeReference, SLOT_DRAG_TYPE, TAKE_DRAG_TYPE, takeToReference, wireReference } from '../../core/corePhotos';
+import { addReference, fedFromOutside, goBackToTake, removeReference, SLOT_DRAG_TYPE, TAKE_DRAG_TYPE, takeToReference, wireReference } from '../../core/corePhotos';
 import { photoFiles, takeWords, type Take } from '../../core/pictureRefs';
 import { splitStoreId } from '../../core/coreGroups';
 import { ReferenceSlots, TakesStrip, type SlotPending, type SocketProps } from './CorePictureRefs';
@@ -475,8 +475,14 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     const [over, setOver] = useState(false);
     const picker = useRef<HTMLInputElement>(null);
     const takesRefs = generator.images.length > 0;
+    // Inside a group: the picture inputs its ports feed, with what feeds each one level up.
+    const outside = useMemo(() => {
+        const { holder, local } = splitStoreId(node.id);
+        return binding && holder ? fedFromOutside(binding.session, holder, local, generator) : NO_OUTSIDE;
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `driven` changes with the wires around the card
+    }, [binding, node.id, generator, driven]);
     // How many photos the card can take now: one a free picture input.
-    const freeSlots = generator.images.filter((port) => !driven[port.name]).length;
+    const freeSlots = generator.images.filter((port) => !driven[port.name] && !outside.has(port.name)).length;
     const addFiles = (files: File[]) => {
         const taken = files.slice(0, freeSlots);
         if (!binding || !takesRefs || !taken.length) return;
@@ -594,6 +600,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                 nodeId={node.id}
                 generator={generator}
                 driven={driven}
+                outside={outside}
                 socket={socket}
                 pending={pending}
                 over={over}
@@ -669,6 +676,9 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         />
     </div>;
 });
+
+/** No input fed from outside (a card at the top of the patch). */
+const NO_OUTSIDE: ReadonlyMap<string, string | null> = new Map();
 
 /** The row under the words: the three shapes, and More. */
 function PictureTools({ node, manifest, kind, generator, driven, shape, canShape, onShape }: {
