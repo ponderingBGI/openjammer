@@ -52,3 +52,6 @@ export const STUDIO_GLYPH = svg(<><path d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5
 
 /** A plus: another of something. */
 export const PLUS_GLYPH = svg(<path d="M8 3.5v9M3.5 8h9" />);
+
+/** Copy: the command that allows a generator, outside the desktop app. */
+export const COPY_GLYPH = svg(<><rect x="5.2" y="5.2" width="8.6" height="8.6" rx="1.6" /><path d="M10.8 3.2v-.4a1.6 1.6 0 00-1.6-1.6h-6a1.6 1.6 0 00-1.6 1.6v6a1.6 1.6 0 001.6 1.6h.4" /></>, 14);

@@ -695,6 +695,11 @@ export class CoreSession {
                 }
                 if (rest.startsWith('changed') && this.autoLoad) void this.loadKinds();
                 return;
+            case 'allowed':
+                // `allowed <kind>`: the person allowed a worker (`oj grant`, or the desktop app for them):
+                // the kinds are read again, so a card shows Make in place of Allow.
+                if (this.autoLoad) void this.loadKinds();
+                return;
             case 'reloaded':
                 // The files changed on disk: what was read of the insides may be old.
                 this.insides.clear();

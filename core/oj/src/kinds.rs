@@ -69,9 +69,23 @@ pub fn confine_builds_with(oj: PathBuf) {
 }
 
 /// The file that lists what the person has allowed: `OJ_GRANTS`, or
-/// `~/.config/openjammer/grants`.
+/// `~/.config/openjammer/grants`, `~` being `HOME`, or on Windows, which has
+/// none, `USERPROFILE`. Without either, a file in the folder `oj` runs in.
 pub fn grants_file() -> PathBuf {
-    match (std::env::var_os("OJ_GRANTS"), std::env::var_os("HOME")) {
+    grants_file_in(
+        std::env::var_os("OJ_GRANTS"),
+        std::env::var_os("HOME"),
+        std::env::var_os("USERPROFILE"),
+    )
+}
+
+fn grants_file_in(
+    grants: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+    profile: Option<std::ffi::OsString>,
+) -> PathBuf {
+    let set = |value: Option<std::ffi::OsString>| value.filter(|v| !v.is_empty());
+    match (grants, set(home).or_else(|| set(profile))) {
         (Some(file), _) => PathBuf::from(file),
         (None, Some(home)) => Path::new(&home).join(".config/openjammer/grants"),
         (None, None) => PathBuf::from("openjammer-grants"),
@@ -1386,6 +1400,33 @@ fn fnv1a(parts: &[&str]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_grants_are_in_the_persons_folder_on_windows_too() {
+        let some = |v: &str| Some(std::ffi::OsString::from(v));
+        assert_eq!(
+            grants_file_in(some("/g"), some("/home/sam"), None),
+            PathBuf::from("/g")
+        );
+        assert_eq!(
+            grants_file_in(None, some("/home/sam"), some("C:\\Users\\sam")),
+            Path::new("/home/sam").join(".config/openjammer/grants")
+        );
+        // Windows has no HOME: the grants are under USERPROFILE, never in
+        // the folder a project was opened from.
+        assert_eq!(
+            grants_file_in(None, None, some("C:\\Users\\sam")),
+            Path::new("C:\\Users\\sam").join(".config/openjammer/grants")
+        );
+        assert_eq!(
+            grants_file_in(None, some(""), some("C:\\Users\\sam")),
+            Path::new("C:\\Users\\sam").join(".config/openjammer/grants")
+        );
+        assert_eq!(
+            grants_file_in(None, None, None),
+            PathBuf::from("openjammer-grants")
+        );
+    }
 
     #[test]
     fn a_build_folder_is_new_private_and_outside_the_kinds_folder() {

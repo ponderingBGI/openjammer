@@ -389,6 +389,17 @@ function costsHint(kindId: string | undefined): string {
     return HINTS.pictureCosts.hint;
 }
 
+/**
+ * What Allow says on hover, in one short line: what runs, where it sends, what
+ * it uses (the kind's `needs`, `sends` and `costs`).
+ */
+export function allowHint(kind: Pick<Kind, 'id' | 'needs' | 'sends' | 'costs'>): string {
+    const programs = (kind.needs ?? []).filter((need) => need.startsWith('program ')).map((need) => need.slice('program '.length).trim());
+    const runs = HINTS.pictureAllow.hint.replace('{program}', programs.length ? programs.join(' and ') : 'a program');
+    const outside = outsideOf(kind);
+    return outside ? `${runs} ${outside}` : runs;
+}
+
 /** Every generator kind the engine has, the given one first, then by family name. */
 export function generatorKinds(kinds: Iterable<Kind>): Kind[] {
     return [...kinds]
@@ -555,17 +566,25 @@ export function failuresClaimed(node: string | undefined): boolean {
     return node !== undefined && SAYS_ITS_FAILURES.has(node);
 }
 
-// ---- Allow, from the app (a later step) -------------------------------------------
+// ---- Allow, from the app ---------------------------------------------------------
 
 /**
- * **The seam for Allow in the app.** Today only `oj grant` in a terminal
- * allows a worker, so a generator that is not allowed shows the command and
- * Copy. Plan section 3 (step 3) gives the core a request that records the
- * person's yes from the desktop app, outside the page: once it exists, the
- * desktop app sets this, and the card shows an Allow button that calls it
- * instead of the command. It resolves to whether the kind is now allowed.
+ * **Allow in the app.** A worker kind runs a program on this computer, so the
+ * engine runs it only once the person allowed it. In the desktop app the page
+ * asks the app (`core_allow_worker`), which shows the system's own dialog,
+ * built from `oj grant --show --json`, and writes the grant on a yes: the
+ * page names only the kind and the patch its engine serves, and can neither
+ * draw nor answer that dialog (`src-tauri/src/core_engine/allow.rs`).
+ * Elsewhere (a browser tab, the page's own engine) this is null, and the card
+ * offers the `oj grant` command to copy instead. It resolves to what came of
+ * it: `'yes'`, the person said yes to that dialog; `'already'`, allowed
+ * before any dialog (a terminal, another window), so no yes was given here;
+ * `'no'`. The engine then says `allowed <kind>` and the kinds are read again.
+ * It rejects with the reason when allowing failed (a changed version, the
+ * locked trust mode, the engine gone).
  */
-export type AllowWorker = (kind: string) => Promise<boolean>;
+export type AllowSaid = 'yes' | 'already' | 'no';
+export type AllowWorker = (kind: string, patch: string) => Promise<AllowSaid>;
 
 let allowWorker: AllowWorker | null = null;
 

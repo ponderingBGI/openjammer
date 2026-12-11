@@ -76,6 +76,8 @@ if (isCoreMode() && isDesktopCore(window.location)) {
       if (!bridge) throw new Error('desktop=1 is the desktop app’s page: this is not the desktop app')
       // Mounting does not wait for the engine; a failure to follow it is said.
       core.followDesktopEngine(bridge, { open: (target) => core.openCoreMode(target).binding }).catch(coreUnreachable)
+      // A generator is allowed in the system's own dialog, through the app.
+      core.allowWorkersThroughApp(bridge)
       // The old engine's last canvas, brought onto the core once (`desktopOldSong.ts`).
       void core.carryOldSongWhenLive()
     })

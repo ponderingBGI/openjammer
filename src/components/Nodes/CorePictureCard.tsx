@@ -30,8 +30,10 @@
  *   (`corePictureFeed.ts`), with the job's `busy` output watched too, and
  *   there is no Stop.
  * - A failure keeps the last picture and shows a pill of two or three words,
- *   the engine's reason on hover. "Not allowed yet" opens the `oj grant`
- *   command with Copy (Allow in the app is `allowWorkerFromApp`, a later step).
+ *   the engine's reason on hover. A generator not allowed yet shows Allow in
+ *   Make's place before any press (in the desktop app: the system's own
+ *   dialog), or the `oj grant` command to copy elsewhere; nothing is pressed
+ *   meanwhile. "Not allowed yet" stays as the engine's backstop (a swap refused).
  * - Shape is three icons; the generator mark in the corner lists the other
  *   generators and swaps the node's kind in place (`kind <id> <kind>`). Where
  *   the kind sends the words and whether it uses a plan is in its hover only.
@@ -161,7 +163,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                     <span className="core-picture-card__link" role="img" aria-label={HINTS.pictureWired.hint.replace('{from}', promptFrom)} tabIndex={0} data-picture-link={promptFrom}>{LINK_GLYPH}</span>
                 </Hint>}
             </div>
-            <MakeButton maker={maker} onMake={() => void maker.make()} onStop={maker.stop} />
+            <MakeButton maker={maker} kind={kind} onMake={() => void maker.make()} onStop={maker.stop} />
         </div>
         <PictureTools node={node} manifest={manifest} kind={kind} generator={generator} maker={maker} />
     </div>;

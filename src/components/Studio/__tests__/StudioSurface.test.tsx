@@ -24,6 +24,7 @@ import { useCoreRuntime } from '../../../core/coreRuntime';
 import { CoreValueHub } from '../../../core/coreValues';
 import type { CoreNotice } from '../../../core/coreGraph';
 import { _forgetPicturesForTests } from '../../../core/corePictureFeed';
+import { setAllowWorker, type AllowSaid } from '../../../core/corePictures';
 import { _forgetJobsForTests, parseJobNews } from '../../../core/coreJobs';
 import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { emptyOverlay, projectGraph, type CoreModel } from '../../../core/projection';
@@ -223,13 +224,106 @@ describe('Studio with no generator yet', () => {
         expect(edits[0]!.lines[0]).toMatch(/^node banana picture\.banana /);
     });
 
-    it('with none allowed, shows the card\'s Allow in the centre before anything is asked', async () => {
+    it('with none allowed, outside the desktop app: the command to copy in Make\'s place, before anything is asked', async () => {
         await studio([], kindsWith({}));
-        const pill = screen.getByRole('button', { name: /Not allowed yet/ });
-        expect(pill.dataset.pictureFailure).toBe('grant');
-        fireEvent.click(pill);
-        expect(document.querySelector('[data-grant-command]')!.textContent).toBe('oj grant picture.codex');
+        expect(screen.queryByRole('button', { name: 'Make' })).toBeNull();
+        const copy = screen.getByRole('button', { name: 'Copy the command that allows it' });
+        expect(copy.dataset.pictureCopyGrant).toBe('oj grant picture.codex');
+        expect(screen.queryByRole('button', { name: /Not allowed yet/ })).toBeNull();
+        fireEvent.change(field(), { target: { value: 'a red boat' } });
+        await act(async () => {
+            fireEvent.keyDown(field(), { key: 'Enter' });
+        });
         expect(applyEdit).not.toHaveBeenCalled();
+    });
+
+    it('with none allowed, in the desktop app: Allow in Make\'s place; after a yes, the Enter that asked adds and makes', async () => {
+        let yes: (said: AllowSaid) => void = () => {};
+        const allowWorker = vi.fn(() => new Promise<AllowSaid>((resolve) => {
+            yes = resolve;
+        }));
+        setAllowWorker(allowWorker);
+        useCoreRuntime.setState({ engine: { state: 'running', patch: '/home/me/Songs/one.oj', door: { url: 'ws://127.0.0.1:1', word: 'w' }, pid: 1, restarts: 0 } as never });
+        try {
+            await studio([], kindsWith({}));
+            expect(screen.queryByRole('button', { name: 'Make' })).toBeNull();
+            expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy();
+            fireEvent.change(field(), { target: { value: 'a red boat' } });
+            await act(async () => {
+                fireEvent.keyDown(field(), { key: 'Enter' });
+            });
+            expect(allowWorker).toHaveBeenCalledWith('picture.codex', '/home/me/Songs/one.oj');
+            await act(async () => yes('yes'));
+            expect(applyEdit).not.toHaveBeenCalled();
+            // The engine says `allowed picture.codex`, and the session reads the kinds again (`kinds`).
+            await act(async () => {
+                serve([], kindsWith({ codex: true }));
+                heard.get('kinds')?.forEach((listener) => listener(session.kinds));
+            });
+            await settle();
+            expect(edits).toHaveLength(1);
+            expect(edits[0]!.lines[0]).toMatch(/^node codex picture\.codex .*prompt="a red boat"/);
+        } finally {
+            setAllowWorker(null);
+        }
+    });
+
+    it('another generator chosen while the dialog is open: its yes adds and makes nothing, for either', async () => {
+        let yes: (said: AllowSaid) => void = () => {};
+        setAllowWorker(vi.fn(() => new Promise<AllowSaid>((resolve) => {
+            yes = resolve;
+        })));
+        useCoreRuntime.setState({ engine: { state: 'running', patch: '/home/me/Songs/one.oj', door: { url: 'ws://127.0.0.1:1', word: 'w' }, pid: 1, restarts: 0 } as never });
+        try {
+            // Gemini is allowed; ChatGPT, picked, is not.
+            act(() => useUiViewStore.getState().chooseStudioKind('picture.codex'));
+            await studio([], kindsWith({ banana: true }));
+            expect(screen.getByRole('button', { name: /^Generator: ChatGPT/ })).toBeTruthy();
+            fireEvent.change(field(), { target: { value: 'a red boat' } });
+            await act(async () => {
+                fireEvent.keyDown(field(), { key: 'Enter' });
+            });
+            // Gemini, chosen while the dialog is open, then ChatGPT again.
+            act(() => useUiViewStore.getState().chooseStudioKind('picture.banana'));
+            await settle();
+            expect(screen.getByRole('button', { name: 'Make' })).toBeTruthy();
+            act(() => useUiViewStore.getState().chooseStudioKind('picture.codex'));
+            await settle();
+            await act(async () => yes('yes'));
+            await act(async () => {
+                serve([], kindsWith({ codex: true, banana: true }));
+                heard.get('kinds')?.forEach((listener) => listener(session.kinds));
+            });
+            await settle();
+            expect(edits).toHaveLength(0);
+            expect(applyEdit).not.toHaveBeenCalled();
+        } finally {
+            setAllowWorker(null);
+            act(() => useUiViewStore.getState().chooseStudioKind(null));
+        }
+    });
+
+    it('an Allow that fails says why in its pill, on a new generator with no words held', async () => {
+        const why = 'in locked mode this computer does not allow a worker: what is allowed is the list in /home/me/.config/openjammer/grants';
+        setAllowWorker(vi.fn(async () => {
+            throw new Error(why);
+        }));
+        useCoreRuntime.setState({ engine: { state: 'running', patch: '/home/me/Songs/one.oj', door: { url: 'ws://127.0.0.1:1', word: 'w' }, pid: 1, restarts: 0 } as never });
+        try {
+            await studio([], kindsWith({}));
+            fireEvent.change(field(), { target: { value: 'a red boat' } });
+            await act(async () => {
+                fireEvent.keyDown(field(), { key: 'Enter' });
+            });
+            await settle();
+            const pill = document.querySelector<HTMLElement>('.studio [data-picture-failure="failed"]');
+            expect(pill).toBeTruthy();
+            const described = pill!.closest('[aria-describedby]')!.getAttribute('aria-describedby')!.split(' ');
+            expect(described.map((id) => document.getElementById(id)?.textContent).join(' ')).toContain('locked mode');
+            expect(applyEdit).not.toHaveBeenCalled();
+        } finally {
+            setAllowWorker(null);
+        }
     });
 
     it('with no words, Make keeps the keyboard in the field and asks for nothing', async () => {
