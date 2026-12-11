@@ -3,6 +3,12 @@
  * Make under it, the shapes and More under that. The card is about 320 px
  * wide with its frame; the picture keeps its shape inside the frame.
  */
+/* The keyboard's ring, as a colour: the theme's `--focus-ring` is a whole shadow. */
+.core-picture-card,
+.core-photo-card {
+    --picture-focus: color-mix(in oklab, var(--accent-primary) 55%, transparent);
+}
+
 .core-picture-card {
     display: flex;
     flex-direction: column;
@@ -57,7 +63,7 @@
 }
 
 .core-picture-card__picture:focus-visible {
-    box-shadow: inset 0 0 0 2px var(--focus-ring);
+    box-shadow: inset 0 0 0 2px var(--picture-focus);
 }
 
 .core-picture-card__picture .core-picture__canvas {
@@ -193,7 +199,7 @@
 }
 
 .core-picture-card__pill:focus-visible {
-    outline: 2px solid var(--focus-ring);
+    outline: 2px solid var(--picture-focus);
     outline-offset: 1px;
 }
 
@@ -312,4 +318,289 @@
 /* Stop, where Make was: the square in full ink, so it reads as a control at rest. */
 .core-picture-card__make--stop.oj-btn {
     color: var(--text-primary);
+}
+
+/* ---- reference slots: one row of small squares above the words ---------- */
+.core-picture-slots {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+}
+
+/* Where every wire into a reference ends: one point on the card's left edge, level with the slots. */
+.core-picture-slots__end {
+    position: absolute;
+    top: 50%;
+    left: var(--picture-card-edge, -15px);
+    width: 0;
+    height: 0;
+    pointer-events: none;
+}
+
+.core-picture-slot {
+    position: relative;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    background: var(--bg-tertiary);
+    box-shadow: var(--shadow-inset);
+}
+
+.core-picture-slot__face {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    overflow: hidden;
+    outline: none;
+    cursor: grab;
+}
+
+.core-picture-slot__face:focus-visible {
+    box-shadow: 0 0 0 2px var(--picture-focus);
+}
+
+.core-picture-slot__thumb.core-picture__canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* The free slot: a plus, quiet until it is pointed at or a photo is over the card. */
+.core-picture-slot--free {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border: 1px dashed var(--border-control);
+    background: transparent;
+    box-shadow: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.core-picture-slot--free:hover,
+.core-picture-slot--free[data-slot-state='over'] {
+    color: var(--text-primary);
+    border-color: var(--text-secondary);
+    background: var(--bg-tertiary);
+}
+
+.core-picture-slot--free:focus-visible {
+    outline: 2px solid var(--picture-focus);
+    outline-offset: 1px;
+}
+
+.core-picture-card.is-drop-target .core-picture-slot--free {
+    border-style: solid;
+    border-color: var(--accent-ink);
+    color: var(--accent-ink);
+    background: color-mix(in oklab, var(--accent-ink) 10%, transparent);
+}
+
+/* A photo being read: the frame's soft wash, small. */
+.core-picture-slot--free[data-slot-state='reading'] {
+    border-style: solid;
+    border-color: transparent;
+    background: var(--bg-tertiary);
+    cursor: progress;
+}
+
+.core-picture-slot__wash {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+        100deg,
+        transparent 15%,
+        color-mix(in oklab, var(--audio-ink) 30%, transparent) 45%,
+        color-mix(in oklab, var(--bg-primary) 60%, transparent) 52%,
+        color-mix(in oklab, var(--audio-ink) 30%, transparent) 60%,
+        transparent 85%
+    );
+    background-size: 300% 100%;
+    animation: core-picture-wash 1.6s ease-in-out infinite;
+}
+
+/* A file that could not be read: the slot tinted, its words on hover. */
+.core-picture-slot--free[data-slot-state='failed'] {
+    border-style: solid;
+    border-color: color-mix(in oklab, var(--accent-danger) 55%, transparent);
+    background: color-mix(in oklab, var(--accent-danger) 14%, transparent);
+    color: var(--accent-danger);
+}
+
+/* Remove: a small round control on the corner, on hover or focus. */
+.core-picture-slot__remove {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    box-shadow: var(--shadow-raised);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 100ms ease;
+}
+
+.core-picture-slot--filled:hover .core-picture-slot__remove,
+.core-picture-slot--filled:focus-within .core-picture-slot__remove {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.core-picture-slot__remove:hover {
+    color: var(--accent-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .core-picture-slot__wash {
+        animation: none;
+        background: color-mix(in oklab, var(--audio-ink) 16%, transparent);
+    }
+}
+
+/* ---- takes: one row of small pictures under the frame, newest first ----- */
+.core-picture-takes {
+    display: flex;
+    gap: 6px;
+    height: 44px;
+    /* Room for the ring of the shown take, which the scroll box would cut. */
+    padding: 2px;
+    margin: -2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+}
+
+.core-picture-takes::-webkit-scrollbar {
+    display: none;
+}
+
+.core-picture-take {
+    position: relative;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: var(--bg-tertiary);
+    box-shadow: var(--shadow-inset);
+    cursor: pointer;
+    outline: none;
+}
+
+.core-picture-take__thumb.core-picture__canvas,
+.core-picture-take__thumb {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.core-picture-take:hover {
+    box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.core-picture-take:focus-visible {
+    box-shadow: 0 0 0 2px var(--picture-focus);
+}
+
+/* The take the picture shows: a ring. */
+.core-picture-take[data-take-state='shown'] {
+    box-shadow: 0 0 0 2px var(--accent-ink);
+    cursor: default;
+}
+
+.core-picture-take[data-take-state='shown']:focus-visible {
+    /* The keyboard's ring inside the shown ring: the strip has room for one ring only. */
+    box-shadow: 0 0 0 2px var(--accent-ink), inset 0 0 0 2px var(--picture-focus);
+}
+
+/* A take whose photo is gone: dimmed, and nothing to press. */
+.core-picture-take[data-take-state='gone'] {
+    opacity: 0.38;
+    filter: grayscale(0.7);
+    cursor: not-allowed;
+}
+
+/* ---- a Photo: the picture alone, in the Picture card's frame ------------- */
+.core-photo-card {
+    display: flex;
+    flex-direction: column;
+    width: 176px;
+    min-width: 0;
+}
+
+.core-photo-card__frame.core-picture-card__frame {
+    max-height: 176px;
+    padding: 0;
+    border: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.core-photo-card__frame:focus-visible {
+    outline: 2px solid var(--picture-focus);
+    outline-offset: 2px;
+}
+
+.core-photo-card__empty {
+    color: var(--text-muted);
+}
+
+.core-photo-card__frame:hover .core-photo-card__empty,
+.core-photo-card.is-drop-target .core-photo-card__empty {
+    color: var(--text-primary);
+}
+
+.core-photo-card.is-drop-target .core-photo-card__frame {
+    box-shadow: inset 0 0 0 2px var(--accent-ink);
+}
+
+.core-photo-card__frame[data-failed] {
+    box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--accent-danger) 60%, transparent);
+    background: color-mix(in oklab, var(--accent-danger) 10%, var(--bg-tertiary));
+}
+
+.core-photo-card .core-picture-card__sockets {
+    right: -23px;
+}
+
+/* A Photo's `said`: under its picture's socket, which stays centred on the frame; shown once wired, or to start a wire. */
+.core-photo-card__more-socket {
+    position: absolute;
+    top: calc(100% + var(--space-sm));
+    right: 0;
+    display: flex;
+}
+
+.core-photo-card__more-socket[data-socket-at-rest='hidden'] {
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 120ms ease, visibility 0s linear 120ms;
+}
+
+.core-photo-card:hover .core-photo-card__more-socket[data-socket-at-rest='hidden'],
+.core-photo-card:focus-within .core-photo-card__more-socket[data-socket-at-rest='hidden'] {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity 120ms ease;
 }

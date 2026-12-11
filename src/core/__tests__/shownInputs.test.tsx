@@ -26,7 +26,7 @@ let say: (ref: string, value: string) => void = () => {};
 const unregister: Array<() => void> = [];
 
 /** Render the card of `loop` in a patch with these lines, the engine having said `layers`. */
-function card(lines: string[], layers: string | undefined) {
+function card(lines: string[], layers: string | undefined, id = 'loop') {
     const model: CoreModel = { kinds: KINDS, patch: docFromLines(lines), layout: docFromLines([]) };
     const projected = projectGraph(model, emptyOverlay());
     const values = new Map<string, string>();
@@ -50,9 +50,9 @@ function card(lines: string[], layers: string | undefined) {
     };
     if (layers !== undefined) values.set('loop.layers', layers);
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
-    useCoreRuntime.setState({ hub, binding: { session } as never, status: 'live' });
+    useCoreRuntime.setState({ hub, binding: { session, onNotice: () => () => {} } as never, status: 'live' });
     useGraphStore.setState({ nodes: projected.nodes, connections: projected.connections });
-    return render(<NodeWrapper node={projected.nodes.get('loop')!} />);
+    return render(<NodeWrapper node={projected.nodes.get(id)!} />);
 }
 
 /** The input sockets the card draws. */
@@ -126,5 +126,66 @@ describe('the rule', () => {
         const shorter = { ...looper, id: 'test.looper' };
         // The same kind under an id with no rule draws every input.
         expect(genericDefinition(shorter).dimensions!.height - genericDefinition(looper).dimensions!.height).toBeGreaterThanOrEqual(8 * 32);
+    });
+});
+
+describe('the outputs a Photo shows', () => {
+    /** A Photo's output sockets, and whether each is drawn at rest. */
+    const outputs = (container: HTMLElement) =>
+        [...container.querySelectorAll<HTMLElement>('[data-node-id="photo"][data-port-id]')].map((el) => `${el.dataset.portId}${el.closest('[data-socket-at-rest="hidden"]') ? ':hidden' : ''}`);
+
+    it('shows one socket, its picture, and `said` only once a wire takes it', () => {
+        const alone = card(['node photo picture.file'], undefined, 'photo');
+        expect(outputs(alone.container)).toEqual(['picture', 'said:hidden']);
+        cleanup();
+        const wired = card(['node photo picture.file', 'node gen picture.codex', 'wire photo.said -> gen.prompt'], undefined, 'photo');
+        expect(outputs(wired.container)).toEqual(['picture', 'said']);
+    });
+});
+
+describe('the inputs a Picture card shows while a wire is dragged', () => {
+    const inputs = (container: HTMLElement) =>
+        [...container.querySelectorAll<HTMLElement>('.oj-port[data-node-id="gen"][data-port-id]')].map((el) => el.dataset.portId!).filter((id) => !['picture', 'said'].includes(id));
+
+    it('shows its hidden inputs for a number or a text, and none for a picture: its slots take that, and the card does not jump', () => {
+        const { container } = card(['node gen picture.codex', 'node fill picture.fill', 'node lfo ctl.lfo'], undefined, 'gen');
+        expect(inputs(container)).toEqual([]);
+        act(() => useCanvasStore.getState().startConnecting('lfo', 'value'));
+        expect(inputs(container)).toContain('take');
+        act(() => useCanvasStore.getState().stopConnecting());
+        act(() => useCanvasStore.getState().startConnecting('fill', 'picture'));
+        expect(inputs(container)).toEqual([]);
+        act(() => useCanvasStore.getState().stopConnecting());
+    });
+
+    it('inside a group, a picture wire from the Inputs panel opens no hidden input either: the group\'s port says it is a picture', () => {
+        const group: Kind = { id: 'group.pics', dir: null, patch: true, in: [{ name: 'photo', flow: 'value', type: 'picture', inside: ['gen.image'] }, { name: 'rate', flow: 'value', type: 'number', inside: ['gen.take'] }], out: [] };
+        KINDS.set(group.id, group);
+        try {
+            const { container } = card(['node gen picture.codex', 'node box group.pics'], undefined, 'gen');
+            const nodes = new Map(useGraphStore.getState().nodes);
+            nodes.set('box/__in', { id: 'box/__in', type: 'input-panel', category: 'routing', position: { x: 0, y: 0 }, data: { portLabels: { photo: 'photo', rate: 'rate' } }, ports: [], parentId: 'box', childIds: [], specialNodes: [] });
+            act(() => useGraphStore.setState({ nodes }));
+            act(() => useCanvasStore.getState().startConnecting('box/__in', 'photo'));
+            expect(inputs(container)).toEqual([]);
+            act(() => useCanvasStore.getState().stopConnecting());
+            // A number from the panel: the hidden inputs open, as for any wire that is not a picture.
+            act(() => useCanvasStore.getState().startConnecting('box/__in', 'rate'));
+            expect(inputs(container)).toContain('take');
+            act(() => useCanvasStore.getState().stopConnecting());
+        } finally {
+            KINDS.delete(group.id);
+        }
+    });
+
+    it('a Photo does not open its file socket for a picture wire either: it takes bytes', () => {
+        const photoInputs = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.oj-port[data-node-id="photo"][data-port-id="file"]')];
+        const { container } = card(['node photo picture.file', 'node other picture.file', 'node lfo ctl.lfo'], undefined, 'photo');
+        act(() => useCanvasStore.getState().startConnecting('other', 'picture'));
+        expect(photoInputs(container)).toHaveLength(0);
+        act(() => useCanvasStore.getState().stopConnecting());
+        act(() => useCanvasStore.getState().startConnecting('lfo', 'value'));
+        expect(photoInputs(container)).toHaveLength(1);
+        act(() => useCanvasStore.getState().stopConnecting());
     });
 });

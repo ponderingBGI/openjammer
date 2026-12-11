@@ -416,7 +416,7 @@ describe('the jobs an engine says', () => {
         expect(parseJobNews('gen failed "no key, set it"')).toEqual({ node: 'gen', news: { what: 'failed', reason: 'no key, set it' } });
         expect(parseJobNews('gen stopped')).toEqual({ node: 'gen', news: { what: 'stopped' } });
         // A job that waits for the bytes of a photo that are not here yet says why in one more word.
-        expect(parseJobNews('gen waiting missing')).toEqual({ node: 'gen', news: { what: 'waiting' } });
+        expect(parseJobNews('gen waiting missing')).toEqual({ node: 'gen', news: { what: 'waiting', missing: true } });
         for (const bad of ['', 'gen', 'gen progress x', 'gen sings']) expect(parseJobNews(bad), bad).toBeNull();
     });
 
@@ -519,5 +519,17 @@ describe('where a generator sends the words', () => {
         expect(outsideOf({})).toBeNull();
         expect(outsideOf((shipped as Kind[]).find((kind) => kind.id === 'picture.comfyui')!)).toBeNull();
         expect(serviceName('mystery')).toBe('mystery');
+    });
+});
+
+describe('a Photo (picture.file)', () => {
+    it('is called Photo, shows no category chip, and hides its file socket until it is wired', () => {
+        const kind = KINDS.get('picture.file')!;
+        expect(kindTitle(kind)).toBe('Photo');
+        expect(categoryOf(kind)).toBe('picture');
+        expect(CATEGORY_CHIP[categoryOf(kind)]).toBe(false);
+        expect(hiddenInputCount('picture.file', [], kind)).toBe(1);
+        expect(hiddenInputCount('picture.file', ['file'], kind)).toBe(0);
+        expect(generatorOf(kind)).toBeNull();
     });
 });

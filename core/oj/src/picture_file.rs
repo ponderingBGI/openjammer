@@ -13,7 +13,9 @@
 //! large is made: at most [`MOST_BYTES`] of file, at most [`MOST_SIDE`]
 //! pixels a side and at most [`MOST_PIXELS`] in all, both read from the
 //! file's header before its pixels are. A file that breaks a limit, is cut
-//! short or whose structure is damaged gives one line that says so. One
+//! short or whose structure is damaged gives one short line a person reads
+//! ([`TOO_LARGE`], [`NOT_A_PICTURE`], [`PNG_DAMAGED`] and the rest), not the
+//! decoder's own words. One
 //! thing the decoder cannot tell: a JPEG whose pixel data was cut and that
 //! was given its end marker again reads whole, its missing part filled in
 //! (as most readers do). Colour profiles and gamma are not read: the
@@ -41,6 +43,20 @@ pub const MOST_PIXELS: u64 = 8192 * 8192;
 /// which a kind's memory holds with room and a worker is sent in a moment.
 pub const LONGEST: u32 = 4096;
 
+/// Why a file is not read, in the few words a person is shown: what the
+/// file is, never what the decoder met in it.
+pub const TOO_LARGE: &str = "this picture is too large";
+/// A file that is neither a PNG nor a JPEG.
+pub const NOT_A_PICTURE: &str = "this is not a PNG or JPEG";
+/// A PNG cut short, or whose structure is damaged.
+pub const PNG_DAMAGED: &str = "this PNG is damaged";
+/// A PNG of a kind not read here (interlaced, 1, 2 or 4 bits a sample).
+pub const PNG_KIND: &str = "this kind of PNG is not read";
+/// A JPEG cut short, or whose structure is damaged.
+pub const JPEG_DAMAGED: &str = "this JPEG is damaged";
+/// A JPEG whose colours are not red, green and blue once read.
+pub const JPEG_KIND: &str = "this kind of JPEG is not read";
+
 /// What a file was read as.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Read {
@@ -60,16 +76,13 @@ pub struct Read {
 /// [`LONGEST`] a side.
 pub fn read(bytes: &[u8]) -> Result<Read, String> {
     if bytes.len() > MOST_BYTES {
-        return Err(format!(
-            "the file is {} MiB, more than the {} MiB a picture file may be",
-            bytes.len() >> 20,
-            MOST_BYTES >> 20
-        ));
+        return Err(TOO_LARGE.into());
     }
     let (format, width, height, rgba, orientation) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        let (w, h) = crate::png::size(bytes).ok_or("the PNG file is cut short")?;
+        let (w, h) = crate::png::size(bytes).ok_or(PNG_DAMAGED)?;
         within(w, h)?;
-        let (w, h, mut picture) = crate::png::read_picture_of(bytes, MOST_PIXELS)?;
+        let (w, h, mut picture) =
+            crate::png::read_picture_of(bytes, MOST_PIXELS).map_err(png_why)?;
         picture.drain(..crate::sandbox::PICTURE_HEAD);
         let orientation = crate::png::exif(bytes).map_or(1, orientation);
         ("PNG", w, h, Pixels::Rgba(picture), orientation)
@@ -77,7 +90,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
         let (w, h, rgb, orientation) = jpeg(bytes)?;
         ("JPEG", w, h, Pixels::Rgb(rgb), orientation)
     } else {
-        return Err("it is not a PNG or JPEG file".to_string());
+        return Err(NOT_A_PICTURE.into());
     };
     let mut said = format!("{format} {width}x{height}");
     if orientation != 1 {
@@ -105,19 +118,34 @@ pub fn read(bytes: &[u8]) -> Result<Read, String> {
     })
 }
 
-/// A file's size held to the limits, from its header.
+/// A file's size held to the limits, from its header. A header that says
+/// no pixels is a damaged file, of a kind the caller names.
 fn within(width: u32, height: u32) -> Result<(), String> {
     if width == 0 || height == 0 {
-        return Err(format!("the file says it is {width} by {height} pixels"));
+        return Err("this picture is damaged".into());
     }
     if width > MOST_SIDE || height > MOST_SIDE || width as u64 * height as u64 > MOST_PIXELS {
-        return Err(format!(
-            "the file is {width} by {height} pixels, more than a picture file may be \
-             ({MOST_SIDE} a side, {} million in all)",
-            MOST_PIXELS / 1_000_000
-        ));
+        return Err(TOO_LARGE.into());
     }
     Ok(())
+}
+
+/// The PNG reader's reason (`png.rs`, also read for what a kind makes, in
+/// its own words) as a person is told it.
+fn png_why(why: String) -> String {
+    // Only a size refused is "too large"; a chunk that is not read (an
+    // unknown critical one) is a kind of PNG this reader does not take.
+    if why.starts_with("a PNG of ") && why.ends_with(" is not read here") {
+        TOO_LARGE.into()
+    } else if why.contains("interlaced")
+        || why.contains("bits")
+        || why.contains("colour type")
+        || why.contains("is not read here")
+    {
+        PNG_KIND.into()
+    } else {
+        PNG_DAMAGED.into()
+    }
 }
 
 /// A JPEG file's width, height, pixels (three bytes each) and orientation.
@@ -133,17 +161,15 @@ fn jpeg(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>, u8), String> {
         .set_strict_mode(true)
         .jpeg_set_out_colorspace(ColorSpace::RGB);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
-    let damaged = |e: zune_jpeg::errors::DecodeErrors| format!("the JPEG file cannot be read: {e}");
+    let damaged = |_: zune_jpeg::errors::DecodeErrors| JPEG_DAMAGED.to_string();
     decoder.decode_headers().map_err(damaged)?;
-    let info = decoder.info().ok_or("the JPEG file has no header")?;
+    let info = decoder.info().ok_or(JPEG_DAMAGED)?;
     let (width, height) = (info.width as u32, info.height as u32);
     within(width, height)?;
     let orientation = decoder.exif().map_or(1, |exif| orientation(exif));
-    let size = decoder
-        .output_buffer_size()
-        .ok_or("the JPEG file has no header")?;
+    let size = decoder.output_buffer_size().ok_or(JPEG_DAMAGED)?;
     if size != width as usize * height as usize * 3 {
-        return Err("the JPEG file's colours cannot be read as red, green and blue".into());
+        return Err(JPEG_KIND.into());
     }
     let mut rgb = vec![0; size];
     decoder.decode_into(&mut rgb).map_err(damaged)?;
@@ -473,14 +499,12 @@ mod tests {
     #[test]
     fn what_is_not_a_picture_file_is_refused_in_one_line() {
         let why = read(b"GIF89a....").unwrap_err();
-        assert_eq!(why, "it is not a PNG or JPEG file");
+        assert_eq!(why, NOT_A_PICTURE);
         assert!(read(&[]).is_err());
         assert!(read(&[0xff, 0xd8, 0xff]).is_err());
         assert!(within(0, 5).is_err());
         assert!(within(65_536, 1).is_err());
-        assert!(within(9000, 9000)
-            .unwrap_err()
-            .contains("more than a picture file may be"));
+        assert_eq!(within(9000, 9000).unwrap_err(), TOO_LARGE);
         assert!(within(65_535, 1000).is_ok());
         // An 8K square texture is read (and made smaller); one more row is
         // not.
@@ -602,7 +626,7 @@ mod tests {
     fn a_file_cut_short_damaged_or_too_large_is_refused_and_never_half_read() {
         for cut in [3, 20, BASELINE.len() / 2, BASELINE.len() - 12] {
             let why = read(&BASELINE[..cut]).unwrap_err();
-            assert!(why.starts_with("the JPEG file"), "{cut}: {why}");
+            assert_eq!(why, JPEG_DAMAGED, "{cut}");
         }
         for cut in [PROGRESSIVE.len() / 2, PROGRESSIVE.len() - 8] {
             assert!(read(&PROGRESSIVE[..cut]).is_err(), "{cut}");
@@ -617,7 +641,7 @@ mod tests {
         let mut huge = BASELINE.to_vec();
         huge[sof + 5..sof + 9].copy_from_slice(&[0xfd, 0xe8, 0xfd, 0xe8]);
         let why = read(&huge).unwrap_err();
-        assert!(why.contains("65000 by 65000"), "{why}");
+        assert_eq!(why, TOO_LARGE);
         let mut none = BASELINE.to_vec();
         none[sof + 5..sof + 7].copy_from_slice(&[0, 0]);
         assert!(read(&none).is_err());
@@ -641,9 +665,55 @@ mod tests {
         // A PNG that says it is larger than a picture file may be.
         let mut big = crate::png::encode(1, 1, &[0, 0, 0, 255]);
         big[16..24].copy_from_slice(&[0, 1, 0, 0, 0, 1, 0, 0]);
-        assert!(read(&big)
-            .unwrap_err()
-            .contains("more than a picture file may be"));
+        assert_eq!(read(&big).unwrap_err(), TOO_LARGE);
+    }
+
+    #[test]
+    fn a_reason_is_a_few_words_a_person_reads_never_the_decoders() {
+        let png = crate::png::encode(2, 2, &[255; 16]);
+        // Cut short, a chunk damaged, interlaced, a header of no pixels.
+        assert_eq!(read(&png[..20]).unwrap_err(), PNG_DAMAGED);
+        let mut chunk = png.clone();
+        let at = chunk.len() - 20;
+        chunk[at] ^= 0x55;
+        assert_eq!(read(&chunk).unwrap_err(), PNG_DAMAGED);
+        let mut interlaced = png.clone();
+        interlaced[28] = 1;
+        let crc = crate::png::crc(b"IHDR", &interlaced[16..29]);
+        interlaced[29..33].copy_from_slice(&crc.to_be_bytes());
+        assert_eq!(read(&interlaced).unwrap_err(), PNG_KIND);
+        let mut empty = png.clone();
+        empty[16..24].copy_from_slice(&[0; 8]);
+        let crc = crate::png::crc(b"IHDR", &empty[16..29]);
+        empty[29..33].copy_from_slice(&crc.to_be_bytes());
+        assert_eq!(read(&empty).unwrap_err(), "this picture is damaged");
+        // A small PNG with a critical chunk the reader does not know is a
+        // kind not read, never "too large"; a size refused still is.
+        let mut unknown = png[..png.len() - 12].to_vec();
+        unknown.extend_from_slice(&1u32.to_be_bytes());
+        unknown.extend_from_slice(b"ZZZZ\0");
+        unknown.extend_from_slice(&crate::png::crc(b"ZZZZ", b"\0").to_be_bytes());
+        unknown.extend_from_slice(&png[png.len() - 12..]);
+        assert_eq!(read(&unknown).unwrap_err(), PNG_KIND);
+        assert_eq!(
+            png_why("a PNG of 70000 by 70000 is not read here".into()),
+            TOO_LARGE
+        );
+        assert_eq!(
+            read(&BASELINE[..BASELINE.len() / 2]).unwrap_err(),
+            JPEG_DAMAGED
+        );
+        assert_eq!(read(b"GIF89a").unwrap_err(), NOT_A_PICTURE);
+        for why in [
+            TOO_LARGE,
+            NOT_A_PICTURE,
+            PNG_DAMAGED,
+            PNG_KIND,
+            JPEG_DAMAGED,
+            JPEG_KIND,
+        ] {
+            assert!(why.len() <= 32 && !why.contains(':'), "{why}");
+        }
     }
 
     #[test]

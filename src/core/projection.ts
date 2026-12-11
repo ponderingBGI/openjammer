@@ -275,8 +275,8 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
     // A control kind gives numbers and triggers: the transport's `phase` is a
     // stream, but it is a clock to follow, not a sound to hear.
     if (kind.id.startsWith('ctl.')) return 'utility';
-    // A generator is a Picture; `picture.out` and the other picture kinds stay utilities.
-    if (generatorOf(kind)) return 'picture';
+    // A generator is a Picture, and so is a photo: their cards show no chip. `picture.out` and the other picture kinds stay utilities.
+    if (generatorOf(kind) || kind.id === 'picture.file') return 'picture';
     const streamIn = kind.in.some((p) => p.flow === 'stream');
     const streamOut = kind.out.some((p) => p.flow === 'stream');
     if (kind.converts) return 'routing';
@@ -292,6 +292,7 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'keys.in': 'Keys in',
     'midi.in': 'MIDI in',
     'picture.out': 'Picture out',
+    'picture.file': 'Photo',
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
@@ -381,23 +382,41 @@ function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
 
 /**
  * About how big the Picture card draws (`CorePictureCard.tsx`): a square
- * frame 296 px wide, the words and Make, the shapes and More, and above the
- * frame the sockets of the reference pictures and of what a wire drives. The
- * picture's own sockets (`picture`, `said`) sit on the frame's right edge and
- * take no row.
+ * frame 296 px wide, the takes strip under it for a job, the row of
+ * reference slots when the kind takes pictures, the words and Make, the
+ * shapes and More, and above the frame the sockets of what a wire drives
+ * other than a reference (a reference's socket is its slot). The picture's
+ * own sockets (`picture`, `said`) sit on the frame's right edge and take no
+ * row. The takes strip shows from a node's second take on; it is counted
+ * here for every job, so a card laid out before its takes is not covered
+ * when they come.
  */
 function pictureCardSize(kind: Kind, wired: readonly string[]): { width: number; height: number } {
     const generator = generatorOf(kind)!;
-    const sockets = generator.images.length + wired.filter((port) => !generator.images.some((image) => image.name === port)).length;
+    const isImage = (port: string) => generator.images.some((image) => image.name === port);
+    const sockets = wired.filter((port) => !isImage(port)).length;
     // A row of sockets is 32 px a socket, and the 12 px gap under it.
     const socketRows = sockets ? 32 * sockets + 12 : 0;
-    return { width: 320, height: 40 + Math.round(296 / shapeRatio('square')) + 40 + 36 + socketRows + 22 * wired.length + 24 };
+    const slots = generator.images.length ? PICTURE_SLOT_ROW : 0;
+    const takes = generator.job ? PICTURE_TAKES_ROW : 0;
+    return { width: 326, height: 40 + Math.round(296 / shapeRatio('square')) + takes + slots + 40 + 36 + socketRows + 22 * sockets + 25 };
 }
 
-function sizeOf(model: CoreModel, id: string): { width: number; height: number } {
-    const node = model.patch.nodes.get(id);
-    const face = node ? faceForKind(node.kind) : undefined;
-    const kind = node ? model.kinds.get(node.kind) : undefined;
+/** The height the row of reference slots adds to the Picture card: a 32 px slot and the 8 px gap. */
+export const PICTURE_SLOT_ROW = 40;
+/** The height the takes strip adds to the Picture card: 40 px thumbnails (the ring drawn in the strip's own margin) and the 8 px gap. */
+export const PICTURE_TAKES_ROW = 48;
+/** A photo's card (`CorePhotoCard.tsx`), as drawn: a square frame 176 px wide in its card, under the header. */
+export const PHOTO_CARD = { width: 206, height: 241 } as const;
+
+/**
+ * About how big a node of a kind is drawn: the size the page's own layout
+ * uses, and the Picture card when it puts a photo beside itself. `id` is the
+ * node, when it is in the patch (what is wired into it can add rows).
+ */
+export function nodeSize(model: CoreModel, kindId: string, id?: string): { width: number; height: number } {
+    const face = faceForKind(kindId);
+    const kind = model.kinds.get(kindId);
     // A group is drawn as a container card.
     if (kind?.patch && kind.id.startsWith('group.')) {
         const dims = getNodeDefinition('container').dimensions;
@@ -407,14 +426,21 @@ function sizeOf(model: CoreModel, id: string): { width: number; height: number }
         const dims = getNodeDefinition(face.type).dimensions;
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
-    if (generatorOf(kind)) return pictureCardSize(kind!, Object.keys(drivenInputs(model, id)));
-    const live = liveFaceOf(kind, node?.kind);
+    const wired = id ? Object.keys(drivenInputs(model, id)) : [];
+    if (generatorOf(kind)) return pictureCardSize(kind!, wired);
+    if (kindId === 'picture.file') return { ...PHOTO_CARD };
+    const live = liveFaceOf(kind, kindId);
     // The dial panel lays its dials in one row, about 78 px each.
     const dials = kind ? Math.min(6, kind.in.filter(isNumberInput).length) : 0;
     return {
         width: Math.max(live?.width ?? 200, 32 + 78 * dials),
-        height: (kind ? genericHeight(kind, Object.keys(drivenInputs(model, id))) : 120) + (live?.extraHeight ?? 0),
+        height: (kind ? genericHeight(kind, wired) : 120) + (live?.extraHeight ?? 0),
     };
+}
+
+function sizeOf(model: CoreModel, id: string): { width: number; height: number } {
+    const node = model.patch.nodes.get(id);
+    return node ? nodeSize(model, node.kind, id) : { width: 200, height: 120 };
 }
 
 function placeOf(layout: CoreDoc, id: string): Position | undefined {
