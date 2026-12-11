@@ -180,12 +180,18 @@ export async function songBound(page: Page): Promise<boolean> {
  * written; the spec then waits until the core has bound every track, so the
  * arrangement it reads is the one the core holds.
  */
-export async function loadCoreFixture(page: Page, name: 'denseEdit' | 'firstLight' | 'hundredTracks' | 'pathological'): Promise<void> {
+export async function loadCoreFixture(
+    page: Page,
+    name: 'denseEdit' | 'firstLight' | 'hundredTracks' | 'pathological',
+    options: { bound?: boolean } = {},
+): Promise<void> {
     await bootCore(page);
     await page.evaluate((fixture) => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture(fixture), name);
     await showArrangement(page);
     await expect(page.locator('.arrangement-track')).not.toHaveCount(0);
-    await expect.poll(() => songBound(page), { timeout: 30_000 }).toBe(true);
+    // `bound: false` is for a spec about the page alone, on a song too large for the
+    // engine in a page to build in time (`hundredTracks` takes it minutes).
+    if (options.bound !== false) await expect.poll(() => songBound(page), { timeout: 30_000 }).toBe(true);
 }
 
 /**
