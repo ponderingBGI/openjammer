@@ -4,11 +4,11 @@
  */
 
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CoreOutputs } from '../../components/Nodes/CoreOutputs';
 import { readout } from '../readout';
 import { useCoreRuntime } from '../coreRuntime';
-import { CoreValueHub } from '../coreValues';
+import { CoreValueHub, WATCH_RETRIES, WATCH_RETRY_MS } from '../coreValues';
 import type { KindPort } from '../protocol';
 
 class FakeSession {
@@ -19,8 +19,11 @@ class FakeSession {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
     }
+    /** Outputs whose watch the engine refuses, as one of a node that does not run yet. */
+    refuse = new Set<string>();
     async watch(ref: string) {
         this.asked.push(`watch ${ref}`);
+        if (this.refuse.has(ref)) return { ok: false, lines: [], reasons: [`there is no node '${ref.split('.')[0]}' that runs`] };
         return { ok: true, lines: [], reasons: [] };
     }
     async unwatch(ref: string) {
@@ -43,6 +46,7 @@ const hubOf = (session: FakeSession, schedule: (flush: () => void) => void) =>
     new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], schedule);
 
 afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     useCoreRuntime.setState({ hub: null });
 });
@@ -60,6 +64,61 @@ describe('CoreValueHub', () => {
         frame.run();
         expect(seen).toEqual(['49']);
         expect(hub.stats).toMatchObject({ lines: 51, flushes: 1, delivered: 1 });
+    });
+
+    it('asks again for a watch the engine refused while something still listens, until it is taken', async () => {
+        vi.useFakeTimers();
+        const session = new FakeSession();
+        const frame = frames();
+        const hub = hubOf(session, frame.schedule);
+        // The transport is in the patch, and runs from the engine's next block.
+        session.refuse.add('transport.bar_number');
+        const seen: Array<string | undefined> = [];
+        hub.subscribe('transport.bar_number', (value) => seen.push(value));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(session.asked).toEqual(['watch transport.bar_number']);
+        await vi.advanceTimersByTimeAsync(WATCH_RETRY_MS);
+        expect(session.asked).toEqual(['watch transport.bar_number', 'watch transport.bar_number']);
+        session.refuse.clear();
+        // The next wait is twice as long; then it is taken, and asked no more.
+        await vi.advanceTimersByTimeAsync(WATCH_RETRY_MS * 2);
+        expect(session.asked).toHaveLength(3);
+        await vi.advanceTimersByTimeAsync(WATCH_RETRY_MS * 100);
+        expect(session.asked).toHaveLength(3);
+        session.say('transport.bar_number', '2');
+        frame.run();
+        expect(seen).toEqual(['2']);
+    });
+
+    it('stops asking for a refused watch once nothing listens, and after a few tries', async () => {
+        vi.useFakeTimers();
+        const session = new FakeSession();
+        const frame = frames();
+        const hub = hubOf(session, frame.schedule);
+        session.refuse.add('gone.value');
+        session.refuse.add('never.value');
+        const off = hub.subscribe('gone.value', () => {});
+        hub.subscribe('never.value', () => {});
+        await vi.advanceTimersByTimeAsync(0);
+        off();
+        frame.run();
+        await vi.advanceTimersByTimeAsync(WATCH_RETRY_MS * 2 ** (WATCH_RETRIES + 2));
+        // The one let go: asked once, then let go. The one refused for good: asked once and WATCH_RETRIES times more.
+        expect(session.asked.filter((line) => line === 'watch gone.value')).toHaveLength(1);
+        expect(session.asked.filter((line) => line === 'watch never.value')).toHaveLength(1 + WATCH_RETRIES);
+        hub.detach();
+    });
+
+    it('asks nothing again once detached', async () => {
+        vi.useFakeTimers();
+        const session = new FakeSession();
+        const hub = hubOf(session, frames().schedule);
+        session.refuse.add('lfo.value');
+        hub.subscribe('lfo.value', () => {});
+        await vi.advanceTimersByTimeAsync(0);
+        hub.detach();
+        await vi.advanceTimersByTimeAsync(WATCH_RETRY_MS * 2 ** WATCH_RETRIES);
+        expect(session.asked).toEqual(['watch lfo.value']);
     });
 
     it('watches an output once while anything shows it, and lets it go a frame after the last', () => {
