@@ -32,11 +32,12 @@ cpal = { version = "0.18.1", optional = true }
 # headers (libasound2-dev) to build, so it is off by default. MIT.
 midir = { version = "0.11.2", optional = true }
 
-# Ends a worker with the programs it started: a job that is stopped stops
-# whole, not only the program the engine started. Already in the tree
-# (wasmtime uses it); its safe calls keep this crate free of unsafe code.
+# Ends a worker with the programs it started (its process group), and asks
+# a worker to stop when the engine ends: a job that is stopped stops whole,
+# not only the program the engine started. Already in the tree (wasmtime
+# uses it); its safe calls keep this crate free of unsafe code.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
 # Ctrl-C and SIGTERM end `oj make` and `oj serve` cleanly, workers first,
 # instead of leaving them running. A safe flag set from the handler.
 signal-hook = { version = "0.3", default-features = false }

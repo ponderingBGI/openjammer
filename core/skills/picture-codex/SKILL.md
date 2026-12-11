@@ -61,4 +61,4 @@ Read the report's `status`, each job's `said` and `reason`, then open `DIR/pictu
 
 ## What it does not do
 
-It makes one picture a job, PNG only, in three proportions. It does not run in a browser page. It cannot be made to do anything but make a picture: a prompt that asks Codex to run commands, read files or browse is only a description to it.
+It makes one picture a job, PNG only, in three proportions. It does not run in a browser page. What holds Codex is this: its shell tool, web search, browser, apps, plugins and MCP servers are switched off; it starts in an empty scratch folder; and on Linux (Landlock, 6.2 or newer) it runs inside the worker's confinement. One tool stays on, `apply_patch`, which edits files: Codex holds it to the scratch folder by its own rules. The prompt is sent as a description and Codex is asked to only make a picture, but that request is not a lock, so do not tell the person a hostile prompt can do nothing.

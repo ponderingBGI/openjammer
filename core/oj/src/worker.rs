@@ -126,7 +126,8 @@ pub struct Program {
     pub file: PathBuf,
     /// The program that runs it when it is a script: its name and file.
     pub runner: Option<(String, PathBuf)>,
-    /// The folders the worker may read for it.
+    /// The folders the worker may read for it. When a program lies right in
+    /// the root or the home folder, it is that one file instead.
     pub folders: Vec<PathBuf>,
 }
 
@@ -136,10 +137,11 @@ impl Program {
     pub fn find(name: &str, path: Option<&std::ffi::OsStr>) -> Option<Program> {
         let found = on_path(name, path)?;
         let file = std::fs::canonicalize(&found).ok()?;
-        let mut folders = vec![install_folder(&file)];
+        let home = home_folder(std::env::var_os("HOME"));
+        let mut folders = vec![install_folder(&file, home.as_deref())];
         let runner = runner_of(&file, path);
         if let Some((_, runner)) = &runner {
-            let folder = install_folder(runner);
+            let folder = install_folder(runner, home.as_deref());
             if !folders.contains(&folder) {
                 folders.push(folder);
             }
@@ -185,27 +187,39 @@ fn runnable(file: &Path) -> bool {
 ///   alone: `~/.cargo` and `~/.local` hold more than programs.
 /// - Otherwise it is the program's own folder.
 ///
-/// The root and the home folder are never an install folder: a program in
-/// `/bin` or `~/bin` is given that folder alone.
-fn install_folder(file: &Path) -> PathBuf {
-    let own = file.parent().unwrap_or(file).to_path_buf();
+/// `file` has its links followed, and `home` is the home folder in the same
+/// form ([`home_folder`]). The root, the home folder and a folder that holds
+/// it are never opened: a program in `/bin` or `~/bin` is given that folder
+/// alone, and one that lies right in `/` or `~` is given its one file.
+fn install_folder(file: &Path, home: Option<&Path>) -> PathBuf {
+    let forbidden = |dir: &Path| dir.parent().is_none() || home.is_some_and(|h| h.starts_with(dir));
+    let own = file.parent().unwrap_or(file);
     let node = file
         .ancestors()
         .filter(|dir| dir.file_name().is_some_and(|n| n == "node_modules"))
         .last();
-    let above_bin = own
-        .file_name()
-        .filter(|n| *n == "bin")
-        .and_then(|_| own.parent());
-    let home = std::env::var_os("HOME").map(PathBuf::from);
     // Inside the home folder, the folder above `bin` holds more than the
     // program: `~/.cargo` has the registry's sign-in and `~/.local` the
     // person's data. There the `bin` folder alone is opened.
-    let above_bin = above_bin.filter(|dir| !home.as_deref().is_some_and(|h| dir.starts_with(h)));
-    match node.or(above_bin) {
-        Some(dir) if dir.parent().is_some() && Some(dir) != home.as_deref() => dir.to_path_buf(),
-        _ => own,
-    }
+    let above_bin = own
+        .file_name()
+        .filter(|n| *n == "bin")
+        .and_then(|_| own.parent())
+        .filter(|dir| !home.is_some_and(|h| dir.starts_with(h)));
+    [node, above_bin, Some(own)]
+        .into_iter()
+        .flatten()
+        .find(|dir| !forbidden(dir))
+        .unwrap_or(file)
+        .to_path_buf()
+}
+
+/// The home folder from `HOME`'s value, with its links followed, so that it
+/// compares with the real file of a program. A home folder that cannot be
+/// resolved is taken as it is written.
+fn home_folder(home: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let home = PathBuf::from(home.filter(|h| !h.is_empty())?);
+    Some(std::fs::canonicalize(&home).unwrap_or(home))
 }
 
 /// The program named on a script's first line (`#!/usr/bin/env node` or
@@ -231,6 +245,7 @@ fn runner_of(file: &Path, path: Option<&std::ffi::OsStr>) -> Option<(String, Pat
 
 /// Whether a folder on the person's path is one of the system's, which a
 /// worker that names its programs keeps on its own path.
+#[cfg(unix)]
 fn system_folder(dir: &Path) -> bool {
     ["/usr", "/bin", "/sbin", "/nix/store", "/run/current-system"]
         .iter()
@@ -241,12 +256,10 @@ fn system_folder(dir: &Path) -> bool {
 /// folder that holds a link to each of them and to what runs them, then the
 /// system's folders of the person's path. A program it did not name is not
 /// on it, unless the system has it.
+#[cfg(unix)]
 fn worker_path(scratch: &Path, programs: &[Program]) -> Result<std::ffi::OsString, String> {
     let own = scratch.join("programs");
     std::fs::create_dir_all(&own).map_err(|e| format!("cannot create {}: {e}", own.display()))?;
-    #[cfg(not(unix))]
-    let _ = programs;
-    #[cfg(unix)]
     for program in programs {
         let runner = program.runner.iter().map(|(n, f)| (n.as_str(), f));
         for (name, file) in std::iter::once((program.name.as_str(), &program.file)).chain(runner) {
@@ -262,6 +275,57 @@ fn worker_path(scratch: &Path, programs: &[Program]) -> Result<std::ffi::OsStrin
         .unwrap_or_default();
     let folders = std::iter::once(own).chain(system.into_iter().filter(|d| system_folder(d)));
     std::env::join_paths(folders).map_err(|e| format!("cannot make the worker's path: {e}"))
+}
+
+/// Elsewhere a worker is not confined, so a path of its own would hold
+/// nothing back: it keeps the person's path, where its programs are found
+/// as they are in a terminal (`codex.cmd` too).
+#[cfg(not(unix))]
+fn worker_path(_: &Path, _: &[Program]) -> Result<std::ffi::OsString, String> {
+    Ok(std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// How long a worker that is ended has to end what it started, after it is
+/// told to stop (`SIGTERM`) and before everything left of it is killed.
+const GRACE: Duration = Duration::from_secs(3);
+
+/// Start a worker's command from one thread that lasts as long as the
+/// engine. A confined worker asks the system to tell it to stop when the
+/// thread that started it ends (Linux's parent-death signal), and that is
+/// meant to be when the engine ends, not when a thread that ran a job does.
+fn spawn(mut command: Command) -> std::io::Result<Child> {
+    type Ask = (Command, std::sync::mpsc::Sender<std::io::Result<Child>>);
+    type Starter = std::sync::Mutex<std::sync::mpsc::Sender<Ask>>;
+    static STARTER: std::sync::OnceLock<Option<Starter>> = std::sync::OnceLock::new();
+    let starter = STARTER.get_or_init(|| {
+        let (ask, asked) = channel::<Ask>();
+        std::thread::Builder::new()
+            .name("oj-worker-starter".to_string())
+            .spawn(move || {
+                for (mut command, answer) in asked {
+                    let _ = answer.send(command.spawn());
+                }
+            })
+            .ok()
+            .map(|_| std::sync::Mutex::new(ask))
+    });
+    if let Some(starter) = starter {
+        let (answer, answered) = channel();
+        let sent = starter
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send((command, answer));
+        match sent {
+            Ok(()) => {
+                return answered
+                    .recv()
+                    .unwrap_or_else(|_| Err(std::io::Error::other("the worker starter stopped")))
+            }
+            Err(back) => command = back.0 .0,
+        }
+    }
+    // No thread could be made for it: started from this one.
+    command.spawn()
 }
 
 /// One value on its way to or from a worker.
@@ -282,10 +346,6 @@ const LINE: usize = 4096;
 
 /// The most letters a word beside a `progress` line may have.
 pub const PROGRESS_WORD: usize = 16;
-
-/// How long a worker that is ended is given to end the programs it started
-/// before it and they are killed.
-const GRACE: Duration = Duration::from_secs(3);
 
 enum Reply {
     Progress(f32, Option<String>),
@@ -345,7 +405,7 @@ impl Worker {
             .iter()
             .filter_map(|name| Program::find(name, person.as_deref()))
             .collect();
-        let path = match allowed.programs.is_empty() {
+        let path = match allowed.programs.is_empty() || cfg!(not(unix)) {
             true => person.clone(),
             false => Some(worker_path(&scratch, &programs).inspect_err(|_| {
                 let _ = std::fs::remove_dir_all(&scratch);
@@ -385,6 +445,9 @@ impl Worker {
                 // program only when its kind asked for it.
                 let must = std::env::var_os(crate::confine::REQUIRE).is_some();
                 run.arg(if must { "must" } else { "may" });
+                // The helper asks to be told to stop when the engine ends,
+                // unless the engine has already ended by then.
+                run.arg("--parent").arg(std::process::id().to_string());
                 for (flag, paths) in [("--read", &read), ("--write", &allowed.write)] {
                     for path in paths {
                         run.arg(flag).arg(path);
@@ -395,11 +458,6 @@ impl Worker {
             }
             None => Command::new(&program),
         };
-        // The worker leads a process group of its own, so that ending it
-        // ends the programs it started too, and a Ctrl-C in the terminal
-        // reaches the engine, which ends its workers, and not them.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut run, 0);
         run.args(arguments)
             .current_dir(dir)
             .env_clear()
@@ -419,9 +477,15 @@ impl Worker {
                 run.env(name, value);
             }
         }
-        let mut child = run
-            .spawn()
-            .map_err(|e| format!("cannot start {}: {e}", program.display()))?;
+        // The worker leads a process group of its own, which every program
+        // it starts joins unless it leaves it, so that ending the worker
+        // ends them too (see `Worker::end`), and a Ctrl-C in the terminal
+        // reaches the engine, which ends its workers, and not them. The
+        // helper keeps the group when it becomes the program.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut run, 0);
+        let mut child =
+            spawn(run).map_err(|e| format!("cannot start {}: {e}", program.display()))?;
         let mut stdin = child.stdin.take().ok_or("the worker has no input")?;
         let stdout = child.stdout.take().ok_or("the worker has no output")?;
         // The worker waits when it says more than the engine has read, so
@@ -547,49 +611,123 @@ impl Worker {
     }
 
     fn let_go(&mut self) {
+        #[cfg_attr(unix, allow(unused_mut))]
         let Some(mut child) = self.child.take() else {
             return;
         };
         let scratch = std::mem::take(&mut self.scratch);
-        #[cfg(unix)]
-        let group = rustix::process::Pid::from_child(&child);
-        #[cfg(unix)]
-        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
+        // Elsewhere there are no groups to tell: the worker alone is killed.
         #[cfg(not(unix))]
         let _ = child.kill();
-        // Most workers end at once: then nothing is left to see to.
-        let quick = Instant::now() + Duration::from_millis(100);
-        while Instant::now() < quick {
-            if let Ok(Some(_)) = child.try_wait() {
-                #[cfg(unix)]
-                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-                if !scratch.as_os_str().is_empty() {
-                    let _ = std::fs::remove_dir_all(&scratch);
-                }
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        #[cfg(unix)]
+        let _ = rustix::process::kill_process_group(
+            rustix::process::Pid::from_child(&child),
+            rustix::process::Signal::TERM,
+        );
         ENDING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        std::thread::spawn(move || {
-            let until = Instant::now() + GRACE;
-            while Instant::now() < until {
-                if let Ok(Some(_)) = child.try_wait() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
+        let ending = Ending {
+            child,
+            scratch,
+            until: Instant::now() + GRACE,
+        };
+        // Seen to by the thread that ends workers, so that the engine never
+        // waits here; where no such thread could be made, here.
+        let sent = match ender() {
+            Some(ender) => ender.send(ending).map_err(|e| e.0),
+            None => Err(ending),
+        };
+        if let Err(mut ending) = sent {
+            while !ending.over() && Instant::now() < ending.until {
+                std::thread::sleep(Duration::from_millis(10));
             }
-            // What is left of the group, the worker's programs too, is killed.
-            #[cfg(unix)]
-            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-            let _ = child.kill();
-            let _ = child.wait();
-            if !scratch.as_os_str().is_empty() {
-                let _ = std::fs::remove_dir_all(&scratch);
-            }
-            ENDING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        });
+            ending.finish();
+        }
     }
+}
+
+/// A worker that was told to stop, and when what is left of it is killed.
+struct Ending {
+    child: Child,
+    scratch: PathBuf,
+    until: Instant,
+}
+
+impl Ending {
+    /// Whether the worker has ended. It is not reaped here, so its number
+    /// cannot be given to another process, and so to another group, before
+    /// its group is killed in [`Ending::finish`].
+    fn over(&mut self) -> bool {
+        #[cfg(unix)]
+        {
+            use rustix::process::{waitid, Pid, WaitId, WaitIdOptions};
+            let ended = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+            !matches!(
+                waitid(WaitId::Pid(Pid::from_child(&self.child)), ended),
+                Ok(None)
+            )
+        }
+        #[cfg(not(unix))]
+        {
+            !matches!(self.child.try_wait(), Ok(None))
+        }
+    }
+
+    /// Kill whatever is left of the worker's group, the programs it started
+    /// too, reap the worker and remove its scratch folder.
+    fn finish(mut self) {
+        #[cfg(unix)]
+        let _ = rustix::process::kill_process_group(
+            rustix::process::Pid::from_child(&self.child),
+            rustix::process::Signal::KILL,
+        );
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if !self.scratch.as_os_str().is_empty() {
+            let _ = std::fs::remove_dir_all(&self.scratch);
+        }
+        ENDING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The one thread that sees to the workers that were ended: each is given
+/// [`GRACE`] from when it was told to stop, and the thread waits for none
+/// of them in turn, so two workers ended together are both killed after
+/// their grace, not one after the other.
+fn ender() -> Option<&'static std::sync::mpsc::Sender<Ending>> {
+    static ENDER: std::sync::OnceLock<Option<std::sync::mpsc::Sender<Ending>>> =
+        std::sync::OnceLock::new();
+    ENDER
+        .get_or_init(|| {
+            let (send, asked) = channel::<Ending>();
+            std::thread::Builder::new()
+                .name("oj-worker-ender".to_string())
+                .spawn(move || {
+                    let mut ending: Vec<Ending> = Vec::new();
+                    loop {
+                        let next = match ending.is_empty() {
+                            true => asked.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                            false => asked.recv_timeout(Duration::from_millis(10)),
+                        };
+                        match next {
+                            Ok(one) => ending.push(one),
+                            Err(RecvTimeoutError::Timeout) => {}
+                            Err(RecvTimeoutError::Disconnected) => return,
+                        }
+                        let now = Instant::now();
+                        let mut at = 0;
+                        while at < ending.len() {
+                            if ending[at].over() || now >= ending[at].until {
+                                ending.swap_remove(at).finish();
+                            } else {
+                                at += 1;
+                            }
+                        }
+                    }
+                })
+                .ok()
+                .map(|_| send)
+        })
+        .as_ref()
 }
 
 /// How many ended workers are still being seen to.
@@ -606,6 +744,10 @@ pub fn settle() {
 }
 
 impl Drop for Worker {
+    /// Ending a worker ends everything it started: its process group is told
+    /// to stop, the worker has [`GRACE`] to end the programs it put in groups
+    /// of their own (as `picture.codex` does with Codex), and then whatever
+    /// is left of its group is killed. Nothing here waits for it.
     fn drop(&mut self) {
         self.let_go();
     }
@@ -684,7 +826,8 @@ mod tests {
 
     #[test]
     fn a_program_is_read_from_the_folder_it_was_installed_in() {
-        let folder = |file: &str| install_folder(Path::new(file));
+        let home = Path::new("/home/a");
+        let folder = |file: &str| install_folder(Path::new(file), Some(home));
         // A Node package loads its parts from beside it.
         assert_eq!(
             folder("/home/a/.bun/install/global/node_modules/@openai/codex/bin/codex.js"),
@@ -700,20 +843,61 @@ mod tests {
             folder("/opt/homebrew/bin/codex"),
             Path::new("/opt/homebrew")
         );
-        // Never the root.
-        assert_eq!(folder("/bin/codex"), Path::new("/bin"));
         assert_eq!(folder("/opt/codex/codex"), Path::new("/opt/codex"));
-        // Never the home folder.
-        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-            let file = home.join("bin/codex");
-            assert_eq!(install_folder(&file), home.join("bin"));
-            // Nor what lies beside a bin folder inside it: `~/.cargo` holds
-            // a sign-in, `~/.local` the person's data.
-            for inside in [".cargo/bin", ".local/bin"] {
-                let file = home.join(inside).join("codex");
-                assert_eq!(install_folder(&file), home.join(inside));
-            }
+        // Never the root: a bin folder right under it alone, and a program
+        // right in it is its one file.
+        assert_eq!(folder("/bin/codex"), Path::new("/bin"));
+        assert_eq!(folder("/codex"), Path::new("/codex"));
+        // Never the home folder, nor a folder that holds it.
+        assert_eq!(folder("/home/a/bin/codex"), Path::new("/home/a/bin"));
+        assert_eq!(folder("/home/a/codex"), Path::new("/home/a/codex"));
+        assert_eq!(folder("/home/codex"), Path::new("/home/codex"));
+        assert_eq!(folder("/home/bin/codex"), Path::new("/home/bin"));
+        // Nor what lies beside a bin folder inside it: `~/.cargo` holds a
+        // sign-in, `~/.local` the person's data.
+        for inside in [".cargo/bin", ".local/bin"] {
+            let file = home.join(inside).join("codex");
+            assert_eq!(install_folder(&file, Some(home)), home.join(inside));
         }
+        // Without a home folder, only the root is held back.
+        assert_eq!(
+            install_folder(Path::new("/home/a/bin/codex"), None),
+            Path::new("/home/a")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_home_folder_is_compared_as_the_folder_it_is() {
+        // A program's file has its links followed, so the home folder is
+        // too: `HOME=/tmp/link` to `/tmp/real` holds back `/tmp/real`.
+        let scratch = std::env::temp_dir().join(format!("oj-home-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let real = scratch.join("real");
+        std::fs::create_dir_all(real.join(".local/bin")).unwrap();
+        std::fs::create_dir_all(real.join("bin")).unwrap();
+        let link = scratch.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let home = home_folder(Some(link.clone().into_os_string())).unwrap();
+        let real = std::fs::canonicalize(&real).unwrap();
+        assert_eq!(home, real);
+        let folder = |file: &str| install_folder(&real.join(file), Some(&home));
+        assert_eq!(folder(".local/bin/codex"), real.join(".local/bin"));
+        assert_eq!(folder("bin/codex"), real.join("bin"));
+        assert_eq!(folder("codex"), real.join("codex"));
+        // Taken as it was written, the link would let these through.
+        assert_eq!(
+            install_folder(&real.join(".local/bin/codex"), Some(&link)),
+            real.join(".local")
+        );
+        assert_eq!(install_folder(&real.join("codex"), Some(&link)), real);
+        // A HOME that names nothing is taken as written; an empty one is none.
+        assert_eq!(
+            home_folder(Some("/no/such/home".into())),
+            Some(PathBuf::from("/no/such/home"))
+        );
+        assert_eq!(home_folder(Some("".into())), None);
+        let _ = std::fs::remove_dir_all(&scratch);
     }
 
     #[test]
