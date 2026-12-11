@@ -21,8 +21,16 @@ import {
 
 needsPageCore();
 
+// Chromium's switch, which Firefox ignores and WebKit refuses to launch with. Every
+// test here still starts the page's sound by a real touch (`touchPage`, or the first
+// run's own clicks), which is what Firefox and WebKit need.
 test.use({
-    launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] },
+    launchOptions: [
+        async ({ browserName, launchOptions }, use) => {
+            await use(browserName === 'chromium' ? { ...launchOptions, args: [...(launchOptions.args ?? []), '--autoplay-policy=no-user-gesture-required'] } : launchOptions);
+        },
+        { scope: 'worker' },
+    ],
 });
 
 /** The playhead once it stops changing: two agreeing samples in a row. */

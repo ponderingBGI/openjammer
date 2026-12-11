@@ -122,6 +122,26 @@ afterEach(() => {
 });
 
 describe('the graph binding', () => {
+    it('draws an edit of many ops once, when it ends, and an op from elsewhere at once', async () => {
+        const { engine, session, binding: b } = await attach();
+        await turn();
+        const before = b.stats.reprojects;
+        // A song's track is eleven ops: drawn per op, building a song took a time
+        // in proportion to the square of its size.
+        const lines = Array.from({ length: 10 }, (_, i) => `set lfo.rate ${i + 2}`);
+        expect((await session.edit(lines)).ok).toBe(true);
+        await turn();
+        expect(b.stats.reprojects - before).toBe(1);
+        expect(session.patch.nodes.get('lfo')?.sets.get('rate')).toBe('11');
+
+        // Another canvas's op is no echo of an edit here: drawn in the next microtask, as before.
+        const drawn = b.stats.reprojects;
+        engine.say(['op set lfo.rate 9']);
+        await Promise.resolve();
+        expect(b.stats.reprojects - drawn).toBe(1);
+        expect(session.patch.nodes.get('lfo')?.sets.get('rate')).toBe('9');
+    });
+
     it('waits for an edit still being answered before an undo moves the history', async () => {
         const { engine, binding: b } = await attach();
         await b.setInput('lfo', 'rate', '2', 'A');
@@ -417,6 +437,27 @@ describe('the graph binding', () => {
         } finally {
             engine.release();
         }
+    });
+
+    it('sends a press for the edit it follows as make if-ok, and none when that edit could not be sent', async () => {
+        const { engine, binding: b } = await attach();
+        engine.held = true;
+        try {
+            const editing = b.setInput('lfo', 'rate', '2', 'Set rate');
+            const pressing = b.press('lfo', true);
+            // Still no round trip: the engine makes nothing if it refuses the edit.
+            expect(engine.sent.slice(-2)).toEqual(['set lfo.rate 2', 'make lfo if-ok']);
+            engine.release();
+            expect(await editing).toBe(true);
+            await pressing;
+        } finally {
+            engine.release();
+        }
+        // A group whose inside is not read: the edit never leaves, nor does its press.
+        expect(await b.setInput('g/gen', 'prompt', '"boat"', 'Make picture')).toBe(false);
+        const pressed = await b.press('g/gen', true);
+        expect(pressed.ok).toBe(false);
+        expect(engine.sent.some((line) => line.startsWith('make g/gen'))).toBe(false);
     });
 
     it('sends a press behind edits still waiting their turn only once their turn came, never ahead of them', async () => {

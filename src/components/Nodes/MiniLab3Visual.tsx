@@ -137,6 +137,7 @@ export const MiniLab3Visual = memo(function MiniLab3Visual({
         return () => {
             if (rafIdRef.current !== null) {
                 cancelAnimationFrame(rafIdRef.current);
+                rafIdRef.current = null;
             }
         };
     }, []);

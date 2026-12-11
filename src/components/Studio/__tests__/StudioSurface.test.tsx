@@ -136,8 +136,9 @@ beforeEach(() => {
         setInput,
         swapKind,
         applyEdit,
-        // The binding's press: `make <node>`, sent right behind the edits asked before it.
-        press: (node: string) => session.request(`make ${node}`),
+        // The binding's press: `make <node>`, sent right behind the edits asked before it;
+        // `make <node> if-ok` when it is for the edit just before it.
+        press: (node: string, afterEdit = false) => session.request(afterEdit ? `make ${node} if-ok` : `make ${node}`),
         onNotice: (listener: (notice: CoreNotice) => void) => {
             notices.add(listener);
             return () => notices.delete(listener);
@@ -268,6 +269,17 @@ describe('Studio on a generator', () => {
         setInput.mockClear();
         fireEvent.keyDown(field(), { key: 'Enter', shiftKey: true });
         expect(setInput).not.toHaveBeenCalled();
+    });
+
+    it('Enter right behind an edit presses with if-ok, so a refused edit makes nothing', async () => {
+        await studio(PATCH);
+        fireEvent.change(field(), { target: { value: 'a red boat' } });
+        await act(async () => {
+            fireEvent.keyDown(field(), { key: 'Enter' });
+        });
+        await settle();
+        expect(setInput).toHaveBeenCalledWith('codex', 'prompt', '"a red boat"', 'Make picture', {});
+        expect(presses().map(([line]) => line)).toEqual(['make codex if-ok']);
     });
 
     it('how many: 1, 2, 4 by click or the arrow keys', async () => {

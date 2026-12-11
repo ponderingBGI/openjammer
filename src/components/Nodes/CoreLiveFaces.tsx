@@ -69,6 +69,15 @@ const Piano = memo(function Piano({ node }: { node: string }) {
         const depth = box.height > 0 ? (event.clientY - box.top) / box.height : 0.8;
         pressKey(node, key, Math.max(0.2, Math.min(1, 0.3 + depth * 0.7)) || KEY_VELOCITY);
     };
+    // Keys still held when the face goes (the canvas hid, or the node went)
+    // are let go: no pointer will lift them here.
+    useEffect(() => {
+        const held = pointerKeys.current;
+        return () => {
+            for (const key of held.values()) releaseKey(node, key);
+            held.clear();
+        };
+    }, [node]);
     const up = (event: ReactPointerEvent) => {
         const key = pointerKeys.current.get(event.pointerId);
         if (key === undefined) return;

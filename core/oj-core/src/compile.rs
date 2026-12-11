@@ -23,7 +23,7 @@ pub const NO_EVENTS: u32 = 0;
 pub const NO_BLOB: u32 = 0;
 
 /// Where a port's data lives while a block runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Slot {
     /// Index of a buffer in the stream pool.
     Stream(u32),

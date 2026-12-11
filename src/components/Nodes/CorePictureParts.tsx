@@ -178,13 +178,13 @@ export function GeneratorMark({ kind, kinds, onChoose, className }: { kind: Kind
  * user hears why.
  */
 export function MakeButton({ maker, onMake, onStop, stopping }: {
-    maker: Pick<PictureMaker, 'canStop' | 'busy' | 'hasWords' | 'makeReady' | 'behind' | 'latched' | 'canLatch' | 'toggleLive'>;
+    maker: Pick<PictureMaker, 'canStop' | 'busy' | 'hasWords' | 'makeReady' | 'behind' | 'latched' | 'liveUnkept' | 'canLatch' | 'toggleLive'>;
     onMake: () => void;
     onStop: () => void;
     /** Stop shows whatever the job board says: a row of takes between two jobs is still running. */
     stopping?: boolean;
 }) {
-    const { canStop, busy, hasWords, makeReady, behind, latched, canLatch, toggleLive } = maker;
+    const { canStop, busy, hasWords, makeReady, behind, latched, liveUnkept, canLatch, toggleLive } = maker;
     return <div className="core-picture-card__make-group" data-live={latched || undefined}>
         {canStop || stopping
             ? <Button
@@ -211,7 +211,7 @@ export function MakeButton({ maker, onMake, onStop, stopping }: {
         {canLatch && <IconButton
             className="core-picture-card__live"
             label={HINTS.pictureLive.hint}
-            hint={latched ? HINTS.pictureLiveOn : HINTS.pictureLive}
+            hint={liveUnkept ? HINTS.pictureLiveUnkept : latched ? HINTS.pictureLiveOn : HINTS.pictureLive}
             active={latched}
             aria-pressed={latched}
             onClick={toggleLive}

@@ -331,7 +331,8 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
             // Enter: the words, then one press at the prompt; each Picture is made once.
             fireEvent.keyDown(field(), { key: 'Enter' });
             await until('both made', () => news.includes('one done') && news.includes('two done'));
-            expect(presses()).toEqual(['make words']);
+            // For the edit right before it: made only if the engine took that edit.
+            expect(presses()).toEqual(['make words if-ok']);
             expect([started('one'), started('two')]).toEqual([1, 1]);
             expect(page.patch.nodes.get('words')!.sets.get('a')).toBe('"a lighthouse"');
             await until('full strength', () => !behind('one') && !behind('two'));
@@ -344,7 +345,7 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
             await until('both wait for a press', () => news.includes('one waiting press') && news.includes('two waiting press'));
             await until('dimmed', () => behind('one') && behind('two'));
             await until('Make on the prompt', () => document.querySelector('[data-core-make="words"]'));
-            expect(presses()).toEqual(['make words']);
+            expect(presses()).toEqual(['make words if-ok']);
             expect(news.filter((heard) => heard.endsWith(' started'))).toEqual([]);
 
             // Undo: back to the words they were made for. The wait is taken back, free; no Make, full strength.
@@ -360,7 +361,7 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
             fireEvent.click(make);
             await until('both made for the tower', () => news.includes('one done') && news.includes('two done'));
             expect([started('one'), started('two')]).toEqual([1, 1]);
-            expect(presses()).toEqual(['make words', 'make words']);
+            expect(presses()).toEqual(['make words if-ok', 'make words']);
 
             // Undo to the lighthouse, made before: answered from what was kept, at once, free.
             news.length = 0;
@@ -373,7 +374,7 @@ describe.skipIf(SKIP)('the Picture card on an engine that says its jobs', () => 
             expect(page.patch.nodes.get('words')!.sets.get('a')).toBe('"a lighthouse"');
             await until('full strength', () => !behind('one') && !behind('two'));
             expect(document.querySelector('[data-core-make="words"]')).toBeNull();
-            expect(presses()).toEqual(['make words', 'make words']);
+            expect(presses()).toEqual(['make words if-ok', 'make words']);
         } finally {
             asked.mockRestore();
             for (const node of ['one', 'two', 'words']) await page.request(`del ${node}`);

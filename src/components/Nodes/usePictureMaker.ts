@@ -244,8 +244,13 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         const now = numberOf(data[again.name], Number(again.default) || 0);
         return binding.setInput(nodeId, again.name, formatNumber(nextTake(now, takes, again)), label);
     };
-    /** Press a node (`make <node>`), right behind the edits before it. Null on an engine that runs no jobs beside the patch. */
-    const press = (at: string) => (binding && jobs && live === true ? jobs.make(at, () => binding.press(at)) : null);
+    /**
+     * Press a node (`make <node>`), right behind the edits before it. With
+     * `afterEdit`, `make <node> if-ok`: nothing is made when the edit it
+     * follows was refused or could not be sent. Null on an engine that runs no
+     * jobs beside the patch.
+     */
+    const press = (at: string, afterEdit = false) => (binding && jobs && live === true ? jobs.make(at, () => binding.press(at, afterEdit)) : null);
     /**
      * Another take with the same words: `take` moved on, then pressed (a
      * worker's job runs only when pressed). Resolves to whether a job was
@@ -254,7 +259,8 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     const another = async (label = 'Another take'): Promise<boolean | 'answered'> => {
         if (!binding || !nodeId || !generator.again) return false;
         const edited = bumpTake(label);
-        const pressed = press(nodeId);
+        // `if-ok`: when the engine refused the new take, the take before it is not pressed.
+        const pressed = press(nodeId, true);
         if (!pressed) return edited;
         const [answer, ok] = await Promise.all([pressed, edited]);
         if (!ok || answer.outcome === 'refused' || answer.outcome === 'gone' || answer.outcome === 'stopped') return false;
@@ -312,7 +318,8 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
             if (live !== true || !jobs) return (edit ? await edit() : await bumpTake()) ? nodeId : null;
             // The edit and one press go out together (the press right behind the edit).
             const editing = edit ? edit() : Promise.resolve(true);
-            const pressed = await jobs.make(nodeId, () => binding.press(nodeId));
+            // `if-ok`: the engine makes nothing when it refused the edit, so the inputs before it are never pressed.
+            const pressed = await jobs.make(nodeId, () => binding.press(nodeId, edit !== null));
             const edited = await editing;
             // An engine from before presses ran the job when its inputs changed.
             const unknown = pressed.outcome === 'refused' && pressed.answer.reasons.some((why) => why.startsWith("unknown request 'make'"));
@@ -323,7 +330,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
             if (edit || pressed.outcome !== 'done' || elsewhere) return pressed.outcome !== 'refused' && pressed.outcome !== 'gone' ? nodeId : null;
             // The picture is for these inputs already: another take, pressed.
             if (!(await bumpTake())) return null;
-            const again = await jobs.make(nodeId, () => binding.press(nodeId));
+            const again = await jobs.make(nodeId, () => binding.press(nodeId, Boolean(generator.again)));
             return again.outcome !== 'refused' && again.outcome !== 'gone' ? nodeId : null;
         });
     };
@@ -372,6 +379,8 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     const behind = live === true && !busy && Boolean(nodeId && jobs?.waitsForPress(nodeId));
     // Live: the engine makes it by itself once its inputs stay still a moment. This machine's own choice.
     const latched = live === true && Boolean(nodeId && jobs?.isLive(nodeId));
+    // The last Live change could not be written down: it holds for this run only.
+    const liveUnkept = live === true && Boolean(nodeId && jobs?.liveUnkept(nodeId));
     const canLatch = live === true && Boolean(jobs) && Boolean(nodeId) && generator.job && Boolean(kind.worker);
     const toggleLive = () => {
         if (!jobs || !nodeId) return;
@@ -495,7 +504,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         // running
         picture, ratio, status, busy, queued, job, live, elapsed, canStop, stop, make, another, showSaid, shownFailure,
         // pressed and live
-        behind, latched, canLatch, toggleLive,
+        behind, latched, liveUnkept, canLatch, toggleLive,
         // generators
         generators, swap,
         // references
