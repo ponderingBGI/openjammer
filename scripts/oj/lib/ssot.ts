@@ -1,14 +1,13 @@
 // scripts/oj/lib/ssot.ts — version-sync as a CONSISTENCY check (NEVER an
 // independent SSOT). Release automation owns the version bump and writes all
-// four files in lockstep; this module only asserts the four files are EQUAL and
+// three files in lockstep; this module only asserts the three files are EQUAL and
 // `--fix` only ALIGNS them to the chosen canonical value. It never mints a new
 // version.
 //
-// The four version sources (verified):
+// The three version sources (verified):
 //   1. Cargo.toml            -> [workspace.package].version (after a comment block)
 //   2. package.json          -> .version (top-level, line 3)
 //   3. src-tauri/tauri.conf.json -> .version (line 4)
-//   4. packages/oj-protocol-ts/package.json -> .version (line 3)
 //
 // --fix is LINE-SURGICAL: it replaces only the single version line in each file,
 // preserving every surrounding comment and the file's exact formatting. It never
@@ -30,7 +29,6 @@ export const VERSION_FILES: { path: string; kind: VersionFile['kind'] }[] = [
   { path: 'Cargo.toml', kind: 'cargo-workspace' },
   { path: 'package.json', kind: 'json-version' },
   { path: 'src-tauri/tauri.conf.json', kind: 'json-version' },
-  { path: 'packages/oj-protocol-ts/package.json', kind: 'json-version' },
 ];
 
 // Matches the FIRST top-level `version = "..."` line in [workspace.package].
@@ -59,13 +57,13 @@ export async function readVersionFile(
   return { path: spec.path, kind: spec.kind, version: m ? (m[1] ?? null) : null };
 }
 
-/** Read all four version files. */
+/** Read all three version files. */
 export async function readAllVersions(): Promise<VersionFile[]> {
   return Promise.all(VERSION_FILES.map(readVersionFile));
 }
 
 export interface VersionSyncResult {
-  /** All distinct non-null versions seen across the four files. */
+  /** All distinct non-null versions seen across the three files. */
   distinct: string[];
   /** True when every file resolved to the same single version. */
   inSync: boolean;
@@ -116,7 +114,7 @@ export interface FixOutcome {
 }
 
 /**
- * LINE-SURGICAL alignment of all four files to `target` (defaults to the Cargo
+ * LINE-SURGICAL alignment of all three files to `target` (defaults to the Cargo
  * canonical). Gated on a clean git tree. Replaces ONLY the matched version line;
  * never re-serializes. Returns the list of files actually modified.
  */

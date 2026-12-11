@@ -3,8 +3,8 @@
 // `schemas/primitive-kinds.json` is the canonical flat list of the closed
 // PrimitiveKind set. This check asserts the two OTHER node-readable declarations
 // agree with it:
-//   • the TS `PRIMITIVE_KINDS` tuple in packages/oj-protocol-ts/src/index.ts
-//     (which the `PrimitiveKind` type derives from), and
+//   • the TS `PRIMITIVE_KINDS` tuple in src/core/wire.ts (which the
+//     `PrimitiveKind` type of `engine/manifest.ts` derives from), and
 //   • the `kind` enum in schemas/oj-plugin-v1.json.
 // The third declaration — the Rust `ojproto::PrimitiveKind` enum — is pinned to
 // the same list by `primitive_kind_matches_ssot_list` in
@@ -42,7 +42,7 @@ function diff(got: string[], want: string[]): string {
 export async function run(): Promise<CheckResult> {
   const listText = await readText('schemas/primitive-kinds.json');
   const schemaText = await readText('schemas/oj-plugin-v1.json');
-  const tsText = await readText('packages/oj-protocol-ts/src/index.ts');
+  const tsText = await readText('src/core/wire.ts');
 
   if (!listText || !schemaText || !tsText) {
     return {
@@ -50,7 +50,7 @@ export async function run(): Promise<CheckResult> {
       name,
       status: 'fail',
       detail:
-        'could not read one of: schemas/primitive-kinds.json, schemas/oj-plugin-v1.json, packages/oj-protocol-ts/src/index.ts',
+        'could not read one of: schemas/primitive-kinds.json, schemas/oj-plugin-v1.json, src/core/wire.ts',
     };
   }
 
@@ -63,7 +63,7 @@ export async function run(): Promise<CheckResult> {
   // The TS `PRIMITIVE_KINDS = [ ... ] as const` tuple — extract its string literals.
   const block = tsText.match(/PRIMITIVE_KINDS\s*=\s*\[([\s\S]*?)\]\s*as const/);
   const tsKinds = sortedUnique(
-    block?.[1] ? [...block[1].matchAll(/"([^"]+)"/g)].map((m) => m[1] ?? '') : [],
+    block?.[1] ? [...block[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1] ?? '') : [],
   );
 
   const schemaOk = setEqual(schemaEnum, list);

@@ -20,10 +20,8 @@ import * as coiHeaders from './checks/coi-headers';
 import * as docsAccuracy from './checks/docs-accuracy';
 import * as toolchain from './checks/toolchain';
 import * as nativeReadiness from './checks/native-readiness';
-import * as protocolMirror from './checks/protocol-mirror';
 import * as nodeRegistry from './checks/node-registry';
 import * as ssotSetEquality from './checks/ssot-set-equality';
-import * as faultPipeConnectivity from './checks/fault-pipe-connectivity';
 import * as testCollection from './checks/test-collection';
 
 export interface RunOpts {
@@ -45,10 +43,8 @@ export const REGISTRY: CheckModule[] = [
   docsAccuracy,
   toolchain,
   nativeReadiness,
-  protocolMirror,
   nodeRegistry,
   ssotSetEquality,
-  faultPipeConnectivity,
   testCollection,
 ];
 
@@ -76,8 +72,7 @@ export function checksForFiles(paths: string[]): string[] {
     if (
       p === 'Cargo.toml' ||
       p === 'package.json' ||
-      p === 'src-tauri/tauri.conf.json' ||
-      p === 'packages/oj-protocol-ts/package.json'
+      p === 'src-tauri/tauri.conf.json'
     ) {
       ids.add('version-sync');
     }
@@ -91,11 +86,6 @@ export function checksForFiles(paths: string[]): string[] {
       p.endsWith('/_headers')
     ) {
       ids.add('coi-headers');
-    }
-
-    // ojproto or oj-protocol-ts -> protocol-mirror
-    if (p.startsWith('crates/ojproto/') || p.startsWith('packages/oj-protocol-ts/')) {
-      ids.add('protocol-mirror');
     }
 
     // docs/creating-nodes.md or src/engine or src/components/Nodes
@@ -118,15 +108,6 @@ export function checksForFiles(paths: string[]): string[] {
       p === 'scripts/oj/lib/prereqs.ts'
     ) {
       ids.add('native-readiness');
-    }
-
-    // The fault-pipe ends (the native drain + the ring ingest) -> connectivity
-    // gate. Re-check the wire whenever either end of the pipe is touched.
-    if (
-      p === 'src/audio/executor/OjcoreNativeExecutor.ts' ||
-      p === 'src/store/logStore.ts'
-    ) {
-      ids.add('fault-pipe-connectivity');
     }
   }
 

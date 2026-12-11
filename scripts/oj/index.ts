@@ -22,8 +22,6 @@ import { dev } from './dev';
 import { design } from './design';
 import { setup } from './setup';
 import { render } from './render';
-import { author } from './author';
-import { song } from './song';
 
 interface ParsedFlags {
   json: boolean;
@@ -121,8 +119,6 @@ function usage(): void {
       '  oj setup     [--install] [--yes] [--dry-run] [--wasm] [--json]',
       '  oj render    [--graph g.json] [--schedule s.json] [--secs n] [--out w.wav]',
       '               [--report r.json] [--assert expr]...   (device-free audition)',
-      '  oj author    <patch.json> [--out g.json] [--render <render-flags...>]',
-      '               (friendly node/wire spec -> OjGraph via emitOjGraph)',
       '',
       'oj dev: one-command native loop (Vite HMR + ojcore-native engine, unified',
       '        logs, clean Ctrl+C). Default plugin host is the fast scaffold;',
@@ -133,8 +129,7 @@ function usage(): void {
       '          Linux system libs). Confirms before installing; --dry-run to preview.',
       '',
       'doctor checks: version-sync, credentials, coi-headers, docs-accuracy, toolchain,',
-      '               native-readiness, protocol-mirror, node-registry, ssot-set-equality,',
-      '               fault-pipe-connectivity',
+      '               native-readiness, node-registry, ssot-set-equality, test-collection',
       '',
     ].join('\n'),
   );
@@ -151,12 +146,6 @@ async function main(): Promise<number> {
   // `render` passes ALL its args straight to the offline audition bin (so its
   // `--graph/--schedule/--assert/--report` flags reach cargo unmangled by parseFlags).
   if (sub === 'render') return render(rest);
-  // `author` lowers a friendly patch spec to an OjGraph via the headless emitOjGraph.
-  if (sub === 'author') return author(rest);
-  // `song` authors a whole Arrangement (the timeline feature), conducts it, renders
-  // it device-free, self-grades, and exports a human-openable project. Passthrough
-  // args (extra --assert/--secs) reach the render bin unmangled, like render/author.
-  if (sub === 'song' || sub === 'arrange') return song(rest);
 
   let flags: ReturnType<typeof parseFlags>;
   try {
