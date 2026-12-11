@@ -387,6 +387,20 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         expect(soundsOf(engine)).toEqual([]);
     });
 
+    it('brings an old arrangement in whose canvas was empty, as a project with its song', async () => {
+        const workflow = JSON.parse(readFileSync(join(process.cwd(), 'src/core/__tests__/fixtures/old/two-takes.workflow.json'), 'utf8')) as { arrangement: unknown };
+        const keys: Record<string, string> = {
+            'openjammer-emergency-backup': JSON.stringify({ nodes: [], edges: [], arrangement: workflow.arrangement, projectName: 'Two takes' }),
+        };
+        const { session } = await start();
+        const world = memory();
+        const meta = await importOldSong(world.storage, session.kinds, { get: (key) => keys[key] ?? null, sample: async () => null, sound: async () => null });
+        const choice = await chooseProject({ storage: async () => world.storage, example: { name: 'Wobble', patch: '' }, remembered: () => meta.id, remember: () => {}, lock: async () => true });
+        const { engine, booted } = await bootEngine(choice.start, 'page-u');
+        expect(booted.running).toBe(true);
+        expect(snapshotOf(engine).song).toMatch(/ track name="Keys"/);
+    });
+
     it('reads a WAV file whose chunk sizes are near 4 GB without stopping, in the engine that decodes', async () => {
         // A page's `usize` is 32 bits: a chunk size near 2^32 must neither wrap the data's end nor the reader's place.
         const wav = (chunks: number[]) => new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([0, 0, 0, 0], [...'WAVE'].map((c) => c.charCodeAt(0)), chunks));

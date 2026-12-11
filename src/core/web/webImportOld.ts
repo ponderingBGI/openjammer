@@ -45,7 +45,7 @@ function values(list: unknown): unknown[] {
 /**
  * The old song, as an old project the importer reads (`graph.nodes`,
  * `graph.edges`), or null when this browser kept none with anything on it.
- * Reads only.
+ * An arrangement with tracks and an empty canvas counts as a song. Reads only.
  */
 export function oldSong(get: (key: string) => string | null = read): { name: string; graph: { nodes: unknown[]; edges: unknown[] }; arrangement?: unknown } | null {
     const parse = (text: string | null): unknown => {
@@ -65,6 +65,8 @@ export function oldSong(get: (key: string) => string | null = read): { name: str
     const nodes = values(state?.nodes);
     if (nodes.length) return { name, graph: { nodes, edges: values(state?.connections) }, ...arrangement };
     if (isRecord(backup) && Array.isArray(backup.nodes) && backup.nodes.length) return { name, graph: { nodes: backup.nodes, edges: Array.isArray(backup.edges) ? backup.edges : [] }, ...arrangement };
+    // A song with an empty canvas is a song too: the old app wrote its backup for it.
+    if (isRecord(arrangement.arrangement) && Array.isArray(arrangement.arrangement.tracks) && arrangement.arrangement.tracks.length) return { name, graph: { nodes: [], edges: [] }, ...arrangement };
     return null;
 }
 
