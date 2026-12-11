@@ -1,13 +1,13 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { skipWithoutOj } from '../src/core/__tests__/ojBinary';
 import { TauriWebDriver, waitForDriver } from './webdriver';
 
 /**
- * The desktop app on the new core (`--core PATCH`): it serves the patch with
+ * The desktop app on the new core (its default, or `--core PATCH`): it serves the patch with
  * `oj serve`, the page shows it, a crashed engine is started again and the page
  * follows it to the new door by itself, and a killed app leaves no engine behind.
  *
@@ -119,4 +119,62 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
         await until('the engine to go', () => (alive(second.pid!) ? undefined : true), 10_000);
         await browser.quit();
     }, 240_000);
+
+    test('opens on the core by default, on the default project; OPENJAMMER_CORE=0 opens the old engine', async () => {
+        const home = await mkdtemp(join(tmpdir(), 'openjammer-core-default-'));
+        // A desktop names its Documents folder in user-dirs.dirs. Without that file the system's
+        // documents folder is the home folder itself, and the project is made at ~/OpenJammer.
+        await mkdir(join(home, 'config'), { recursive: true });
+        await mkdir(join(home, 'Documents'), { recursive: true });
+        await writeFile(join(home, 'config', 'user-dirs.dirs'), 'XDG_DOCUMENTS_DIR="$HOME/Documents"\n');
+        // The runner's own choice of engine is not the default this test is about.
+        const { OPENJAMMER_CORE: _runnerChoice, ...base } = process.env;
+        const launch = async (env: Record<string, string>, args: string[] = []) => {
+            await browser.quit();
+            if (driver) {
+                driver.kill();
+                await driver.exited;
+            }
+            driver = Bun.spawn(['tauri-driver'], {
+                cwd: root,
+                env: {
+                    ...base,
+                    OJ_DEV_SKIP_PI: '1',
+                    OPENJAMMER_CORE_DEVICE: 'null',
+                    // A new person: their own home, so Documents is theirs.
+                    HOME: home,
+                    XDG_DATA_HOME: join(home, 'data'),
+                    XDG_CONFIG_HOME: join(home, 'config'),
+                    ...env,
+                },
+                stdout: 'inherit', stderr: 'inherit',
+            });
+            await waitForDriver();
+            await browser.start(binary, undefined, args);
+        };
+        try {
+            // No flag, no environment: the core, serving the default project, made for a first run.
+            await launch({});
+            const served = await until('the engine', async () => {
+                const now = await browser.invoke<Status>('core_engine_status');
+                return now.state === 'running' ? now : undefined;
+            }, 180_000);
+            expect(served.patch).toBe(join(home, 'Documents', 'OpenJammer', 'Untitled', 'Untitled.oj'));
+            expect(await browser.execute<string>('return location.href')).toContain('core=1&desktop=1');
+            const pid = served.pid!;
+            // The way back: the old engine, and no engine of the core.
+            await launch({ OPENJAMMER_CORE: '0' });
+            await until('the old engine’s page', async () => ((await browser.execute<string>('return document.readyState')) === 'complete' ? true : undefined));
+            expect(await browser.execute<string>('return location.href')).not.toContain('core=');
+            await expect(browser.invoke<Status>('core_engine_status')).rejects.toThrow();
+            await until('the first engine to go', () => (alive(pid) ? undefined : true), 10_000);
+            // `--no-core` says the same.
+            await launch({}, ['--no-core']);
+            await until('the old engine’s page', async () => ((await browser.execute<string>('return document.readyState')) === 'complete' ? true : undefined));
+            await expect(browser.invoke<Status>('core_engine_status')).rejects.toThrow();
+        } finally {
+            await browser.quit();
+            await rm(home, { recursive: true, force: true });
+        }
+    }, 360_000);
 });

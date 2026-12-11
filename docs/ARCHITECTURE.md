@@ -64,10 +64,10 @@ bun run test:run
 bun run build
 
 # Native desktop app (Tauri)
-bun native                    # run the desktop app: Vite HMR + ojcore-native, fast scaffold plugin host
+bun native                    # run the desktop app on the new core (builds core/'s `oj` first; core/README.md, "In the desktop app")
 bun native --all              # same app with full JUCE VST3/CLAP/AU host (heavy first build)
 bun native --engine           # windowless Rust/DSP inner-loop via bacon
-OPENJAMMER_CORE=1 bun native  # the app on the new core: serves a patch with core/'s `oj serve` (core/README.md, "In the desktop app")
+OPENJAMMER_CORE=0 bun native  # the old engine (ojcore-native), until it is deleted
 bun run tauri build --features plugin-host-juce  # local installer matching release plugin hosting
 ```
 

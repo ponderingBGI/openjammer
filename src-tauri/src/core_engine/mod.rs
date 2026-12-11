@@ -1,7 +1,7 @@
-//! The desktop app on the new core (`core/`): core mode, opt-in for now.
+//! The desktop app on the new core (`core/`): core mode, the default.
 //!
-//! With `--core [PATCH]` or `OPENJAMMER_CORE=1` the app does not build the old
-//! engine. It starts `oj serve <patch> --ws 127.0.0.1:0 --play` under a
+//! Unless `OPENJAMMER_CORE=0` or `--no-core` asks for the old engine, the app
+//! does not build it. It starts `oj serve <patch> --ws 127.0.0.1:0 --play` under a
 //! [`Supervisor`], opens its window on `index.html?core=1&desktop=1`, and hands
 //! the page the engine's door (address and word) over IPC: the
 //! `core_engine_status` command and the `core-engine` event, which also brings
@@ -49,6 +49,9 @@ pub struct CoreState {
     files: Option<locate::CoreFiles>,
     /// Why there is no engine (no `oj` found, no patch).
     unavailable: Option<String>,
+    /// Whether `oj` was found. It can be, and the core still not be made
+    /// ready (the shipped kinds could not be copied): that is not "missing".
+    found: bool,
     /// The file that remembers the project last served.
     remember: Option<PathBuf>,
     /// Where a new person's first project lives.
@@ -105,7 +108,9 @@ impl CoreState {
     /// or gave up, is not.
     pub fn in_use(&self) -> bool {
         match self.status().status {
-            EngineStatus::GaveUp { .. } | EngineStatus::Stopped { .. } => false,
+            EngineStatus::GaveUp { .. }
+            | EngineStatus::Stopped { .. }
+            | EngineStatus::Missing { .. } => false,
             EngineStatus::Running { patch, .. } => audio::ask(Path::new(&patch), "audio")
                 .and_then(|lines| audio::in_use(&lines))
                 .map_or_else(
@@ -120,14 +125,26 @@ impl CoreState {
     }
 
     fn status(&self) -> Stamped {
-        match (self.supervisor().as_ref(), &self.unavailable) {
+        let reason = self.unavailable.clone().unwrap_or_default();
+        match (self.supervisor().as_ref(), &self.files) {
             (Some(supervisor), _) => supervisor.status(),
-            (None, reason) => Stamped {
+            // No program to start: nothing the page can retry, and never the
+            // old engine in its place.
+            (None, None) if !self.found => Stamped {
+                seq: 0,
+                status: EngineStatus::Missing {
+                    patch: String::new(),
+                    reason,
+                },
+            },
+            // The core is there but could not be made ready, or no patch
+            // could be served at launch: the reason is said.
+            (None, _) => Stamped {
                 seq: 0,
                 status: EngineStatus::GaveUp {
                     patch: String::new(),
                     attempts: 0,
-                    reason: reason.clone().unwrap_or_default(),
+                    reason,
                     safe: false,
                 },
             },
@@ -140,17 +157,21 @@ impl CoreState {
     }
 
     fn restart(&self, safe: bool) -> Result<(), String> {
-        match self.supervisor().as_ref() {
-            Some(supervisor) => {
-                if safe {
-                    supervisor.restart_safe();
-                } else {
-                    supervisor.restart();
-                }
-                Ok(())
+        if let Some(supervisor) = self.supervisor().as_ref() {
+            if safe {
+                supervisor.restart_safe();
+            } else {
+                supervisor.restart();
             }
-            None => Err(self.unavailable.clone().unwrap_or_default()),
+            return Ok(());
         }
+        if self.files.is_none() {
+            return Err(self.unavailable.clone().unwrap_or_default());
+        }
+        // No patch could be served at launch: try the default project, made
+        // when missing, as a first run does.
+        let patch = locate::patch_in(&locate::default_project(&self.documents), true)?;
+        self.serve(patch)
     }
 }
 
@@ -356,12 +377,13 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
     let on_status: OnStatus = Arc::new(move |status| {
         let _ = handle.emit(EVENT, status);
     });
-    let unavailable = |files: Option<locate::CoreFiles>, reason: String| {
+    let unavailable = |files: Option<locate::CoreFiles>, found: bool, reason: String| {
         tracing::error!(target: "core", "core mode has no engine: {reason}");
         CoreState {
             supervisor: Mutex::new(None),
             files,
             unavailable: Some(reason),
+            found,
             remember: remember_at.clone(),
             documents: documents.clone(),
             on_status: on_status.clone(),
@@ -372,7 +394,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
     };
     let mut files = match locate::find_core(&places) {
         Ok(files) => files,
-        Err(reason) => return unavailable(None, reason),
+        Err(reason) => return unavailable(None, false, reason),
     };
     // Installed kinds are read-only; `oj` keeps its builds beside them.
     let installed = places.resources.as_ref().map(|r| r.join("core"));
@@ -386,13 +408,13 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
             });
         match mirrored {
             Ok(home) => files.oj_home = Some(home),
-            Err(reason) => return unavailable(None, reason),
+            Err(reason) => return unavailable(None, true, reason),
         }
     }
     let patch = match first_patch(launch, remember_at.as_deref(), &documents) {
         Ok(patch) => patch,
         // The core is there: the person can still pick a project.
-        Err(reason) => return unavailable(Some(files), reason),
+        Err(reason) => return unavailable(Some(files), true, reason),
     };
     tracing::info!(
         target: "core",
@@ -404,6 +426,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
         supervisor: Mutex::new(None),
         files: Some(files),
         unavailable: None,
+        found: true,
         remember: remember_at,
         documents,
         on_status,
@@ -594,7 +617,8 @@ impl CoreState {
             | EngineStatus::Running { patch, .. }
             | EngineStatus::Restarting { patch, .. }
             | EngineStatus::GaveUp { patch, .. }
-            | EngineStatus::Stopped { patch } => patch,
+            | EngineStatus::Stopped { patch }
+            | EngineStatus::Missing { patch, .. } => patch,
         };
         Some(PathBuf::from(patch)).filter(|p| p.is_file())
     }
@@ -997,6 +1021,7 @@ mod tests {
             supervisor: Mutex::new(None),
             files: Some(files),
             unavailable,
+            found: true,
             remember: Some(dir.join("config/core-last-project")),
             documents: dir.join("Documents"),
             on_status: Arc::new(|_| {}),
@@ -1067,13 +1092,99 @@ mod tests {
             return;
         };
         assert!(!state.in_use());
-        assert!(state.restart(false).is_err());
+        assert!(matches!(
+            state.status().status,
+            EngineStatus::GaveUp { attempts: 0, .. }
+        ));
+        // Start again serves the default project, made as a first run makes it.
+        state.restart(false).unwrap();
+        let default = dir.join("Documents/OpenJammer/Untitled/Untitled.oj");
+        let served = wait_for(
+            &state,
+            |s| matches!(s, EngineStatus::Running { patch, .. } if Path::new(patch) == default),
+        );
+        assert!(matches!(served, EngineStatus::Running { .. }), "{served:?}");
         let patch = a_patch(&dir, "picked", "");
         assert_eq!(state.switch(patch.clone()), Ok(patch.display().to_string()));
-        let served = wait_for(&state, |s| matches!(s, EngineStatus::Running { .. }));
+        let served = wait_for(
+            &state,
+            |s| matches!(s, EngineStatus::Running { patch: p, .. } if Path::new(p) == patch),
+        );
         assert!(matches!(served, EngineStatus::Running { .. }), "{served:?}");
         state.stop();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_app_without_its_engine_says_so_and_starts_nothing_else() {
+        let dir = process::tests::scratch("missing");
+        let reason = "the core engine (oj) was not found".to_string();
+        let state = CoreState {
+            supervisor: Mutex::new(None),
+            files: None,
+            unavailable: Some(reason.clone()),
+            found: false,
+            remember: Some(dir.join("config/core-last-project")),
+            documents: dir.join("Documents"),
+            on_status: Arc::new(|_| {}),
+            policy: Policy::default(),
+            device: None,
+            audio: None,
+        };
+        assert_eq!(
+            state.status().status,
+            EngineStatus::Missing {
+                patch: String::new(),
+                reason: reason.clone()
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(state.status()).unwrap()["state"],
+            "missing"
+        );
+        assert!(!state.in_use(), "an update may install");
+        assert_eq!(state.served(), None);
+        // Nothing to start: no engine, no project made, no old engine.
+        assert_eq!(state.restart(false), Err(reason.clone()));
+        assert_eq!(state.restart(true), Err(reason.clone()));
+        assert!(state.switch(dir.join("set.oj")).is_err());
+        assert!(state.supervisor().is_none());
+        assert!(!dir.join("Documents").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_core_found_but_not_made_ready_says_why_and_is_not_missing() {
+        let dir = process::tests::scratch("unready");
+        // `oj` was found, but the shipped kinds could not be copied.
+        let reason = "cannot copy the shipped kinds: No space left on device".to_string();
+        let state = CoreState {
+            supervisor: Mutex::new(None),
+            files: None,
+            unavailable: Some(reason.clone()),
+            found: true,
+            remember: Some(dir.join("config/core-last-project")),
+            documents: dir.join("Documents"),
+            on_status: Arc::new(|_| {}),
+            policy: Policy::default(),
+            device: None,
+            audio: None,
+        };
+        assert_eq!(
+            state.status().status,
+            EngineStatus::GaveUp {
+                patch: String::new(),
+                attempts: 0,
+                reason: reason.clone(),
+                safe: false,
+            }
+        );
+        assert!(!state.in_use());
+        // Still nothing to start without the core made ready.
+        assert_eq!(state.restart(false), Err(reason.clone()));
+        assert!(state.switch(dir.join("set.oj")).is_err());
+        assert!(state.supervisor().is_none());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

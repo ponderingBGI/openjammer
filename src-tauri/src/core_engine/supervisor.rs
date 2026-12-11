@@ -65,6 +65,10 @@ pub enum EngineStatus {
     },
     /// Stopped on purpose (the app is closing).
     Stopped { patch: String },
+    /// The app has no engine to start: its program was not found (an install
+    /// missing a part, or a development build with no `oj` built). Never set
+    /// by a supervisor: the app says it in place of one. `patch` is empty.
+    Missing { patch: String, reason: String },
 }
 
 impl EngineStatus {
@@ -76,7 +80,8 @@ impl EngineStatus {
             | Self::Running { patch, .. }
             | Self::Restarting { patch, .. }
             | Self::GaveUp { patch, .. }
-            | Self::Stopped { patch } => patch,
+            | Self::Stopped { patch }
+            | Self::Missing { patch, .. } => patch,
         }
     }
 }
@@ -592,6 +597,14 @@ mod tests {
             })
             .unwrap()["state"],
             "gave-up"
+        );
+        assert_eq!(
+            serde_json::to_value(EngineStatus::Missing {
+                patch: String::new(),
+                reason: "r".into(),
+            })
+            .unwrap(),
+            serde_json::json!({ "state": "missing", "patch": "", "reason": "r" })
         );
         assert_eq!(
             serde_json::to_value(Stamped {

@@ -9,7 +9,7 @@ audio engine.
 For the architectural boundary, see [BOUNDARY.md §9](BOUNDARY.md#9-one-core-two-clocks--offline-render-is-not-a-third-executor).
 For the agent's callable contract, see [agent-tools.md](agent-tools.md).
 
-## On the core (`?core=1`, `--core` on the desktop)
+## On the core (the desktop app's default, `?core=1` in a browser)
 
 On the core the arrangement and the piano roll edit the song the engine keeps beside the
 served patch (`<patch>.song`, see "The timeline" in `core/README.md`), and the patch's

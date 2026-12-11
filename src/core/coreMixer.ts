@@ -40,6 +40,7 @@ import type { CoreSession } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { setTimelineLevelSource, type TimelineLevelSource } from '../components/Arrangement/timelineSignalLevels';
 import { useArrangementStore } from '../store/arrangementStore';
+import { settledOps } from './settledOps';
 
 /** The kinds of a track's strip. */
 export const STRIP_PAN_KIND = 'audio.pan';
@@ -80,39 +81,66 @@ export interface TrackStrip {
     stage: string | null;
 }
 
-/** The node an output of `node` leads to through `input` (by name), when it is of `kind`. */
-function ledTo(patch: CoreDoc, from: string, input: string, kind: string): string | null {
+/**
+ * The patch's wires read once, by where they come from, each in the patch's
+ * order: what the meters ask of every track is looked up, not found by
+ * reading every wire again (a hundred tracks, each reading seven hundred
+ * wires a few times, on every op of the patch).
+ */
+interface Wires {
+    /** By the output a wire comes from (`node.port`): the node and the input it goes into. */
+    from: Map<string, Array<[target: string, port: string]>>;
+    /** By the node a wire comes from: its output's name, and the node and the input it goes into. */
+    out: Map<string, Array<[output: string, target: string, port: string]>>;
+}
+
+function readWires(patch: CoreDoc): Wires {
+    const from = new Map<string, Array<[string, string]>>();
+    const out = new Map<string, Array<[string, string, string]>>();
     for (const [to, source] of patch.wires) {
         const [target, port] = splitRef(to);
-        if (source === from && port === input && patch.nodes.get(target)?.kind === kind) return target;
+        const [node, output] = splitRef(source);
+        const one = from.get(source);
+        if (one) one.push([target, port]);
+        else from.set(source, [[target, port]]);
+        const all = out.get(node);
+        if (all) all.push([output, target, port]);
+        else out.set(node, [[output, target, port]]);
+    }
+    return { from, out };
+}
+
+/** The node an output `from` leads to through `input` (by name), when it is of `kind`. */
+function ledTo(patch: CoreDoc, wires: Wires, from: string, input: string, kind: string): string | null {
+    for (const [target, port] of wires.from.get(from) ?? []) {
+        if (port === input && patch.nodes.get(target)?.kind === kind) return target;
     }
     return null;
 }
 
+function stripOutputsIn(patch: CoreDoc, wires: Wires, node: string): string[] {
+    return (wires.from.get(`${node}.gain`) ?? []).filter(([target, port]) => port === 'volume' && patch.nodes.get(target)?.kind === STRIP_OUT_KIND).map(([target]) => target);
+}
+
 /** Every output the track node `node`'s gain leads to: a track whose own recorded sound has a strip beside its instrument's has two. */
 export function stripOutputs(patch: CoreDoc, node: string): string[] {
-    const outs: string[] = [];
-    for (const [to, source] of patch.wires) {
-        const [target, port] = splitRef(to);
-        if (source === `${node}.gain` && port === 'volume' && patch.nodes.get(target)?.kind === STRIP_OUT_KIND) outs.push(target);
-    }
-    return outs;
+    return stripOutputsIn(patch, readWires(patch), node);
 }
 
 /** The strip of the track node `node`: what its `gain` and `pan` lead to. */
 export function trackStrip(patch: CoreDoc, node: string): TrackStrip {
+    const wires = readWires(patch);
     return {
-        out: ledTo(patch, `${node}.gain`, 'volume', STRIP_OUT_KIND),
-        pan: ledTo(patch, `${node}.pan`, 'pan', STRIP_PAN_KIND),
-        stage: ledTo(patch, `${node}.level`, 'gain', STRIP_GAIN_KIND),
+        out: ledTo(patch, wires, `${node}.gain`, 'volume', STRIP_OUT_KIND),
+        pan: ledTo(patch, wires, `${node}.pan`, 'pan', STRIP_PAN_KIND),
+        stage: ledTo(patch, wires, `${node}.level`, 'gain', STRIP_GAIN_KIND),
     };
 }
 
 /** The sound outputs a track's sound starts from: the instrument its notes play, and its own recorded sound when that is wired. */
-function soundStarts(patch: CoreDoc, node: string): string[] {
-    const starts: string[] = [];
-    for (const [to, from] of patch.wires) if (from === `${node}.notes`) starts.push(splitRef(to)[0]);
-    if ([...patch.wires.values()].includes(`${node}.audio`)) starts.push(node);
+function soundStarts(patch: CoreDoc, node: string, wires: Wires = readWires(patch)): string[] {
+    const starts = (wires.from.get(`${node}.notes`) ?? []).map(([target]) => target);
+    if (wires.from.has(`${node}.audio`)) starts.push(node);
     return starts;
 }
 
@@ -122,6 +150,11 @@ function soundStarts(patch: CoreDoc, node: string): string[] {
  */
 function carriesSound(patch: CoreDoc, from: string, kinds?: ReadonlyMap<string, Kind>): boolean {
     const [source, port] = splitRef(from);
+    return outputCarriesSound(patch, source, port, kinds);
+}
+
+/** {@link carriesSound}, for the output `port` of the node `source`. */
+function outputCarriesSound(patch: CoreDoc, source: string, port: string, kinds?: ReadonlyMap<string, Kind>): boolean {
     const kind = patch.nodes.get(source)?.kind;
     if (kind === TRACK_KIND) return port === 'audio';
     const spec = kind ? kinds?.get(kind) : undefined;
@@ -183,20 +216,20 @@ function startShared(patch: CoreDoc, node: string, start: string): boolean {
  * when it reaches none.
  */
 export function soundOut(patch: CoreDoc, node: string, kinds?: ReadonlyMap<string, Kind>): string | null {
-    return soundOutFrom(patch, soundStarts(patch, node), kinds);
+    const wires = readWires(patch);
+    return soundOutFrom(patch, soundStarts(patch, node, wires), kinds, wires);
 }
 
 /** The `audio.out` the sound from `starts` reaches first (see {@link soundOut}). */
-function soundOutFrom(patch: CoreDoc, starts: readonly string[], kinds?: ReadonlyMap<string, Kind>): string | null {
+function soundOutFrom(patch: CoreDoc, starts: readonly string[], kinds?: ReadonlyMap<string, Kind>, wires: Wires = readWires(patch)): string | null {
     const seen = new Set<string>();
     const queue = [...starts];
     while (queue.length) {
         const at = queue.shift()!;
         if (seen.has(at)) continue;
         seen.add(at);
-        for (const [to, from] of patch.wires) {
-            if (splitRef(from)[0] !== at || !carriesSound(patch, from, kinds)) continue;
-            const [target, port] = splitRef(to);
+        for (const [output, target, port] of wires.out.get(at) ?? []) {
+            if (!outputCarriesSound(patch, at, output, kinds)) continue;
             const kind = patch.nodes.get(target)?.kind;
             if (kind === STRIP_OUT_KIND && port === 'audio') return target;
             if (kind && kind !== TRACK_KIND) queue.push(target);
@@ -402,13 +435,15 @@ export function onlyLevelsMoved(before: Arrangement | null | undefined, after: A
  */
 export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: SongNames): Map<string, string[]> {
     const outs = new Map<string, string[]>();
-    for (const track of arr?.tracks ?? []) {
+    if (!arr?.tracks.length) return outs;
+    const wires = readWires(patch);
+    for (const track of arr.tracks) {
         const id = track.id ?? track.ref;
         const node = songId(id, names);
-        const strips = stripOutputs(patch, node);
+        const strips = stripOutputsIn(patch, wires, node);
         // A strip before a bus has no output of its own to meter: the bus is the others' too.
-        if (!strips.length && trackStrip(patch, node).stage) continue;
-        const found = strips.length ? strips : [soundOut(patch, node)].filter((out): out is string => out !== null);
+        if (!strips.length && ledTo(patch, wires, `${node}.level`, 'gain', STRIP_GAIN_KIND)) continue;
+        const found = strips.length ? strips : [soundOutFrom(patch, soundStarts(patch, node, wires), undefined, wires)].filter((out): out is string => out !== null);
         if (!found.length) continue;
         outs.set(track.ref, found);
         outs.set(id, found);
@@ -483,10 +518,15 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
             give();
         };
         watch();
+        // Which outputs there are and which tracks they meter are read again
+        // once for the ops of an edit, not for each: a hundred tracks bound
+        // are 1,101 ops, and each reading costs the tracks times the wires.
+        const ops = settledOps(session, watch);
         const offs = [
-            session.on('op', (op) => {
-                if (op.op === 'node' || op.op === 'del' || op.op === 'kind' || op.op === 'wire' || op.op === 'unwire') watch();
+            session.on('op', (op, _line, echoOfEdit) => {
+                if (op.op === 'node' || op.op === 'del' || op.op === 'kind' || op.op === 'wire' || op.op === 'unwire') ops.op(echoOfEdit);
             }),
+            ops.stop,
             session.on('loaded', watch),
             useCoreRuntime.subscribe((state, before) => {
                 if (state.hub !== before.hub) {

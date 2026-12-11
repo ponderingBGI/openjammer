@@ -7,9 +7,9 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-/// The one switch. Core mode is opt-in today (`--core` or `OPENJAMMER_CORE=1`);
-/// flipping this makes it the default, and `OPENJAMMER_CORE=0` then turns it off.
-pub const CORE_BY_DEFAULT: bool = false;
+/// The one switch. The app starts on the new core; `OPENJAMMER_CORE=0` or
+/// `--no-core` starts the old engine, until it is deleted.
+pub const CORE_BY_DEFAULT: bool = true;
 
 /// The environment variable that turns core mode on (`1`) or off (`0`).
 pub const CORE_ENV: &str = "OPENJAMMER_CORE";
@@ -23,8 +23,9 @@ pub struct Launch {
 
 /// Core mode from the command line and the environment, or `None` for the old
 /// engine. `--core` turns it on and may be followed by a patch or a folder
-/// (`--core song.oj`, `--core=~/music/set`). `OPENJAMMER_CORE` says `1` or `0`;
-/// the command line wins over it, and it wins over [`CORE_BY_DEFAULT`].
+/// (`--core song.oj`, `--core=~/music/set`); `--no-core` turns it off.
+/// `OPENJAMMER_CORE` says `1` or `0`; the command line wins over it (the last
+/// of the two flags, when both are given), and it wins over [`CORE_BY_DEFAULT`].
 pub fn launch_from(args: &[OsString], env: Option<&OsStr>) -> Option<Launch> {
     let mut on = match env.and_then(OsStr::to_str).map(str::trim) {
         Some("1" | "true" | "yes" | "on") => true,
@@ -35,7 +36,9 @@ pub fn launch_from(args: &[OsString], env: Option<&OsStr>) -> Option<Launch> {
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let Some(text) = arg.to_str() else { continue };
-        if text == "--core" {
+        if text == "--no-core" {
+            on = false;
+        } else if text == "--core" {
             on = true;
             if let Some(next) = it.clone().next() {
                 if !next.to_string_lossy().starts_with('-') {
@@ -369,13 +372,39 @@ mod tests {
     }
 
     #[test]
-    fn core_mode_is_off_unless_asked() {
-        assert_eq!(launch_from(&args(&[]), None), None);
+    fn core_mode_is_on_unless_turned_off() {
+        const _: () = assert!(CORE_BY_DEFAULT, "the app starts on the core");
+        let default = Some(Launch { patch: None });
+        assert_eq!(launch_from(&args(&[]), None), default);
+        assert_eq!(launch_from(&args(&["--other"]), None), default);
         assert_eq!(
-            launch_from(&args(&["--other"]), Some(OsStr::new("0"))),
+            launch_from(&args(&[]), Some(OsStr::new("nonsense"))),
+            default
+        );
+        assert_eq!(launch_from(&args(&[]), Some(OsStr::new(""))), default);
+    }
+
+    #[test]
+    fn the_way_back_to_the_old_engine() {
+        for off in ["0", "false", "no", "off", " 0 "] {
+            assert_eq!(
+                launch_from(&args(&[]), Some(OsStr::new(off))),
+                None,
+                "OPENJAMMER_CORE={off:?}"
+            );
+        }
+        assert_eq!(launch_from(&args(&["--no-core"]), None), None);
+        // The flag wins over an environment that says on.
+        assert_eq!(
+            launch_from(&args(&["--no-core"]), Some(OsStr::new("1"))),
             None
         );
-        assert_eq!(launch_from(&args(&[]), Some(OsStr::new("nonsense"))), None);
+        // Of the two flags, the last one counts.
+        assert_eq!(launch_from(&args(&["--core", "--no-core"]), None), None);
+        assert_eq!(
+            launch_from(&args(&["--no-core", "--core"]), Some(OsStr::new("0"))),
+            Some(Launch { patch: None })
+        );
     }
 
     #[test]

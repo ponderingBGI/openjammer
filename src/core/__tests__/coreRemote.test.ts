@@ -178,7 +178,7 @@ describe('a link to a page on another computer', () => {
             const { peer, link, toEngine, said } = await linkedOn(engine, true, ['stamped 2.0@bob 1.0@ann set gen.url "http://evil.example"', 'stamped 2.1@bob node t ctl.lfo']);
             await until('the ordinary one merged', () => toEngine().includes('merge 2.1@bob node t ctl.lfo'));
             expect(toEngine().some((l) => l.includes('gen.url'))).toBe(false);
-            expect(said).toContain('refused 2.0@bob host-only');
+            await until('the refusal is told', () => said.includes('refused 2.0@bob host-only'));
             expect(link.current.dropped).toEqual({ 'host-only': 1 });
             peer.send('bye');
             link.end();
