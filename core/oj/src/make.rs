@@ -34,6 +34,9 @@ pub struct Ask {
     pub takes: Option<usize>,
     /// More folders of kinds.
     pub kinds: Vec<PathBuf>,
+    /// The pins to hold the kinds to, read from this file in place of
+    /// `make.oj.pins` in `--out`; never written.
+    pub pins: Option<PathBuf>,
     /// The sample rate, which a result is kept under.
     pub rate: u32,
 }
@@ -103,8 +106,17 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
         }
     };
     // A patch of its own, which is never written: its bytes are held in
-    // memory, and its trust is that of a patch with no pins in that folder.
+    // memory, and its trust is that of a patch with no pins in that folder,
+    // or with the pins `--pins` names.
     let path = out.join("make.oj");
+    if let Some(pins) = &ask.pins {
+        if !pins.is_file() {
+            return Err(vec![format!(
+                "--pins {}: there is no such file",
+                pins.display()
+            )]);
+        }
+    }
     let mut store = crate::blobs::Store::beside(&path);
     let mut sets = Vec::new();
     // Pictures from files, which a patch cannot hold: put into the inputs
@@ -188,7 +200,8 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     text.push_str(&wires);
     let specs = library.specs();
     let patch = crate::read_patch(&path, &text, &specs)?;
-    let untrusted = crate::trust::hold(&path, &patch, &mut library);
+    let pins = (ask.pins.clone()).unwrap_or_else(|| crate::trust::pins_file(&path));
+    let untrusted = crate::trust::hold_to(&path, &pins, &patch, &mut library);
     if !untrusted.is_empty() {
         return Err(untrusted);
     }
