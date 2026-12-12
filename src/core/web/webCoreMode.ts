@@ -8,6 +8,8 @@
 import { logger } from '../../utils/log';
 import { openCoreMode, type CoreGraphBinding } from '../coreGraph';
 import type { Kind } from '../protocol';
+import { pictureEmbed } from '../pictureEmbedMode';
+import { receiveBrief } from './pictureEmbed';
 import { startWebCore, type WebCore } from './webCore';
 import { bringOldSong, bringOldSongOnce, canMarkImported, importOldSong, keepCarried, markImported, oldSongWaiting, pageLock, type OneAtATime } from './webImportOld';
 import { useWebProject } from './webProjectStore';
@@ -20,11 +22,13 @@ const log = logger('core');
 export async function startWebCoreMode(): Promise<{ core: WebCore; binding: CoreGraphBinding }> {
     let up: (page: OpenPage) => void = () => {};
     const opened = new Promise<OpenPage>((resolve) => (up = resolve));
-    const core = await startWebCore(undefined, (kinds) => carryOldSong(kinds, opened));
+    const embedded = pictureEmbed(window.location.search);
+    const core = await startWebCore(undefined, embedded ? undefined : (kinds) => carryOldSong(kinds, opened), embedded);
     for (const problem of core.problems) log.warn(`the engine in this page left something out: ${problem}`);
     // `url` names no address: the engine is reached through `socket`.
     const { binding, connected } = openCoreMode({ url: 'page:', word: core.word }, core.socket);
     await connected;
+    if (embedded) receiveBrief(binding);
     up(core);
     return { core, binding };
 }

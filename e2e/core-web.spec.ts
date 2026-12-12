@@ -675,3 +675,41 @@ test('an engine that stops is said as No engine and plays silence', async ({ pag
     await expect(page.getByTestId('web-version').first()).toBeVisible();
     expect(errors).toEqual([]);
 });
+
+test('a private picture brief returns only after an explicit click', async ({ page, baseURL, browserName }) => {
+    // A local response gives the top frame a trusted origin. No connection to that service.
+    const parent = 'https://lycatra.com';
+    const origin = new URL(baseURL!).origin;
+    // Chromium otherwise blocks a frame pointing to this test's loopback server.
+    if (browserName === 'chromium') await page.context().grantPermissions(['local-network-access'], { origin: parent });
+    await page.route(parent + '/**', (route) => route.fulfill({
+        contentType: 'text/html',
+        body: `<iframe width="380" height="500" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin"></iframe>`,
+    }));
+    await page.goto(parent);
+    const prompt = 'A horse at dawn"\nnode trouble picture.codex';
+    await page.evaluate(({ origin, prompt }) => {
+        const frame = document.querySelector('iframe')!;
+        window.addEventListener('message', (event) => {
+            if (event.source !== frame.contentWindow || event.origin !== origin) return;
+            if (event.data.type === 'openjammer.picture.ready') {
+                frame.contentWindow!.postMessage({ type: 'lycatra.picture.open', version: 1, prompt, provider: 'picture.banana', shape: '3:2' }, origin);
+            }
+            if (event.data.type === 'openjammer.picture.draft') document.title = JSON.stringify(event.data);
+        });
+        frame.src = origin + '/?core=web&view=canvas&chrome=0&embed=lycatra&parentOrigin=' + encodeURIComponent(location.origin);
+    }, { origin, prompt });
+    const frame = page.frameLocator('iframe');
+    const words = frame.getByRole('textbox', { name: 'Scene description' });
+    await expect(words).toHaveValue(prompt, { timeout: 30000 });
+    await expect(frame.locator('[data-canvas-node-root]')).toHaveCount(1);
+    await frame.getByRole('combobox', { name: 'Generator' }).selectOption('picture.codex');
+    await frame.getByRole('combobox', { name: 'Shape' }).selectOption('4:5');
+    await words.fill('First light\n"fast canter"');
+    expect(await page.title()).toBe('');
+    await frame.getByRole('button', { name: 'Use in Lycatra' }).click();
+    await expect(page).toHaveTitle(/openjammer.picture.draft/);
+    expect(JSON.parse(await page.title())).toEqual({
+        type: 'openjammer.picture.draft', version: 1, prompt: 'First light\n"fast canter"', provider: 'picture.codex', shape: '4:5',
+    });
+});

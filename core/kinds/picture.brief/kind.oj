@@ -1,0 +1,7 @@
+kind picture.brief
+in  prompt    value text default=""
+in  shape     value text default="4:5"
+in  provider  value text default="picture.codex"
+out words     value text
+out ratio     value text
+out generator value text

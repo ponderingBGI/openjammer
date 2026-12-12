@@ -140,6 +140,17 @@ describe('the surface kept per patch', () => {
         expect(recallSurface('file:/a.oj')).toBe('arrangement');
     });
 
+    it('leaves the saved project and its view alone in a disposable picture embed', () => {
+        _resetCoreModeForTests(true);
+        rememberSurface('door', 'studio');
+        window.history.replaceState(null, '', '/?core=web&view=canvas&chrome=0&embed=lycatra');
+        useCoreRuntime.setState({ binding: {} as never });
+        renderHook(() => useSurfaceMemory());
+        expect(useUiViewStore.getState().surface).toBe('canvas');
+        act(() => useUiViewStore.getState().setSurface('arrangement'));
+        expect(recallSurface('door')).toBe('studio');
+    });
+
     it('the address wins over what was kept, for the first patch', () => {
         _resetCoreModeForTests(true);
         rememberSurface('file:/a.oj', 'arrangement');

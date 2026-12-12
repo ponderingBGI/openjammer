@@ -14,6 +14,7 @@
 
 import { useEffect, useRef } from 'react';
 import { isCoreMode, inWebCore } from '../../core/coreSwitch';
+import { pictureEmbed } from '../../core/pictureEmbedMode';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useUiViewStore, type SurfaceId } from '../../store/uiViewStore';
 
@@ -92,7 +93,7 @@ export function useSurfaceMemory(): void {
     const opened = useRef<string | null>(null);
     const asked = useRef(typeof window !== 'undefined' ? viewFromAddress(window.location.search) : null);
     useEffect(() => {
-        if (!isCoreMode() || !live) return undefined;
+        if (!isCoreMode() || !live || pictureEmbed(window.location.search)) return undefined;
         const web = inWebCore();
         const key = patchKey(patch, web, web ? storage()?.getItem(WEB_PROJECT) ?? null : null);
         if (opened.current !== key) {

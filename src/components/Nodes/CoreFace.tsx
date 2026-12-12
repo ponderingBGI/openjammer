@@ -42,6 +42,8 @@ import { PLUGIN_OWN, pluginFaceParams, useCorePlugins } from '../../core/corePlu
 import { CorePluginFace } from './CorePluginFace';
 import { confirmAt, useBehindDownstream } from '../../core/coreConfirm';
 import { HINTS } from '../../hints';
+import { BRIEF_KIND, canReturnBrief } from '../../core/web/pictureEmbed';
+import { PictureBrief } from './PictureBrief';
 import './CoreFace.css';
 
 const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { nodeId: string; port: KindPort; from: string; source: KindPort | undefined }) {
@@ -295,6 +297,9 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
         event.preventDefault();
         event.stopPropagation();
     };
+    if (kind.id === BRIEF_KIND && binding && canReturnBrief(binding) && !Object.keys(driven).length) {
+        return <PictureBrief binding={binding} node={node} />;
+    }
     return <div className="core-face" onKeyDown={confirmDial}>
         <TriggerRow node={node} kind={kind} driven={driven} />
         {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}

@@ -13,6 +13,37 @@ Plan step A13: Openjammer keeps playing in a browser with no desktop app, on the
 
 What a served engine does and `oj-web` does not: write files (patch, layout, log, song, recorder takes, blobs, renders: a page's render is a download), sound takes, sound devices and MIDI devices by name, plugins (CLAP, VST3, AU), kinds run by a worker program, groups made from nodes (`group`, `inside <kind> <op>`), presence (`who`, `here`), sync with another engine, and building kinds from source. A page has no `rustc`, so every kind it runs is built ahead of time.
 
+## A picture brief in Lycatra
+
+Open the browser build with `/?core=web&view=canvas&chrome=0&embed=lycatra`.
+Append `&parentOrigin=` and the URL-encoded origin of the parent page,
+especially if that page sends no referrer. The only accepted parents are
+`https://lycatra.com` and `https://dev.lycatra.com`. During Vite development
+both pages may also run on HTTP loopback. Host the browser build on a
+separate origin. The parent can sandbox the frame with
+`allow-scripts allow-same-origin` and suppress its referrer.
+
+The canvas starts with a blank, disposable patch. No saved project opens.
+The frame sends `{"type":"openjammer.picture.ready","version":1}`. Check
+both the frame window and its origin before replying. Set the target origin
+to the canvas origin. Send only these five fields.
+
+```json
+{"type":"lycatra.picture.open","version":1,"provider":"picture.banana","shape":"4:5","prompt":"Early light on the trail"}
+```
+
+Choose `picture.banana` or `picture.codex` and one of `4:5`, `9:16`, `1:1`
+or `3:2`. A prompt may contain up to 4000 UTF-16 code units, including
+tabs and line feeds. Omit credentials, photos, project IDs and patch ops.
+The first accepted message adds a single [picture.brief](../core/kinds/picture.brief/README.md)
+through the same edits as the canvas. Open a fresh frame for another brief.
+
+**Use in Lycatra** sends the current fields back to that parent with type
+`openjammer.picture.draft` and version 1. The patch must still hold just
+one brief with no wires. Closing the frame discards the edits. A draft
+runs no worker and grants no permissions. Choosing whether to generate
+and how to authenticate stays with Lycatra.
+
 ## Design
 
 **Transport.** `CoreSession` already takes a socket factory. In a page its sockets are `MessagePort`s (`src/core/web/portSocket.ts`), and on the other end a door (`webDoor.ts`) speaks the lines `oj serve` speaks: greeting with a word, one request a line, `ok` or `refused`, and the events a served engine tells every client (`op`, `layout`, `value`, `print`, `failed`, `problem`, `audio muted|unmuted|changed`). So one adapter, `coreGraph.ts` and everything above it, serves an engine on the computer and the engine in the page. What the door cannot do it refuses with a reason (`the engine in this page does not do 'song' yet`), as a served engine refuses what it cannot do, so each part of the interface says so where it is.

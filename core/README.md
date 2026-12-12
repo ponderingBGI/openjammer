@@ -237,6 +237,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `colour.hsv`, `colour.mix`, `colour.split` | colours, described above |
 | `text.join`, `text.number` | texts, described above |
 | `picture.fill`, `picture.plasma`, `picture.average`, `picture.blend` | pictures, described above |
+| [`picture.brief`](kinds/picture.brief/README.md) | keep a prompt, shape and generator name as text on the canvas |
 | `picture.sheet`, `picture.same` | put references side by side, check a picture for a pixel copy |
 | `picture.file` | the picture a PNG or JPEG file kept beside the patch holds, upright, at most 4096 a side; a host kind (`oj/host/picture.file/README.md`) |
 | `picture.codex`, `picture.banana`, `picture.comfyui`, `picture.openai` | make a picture from a text with a model (see [Making pictures with a model](#making-pictures-with-a-model)) |

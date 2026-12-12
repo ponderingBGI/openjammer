@@ -161,3 +161,43 @@
 .core-face__make .core-face__make-button.oj-btn:hover {
     background: var(--accent-secondary);
 }
+
+/* The embedded brief is a single editable card. No sockets or duplicate output readouts. */
+.oj-node__content:has(> .picture-brief) > :is(.oj-node__ports, .core-outputs) {
+    display: none;
+}
+
+.core-face.picture-brief {
+    width: min(410px, calc(100vw - 56px));
+    gap: var(--space-md);
+    cursor: default;
+}
+
+.picture-brief label {
+    display: grid;
+    gap: var(--space-xs);
+    min-width: 0;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+}
+
+.picture-brief__fields {
+    display: grid;
+    grid-template-columns: 3fr 2fr;
+    gap: var(--space-sm);
+}
+
+.picture-brief textarea,
+.picture-brief select {
+    min-width: 0;
+    width: 100%;
+    resize: none;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    padding: var(--space-sm);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    font: inherit;
+    font-size: var(--text-md);
+    line-height: 1.5;
+}

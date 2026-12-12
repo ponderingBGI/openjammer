@@ -97,7 +97,7 @@ function folder(): string {
  */
 export type BeforeOpen = (kinds: () => Promise<Map<string, Kind>>) => Promise<unknown>;
 
-export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen): Promise<WebCore> {
+export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen, ephemeral = false): Promise<WebCore> {
     const bundle: WebBundle = await loadBundle(folder(), example, undefined, corePin());
     // Copies for the second engine, which decodes sounds (`webDecode.ts`) and renders (`webRender.ts`): the first ones go to the audio thread.
     const engineBytes = bundle.engine.slice(0);
@@ -116,7 +116,10 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     const word = makeWord();
     let acted = false;
 
-    const project = await chooseProject({
+    // An embedded picture brief never opens, writes or remembers a browser project.
+    const project: ProjectChoice = ephemeral ? {
+        storage: null, meta: null, start: { patch: '' }, readOnly: false, recent: [], versions: '', logBytes: 0,
+    } : await chooseProject({
         storage: opfsStorage,
         example: { name: FIRST_NAME, patch: bundle.patch },
         remembered: rememberedProject,
@@ -185,7 +188,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     // Going back gives the engine the sounds the version names first, so it never lacks them.
     const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, saving, ask, (named) => give(namedBlobs(named).keys())) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
-    showProject(project, writer, keeper, shownVersions, bundle.examples);
+    if (!ephemeral) showProject(project, writer, keeper, shownVersions, bundle.examples);
     // A project an import just made says what of the old song did not come.
     const report = project.meta ? importReportFor(project.meta.id) : null;
     if (report) useImportReport.getState().show(report);

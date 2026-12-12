@@ -12,6 +12,7 @@ import { saveProjectNow } from './components/Shell/saveProjectNow';
 import { TransportPillHost } from './components/Shell/TransportPillHost';
 import { HintBubble } from './components/Shell/HintBubble';
 import { StepGrid } from './components/Shell/StepGrid';
+import { pictureEmbed } from './core/pictureEmbedMode';
 import { OnboardingHost } from './components/Onboarding/OnboardingHost';
 import { HelpPanel } from './components/Toolbar/HelpPanel';
 import { HintLayer } from '@openjammer/oj-ui';
@@ -164,7 +165,8 @@ function App() {
   // On the core (`?core=1`) the page opens a patch the engine serves: the first
   // run adds its rig to that patch, so it opens there only while the patch is
   // empty, once the engine has said what the patch holds.
-  const coreFirstRun = useCoreFirstRun(onboardingAnswers === null);
+  const [brief] = useState(() => pictureEmbed(window.location.search));
+  const coreFirstRun = useCoreFirstRun(!brief && onboardingAnswers === null);
   // Studio is for pictures: the music first run waits until the canvas or the arrangement is opened.
   const inStudio = useUiViewStore((s) => s.surface === 'studio');
   const showOnboarding = onboardingAnswers === null && (!isCoreMode() || coreFirstRun) && !inStudio;
@@ -727,9 +729,9 @@ function App() {
 
       {/* Canvas companions: the beginner's one sentence, the beat rig's groove,
           and the shortcut card whose default follows the persona. */}
-      {surface === 'canvas' && !showOnboarding && <HintBubble />}
+      {!brief && surface === 'canvas' && !showOnboarding && <HintBubble />}
       {surface === 'canvas' && <StepGrid />}
-      {surface === 'canvas' && <HelpPanel />}
+      {!brief && surface === 'canvas' && <HelpPanel />}
 
       {/* On the core (`?core=1`): the engine connection and its refusals, on screen. */}
       {CoreStatusHost && <CoreStatusHost />}
