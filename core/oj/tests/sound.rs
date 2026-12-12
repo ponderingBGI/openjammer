@@ -2364,6 +2364,42 @@ fn a_route_taken_just_before_the_service_stops_is_still_written_down() {
 }
 
 #[test]
+fn a_route_that_could_not_be_written_down_is_written_when_asked_again() {
+    let scratch = Scratch::new("route-again");
+    let patch = scratch.write("p.oj", TWO_OUTS);
+    // The routes file's folder is a file: nothing can be written there.
+    let blocked = scratch.write("blocked", "");
+    let routes = scratch.path("blocked/routes");
+    let serving = Serving::start_with(
+        &patch,
+        &["--device", "null"],
+        "1",
+        &[("OJ_ROUTES", &routes)],
+    );
+    let (ok, said) = oj(&["tell", &patch, "devices"]);
+    assert!(ok, "{said}");
+    let (ok, said) = oj(&[
+        "tell",
+        &patch,
+        "audio route click null-44100",
+        "--listen",
+        "0.5",
+    ]);
+    assert!(
+        ok && said.contains("problem the routes could not be kept"),
+        "{said}"
+    );
+    // Put right, the same route asked again is written down.
+    std::fs::remove_file(&blocked).unwrap();
+    let (ok, said) = oj(&["tell", &patch, "audio route click null-44100"]);
+    assert!(ok, "{said}");
+    until("the route is written down", || {
+        std::fs::read_to_string(&routes).is_ok_and(|t| t.starts_with("click\tnull-44100\t"))
+    });
+    serving.stop(&patch);
+}
+
+#[test]
 fn a_route_is_refused_where_nothing_is_played() {
     let scratch = Scratch::new("unplayed");
     let patch = scratch.write("p.oj", TWO_OUTS);

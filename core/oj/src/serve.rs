@@ -5255,20 +5255,25 @@ impl Service {
         // Where the main output plays now, as nothing follows it in turn
         // while no node is routed.
         self.follow_main();
-        if self.sides.set(node, device) {
+        let changed = self.sides.set(node, device);
+        if changed {
             self.follow_main();
-            let routes: Vec<(String, String)> = (self.sides.routes().iter())
-                .map(|(node, device)| (node.clone(), device.clone()))
-                .collect();
-            if self.routes_writes.is_none() {
-                match routes_writer(self.back.clone()) {
-                    Ok(writer) => self.routes_writes = Some(writer),
-                    Err(e) => self.tell_all(&format!("problem the routes could not be kept: {e}")),
-                }
+        }
+        // Written down each time it is asked, also when it is as it was: a
+        // write that failed is made again when the route is asked again.
+        let routes: Vec<(String, String)> = (self.sides.routes().iter())
+            .map(|(node, device)| (node.clone(), device.clone()))
+            .collect();
+        if self.routes_writes.is_none() {
+            match routes_writer(self.back.clone()) {
+                Ok(writer) => self.routes_writes = Some(writer),
+                Err(e) => self.tell_all(&format!("problem the routes could not be kept: {e}")),
             }
-            if let Some((writes, _)) = &self.routes_writes {
-                let _ = writes.send((self.path.clone(), routes));
-            }
+        }
+        if let Some((writes, _)) = &self.routes_writes {
+            let _ = writes.send((self.path.clone(), routes));
+        }
+        if changed {
             self.tell_all("audio changed");
         }
         Ok(self.audio_lines())
