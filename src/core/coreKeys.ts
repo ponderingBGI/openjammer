@@ -175,19 +175,30 @@ export function pressKey(node: string, key: number, velocity = KEY_VELOCITY, row
     void target.note(noteLine(node, { what: 'on', key, velocity, ...(row ? { row } : {}) }));
 }
 
+/** What holds the pedal down: Space on the computer, or a pointer on the face's Space key. */
+export type PedalHolder = 'keys' | 'pointer';
+
+/** Who holds the pedal of `useCoreKeys.pedal` now: it comes up when the last lets go. */
+const pedalHeldBy = new Set<PedalHolder>();
+
 /** The sustain pedal of a node goes down: controller 64, its `sustain` output. One node at a time. */
-export function pressPedal(node: string): void {
+export function pressPedal(node: string, by: PedalHolder = 'keys'): void {
     const had = useCoreKeys.getState().pedal;
-    if (!target || had === node) return;
-    if (had) releasePedal();
+    if (!target) return;
+    if (had !== node && had) releasePedal();
+    pedalHeldBy.add(by);
+    if (had === node) return;
     useCoreKeys.setState({ pedal: node });
     void target.note(noteLine(node, { what: 'cc', controller: 64, amount: 1 }));
 }
 
-/** The pedal this page holds comes up. */
-export function releasePedal(): void {
+/** The pedal this page holds comes up: once `by` lets go, if nothing else holds it; at once with no `by`. */
+export function releasePedal(by?: PedalHolder): void {
     const node = useCoreKeys.getState().pedal;
     if (!node) return;
+    if (by) pedalHeldBy.delete(by);
+    else pedalHeldBy.clear();
+    if (pedalHeldBy.size) return;
     useCoreKeys.setState({ pedal: null });
     void target?.note(noteLine(node, { what: 'cc', controller: 64, amount: 0 }));
 }
@@ -377,7 +388,7 @@ export function installCoreKeys(
         if (event.code === 'Space' && useCoreKeys.getState().pedal) {
             event.preventDefault();
             event.stopImmediatePropagation();
-            releasePedal();
+            releasePedal('keys');
             return;
         }
         const was = held.get(event.code);

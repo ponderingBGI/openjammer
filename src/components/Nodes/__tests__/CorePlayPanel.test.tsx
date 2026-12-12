@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import type { GraphNode } from '../../../engine/types';
 import { PlayPanel } from '../CoreLiveFaces';
 import type { CoreSession } from '../../../core/CoreSession';
-import { installCoreKeys, pressPedal, setKeysMode, setKeysModes, useCoreKeys } from '../../../core/coreKeys';
+import { installCoreKeys, pressPedal, releasePedal, setKeysMode, setKeysModes, useCoreKeys } from '../../../core/coreKeys';
 import { CORE_KIND_KEY } from '../../../core/nodeKeys';
 import { useAudioStore } from '../../../store/audioStore';
 import { useGraphStore } from '../../../store/graphStore';
@@ -60,6 +60,40 @@ describe('the Play panel', () => {
             pressPedal('split');
             act(() => useGraphStore.setState({ connections: new Map() } as never));
             expect(useCoreKeys.getState().pedal).toBe('split');
+        } finally {
+            off();
+            useCoreKeys.setState({ pedal: null });
+            useGraphStore.setState({ connections: new Map() } as never);
+        }
+    });
+
+    it('keeps the pedal down while Space or the pointer still holds it, and lifts it with the last', () => {
+        const sent: string[] = [];
+        const session = { note: async (line: string) => (sent.push(line), { ok: true, lines: [], reasons: [] }) } as unknown as CoreSession;
+        const off = installCoreKeys(session, () => null, () => () => {});
+        try {
+            const split = node('split', 'keys.in');
+            const wired = new Map([['w', { id: 'w', sourceNodeId: 'split', sourcePortId: 'row1', targetNodeId: 'lead', targetPortId: 'notes' }]]);
+            useGraphStore.setState({ nodes: new Map([['split', split]]), connections: wired } as never);
+            const { container } = render(<PlayPanel node={split} kind="keys.in" />);
+            const space = container.querySelector('[data-core-pedal]')!;
+            // Space holds it; the pointer presses and lets go of the key on the card: Space holds it still.
+            pressPedal('split');
+            fireEvent.pointerDown(space);
+            fireEvent.pointerUp(space);
+            expect(useCoreKeys.getState().pedal).toBe('split');
+            expect(sent.filter((line) => line === 'note split cc 64 0')).toEqual([]);
+            releasePedal('keys');
+            expect(useCoreKeys.getState().pedal).toBeNull();
+            expect(sent.at(-1)).toBe('note split cc 64 0');
+            // The other way round: Space let go while the pointer holds it.
+            fireEvent.pointerDown(space);
+            pressPedal('split');
+            releasePedal('keys');
+            expect(useCoreKeys.getState().pedal).toBe('split');
+            fireEvent.pointerUp(space);
+            expect(useCoreKeys.getState().pedal).toBeNull();
+            expect(sent.filter((line) => line.startsWith('note split cc 64'))).toEqual(['note split cc 64 1', 'note split cc 64 0', 'note split cc 64 1', 'note split cc 64 0']);
         } finally {
             off();
             useCoreKeys.setState({ pedal: null });

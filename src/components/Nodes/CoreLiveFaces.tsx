@@ -139,7 +139,7 @@ const RowKeys = memo(function RowKeys({ node }: { node: string }) {
         return () => {
             for (const key of held.values()) releaseKey(node, key);
             held.clear();
-            if (pointerPedal.current && useCoreKeys.getState().pedal === node) releasePedal();
+            if (pointerPedal.current && useCoreKeys.getState().pedal === node) releasePedal('pointer');
             pointerPedal.current = false;
         };
     }, [node]);
@@ -161,11 +161,13 @@ const RowKeys = memo(function RowKeys({ node }: { node: string }) {
         event.preventDefault();
         (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
         pointerPedal.current = true;
-        pressPedal(node);
+        pressPedal(node, 'pointer');
     };
     const pedalUp = () => {
+        // Only the pointer's hold: Space on the computer may hold the pedal still.
+        if (!pointerPedal.current) return;
         pointerPedal.current = false;
-        releasePedal();
+        releasePedal('pointer');
     };
     return <div className="core-rows" role="group" aria-label={`${node} rows`} onMouseDown={(event) => event.stopPropagation()}>
         {ROW_CODES.map((codes, i) => <div key={i} className={`core-rows__row core-rows__row--${i + 1}`} data-core-row={i + 1}>
