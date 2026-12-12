@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import type { GraphNode } from '../../../engine/types';
-import { PlayPanel } from '../CoreLiveFaces';
+import { PlayPanel, VoicesPanel } from '../CoreLiveFaces';
+import { attachCoreLive, useCoreLive } from '../../../core/coreLiveStore';
 import type { CoreSession } from '../../../core/CoreSession';
-import { installCoreKeys, pressPedal, releasePedal, setKeysMode, setKeysModes, useCoreKeys } from '../../../core/coreKeys';
+import { installCoreKeys, pressKey, pressPedal, releaseKey, releasePedal, setKeysMode, setKeysModes, useCoreKeys } from '../../../core/coreKeys';
 import { CORE_KIND_KEY } from '../../../core/nodeKeys';
 import { useAudioStore } from '../../../store/audioStore';
 import { useGraphStore } from '../../../store/graphStore';
@@ -98,6 +99,48 @@ describe('the Play panel', () => {
             off();
             useCoreKeys.setState({ pedal: null });
             useGraphStore.setState({ connections: new Map() } as never);
+        }
+    });
+
+    it('an instrument fed by one row lists the keys held on that row, whatever the octave now, and others\' too', () => {
+        const sent: string[] = [];
+        const listeners = new Map<string, (...args: unknown[]) => void>();
+        const session = {
+            status: 'closed',
+            note: async (line: string) => (sent.push(line), { ok: true, lines: [], reasons: [] }),
+            on: (event: string, listener: (...args: unknown[]) => void) => (listeners.set(event, listener), () => listeners.delete(event)),
+        } as unknown as CoreSession;
+        const off = installCoreKeys(session, () => null, () => () => {});
+        const detach = attachCoreLive(session);
+        try {
+            const lead = { ...node('lead', 'audio.poly'), data: { [CORE_KIND_KEY]: 'audio.poly', coreDriven: { notes: 'split.row1' } } } as unknown as GraphNode;
+            const { container } = render(<VoicesPanel node={lead} />);
+            const sounds = () => container.querySelector('.core-voices__notes')!.textContent;
+            // Row 1's Q at the first octave; the octave then moves: it sounds on.
+            act(() => pressKey('split', 72, 0.8, 1));
+            expect(sounds()).not.toBe('silent');
+            act(() => useCoreKeys.setState({ octave: 1 }));
+            expect(sounds()).not.toBe('silent');
+            // The same key on row 2 is not row 1's, and its key-up leaves row 1's.
+            act(() => pressKey('split', 72, 0.8, 2));
+            act(() => releaseKey('split', 72, 1));
+            expect(sounds()).toBe('silent');
+            expect(useCoreKeys.getState().down.split).toEqual([72]);
+            act(() => releaseKey('split', 72, 2));
+            // Another client: any key it says on row 1, and its row 2 key-up leaves row 1's.
+            const played = listeners.get('played')!;
+            act(() => played('split', 'on 60 1 row=1'));
+            act(() => played('split', 'on 60 1 row=2'));
+            act(() => played('split', 'off 60 row=2'));
+            expect(sounds()).not.toBe('silent');
+            expect(useCoreLive.getState().heldByOthers.split).toEqual([60]);
+            act(() => played('split', 'off 60'));
+            expect(sounds()).toBe('silent');
+            expect(useCoreLive.getState().heldByOthers.split).toEqual([]);
+        } finally {
+            detach();
+            off();
+            useCoreKeys.setState({ octave: 0 });
         }
     });
 });

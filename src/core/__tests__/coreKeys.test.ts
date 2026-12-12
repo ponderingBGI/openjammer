@@ -222,12 +222,29 @@ describe('the keys of the computer', () => {
         setKeysMode(1);
         expect(sent).toEqual([
             'note split on 72 0.8 row=1', 'note split on 60 0.8 row=2', 'note split on 48 0.8 row=3',
-            'note split off 72', 'note split off 60', 'note split off 48',
-            'note split on 49 0.8 row=2', 'note split off 49',
+            'note split off 72 row=1', 'note split off 60 row=2', 'note split off 48 row=3',
+            'note split on 49 0.8 row=2', 'note split off 49 row=2',
             'note split cc 64 1', 'note split cc 64 0',
             'note plain on 60 0.8', 'note plain off 60',
             'note plain cc 64 1', 'note plain cc 64 0',
         ]);
+    });
+
+    it('a key two rows hold is pressed on each and let go on each: the other row keeps it', () => {
+        const sent: string[] = [];
+        off = installCoreKeys(fakeSession(sent), () => 'split', () => () => undefined, () => 0.8, () => true);
+        setKeysModes(new Map([['split', 2]]));
+        setKeysMode(2);
+        // Q is 72 on row 1; an octave up, A is 72 on row 2.
+        press('KeyQ');
+        press('Equal');
+        press('KeyA');
+        expect(useCoreKeys.getState().down.split).toEqual([72]);
+        press('KeyA', 'keyup');
+        expect(useCoreKeys.getState().down.split).toEqual([72]);
+        press('KeyQ', 'keyup');
+        expect(useCoreKeys.getState().down.split).toBeUndefined();
+        expect(sent).toEqual(['note split on 72 0.8 row=1', 'note split on 72 0.8 row=2', 'note split off 72 row=2', 'note split off 72 row=1']);
     });
 
     it('in mode 1 Space is not the pedal: the transport keeps it', () => {

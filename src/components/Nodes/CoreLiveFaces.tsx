@@ -37,7 +37,7 @@ import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
 import { useAudioStore } from '../../store/audioStore';
-import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
+import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
 import { changeAudio, listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { formatDb, meterScale } from '../../utils/meterScale';
 import { ControllerPanel } from './CoreControllerPanel';
@@ -129,7 +129,7 @@ const RowKeys = memo(function RowKeys({ node }: { node: string }) {
     const octave = useCoreKeys((state) => state.octave);
     const pedal = useCoreKeys((state) => state.pedal === node);
     const held = useHeld(node);
-    const pointerKeys = useRef(new Map<number, number>());
+    const pointerKeys = useRef(new Map<number, { key: number; row: number }>());
     // Whether a pointer here put the pedal down: Space on the computer may hold it too.
     const pointerPedal = useRef(false);
     // Keys and a pedal a pointer holds when the face goes (the last row wire
@@ -137,7 +137,7 @@ const RowKeys = memo(function RowKeys({ node }: { node: string }) {
     useEffect(() => {
         const held = pointerKeys.current;
         return () => {
-            for (const key of held.values()) releaseKey(node, key);
+            for (const { key, row } of held.values()) releaseKey(node, key, row);
             held.clear();
             if (pointerPedal.current && useCoreKeys.getState().pedal === node) releasePedal('pointer');
             pointerPedal.current = false;
@@ -147,14 +147,14 @@ const RowKeys = memo(function RowKeys({ node }: { node: string }) {
         event.stopPropagation();
         event.preventDefault();
         (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
-        pointerKeys.current.set(event.pointerId, key);
+        pointerKeys.current.set(event.pointerId, { key, row });
         pressKey(node, key, pointerVelocity(event), row);
     };
     const up = (event: ReactPointerEvent) => {
-        const key = pointerKeys.current.get(event.pointerId);
-        if (key === undefined) return;
+        const held = pointerKeys.current.get(event.pointerId);
+        if (held === undefined) return;
         pointerKeys.current.delete(event.pointerId);
-        releaseKey(node, key);
+        releaseKey(node, held.key, held.row);
     };
     const pedalDown = (event: ReactPointerEvent) => {
         event.stopPropagation();
@@ -290,16 +290,10 @@ export function VoicesPanel({ node, kind = 'audio.poly' }: { node: GraphNode; ki
     // The node whose notes come in, read off its driven map in its own scope.
     const driven = (node.data as { coreDriven?: unknown }).coreDriven;
     const from = notesSourceOf(node.id, driven);
-    const held = useHeld(from ?? '');
-    // Fed by one row of a keys.in: the keys of that row alone, as this page plays it.
+    // Fed by one row of a keys.in: the keys held on that row alone, whatever the octave is now.
     const row = rowOfDriven(driven);
-    const octave = useCoreKeys((state) => state.octave);
-    const inRow = (key: number) => {
-        if (!row) return true;
-        const low = ROW_BASES[row - 1]! + 12 * octave;
-        return key >= low && key < low + ROW_CODES[row - 1]!.length;
-    };
-    const keys = [...held].filter(inRow).sort((a, b) => a - b);
+    const held = useHeldOnRow(from ?? '', row);
+    const keys = [...held].sort((a, b) => a - b);
     const most = VOICES[kind];
     return <div className="core-voices" data-core-live-panel={kind}>
         <span className="core-voices__count">{most ? `${Math.min(most, keys.length)}/${most}` : keys.length}</span>
