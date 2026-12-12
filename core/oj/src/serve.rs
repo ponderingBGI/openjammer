@@ -230,12 +230,24 @@ fn read_routes(patch: &Path) -> Vec<(String, String)> {
     let name = live_name(patch);
     let text = std::fs::read_to_string(routes_file()).unwrap_or_default();
     (text.lines())
-        .filter_map(|line| {
-            let mut parts = line.splitn(3, '\t');
-            Some((parts.next()?, parts.next()?, parts.next()?))
-        })
+        .filter_map(route_line)
         .filter(|(node, device, of)| *of == name && !node.is_empty() && !device.is_empty())
         .map(|(node, device, _)| (node.to_string(), device.to_string()))
+        .collect()
+}
+
+/// A line of the routes file: the node, its device, and the patch, which is
+/// the rest of the line, tabs and all.
+fn route_line(line: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = line.splitn(3, '\t');
+    Some((parts.next()?, parts.next()?, parts.next()?))
+}
+
+/// The routes file `text` without the lines of the patch named `name`.
+fn routes_but(text: &str, name: &str) -> Vec<String> {
+    (text.lines())
+        .filter(|line| route_line(line).is_none_or(|(_, _, of)| of != name))
+        .map(str::to_string)
         .collect()
 }
 
@@ -255,12 +267,7 @@ fn write_routes(patch: &Path, routes: &[(String, String)]) -> Result<(), String>
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(fail(e)),
     };
-    let mine = |line: &&str| line.rsplit('\t').next() == Some(name.as_str());
-    let mut lines: Vec<String> = text
-        .lines()
-        .filter(|line| !mine(line))
-        .map(str::to_string)
-        .collect();
+    let mut lines = routes_but(&text, &name);
     lines.extend((routes.iter()).map(|(node, device)| format!("{node}\t{device}\t{name}")));
     let mut text = lines.join("\n");
     if !text.is_empty() {
@@ -7837,6 +7844,19 @@ fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_routes_of_a_patch_whose_path_holds_a_tab_are_replaced_whole() {
+        let odd = "/songs/a\tb.oj";
+        let text = format!("click\tHeadphones\t{odd}\nmain\tSpeakers\t/songs/c.oj\n");
+        assert_eq!(
+            text.lines().filter_map(route_line).next(),
+            Some(("click", "Headphones", odd))
+        );
+        // Written again with no route, its line goes; the other patch's stays.
+        assert_eq!(routes_but(&text, odd), ["main\tSpeakers\t/songs/c.oj"]);
+        assert_eq!(routes_but(&text, "b.oj"), text.lines().collect::<Vec<_>>());
+    }
 
     #[test]
     fn the_answer_to_kinds_is_made_once_and_reads_nothing_after() {
