@@ -49,12 +49,13 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
         patch,
         'node keys keys.in\nnode lead audio.voice\nnode mid audio.voice\nnode low audio.voice\n' +
             'node rows keys.in\nnode v1 audio.voice\nnode v2 audio.voice\nnode v3 audio.voice\n' +
-            'wire rows.row1 -> v1.notes\nwire rows.row2 -> v2.notes\nwire rows.row3 -> v3.notes\n',
+            'node mix audio.mix\nwire rows.row1 -> v1.notes\nwire rows.row2 -> v2.notes\nwire rows.row3 -> v3.notes\n',
     );
     writeFileSync(
         `${patch}.layout`,
         'node keys place x=0 y=0 key=2\nnode lead place x=470 y=0\nnode mid place x=830 y=0\nnode low place x=1190 y=0\n' +
-            'node rows place x=0 y=680 key=3\nnode v1 place x=600 y=680\nnode v2 place x=600 y=880\nnode v3 place x=600 y=1080\n',
+            'node rows place x=0 y=680 key=3\nnode v1 place x=600 y=680\nnode v2 place x=600 y=880\nnode v3 place x=600 y=1080\n' +
+            'node mix place x=1190 y=1150\n',
     );
     const doorFile = `${patch}.ws`;
     const readDoor = () => (existsSync(doorFile) ? readFileSync(doorFile, 'utf8').trim() : '');
@@ -104,6 +105,42 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
     const count = rope.locator('.oj-bundle__count');
     await page.mouse.move(5, 1290);
     await page.screenshot({ path: testInfo.outputPath('cables-rest.png') });
+
+    // 2b. A plain cable let go on an input that lies under the cable's count lands on the input: while a
+    // cable is in the air the cables are drawn over the cards, and the count must not take the release.
+    const mixIn = page.locator('[data-canvas-node-root="mix"] [data-port-id="a"]');
+    const middle = (box: { x: number; y: number; width: number; height: number }) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    let place = { x: 1190, y: 1150 };
+    const putMix = async (at: { x: number; y: number }) => {
+        const was = JSON.stringify(await mixIn.boundingBox());
+        await page.evaluate((lines) => { for (const line of lines) (window as unknown as { __other: WebSocket }).__other.send(line); }, [`layout set mix.x ${at.x}`, `layout set mix.y ${at.y}`]);
+        await expect.poll(async () => JSON.stringify(await mixIn.boundingBox())).not.toBe(was);
+    };
+    for (let step = 0; step < 4; step++) {
+        const pill = (await count.boundingBox())!;
+        const socket = middle((await mixIn.boundingBox())!);
+        if (socket.x > pill.x + 2 && socket.x < pill.x + pill.width - 2 && socket.y > pill.y + 2 && socket.y < pill.y + pill.height - 2) break;
+        const aim = middle(pill);
+        place = { x: Math.round(place.x + aim.x - socket.x), y: Math.round(place.y + aim.y - socket.y) };
+        await putMix(place);
+    }
+    const under = middle((await mixIn.boundingBox())!);
+    const pill = (await count.boundingBox())!;
+    expect(under.x).toBeGreaterThan(pill.x);
+    expect(under.x).toBeLessThan(pill.x + pill.width);
+    expect(under.y).toBeGreaterThan(pill.y);
+    expect(under.y).toBeLessThan(pill.y + pill.height);
+    await drag(page, page.locator('[data-canvas-node-root="lead"] [data-port-id="audio"]'), under, async () => {
+        // In the air, the count lies over the input; nothing of the cable is a target.
+        await expect(page.locator('.node-canvas.is-connecting')).toHaveCount(1);
+        for (const part of ['.oj-bundle__hit', '.oj-bundle__count', '.oj-bundle__wire-hit']) {
+            expect(await rope.locator(part).first().evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none');
+        }
+    });
+    await expect.poll(() => into('mix')).toEqual(['wire lead.audio -> mix.a']);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => into('mix')).toEqual([]);
+    await putMix({ x: 1190, y: 1150 });
 
     // 3. Pointed at, it fans out into its three wires.
     await count.hover();
