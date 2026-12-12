@@ -1,0 +1,7 @@
+kind picture.same
+clock job
+in  a          value picture
+in  b          value picture
+out valid      value fail=zero
+out same       value fail=zero
+out similarity value fail=zero
