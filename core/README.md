@@ -455,6 +455,7 @@ oj make my.workflow scene="beach at dawn" --plan --json                   # what
   ```
 
   `run/grants` holds `allow <kind> <hash>` for each worker it allows, `run/pins` holds `pin <kind> <hash>` for every kind the make uses (a kind made of a patch: each kind inside too; a kind the host gives, such as `picture.file`, needs none). An empty `OJ_STORE` keeps no result past the run. A kind not pinned, or pinned to another version, is refused before anything runs (a `refused` report, exit 1), and `oj grant` and `oj pin` are refused on such a computer. The same command with `--plan` says what would run.
+- **On a server.** Each release carries `oj-<version>-x86_64-unknown-linux-musl.tar.xz` and its `.sha256` (`sha256sum -c` reads it): `oj` alone, linked statically so it runs on Alpine and on any glibc Linux, without sound cards, MIDI or the plugin host, in `oj-<version>/bin/oj` with `share/kinds`, `share/prebuilt` and `share/licenses` beside it. Unpacked anywhere, `bin/oj` finds its kinds there with no `OJ_HOME`. A worker kind needs what its manifest names on the computer (`python3` for every shipped generator, and its own program), and Linux 6.2 or later confines it. `bun run build:core-bundle --headless` builds it (on Linux, with `musl-tools`).
 
 ### A kind made of a patch
 
