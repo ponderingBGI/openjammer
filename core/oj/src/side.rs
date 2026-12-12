@@ -365,9 +365,19 @@ enum Heard {
     Problem(String),
 }
 
-/// Open a side device by the name the engine listed: at the patch's rate
-/// when it plays at it, else at its own.
+/// Open a side device by the name the engine listed, whole: at the patch's
+/// rate when it plays at it, else at its own.
 fn open_side(name: &str, latency_ms: f32, rate: u32) -> Result<Box<dyn Sink>, String> {
+    open_side_by(sound::open, name, latency_ms, rate)
+}
+
+/// [`open_side`] with `open` for [`sound::open`].
+fn open_side_by(
+    open: impl Fn(&sound::Settings, u32) -> Result<Box<dyn Sink>, String>,
+    name: &str,
+    latency_ms: f32,
+    rate: u32,
+) -> Result<Box<dyn Sink>, String> {
     let mut settings = sound::Settings {
         device: Some(name.to_string()),
         latency_ms,
@@ -375,10 +385,17 @@ fn open_side(name: &str, latency_ms: f32, rate: u32) -> Result<Box<dyn Sink>, St
         capture: None,
         muted: false,
     };
-    sound::open(&settings, rate).or_else(|_| {
+    let device = open(&settings, rate).or_else(|_| {
         settings.rate = None;
-        sound::open(&settings, rate)
-    })
+        open(&settings, rate)
+    })?;
+    // A sound card is found by a part of its name when none has the whole
+    // of it: a route plays on the device it names or on none, also when it
+    // is looked for again or taken up at the start.
+    if device.name() != name {
+        return Err(format!("there is no sound device '{name}' now"));
+    }
+    Ok(device)
 }
 
 /// The life of one side device, on a thread of its own: open it, start it
@@ -972,6 +989,48 @@ mod tests {
         assert!(lane.dropped > 0);
         assert_eq!(lane.dropped % BLOCK as u64, 0);
         assert!(lane.held() <= lane.room && lane.held() + BLOCK > lane.room);
+    }
+
+    /// A device of this name, as a sound system would open it.
+    struct Named(String);
+
+    impl Sink for Named {
+        fn name(&self) -> &str {
+            &self.0
+        }
+        fn format(&self) -> Format {
+            Format::new(48_000, 2, sound::LATENCY_MS)
+        }
+        fn start(&mut self, _: Feed) -> Result<(), String> {
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_side_device_is_opened_by_its_whole_name_or_not_at_all() {
+        // A sound system that, as cards are found by a part of their name,
+        // opens "USB Headphones" for "Headphones" once that is unplugged.
+        let near = |_: &sound::Settings, _: u32| -> Result<Box<dyn Sink>, String> {
+            Ok(Box::new(Named("USB Headphones".into())))
+        };
+        let refused = open_side_by(near, "Headphones", 40.0, 48_000).err();
+        assert!(
+            refused
+                .as_deref()
+                .is_some_and(|e| e.contains("'Headphones'")),
+            "{refused:?}"
+        );
+        let exact = |settings: &sound::Settings, _: u32| -> Result<Box<dyn Sink>, String> {
+            Ok(Box::new(Named(settings.device.clone().unwrap())))
+        };
+        let opened = open_side_by(exact, "Headphones", 40.0, 48_000).ok();
+        assert_eq!(
+            opened.map(|d| d.name().to_string()).as_deref(),
+            Some("Headphones")
+        );
     }
 
     #[test]
