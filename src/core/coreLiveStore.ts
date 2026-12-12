@@ -10,7 +10,7 @@
 
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
-import { parseAudioLine, parseInputLine, parseMissingLine, parseNote, type CoreAudio, type CoreInput, type CorePlugin, type MissingBlob } from './coreLive';
+import { parseAudioLine, parseInputLine, parseMissingLine, parseNote, routesOf, type CoreAudio, type CoreInput, type CorePlugin, type CoreRoute, type MissingBlob } from './coreLive';
 
 /** A take a recorder kept beside the patch, as `recorded` said it. */
 export interface CoreTake {
@@ -39,9 +39,11 @@ export interface CoreLiveState {
     takes: Readonly<Record<string, readonly CoreTake[]>>;
     /** How each node of a plugin kind runs, by node (`plugins`). */
     plugins: Readonly<Record<string, CorePlugin>>;
+    /** The `audio.out` nodes routed to a device of their own, by node: what `audio` says of them. */
+    routes: Readonly<Record<string, CoreRoute>>;
 }
 
-const EMPTY: CoreLiveState = { audio: null, audioKnown: false, missing: new Map(), heldByOthers: {}, sending: {}, input: null, takes: {}, plugins: {} };
+const EMPTY: CoreLiveState = { audio: null, audioKnown: false, missing: new Map(), heldByOthers: {}, sending: {}, input: null, takes: {}, plugins: {}, routes: {} };
 
 export const useCoreLive = create<CoreLiveState>(() => EMPTY);
 
@@ -60,7 +62,7 @@ export function attachCoreLive(session: CoreSession): () => void {
         if (!alive || answer.gone) return;
         const line = answer.lines.find((l) => l.head === 'audio');
         const input = answer.lines.find((l) => l.head === 'input');
-        useCoreLive.setState({ audio: line ? parseAudioLine(line.rest) : null, input: input ? parseInputLine(input.rest) : null, audioKnown: true });
+        useCoreLive.setState({ audio: line ? parseAudioLine(line.rest) : null, input: input ? parseInputLine(input.rest) : null, routes: routesOf(answer.lines), audioKnown: true });
     };
     const hasPlugins = () => [...session.patch.nodes.values()].some((node) => session.kinds.get(node.kind)?.plugin);
     const readPlugins = async () => {

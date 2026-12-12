@@ -116,6 +116,48 @@ export function parseInputLine(rest: string): CoreInput | null {
     };
 }
 
+/** Where a routed `audio.out` node's own device is (`state=` of its `route` line). */
+export type RouteState = 'playing' | 'opening' | 'away' | 'main' | 'off';
+
+/** What `audio` says of an `audio.out` node routed to a device of its own (its `route ...` line). */
+export interface CoreRoute {
+    node: string;
+    /** The device as the engine listed it. */
+    device: string;
+    state: RouteState;
+    /** The level its ring is kept at, in ms: how much later than the patch it is heard. 0 when it does not play. */
+    latencyMs: number;
+    /** How much faster its clock runs than the main device's, in parts in a million. */
+    driftPpm: number;
+    underruns: number;
+}
+
+const ROUTE_STATES: readonly RouteState[] = ['playing', 'opening', 'away', 'main', 'off'];
+
+/** Read the rest of a `route <node> device="..." state=...` line of the answer to `audio`. */
+export function parseRouteLine(rest: string): CoreRoute | null {
+    const node = /^(\S+)\s/.exec(rest)?.[1];
+    if (!node) return null;
+    const s = settings(rest.slice(node.length));
+    const state = s.get('state') as RouteState | undefined;
+    if (!s.has('device') || !state || !ROUTE_STATES.includes(state)) return null;
+    const number = (key: string) => {
+        const value = Number(s.get(key));
+        return Number.isFinite(value) ? value : 0;
+    };
+    return { node, device: s.get('device')!, state, latencyMs: number('latency_ms'), driftPpm: number('drift_ppm'), underruns: number('underruns') };
+}
+
+/** The `route` lines of an answer to `audio`, by node. */
+export function routesOf(lines: readonly { head: string; rest: string }[]): Record<string, CoreRoute> {
+    const routes: Record<string, CoreRoute> = {};
+    for (const line of lines) {
+        const route = line.head === 'route' ? parseRouteLine(line.rest) : null;
+        if (route) routes[route.node] = route;
+    }
+    return routes;
+}
+
 /** A sound device as `devices` lists it: an output a patch can play on, or an input it can hear. */
 export interface CoreDevice {
     name: string;

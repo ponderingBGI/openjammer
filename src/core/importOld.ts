@@ -22,7 +22,7 @@ import { INSTRUMENT_DEFINITIONS } from '../audio/instrumentCatalog';
 import { resolveVoiceFamily, type VoiceFamily } from '../audio/voiceSynth';
 import { getNodeDefinition } from '../engine/registry';
 import type { NodeType, Position } from '../engine/types';
-import { blobName, printBlobRef, sha256Hex } from './coreLive';
+import { blobName, printBlobRef, quoteDevice, sha256Hex } from './coreLive';
 import { faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { freeGroupKind, freePortName, portLine } from './coreGroups';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
@@ -136,6 +136,13 @@ export interface CoreImport {
      * The patch and layout alone are the same sound with nothing grouped.
      */
     groups: string[];
+    /**
+     * `audio route <node> <device>` for each old Speaker whose output device
+     * this computer's engine lists by the same name: asked for after the
+     * patch, on a served patch. Not edits: where a node plays is this
+     * computer's, and is not in the patch.
+     */
+    routes: string[];
     blobs: ImportBlob[];
     report: ImportReport;
 }
@@ -155,6 +162,8 @@ export interface ImportOptions {
     song?: CoreDoc;
     /** The patch's transport, if it has one: the old song plays on it. */
     transport?: PatchTransport | null;
+    /** The outputs the engine lists (`devices`): an old Speaker's device is carried when it is one of them. */
+    outputs?: readonly string[];
 }
 
 // ============================================================================
@@ -369,6 +378,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
 
     // ---- nodes -----------------------------------------------------------------
     const made = new Map<string, NewNode>();
+    const routes: string[] = [];
     const drop = (node: OldNode, why: string) => report.dropped.push({ old: node.id, type: node.type, name: oldName(node), why });
     /** The container a node stands in directly, if any. */
     const containerOf = (node: OldNode): OldNode | undefined => (node.parentId && parentType(node) === 'container' ? byOldId.get(node.parentId) : undefined);
@@ -397,6 +407,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
         const id = claim(idBase(planned.kind, planned.sets));
         made.set(node.id, { id, kind: planned.kind, old: node, sets: planned.sets, at: { ...node.position }, ...(planned.family ? { family: planned.family } : {}) });
         report.carried.push({ old: node.id, type: node.type, id, kind: planned.kind });
+        if (planned.route) routes.push(`audio route ${id} ${quoteDevice(planned.route)}`);
         for (const what of planned.lost) report.lost.push({ where: id, what });
     }
     // What goes inside each group: the nodes carried that stood in its container, and the containers in it.
@@ -562,7 +573,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
         }
     };
     for (const old of groups.keys()) make(old, new Set());
-    return { patch, layout, groups: lines, song: songLines, blobs: [...blobs.values()], report };
+    return { patch, layout, groups: lines, routes, song: songLines, blobs: [...blobs.values()], report };
 }
 
 /** The panels of an old container whose ports a group's patch inside leads from. */
@@ -781,7 +792,7 @@ function portName(name: string): string {
 }
 
 /** What a node becomes: a kind and its constants, or the reason it cannot be one. */
-type Planned = { kind: string; sets: Map<string, string>; lost: string[]; family?: 'audio' | 'control' } | { why: string };
+type Planned = { kind: string; sets: Map<string, string>; lost: string[]; family?: 'audio' | 'control'; route?: string } | { why: string };
 
 /** What planning a node needs besides the node. */
 interface PlanContext {
@@ -951,8 +962,12 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
         case 'speaker': {
             const entry = facesForType('speaker')[0]!;
             for (const [port, value] of faceValues(entry, data)) set(entry.kind, port, value);
-            if (typeof data.deviceId === 'string' && data.deviceId && data.deviceId !== 'default') lost.push('the output device; the whole patch plays on the device it is served on');
-            return plan(entry.kind);
+            // Its own output device comes over when the engine lists the very
+            // same one; a device that is not here is left out, and not said.
+            const device = data.deviceId;
+            const planned = plan(entry.kind);
+            if (typeof device === 'string' && device !== 'default' && 'kind' in planned && options.outputs?.includes(device)) return { ...planned, route: device };
+            return planned;
         }
         case 'effect': {
             const merged = { ...data, effectType: typeof data.effectType === 'string' ? data.effectType : 'distortion' };

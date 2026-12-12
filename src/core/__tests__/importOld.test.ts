@@ -115,9 +115,10 @@ describe('everything the old app had', () => {
         expect(lost).toEqual(expect.arrayContaining([
             expect.stringMatching(/^gain: the factor was 9; audio.gain takes 0 to 4/),
             expect.stringMatching(/^sampler: the sample kick\.wav: the file holds its name, not its sound/),
-            expect.stringMatching(/^out: the output device/),
             expect.stringMatching(/^Library → recorder: the wire from Library/),
         ]));
+        // A Speaker's own output device that this computer's engine does not list is left out, and not said.
+        expect(lost.filter((l) => /output device/.test(l))).toEqual([]);
     });
 
     it('a container in a project folder is a group with what was inside it', async () => {
@@ -461,5 +462,36 @@ describe('everything the old app had', () => {
         const places = [...docFromLines(made.layout).nodes.values()].map((p) => ({ x: Number(p.sets.get('x')), y: Number(p.sets.get('y')) }));
         expect(Math.min(...places.map((p) => p.x))).toBe(1000);
         expect(Math.min(...places.map((p) => p.y))).toBe(50);
+    });
+});
+
+describe('an old Speaker\'s own output device', () => {
+    const project = (deviceId?: string) => ({
+        version: '1.0.0', name: 'Cue',
+        nodes: [
+            { id: 's1', type: 'speaker', category: 'output', position: { x: 0, y: 0 }, data: deviceId === undefined ? {} : { deviceId }, ports: [] },
+            { id: 's2', type: 'speaker', category: 'output', position: { x: 300, y: 0 }, data: { deviceId: 'default' }, ports: [] },
+        ],
+        connections: [],
+    });
+
+    it('comes over when this computer\'s engine lists the same device, as a route and not an edit', async () => {
+        const made = await importOldProject(project('Headphones'), KINDS, { outputs: ['null', 'Speakers', 'Headphones'] });
+        const id = made.report.carried.find((c) => c.old === 's1')!.id;
+        expect(made.routes).toEqual([`audio route ${id} "Headphones"`]);
+        expect(made.patch.join('\n')).not.toContain('Headphones');
+        expect(made.report.lost).toEqual([]);
+    });
+
+    it('is left out, and not said, when the device is not here or the engine lists none', async () => {
+        for (const outputs of [['null', 'Speakers'], undefined]) {
+            const made = await importOldProject(project('Headphones'), KINDS, outputs ? { outputs } : {});
+            expect(made.routes).toEqual([]);
+            expect(made.report.lost).toEqual([]);
+            expect(made.report.carried.map((c) => c.kind)).toEqual(['audio.out', 'audio.out']);
+        }
+        // A browser's device id is no name the engine lists.
+        const browser = await importOldProject(project('3f9a0c6e1b2d4a5f8e7c9b0a1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e'), KINDS, { outputs: ['Headphones'] });
+        expect(browser.routes).toEqual([]);
     });
 });

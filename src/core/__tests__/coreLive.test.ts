@@ -10,6 +10,8 @@ import {
     parseAudioLine,
     parseBlobRef,
     parseDeviceLine,
+    parseRouteLine,
+    routesOf,
     parseInputLine,
     parseMissingLine,
     parsePlayed,
@@ -118,5 +120,19 @@ describe('the live lines', () => {
         expect(back.length).toBe(BLOB_PIECE);
         expect(back[257]).toBe(1);
         expect(blobLines(HASH, new Uint8Array())).toEqual([`blob ${HASH} 0 0`]);
+    });
+});
+
+describe('the route lines of the answer to audio', () => {
+    it('reads where each routed node plays, its latency and its drift', () => {
+        const playing = parseRouteLine('click device="USB \\"Cue\\" Box" state=playing rate=44100 channels=2 period=256 latency_ms=46.2 played=88200 underruns=1 silent=64 dropped=0 skipped=0 drift_ppm=-37 sounding=yes');
+        expect(playing).toEqual({ node: 'click', device: 'USB "Cue" Box', state: 'playing', latencyMs: 46.2, driftPpm: -37, underruns: 1 });
+        expect(parseRouteLine('cue device="Headphones" state=away')).toEqual({ node: 'cue', device: 'Headphones', state: 'away', latencyMs: 0, driftPpm: 0, underruns: 0 });
+        // Not a route line: no device, or a state the engine does not say.
+        expect(parseRouteLine('cue state=away')).toBeNull();
+        expect(parseRouteLine('cue device="X" state=lost')).toBeNull();
+        expect(parseRouteLine('')).toBeNull();
+        const lines = [{ head: 'audio', rest: 'device="null" rate=48000' }, { head: 'route', rest: 'a device="X" state=main' }, { head: 'route', rest: 'b device="Y" state=opening' }];
+        expect(Object.keys(routesOf(lines))).toEqual(['a', 'b']);
     });
 });
