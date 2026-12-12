@@ -921,9 +921,11 @@ impl Give<'_> {
                 if self.room == 0 {
                     let play = Play::Off(c, key);
                     let to = waiting.to.clone();
+                    // Letting go of all lets go of every row, carried or not.
                     held.carry.push(Waiting {
                         play,
                         to,
+                        row: 0,
                         ..waiting
                     });
                     continue;
@@ -1235,6 +1237,64 @@ mod tests {
         // letting go of all still reaches it.
         let said = given(&[(on, 1), (off, 2), (Play::Release, 0)]);
         assert_eq!(said[1..], ["off 60 notes row1"]);
+    }
+
+    #[test]
+    fn letting_go_of_all_said_with_a_row_lets_go_of_every_row_in_the_next_block_too() {
+        let (to, frame, arrived) = (To::Node("keys".into()), 0, true);
+        let waiting = |play, row| Waiting {
+            frame,
+            to: to.clone(),
+            play,
+            arrived,
+            row,
+        };
+        let mut held = Held::default();
+        let mut counts = Counts::default();
+        let mut said = Vec::new();
+        let mut emit = |event: Event, notes: bool, rows: u8| {
+            let on = event.data[0] >> 20 & 0xf == 0x9;
+            let key = event.data[0] >> 8 & 0x7f;
+            said.push((on, key, notes, rows));
+        };
+        // Key 59 on no row, 60 on rows 1 and 2; then `off all row=1` with
+        // room for one note-off in the block: 60's is carried to the next.
+        for all in [Play::Release, Play::Control(0, 123, 1.0)] {
+            let mut give = Give {
+                held: &mut held,
+                room: 4,
+                start: 0,
+                counts: &mut counts,
+            };
+            give.give(waiting(Play::On(0, 59, 1.0), 0), &mut emit);
+            give.give(waiting(Play::On(0, 60, 1.0), 1), &mut emit);
+            give.give(waiting(Play::On(0, 60, 1.0), 2), &mut emit);
+            give.give(waiting(all, 1), &mut emit);
+            let carried = std::mem::take(&mut held.carry);
+            assert_eq!(carried.len(), 1, "{all:?}");
+            let mut next = Give {
+                held: &mut held,
+                room: EVENTS_PER_BLOCK,
+                start: 0,
+                counts: &mut counts,
+            };
+            for waiting in carried {
+                next.give(waiting, &mut emit);
+            }
+            assert_eq!(held.keys, [0; 16], "{all:?}");
+        }
+        // The key-up of 60 goes on notes and on both rows, as it does
+        // when the block has room.
+        let ups: Vec<_> = said.iter().filter(|s| !s.0).copied().collect();
+        assert_eq!(
+            ups,
+            [
+                (false, 59, true, 0),
+                (false, 60, true, 0b11),
+                (false, 59, true, 0),
+                (false, 60, true, 0b11)
+            ]
+        );
     }
 
     #[test]
