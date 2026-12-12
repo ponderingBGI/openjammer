@@ -446,8 +446,12 @@ mod served {
 
     impl Served {
         pub fn start(place: &Place, patch: &str) -> Served {
+            Served::start_with(place, patch, &[])
+        }
+
+        pub fn start_with(place: &Place, patch: &str, env: &[(&str, &str)]) -> Served {
             let child = place
-                .command(&["serve", patch, "--device", "null"], &[])
+                .command(&["serve", patch, "--device", "null"], env)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()
@@ -654,4 +658,66 @@ fn a_grant_taken_back_stops_a_served_written_kind_whose_edit_does_not_build() {
     assert!(!heard.iter().any(|l| l == "value f.v 0.75"), "{heard:?}");
     place.grant("made.half");
     assert!(served.until("value f.v 0.75", 10.0).0.is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_written_kind_plays_on_a_speaker_routed_to_a_device_of_its_own_and_stops_there() {
+    use served::Served;
+    let place = Place::new("routed");
+    let manifest = "kind made.half\nin  audio stream\nout audio stream fail=bypass\n\
+                    out v value fail=zero\n";
+    place.kind(
+        "made.half",
+        manifest,
+        "kind.sig",
+        "audio = audio * 0.5\nv = 0.75\n",
+    );
+    let patch = place.write(
+        "patch.oj",
+        "node s audio.sine freq=440 level=0.5\nnode f made.half\nnode click audio.out\n\
+         node main audio.out\nwire s.audio -> f.audio\nwire f.audio -> click.audio\n\
+         wire s.audio -> main.audio\n",
+    );
+    place.grant("made.half");
+    let routes = place.path("routes");
+    let env = [("OJ_ROUTES", routes.as_str()), ("OJ_TEST_DEVICES", "1")];
+    let mut served = Served::start_with(&place, &patch, &env);
+    served.say("watch f.v");
+    let (runs, heard) = served.until("value f.v 0.75", 30.0);
+    assert!(runs.is_some(), "{heard:?}");
+    let tell = |line: &str| place.oj(&["tell", &patch, line]);
+    let (ok, said) = tell("devices");
+    assert!(ok && said.contains("output \"null-44100\" "), "{said}");
+    let (ok, said) = tell("audio route click \"null-44100\"");
+    assert!(ok, "{said}");
+    let route = || {
+        let (ok, said) = tell("audio");
+        assert!(ok, "{said}");
+        (said.lines())
+            .find(|l| l.starts_with("route click "))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let started = Instant::now();
+    while !route().contains("state=playing") {
+        assert!(started.elapsed() < Duration::from_secs(30), "{}", route());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // A second on the side device: the written node is never stopped for
+    // time by the 5 ms watchdog, and its sound reaches the device.
+    let (_, heard) = served.until("never said", 1.0);
+    assert!(
+        !heard.iter().any(|l| l.starts_with("failed node 'f'")),
+        "{heard:?}"
+    );
+    assert!(route().contains("sounding=yes"), "{}", route());
+
+    // Taken back: it stops on the side device as anywhere, and the route
+    // plays on, its sound passing through.
+    let (ok, said) = place.oj(&["grant", "--revoke", "made.half"]);
+    assert!(ok, "{said}");
+    let (stopped, heard) = served.until("value f.v 0", 10.0);
+    assert!(stopped.is_some(), "{heard:?}");
+    assert!(route().contains("state=playing"), "{}", route());
 }
