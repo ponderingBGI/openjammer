@@ -172,9 +172,14 @@ export async function applyImport(binding: CoreGraphBinding, made: CoreImport, r
         report.song = { ...report.song, tracks: report.song.tracks.filter((track) => !lost.has(track.id)) };
     }
     if (!prepared.soundsFirst) await sendBytes();
-    // Where the old Speakers played, on this computer: not edits, and a
-    // route the engine does not take (nothing is played) is left out.
-    for (const line of made.routes) await session.request(line);
+    // Where the old Speakers played, on this computer: not edits. A route
+    // the engine cannot take because nothing is played is left out; one it
+    // refused for another reason (its device went since it was listed) is said.
+    for (const line of made.routes) {
+        const answer = await session.request(line);
+        const why = answer.reasons.join('; ');
+        if (!answer.ok && !why.startsWith('nothing is played')) report.refused.push({ line, why: why || 'the engine did not take it' });
+    }
     report.refused.push(...refusedBytes);
     if (made.blobs.length) await refreshMissing(session);
     return report;
