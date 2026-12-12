@@ -212,7 +212,7 @@
 .oj-bundle__count text {
     fill: var(--text-primary);
     font-family: var(--font-mono);
-    font-size: 10px;
+    font-size: var(--text-micro);
     font-weight: 600;
 }
 
