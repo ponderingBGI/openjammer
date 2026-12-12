@@ -110,7 +110,7 @@ export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
 
 /** Whether an output of a kind shows on the card with no wire on it and none being dragged. */
 export function outputShownAtRest(kind: string | undefined, output: string): boolean {
-    return !(kind && OUTPUTS_WHEN_WIRED[kind]?.includes(output));
+    return !(kind && Object.hasOwn(OUTPUTS_WHEN_WIRED, kind) && OUTPUTS_WHEN_WIRED[kind].includes(output));
 }
 
 /** How many outputs of a kind a fresh node hides: the mapped ones of a `midi.in`, a `keys.in`'s rows. */

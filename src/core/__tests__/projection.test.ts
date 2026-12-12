@@ -108,6 +108,11 @@ describe('the face table', () => {
         expect(outputShownAtRest('midi.in', 'row1')).toBe(true);
         const keys = (shipped as unknown as Kind[]).find((kind) => kind.id === 'keys.in')!;
         expect(hiddenOutputCount(keys)).toBe(3);
+        // A kind named like a member of every object hides nothing, and is not refused.
+        for (const id of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+            expect(outputShownAtRest(id, 'out')).toBe(true);
+            expect(hiddenOutputCount({ id, out: [{ name: 'out' }] })).toBe(0);
+        }
     });
 
     it('shows the knob, fader and pad outputs of a midi.in that its map gives or a wire reads, and no others', () => {
