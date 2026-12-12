@@ -280,12 +280,20 @@ fn write_routes(patch: &Path, routes: &[(String, String)]) -> Result<(), String>
 /// device.
 type RoutesWrite = (PathBuf, Vec<(String, String)>);
 
+/// The thread that writes the routes down, and where to send it a set.
+type RoutesWriter = (Sender<RoutesWrite>, std::thread::JoinHandle<()>);
+
+/// How long a stopping service waits for the routes asked for to be
+/// written down: another engine may hold the file's turn meanwhile.
+const ROUTES_PATIENCE: Duration = Duration::from_secs(3);
+
 /// Start the thread that writes the routes down, off the engine's thread,
 /// one set at a time in the order asked. What could not be written comes
-/// back as a problem to say.
-fn routes_writer(back: Sender<Said>) -> Option<Sender<RoutesWrite>> {
+/// back as a problem to say. A service that stops waits for it a while
+/// ([`ROUTES_PATIENCE`]).
+fn routes_writer(back: Sender<Said>) -> std::io::Result<RoutesWriter> {
     let (tx, rx) = std::sync::mpsc::channel::<RoutesWrite>();
-    std::thread::Builder::new()
+    let thread = std::thread::Builder::new()
         .name("oj routes".into())
         .spawn(move || {
             for (patch, routes) in rx {
@@ -296,9 +304,8 @@ fn routes_writer(back: Sender<Said>) -> Option<Sender<RoutesWrite>> {
                     }
                 }
             }
-        })
-        .ok()?;
-    Some(tx)
+        })?;
+    Ok((tx, thread))
 }
 
 /// The jobs one press reached, each with what it came to so far.
@@ -1062,7 +1069,7 @@ struct Service {
     listed_outputs: Vec<String>,
     /// Where changes of the routes go to be written down (see
     /// [`routes_writer`]), once one was made.
-    routes_writes: Option<Sender<RoutesWrite>>,
+    routes_writes: Option<RoutesWriter>,
     /// The fetches that wait for their turn on the fetching thread.
     fetch_queue: FetchQueue,
     /// Where fetches go to the thread that reads and writes out their
@@ -1583,6 +1590,14 @@ pub fn serve(
     service.run(&rx);
     // The side devices fade out and stop, each on its own thread.
     service.sides.end();
+    // The routes asked for are written down before the engine ends.
+    if let Some((writes, thread)) = service.routes_writes.take() {
+        drop(writes);
+        let patience = Instant::now() + ROUTES_PATIENCE;
+        while !thread.is_finished() && Instant::now() < patience {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
     // A render under way is cancelled, and waited for a while, so that the
     // plugin hosts it started end with it.
     if let Some(rendering) = service.rendering.take() {
@@ -5246,9 +5261,12 @@ impl Service {
                 .map(|(node, device)| (node.clone(), device.clone()))
                 .collect();
             if self.routes_writes.is_none() {
-                self.routes_writes = routes_writer(self.back.clone());
+                match routes_writer(self.back.clone()) {
+                    Ok(writer) => self.routes_writes = Some(writer),
+                    Err(e) => self.tell_all(&format!("problem the routes could not be kept: {e}")),
+                }
             }
-            if let Some(writes) = &self.routes_writes {
+            if let Some((writes, _)) = &self.routes_writes {
                 let _ = writes.send((self.path.clone(), routes));
             }
             self.tell_all("audio changed");
