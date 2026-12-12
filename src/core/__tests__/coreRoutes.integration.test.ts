@@ -96,6 +96,10 @@ describe.skipIf(SKIP)('a node on an output of its own, on a real engine', () => 
 
     it('shows a device that is unplugged as away, and playing again when it is back', async () => {
         const page = sessions[0]!;
+        // Its own start, so that it runs alone too: the devices listed, and the click on one of its own.
+        await listDevices(page);
+        expect(await routeOutput(page, 'click', 'null-44100')).toBeNull();
+        await until('the click plays on its own device', () => useCoreLive.getState().routes.click?.state === 'playing');
         expect(await routeOutput(page, 'main', 'null-plug')).toBeNull();
         await until('main plays on the plug', () => useCoreLive.getState().routes.main?.state === 'playing');
         rmSync(plug);
