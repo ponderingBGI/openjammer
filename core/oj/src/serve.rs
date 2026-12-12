@@ -1520,6 +1520,17 @@ pub fn serve(
         _serving: serving,
     };
     service.want_midi();
+    // The nodes this computer played on a device of their own: never
+    // what the patch says. They are taken up before the ring is first
+    // filled, so that not one block of them is heard on the main output.
+    // A device that is not there now is looked for, and its nodes are
+    // silent until it is back. With no route, nothing is done.
+    for (node, device) in read_routes(path) {
+        service.sides.set(&node, Some(device));
+    }
+    if service.sides.in_use() {
+        service.follow_main();
+    }
     sound::start_as_tests_ask();
     // The ring is filled before the device starts, so that it starts with
     // sound and not with an underrun.
@@ -1556,13 +1567,6 @@ pub fn serve(
             return Err(vec![e]);
         }
     }
-    // The nodes this computer played on a device of their own: never
-    // what the patch says. A device that is not there now is looked for,
-    // and its nodes are silent until it is back.
-    for (node, device) in read_routes(path) {
-        service.sides.set(&node, Some(device));
-    }
-    service.follow_main();
     for (door, word, page) in doors {
         greet_at(door, service.said.clone(), word, page);
     }

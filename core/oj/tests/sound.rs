@@ -2299,6 +2299,43 @@ fn a_node_routed_to_the_main_device_is_never_heard_on_the_next_one() {
 }
 
 #[test]
+fn a_route_kept_on_this_computer_is_taken_up_before_the_first_ring_is_filled() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("route-start");
+    let patch = scratch.write("p.oj", TWO_OUTS);
+    let capture = scratch.path("main.wav");
+    let routes = scratch.path("routes");
+    // Kept from an earlier run: the click on a device of its own, one
+    // that is there and one that is not.
+    let full = std::fs::canonicalize(&patch).unwrap();
+    for device in ["null-44100", "null-plug"] {
+        std::fs::write(&routes, format!("click\t{device}\t{}\n", full.display())).unwrap();
+        let env = [
+            ("OJ_ROUTES", routes.as_str()),
+            ("OJ_TEST_PLUG", "/no/such/plug"),
+        ];
+        let serving = Serving::start_with(
+            &patch,
+            &["--device", "null", "--latency", "80", "--capture", &capture],
+            "1",
+            &env,
+        );
+        std::thread::sleep(Duration::from_millis(600));
+        serving.stop(&patch);
+        let (_, heard) = wav(&capture);
+        let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+        assert!(left.len() > 24_000, "{} frames", left.len());
+        let first = &left[..24_000];
+        assert!(tone(first, 250.0) > 0.2, "{device}: {}", tone(first, 250.0));
+        assert!(
+            tone(first, 1000.0) < 0.002,
+            "{device}: the click was heard on the main output at the start: {}",
+            tone(first, 1000.0)
+        );
+    }
+}
+
+#[test]
 fn a_route_is_refused_where_nothing_is_played() {
     let scratch = Scratch::new("unplayed");
     let patch = scratch.write("p.oj", TWO_OUTS);
