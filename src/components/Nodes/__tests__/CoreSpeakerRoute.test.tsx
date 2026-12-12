@@ -88,6 +88,19 @@ describe('the speaker face on the core: an output device per node', () => {
         await waitFor(() => expect(picker.textContent).toContain('Main output'));
     });
 
+    it('closes the list on a press outside it, and keeps it open on a press inside', async () => {
+        useCoreRuntime.setState({ binding: { session: engine([]) } as never, status: 'live' });
+        const node = speaker();
+        render(<SpeakerNode node={node} />);
+        const picker = screen.getByRole('combobox', { name: `${node.id} output device` });
+        fireEvent.click(picker);
+        const option = await screen.findByRole('option', { name: /Headphones/ });
+        fireEvent.pointerDown(option);
+        expect(screen.queryAllByRole('option')).not.toHaveLength(0);
+        fireEvent.pointerDown(document.body);
+        await waitFor(() => expect(screen.queryAllByRole('option')).toHaveLength(0));
+    });
+
     it('shows an unplugged device as a tinted pill, and its latency while it plays', () => {
         useCoreRuntime.setState({ binding: { session: engine([]) } as never, status: 'live' });
         const node = speaker();

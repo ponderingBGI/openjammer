@@ -9,7 +9,7 @@
  * The page engine has no devices to choose from, so the speaker face shows
  * none of this there, as it shows no picker for the browser's own output.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Chip, DeviceSelect, Hint, StatusPill } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -26,6 +26,16 @@ export function CoreRoutePicker({ node }: { node: string }) {
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
     const [refused, setRefused] = useState<string | null>(null);
+    const own = useRef<HTMLDivElement>(null);
+    // A press anywhere outside this picker closes its list.
+    useEffect(() => {
+        if (!open) return;
+        const outside = (e: PointerEvent) => {
+            if (!own.current?.contains(e.target as Node)) setOpen(false);
+        };
+        document.addEventListener('pointerdown', outside);
+        return () => document.removeEventListener('pointerdown', outside);
+    }, [open]);
     useEffect(() => {
         if (session && !listed) void listDevices(session);
     }, [session, listed]);
@@ -39,7 +49,7 @@ export function CoreRoutePicker({ node }: { node: string }) {
             setRefused(why);
         });
     };
-    return <Hint {...HINTS.speakerRoute} describe={false}><div className="speaker-route__pick" data-core-route={node}>
+    return <Hint {...HINTS.speakerRoute} describe={false}><div ref={own} className="speaker-route__pick" data-core-route={node}>
         <DeviceSelect
             items={items}
             value={route?.device ?? MAIN_OUTPUT}
