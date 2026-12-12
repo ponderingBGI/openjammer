@@ -15,7 +15,7 @@
 
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
-import { parseAudioLine, parseInputLine, type CoreDevice } from './coreLive';
+import { parseAudioLine, parseInputLine, routesOf, type CoreDevice } from './coreLive';
 import { useCoreLive } from './coreLiveStore';
 import { tauriBridge, type DesktopBridge } from './desktopBridge';
 import { inDesktopCore } from './coreSwitch';
@@ -121,6 +121,36 @@ export async function changeAudio(
     if (bridge) await remember(bridge, what, value, audio?.rate);
     useCoreAudioSettings.setState({ changing: null });
     return true;
+}
+
+/** The picker's item that stands for the main output. */
+export const MAIN_OUTPUT = '';
+
+/**
+ * The outputs a node's picker offers: the main output first, then every one
+ * the engine listed but the null device and the one the main output plays
+ * on (a route there is the main output). A device chosen that is not listed
+ * now (unplugged) is still shown as chosen.
+ */
+export function routeItems(outputs: readonly { name: string; current: boolean }[], routed: string | undefined): { id: string; label: string }[] {
+    const listed = outputs.filter((device) => device.name !== 'null' && !device.current);
+    const items = [{ id: MAIN_OUTPUT, label: 'Main output' }, ...listed.map((device) => ({ id: device.name, label: device.name }))];
+    if (routed && !items.some((item) => item.id === routed)) items.push({ id: routed, label: routed });
+    return items;
+}
+
+/**
+ * Play the `audio.out` node `node` on an output of its own (a name as
+ * `devices` listed it), or on the main output again with `null`. The engine
+ * keeps the choice on this computer; it is not an edit. Resolves to why the
+ * engine refused it, or `null` once it took it.
+ */
+export async function routeOutput(session: CoreSession | null, node: string, device: string | null): Promise<string | null> {
+    if (!session) return 'no engine';
+    const answer = await session.route(node, device);
+    if (!answer.ok) return answer.gone ? 'the engine went away before it answered' : answer.reasons.join(' ') || 'the engine refused it';
+    useCoreLive.setState({ routes: routesOf(answer.lines) });
+    return null;
 }
 
 async function refreshAudio(session: CoreSession): Promise<void> {

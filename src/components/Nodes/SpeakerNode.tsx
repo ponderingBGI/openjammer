@@ -13,6 +13,10 @@
  *     defaults (P10); the sole automatic route change here is recovery when the
  *     OS reports that an explicitly selected output was unplugged — a held note
  *     beats a glitch.
+ *
+ * On the core the engine plays, so the picker is the engine's: the node plays
+ * on the main output or on one of its own (`CoreSpeakerRoute.tsx`), and the
+ * browser's outputs are not listed. A page's engine has neither.
  */
 
 import { useState, useEffect, useRef, useCallback, useMemo, memo } from 'react';
@@ -46,7 +50,9 @@ import {
     type MeterHandle,
 } from '@openjammer/oj-ui';
 import { useGestureBracket } from './nodeControls';
-import { inWebCore } from '../../core/coreSwitch';
+import { inWebCore, isCoreMode } from '../../core/coreSwitch';
+import { CoreRoutePicker, CoreRouteState } from './CoreSpeakerRoute';
+import { splitStoreId } from '../../core/coreGroups';
 import './SpeakerNode.css';
 
 interface SpeakerNodeProps {
@@ -106,6 +112,7 @@ export const SpeakerNode = memo(function SpeakerNode({
     });
     const isMuted = data.isMuted ?? false;
     const volume = data.volume ?? 1;
+    const core = isCoreMode();
 
     const meterRef = useRef<MeterHandle>(null);
     const readoutRef = useRef<HTMLSpanElement>(null);
@@ -118,7 +125,8 @@ export const SpeakerNode = memo(function SpeakerNode({
     // defaults; the sole automatic route change here is recovery when the OS reports
     // that an explicitly selected output was unplugged (held note beats a glitch).
     useEffect(() => {
-        if (!navigator.mediaDevices?.enumerateDevices) return;
+        // On the core the engine plays, on its own devices: the browser's are not chosen here.
+        if (core || !navigator.mediaDevices?.enumerateDevices) return;
         let cancelled = false;
 
         const updateDevices = async (recoverMissingSelection: boolean) => {
@@ -155,7 +163,7 @@ export const SpeakerNode = memo(function SpeakerNode({
             cancelled = true;
             navigator.mediaDevices.removeEventListener('devicechange', handleDeviceChange);
         };
-    }, [node.id, updateNodeData]);
+    }, [core, node.id, updateNodeData]);
 
     // Close the device list on any pointer-down outside THIS node's own selector
     // — a per-instance ref, so two Speakers no longer fight over one global
@@ -174,6 +182,8 @@ export const SpeakerNode = memo(function SpeakerNode({
     const currentLabel = currentDevice?.label || 'Default Output';
     const isCurrentLowLatency = currentDevice?.isLowLatency || detectLowLatencyDevice(currentLabel);
     const page = inWebCore();
+    // The engine routes the patch's own speakers: one inside a group plays where the group does.
+    const routable = core && !page && splitStoreId(node.id).holder === null;
 
     /**
      * The list the picker shows: the OS default first, then every enumerated
@@ -300,7 +310,8 @@ export const SpeakerNode = memo(function SpeakerNode({
             <div ref={deviceSelectorRef} className="speaker-route">
                 <div className="speaker-route__row">
                     {/* The engine in a page plays where the browser plays: there is no output to choose. */}
-                    {!page && <DeviceSelect
+                    {routable && <CoreRoutePicker node={node.id} />}
+                    {!page && !core && <DeviceSelect
                         items={deviceItems}
                         value={currentDeviceId}
                         open={showDevices}
@@ -318,7 +329,8 @@ export const SpeakerNode = memo(function SpeakerNode({
                         icon={isMuted ? <IconMute size={18} /> : <IconSpeaker size={18} />}
                     />
                 </div>
-                {!page && isCurrentLowLatency && (
+                {routable && <CoreRouteState node={node.id} />}
+                {!page && !core && isCurrentLowLatency && (
                     <div className="oj-node__meta">
                         <Chip tone="success">
                             <IconBolt size={12} aria-hidden="true" />
@@ -326,7 +338,7 @@ export const SpeakerNode = memo(function SpeakerNode({
                         </Chip>
                     </div>
                 )}
-                {!page && !supportsSinkId && currentDeviceId !== 'default' && (
+                {!page && !core && !supportsSinkId && currentDeviceId !== 'default' && (
                     <Callout variant="warning" title="Route not applied">
                         This browser plays to the system default only.
                     </Callout>
