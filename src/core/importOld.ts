@@ -491,9 +491,18 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
 
     // Rows met in one input hear every row of their keyboard: said when some row did not go there.
     for (const [target, rows] of rowsMet) {
-        if (rows.size === 3) continue;
-        const named = [...rows].sort().join(' and ');
-        report.lost.push({ where: target, what: `rows ${named} met in one input, which takes one wire: it hears every row of the keyboard` });
+        if (rows.size < 3) {
+            const named = [...rows].sort().join(' and ');
+            report.lost.push({ where: target, what: `rows ${named} met in one input, which takes one wire: it hears every row of the keyboard` });
+        }
+        // A row wired elsewhere makes the keys play rows (`keysModes.playsRows`): from the core's octaves, not the old ones.
+        const keys = wires.get(target)!.slice(0, -'.notes'.length);
+        const old = nodeById.get(keys)?.old;
+        const playsRows = [...wires.values()].some((source) => /\.row[1-3]$/.test(source) && source.startsWith(`${keys}.`));
+        const octaves = old ? oldRowOctaves(old) : ROW_OCTAVES;
+        if (playsRows && octaves.some((octave, i) => octave !== ROW_OCTAVES[i])) {
+            report.lost.push({ where: target, what: `its rows started on octaves ${octaves.slice(0, 2).join(', ')} and ${octaves[2]}; met in one input, they play from octaves ${ROW_OCTAVES.slice(0, 2).join(', ')} and ${ROW_OCTAVES[2]}` });
+        }
     }
     // A row on an instrument of its own: the octave the old row started on is that instrument's transpose,
     // where the old instrument did not set the row's octave itself.
@@ -506,9 +515,15 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
         const shift = 12 * (oldRowOctaves(from.old)[r - 1]! - ROW_OCTAVES[r - 1]!);
         const ownRows = Array.isArray(to.old.data.rows) && to.old.data.rows.length > 0;
         if (shift === 0 || ownRows) continue;
-        if (kinds.get(to.kind)?.in.some((port) => port.name === 'transpose')) {
-            const transpose = Number(to.sets.get('transpose') ?? 0) + shift;
+        const port = kinds.get(to.kind)?.in.find((p) => p.name === 'transpose');
+        if (port) {
+            // Within the input's bounds: what is past them is said, as the engine would clamp it.
+            const wanted = Number(to.sets.get('transpose') ?? 0) + shift;
+            const transpose = Math.min(port.max ?? Infinity, Math.max(port.min ?? -Infinity, wanted));
             to.sets.set('transpose', formatNumber(transpose));
+            if (transpose !== wanted) {
+                report.lost.push({ where: target, what: `row ${r} started on octave ${oldRowOctaves(from.old)[r - 1]}; its instrument's transpose stops at ${formatNumber(transpose)}, ${Math.abs(wanted - transpose)} semitones short` });
+            }
         } else {
             report.lost.push({ where: target, what: `row ${r} started on octave ${oldRowOctaves(from.old)[r - 1]}; it plays from octave ${ROW_OCTAVES[r - 1]}` });
         }
@@ -1080,11 +1095,15 @@ function rowOfPort(words: string): number {
     return match ? Number(match[1]) : 0;
 }
 
-/** The octave each row of an old keyboard started on: its own, else its type's default (`registry.ts`). */
+/**
+ * The octave each row of an old keyboard started on: its own, else what the
+ * old engine played a keyboard saved without them from (`noteRouting.ts`:
+ * 4, 3 and 2), since a restored node was not given its type's defaults.
+ */
 function oldRowOctaves(node: OldNode): readonly number[] {
     const own = node.data.rowOctaves;
     if (Array.isArray(own) && own.length === 3 && own.every((n) => typeof n === 'number' && Number.isFinite(n))) return own as number[];
-    return node.type === 'keyboard-visual' ? [5, 4, 3] : [4, 4, 4];
+    return [4, 3, 2];
 }
 
 /** The octave each row of a keys.in plays from, as the page plays it (`coreKeys.ROW_BASES`: C5, C4, C3). */

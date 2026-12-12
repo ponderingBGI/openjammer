@@ -431,6 +431,43 @@ describe('everything the old app had', () => {
         expect(made.report.lost.some((l) => /three rows|from C3/.test(l.what))).toBe(false);
     });
 
+    it('an old keyboard\'s rows keep their octave within the transpose an instrument has, and say what they could not keep', async () => {
+        const out = (n: number) => ({ id: `row-${n}`, name: `Row ${n}`, type: 'control', direction: 'output' });
+        const notesIn = [{ id: 'notes-in', name: 'Notes', type: 'control', direction: 'input' }];
+        const wire = (id: string, from: string, port: string, to: string) => ({ id, sourceNodeId: from, sourcePortId: port, targetNodeId: to, targetPortId: 'notes-in', type: 'control' });
+        const instrument = (id: string, y: number, data: Record<string, unknown> = {}) => ({ id, type: 'keys', category: 'instruments', position: { x: 300, y }, data, ports: notesIn });
+        const made = await importOldProject({
+            version: '1.1.0', name: 'Octaves',
+            nodes: [
+                // Every row from octave 4: row 3 is an octave up on the core's C3, on a voice already 48 up.
+                { id: 'k', type: 'keyboard', category: 'input', position: { x: 0, y: 0 }, data: { rowOctaves: [4, 4, 4] }, ports: [out(1), out(2), out(3)] },
+                instrument('high', 0, { offsets: { a: 48 } }),
+                instrument('all', 200),
+                instrument('lead', 400),
+                // On-Screen Keys saved with no octaves played its rows from 4, 3 and 2.
+                { id: 'v', type: 'keyboard-visual', category: 'input', position: { x: 0, y: 600 }, data: {}, ports: [out(1)] },
+                instrument('solo', 600),
+            ],
+            connections: [
+                wire('w1', 'k', 'row-3', 'high'),
+                wire('w2', 'k', 'row-1', 'all'), wire('w3', 'k', 'row-2', 'all'), wire('w4', 'k', 'row-3', 'all'),
+                wire('w5', 'k', 'row-1', 'lead'),
+                wire('w6', 'v', 'row-1', 'solo'),
+            ],
+        }, KINDS);
+        const patch = docFromLines(made.patch);
+        const id = (old: string) => made.report.carried.find((c) => c.old === old)!.id;
+        const [high, all, solo] = ['high', 'all', 'solo'].map(id) as [string, string, string];
+        // 48 and 12 more is past what a voice transposes: it stops at 48, and the report says so.
+        expect(patch.nodes.get(high)?.sets.get('transpose')).toBe('48');
+        expect(made.report.lost).toContainEqual({ where: `${high}.notes`, what: expect.stringMatching(/row 3 .*octave 4.*transpose/) });
+        // The three rows met in one input while the keys play rows: they play from other octaves now.
+        expect(patch.wires.get(`${all}.notes`)).toBe(`${id('k')}.notes`);
+        expect(made.report.lost).toContainEqual({ where: `${all}.notes`, what: expect.stringMatching(/octaves 4, 4 and 4/) });
+        // Row 1 of the On-Screen Keys with no octaves saved started on 4, not on the core's 5: an octave down.
+        expect(patch.nodes.get(solo)?.sets.get('transpose')).toBe('-12');
+    });
+
     it('an old keyboard keeps its number 2 to 9 as key in its place, unless an earlier one holds it', async () => {
         const k = (id: string, type: string, x: number, assignedKey?: unknown) => ({ id, type, category: 'input', position: { x, y: 0 }, data: assignedKey === undefined ? {} : { assignedKey }, ports: [] });
         const made = await importOldProject({
