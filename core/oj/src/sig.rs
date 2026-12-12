@@ -2329,6 +2329,32 @@ mod tests {
         assert!(out2[4].iter().any(|s| *s != out2[4][0]));
     }
 
+    #[test]
+    fn the_examples_in_the_skill_compile_and_sound() {
+        let skill = include_str!("../../SKILL.md");
+        let wobble = "kind made.wobble\nin audio stream\nin rate value default=2 min=0.1 max=20\nin depth value default=0.5 min=0 max=1\nout audio stream fail=bypass\n";
+        let blip = "kind made.blip\nin notes event note\nout audio stream\n";
+        let program = |name: &str| -> String {
+            let start = skill.find(&format!("# kinds/{name}/kind.sig")).unwrap();
+            let block = &skill[start..];
+            block[..block.find("```").unwrap()].to_string()
+        };
+        let mut wobble = node(wobble, &program("made.wobble"));
+        let out = wobble.block(
+            &[
+                Given::Stream(test_sound(128)),
+                Given::Value(2.0),
+                Given::Value(0.5),
+            ],
+            128,
+        );
+        assert!(out[0].iter().any(|s| s.abs() > 0.01));
+        let mut blip = node(blip, &program("made.blip"));
+        let on = [0x4090_4500, 0xffff_0000, 0];
+        let out = blip.block(&[Given::Events(vec![(0, on)])], 256);
+        assert!(out[0].iter().any(|s| s.abs() > 0.1));
+    }
+
     /// Where and why a program is refused.
     fn refused(manifest: &str, source: &str) -> String {
         let spec = oj_core::parse_kind(manifest).unwrap();
