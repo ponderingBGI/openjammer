@@ -118,6 +118,14 @@ pub fn add_grant(line: &str) -> Result<(), String> {
     crate::replace(&file, &text).map_err(fail)
 }
 
+/// Whether the person has allowed this version of a kind, whatever is on
+/// disk now: the version that runs may be older than the files.
+pub fn granted(id: &str, version: &[u8; 32]) -> bool {
+    let line = format!("allow {id} {}", crate::hash::hex(version));
+    let text = std::fs::read_to_string(grants_file()).unwrap_or_default();
+    text.lines().any(|l| l.trim() == line)
+}
+
 /// Take back every grant of a kind (`allow <kind> <version>`), whatever its
 /// version: in a turn of its own and replaced in one step, as
 /// [`add_grant`] writes. Returns how many lines were taken out. A served
@@ -883,9 +891,7 @@ impl Library {
     /// Whether the person has allowed this exact version of a kind to run
     /// its worker with what its manifest needs.
     pub fn allowed(&self, id: &str) -> Result<bool, String> {
-        let line = format!("allow {id} {}", crate::hash::hex(&self.identity(id)?));
-        let text = std::fs::read_to_string(grants_file()).unwrap_or_default();
-        Ok(text.lines().any(|l| l.trim() == line))
+        Ok(granted(id, &self.identity(id)?))
     }
 
     /// The worker kinds and written kinds whose version on disk the person

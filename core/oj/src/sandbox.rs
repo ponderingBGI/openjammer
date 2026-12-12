@@ -1265,14 +1265,24 @@ impl Sandbox {
                 // A written kind runs only once this version of it is
                 // allowed, as a worker does; a grant taken back stops it at
                 // the next block.
-                (Some(_), _) if found.written() && !self.allowed_written(library, id)? => {
+                (Some(_), old) if found.written() && !self.allowed_written(library, id)? => {
                     // A program that does not build says so first: there
-                    // is nothing to allow in it yet.
-                    library.wasm(id)?;
-                    let why = format!(
-                        "kind '{id}' was written (its kind.sig) and runs only once this version of \
-                         it is allowed. If you trust it, allow it with: oj grant {id}"
-                    );
+                    // is nothing to allow in it yet. The patch then keeps
+                    // the program it runs, as for any kind that does not
+                    // build, unless that runs a version of this kind that
+                    // is no longer allowed: it stops, as a revoke says.
+                    let why = match library.wasm(id) {
+                        Ok(_) => format!(
+                            "kind '{id}' was written (its kind.sig) and runs only once this \
+                             version of it is allowed. If you trust it, allow it with: oj grant \
+                             {id}"
+                        ),
+                        Err(why) if self.refuse_unallowed => return Err(why),
+                        Err(why) => match old.map(|k| self.loaded[k].identity) {
+                            Some(running) if !self.written_granted(id, &running) => why,
+                            _ => return Err(why),
+                        },
+                    };
                     if self.refuse_unallowed {
                         return Err(why);
                     }
@@ -1508,6 +1518,16 @@ impl Sandbox {
             return Ok(true);
         }
         library.allowed(id)
+    }
+
+    /// Whether `version` of a written kind is allowed here, whatever
+    /// version its files hold now.
+    fn written_granted(&self, id: &str, version: &[u8; 32]) -> bool {
+        #[cfg(test)]
+        if self.allow_workers {
+            return true;
+        }
+        crate::kinds::granted(id, version)
     }
 
     /// Play the `audio.out` nodes `routes` names on buses of their own,

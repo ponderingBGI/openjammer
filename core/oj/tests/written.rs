@@ -598,3 +598,60 @@ fn a_served_written_kind_waits_for_its_grant_and_stops_when_it_is_taken_back() {
     );
     assert!(stopped < Duration::from_secs(2), "{stopped:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_grant_taken_back_stops_a_served_written_kind_whose_edit_does_not_build() {
+    use served::Served;
+    let place = Place::new("broken");
+    let manifest = "kind made.half\nin  audio stream\nout audio stream fail=bypass\n\
+                    out v value fail=zero\n";
+    let good = "audio = audio * 0.5\nv = 0.75\n";
+    place.kind("made.half", manifest, "kind.sig", good);
+    let patch = place.write(
+        "patch.oj",
+        "node s audio.sine freq=440 level=0.5\nnode f made.half\nnode out audio.out\n\
+         wire s.audio -> f.audio\nwire f.audio -> out.audio\n",
+    );
+    place.grant("made.half");
+    let mut served = Served::start(&place, &patch);
+    served.say("watch f.v");
+    let (runs, heard) = served.until("value f.v 0.75", 30.0);
+    assert!(runs.is_some(), "{heard:?}");
+
+    // Edited half way: it does not build, and the version allowed plays on.
+    place.write(
+        "kinds/made.half/kind.sig",
+        "audio = audio * 0.5\nv = 0.75 +\n",
+    );
+    let (told, heard) = served.until_that(
+        |l| l.starts_with("problem kind 'made.half' did not compile"),
+        10.0,
+    );
+    assert!(told.is_some(), "{heard:?}");
+    let (_, heard) = served.until("never said", 0.5);
+    assert!(!heard.iter().any(|l| l == "value f.v 0"), "{heard:?}");
+
+    // Taken back meanwhile: the version that plays is no longer allowed,
+    // so it stops now, not once the edit builds.
+    let (ok, said) = place.oj(&["grant", "--revoke", "made.half"]);
+    assert!(ok, "{said}");
+    let (stopped, heard) = served.until("value f.v 0", 10.0);
+    assert!(
+        stopped.is_some(),
+        "it plays on after its grant was taken back: {heard:?}"
+    );
+    assert!(
+        heard
+            .iter()
+            .any(|l| { l.starts_with("failed node 'f' waits: kind 'made.half' did not compile") }),
+        "{heard:?}"
+    );
+
+    // Mended to the version it was: still taken back, so it waits.
+    place.write("kinds/made.half/kind.sig", good);
+    let (_, heard) = served.until("never said", 1.0);
+    assert!(!heard.iter().any(|l| l == "value f.v 0.75"), "{heard:?}");
+    place.grant("made.half");
+    assert!(served.until("value f.v 0.75", 10.0).0.is_some());
+}
