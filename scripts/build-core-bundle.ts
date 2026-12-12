@@ -31,21 +31,46 @@
  * and `THIRD-PARTY-LICENSES.md`, and with JUCE the licence texts of the JUCE
  * tree that was compiled (`scripts/core-bundle-licenses.ts`); the bundle fails
  * if one of them cannot be found.
+ *
+ * `--headless` builds the download for a server instead (`scripts/core-bundle-headless.ts`):
+ * `oj` alone, without the sound card and MIDI features and without `oj-plughost`,
+ * staged in `dist-headless/oj-<version>/` (`bin/oj` and the same `share/`) and
+ * packed as `dist-headless/oj-<version>-<target>.tar.xz` with its `.sha256`:
+ *
+ *   bun run build:core-bundle --headless [--target x86_64-unknown-linux-musl] [--version 0.0.4-canari.68]
+ *
+ * Its target is x86_64-unknown-linux-musl unless `--target` says another; its
+ * version is `package.json`'s (which a release stamps) unless `--version` says
+ * another.
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { hostingOutDir, readJuceRecord, stageLicenses, type JuceRecord } from './core-bundle-licenses.ts';
+import { HEADLESS_TARGET, headlessArchive, headlessFolder, packHeadless, runsHere } from './core-bundle-headless.ts';
 
 const root = resolve(import.meta.dir, '..');
 const core = join(root, 'core');
-const out = join(root, 'src-tauri', 'core-bundle');
 const argv = process.argv.slice(2);
 const debug = argv.includes('--debug');
+const headless = argv.includes('--headless');
 const targetAt = argv.indexOf('--target');
-const target = targetAt >= 0 ? argv[targetAt + 1] : undefined;
+const target = targetAt >= 0 ? argv[targetAt + 1] : headless ? HEADLESS_TARGET : undefined;
 if (targetAt >= 0 && !target) fail('--target needs a target triple, such as aarch64-apple-darwin');
-const juce = ['1', 'true', 'yes', 'on'].includes((process.env.OPENJAMMER_CORE_JUCE ?? '').trim().toLowerCase());
+const versionAt = argv.indexOf('--version');
+if (versionAt >= 0 && !headless) fail('--version names the headless download: give it with --headless');
+const version = versionAt >= 0 ? argv[versionAt + 1] : (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }).version;
+if (!version) fail('--version needs a version, such as 0.0.4-canari.68');
+// The headless download builds no plugin host, so JUCE has nothing to go into.
+const juce = !headless && ['1', 'true', 'yes', 'on'].includes((process.env.OPENJAMMER_CORE_JUCE ?? '').trim().toLowerCase());
+let folder = '';
+try {
+  folder = headlessFolder(version);
+} catch (error) {
+  if (headless) fail((error as Error).message);
+}
+const headlessDir = join(root, 'dist-headless');
+const out = headless ? join(headlessDir, folder) : join(root, 'src-tauri', 'core-bundle');
 const profile = debug ? 'debug' : 'release';
 
 function fail(message: string): never {
@@ -101,13 +126,18 @@ const host = hostTriple();
 const triple = target ?? host;
 const exe = triple.includes('windows') ? '.exe' : '';
 
+// Headless: `oj` alone, with its default features (no sound card, no MIDI).
 const features = ['oj/cpal', 'oj/midir', ...(juce ? ['oj-plughost/juce'] : [])];
-const args = ['build', '-p', 'oj', '-p', 'oj-plughost', '--features', features.join(',')];
+const args = headless
+  ? ['build', '-p', 'oj']
+  : ['build', '-p', 'oj', '-p', 'oj-plughost', '--features', features.join(',')];
 if (!debug) args.push('--release');
 if (target) args.push('--target', target);
 const messages = cargoBuild(
   args,
-  'the core did not build (on Linux the cpal and midir features need libasound2-dev; the juce feature needs CMake and a C++ compiler)',
+  headless
+    ? `oj did not build for ${triple} (rustup target add ${triple}; a musl target also needs musl-tools for any C a dependency compiles)`
+    : 'the core did not build (on Linux the cpal and midir features need libasound2-dev; the juce feature needs CMake and a C++ compiler)',
 );
 
 // The JUCE tree that was compiled, whose licence texts the bundle carries.
@@ -123,15 +153,22 @@ if (juce) {
   console.log(`[core-bundle] JUCE ${juceRecord.version} compiled from ${juceRecord.source}`);
 }
 
+if (headless) rmSync(headlessDir, { recursive: true, force: true });
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, 'bin'), { recursive: true });
-// Tauri wants each sidecar named with the target triple it runs on; it drops
-// the triple when it installs it beside the app.
-for (const [from, to] of [
-  ['oj', 'openjammer-oj'],
-  ['oj-plughost', 'openjammer-oj-plughost'],
-] as const) {
-  copyFileSync(builtProgram(messages, from), join(out, 'bin', `${to}-${triple}${exe}`));
+if (headless) {
+  // `oj` finds `share/` beside its own folder, with no OJ_HOME.
+  copyFileSync(builtProgram(messages, 'oj'), join(out, 'bin', `oj${exe}`));
+  chmodSync(join(out, 'bin', `oj${exe}`), 0o755);
+} else {
+  // Tauri wants each sidecar named with the target triple it runs on; it drops
+  // the triple when it installs it beside the app.
+  for (const [from, to] of [
+    ['oj', 'openjammer-oj'],
+    ['oj-plughost', 'openjammer-oj-plughost'],
+  ] as const) {
+    copyFileSync(builtProgram(messages, from), join(out, 'bin', `${to}-${triple}${exe}`));
+  }
 }
 
 // The shipped kinds, without what `oj` keeps beside them: its cache, and
@@ -142,10 +179,11 @@ cpSync(join(core, 'kinds'), join(share, 'kinds'), {
   filter: (path) => basename(path) !== '.cache' && !path.endsWith('.wasm'),
 });
 
-// The kinds built ahead of time, by an `oj` that runs here: the one just built,
-// or one built for this computer when the programs were cross-built.
+// The kinds built ahead of time, by an `oj` that runs here: the one just built
+// (a static musl `oj` runs on any Linux of its processor), or one built for
+// this computer when the programs were cross-built.
 let hostOj = builtProgram(messages, 'oj');
-if (triple !== host) {
+if (!runsHere(triple, host)) {
   const hostArgs = ['build', '-p', 'oj'];
   if (!debug) hostArgs.push('--release');
   hostOj = builtProgram(cargoBuild(hostArgs, 'the oj that builds the kinds did not build'), 'oj');
@@ -170,7 +208,22 @@ try {
   fail((error as Error).message);
 }
 
-console.log(
-  `[core-bundle] staged ${profile} openjammer-oj and openjammer-oj-plughost for ${triple}` +
-    `${juce ? ' (plugin host with JUCE)' : ''}, the shipped kinds, their prebuilt modules and the licences in ${out}`,
-);
+if (headless) {
+  // The same files pack to the same bytes: every time in the archive is the
+  // commit's (or SOURCE_DATE_EPOCH's).
+  const commit = spawnSync('git', ['log', '-1', '--format=%ct'], { cwd: root, encoding: 'utf8' });
+  const mtime = Number(process.env.SOURCE_DATE_EPOCH || commit.stdout?.trim() || Date.now() / 1000);
+  let packed: { archive: string; sha256: string };
+  try {
+    packed = packHeadless({ parent: headlessDir, folder, outDir: headlessDir, archive: headlessArchive(version, triple), mtime });
+  } catch (error) {
+    fail((error as Error).message);
+  }
+  console.log(`[core-bundle] staged ${profile} headless oj ${version} for ${triple} in ${out}`);
+  console.log(`[core-bundle] packed ${packed.archive} and ${basename(packed.sha256)}`);
+} else {
+  console.log(
+    `[core-bundle] staged ${profile} openjammer-oj and openjammer-oj-plughost for ${triple}` +
+      `${juce ? ' (plugin host with JUCE)' : ''}, the shipped kinds, their prebuilt modules and the licences in ${out}`,
+  );
+}
