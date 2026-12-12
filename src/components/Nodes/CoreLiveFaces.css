@@ -249,12 +249,16 @@
     margin-left: 22px;
 }
 
+/* A keycap, not a pad: square corners, the letter in the middle at the
+   piano's legend size. */
 .core-rows .core-rows__key {
     width: 22px;
-    height: 22px;
+    height: 24px;
     min-width: 0;
     padding: 0;
     align-items: center;
+    border-radius: 4px;
+    font-size: 10px;
 }
 
 .core-rows .core-rows__key:not(.is-active) {
@@ -264,6 +268,8 @@
 .core-rows .core-rows__space {
     width: 150px;
     margin-left: 55px;
+    font-size: 9px;
+    letter-spacing: 0.04em;
 }
 
 /* The rows play; they patch through the card's Row sockets. */
