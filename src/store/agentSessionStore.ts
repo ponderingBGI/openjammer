@@ -50,7 +50,10 @@ import type { ParamDecl } from '../engine/manifest';
 import { useGraphStore } from './graphStore';
 import { useCanvasStore } from './canvasStore';
 import { useCanvasNavigationStore } from './canvasNavigationStore';
-import { beginAiFrame, commitAiFrame } from '../collab';
+// This no-op-unless-connected bridge is intentionally independent of the CRDT
+// implementation. Import it directly so opening the app/agent does not pull the
+// optional Loro collaboration stack across the first-use boundary.
+import { beginAiFrame, commitAiFrame } from '../collab/aiCollabFrame';
 import type {
     AgentBackend,
     AgentTask,
@@ -69,6 +72,7 @@ import { createGraphStoreApi } from '../ai/graphAdapter';
 import { createPlanEnv } from '../ai/planAdapter';
 import { createEnvPort } from '../ai/envAdapter';
 import { createArrangementPort } from '../ai/arrangementAdapter';
+import { coreBinding, runCoreTool } from '../ai/coreTools';
 import type { Position } from '../engine/types';
 
 // ============================================================================
@@ -303,9 +307,10 @@ function parseManifestParams(manifestJson: string): ParamDecl[] {
 }
 
 function viewportCenter(): Position {
+    const rect = useCanvasStore.getState().canvasRect;
     const screenCenter: Position = {
-        x: typeof window !== 'undefined' ? window.innerWidth / 2 : 0,
-        y: typeof window !== 'undefined' ? window.innerHeight / 2 : 0,
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
     };
     return useCanvasStore.getState().screenToCanvas(screenCenter);
 }
@@ -433,6 +438,19 @@ export const useAgentSessionStore = create<AgentSessionStore>()(
                                 set({ runtimeStatus: event.message });
                                 break;
                             case 'tool-call': {
+                                const core = coreBinding();
+                                if (core) {
+                                    // On the core the engine answers: the chip says so once it has.
+                                    const silent = SILENT_TOOLS.has(event.call.name);
+                                    const pending: ActionChip = { name: event.call.name, summary: 'asking the engine…', ok: true };
+                                    if (!silent) patch((a) => ({ ...a, actions: [...a.actions, pending] }));
+                                    void runCoreTool(event.call, 'stream', core, Date.now(), event.id || undefined).then((result) => {
+                                        if (silent) return;
+                                        const done: ActionChip = { name: event.call.name, summary: result.summary, ok: result.ok };
+                                        patch((a) => ({ ...a, actions: a.actions.map((c) => (c === pending ? done : c)) }));
+                                    });
+                                    break;
+                                }
                                 const chip = applyStreamedToolCall(event.call);
                                 if (!SILENT_TOOLS.has(event.call.name)) {
                                     patch((a) => ({ ...a, actions: [...a.actions, chip] }));

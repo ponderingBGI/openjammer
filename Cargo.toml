@@ -3,6 +3,10 @@ resolver = "2"
 # `crates/*` are the engine crates; `src-tauri` is the native desktop shell
 # (U22) — a workspace member so it shares the pinned deps + one Cargo.lock.
 members = ["crates/*", "src-tauri"]
+# `core/` is the new core's own workspace. `crates/ojhost` depends on
+# `core/oj-hosting` by path; without this line Cargo would take that crate for a
+# member of this workspace (it lies under this folder) instead of the core's.
+exclude = ["core"]
 
 [workspace.package]
 edition = "2021"

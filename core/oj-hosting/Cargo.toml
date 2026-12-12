@@ -1,0 +1,63 @@
+[package]
+name = "oj-hosting"
+description = "Hosts third-party plugins: scans for CLAP (and, with JUCE, VST3 and AU) plugins, loads them and runs them. Native only. `oj-plughost` runs it in its own process for the engine; the old app reaches it through `crates/ojhost`. The default build is a scaffold that finds and loads nothing; `clap-host` (clack, pure Rust) and `juce` (bundled C++ JUCE 8 through CMake) are the real backends."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Off by default on both backends: the crate builds, lints and tests with no
+# native toolchain and no network. The descriptors, the scan cache and its
+# quarantine are all there; only the backend that opens a plugin is gated.
+#
+#   cargo build -p oj-hosting                      -> scaffold (no real hosting)
+#   cargo build -p oj-hosting --features clap-host -> CLAP through clack
+#   cargo build -p oj-hosting --features juce      -> the JUCE C++ host (VST3/AU)
+default = []
+
+# Pure-Rust CLAP host through the `clack` family (MIT OR Apache-2.0, no C++).
+clap-host = ["dep:clack-host", "dep:clack-extensions"]
+
+# The JUCE 8 C++ host (VST3, and AU on macOS). `build.rs` fetches the JUCE
+# pinned in `cpp/CMakeLists.txt` (8.0.12 or later, checked) with CMake
+# FetchContent and links the small `extern "C"` shim in `cpp/`. Needs `cmake`
+# and a C++ toolchain, and downloads JUCE on its first build.
+juce = ["dep:cmake"]
+
+# The crash-boundary harness of the JUCE backend is gated on the environment
+# variable `OJHOST_FAULT_INJECT=1` (read by build.rs), not a feature, so that
+# turning it on reuses the JUCE build. See `build.rs` and `cpp/ojhost_juce.cpp`.
+
+[dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+# JSON for the scan cache on disk and the scan helper's answer.
+serde_json = "1.0.150"
+sha2 = "0.11.0"
+# CLAP hosting (MIT OR Apache-2.0), only with `clap-host`.
+clack-host = { version = "0.1.0", optional = true }
+# The CLAP extensions the host speaks: ports, parameters, state, latency, tail,
+# and the editor with its timers and descriptors.
+clack-extensions = { version = "0.1.0", optional = true, features = ["clack-host", "audio-ports", "audio-ports-config", "gui", "latency", "note-ports", "params", "posix-fd", "state", "tail", "timer"] }
+
+[dev-dependencies]
+# The plugin side of clack, for tests only: the state round trip defines a
+# plugin in the test process itself, with no library file.
+clack-plugin = "0.1.0"
+libloading = "0.8.9"
+# Reads the manifest of the real-world plugin matrix (tests/realworld.rs).
+toml = "1.1.2"
+
+[dev-dependencies.clack-extensions]
+version = "0.1.0"
+features = ["clack-plugin", "audio-ports", "audio-ports-config", "gui", "latency", "note-ports", "params", "posix-fd", "state", "tail", "timer"]
+
+# `PluginEntry::load_from_clack`, which loads a plugin defined in the test
+# process, with no library file.
+[dev-dependencies.clack-host]
+version = "0.1.0"
+features = ["clack-plugin"]
+
+[build-dependencies]
+# Drives the CMake build of the JUCE host, only with `juce`.
+cmake = { version = "0.1.58", optional = true }

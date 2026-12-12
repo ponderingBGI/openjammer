@@ -3,6 +3,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent
 import { createPortal } from 'react-dom';
 import { Surface } from '../Surface/Surface';
 import './Modal.css';
+import { modalOpened } from './modalStore';
 
 export type ModalAlign = 'top' | 'center' | 'bottom';
 export type ModalSize = 'sm' | 'md' | 'lg' | 'auto';
@@ -30,7 +31,7 @@ const FOCUSABLE =
 
 /**
  * An accessible overlay dialog. A full-viewport scrim (the `--overlay-scrim`
- * wash, no blur — DESIGN.md Hard-Shadow) aligns a lifted Surface panel as a
+ * wash and guarded backdrop blur) aligns an overlay Surface panel as a
  * `role="dialog"`. Escape and an optional scrim click close it; focus moves
  * into the panel on open, Tab is trapped within it, and the previously-focused
  * element is restored on close. Theme-agnostic: styled only via semantic CSS
@@ -53,13 +54,16 @@ export function Modal({
     const getPanel = () =>
         scrimRef.current?.querySelector<HTMLElement>('[role="dialog"]') ?? null;
 
+    // Others can tell a dialog is up (the explain panel rises over it).
+    useEffect(() => (open ? modalOpened() : undefined), [open]);
+
     // Move focus into the panel on open; restore it to the prior element on close.
     useEffect(() => {
         if (!open) return;
         restoreRef.current = document.activeElement;
         const panel = getPanel();
         if (panel) {
-            const first = panel.querySelector<HTMLElement>(FOCUSABLE);
+            const first = panel.querySelector<HTMLElement>('[data-autofocus="true"]') ?? panel.querySelector<HTMLElement>(FOCUSABLE);
             (first ?? panel).focus();
         }
         return () => {
@@ -118,7 +122,8 @@ export function Modal({
             onKeyDown={onKeyDown}
         >
             <Surface
-                elevation="lifted"
+                elevation="overlay"
+                radius="xl"
                 role="dialog"
                 aria-modal="true"
                 aria-label={ariaLabel}

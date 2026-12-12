@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "externalBin": ["core-bundle/bin/openjammer-oj", "core-bundle/bin/openjammer-oj-plughost"],
+    "resources": {
+      "core-bundle/share/": "core/"
+    }
+  }
+}

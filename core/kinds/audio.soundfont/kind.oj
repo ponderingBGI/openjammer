@@ -1,0 +1,12 @@
+kind audio.soundfont
+limit memory 1024
+in  notes     event note
+in  font      value bytes
+in  bank      value default=0 min=0 max=128
+in  preset    value default=0 min=0 max=127
+in  pedal     value default=0 min=0 max=1
+in  bend      value default=0 min=-1 max=1
+in  range     value default=2 min=0 max=24 unit=semitones
+in  transpose value default=0 min=-48 max=48 unit=semitones
+in  level     value default=1 min=0 max=4 unit=x
+out audio     stream formats=2,1

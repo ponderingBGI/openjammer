@@ -6,7 +6,7 @@ describe('Chip', () => {
     it('renders the base class and its label for the default neutral tone', () => {
         const { container } = render(<Chip>Tag</Chip>);
         const chip = container.querySelector('span.oj-chip')!;
-        expect(chip.className).toBe('oj-chip');
+        expect(chip.className).toContain('oj-chip');
         expect(chip.querySelector('.oj-chip__label')!.textContent).toBe('Tag');
     });
 
@@ -26,16 +26,21 @@ describe('Chip', () => {
         expect(cls).toContain('is-pressed');
     });
 
-    it('renders the glyph (aria-hidden) and exact count when provided', () => {
+    it('suppresses dot glyphs but keeps the exact count', () => {
         const { container } = render(
             <Chip glyph="●" count={7}>
                 reverb
             </Chip>,
         );
-        const glyph = container.querySelector('.oj-chip__glyph')!;
-        expect(glyph.textContent).toBe('●');
-        expect(glyph.getAttribute('aria-hidden')).toBe('true');
+        expect(container.querySelector('.oj-chip__glyph')).toBeNull();
         expect(container.querySelector('.oj-chip__count')!.textContent).toBe('7');
+    });
+
+    it('renders a non-dot glyph for compatibility', () => {
+        const { container } = render(<Chip glyph={<span data-testid="bolt">bolt</span>}>x</Chip>);
+        const glyph = container.querySelector('.oj-chip__glyph')!;
+        expect(glyph.getAttribute('aria-hidden')).toBe('true');
+        expect(glyph.querySelector('[data-testid="bolt"]')).not.toBeNull();
     });
 
     it('omits glyph and count slots when not provided', () => {
@@ -49,7 +54,7 @@ describe('Chip', () => {
         expect(container.querySelector('.oj-chip__count')!.textContent).toBe('0');
     });
 
-    it('forwards native props (className merge, title, data-*)', () => {
+    it('forwards native props (className merge, data-*), and takes title as its hint', () => {
         const { container } = render(
             <Chip className="extra" title="hint" data-id="42">
                 x
@@ -58,7 +63,9 @@ describe('Chip', () => {
         const chip = container.querySelector('span.oj-chip')!;
         expect(chip.className).toContain('oj-chip');
         expect(chip.className).toContain('extra');
-        expect(chip.getAttribute('title')).toBe('hint');
+        // The words reach the person through the one hint system, not a native tooltip.
+        expect(chip.hasAttribute('title')).toBe(false);
+        expect(document.getElementById(chip.getAttribute('aria-describedby')!)!.textContent).toBe('hint');
         expect(chip.getAttribute('data-id')).toBe('42');
     });
 });

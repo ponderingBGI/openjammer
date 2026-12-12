@@ -1,0 +1,217 @@
+/*
+ * Export dialog.
+ *
+ * A two-column form of oj-ui Fields, a mono preflight chip, one primary action,
+ * and an honest result Callout whose variant IS the verdict (clipped -> danger,
+ * hot -> warning, clean -> success). Every exact number is mono.
+ *
+ * In the tokenLiteralGate's scope: no literal colour of any kind, and every
+ * custom property read here must be declared in the token sheet.
+ */
+
+.export-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+    padding: var(--space-md);
+    font-family: var(--font-sans);
+    color: var(--text-primary);
+}
+
+.export-dialog__intro,
+.export-dialog__destination-note,
+.export-dialog__progress p,
+.export-stats p {
+    margin: 0;
+}
+
+.export-dialog__intro {
+    font-size: var(--text-md);
+    line-height: 1.5;
+    color: var(--text-secondary);
+}
+
+/* ── Form ──────────────────────────────────────────────────────────────── */
+
+.export-dialog__form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-md);
+}
+
+/* A field that owns the whole row (name, rate, tail, destination). */
+.export-dialog__wide {
+    grid-column: 1 / -1;
+}
+
+/* A decision the tier has already made for you: the value, stated. */
+.export-dialog__fixed {
+    display: inline-flex;
+    align-items: center;
+}
+
+.export-dialog__tail {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.export-dialog__destination {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--space-sm);
+    /* The row carries the Field's own bottom margin, so the button lines up with the input. */
+    margin-bottom: var(--space-sm);
+}
+
+/* The Field (label over input) takes the width; Choose… sits on the input's row. */
+.export-dialog__destination > .oj-field {
+    min-width: 0;
+    flex: 1;
+    margin-bottom: 0;
+}
+
+/* ── Preflight ────────────────────────────────────────────────── */
+
+/* An estimate is an exact-ish number: mono, on the quiet inset chip. */
+.export-dialog__preflight .oj-chip {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+.export-dialog__destination-note,
+.export-dialog__cancel-note {
+    font-size: var(--text-sm);
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+
+.export-dialog__cancel-note {
+    max-width: 65ch;
+}
+
+/* ── Progress ──────────────────────────────────────────────────────────── */
+
+.export-dialog__progress {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+}
+
+.export-dialog__progress-line {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+}
+
+.export-dialog__progress-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-xs) var(--space-sm);
+}
+
+.export-dialog__progress-row .export-dialog__progress-line {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* What the engine said of the render (an input that heard silence): plain
+   lines, no markers. */
+.export-dialog__notes {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    overflow-wrap: anywhere;
+}
+
+.export-dialog__mono {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+}
+
+/* ── Result ────────────────────────────────────────────────────────────── */
+
+.export-stats__grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm) var(--space-lg);
+    margin-bottom: var(--space-sm);
+}
+
+.export-stats__cell {
+    display: flex;
+    flex: 1 1 8rem;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.export-stats__cell > span:not(.oj-status-pill) {
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    letter-spacing: var(--tracking-micro);
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.export-stats__cell strong {
+    font-size: var(--text-md);
+    font-weight: 600;
+}
+
+/* A judged reading (peak, clipped samples) is its value in a StatusPill: the
+   tint says whether it is fine, the words say what it is. */
+.export-stats__value {
+    align-self: flex-start;
+    font-size: var(--text-md);
+}
+
+.export-stats__hint {
+    margin-bottom: var(--space-sm);
+    overflow-wrap: anywhere;
+}
+
+.export-stats__path {
+    margin-bottom: var(--space-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+
+.export-stats__actions {
+    display: flex;
+    gap: var(--space-sm);
+    flex-wrap: wrap;
+}
+
+/* ── Footer actions ────────────────────────────────────────────────────── */
+
+.export-dialog__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-sm);
+    padding-top: var(--space-xs);
+}
+
+@media (max-width: 560px) {
+    .export-dialog__form {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* The format control and the hover that carries its advice. */
+.export-dialog__format {
+    display: inline-flex;
+}

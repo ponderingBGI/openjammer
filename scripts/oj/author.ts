@@ -15,7 +15,7 @@
 //     ],
 //     "connections": [
 //       { "from": "osc", "to": "rev" },          // defaults to first audio out -> first audio in
-//       { "from": "rev", "to": "spk" }           // or "from": "osc:Audio Out" to name a port
+//       { "from": "rev", "to": "spk" }           // or "from": "osc:Out" to name a port
 //     ]
 //   }
 //

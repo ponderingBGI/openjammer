@@ -1,0 +1,128 @@
+/**
+ * The core's voice on screen (`?core=1` only): a banner while the page is not
+ * talking to the engine, and a toast for each refused edit, failing node or
+ * problem the engine reports. Uses the app's existing patterns: the oj-ui
+ * Banner (as the plugin bench does) and sonner toasts (as engine health does).
+ *
+ * When the engine turns the word away (it was started again, which makes a new
+ * word), the banner asks for the new door and reconnects to it.
+ *
+ * With the engine in the page (`?core=web`) there is no door and no banner:
+ * a pill in the top bar says when it did not start (`WebProjectBar`), and the
+ * console says why. An edit refused because the project is open in another
+ * tab is not toasted either: the Read only pill says it.
+ */
+
+import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import { Banner, Button, Hint, Input } from '@openjammer/oj-ui';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { SAFE_MODE_HINT, desktopEngineView, noticeToast, parseDoor, statusView } from '../../core/coreStatusView';
+import { restartDesktopEngine } from '../../core/desktopEngine';
+import { inWebCore } from '../../core/coreSwitch';
+import { READ_ONLY } from '../../core/web/webDoor';
+import { FAILURE_WORDS, failureKind, failuresClaimed, grantCommand, swapping } from '../../core/corePictures';
+import './CoreStatusHost.css';
+
+export function CoreStatusHost() {
+    const binding = useCoreRuntime((state) => state.binding);
+    const status = useCoreRuntime((state) => state.status);
+    const detail = useCoreRuntime((state) => state.detail);
+    const engine = useCoreRuntime((state) => state.engine);
+    const [door, setDoor] = useState('');
+    const [wrongDoor, setWrongDoor] = useState(false);
+
+    useEffect(() => {
+        if (!binding) return undefined;
+        return binding.onNotice((notice) => {
+            if (notice.level === 'refused' && notice.text.includes(READ_ONLY)) return;
+            // A Picture card on screen says its node's failures, and a refused generator, itself.
+            if (failuresClaimed(notice.node) && (notice.level === 'failed' || (notice.level === 'refused' && (failureKind(notice.text) === 'grant' || swapping(notice.node))))) return;
+            const shown = noticeToast(notice);
+            if (!shown) return;
+            const show = shown.kind === 'error' ? toast.error : toast.warning;
+            // A worker not allowed yet (a generator added from the menu): the command to allow it, one press away.
+            const command = notice.level === 'refused' && failureKind(notice.text) === 'grant' ? grantCommand(notice.text, undefined, engine?.patch) : null;
+            show(command ? FAILURE_WORDS.grant : shown.title, {
+                id: shown.id,
+                description: shown.description,
+                duration: command ? 12000 : 6000,
+                ...(command ? { action: { label: 'Copy command', onClick: () => void navigator.clipboard?.writeText(command).catch(() => undefined) } } : {}),
+            });
+        });
+    }, [binding, engine?.patch]);
+
+    const start = (safe: boolean) => {
+        restartDesktopEngine(undefined, safe).catch((error: unknown) => {
+            toast.error('The engine could not be started', { description: error instanceof Error ? error.message : String(error) });
+        });
+    };
+
+    // In the desktop app the app runs the engine: its state comes first, and the
+    // app brings each new door itself, so nobody is asked to paste one.
+    // While the engine runs but this page has lost it, the connection's
+    // banner comes first: edits are not kept until it answers again, whatever
+    // the Safe Mode banner would say.
+    const lostIt = engine?.state === 'running' && statusView(status, detail, true) !== null;
+    const engineView = engine && !lostIt ? desktopEngineView(engine) : null;
+    if (engineView) {
+        return <Hint hint={engineView.hint} describe={false}><aside className="core-status" aria-label="Engine connection" data-core-status={`engine-${engine!.state}`}>
+            <Banner
+                tone={engineView.tone}
+                title={engineView.title}
+                message={engineView.message}
+                actions={engineView.offerRestart || engineView.offerSafeMode
+                    ? <>
+                        {engineView.offerSafeMode && <Button variant="primary" title={SAFE_MODE_HINT} onClick={() => start(true)}>Start in Safe Mode</Button>}
+                        {engineView.offerRestart && <Button variant={engineView.offerSafeMode ? 'secondary' : 'primary'} onClick={() => start(false)}>{engineView.restartLabel}</Button>}
+                    </>
+                    : undefined}
+            />
+        </aside></Hint>;
+    }
+    if (inWebCore()) return null;
+    const view = statusView(status, detail, engine !== undefined);
+    if (!view) return null;
+
+    const reconnect = () => {
+        if (!binding) return;
+        const target = parseDoor(door);
+        if (!target) {
+            setWrongDoor(true);
+            return;
+        }
+        setWrongDoor(false);
+        setDoor('');
+        const session = binding.session;
+        // The address keeps the new door, so a reload finds the engine again.
+        try {
+            const host = new URL(target.url ?? session.url).host;
+            window.history.replaceState(window.history.state, '', `${window.location.pathname}?core=1&engine=${host}#${target.word}`);
+        } catch {
+            // The address is a convenience; the session is what matters.
+        }
+        session.retarget(target).catch(() => {
+            // The banner shows what the session says next.
+        });
+    };
+
+    return <aside className="core-status" aria-label="Engine connection" data-core-status={status}>
+        <Banner
+            tone={view.tone}
+            title={view.title}
+            message={view.message}
+            actions={view.askForDoor && binding
+                ? <form className="core-status__door" onSubmit={(event) => { event.preventDefault(); reconnect(); }}>
+                    <Input
+                        aria-label="New engine door"
+                        aria-invalid={wrongDoor || undefined}
+                        placeholder="ws://127.0.0.1:41234 word"
+                        value={door}
+                        onChange={(event) => setDoor(event.target.value)}
+                    />
+                    <Button type="submit" variant="primary">Reconnect</Button>
+                </form>
+                : undefined}
+        />
+    </aside>;
+}

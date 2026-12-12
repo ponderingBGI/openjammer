@@ -1,0 +1,307 @@
+/**
+ * What the app's controls say about themselves — the one place hover words live.
+ *
+ * Each entry has a `hint` of a few words, shown in the bubble on hover or
+ * focus, and, where a newcomer needs more, an `explain` of at most two short
+ * sentences, shown in the explain panel ("?" or the `?` key). `keys` is the
+ * shortcut, drawn as a keycap. The panels themselves carry almost no prose:
+ * a control says what it is with a word, an icon or its own state, and the
+ * explanation is here, one hover away.
+ *
+ * Rendered through oj-ui's `Hint` (or the `hint` prop of `Button`,
+ * `IconButton`, `Chip` and `StatusPill`). Warnings a person must read before
+ * acting never move here: they stay on the surface, in the fewest true words.
+ */
+
+import type { HintEntry } from '@openjammer/oj-ui';
+
+export const HINTS = {
+    // ── Top bar ─────────────────────────────────────────────────────────────
+    undo: { hint: 'Undo', keys: 'Ctrl+Z', explain: 'Takes back the last change, on the canvas and in the song alike.' },
+    redo: { hint: 'Redo', keys: 'Ctrl+Shift+Z', explain: 'Puts back what Undo took back.' },
+    settings: { hint: 'Settings', explain: 'Audio devices, MIDI, keys, plugins and updates.' },
+    theme: { hint: 'Theme', explain: 'Light for daylight, dark for a dark stage.' },
+    project: { hint: 'Project', explain: 'The project this patch is saved in.' },
+    secondTab: {
+        hint: 'Open in another tab',
+        explain: 'Both tabs save to the same place, and the last one closed wins. Work in one tab.',
+    },
+    offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
+
+    // ── Transport pill ──────────────────────────────────────────────────────
+    transportPlay: { hint: 'Play', explain: 'Starts and stops the transport.' },
+    transportRecord: { hint: 'Record', explain: 'Records onto the armed tracks, from the playhead.' },
+    transportReturn: { hint: 'Return to start', keys: 'Home' },
+    transportLoop: { hint: 'Loop', explain: 'Plays the loop range over and over.' },
+    transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
+    transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it; double-click to type.' },
+    transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
+
+    // ── Arrangement and piano roll ──────────────────────────────────────────
+    punch: { hint: 'Punch', keys: 'P', explain: 'Records only inside the punch range.' },
+    punchUnset: { hint: 'Punch', keys: 'P', explain: 'No punch range yet: set one on the ruler.' },
+    arrangementTool: { hint: 'Tool' },
+    arrangementGrid: { hint: 'Grid', keys: '[ ]', explain: '[ makes the grid coarser, ] finer.' },
+    arrangementFollow: { hint: 'Follow', keys: 'F', explain: 'Keeps the playhead in view while it plays.' },
+    arrangementSections: { hint: 'Sections', explain: 'Double-click to rename. Alt+double-click to add a marker.' },
+    laneQuantize: { hint: 'Quantize', explain: 'Snaps the selected notes to the grid.' },
+    laneNoTarget: { hint: 'Nothing to move', explain: 'This lane names a control the patch does not have. Pick one.' },
+    rollZoomOut: { hint: 'Zoom out', keys: 'Ctrl+Wheel' },
+    rollZoomIn: { hint: 'Zoom in', keys: 'Ctrl+Wheel' },
+    rollGrid: { hint: 'Quantize grid' },
+    rollQuantize: { hint: 'Quantize', keys: 'Ctrl+Q', explain: 'Snaps the selected notes to the grid.' },
+    clipCropped: { hint: 'Cropped' },
+
+    // ── Nodes and library ───────────────────────────────────────────────────
+    bundleHandle: { hint: 'Wire them all', explain: 'Drag onto a node: each goes to the input of its name, or to the next free one that takes it.' },
+    pluginWindow: { hint: 'Plugin window', explain: 'Opens or closes the plugin’s own window. Double-clicking the node does the same.' },
+    pluginLatency: { hint: 'Latency aligned', explain: 'The engine delays the paths beside it to match.' },
+    pluginUnconfined: { hint: 'Unconfined', explain: 'This plugin’s host runs without confinement.' },
+    recorderSaved: { hint: 'Saved to project', explain: 'Kept beside the patch, and in the library.' },
+    clipGain: { hint: 'Gain', explain: 'Drag up or down; Shift for fine steps; double-click for 0 dB.' },
+    clipFade: { hint: 'Fade', explain: 'Drag along the clip; double-click for the next curve.' },
+    mixerMasterPeak: { hint: 'Loudest peak', explain: 'The loudest output. Outputs that play together can add up louder.' },
+    samplerRoot: { hint: 'Root note', explain: 'The key that plays the sample at its own pitch. Scroll a semitone, click to type a MIDI number; -1 leaves it to the file.' },
+    samplerClip: { hint: 'Drag to copy', explain: 'Drag onto the canvas, a track or another sampler. Drop another file here to replace it.' },
+    samplerDrop: { hint: 'Drop to replace', explain: 'Drop another file here to play it instead.' },
+    keysPedal: { hint: 'Pedal', keys: 'Space', explain: 'Holds the notes while it is down: the sustain output. Space is the pedal in modes 2 to 9.' },
+    keysMode: { hint: 'Its number key', explain: 'Press it to play this keyboard from anywhere; 1 or Esc lets go. While playing, Shift and a number changes keyboard.' },
+    cropStart: { hint: 'Start', explain: 'Drag to where the sample starts playing.' },
+    cropEnd: { hint: 'End', explain: 'Drag to where the sample stops.' },
+    cropWired: { hint: 'Wired', explain: 'A wire sets this edge. Unwire it to drag it.' },
+    samplerEmpty: { hint: 'Choose or drop', explain: 'Choose a file, or drop a file, a take or a library sample here.' },
+    samplerMissing: { hint: 'Not on this computer', explain: 'Its bytes are not here: drop the file or choose it.' },
+    samplerNoSamples: { hint: 'No samples yet', explain: 'Add samples in View > Library, or drop a file on the sampler.' },
+    inputRoute: { hint: 'Engine input', explain: 'The one input the engine hears, for the whole patch.' },
+    inputLatency: { hint: 'Input delay' },
+    speakerRoute: { hint: 'Plays on', explain: 'Main follows the Audio settings. Another output plays this node alone, on this computer only.' },
+    speakerAway: { hint: 'Its output is unplugged', explain: 'This node is silent until the device is back. The rest plays on.' },
+    speakerLatency: { hint: 'Output delay', explain: 'How much later this output is heard than the patch is made.' },
+    aboutKinds: { hint: 'Kinds', explain: 'The building blocks you can add to the canvas.' },
+    recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
+    libraryLinkFolder: { hint: 'Link a folder', explain: 'Its sounds become searchable and draggable. Nothing is copied or moved.' },
+    libraryVirtual: { hint: 'Virtual crop', explain: 'A cut of its parent file. No new audio is stored.' },
+    libraryShared: { hint: 'Shared', explain: 'Its audio is in the shared folder of every project.' },
+
+    // ── Agent and status ────────────────────────────────────────────────────
+    aiModel: { hint: 'Model', keys: '/model' },
+    aiReasoning: { hint: 'Reasoning', keys: '⇧⇥', explain: 'Tap to cycle how hard the agent thinks.' },
+    aiYolo: { hint: 'Toggle YOLO' },
+    aiPrivacy: { hint: 'Runs in the desktop app', explain: 'The agent runs in the OpenJammer desktop app, which drives Pi with your own provider key. Nothing about your session leaves your machine; the browser has no place to run it.' },
+    latencyHigh: { hint: 'Latency is high', explain: 'Press for the details.' },
+
+    // ── Settings rows (their warnings stay on the row) ──────────────────────
+    setDensity: { hint: 'How much to show', explain: 'What a fresh canvas shows. Nothing is removed.' },
+    setRedo: { hint: 'Ask the three questions again', explain: 'Asks the three questions again. Your patch stays; Ctrl+Z removes the new rig.' },
+    setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },
+    setInput: { hint: 'Input', explain: 'What Audio In nodes hear.' },
+    setMic: { hint: 'Microphone', explain: 'Captures your mic into the engine.' },
+    setBufferHint: { hint: 'Buffer hint', explain: 'Interactive asks the device for the smallest buffer it will give.' },
+    setClick: { hint: 'Click level', explain: 'How loud the metronome and count-in are.' },
+    setVelocity: { hint: 'Key velocity', explain: 'How hard the keys of the computer play.' },
+    setInstaller: { hint: 'Download installer', explain: 'For a clean reinstall, another platform, or a stale shortcut.' },
+    setReport: { hint: 'Local log only', explain: 'Copy or save a local log. Nothing is uploaded.' },
+
+    // ── Settings tabs: what each holds (the dialog header no longer says it) ─
+    tabAppearance: { hint: 'Theme and density', explain: 'Theme and how much the instrument shows you by default.' },
+    tabAudio: { hint: 'Devices and latency', explain: 'Devices, latency and the engine restart you choose the moment for.' },
+    tabKeybindings: { hint: 'Every shortcut', explain: 'Every shortcut in OpenJammer, grouped by the surface it plays on.' },
+    tabUpdates: { hint: 'Channel and installers', explain: 'Release channel, automatic updates and manual installers.' },
+    tabAbout: { hint: 'Version and diagnostics', explain: 'Version, diagnostics and the source.' },
+
+    // ── Empty node cards: a glyph and two words, the sentence here ──────────
+    emptyLooper: { hint: 'Drop audio', explain: 'Record a pass, or drop an audio clip here to start a layer.' },
+    emptySampler: { hint: 'Drop a sample', explain: 'Drop a file, a clip or a library sample here.' },
+    emptyPads: { hint: 'Wire keys', explain: 'Wire in a keyboard row: its keys become pads.' },
+    emptyInstrument: { hint: 'Wire keys', explain: 'Connect a keyboard row to play this instrument.' },
+    emptyInstrumentWired: {
+        hint: 'Play keys',
+        explain: 'Connected: play the keys. Per-row tuning appears when a Keyboard’s rows arrive as a group.',
+    },
+
+    // ── The Picture card (generator kinds) ──────────────────────────────────
+    pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },
+    picturePrompt: { hint: 'What to make', keys: 'Enter', explain: 'Enter makes the picture. Shift+Enter starts a new line.' },
+    // A wired prompt's link mark: `{from}` is the output the words come from.
+    pictureWired: { hint: 'Words from {from}', explain: 'A wire brings these words. Change them where they come from; Enter here makes the picture.' },
+    pictureMake: { hint: 'Make', keys: 'Enter', explain: 'Makes the picture. With the same words, it makes another take.' },
+    pictureNoWords: { hint: 'Describe a picture first', explain: 'Type what to make, then press Make.' },
+    pictureBusy: { hint: 'Making', explain: 'Seconds so far. The last picture stays until the new one comes.' },
+    pictureQueued: { hint: 'Queued', explain: 'This generator is making another picture first. This one comes next.' },
+    pictureStop: { hint: 'Stop', explain: 'Stops this picture. The last one stays.' },
+    pictureLive: { hint: 'Live', explain: 'Makes a new picture by itself a moment after its words or settings stop changing.' },
+    pictureLiveOn: { hint: 'Live is on', explain: 'Makes a new picture by itself a moment after its words or settings stop changing. Click to stop.' },
+    pictureLiveUnkept: { hint: 'Not saved', explain: 'This change of Live holds until the patch closes: it could not be saved on this computer. Click twice to try again.' },
+    // A node that feeds a generator waiting for a press: one small Make on it.
+    makeDownstream: { hint: 'Make', keys: 'Enter', explain: 'Makes what this feeds, with the changes made here.' },
+    // The generator mark's hover, for a kind that sends what it is given away or uses a plan: `{service}` is filled in.
+    pictureSends: { hint: 'Sends to {service}.' },
+    pictureCosts: { hint: 'Uses your plan.' },
+    pictureCostsPaid: { hint: 'Each picture is paid.' },
+    pictureCostsCounted: { hint: 'Each picture counts as a run.' },
+    pictureSquare: { hint: 'Square', explain: 'The next picture is square.' },
+    pictureWide: { hint: 'Wide', explain: 'The next picture is wider than tall.' },
+    pictureTall: { hint: 'Tall', explain: 'The next picture is taller than wide.' },
+    pictureMore: { hint: 'More settings', explain: 'Model, server, size and everything else this generator takes.' },
+    pictureGenerator: { hint: 'Generator', explain: 'Choose another generator. The words and wires stay.' },
+    pictureGrant: { hint: 'Not allowed yet', explain: 'This generator runs a program on this computer. Allow it once with the command, then press Make.' },
+    pictureCopy: { hint: 'Copy the command' },
+    pictureAllow: { hint: 'Runs {program} on this computer.' },
+    pictureCopyGrant: { hint: 'Copy the command that allows it', explain: 'This generator runs a program on this computer. Paste the command in a terminal once, then press Enter here.' },
+    pictureOut: { hint: 'No picture', explain: 'Wire a picture into it.' },
+    // Reference slots, above the words: each is the input socket of one reference.
+    pictureRefAdd: { hint: 'Add a reference', keys: 'Enter', explain: 'Drop or paste a photo on the card, or press to choose one. It becomes a Photo node, wired in here.' },
+    pictureRef: { hint: 'Reference', keys: 'Delete', explain: 'A picture this generator starts from. Drag it onto another Picture to use it there too.' },
+    pictureRefOutside: { hint: 'From outside the group', explain: 'A port of the group feeds it. Change it where the group is.' },
+    pictureRefRemove: { hint: 'Remove reference', keys: 'Delete', explain: 'Unwires it. A photo added here goes too, unless something else uses it.' },
+    pictureRefReading: { hint: 'Reading the photo', explain: 'Nothing is made until it is read.' },
+    pictureRefFailed: { hint: 'Cannot read it', explain: 'Nothing was wired. Try a PNG or a JPEG.' },
+    // The takes strip, under the picture.
+    pictureTake: { hint: 'Back to this take', keys: 'Enter', explain: 'Brings back its picture and its words, at no cost. Drag it out to start from it.' },
+    pictureTakeShown: { hint: 'Shown now', explain: 'The take the picture shows. Drag it out to start from it.' },
+    pictureTakeGone: { hint: 'Its photo is gone', explain: 'The photo it was made from is no longer beside the patch, so it cannot come back for free.' },
+    pictureTakeChanged: { hint: 'Its inputs changed', explain: 'Something it was made from that is wired in, or fed from outside the group, holds something else now, so it cannot come back for free.' },
+    pictureStudio: { hint: 'Open in Studio', explain: 'This generator alone, as large as the window. What you make there is here too.' },
+    // Studio: one generator and its pictures, the same patch with no nodes shown.
+    studioEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make. Drop a photo anywhere to start from it.' },
+    studioCount: { hint: 'Takes per Make', keys: '↑ ↓', explain: 'Make makes this many takes, one after another. Stop ends the row.' },
+    studioComing: { hint: 'Coming', explain: 'A take of this row. It is made when the one before it is done.' },
+    studioGenerator: { hint: 'Show this generator', explain: 'Each generator of the patch, with the picture it shows now.' },
+    studioAdd: { hint: 'Another generator', explain: 'Adds a generator to the patch, beside the others. It makes nothing until you press Make.' },
+    studioWeb: { hint: 'Pictures need the desktop app', explain: 'The engine in a page runs no generator. The desktop app does.' },
+    studioWaiting: { hint: 'Waiting for the engine', explain: 'Studio shows the patch once the engine has said what it holds.' },
+    studioNone: { hint: 'No generator here', explain: 'This engine has no generator kind. The desktop app ships ChatGPT and Gemini.' },
+    // A Photo node (`picture.file`).
+    photoEmpty: { hint: 'Drop a photo', keys: 'Enter', explain: 'Drop, paste or choose a PNG or a JPEG. It is kept beside the patch.' },
+    photoReplace: { hint: 'Replace', keys: 'Enter', explain: 'Drop, paste or choose another photo.' },
+    photoWeb: { hint: 'Photos need the desktop app', explain: 'The engine in a page cannot read photos yet.' },
+    photoNotTaken: { hint: 'A photo was not taken', explain: 'It could not be sent beside the patch.' },
+    // A ComfyUI workflow (API format) dropped on the canvas: a ComfyUI card that runs it.
+    workflowWeb: { hint: 'Workflows need the desktop app', explain: 'The engine in a page runs no ComfyUI.' },
+    workflowNotTaken: { hint: 'Workflow not taken', explain: 'The file is not a ComfyUI workflow the card can run.' },
+
+    // ── Export ──────────────────────────────────────────────────────────────
+    exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },
+
+    // ── Explain mode ────────────────────────────────────────────────────────
+    explain: {
+        hint: 'Explain',
+        keys: '?',
+        explain: 'Point at anything to read what it does here. Press ? again to close.',
+    },
+
+    // ── Share ───────────────────────────────────────────────────────────────
+    share: { hint: 'Share', explain: 'Who is on this patch, and the links that bring someone else in.' },
+    shareHere: { hint: 'People here', explain: 'Everyone editing this patch right now. Each colour is one person.' },
+    shareName: { hint: 'Your name', explain: 'What the others see beside your pointer.' },
+    shareLink: {
+        hint: 'Link to this engine',
+        explain: 'Opens this patch in another window or browser on this computer.',
+    },
+    shareCanvasLink: {
+        hint: 'Link to the engine’s canvas',
+        explain: 'Opens the engine’s own canvas in a browser on this computer.',
+    },
+    remote: {
+        hint: 'Another computer',
+        explain: 'Edit this patch with someone on another computer. Each of you plays and hears your own engine.',
+    },
+    remoteInvite: { hint: 'Invite', explain: 'Makes an invitation to send them in any chat. They paste it, and send back an answer.' },
+    remoteJoin: { hint: 'Join', explain: 'Paste the invitation they sent you, and send back the answer it makes.' },
+    remoteInvitation: { hint: 'Your invitation', explain: 'Send this to them in any chat.' },
+    remoteAnswerIn: { hint: 'Their answer', explain: 'Paste the answer they send back, then Link.' },
+    remoteAnswerOut: { hint: 'Your answer', explain: 'Send this back to them. The link opens once they paste it.' },
+    remoteWaiting: { hint: 'Waiting', explain: 'Waiting for the other page to answer, or comparing your two copies of the patch.' },
+    remoteLinked: { hint: 'Linked', explain: 'Edits of the patch and its layout go both ways. Notes you play stay on your computer.' },
+    remoteLost: { hint: 'Link lost', explain: 'The other page left or the connection dropped. Invite again to relink.' },
+    remoteHold: {
+        hint: 'Hold unpinned kinds',
+        explain: 'Keeps the other computer from running plugin code on yours until you let that kind through.',
+    },
+    remoteTravels: {
+        hint: 'What travels',
+        explain: 'Only edits, who is here and missing samples travel; what you take is saved on this computer. Generators stay each person’s own.',
+    },
+    remoteDropped: { hint: 'Dropped', explain: 'Only edits, presence and missing samples are taken; anything else is dropped, and so is an edit of a generator: only you change those.' },
+    remoteHostOnly: { hint: 'Not taken', explain: 'A generator runs with the keys and plan of the computer it is on, so each person adds and changes only their own. Your edit stays in your copy.' },
+    remoteRefused: { hint: 'Refused', explain: 'A refused edit is not sent again. A sample is asked for again a few times.' },
+    remoteUnsent: { hint: 'Not sent', explain: 'An edit with a line break or another control character, or a very long one, cannot travel.' },
+
+    // ── The engine in a page (`?core=web`) ───────────────────────────────────
+    pageCannot: {
+        hint: 'In a browser',
+        explain: 'A page has no sound card, input, plugin or network kind, records no sound, and learns no control. The desktop app has them.',
+    },
+    pageNoInput: { hint: 'No input in a page', explain: 'A page hears no sound card. The desktop app does.' },
+    pageRename: { hint: 'Rename', explain: 'The project in this browser. Every edit is kept as you make it, with its versions.' },
+    pageVersions: { hint: 'Versions', explain: 'Every edit is kept. Choose a version to go back to it, or to name it.' },
+    pageReadOnly: { hint: 'Open in another tab', explain: 'Another tab has this project open: edit it there.' },
+    pageRecording: { hint: 'Recording', explain: 'Stop recording to go back to a version.' },
+    pageNotSaved: { hint: 'Not saved', explain: 'This browser keeps no files for the page, so edits last until it closes.' },
+    pageNoEngine: { hint: 'No engine', explain: 'The engine in this page did not start.' },
+    pageReload: { hint: 'Reload', explain: 'This page and its engine are of different builds. A reload brings both of one build.' },
+    pageOldSong: { hint: 'Bring in the old song', explain: 'As a new project. The old one is left as it is.' },
+    pageOutput: { hint: 'This browser', explain: 'A page plays on the system’s sound output: choose it in the system’s sound settings.' },
+    pageNoRecord: { hint: 'No sound takes in a page', explain: 'A page hears no input, so it records notes only. The desktop app records sound.' },
+
+    // ── Dialogs ─────────────────────────────────────────────────────────────
+    dialogRetry: { hint: 'Load again', explain: 'This dialog did not load. Everything else still runs.' },
+
+    // ── Jam session (the browser-only session) ───────────────────────────────
+    jamTransport: { hint: 'How to connect', explain: 'Same browser: tabs on this computer. LAN: another device, by pasting codes.' },
+    jamHost: { hint: 'Host', explain: 'Starts a session and gives you a code to send.' },
+    jamJoin: { hint: 'Join', explain: 'Enter the code someone sent you.' },
+    jamCode: { hint: 'Session code' },
+    jamLeave: { hint: 'Leave', explain: 'Leaves the session. Your patch stays as it is.' },
+
+    // ── Low latency: what each check means ──────────────────────────────────
+    llgInterface: { hint: 'An interface, by its name', explain: 'The first device whose name suggests an audio interface. One is the biggest step to low latency.' },
+    llgSound: { hint: 'The engine plays on a card', explain: 'Whether the engine has a sound card to play on.' },
+    llgSoundBrowser: { hint: 'Plays a short beep', explain: 'Checked when you press Check again: it plays a short beep.' },
+    llgLatency: { hint: 'Estimated delay', explain: 'The engine’s or browser’s estimate, with the input’s share when one is open. Under 10 ms you will not feel it; from 20 ms you will.' },
+    llgCheck: { hint: 'Run the checks again' },
+    llgCheckBrowser: { hint: 'Run again, with a beep', explain: 'Asks for the microphone to name the devices, and plays a short beep.' },
+    llgDocs: { hint: 'Opens the docs', explain: 'Drivers, buffer sizes and system settings for your computer, in the OpenJammer docs.' },
+
+    // ── Report a problem: what each part holds ───────────────────────────────
+    reportApp: { hint: 'Version, build, channel', explain: 'The app’s version and build, desktop or browser, and which engine runs.' },
+    reportSystem: { hint: 'OS, CPU, browser', explain: 'The operating system, processor type, memory, language and user agent.' },
+    reportEngine: { hint: 'Connection, Safe Mode', explain: 'The engine’s protocol, whether it is connected, restarts and Safe Mode.' },
+    reportAudio: { hint: 'Devices, latency, dropouts', explain: 'Output and input names, sample rate, buffer, latency, round trip and dropouts, and the devices found. A device name can carry your name.' },
+    reportMidi: { hint: 'MIDI inputs by name', explain: 'The MIDI inputs found, and how many notes came late. An input’s name can carry your name.' },
+    reportPlugins: { hint: 'Plugins by name', explain: 'The plugins in the patch with format and state, and those found on this computer.' },
+    reportKinds: { hint: 'Kinds in use', explain: 'How many kinds there are, and which ones the patch uses. Your own kinds are counted, not named.' },
+    reportPatch: { hint: 'Counts, not content', explain: 'How many nodes and wires. No values, names or notes, and never the patch’s name.' },
+    reportSettings: { hint: 'Latency, keyboard mode', explain: 'Low latency, the chosen latency and devices, and the keyboard mode.' },
+    reportErrors: { hint: 'Faults, errors, warnings', explain: 'Engine and plugin faults, the errors the app showed in fixed words (the others are counted), and the last warning and error lines of the log, cleaned, even with Log off.' },
+    reportLog: { hint: 'Last 80 log lines', explain: 'The app’s recent log, with home paths from ~ and keys left out.' },
+    reportAll: { hint: 'Every part on or off' },
+    reportSend: { hint: 'Opens a GitHub issue', explain: 'Opens a new issue with this text in your browser. You post it there.' },
+    reportSendLong: { hint: 'Copies, then opens GitHub', explain: 'Too long for a link: Send copies the report, and you paste it into the issue.' },
+    reportCopy: { hint: 'Copy the text' },
+    reportOpenIssue: { hint: 'Opens the issue on GitHub', explain: 'Send could not open it: your browser blocked the new tab, or it was closed.' },
+    reportReading: { hint: 'Reading the engine…' },
+} as const satisfies Record<string, HintEntry>;
+
+export type HintId = keyof typeof HINTS;
+
+/**
+ * The inputs a generator keeps under More on the Picture card, by port name:
+ * a few words each. A kind's input not named here shows its name alone.
+ */
+export const PICTURE_INPUT_HINTS: Readonly<Record<string, HintEntry>> = {
+    model: { hint: 'Model', explain: 'The model\'s name at the service.' },
+    wait: { hint: 'Longest wait', explain: 'Seconds before the picture is given up.' },
+    negative: { hint: 'What to keep out' },
+    checkpoint: { hint: 'Model file on the server', explain: 'Empty: Make lists the ones the server has.' },
+    steps: { hint: 'Sampler steps' },
+    cfg: { hint: 'How closely it follows the words' },
+    strength: { hint: 'How much a picture in changes', explain: '0 keeps it, 1 makes a new one.' },
+    workflow: { hint: 'Your own workflow', explain: 'A file in the kind\'s workflows folder, named without .json.' },
+    server: { hint: 'ComfyUI server', explain: 'Its address. This computer\'s unless set.' },
+    size: { hint: 'Short side', explain: 'The shape gives the long side. 512 for SD 1.5, 1024 for SDXL and Flux.' },
+    width: { hint: 'Exact width', explain: '0: from the shape. Set, the shape is not used.' },
+    height: { hint: 'Exact height', explain: '0: from the shape. Set, the shape is not used.' },
+    seed: { hint: 'First take\'s seed', explain: 'Each take adds one.' },
+    url: { hint: 'Service address', explain: 'Your OpenAI key goes only to api.openai.com. OJ_IMAGES_KEY goes only to OJ_IMAGES_URL.' },
+};

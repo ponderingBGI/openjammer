@@ -1,5 +1,6 @@
 import { useState, type HTMLAttributes, type ReactNode } from 'react';
 import { Input } from '../Input/Input';
+import { Hint } from '../Hint/Hint';
 import './ValueScrubber.css';
 
 export interface ValueScrubberProps
@@ -12,7 +13,7 @@ export interface ValueScrubberProps
      * (DESIGN.md Mono-Means-Exact). The parent formats; this never touches it.
      */
     display: string;
-    /** Optional label shown beside the value (Caveat voice). */
+    /** Optional label shown beside the value. */
     label?: ReactNode;
     /**
      * Whether clicking opens an inline editor and the display can be scrubbed.
@@ -46,6 +47,7 @@ export function ValueScrubber({
     disabled = false,
     onCommit,
     className,
+    title,
     ...rest
 }: ValueScrubberProps) {
     const [editing, setEditing] = useState(false);
@@ -83,6 +85,7 @@ export function ValueScrubber({
             {editing ? (
                 <Input
                     autoFocus
+                    mono
                     type="number"
                     inputMode="decimal"
                     className="oj-value-scrubber__input"
@@ -102,7 +105,8 @@ export function ValueScrubber({
                     aria-label="Edit value"
                 />
             ) : (
-                <span
+                // A `title` is said through the one hint system, never as a native tooltip.
+                <Hint hint={title}><span
                     className="oj-value-scrubber__value"
                     role={canEdit ? 'button' : undefined}
                     tabIndex={canEdit ? 0 : undefined}
@@ -118,7 +122,7 @@ export function ValueScrubber({
                     {...rest}
                 >
                     {display}
-                </span>
+                </span></Hint>
             )}
         </span>
     );

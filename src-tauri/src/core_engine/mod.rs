@@ -1,0 +1,1392 @@
+//! The desktop app on the new core (`core/`): core mode, the default.
+//!
+//! Unless `OPENJAMMER_CORE=0` or `--no-core` asks for the old engine, the app
+//! does not build it. It starts `oj serve <patch> --ws 127.0.0.1:0 --play` under a
+//! [`Supervisor`], opens its window on `index.html?core=1&desktop=1`, and hands
+//! the page the engine's door (address and word) over IPC: the
+//! `core_engine_status` command and the `core-engine` event, which also brings
+//! the new door after a restart. The engine stops when the app does.
+//!
+//! The page can ask to open or start a project, which the person chooses in the
+//! system's folder chooser; it never names a path itself. It can ask to allow a
+//! generator, which the person answers in the system's own dialog ([`allow`]).
+
+pub mod allow;
+pub mod audio;
+pub mod locate;
+pub mod process;
+pub mod supervisor;
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tauri::{Emitter, Manager};
+
+pub use locate::{launch_from, Launch};
+use process::EngineSpec;
+use supervisor::{EngineStatus, Policy, Stamped, Supervisor};
+
+/// The event that carries every change of [`EngineStatus`] to the page.
+pub const EVENT: &str = "core-engine";
+
+/// The page the main window opens in core mode. It mirrors the browser's
+/// `?core=1`; `desktop=1` says the door comes from the app, not the address.
+pub const CORE_PAGE: &str = "index.html?core=1&desktop=1";
+
+/// Names the sound device instead of the default one (`null` plays nothing,
+/// for machines without a sound card).
+pub const DEVICE_ENV: &str = "OPENJAMMER_CORE_DEVICE";
+
+/// Hears every change of the engine's status.
+type OnStatus = Arc<dyn Fn(&Stamped) + Send + Sync>;
+
+/// The app's hold on the core, kept as Tauri state in core mode only.
+pub struct CoreState {
+    /// Set once a patch is served; until then (no patch could be chosen at
+    /// launch) the next project the person picks starts it.
+    supervisor: Mutex<Option<Supervisor>>,
+    /// The core found, when it was.
+    files: Option<locate::CoreFiles>,
+    /// Why there is no engine (no `oj` found, no patch).
+    unavailable: Option<String>,
+    /// Whether `oj` was found. It can be, and the core still not be made
+    /// ready (the shipped kinds could not be copied): that is not "missing".
+    found: bool,
+    /// The file that remembers the project last served.
+    remember: Option<PathBuf>,
+    /// Where a new person's first project lives.
+    documents: PathBuf,
+    on_status: OnStatus,
+    policy: Policy,
+    /// `OPENJAMMER_CORE_DEVICE`, read once.
+    device: Option<OsString>,
+    /// The file that remembers the person's sound choice.
+    audio: Option<PathBuf>,
+}
+
+impl CoreState {
+    fn supervisor(&self) -> std::sync::MutexGuard<'_, Option<Supervisor>> {
+        self.supervisor.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Supervise an engine serving `patch` (one that was never started, or
+    /// another one now).
+    fn serve(&self, patch: PathBuf) -> Result<(), String> {
+        let mut held = self.supervisor();
+        if let Some(supervisor) = held.as_ref() {
+            supervisor.switch(patch);
+            return Ok(());
+        }
+        let files = self
+            .files
+            .as_ref()
+            .ok_or_else(|| self.unavailable.clone().unwrap_or_default())?;
+        let on_status = self.on_status.clone();
+        let remember_at = self.remember.clone();
+        *held = Some(Supervisor::start(
+            spec(files, patch, self.device.clone(), self.audio.clone()),
+            self.policy,
+            Box::new(move |status| {
+                remember_served(remember_at.as_deref(), &status.status);
+                on_status(status);
+            }),
+        ));
+        Ok(())
+    }
+
+    /// Stop the engine; the app is closing.
+    pub fn stop(&self) {
+        if let Some(supervisor) = self.supervisor().as_ref() {
+            supervisor.stop();
+        }
+    }
+
+    /// Whether the engine is in use: sound reached the card in the last two
+    /// seconds, a take is being recorded or a transport rolls, as it says in
+    /// its `audio` line. An engine that is starting, or cannot be asked, is
+    /// taken to be in use: a held note beats a glitch. One that is stopped,
+    /// or gave up, is not.
+    pub fn in_use(&self) -> bool {
+        match self.status().status {
+            EngineStatus::GaveUp { .. }
+            | EngineStatus::Stopped { .. }
+            | EngineStatus::Missing { .. } => false,
+            EngineStatus::Running { patch, .. } => audio::ask(Path::new(&patch), "audio")
+                .and_then(|lines| audio::in_use(&lines))
+                .map_or_else(
+                    |why| {
+                        tracing::warn!(target: "core", "cannot ask the engine whether it plays: {why}");
+                        true
+                    },
+                    |now| now.busy(),
+                ),
+            EngineStatus::Starting { .. } | EngineStatus::Restarting { .. } => true,
+        }
+    }
+
+    fn status(&self) -> Stamped {
+        let reason = self.unavailable.clone().unwrap_or_default();
+        match (self.supervisor().as_ref(), &self.files) {
+            (Some(supervisor), _) => supervisor.status(),
+            // No program to start: nothing the page can retry, and never the
+            // old engine in its place.
+            (None, None) if !self.found => Stamped {
+                seq: 0,
+                status: EngineStatus::Missing {
+                    patch: String::new(),
+                    reason,
+                },
+            },
+            // The core is there but could not be made ready, or no patch
+            // could be served at launch: the reason is said.
+            (None, _) => Stamped {
+                seq: 0,
+                status: EngineStatus::GaveUp {
+                    patch: String::new(),
+                    attempts: 0,
+                    reason,
+                    safe: false,
+                },
+            },
+        }
+    }
+
+    fn switch(&self, patch: PathBuf) -> Result<String, String> {
+        self.serve(patch.clone())?;
+        Ok(patch.display().to_string())
+    }
+
+    fn restart(&self, safe: bool) -> Result<(), String> {
+        if let Some(supervisor) = self.supervisor().as_ref() {
+            if safe {
+                supervisor.restart_safe();
+            } else {
+                supervisor.restart();
+            }
+            return Ok(());
+        }
+        if self.files.is_none() {
+            return Err(self.unavailable.clone().unwrap_or_default());
+        }
+        // No patch could be served at launch: try the default project, made
+        // when missing, as a first run does.
+        let patch = locate::patch_in(&locate::default_project(&self.documents), true)?;
+        self.serve(patch)
+    }
+}
+
+/// A project is remembered for the next launch once it serves, not when it
+/// is asked for: one that never ran must not replace one that did.
+fn remember_served(file: Option<&Path>, status: &EngineStatus) {
+    if let (Some(file), EngineStatus::Running { patch, .. }) = (file, status) {
+        remember(file, Path::new(patch));
+        remember_recent(&recent_file(file), Path::new(patch));
+    }
+}
+
+/// How many projects File ▸ Recent Projects lists.
+const RECENT: usize = 10;
+
+/// The list of recent projects lives beside the file that remembers the last.
+fn recent_file(last: &Path) -> PathBuf {
+    last.with_file_name("core-recent-projects")
+}
+
+/// The projects served lately, the last first: one patch a line, those that
+/// are still there.
+fn recent(file: &Path) -> Vec<PathBuf> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let mut seen = Vec::<PathBuf>::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let patch = PathBuf::from(line);
+        if patch.is_file() && !seen.contains(&patch) {
+            seen.push(patch);
+        }
+    }
+    seen
+}
+
+fn remember_recent(file: &Path, patch: &Path) {
+    let mut list = vec![patch.to_path_buf()];
+    list.extend(recent(file).into_iter().filter(|p| p != patch));
+    list.truncate(RECENT);
+    if recent(file) == list {
+        return;
+    }
+    let text: Vec<String> = list.iter().map(|p| p.display().to_string()).collect();
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(file, text.join("\n") + "\n") {
+        tracing::warn!(target: "core", "cannot remember the recent projects: {e}");
+    }
+}
+
+/// The files of a served project an export copies: every file and folder
+/// beside the patch whose name starts with the patch's own (its layout, logs,
+/// pins, stored bytes, plugin copies, frozen kinds) but its two doors (`.ws`
+/// and `.sock`: where a running engine listens, with the word that lets a
+/// client in), and the `kinds/` folder beside it.
+fn project_parts(patch: &Path) -> Result<Vec<PathBuf>, String> {
+    let dir = patch.parent().ok_or("the patch has no folder")?;
+    let name = patch
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("the patch has no name")?;
+    let doors = [format!("{name}.ws"), format!("{name}.sock")];
+    let mut parts: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let file = entry.file_name();
+            let file = file.to_string_lossy();
+            (file == name || file.starts_with(&format!("{name}.")))
+                && !doors.iter().any(|door| file == *door)
+        })
+        .map(|entry| entry.path())
+        .collect();
+    let kinds = dir.join("kinds");
+    if kinds.is_dir() {
+        parts.push(kinds);
+    }
+    parts.sort();
+    Ok(parts)
+}
+
+fn copy_all(from: &Path, to: &Path) -> Result<(), String> {
+    if from.is_dir() {
+        std::fs::create_dir_all(to).map_err(|e| format!("cannot make {}: {e}", to.display()))?;
+        for entry in std::fs::read_dir(from)
+            .map_err(|e| format!("cannot read {}: {e}", from.display()))?
+            .filter_map(Result::ok)
+        {
+            copy_all(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else if from.is_file() {
+        std::fs::copy(from, to)
+            .map(|_| ())
+            .map_err(|e| format!("cannot copy {}: {e}", from.display()))
+    } else {
+        // A socket or a pipe is nothing an export can carry.
+        Ok(())
+    }
+}
+
+/// Copy a served project into a new folder inside `into`, named after the
+/// patch (`<name>`, else `<name> 2`, ...): never over anything. Returns the
+/// new folder; the patch in it is `<name>.oj`, so it opens as a project.
+fn export_project(patch: &Path, into: &Path) -> Result<PathBuf, String> {
+    let stem = patch
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .ok_or("the patch has no name")?;
+    let parts = project_parts(patch)?;
+    // A folder the export copies cannot hold the copy: it would copy itself
+    // into itself until the disk is full.
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let inside = real(into);
+    if let Some(part) = parts
+        .iter()
+        .filter(|part| part.is_dir())
+        .find(|part| inside.starts_with(real(part)))
+    {
+        return Err(format!(
+            "{} is inside {}, which the export copies: choose a folder outside the project's own folders",
+            into.display(),
+            part.display()
+        ));
+    }
+    // Each name is taken by making it (`create_dir` fails on one that is
+    // there), so two exports at once never share a folder.
+    let mut folder = None;
+    for n in 1..1000 {
+        let candidate = if n == 1 {
+            into.join(stem)
+        } else {
+            into.join(format!("{stem} {n}"))
+        };
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => {
+                folder = Some(candidate);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("cannot make {}: {e}", candidate.display())),
+        }
+    }
+    let folder =
+        folder.ok_or_else(|| format!("{} has no free folder name for {stem}", into.display()))?;
+    let made = folder
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(stem)
+        .to_string();
+    let name = patch
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    for part in parts {
+        let file = part
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        // `song.oj.layout` in a folder `song 2` is `song 2.oj.layout`.
+        let target = match file.strip_prefix(name) {
+            Some(rest) => format!("{made}.oj{rest}"),
+            None => file.to_string(),
+        };
+        copy_all(&part, &folder.join(target))?;
+    }
+    Ok(folder)
+}
+
+/// Bring core mode up during `setup`: find the core, choose the patch, and
+/// start supervising the engine. Never fails the app: a core that cannot be
+/// found is said on the page, which offers to try again.
+pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
+    let resources = app.path().resource_dir().ok();
+    let remember_at = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join("core-last-project"));
+    let audio_at = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join(AUDIO_FILE));
+    let documents = app
+        .path()
+        .document_dir()
+        .or_else(|_| app.path().home_dir())
+        .unwrap_or_else(|_| std::env::temp_dir());
+
+    let places = locate::Places {
+        env_oj: std::env::var_os("OPENJAMMER_OJ").map(PathBuf::from),
+        env_oj_home: std::env::var_os("OJ_HOME").map(PathBuf::from),
+        env_prebuilt: std::env::var_os("OJ_PREBUILT").map(PathBuf::from),
+        // Tauri puts sidecars beside the app's own program on every system.
+        exe_dir: std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf)),
+        resources,
+        dev_core: locate::dev_core(),
+    };
+    let handle = app.handle().clone();
+    let on_status: OnStatus = Arc::new(move |status| {
+        let _ = handle.emit(EVENT, status);
+    });
+    let unavailable = |files: Option<locate::CoreFiles>, found: bool, reason: String| {
+        tracing::error!(target: "core", "core mode has no engine: {reason}");
+        CoreState {
+            supervisor: Mutex::new(None),
+            files,
+            unavailable: Some(reason),
+            found,
+            remember: remember_at.clone(),
+            documents: documents.clone(),
+            on_status: on_status.clone(),
+            policy: Policy::default(),
+            device: std::env::var_os(DEVICE_ENV),
+            audio: audio_at.clone(),
+        }
+    };
+    let mut files = match locate::find_core(&places) {
+        Ok(files) => files,
+        Err(reason) => return unavailable(None, false, reason),
+    };
+    // Installed kinds are read-only; `oj` keeps its builds beside them.
+    let installed = places.resources.as_ref().map(|r| r.join("core"));
+    if places.env_oj_home.is_none() && files.oj_home.is_some() && files.oj_home == installed {
+        let mirrored = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|e| e.to_string())
+            .and_then(|data| {
+                locate::mirror_kinds(&installed.clone().unwrap_or_default(), &data.join("core"))
+            });
+        match mirrored {
+            Ok(home) => files.oj_home = Some(home),
+            Err(reason) => return unavailable(None, true, reason),
+        }
+    }
+    let patch = match first_patch(launch, remember_at.as_deref(), &documents) {
+        Ok(patch) => patch,
+        // The core is there: the person can still pick a project.
+        Err(reason) => return unavailable(Some(files), true, reason),
+    };
+    tracing::info!(
+        target: "core",
+        oj = %files.oj.display(),
+        patch = %patch.display(),
+        "core mode: serving the patch"
+    );
+    let state = CoreState {
+        supervisor: Mutex::new(None),
+        files: Some(files),
+        unavailable: None,
+        found: true,
+        remember: remember_at,
+        documents,
+        on_status,
+        policy: Policy::default(),
+        device: std::env::var_os(DEVICE_ENV),
+        audio: audio_at,
+    };
+    if let Err(reason) = state.serve(patch) {
+        tracing::error!(target: "core", "core mode has no engine: {reason}");
+    }
+    state
+}
+
+/// The patch a launch serves: the one named on the command line, else the
+/// project served last, else the default project (made when missing).
+fn first_patch(
+    launch: &Launch,
+    remembered: Option<&Path>,
+    documents: &Path,
+) -> Result<PathBuf, String> {
+    if let Some(named) = &launch.patch {
+        return locate::patch_in(named, true);
+    }
+    let last = remembered
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .map(|text| PathBuf::from(text.trim()))
+        .filter(|patch| patch.is_file());
+    match last {
+        Some(patch) => Ok(patch),
+        None => locate::patch_in(&locate::default_project(documents), true),
+    }
+}
+
+fn remember(file: &Path, patch: &Path) {
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(file, patch.display().to_string()) {
+        tracing::warn!(target: "core", "cannot remember the project: {e}");
+    }
+}
+
+/// How the engine is started: `--play` on the default device, then on the
+/// sound the person chose last ([`audio`]), or on the device named in
+/// `OPENJAMMER_CORE_DEVICE`, which overrides the choice; with the shipped
+/// kinds and plugin host the app found.
+fn spec(
+    files: &locate::CoreFiles,
+    patch: PathBuf,
+    device: Option<OsString>,
+    audio: Option<PathBuf>,
+) -> EngineSpec {
+    let (args, audio) = match device.filter(|d| !d.is_empty()) {
+        Some(device) => (vec!["--device".into(), device], None),
+        None => (vec!["--play".into()], audio),
+    };
+    let mut env = Vec::new();
+    if let Some(home) = &files.oj_home {
+        env.push(("OJ_HOME".into(), home.clone().into_os_string()));
+    }
+    if let Some(host) = &files.plughost {
+        env.push(("OJ_PLUGHOST".into(), host.clone().into_os_string()));
+    }
+    if let Some(prebuilt) = &files.prebuilt {
+        env.push(("OJ_PREBUILT".into(), prebuilt.clone().into_os_string()));
+    }
+    EngineSpec {
+        oj: files.oj.clone(),
+        patch,
+        // This computer only; the engine refuses anything else as well.
+        ws: "127.0.0.1:0".into(),
+        args,
+        env,
+        // The first start compiles the patch's kinds.
+        ready_within: Duration::from_secs(180),
+        audio,
+    }
+}
+
+/// The file in the app's config folder that remembers the sound choice.
+pub const AUDIO_FILE: &str = "core-audio.json";
+
+/// The sound the person chose last in core mode, which the next engine
+/// starts on.
+#[tauri::command]
+pub fn core_audio_choice(state: tauri::State<'_, CoreState>) -> audio::AudioChoice {
+    state
+        .audio
+        .as_deref()
+        .map(audio::remembered)
+        .unwrap_or_default()
+}
+
+/// Remember the sound the person chose in the Audio tab, for the next start
+/// of the engine. The running engine was already moved there by the page.
+#[tauri::command]
+pub fn core_audio_remember(
+    state: tauri::State<'_, CoreState>,
+    choice: audio::AudioChoice,
+) -> Result<(), String> {
+    let file = state
+        .audio
+        .as_deref()
+        .ok_or("the app has no folder to remember settings in")?;
+    audio::remember(file, &choice)
+}
+
+/// What the engine is doing now; the page asks once and then follows the
+/// `core-engine` event.
+#[tauri::command]
+pub fn core_engine_status(state: tauri::State<'_, CoreState>) -> Stamped {
+    state.status()
+}
+
+/// Start the engine again now, counting from zero (after it gave up). With
+/// `safe`, in Safe Mode: `oj serve --safe`, which starts no plugin host and
+/// no worker program, for a patch that crashes the engine. The page chooses
+/// nothing else: the patch, the program and every other argument stay the
+/// app's.
+#[tauri::command]
+pub fn core_engine_restart(
+    state: tauri::State<'_, CoreState>,
+    safe: Option<bool>,
+) -> Result<(), String> {
+    state.restart(safe.unwrap_or(false))
+}
+
+/// A project the app served before.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct RecentProject {
+    /// The patch's name, without `.oj`.
+    pub name: String,
+    /// The patch file.
+    pub patch: String,
+}
+
+/// What the File menu shows of projects: the recent ones and the default one.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Projects {
+    /// The projects served lately, the last first.
+    pub recent: Vec<RecentProject>,
+    /// The default project's patch, which Close goes back to.
+    pub default: String,
+}
+
+impl CoreState {
+    fn recent(&self) -> Vec<PathBuf> {
+        self.remember
+            .as_deref()
+            .map(|file| recent(&recent_file(file)))
+            .unwrap_or_default()
+    }
+
+    fn projects(&self) -> Projects {
+        let folder = locate::default_project(&self.documents);
+        let default = locate::patch_in(&folder, false)
+            .unwrap_or_else(|_| folder.join(format!("{}.oj", locate::folder_name(&folder))));
+        Projects {
+            recent: self
+                .recent()
+                .into_iter()
+                .map(|patch| RecentProject {
+                    name: patch
+                        .file_stem()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    patch: patch.display().to_string(),
+                })
+                .collect(),
+            default: default.display().to_string(),
+        }
+    }
+
+    /// Serve a project from the recent list again; a path the app did not
+    /// list is refused, so the page never names a file of its own.
+    fn open_recent(&self, patch: &str) -> Result<String, String> {
+        let asked = PathBuf::from(patch);
+        if !self.recent().contains(&asked) {
+            return Err(format!("{patch} is not among the recent projects"));
+        }
+        self.switch(locate::patch_in(&asked, false)?)
+    }
+
+    /// The patch served now, if any.
+    fn served(&self) -> Option<PathBuf> {
+        let patch = match self.status().status {
+            EngineStatus::Starting { patch, .. }
+            | EngineStatus::Running { patch, .. }
+            | EngineStatus::Restarting { patch, .. }
+            | EngineStatus::GaveUp { patch, .. }
+            | EngineStatus::Stopped { patch }
+            | EngineStatus::Missing { patch, .. } => patch,
+        };
+        Some(PathBuf::from(patch)).filter(|p| p.is_file())
+    }
+}
+
+/// The projects File ▸ Recent Projects lists, and the default project.
+#[tauri::command]
+pub fn core_projects(state: tauri::State<'_, CoreState>) -> Projects {
+    state.projects()
+}
+
+/// Serve a project from the recent list.
+#[tauri::command]
+pub fn core_open_recent(
+    state: tauri::State<'_, CoreState>,
+    patch: String,
+) -> Result<String, String> {
+    state.open_recent(&patch)
+}
+
+/// Copy the served project into a new folder inside one the person picks in
+/// the system's chooser. The answer is that folder, or `None` when the person
+/// cancelled.
+#[tauri::command]
+pub async fn core_export_project(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let patch = state.served().ok_or("no project is served")?;
+    let start = state.documents.clone();
+    let ask = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        ask.dialog()
+            .file()
+            .set_title("Choose where to export the project")
+            .set_directory(start)
+            .blocking_pick_folder()
+            .and_then(|picked| picked.into_path().ok())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(into) = picked else {
+        return Ok(None);
+    };
+    export_project(&patch, &into).map(|folder| Some(folder.display().to_string()))
+}
+
+/// The rendered file a page may have copied out: a file named by its hash
+/// (64 hex digits) directly in the served patch's folder of stored bytes,
+/// `<patch>.blobs`. Anything else is refused, so the page can copy nothing
+/// but a render (or another stored file) of the patch it is served.
+fn rendered_file(patch: &Path, file: &Path) -> Result<PathBuf, String> {
+    let mut blobs = patch.as_os_str().to_owned();
+    blobs.push(".blobs");
+    let blobs = std::fs::canonicalize(PathBuf::from(blobs))
+        .map_err(|_| "the patch has no folder of stored bytes".to_string())?;
+    let file = std::fs::canonicalize(file)
+        .map_err(|_| format!("there is no rendered file at {}", file.display()))?;
+    let named = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.len() == 64 && n.bytes().all(|b| b.is_ascii_hexdigit()));
+    if !named || file.parent() != Some(blobs.as_path()) || !file.is_file() {
+        return Err(format!(
+            "{} is not a file in the patch's folder of stored bytes",
+            file.display()
+        ));
+    }
+    Ok(file)
+}
+
+/// A rendered file's name as the save dialog offers it: no folders.
+fn save_name(name: &str) -> String {
+    let plain: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':'))
+        .collect();
+    let plain = plain.trim().trim_start_matches('.').to_string();
+    if plain.is_empty() {
+        "song.wav".into()
+    } else {
+        plain
+    }
+}
+
+/// Copy a song the served engine rendered (`rendered ... "<path>"`) to where
+/// the person chooses in the system's save dialog. Only a file of the served
+/// patch's `<patch>.blobs` folder is copied. The answer is the place it was
+/// copied to, or `None` when the person cancelled.
+#[tauri::command]
+pub async fn core_save_render(
+    app: tauri::AppHandle,
+    file: String,
+    name: String,
+) -> Result<Option<String>, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let patch = state.served().ok_or("no project is served")?;
+    let from = rendered_file(&patch, Path::new(&file))?;
+    let name = save_name(&name);
+    let extension = Path::new(&name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("wav")
+        .to_string();
+    let start = state.documents.clone();
+    let ask = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        ask.dialog()
+            .file()
+            .set_title("Save the exported song")
+            .set_directory(start)
+            .set_file_name(name)
+            .add_filter(extension.to_uppercase(), &[extension.as_str()])
+            .blocking_save_file()
+            .and_then(|picked| picked.into_path().ok())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(to) = picked else {
+        return Ok(None);
+    };
+    copy_render(&from, &to)?;
+    Ok(Some(to.display().to_string()))
+}
+
+/// Whether `to` names the file `from` is: the same path once resolved (for a
+/// file not made yet, its folder resolved and its name joined), or the same
+/// file under another name (a hard link), on Unix and Windows alike.
+fn same_file(from: &Path, to: &Path) -> bool {
+    let resolved = std::fs::canonicalize(to).ok().or_else(|| {
+        let folder = to
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        Some(std::fs::canonicalize(folder).ok()?.join(to.file_name()?))
+    });
+    let from_resolved = std::fs::canonicalize(from).unwrap_or_else(|_| from.to_path_buf());
+    if resolved.as_deref() == Some(from_resolved.as_path()) {
+        return true;
+    }
+    // The same file under another name (a hard link): its device and inode on
+    // Unix, its volume and file index on Windows. A place with no file yet is
+    // no link to it.
+    same_file::is_same_file(from, to).unwrap_or(false)
+}
+
+/// Copy a render to where the person chose. Copying a file onto itself would
+/// empty it (the copy truncates the place it writes to before it reads), and
+/// the render with it, so that is refused.
+fn copy_render(from: &Path, to: &Path) -> Result<(), String> {
+    if same_file(from, to) {
+        return Err(format!(
+            "{} is the rendered file itself: choose another place to save it",
+            to.display()
+        ));
+    }
+    std::fs::copy(from, to).map_err(|e| format!("could not copy to {}: {e}", to.display()))?;
+    Ok(())
+}
+
+/// The system's own dialog: drawn by the system, over the app's window, where
+/// no script in the webview can draw or click.
+struct NativeAsk {
+    app: tauri::AppHandle,
+}
+
+impl allow::Ask for NativeAsk {
+    fn ask(&self, dialog: &allow::Dialog) -> bool {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+        let mut shown = self
+            .app
+            .dialog()
+            .message(dialog.message())
+            .title(&dialog.title)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Allow".into(),
+                "Not now".into(),
+            ));
+        if let Some(window) = self.app.get_webview_window("main") {
+            shown = shown.parent(&window);
+        }
+        shown.blocking_show()
+    }
+}
+
+/// Allow a generator (a worker kind) the served engine has, after the person
+/// said yes in the system's dialog. The page names only the kind and the
+/// patch its engine serves; both are checked against the engine this app
+/// started, and the dialog's words come from `oj grant --show --json`. The
+/// answer is `"yes"` (the person said yes to this dialog), `"already"` (no
+/// dialog: allowed already) or `"no"`.
+#[tauri::command]
+pub async fn core_allow_worker(
+    app: tauri::AppHandle,
+    kind: String,
+    patch: String,
+) -> Result<allow::Said, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let files = state
+        .files
+        .clone()
+        .ok_or_else(|| state.unavailable.clone().unwrap_or_default())?;
+    let served = state.served();
+    // The environment the engine is started with: the same kinds, the same grants.
+    let env = spec(&files, PathBuf::new(), None, None).env;
+    let ask = NativeAsk { app: app.clone() };
+    tauri::async_runtime::spawn_blocking(move || {
+        let oj = allow::Oj {
+            program: &files.oj,
+            env: &env,
+        };
+        allow::allow(
+            &oj,
+            served.as_deref(),
+            &patch,
+            &kind,
+            &ask,
+            allow::QUICKEST_YES,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Which project to serve next, as the page asks for it.
+#[derive(Debug, Clone, Copy, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectChoice {
+    /// A folder the person picks that holds a patch.
+    Open,
+    /// A folder the person picks (or makes); its patch is made when missing.
+    New,
+    /// The default project, `<Documents>/OpenJammer/Untitled`.
+    Default,
+}
+
+/// Serve another project. Open and New ask the person for a folder in the
+/// system's chooser; the answer is the patch now served, or `None` when the
+/// person cancelled. The page reloads on the `core-engine` event that names
+/// the new patch.
+#[tauri::command]
+pub async fn core_project(
+    app: tauri::AppHandle,
+    choice: ProjectChoice,
+) -> Result<Option<String>, String> {
+    let documents = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?
+        .documents
+        .clone();
+    let folder = match choice {
+        ProjectChoice::Default => Some(locate::default_project(&documents)),
+        ProjectChoice::Open | ProjectChoice::New => {
+            let ask = app.clone();
+            let title = if choice == ProjectChoice::New {
+                "Choose or make a folder for the new project"
+            } else {
+                "Open a project folder"
+            };
+            let start = locate::default_project(&documents)
+                .parent()
+                .map(Path::to_path_buf)
+                .filter(|dir| dir.is_dir())
+                .unwrap_or(documents);
+            tauri::async_runtime::spawn_blocking(move || {
+                use tauri_plugin_dialog::DialogExt;
+                ask.dialog()
+                    .file()
+                    .set_title(title)
+                    .set_directory(start)
+                    .blocking_pick_folder()
+                    .and_then(|picked| picked.into_path().ok())
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
+    };
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    let patch = locate::patch_in(&folder, choice != ProjectChoice::Open)?;
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    state.switch(patch).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_file_of_the_patchs_stored_bytes_is_copied_out() {
+        let dir = std::env::temp_dir().join(format!("oj-save-render-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("song.oj.blobs")).unwrap();
+        let patch = dir.join("song.oj");
+        std::fs::write(&patch, "").unwrap();
+        let hash = "a".repeat(64);
+        let kept = dir.join("song.oj.blobs").join(&hash);
+        std::fs::write(&kept, b"RIFF").unwrap();
+        std::fs::write(dir.join("secret.txt"), b"no").unwrap();
+        std::fs::write(dir.join(&hash), b"no").unwrap();
+        assert_eq!(
+            rendered_file(&patch, &kept).unwrap(),
+            std::fs::canonicalize(&kept).unwrap()
+        );
+        // Not in the folder, not named by a hash, or leading out of it: refused.
+        assert!(rendered_file(&patch, &dir.join(&hash)).is_err());
+        assert!(rendered_file(&patch, &dir.join("secret.txt")).is_err());
+        let out = dir.join("song.oj.blobs").join("..").join("secret.txt");
+        assert!(rendered_file(&patch, &out).is_err());
+        assert!(rendered_file(&patch, &dir.join("song.oj.blobs")).is_err());
+        assert!(rendered_file(&dir.join("other.oj"), &kept).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_render_is_never_copied_onto_itself() {
+        let dir = std::env::temp_dir().join(format!("oj-copy-render-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("song.oj.blobs")).unwrap();
+        let from = dir.join("song.oj.blobs").join("b".repeat(64));
+        std::fs::write(&from, b"RIFF....WAVE").unwrap();
+        // The file itself, by another spelling of its path, and a hard link to it: refused, and kept whole.
+        let again = dir
+            .join("song.oj.blobs")
+            .join("..")
+            .join("song.oj.blobs")
+            .join("b".repeat(64));
+        assert!(copy_render(&from, &from).is_err());
+        assert!(copy_render(&from, &again).is_err());
+        let link = dir.join("linked.wav");
+        std::fs::hard_link(&from, &link).unwrap();
+        assert!(copy_render(&from, &link).is_err());
+        assert_eq!(std::fs::read(&from).unwrap(), b"RIFF....WAVE");
+        // Anywhere else, new or there already, it is copied.
+        let out = dir.join("First light.wav");
+        copy_render(&from, &out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"RIFF....WAVE");
+        std::fs::write(&out, b"old").unwrap();
+        copy_render(&from, &out).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"RIFF....WAVE");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_save_dialog_offers_a_name_without_folders() {
+        assert_eq!(save_name("First light.flac"), "First light.flac");
+        assert_eq!(save_name("../../etc/passwd"), "etcpasswd");
+        assert_eq!(save_name("  "), "song.wav");
+    }
+
+    #[test]
+    fn the_engine_plays_on_the_default_card_unless_a_device_is_named() {
+        let files = locate::CoreFiles {
+            oj: PathBuf::from("/app/bin/openjammer-oj"),
+            plughost: Some(PathBuf::from("/app/bin/openjammer-oj-plughost")),
+            oj_home: Some(PathBuf::from("/app/core")),
+            prebuilt: Some(PathBuf::from("/app/core/prebuilt")),
+        };
+        let remembered = Some(PathBuf::from("/config/core-audio.json"));
+        let played = spec(
+            &files,
+            PathBuf::from("/p/song.oj"),
+            None,
+            remembered.clone(),
+        );
+        assert_eq!(played.audio, remembered, "the choice is read at each start");
+        assert_eq!(played.args, vec![OsString::from("--play")]);
+        assert_eq!(played.ws, "127.0.0.1:0");
+        assert_eq!(
+            played.env,
+            vec![
+                (OsString::from("OJ_HOME"), OsString::from("/app/core")),
+                (
+                    OsString::from("OJ_PLUGHOST"),
+                    OsString::from("/app/bin/openjammer-oj-plughost")
+                ),
+                (
+                    OsString::from("OJ_PREBUILT"),
+                    OsString::from("/app/core/prebuilt")
+                ),
+            ]
+        );
+        let null = spec(
+            &files,
+            PathBuf::from("/p/song.oj"),
+            Some("null".into()),
+            remembered,
+        );
+        assert_eq!(null.audio, None, "the device named overrides the choice");
+        assert_eq!(
+            null.args,
+            vec![OsString::from("--device"), OsString::from("null")]
+        );
+        let bare = locate::CoreFiles {
+            plughost: None,
+            oj_home: None,
+            prebuilt: None,
+            ..files
+        };
+        assert!(
+            spec(&bare, PathBuf::from("/p/song.oj"), Some("".into()), None)
+                .env
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_first_patch_is_the_named_one_then_the_last_then_the_default() {
+        let dir = process::tests::scratch("first-patch");
+        let documents = dir.join("Documents");
+        let remembered = dir.join("config/core-last-project");
+        // Nothing named, nothing remembered: the default project is made.
+        let first = first_patch(&Launch { patch: None }, Some(&remembered), &documents).unwrap();
+        assert_eq!(first, documents.join("OpenJammer/Untitled/Untitled.oj"));
+        assert!(first.is_file());
+        // A project served before comes back.
+        let set = dir.join("set/set.oj");
+        std::fs::create_dir_all(set.parent().unwrap()).unwrap();
+        std::fs::write(&set, "").unwrap();
+        remember(&remembered, &set);
+        assert_eq!(
+            first_patch(&Launch { patch: None }, Some(&remembered), &documents).unwrap(),
+            set
+        );
+        // One that was deleted since does not.
+        std::fs::remove_file(&set).unwrap();
+        assert_eq!(
+            first_patch(&Launch { patch: None }, Some(&remembered), &documents).unwrap(),
+            first
+        );
+        // The command line wins.
+        let named = dir.join("named");
+        assert_eq!(
+            first_patch(
+                &Launch {
+                    patch: Some(named.clone())
+                },
+                Some(&remembered),
+                &documents
+            )
+            .unwrap(),
+            named.join("named.oj")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A core state as `setup` makes it, on the core this repository built.
+    fn state_on_real_core(dir: &Path, unavailable: Option<String>) -> Option<CoreState> {
+        process::tests::real_oj()?;
+        let files = locate::find_core(&locate::Places {
+            env_oj: std::env::var_os("OPENJAMMER_OJ").map(PathBuf::from),
+            dev_core: locate::dev_core(),
+            ..Default::default()
+        })
+        .ok()?;
+        Some(CoreState {
+            supervisor: Mutex::new(None),
+            files: Some(files),
+            unavailable,
+            found: true,
+            remember: Some(dir.join("config/core-last-project")),
+            documents: dir.join("Documents"),
+            on_status: Arc::new(|_| {}),
+            policy: Policy {
+                first_delay: Duration::from_millis(50),
+                max_delay: Duration::from_millis(200),
+                max_attempts: 1,
+                healthy_after: Duration::from_secs(10),
+                stop_patience: Duration::from_secs(3),
+            },
+            device: Some("null".into()),
+            audio: Some(dir.join("config/core-audio.json")),
+        })
+    }
+
+    fn wait_for(state: &CoreState, test: impl Fn(&EngineStatus) -> bool) -> EngineStatus {
+        let until = std::time::Instant::now() + Duration::from_secs(120);
+        loop {
+            let now = state.status().status;
+            if test(&now) || std::time::Instant::now() > until {
+                return now;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn a_patch(dir: &Path, name: &str, text: &str) -> PathBuf {
+        let patch = dir.join(name).join(format!("{name}.oj"));
+        std::fs::create_dir_all(patch.parent().unwrap()).unwrap();
+        std::fs::write(&patch, text).unwrap();
+        patch
+    }
+
+    #[test]
+    fn a_project_is_remembered_once_it_serves_not_when_asked_for() {
+        let dir = process::tests::scratch("remember-served");
+        let Some(state) = state_on_real_core(&dir, None) else {
+            return;
+        };
+        let good = a_patch(&dir, "good", "");
+        let broken = a_patch(&dir, "broken", "node a no.such.kind\n");
+        let remembered = || std::fs::read_to_string(dir.join("config/core-last-project")).ok();
+
+        state.serve(good.clone()).unwrap();
+        let served = wait_for(&state, |s| matches!(s, EngineStatus::Running { .. }));
+        assert!(matches!(served, EngineStatus::Running { .. }), "{served:?}");
+        assert_eq!(remembered(), Some(good.display().to_string()));
+
+        state.switch(broken.clone()).unwrap();
+        let gave_up = wait_for(&state, |s| matches!(s, EngineStatus::GaveUp { .. }));
+        assert!(
+            matches!(gave_up, EngineStatus::GaveUp { .. }),
+            "{gave_up:?}"
+        );
+        assert_eq!(
+            remembered(),
+            Some(good.display().to_string()),
+            "a project that never ran is not the next launch's"
+        );
+        state.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_project_picked_after_a_launch_without_one_starts_the_engine() {
+        let dir = process::tests::scratch("late-start");
+        let Some(state) = state_on_real_core(&dir, Some("not a patch".into())) else {
+            return;
+        };
+        assert!(!state.in_use());
+        assert!(matches!(
+            state.status().status,
+            EngineStatus::GaveUp { attempts: 0, .. }
+        ));
+        // Start again serves the default project, made as a first run makes it.
+        state.restart(false).unwrap();
+        let default = dir.join("Documents/OpenJammer/Untitled/Untitled.oj");
+        let served = wait_for(
+            &state,
+            |s| matches!(s, EngineStatus::Running { patch, .. } if Path::new(patch) == default),
+        );
+        assert!(matches!(served, EngineStatus::Running { .. }), "{served:?}");
+        let patch = a_patch(&dir, "picked", "");
+        assert_eq!(state.switch(patch.clone()), Ok(patch.display().to_string()));
+        let served = wait_for(
+            &state,
+            |s| matches!(s, EngineStatus::Running { patch: p, .. } if Path::new(p) == patch),
+        );
+        assert!(matches!(served, EngineStatus::Running { .. }), "{served:?}");
+        state.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_app_without_its_engine_says_so_and_starts_nothing_else() {
+        let dir = process::tests::scratch("missing");
+        let reason = "the core engine (oj) was not found".to_string();
+        let state = CoreState {
+            supervisor: Mutex::new(None),
+            files: None,
+            unavailable: Some(reason.clone()),
+            found: false,
+            remember: Some(dir.join("config/core-last-project")),
+            documents: dir.join("Documents"),
+            on_status: Arc::new(|_| {}),
+            policy: Policy::default(),
+            device: None,
+            audio: None,
+        };
+        assert_eq!(
+            state.status().status,
+            EngineStatus::Missing {
+                patch: String::new(),
+                reason: reason.clone()
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(state.status()).unwrap()["state"],
+            "missing"
+        );
+        assert!(!state.in_use(), "an update may install");
+        assert_eq!(state.served(), None);
+        // Nothing to start: no engine, no project made, no old engine.
+        assert_eq!(state.restart(false), Err(reason.clone()));
+        assert_eq!(state.restart(true), Err(reason.clone()));
+        assert!(state.switch(dir.join("set.oj")).is_err());
+        assert!(state.supervisor().is_none());
+        assert!(!dir.join("Documents").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_core_found_but_not_made_ready_says_why_and_is_not_missing() {
+        let dir = process::tests::scratch("unready");
+        // `oj` was found, but the shipped kinds could not be copied.
+        let reason = "cannot copy the shipped kinds: No space left on device".to_string();
+        let state = CoreState {
+            supervisor: Mutex::new(None),
+            files: None,
+            unavailable: Some(reason.clone()),
+            found: true,
+            remember: Some(dir.join("config/core-last-project")),
+            documents: dir.join("Documents"),
+            on_status: Arc::new(|_| {}),
+            policy: Policy::default(),
+            device: None,
+            audio: None,
+        };
+        assert_eq!(
+            state.status().status,
+            EngineStatus::GaveUp {
+                patch: String::new(),
+                attempts: 0,
+                reason: reason.clone(),
+                safe: false,
+            }
+        );
+        assert!(!state.in_use());
+        // Still nothing to start without the core made ready.
+        assert_eq!(state.restart(false), Err(reason.clone()));
+        assert!(state.switch(dir.join("set.oj")).is_err());
+        assert!(state.supervisor().is_none());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn recent_projects_are_the_last_first_and_only_those_still_there() {
+        let dir = process::tests::scratch("recent");
+        let file = dir.join("config/core-recent-projects");
+        let patches: Vec<PathBuf> = (0..12)
+            .map(|n| a_patch(&dir, &format!("p{n}"), ""))
+            .collect();
+        for patch in &patches {
+            remember_recent(&file, patch);
+        }
+        // Served again: to the front, not twice.
+        remember_recent(&file, &patches[5]);
+        let listed = recent(&file);
+        assert_eq!(listed.len(), RECENT);
+        assert_eq!(listed[0], patches[5]);
+        assert_eq!(listed[1], patches[11]);
+        assert_eq!(listed.iter().filter(|p| **p == patches[5]).count(), 1);
+        // One deleted since is not listed.
+        std::fs::remove_file(&patches[11]).unwrap();
+        assert!(!recent(&file).contains(&patches[11]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_recent_project_opens_from_the_list_only() {
+        let dir = process::tests::scratch("open-recent");
+        let Some(state) = state_on_real_core(&dir, None) else {
+            return;
+        };
+        let first = a_patch(&dir, "first", "");
+        let second = a_patch(&dir, "second", "");
+        assert!(
+            state.open_recent(&first.display().to_string()).is_err(),
+            "not served yet, so not listed"
+        );
+        state.serve(first.clone()).unwrap();
+        wait_for(
+            &state,
+            |s| matches!(s, EngineStatus::Running { patch, .. } if Path::new(patch) == first),
+        );
+        state.switch(second.clone()).unwrap();
+        wait_for(
+            &state,
+            |s| matches!(s, EngineStatus::Running { patch, .. } if Path::new(patch) == second),
+        );
+        let projects = state.projects();
+        let names: Vec<&str> = projects.recent.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["second", "first"]);
+        assert_eq!(
+            PathBuf::from(&projects.default),
+            dir.join("Documents/OpenJammer/Untitled/Untitled.oj")
+        );
+        assert!(state.open_recent("/etc/passwd").is_err());
+        assert_eq!(
+            state.open_recent(&first.display().to_string()),
+            Ok(first.display().to_string())
+        );
+        let back = wait_for(
+            &state,
+            |s| matches!(s, EngineStatus::Running { patch, .. } if Path::new(patch) == first),
+        );
+        assert!(matches!(back, EngineStatus::Running { .. }), "{back:?}");
+        assert_eq!(state.served(), Some(first));
+        state.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_export_copies_the_project_into_a_new_folder_never_over_one() {
+        let dir = process::tests::scratch("export");
+        let patch = a_patch(&dir, "set", "node out audio.out\n");
+        let home = patch.parent().unwrap();
+        std::fs::write(home.join("set.oj.layout"), "node out place x=1 y=2\n").unwrap();
+        std::fs::write(home.join("set.oj.ws"), "ws://127.0.0.1:1 secret\n").unwrap();
+        std::fs::write(home.join("set.oj.sock"), "127.0.0.1:1 secret\n").unwrap();
+        std::fs::create_dir_all(home.join("set.oj.blobs")).unwrap();
+        std::fs::write(home.join("set.oj.blobs/abc"), [1u8, 2, 3]).unwrap();
+        std::fs::create_dir_all(home.join("kinds/my.kind")).unwrap();
+        std::fs::write(home.join("kinds/my.kind/kind.toml"), "").unwrap();
+        std::fs::write(home.join("other.txt"), "not the project's").unwrap();
+        let into = dir.join("out");
+        std::fs::create_dir_all(&into).unwrap();
+
+        let made = export_project(&patch, &into).unwrap();
+        assert_eq!(made, into.join("set"));
+        assert_eq!(
+            std::fs::read_to_string(made.join("set.oj")).unwrap(),
+            "node out audio.out\n"
+        );
+        assert!(made.join("set.oj.layout").is_file());
+        assert_eq!(
+            std::fs::read(made.join("set.oj.blobs/abc")).unwrap(),
+            [1, 2, 3]
+        );
+        assert!(made.join("kinds/my.kind/kind.toml").is_file());
+        assert!(
+            !made.join("set.oj.ws").exists(),
+            "the door's word stays home"
+        );
+        assert!(!made.join("set.oj.sock").exists());
+        assert!(!made.join("other.txt").exists());
+        assert_eq!(locate::patch_in(&made, false).unwrap(), made.join("set.oj"));
+
+        // Never into a folder the export copies.
+        let refused = export_project(&patch, &home.join("set.oj.blobs")).unwrap_err();
+        assert!(refused.contains("inside"), "{refused}");
+        assert!(!home.join("set.oj.blobs/set").exists());
+        assert!(export_project(&patch, &home.join("kinds/my.kind")).is_err());
+
+        // Again: a second folder, whose patch carries its name.
+        let again = export_project(&patch, &into).unwrap();
+        assert_eq!(again, into.join("set 2"));
+        assert!(again.join("set 2.oj").is_file());
+        assert!(again.join("set 2.oj.blobs/abc").is_file());
+        assert_eq!(
+            locate::patch_in(&again, false).unwrap(),
+            again.join("set 2.oj")
+        );
+        assert_eq!(
+            std::fs::read_to_string(made.join("set.oj")).unwrap(),
+            "node out audio.out\n"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_page_names_its_choice_in_kebab_case() {
+        let open: ProjectChoice = serde_json::from_str("\"open\"").unwrap();
+        assert_eq!(open, ProjectChoice::Open);
+        let default: ProjectChoice = serde_json::from_str("\"default\"").unwrap();
+        assert_eq!(default, ProjectChoice::Default);
+        assert!(serde_json::from_str::<ProjectChoice>("\"/etc/passwd\"").is_err());
+    }
+}

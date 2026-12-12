@@ -49,13 +49,14 @@ use alloc::vec::Vec;
 
 use ojcore::{
     compile_resilient, compile_with_assets, AssetPcm, AssetResolver, Engine, PluginRegistry,
-    SPEAKER_OUT_ID,
+    TempoMapRt, TimelineRt, SPEAKER_OUT_ID,
 };
 use ojcore_midiring::{header_offsets, CmdRing, MidiRing};
 use ojinstrument::{register_all, RegisterOpts};
 use ojproto::{
-    AssetId, EngineFrame, Event, EventKind, FaultKind, IrNode, NodeIdx, OjGraph, PrimitiveKind,
-    RtCommand, Severity, Source, SCHEMA_VERSION,
+    AssetId, EngineFrame, Event, EventKind, FaultKind, IrNode, MeterPoint, NodeIdx, OjGraph,
+    PrimitiveKind, RtCommand, Severity, Source, TempoMap, TempoPoint, TimedCommand, Timeline, PPQ,
+    SCHEMA_VERSION,
 };
 
 use wasm_bindgen::prelude::*;
@@ -64,7 +65,7 @@ use wasm_bindgen::prelude::*;
 /// flat enum; its longest serde-JSON form (`{"SetParam":{"node":4294967295,
 /// "param":65535,"value":-1.0000000}}` ~ 60 B) fits comfortably. Sized with
 /// generous headroom so the drain scratch never needs to grow on the RT path.
-const CMD_FRAME_MAX: usize = 128;
+const CMD_FRAME_MAX: usize = 256;
 
 /// FNV-1a 64-bit offset basis / prime — the same content-address fingerprint the
 /// native `ojcore-native::AssetCatalog` uses, ported here so the wasm store
@@ -189,10 +190,23 @@ struct Host {
     /// Sampler node carrying an [`ojproto::AssetRef`] plays its PCM because
     /// [`load_graph`] compiles through [`compile_with_assets`] over this store.
     assets: WasmAssetStore,
+    /// The `(transport epoch, frame)` pair this host last handed to the UI, so an
+    /// unchanged transport is not re-sent — but a COMMAND always is answered.
+    /// See [`drain_transport`].
+    ///
+    /// Deliberately NOT cleared by [`load_graph`]: the transport is not owned by
+    /// the program (`Engine::install` carries the playhead across a swap), so a
+    /// graph push must not manufacture a redundant "I am Stopped" frame — which
+    /// would land right in the window between an optimistic Play and the engine
+    /// draining the command, and tell the UI it had stopped.
+    last_transport: Option<(u64, EngineFrame)>,
     /// Render quantum the worklet uses (frames per [`process`] call).
     block_size: usize,
     /// Sample rate the engine compiles graphs against.
     sample_rate: u32,
+    /// Last published wire map, retained so timeline compilation resolves
+    /// against exactly the same control snapshot as the engine.
+    tempo_map: TempoMap,
     /// Monotonic sequence stamped on each drained fault [`Event`] (wire parity
     /// with the native backend's `event_seq`). Bumped per surfaced fault.
     event_seq: u32,
@@ -262,6 +276,27 @@ fn bootstrap_graph(sample_rate: u32, block_size: u32) -> OjGraph {
     }
 }
 
+fn default_tempo_map(sample_rate: u32) -> TempoMap {
+    TempoMap {
+        ppq: PPQ,
+        sample_rate,
+        tempos: vec![TempoPoint {
+            tick: 0,
+            sample: 0,
+            bpm_start: 120.0,
+            bpm_end: 120.0,
+            continuing: false,
+        }],
+        meters: vec![MeterPoint {
+            tick: 0,
+            sample: 0,
+            bar: 1,
+            divisions_per_bar: 4,
+            note_value: 4,
+        }],
+    }
+}
+
 /// Initialize the engine host. Call ONCE from the AudioWorklet constructor,
 /// before any [`process`] call.
 ///
@@ -301,8 +336,10 @@ pub fn init(sample_rate: u32, block_size: u32) {
         out_buf: vec![0.0f32; OUT_CHANNELS * block_size],
         cmd_scratch: vec![0u8; CMD_FRAME_MAX],
         assets,
+        last_transport: None,
         block_size,
         sample_rate,
+        tempo_map: default_tempo_map(sample_rate),
         event_seq: 0,
         last_load_degraded: 0,
         last_degraded_ids: Vec::new(),
@@ -363,6 +400,34 @@ pub fn load_graph(bytes: &[u8]) -> bool {
     // allocation/free-free.
     let _old = host.engine.install(program);
     host.crashed_seen = vec![false; n_instances];
+    true
+}
+
+/// Install a serialized [`TempoMap`] beside [`load_graph`].
+#[wasm_bindgen]
+pub fn load_tempo_map(bytes: &[u8]) -> bool {
+    let Some(host) = host_mut() else { return false };
+    let map: TempoMap = match serde_json::from_slice(bytes) {
+        Ok(map) => map,
+        Err(_) => return false,
+    };
+    let compiled = TempoMapRt::from_wire(&map);
+    host.engine.install_tempo_map(compiled);
+    host.tempo_map = map;
+    true
+}
+
+/// Install a serialized authored [`Timeline`] beside [`load_graph`].
+#[wasm_bindgen]
+pub fn load_timeline(bytes: &[u8]) -> bool {
+    let Some(host) = host_mut() else { return false };
+    let timeline: Timeline = match serde_json::from_slice(bytes) {
+        Ok(timeline) => timeline,
+        Err(_) => return false,
+    };
+    let map = TempoMapRt::from_wire(&host.tempo_map);
+    host.engine
+        .install_timeline(TimelineRt::from_wire(&timeline, &map));
     true
 }
 
@@ -507,7 +572,9 @@ fn drain_commands(host: &mut Host) {
                     // the ring left it queued. Skipping the rest avoids spinning.
                     break;
                 }
-                if let Ok(cmd) = serde_json::from_slice::<RtCommand>(&cmd_scratch[..len]) {
+                if let Ok(timed) = serde_json::from_slice::<TimedCommand>(&cmd_scratch[..len]) {
+                    let _ = engine.enqueue_timed(timed);
+                } else if let Ok(cmd) = serde_json::from_slice::<RtCommand>(&cmd_scratch[..len]) {
                     apply_command(engine, cmd);
                 }
             }
@@ -621,7 +688,7 @@ pub fn ring_data_offset() -> u32 {
 
 /// Encode an [`RtCommand`] as the JSON frame the command ring expects. Helper
 /// for tests / a JS-side mirror; not on the render path. Returns the bytes a
-/// producer would `push` into the [`cmd_ring`](Host::cmd_ring).
+/// producer would `push` into the host's command ring.
 #[wasm_bindgen]
 pub fn encode_command_setparam(node: u32, param: u16, value: f32) -> Vec<u8> {
     let cmd = RtCommand::SetParam {
@@ -685,6 +752,67 @@ pub fn drain_meters() -> Vec<f32> {
     out.push(master_id as f32);
     out.push(master_peak);
     out
+}
+
+// --- Transport return path (UX-1A / D1) ---------------------------------------
+
+/// Drain the engine's authoritative transport snapshot as the JSON
+/// [`ojproto::EngineFrame::Transport`] — **the same frame** the native tier
+/// pushes onto its `std`-only meter ring, produced by the **same** single
+/// assembler (`ojcore::Engine::transport_frame`). Two encodings of one contract,
+/// not a second transport protocol: native encodes it into
+/// `meter::return_frame::encode_transport`, the worklet ships this JSON straight
+/// through the `transport` postMessage the executor already parses.
+///
+/// **This is the browser tier's only way to ACKNOWLEDGE a transport command.**
+/// Without it `arrangementStore`'s 1500 ms `armPendingTransportTimeout` fires on
+/// every Play and the player is told "the audio engine did not acknowledge the
+/// transport command" — while the engine was in fact rolling perfectly. It is
+/// therefore UNGATED by metering (a meter toggle must never be able to silence
+/// the transport), exactly like the looper return path.
+///
+/// The wasm tier has no return-frame ring (those are `std`-only), so this reads
+/// the engine directly — exactly how [`drain_meters`] reads `meters_mut`. Called
+/// by the worklet every 4 render quanta — every ~10 ms, i.e. **~94x/s** at
+/// 48 kHz / 128 — not per block.
+#[wasm_bindgen]
+pub fn drain_transport() -> Vec<u8> {
+    let Some(host) = host_mut() else {
+        return Vec::new();
+    };
+    let epoch = host.engine.transport_epoch();
+    let frame = host.engine.transport_frame_now();
+
+    // Speak when there is something to say — where "something" is EITHER a new
+    // state OR a command heard.
+    //
+    // Suppressing an unchanged frame matters: a parked transport produces a
+    // byte-identical frame every drain, and re-sending it ~94x/s would be a `Vec`
+    // + a JSON serialisation on the RENDER thread to say nothing happened
+    // (covenant #6/#9), plus a stream of authoritative "I am Stopped" frames
+    // racing every optimistic UI state during the ~40 ms it takes the audio
+    // thread to drain a `TransportPlay`.
+    //
+    // But state alone is not an acknowledgement. A `Seek` onto the sample we are
+    // already parked at — press Home at bar 1 — changes nothing observable, so a
+    // change-only rule stayed silent and `armPendingTransportTimeout` told the
+    // player "the audio engine did not acknowledge the transport command": the
+    // exact sentence this whole path exists to delete. The epoch is the engine
+    // saying "I heard you", independent of whether there was anything to do.
+    //
+    // Rolling advances `sample` every drain, so playback still reports at the
+    // full cadence.
+    // Compared by reference, never by cloning: `EngineFrame` carries a `String`
+    // in its `Error` variant, so a clone here would be a heap allocation on the
+    // render thread for a pure equality test.
+    if matches!(&host.last_transport, Some((seen, last)) if *seen == epoch && last == &frame) {
+        return Vec::new();
+    }
+    let bytes = serde_json::to_vec(&frame).unwrap_or_default();
+    if !bytes.is_empty() {
+        host.last_transport = Some((epoch, frame));
+    }
+    bytes
 }
 
 // --- Looper transport (Stage 2): return path back to the UI -------------------
@@ -853,7 +981,7 @@ pub fn has_pending_events() -> bool {
 /// ingests both tiers identically.
 ///
 /// The RT event RING and the CPU watchdog are `std`-only, so the wasm tier
-/// surfaces faults straight from [`NodeBudget`] (the `no_std` NaN/garbage guard
+/// surfaces faults straight from `ojcore::NodeBudget` (the `no_std` NaN/garbage guard
 /// `sanitize` sets `non_finite` from the render path) — exactly how
 /// [`drain_meters`] reads `meters_mut`. Consumed flags are CLEARED so each fault
 /// surfaces once per drain window; a persistently-bad node re-raises next block
@@ -1080,6 +1208,27 @@ mod tests {
                 value: -0.25
             }
         );
+    }
+
+    #[test]
+    fn cmd_ring_carries_timed_command_frames() {
+        let ring = CmdRing::new();
+        let timed = TimedCommand {
+            at: 12_345,
+            cmd: RtCommand::NoteOn {
+                node: NodeIdx(7),
+                note: 64,
+                vel: 99,
+            },
+        };
+        let frame = serde_json::to_vec(&timed).expect("encode timed command");
+        assert!(frame.len() <= CMD_FRAME_MAX);
+        assert!(ring.push(&frame));
+        let mut scratch = [0u8; CMD_FRAME_MAX];
+        let len = ring.pop(&mut scratch).expect("frame present");
+        let decoded: TimedCommand =
+            serde_json::from_slice(&scratch[..len]).expect("decode timed command");
+        assert_eq!(decoded, timed);
     }
 
     /// Every variant's JSON frame fits the fixed RT-path scratch, so the drain
@@ -1609,5 +1758,124 @@ mod tests {
             out.iter().take(64).all(|s| (*s - 0.5).abs() < 1e-6),
             "injected mic block must flow to the master output"
         );
+    }
+
+    /// UX-1A / D1: the transport frame the worklet posts is the SAME
+    /// [`ojproto::EngineFrame::Transport`] the native tier publishes, serialised
+    /// with the same externally-tagged serde shape `ojcore-processor.ts` parses:
+    /// `{"Transport": { sample, tick, bar, beat, phase, motion, rec, loop_on }}`.
+    ///
+    /// If this shape drifts, the browser tier stops acknowledging transport
+    /// commands and every Play tells the player the engine did not answer.
+    #[test]
+    fn transport_frame_serialises_to_the_shape_the_worklet_parses() {
+        let mut reg = PluginRegistry::new();
+        register_all(&mut reg, RegisterOpts::wasm());
+        let store = WasmAssetStore::default();
+        let boot = bootstrap_graph(48_000, 128);
+        let program = compile_with_assets(&boot, &reg, &store).expect("bootstrap compiles");
+        let mut engine = Engine::new(program);
+
+        // This is verbatim what `drain_transport` does with the host's engine.
+        let bytes = serde_json::to_vec(&engine.transport_frame_now()).expect("encode");
+        let json: serde_json::Value = serde_json::from_slice(&bytes).expect("decode");
+
+        let t = json
+            .get("Transport")
+            .expect("externally-tagged `Transport` key the worklet checks for");
+        for field in [
+            "sample", "tick", "bar", "beat", "phase", "motion", "rec", "loop_on",
+        ] {
+            assert!(
+                t.get(field).is_some(),
+                "transport frame is missing `{field}`"
+            );
+        }
+        assert_eq!(t["motion"], 0, "a fresh engine reports Motion::Stopped");
+    }
+
+    /// End-to-end over the REAL export, including its "speak only when something
+    /// changed" rule.
+    ///
+    /// A parked transport yields a byte-identical frame every drain. Re-sending
+    /// it means a `Vec` + a JSON serialisation on the render thread ~94x/s to say
+    /// nothing happened, and a stream of authoritative "I am Stopped" frames that
+    /// contradicts any optimistic UI state whose command has not been drained
+    /// yet. So: first drain speaks, an unchanged second drain is silent, and
+    /// anything that MOVES the transport speaks again.
+    ///
+    /// This is the ONLY test that touches the global `HOST`, so it owns that
+    /// state outright and cannot race a sibling.
+    #[test]
+    fn drain_transport_speaks_on_change_or_on_command_never_otherwise() {
+        assert!(
+            drain_transport().is_empty(),
+            "before init there is no engine, and asking is not a trap"
+        );
+
+        init(48_000, 128);
+
+        let first = drain_transport();
+        assert!(
+            !first.is_empty(),
+            "the first drain always states the transport"
+        );
+        let decoded: serde_json::Value = serde_json::from_slice(&first).expect("decode");
+        assert!(decoded.get("Transport").is_some());
+
+        assert!(
+            drain_transport().is_empty(),
+            "a parked, unchanged transport says nothing a second time"
+        );
+
+        // Roll it: the position now advances, so every drain has news.
+        let host = host_mut().expect("host");
+        host.engine.apply_rt(RtCommand::TransportPlay);
+        let mut out = vec![0.0f32; 128];
+        host.engine.process_block(&mut out, 128);
+
+        let rolling = drain_transport();
+        assert!(!rolling.is_empty(), "a moving transport reports");
+        let value: serde_json::Value = serde_json::from_slice(&rolling).expect("decode");
+        assert_eq!(
+            value["Transport"]["motion"], 1,
+            "and it reports Rolling, which is the acknowledgement the UI waits for"
+        );
+
+        // F1: a transport COMMAND is always answered, even when it changes nothing.
+        // Drain to quiescence first, then seek to where we already are — the frame
+        // is byte-identical, so a change-only rule would go silent here and the UI
+        // would time out with "the audio engine did not acknowledge the transport
+        // command". That is Home-at-bar-1, one keystroke away.
+        host_mut()
+            .expect("host")
+            .engine
+            .apply_rt(RtCommand::Seek { samples: 0 });
+        let _ = drain_transport();
+        assert!(
+            drain_transport().is_empty(),
+            "quiescent again after the seek is reported"
+        );
+
+        let parked = host_mut().expect("host").engine.transport_frame_now();
+        host_mut()
+            .expect("host")
+            .engine
+            .apply_rt(RtCommand::Seek { samples: 0 });
+        let ack = drain_transport();
+        assert!(
+            !ack.is_empty(),
+            "a no-op Seek MUST still be acknowledged — the epoch moved even though              the frame did not"
+        );
+        assert_eq!(
+            host_mut().expect("host").engine.transport_frame_now(),
+            parked,
+            "and the frame really is unchanged, which is the whole point"
+        );
+
+        // Leave the global as we found it so nothing later inherits a live engine.
+        unsafe {
+            HOST = None;
+        }
     }
 }

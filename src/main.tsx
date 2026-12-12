@@ -10,6 +10,12 @@ import { applyTheme, getSavedThemeId, getThemeById } from '@openjammer/oj-tokens
 import { installConsoleCapture, installGlobalErrorHandlers } from './utils/log'
 import { recoverFromStaleBundle } from './utils/staleBundleGuard'
 import './components/AppErrorBoundary.css'
+import { installE2EBridge } from './test/e2eBridge'
+import { PluginWindowShell } from './components/Plugins/PluginWindowShell'
+import { isCoreMode, isDesktopCore, isWebCore, readCoreTarget, type CoreTarget } from './core/coreSwitch'
+import { provideCoreParts } from './core/coreParts'
+import { useCoreRuntime } from './core/coreRuntime'
+import { applyChrome } from './components/Shell/surfaceMemory'
 
 // Route every console.* line into the DevLog ring (and thereby the AI agent's
 // get_logs tool) before anything else logs. Idempotent + StrictMode-safe.
@@ -28,16 +34,77 @@ installGlobalErrorHandlers()
 const initialTheme = getThemeById(getSavedThemeId())
 if (initialTheme) applyTheme(initialTheme)
 
+// `?chrome=0`: no top bar and no transport pill (a view inside another product); the surfaces start at the top.
+applyChrome(window.location.search)
+
 // Desktop only: if the webview's HTTP cache is serving a stale bundle after an
 // in-place update, reload once from a cache-busted URL so the player opens on the
 // new version (no manual hard refresh). Fire-and-forget — never blocks first
 // paint; a no-op in the browser (which has its own service-worker update path).
 void recoverFromStaleBundle()
+installE2EBridge()
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <AppErrorBoundary>
-      <App />
-    </AppErrorBoundary>
-  </StrictMode>,
-)
+// The switch onto the new core (`coreSwitch.ts`): `?core=1&engine=127.0.0.1:<port>#<word>`,
+// the desktop app's `?core=1&desktop=1`, or the engine in the page (`?core=web`, and a
+// browser page with no `?core=` when the build holds that engine). Attached before the first render, so the graph store is already a
+// projection of the served patch when the canvas mounts. The core's code is one
+// chunk loaded only here, so a page without the switch never downloads it.
+const pluginWindowLabel = new URLSearchParams(window.location.search).get('plugin-window')
+function mount() {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <AppErrorBoundary>
+        {pluginWindowLabel ? <PluginWindowShell label={pluginWindowLabel} /> : <App />}
+      </AppErrorBoundary>
+    </StrictMode>,
+  )
+}
+
+/** Say why in the console and on screen too (CoreStatusHost). */
+function coreUnreachable(error: unknown) {
+  console.error(isWebCore(window.location) ? '[core] the engine in this page did not start:' : '[core] the switch is on but the engine cannot be reached:', error)
+  useCoreRuntime.setState({ status: 'closed', detail: error instanceof Error ? error.message : String(error) })
+}
+
+if (isCoreMode() && isDesktopCore(window.location)) {
+  // The desktop app serves the patch and hands the door over IPC, again after
+  // each restart of its engine (`desktopEngine.ts`).
+  void import('./core/coreMode')
+    .then((core) => {
+      provideCoreParts(core.CORE_PARTS)
+      const bridge = core.tauriBridge()
+      if (!bridge) throw new Error('desktop=1 is the desktop app’s page: this is not the desktop app')
+      // Mounting does not wait for the engine; a failure to follow it is said.
+      core.followDesktopEngine(bridge, { open: (target) => core.openCoreMode(target).binding }).catch(coreUnreachable)
+      // A generator is allowed in the system's own dialog, through the app.
+      core.allowWorkersThroughApp(bridge)
+      // The old engine's last canvas, brought onto the core once (`desktopOldSong.ts`).
+      void core.carryOldSongWhenLive()
+    })
+    .catch(coreUnreachable)
+    .then(mount)
+} else if (isCoreMode() && isWebCore(window.location)) {
+  // The engine runs in this page (`?core=web`, or the default): nothing on the computer.
+  // Mounting does not wait for it; a failure to start it is said.
+  void import('./core/coreMode')
+    .then((core) => {
+      provideCoreParts(core.CORE_PARTS)
+      core.startWebCoreMode().catch(coreUnreachable)
+    }, coreUnreachable)
+    .then(mount)
+} else if (isCoreMode()) {
+  let target: CoreTarget | null = null
+  try {
+    target = readCoreTarget(window.location)
+  } catch (error) {
+    coreUnreachable(error)
+  }
+  void import('./core/coreMode')
+    .then((core) => {
+      provideCoreParts(core.CORE_PARTS)
+      if (target) void core.startCoreMode(target)
+    }, coreUnreachable)
+    .then(mount)
+} else {
+  mount()
+}

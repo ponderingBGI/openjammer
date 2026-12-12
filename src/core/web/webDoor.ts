@@ -1,0 +1,706 @@
+/**
+ * The door of the engine in a page: it speaks the lines `oj serve` speaks at
+ * its WebSocket door (`core/README.md`, "The engine as a service"), so that
+ * `CoreSession` talks to an engine in this page as it talks to one on the
+ * computer, over a `MessagePort` instead of a socket. One {@link WebHub}
+ * holds the engine; each client that connects gets a door of its own, and
+ * what one does is told to all, as a served engine tells it.
+ *
+ * What `oj-web` answers by itself is passed through (`patch`, `layout`,
+ * `check`, `kinds`, ops, `watch`, `song`, `transport`, `record`, `time`);
+ * `pixels` is answered with the picture in the line, as a served engine
+ * answers it, from the bytes `oj-web` holds aside.
+ * What a served engine tells every client of an edit (`op`, `layout`,
+ * `song`) is told here as the engine takes it, and so is what its transports
+ * and its recording do (`transport`, `record`, `took`). What it does not do
+ * in a page (files, devices, plugins, renders, ...) is refused with a reason,
+ * as a served engine refuses what it cannot do, so each part of the
+ * interface says so in its own place.
+ *
+ * Pure: no AudioWorklet, no DOM. The processor drives it; tests drive it in
+ * Node with the same engine module.
+ */
+
+/** How the door reaches the engine: `WebEngine.say`, or a stand-in in tests. */
+export interface Engine {
+    say(text: string): string;
+    /** Bytes for a `blob:` constant, checked against the hash: `ok`, or `why` lines and `refused`. */
+    give?(hash: string, bytes: Uint8Array): string;
+    /** A sound the song plays, decoded off the audio thread: `ok`, or `why` lines and `refused`. */
+    giveSound?(hash: string, sound: DecodedSound): string;
+    /** The pixels of the picture the last `pixels` request held (`oj_pixels`): good until the next request. */
+    pixels?(): Uint8Array;
+}
+
+/** What the door knows of the sound for `audio`: the page's, not a device's. */
+export interface WebSound {
+    rate: number;
+    /** Whether the page's audio has started: a browser waits for a person to touch the page. */
+    running: boolean;
+    latencyMs: number;
+    /** Frames played so far. */
+    played: number;
+}
+
+/** One client's door: what it hears from the client, and how it leaves. */
+export interface Door {
+    hear(text: string): void;
+    leave(): void;
+}
+
+import { splitSongOps } from '../protocol';
+import { stampsOf, type Stamped } from './webLog';
+import { base64, shrinkPicture } from './webPixels';
+import type { BlobAnswer, BlobContext } from './webBlobs';
+import type { DecodedSound } from './webEngine';
+
+/** The longest side of a picture `pixels` gives when none is asked for, and the most that may be (as `oj serve`). */
+const PIXELS_SIDE = 256;
+const PIXELS_MOST = 1024;
+
+/** The protocol version, as in `hello oj 1`. */
+const VERSION = 1;
+/** The heads of an op line, of the patch or (after `layout `) of the layout. */
+const OP = /^(node|del|wire|unwire|set|unset|kind) /;
+/** How often a watched output is read again and told when it changed, in Hz (as a served engine). */
+export const WATCH_HZ = 30;
+/** How often what the running patch said (`told`) is passed on, in Hz. */
+export const TOLD_HZ = 10;
+
+/** What a project open in another tab answers to an edit. */
+export const READ_ONLY = 'read only: this project is open in another tab';
+
+/** What a step back answers while the song records, or a pass it recorded is still open. */
+export const RECORDING = 'recording: stop recording first';
+
+/** How a hub keeps its project. */
+export interface HubOptions {
+    /** The project is open in another tab: every edit is refused. */
+    readOnly?: boolean;
+    /** The stamped lines of each edit taken, and the ops of the song, to be kept in the project's log. */
+    keep?: (stamped: Stamped) => void;
+    /** Runs after each edit taken. */
+    edited?: () => void;
+    /** Runs before an edit of the patch that takes something away (a node deleted, a kind changed). */
+    before?: () => void;
+    /**
+     * Answers the requests about blobs (`blobs`, `keep`, `blob`, `fetch`)
+     * away from the audio thread (`webBlobs.ts`). The client's later
+     * requests wait behind the answer.
+     */
+    aside?: (line: string, context: BlobContext) => Promise<BlobAnswer>;
+    /** The patch now names blobs the engine lacks (after an edit that names one, or a step back). */
+    lacking?: (hashes: string[]) => void;
+    /** The song plays sounds the engine has not been given decoded: they are decoded off the audio thread. */
+    sounds?: (hashes: string[]) => void;
+}
+
+/** The requests about blobs, answered aside: `song sound` reads bytes the project holds. */
+const ASIDE = /^(blobs|keep|blob|fetch|song\s+sound)(\s|$)/;
+
+/** The hashes of the `missing blob:` (or `missing sound:`) lines of an answer. */
+function missingIn(answer: string, what: 'blob' | 'sound'): string[] {
+    const hashes: string[] = [];
+    const head = new RegExp(`^missing ${what}:([0-9a-f]{64})`);
+    for (const line of answer.split('\n')) {
+        const found = head.exec(line);
+        if (found && !hashes.includes(found[1]!)) hashes.push(found[1]!);
+    }
+    return hashes;
+}
+
+/** The blobs the patch names whose bytes the engine lacks (`missing`). */
+export function lackingOf(engine: Engine): string[] {
+    return missingIn(engine.say('missing'), 'blob');
+}
+
+/** The sounds the song plays that the engine has not been given decoded (`missing`). */
+export function soundsOf(engine: Engine): string[] {
+    return missingIn(engine.say('missing'), 'sound');
+}
+
+/** An edit that takes something away, which the version history keeps the project from before. */
+const DESTRUCTIVE = /^(del|kind) /;
+
+/** The patch, its layout and its song as text the engine loads: its `is` and `at` lines with their word taken off. */
+export function snapshotOf(engine: Engine): { patch: string; layout: string; song: string } {
+    const text = (answer: string, word: string) =>
+        answer
+            .split('\n')
+            .filter((l) => l.startsWith(`${word} `))
+            .map((l) => `${l.slice(word.length + 1)}\n`)
+            .join('');
+    return { patch: text(engine.say('patch'), 'is'), layout: text(engine.say('layout'), 'at'), song: text(engine.say('song'), 'at') };
+}
+
+/** What the engine's answer to `takes` and `news` says, to tell every client: its lines but the last. */
+const NEWS = /^(transport|record|took|song|problem) /;
+
+const isStamp = (line: string) => line.startsWith('stamped ') || line.startsWith('layout stamped ');
+
+interface Client {
+    send(text: string): void;
+    close(): void;
+    greeted: boolean;
+    watches: Map<string, string>;
+    /** Requests that came while an answer was made aside, in order. */
+    queue: string[];
+    busy: boolean;
+}
+
+/** Lines of an answer without its last line, `ok` or `refused`. */
+function body(answer: string): { lines: string[]; ok: boolean } {
+    const lines = answer.split('\n');
+    const last = lines.pop();
+    return { lines, ok: last === 'ok' };
+}
+
+function refusal(...why: string[]): string {
+    return [...why.map((w) => `why ${w}`), 'refused'].join('\n');
+}
+
+export class WebHub {
+    private readonly clients = new Set<Client>();
+    /** Held by a client (`audio mute`): the patch runs on and the page hears silence. */
+    muted = false;
+    private sinceWatch = 0;
+    private sinceTold = 0;
+    /** Recording, or a pass still to put in the song: what the tracks recorded is asked for. */
+    private recording = false;
+    /** Recording stopped: what the tracks recorded is asked for until no pass is open. */
+    private stopping = false;
+
+    private readonly engine: Engine;
+    private readonly word: string;
+    private readonly sound: () => WebSound;
+    private readonly options: HubOptions;
+
+    /**
+     * @param engine the engine, with the patch already loaded and running
+     * @param word what a client must greet with: the page makes one up, as a
+     *   served engine does, so a stray port cannot talk to it
+     * @param sound what `audio` says, read when asked
+     * @param options a project open elsewhere (`readOnly`), where the stamps
+     *   of each edit go to be kept (`keep`), and what follows an edit (`edited`)
+     */
+    constructor(engine: Engine, word: string, sound: () => WebSound, options: HubOptions = {}) {
+        this.engine = engine;
+        this.word = word;
+        this.sound = sound;
+        this.options = options;
+    }
+
+    /** A client connects: `send` carries lines to it, `close` ends its port. */
+    connect(send: (text: string) => void, close: () => void): Door {
+        const client: Client = { send, close, greeted: false, watches: new Map(), queue: [], busy: false };
+        this.clients.add(client);
+        return {
+            hear: (text) => {
+                for (const line of text.split('\n')) this.hear(client, line.replace(/\r$/, ''));
+            },
+            leave: () => {
+                this.clients.delete(client);
+            },
+        };
+    }
+
+    /**
+     * Time passes: `frames` frames at `rate`. Watched outputs are read again at
+     * {@link WATCH_HZ} and told where they changed, and so is what the
+     * transports did; what the patch said, and what the tracks recorded, is
+     * passed on at {@link TOLD_HZ}.
+     */
+    tick(frames: number, rate: number): void {
+        this.sinceWatch += frames;
+        this.sinceTold += frames;
+        if (this.sinceWatch >= rate / WATCH_HZ) {
+            this.sinceWatch = 0;
+            this.readWatches();
+            // What the transports did, as often as a watched value.
+            this.passOn(this.engine.say('news'));
+        }
+        if (this.sinceTold >= rate / TOLD_HZ) {
+            this.sinceTold = 0;
+            this.passOnTold();
+            if (this.recording) this.collectTakes();
+        }
+    }
+
+    /** Tell every client the news in an answer of the engine. */
+    private passOn(answer: string): void {
+        const { lines, ok } = body(answer);
+        if (!ok) return;
+        for (const line of lines) if (NEWS.test(line)) this.tellAll(line);
+    }
+
+    /**
+     * What the armed tracks recorded: each pass that ended is in the song now,
+     * and is told and kept as the ops that put it there, with a `took` line.
+     */
+    private collectTakes(): boolean {
+        const answer = this.engine.say('takes');
+        const { lines, ok } = body(answer);
+        if (!ok) return false;
+        const ops = lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length));
+        if (lines.includes('record off')) this.stopping = true;
+        this.passOn(answer);
+        if (ops.length) {
+            this.options.keep?.({ patch: [], layout: [], song: ops });
+            this.options.edited?.();
+            if (ops.some((op) => op.includes('blob:'))) this.lookForLacking();
+        }
+        // A pass of another transport ends in a block after the stop: asked for until it is in the song.
+        const pending = lines.some((l) => l.startsWith('pending '));
+        if (this.stopping && !pending) this.recording = this.stopping = false;
+        if (ops.length) this.landed = true;
+        return pending;
+    }
+
+    /** Whether a take went into the song since the last snapshot was asked for: that snapshot does not hold it. */
+    private landed = false;
+
+    /**
+     * Put what the armed tracks recorded into the song now, so a snapshot
+     * taken next holds it. `kept` is false for a snapshot no version keeps
+     * (a render's): a take that went in is then still in no version.
+     */
+    settle(kept = true): void {
+        this.collectTakes();
+        if (kept) this.landed = false;
+    }
+
+    /** Whether the song records, or a pass it recorded is still open; what ended goes into the song first. */
+    private taking(): boolean {
+        const { lines } = body(this.engine.say('record'));
+        return lines.some((l) => l.startsWith('record on')) || this.collectTakes();
+    }
+
+    private tellAll(line: string): void {
+        for (const client of this.clients) if (client.greeted) client.send(line);
+    }
+
+    private hear(client: Client, line: string): void {
+        if (!line) return;
+        if (client.busy || client.queue.length) {
+            client.queue.push(line);
+            return;
+        }
+        this.take(client, line);
+    }
+
+    /** The requests that waited behind an answer made aside, until one is made aside again. */
+    private drain(client: Client): void {
+        while (!client.busy && client.queue.length) this.take(client, client.queue.shift()!);
+    }
+
+    private take(client: Client, line: string): void {
+        if (!client.greeted) {
+            if (line.trim() === `hello oj ${VERSION} ${this.word}`) {
+                client.greeted = true;
+                client.send(`ok oj ${VERSION}`);
+            } else {
+                client.send('refused');
+                this.clients.delete(client);
+                client.close();
+            }
+            return;
+        }
+        if (line.trim() === 'bye') {
+            this.clients.delete(client);
+            client.close();
+            return;
+        }
+        const request = line.trim();
+        // The log keeps one line an edit: one with a carriage return inside could be taken and never kept.
+        if (request.includes('\r')) {
+            client.send(refusal('a request is one line, with no carriage return inside it'));
+            return;
+        }
+        if (this.options.aside && ASIDE.test(request)) {
+            this.answerAside(client, request, this.options.aside);
+            return;
+        }
+        client.send(this.answer(client, request));
+    }
+
+    private answerAside(client: Client, line: string, aside: NonNullable<HubOptions['aside']>): void {
+        client.busy = true;
+        // What the song names counts as named: its sounds are listed, fetched and kept as the patch's are.
+        const snapshot = snapshotOf(this.engine);
+        const context: BlobContext = { patch: snapshot.patch + snapshot.song, lacking: lackingOf(this.engine) };
+        aside(line, context)
+            .then((answer) => {
+                let text = answer.text;
+                if (answer.sound) {
+                    const given = this.engine.giveSound?.(answer.sound.hash, answer.sound.sound) ?? 'why this engine takes no sounds\nrefused';
+                    if (given !== 'ok') text = given;
+                } else if (answer.give) {
+                    const given = this.engine.give?.(answer.give.hash, answer.give.bytes) ?? 'why this engine takes no bytes\nrefused';
+                    if (given !== 'ok') text = given;
+                    // Given first, then asked of the engine, which reads them.
+                    else if (answer.ask) text = this.engine.say(answer.ask);
+                }
+                for (const told of answer.tell ?? []) this.tellAll(told);
+                client.send(text);
+            })
+            .catch((error: unknown) => client.send(refusal(error instanceof Error ? error.message : String(error))))
+            .finally(() => {
+                client.busy = false;
+                this.drain(client);
+            });
+    }
+
+    /**
+     * After an edit that names a blob, or a step back: say which bytes the
+     * engine lacks, so the page gives what it holds, and which sounds of the
+     * song it lacks decoded.
+     */
+    private lookForLacking(): void {
+        if (!this.options.lacking && !this.options.sounds) return;
+        const missing = this.engine.say('missing');
+        const hashes = missingIn(missing, 'blob');
+        if (hashes.length) this.options.lacking?.(hashes);
+        const sounds = missingIn(missing, 'sound');
+        if (sounds.length) this.options.sounds?.(sounds);
+    }
+
+    /** The answer to one request, its last line `ok` or `refused`. Events it causes are told first. */
+    private answer(client: Client, line: string): string {
+        const layout = line.startsWith('layout ') ? line.slice('layout '.length) : null;
+        if (OP.test(line) || (layout !== null && OP.test(layout))) return this.edit(line, layout !== null);
+        const words = line.split(/\s+/);
+        switch (words[0]) {
+            case 'song':
+                if (words.length === 1) return this.engine.say(line);
+                // A song is loaded whole only by the page, from its project.
+                if (words[1] === 'load') break;
+                // What the song says of a sound is a question, not an edit: nothing is kept.
+                if (words[1] === 'sound') return this.engine.say(line);
+                // Many ops in one request, all or none.
+                if (words[1] === 'ops') return this.songEdits(line);
+                // The op as the engine reads it, with no space before it, so the log can read it back.
+                return this.songEdit(line.replace(/^song\s+/, ''));
+            case 'record':
+                return this.record(line, words.slice(1));
+            case 'transport':
+                return this.transport(line);
+            case 'time':
+                if (words.length === 1) return this.time();
+                break;
+            case 'patch':
+            case 'check':
+                if (words.length === 1) return this.engine.say(line);
+                break;
+            case 'layout':
+                // `layout` lists the layout and `layout check` checks it; `layout tidy` is an edit.
+                if (words.length === 1 || (words.length === 2 && words[1] === 'check')) return this.engine.say(line);
+                if (words.length === 2 && words[1] === 'tidy') return this.tidy();
+                break;
+            case 'kinds':
+                if (words.length === 1) return this.kinds();
+                break;
+            case 'watch':
+                if (words.length === 2) return this.watch(client, words[1]!);
+                break;
+            case 'unwatch':
+                if (words.length === 2) {
+                    client.watches.delete(words[1]!);
+                    return 'ok';
+                }
+                break;
+            case 'audio':
+                if (words.length === 1) return this.audio();
+                if (words.length === 2 && (words[1] === 'mute' || words[1] === 'unmute')) return this.mute(words[1] === 'mute');
+                return refusal('the sound of a page is the browser’s: it has no devices to choose from here');
+            case 'who':
+                // Each page holds its own engine, so no one else is on it.
+                return 'you 1\nok';
+            case 'here':
+                return 'ok';
+            case 'missing':
+                if (words.length === 1) return this.engine.say(line);
+                break;
+            case 'note':
+                // Playing is not editing: a note goes to its keys.in or midi.in, in a tab that only reads too.
+                return this.engine.say(line);
+            case 'pixels':
+                if (words.length === 2 || words.length === 3) return this.pixels(words[1]!, words[2]);
+                break;
+            default:
+                break;
+        }
+        return refusal(`the engine in this page does not do '${words[0]}' yet: run the desktop app, or oj serve, for it`);
+    }
+
+    /**
+     * An op: what the engine takes is told to every client as `op` (or
+     * `layout`) lines, with what a swap of kinds dropped, before the answer,
+     * as a served engine tells it. The answer keeps the `undo` lines.
+     */
+    private edit(line: string, layout: boolean): string {
+        if (this.options.readOnly) return refusal(READ_ONLY);
+        if (!layout && DESTRUCTIVE.test(line)) this.options.before?.();
+        const { lines, ok } = body(this.engine.say(line));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        const head = layout ? 'layout' : 'op';
+        this.tellAll(`${head} ${layout ? line.slice('layout '.length) : line}`);
+        const answer: string[] = [];
+        for (const said of lines) {
+            // A dropped port is said as an op of its own.
+            if (said.startsWith('op ')) this.tellAll(layout ? `layout ${said.slice(3)}` : said);
+            else if (!isStamp(said)) answer.push(said);
+        }
+        this.took(lines);
+        if (line.includes('blob:')) this.lookForLacking();
+        return [...answer, 'ok'].join('\n');
+    }
+
+    /** An op of the song: told to every client as `song <op>` and kept, as a served engine keeps it in the song file. */
+    private songEdit(op: string): string {
+        if (this.options.readOnly) return refusal(READ_ONLY);
+        const { lines, ok } = body(this.engine.say(`song ${op}`));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        this.tellAll(`song ${op}`);
+        this.options.keep?.({ patch: [], layout: [], song: [op] });
+        this.options.edited?.();
+        if (op.includes('blob:')) this.lookForLacking();
+        return [...lines, 'ok'].join('\n');
+    }
+
+    /**
+     * `song ops <op>; <op>; ...`: many ops of the song, taken all or none, as
+     * one request on the audio thread. Each is told to every client as `song
+     * <op>` and kept, as one by one; what is told goes in one message to
+     * each client, not one an op.
+     */
+    private songEdits(line: string): string {
+        if (this.options.readOnly) return refusal(READ_ONLY);
+        const { lines, ok } = body(this.engine.say(line));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        const ops = splitSongOps(line.replace(/^song\s+ops\s*/, ''));
+        const told = ops.map((op) => `song ${op}`).join('\n');
+        for (const client of this.clients) if (client.greeted) client.send(told);
+        this.options.keep?.({ patch: [], layout: [], song: ops });
+        this.options.edited?.();
+        if (line.includes('blob:')) this.lookForLacking();
+        return [...lines, 'ok'].join('\n');
+    }
+
+    /** `record`: whether the song records, or start and stop it; what it does now is told to every client. */
+    private record(line: string, words: string[]): string {
+        if (words.length && this.options.readOnly) return refusal(READ_ONLY);
+        const answer = this.engine.say(line);
+        const { lines, ok } = body(answer);
+        if (!ok || !words.length) return answer;
+        for (const said of lines) if (said.startsWith('record ')) this.tellAll(said);
+        this.recording = true;
+        this.stopping = words[0] === 'off';
+        // A pass that `off` ended goes into the song now.
+        if (words[0] === 'off') this.collectTakes();
+        return 'ok';
+    }
+
+    /**
+     * `transport`: what a transport is doing, or a command for it. A change of
+     * its tempo, meter, loop or count-in comes back as edits of the patch, made
+     * here like any other, so they are kept and undone: all of them, or
+     * none (what was taken is put back when a later one is refused).
+     */
+    private transport(line: string): string {
+        const { lines, ok } = body(this.engine.say(line));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        const edits = lines.filter((l) => l.startsWith('edit ')).map((l) => l.slice('edit '.length));
+        if (!edits.length) return [...lines, 'ok'].join('\n');
+        const answer: string[] = [];
+        /** What puts back the edits taken so far, last first. */
+        const back: string[] = [];
+        for (const op of edits) {
+            const { lines: said, ok: taken } = body(this.edit(op, false));
+            if (!taken) {
+                // All or none, as `oj serve` takes them: what was taken of the group is put back, kept and told as edits too.
+                for (const undo of back) this.edit(undo, false);
+                return [...said, 'refused'].join('\n');
+            }
+            back.unshift(...said.filter((l) => l.startsWith('undo ')).map((l) => l.slice('undo '.length)));
+            answer.push(...said);
+        }
+        return [...answer, 'ok'].join('\n');
+    }
+
+    /** `time`: the frame heard now (what was made, less the browser's delay), the frames made, and the rate. */
+    private time(): string {
+        const { lines, ok } = body(this.engine.say('time'));
+        const said = ok ? lines.find((l) => l.startsWith('time ')) : undefined;
+        if (!said) return refusal('the patch does not play yet');
+        const [, , made = '0', rate = '0'] = said.split(' ');
+        const late = Math.round((this.sound().latencyMs / 1000) * Number(rate));
+        return `time ${Math.max(0, Number(made) - late)} ${made} ${rate}\nok`;
+    }
+
+    /** `layout tidy`: a place for every node that has none, told to everyone as layout ops. */
+    private tidy(): string {
+        if (this.options.readOnly) return refusal(READ_ONLY);
+        const { lines, ok } = body(this.engine.say('layout tidy'));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        for (const said of lines) if (said.startsWith('layout ') && !isStamp(said)) this.tellAll(said);
+        this.took(lines);
+        return 'ok';
+    }
+
+    /**
+     * Put the patch, its layout and its song back as a version holds them, as one edit:
+     * the engine stamps what changed, and every client is told to read the
+     * patch again (`reloaded`). Returns why it could not, or null: refused
+     * while the song records, a pass it recorded is still open, or one went
+     * into the song after the last snapshot was asked for.
+     */
+    restore(patch: string, layout: string, song = ''): string | null {
+        if (this.options.readOnly) return READ_ONLY;
+        // A pass still open would go into the song put back, as notes it never had;
+        // one that went in after the last snapshot is in no version yet, so the step back is asked again.
+        if (this.taking() || this.landed) return RECORDING;
+        const loaded = this.engine.say(`load\n${patch}`);
+        const lines = loaded.split('\n');
+        if (lines[lines.length - 1] !== 'ok') return lines.filter((l) => l.startsWith('why ')).map((l) => l.slice(4)).join('; ') || 'the engine refused it';
+        const placed = this.engine.say(`layout load\n${layout}`).split('\n');
+        // A layout that no longer fits is left as it is: the canvas places what has no place.
+        if (placed[placed.length - 1] === 'ok') lines.push(...placed);
+        // The song as the version holds it; what changed is kept as ops of the song.
+        const sung = body(this.engine.say(`song load\n${song}`));
+        const ops = sung.ok ? sung.lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length)) : [];
+        if (ops.length) this.options.keep?.({ patch: [], layout: [], song: ops });
+        this.took(lines);
+        this.lookForLacking();
+        this.tellAll('reloaded');
+        if (ops.length) this.tellAll('song reloaded');
+        return null;
+    }
+
+    /** An edit was taken: its stamps go to be kept, and whoever follows edits hears of it. */
+    private took(lines: readonly string[]): void {
+        const stamped = stampsOf(lines);
+        if (stamped.patch.length || stamped.layout.length) this.options.keep?.(stamped);
+        this.options.edited?.();
+    }
+
+    /** The kinds as a served engine says them. Every kind in a page came with it, so each is shipped. */
+    private kinds(): string {
+        const { lines, ok } = body(this.engine.say('kinds'));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        return [...lines.map((l) => (l.startsWith('kind {') && l.endsWith('}') ? `${l.slice(0, -1)},"shipped":true}` : l)), 'ok'].join('\n');
+    }
+
+    /**
+     * `pixels <node.port> [side]` as a served engine answers it
+     * (`core/oj/src/serve.rs`, `pixels`): the size and the pixels in base64,
+     * a picture longer than `side` (256 when not said) made smaller by
+     * leaving pixels out. `oj-web` says only the size, and holds the pixels
+     * aside for a canvas; they are made smaller and written here.
+     */
+    private pixels(ref: string, side: string | undefined): string {
+        const most = side === undefined ? PIXELS_SIDE : /^\+?\d+$/.test(side) ? Number(side) : 0;
+        if (!(most >= 1 && most <= PIXELS_MOST)) return refusal(`the longest side is a number from 1 to ${PIXELS_MOST}`);
+        const answer = this.engine.say(`pixels ${ref}`);
+        const { lines, ok } = body(answer);
+        if (!ok) return answer;
+        const size = /^pixels \S+ (\d+)x(\d+)$/.exec(lines[0] ?? '');
+        const width = Number(size?.[1]);
+        const height = Number(size?.[2]);
+        if (size && (!width || !height)) return `pixels ${ref} 0x0\nok`;
+        const rgba = this.engine.pixels?.();
+        if (!size || !rgba || rgba.length < width * height * 4) return refusal(`${ref} does not hold a picture that can be shown`);
+        const small = shrinkPicture(rgba, width, height, most);
+        return `pixels ${ref} ${small.width}x${small.height} ${base64(small.rgba)}\nok`;
+    }
+
+    private watch(client: Client, ref: string): string {
+        const answer = this.engine.say(`watch ${ref}`);
+        const { lines, ok } = body(answer);
+        if (!ok) return answer;
+        const value = lines.find((l) => l.startsWith('value '));
+        client.watches.set(ref, value ?? '');
+        return answer;
+    }
+
+    private readWatches(): void {
+        const now = new Map<string, string>();
+        for (const client of this.clients) {
+            for (const [ref, last] of client.watches) {
+                let line = now.get(ref);
+                if (line === undefined) {
+                    const { lines, ok } = body(this.engine.say(`watch ${ref}`));
+                    line = ok ? (lines.find((l) => l.startsWith('value ')) ?? '') : '';
+                    now.set(ref, line);
+                }
+                if (line && line !== last) {
+                    client.watches.set(ref, line);
+                    client.send(line);
+                }
+            }
+        }
+    }
+
+    private passOnTold(): void {
+        const { lines, ok } = body(this.engine.say('told'));
+        if (!ok) return;
+        for (const line of lines) if (/^(print|failed|problem) /.test(line)) this.tellAll(line);
+        // A sound the song came to play (a song loaded, a clip moved onto it) is said once.
+        const sounds = missingIn(lines.join('\n'), 'sound');
+        if (sounds.length) this.options.sounds?.(sounds);
+    }
+
+    /** The page's sound started or stopped: every client reads `audio` again. */
+    soundChanged(): void {
+        this.tellAll('audio changed');
+    }
+
+    private mute(muted: boolean): string {
+        if (this.muted !== muted) {
+            this.muted = muted;
+            this.tellAll(`audio ${muted ? 'muted' : 'unmuted'}`);
+        }
+        return 'ok';
+    }
+
+    private audio(): string {
+        const sound = this.sound();
+        // Until the browser lets the page play (a touch, or Start), it is held.
+        const fields = [
+            'device="This browser"',
+            `rate=${sound.rate}`,
+            'channels=2',
+            'period=128',
+            'ahead=0',
+            `latency_ms=${sound.latencyMs.toFixed(1)}`,
+            `played=${sound.played}`,
+            'underruns=0',
+            'silent=0',
+            `muted=${sound.running && !this.muted ? 'no' : 'yes'}`,
+        ];
+        return `audio ${fields.join(' ')}\nok`;
+    }
+}
+
+/** The parts of a `MessagePort` a door uses. */
+export interface DoorPort {
+    postMessage(message: unknown): void;
+    onmessage: ((event: MessageEvent) => void) | null;
+    close(): void;
+}
+
+/**
+ * Serve one client's port: its text goes to a door of `hub`, and what the door
+ * says goes back. `null` from the client says it closed its end.
+ */
+export function servePort(hub: WebHub, port: DoorPort): void {
+    let door: Door | null = null;
+    const leave = () => {
+        door?.leave();
+        port.close();
+    };
+    door = hub.connect((text) => port.postMessage(text), leave);
+    port.onmessage = (event: MessageEvent) => {
+        if (event.data === null) leave();
+        else door?.hear(String(event.data));
+    };
+}

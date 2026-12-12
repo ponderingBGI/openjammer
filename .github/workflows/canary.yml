@@ -84,20 +84,18 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            args: "--target aarch64-apple-darwin --features plugin-host-juce"
+            args: "--target aarch64-apple-darwin --features plugin-host-juce --config src-tauri/tauri.core.conf.json"
             piTarget: "aarch64-apple-darwin"
           - platform: macos-latest
-            args: "--target x86_64-apple-darwin --features plugin-host-juce"
+            args: "--target x86_64-apple-darwin --features plugin-host-juce --config src-tauri/tauri.core.conf.json"
             piTarget: "x86_64-apple-darwin"
           - platform: ubuntu-latest
-            args: "--features plugin-host-juce"
+            args: "--features plugin-host-juce --config src-tauri/tauri.core.conf.json"
             piTarget: "x86_64-unknown-linux-gnu"
           - platform: windows-latest
-            args: "--features plugin-host-juce"
+            args: "--features plugin-host-juce --config src-tauri/tauri.core.conf.json"
             piTarget: "x86_64-pc-windows-msvc"
     runs-on: ${{ matrix.platform }}
-    outputs:
-      artifacts: ${{ steps.tauri.outputs.artifactPaths }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,11 +111,62 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: stable
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          # The core's kinds are built ahead of time to WebAssembly.
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin,wasm32-unknown-unknown' || 'wasm32-unknown-unknown' }}
+      # setup-rust (the Linux leg above) installs stable without targets.
+      - name: Rust wasm32 target (the core's kinds built ahead of time)
+        if: matrix.platform == 'ubuntu-latest'
+        run: rustup target add wasm32-unknown-unknown
       - name: Rust cache
-        uses: Swatinem/rust-cache@a45951ff880207c249adf57334cf2e9bd81d6e1e # v2
+        uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
         with:
-          workspaces: ". -> target"
+          workspaces: |
+            . -> target
+            core -> target
+
+      # JUCE's CMake build tree (the pinned JUCE source and its compiled
+      # objects), shared by the two builds below that link it: the core's
+      # plugin host and the app. Cargo's own cache drops the build output of
+      # workspace crates, so without this JUCE is fetched and compiled on every
+      # run. Keyed on the runner image too: a newer compiler or Visual Studio
+      # in the image makes CMake refuse an old tree.
+      - name: JUCE build cache key
+        id: juce-key
+        shell: bash
+        run: |
+          echo "dir=${RUNNER_TEMP}/ojhost-juce/${{ matrix.piTarget }}" >> "$GITHUB_OUTPUT"
+          echo "prefix=ojhost-juce-${ImageOS:-$RUNNER_OS}-${ImageVersion:-0}-${{ matrix.piTarget }}-" >> "$GITHUB_OUTPUT"
+      - name: JUCE build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.juce-key.outputs.dir }}
+          key: ${{ steps.juce-key.outputs.prefix }}${{ hashFiles('core/oj-hosting/cpp/**', 'core/oj-hosting/build.rs') }}
+          restore-keys: ${{ steps.juce-key.outputs.prefix }}
+
+      - name: Fast-fail Rust check for the installer feature set
+        # The merge gate compiles default + clap-host but never plugin-host-juce,
+        # so feature-gated Rust drift (e.g. a struct gaining fields) historically
+        # surfaced only deep inside the tauri installer build. This check hits the
+        # same compile first, before the web build and packaging, and reports the
+        # plain compiler error; the shared rust-cache keeps the duplicate work
+        # near-free on warm runs.
+        shell: bash
+        # --target matches the installer's actual Rust target (the macOS entries
+        # cross-compile), so the check can't silently verify the host triple
+        # while the installer builds a different one.
+        run: cargo check -p ojhost --features juce --target "${{ matrix.piTarget }}"
+
+      # The installers carry the new core, as release.yml and
+      # build-installers.yml stage it: `--config src-tauri/tauri.core.conf.json`
+      # in the matrix args adds these as sidecars and resources, so a canari
+      # build can run in core mode.
+      - name: Stage the core (oj, plugin host, kinds built ahead of time)
+        env:
+          # The core's plugin host hosts VST3 (and AU on macOS) through JUCE
+          # beside CLAP: oj-plughost with its `juce` feature.
+          OPENJAMMER_CORE_JUCE: "1"
+          OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
+        run: bun run build:core-bundle --target ${{ matrix.piTarget }}
 
       - name: Canari build config (version stamp + updater artifacts)
         shell: bash
@@ -128,7 +177,11 @@ jobs:
           jq '.bundle.createUpdaterArtifacts = true' src-tauri/tauri.conf.json > "$tmp" \
             && mv "$tmp" src-tauri/tauri.conf.json
 
-      - name: Build + CANARI-sign + publish (tauri-action)
+      # Build and sign in parallel, but do not let matrix jobs mutate the shared
+      # GitHub Release. Parallel create/update/latest.json calls race and can
+      # publish a partial release. The single publish job below owns all release
+      # writes after every immutable workflow artifact is present.
+      - name: Build + CANARI-sign (tauri-action)
         id: tauri
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         env:
@@ -141,15 +194,12 @@ jobs:
           OJHOST_ENABLE_VST2: ${{ secrets.OJHOST_ENABLE_VST2 }}
           VST2_SDK_DIR: ${{ secrets.VST2_SDK_DIR }}
           VST3_SDK_DIR: ${{ secrets.VST3_SDK_DIR }}
+          OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
           VITE_OJ_CANARY: 'true'
         with:
-          tagName: ${{ needs.prepare.outputs.tag }}
-          releaseName: "OpenJammer Canari ${{ needs.prepare.outputs.tag }}"
-          releaseBody: "Canari build for the next stable line ${{ needs.prepare.outputs.base }}."
-          releaseDraft: false
-          prerelease: true
           projectPath: "."
           args: ${{ matrix.args }}
+          uploadUpdaterJson: false
 
       - name: Build provenance subject list
         id: subjects
@@ -170,37 +220,208 @@ jobs:
         with:
           subject-path: ${{ steps.subjects.outputs.paths }}
 
-  manifest-gate:
-    name: All-platform signature gate
-    needs: [prepare, build]
+      - name: Preserve signed bundles for the single publisher
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: canari-${{ matrix.piTarget }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          path: |
+            target/**/release/bundle/**/*.dmg
+            target/**/release/bundle/**/*.app.tar.gz
+            target/**/release/bundle/**/*.app.tar.gz.sig
+            target/**/release/bundle/**/*.deb
+            target/**/release/bundle/**/*.deb.sig
+            target/**/release/bundle/**/*.AppImage
+            target/**/release/bundle/**/*.AppImage.sig
+            target/**/release/bundle/**/*-setup.exe
+            target/**/release/bundle/**/*-setup.exe.sig
+
+  # The headless core for servers and agents' containers (`oj make`), beside
+  # the installers: one more pair of files for the single publisher below.
+  headless:
+    name: Canari headless core (x86_64-unknown-linux-musl)
+    needs: prepare
     if: ${{ vars.CANARY_RELEASES_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Assert every platform key is present in latest.json
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Rust stable (+ musl, and wasm32 for the kinds built ahead of time)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-musl,wasm32-unknown-unknown
+      - name: Rust cache
+        uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
+        with:
+          workspaces: core -> target
+          key: headless-x86_64-unknown-linux-musl
+      # wasmtime's build script compiles a small C helper: for musl it needs
+      # musl-gcc. The program is linked statically, so it runs on Alpine and
+      # on any glibc Linux alike.
+      - name: musl C compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      # oj alone, without sound cards, MIDI or the plugin host, with the
+      # shipped kinds and their prebuilt modules beside it:
+      # dist-headless/oj-<version>-x86_64-unknown-linux-musl.tar.xz and its .sha256.
+      - name: Build the headless core
+        run: bun run build:core-bundle --headless --target x86_64-unknown-linux-musl --version "${{ needs.prepare.outputs.version }}"
+
+      - name: Attest build provenance
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist-headless/oj-*.tar.xz
+            dist-headless/oj-*.tar.xz.sha256
+
+      - name: Preserve the headless core for the single publisher
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: canari-headless-x86_64-unknown-linux-musl
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          path: |
+            dist-headless/oj-*.tar.xz
+            dist-headless/oj-*.tar.xz.sha256
+
+  publish:
+    name: Publish complete canari release
+    needs: [prepare, build, headless]
+    if: ${{ vars.CANARY_RELEASES_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    env:
+      CANARI_RELEASE_NOTES: "Canari build for the next stable line ${{ needs.prepare.outputs.base }}."
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Download every signed platform bundle and the headless core
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: canari-*
+          path: canari-artifacts
+
+      - name: Assemble and validate the release contract
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun scripts/oj/release-artifacts.ts assemble-canari \
+            --input canari-artifacts \
+            --output canari-publish \
+            --version "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$TAG" \
+            --notes "$CANARI_RELEASE_NOTES"
+
+      - name: Upload atomically through one retrying publisher
         env:
           GH_TOKEN: ${{ secrets.OJ_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare.outputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
-          asset_url=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
-            --jq '.assets[] | select(.name=="latest.json") | .url' || true)
-          if [ -z "${asset_url:-}" ]; then
-            echo "::error::$TAG latest.json was not published"; exit 1
-          fi
-          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
-            "$asset_url" -o latest.json
-          for plat in darwin-aarch64 darwin-x86_64 linux-x86_64 windows-x86_64; do
-            if ! jq -e ".platforms[\"$plat\"].signature | length > 0" latest.json >/dev/null; then
-              echo "::error::latest.json is missing a signature for $plat"; exit 1
+          retry() {
+            local attempt=1
+            local max_attempts=5
+            until "$@"; do
+              if (( attempt >= max_attempts )); then
+                echo "::error::Command failed after $attempt attempts: $*" >&2
+                return 1
+              fi
+              local delay=$((attempt * attempt + RANDOM % 3))
+              echo "::warning::Transient GitHub operation failed (attempt $attempt/$max_attempts); retrying in ${delay}s: $*" >&2
+              sleep "$delay"
+              attempt=$((attempt + 1))
+            done
+          }
+
+          ensure_draft() {
+            local draft
+            draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --json isDraft --jq '.isDraft' 2>/dev/null || true)"
+            if [ "$draft" = true ]; then
+              return 0
             fi
-          done
-          echo "All four platform signatures present in the canari manifest."
+            if [ "$draft" = false ]; then
+              echo "::error::$TAG already exists as a published release" >&2
+              return 1
+            fi
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --draft \
+              --prerelease \
+              --title "OpenJammer Canari $TAG" \
+              --notes "$CANARI_RELEASE_NOTES" >/dev/null
+          }
+          retry ensure_draft
+
+          # Upload one file per retry boundary. A transient error can only replay
+          # that idempotent asset, not every platform bundle or the whole build.
+          while IFS= read -r -d '' asset; do
+            retry gh release upload "$TAG" "$asset" \
+              --repo "$GITHUB_REPOSITORY" --clobber </dev/null
+          done < <(find canari-publish -maxdepth 1 -type f ! -name latest.json -print0 | sort -z)
+          retry gh release upload "$TAG" canari-publish/latest.json \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
+          find canari-publish -maxdepth 1 -type f -printf '%f\n' | sort > expected-assets.txt
+          fetch_asset_names() {
+            local attempt_file
+            attempt_file="$(mktemp remote-assets.XXXXXX)"
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --json assets --jq '.assets[].name' > "$attempt_file" || return 1
+            mv "$attempt_file" remote-assets.raw
+          }
+          retry fetch_asset_names
+          sort remote-assets.raw > uploaded-assets.txt
+          if ! diff -u expected-assets.txt uploaded-assets.txt; then
+            echo "::error::Draft release asset set differs from the locally validated contract"
+            exit 1
+          fi
+
+          # Publication is the commit point: users cannot discover a partial
+          # canari while the matrix builds or while transient uploads retry.
+          retry gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --draft=false --prerelease --title "OpenJammer Canari $TAG" \
+            --notes "$CANARI_RELEASE_NOTES"
+          fetch_release_state() {
+            local attempt_file
+            attempt_file="$(mktemp release-state.XXXXXX)"
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --json isDraft,isPrerelease \
+              --jq '[.isDraft, .isPrerelease] | @tsv' > "$attempt_file" || return 1
+            mv "$attempt_file" release-state.txt
+          }
+          retry fetch_release_state
+          state="$(<release-state.txt)"
+          if [ "$state" != $'false\ttrue' ]; then
+            echo "::error::$TAG was not published as a prerelease (state: $state)"
+            exit 1
+          fi
+          echo "Complete canari release published."
 
   cleanup-reserved-tag:
     name: Cleanup reserved failed tag
-    needs: [prepare, build, manifest-gate]
-    if: ${{ failure() && needs.prepare.outputs.tag != '' }}
+    needs: [prepare, build, headless, publish]
+    if: ${{ always() && needs.prepare.outputs.tag != '' && (needs.build.result != 'success' || needs.headless.result != 'success' || needs.publish.result != 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Delete reserved tag after failed canari publish

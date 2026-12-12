@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Openjammer canvas</title>
+<link rel="stylesheet" href="canvas.css">
+<script src="canvas.js" defer></script>
+<script src="hints.js" defer></script>
+</head>
+<body>
+<main id="paper" aria-label="The patch">
+  <div id="world">
+    <div id="notes"></div>
+    <svg id="wires" aria-hidden="true"></svg>
+  </div>
+  <p id="empty" hidden>Nothing on the paper yet. Double-click it, or press <kbd>N</kbd>, to add a node.</p>
+</main>
+
+<nav id="tools" aria-label="Tools">
+  <button id="add" type="button" data-hint="Add a node" data-keys="N">Add a node</button>
+  <button id="note" type="button" data-hint="Add a note" data-keys="T">Note</button>
+  <button id="box" type="button" data-hint="Add a box" data-keys="B">Box</button>
+  <button id="arrow" type="button" data-hint="Draw an arrow" data-keys="A" aria-pressed="false">Arrow</button>
+  <button id="ink" type="button" data-hint="Draw with ink" data-keys="I" aria-pressed="false">Ink</button>
+  <button id="undo" type="button" data-hint="Undo" data-keys="Ctrl+Z" disabled>Undo</button>
+  <button id="redo" type="button" data-hint="Redo" data-keys="Ctrl+Shift+Z" disabled>Redo</button>
+  <button id="fit" type="button" data-hint="Show the whole patch" data-keys="F">Fit</button>
+  <button id="play" type="button" data-hint="Play from the keyboard" aria-pressed="false">Play</button>
+  <button id="midi" type="button" data-hint="Play from a MIDI device" aria-pressed="false" hidden>MIDI</button>
+  <div id="transport" role="group" aria-label="Transport" hidden>
+    <button id="roll" type="button" data-hint="Play" aria-pressed="false">Play</button>
+    <input id="tempo" type="number" min="10" max="999" step="any" inputmode="decimal" aria-label="Tempo in BPM" data-hint="Tempo">
+    <output id="where" data-hint="Position">1.1</output>
+  </div>
+  <details id="keys">
+    <summary>Keys</summary>
+    <dl>
+      <dt><kbd>N</kbd></dt><dd>add a node where the pointer is</dd>
+      <dt><kbd>T</kbd>, <kbd>B</kbd></dt><dd>add a note or a box where the pointer is</dd>
+      <dt><kbd>A</kbd>, <kbd>I</kbd></dt><dd>take the pen for an arrow or for ink, then drag; <kbd>Esc</kbd> puts it down</dd>
+      <dt>drag a note or a box edge</dt><dd>move it; the corner of a box sizes it</dd>
+      <dt>double-click, or <kbd>Enter</kbd></dt><dd>write the text of a note, a box or an arrow</dd>
+      <dt>drag a port</dt><dd>wire it; or press a port, then the port it goes to</dd>
+      <dt>drag a number</dt><dd>turn it; click it to type one</dd>
+      <dt><kbd>Shift</kbd>+click, <kbd>Shift</kbd>+drag</dt><dd>choose several things, one by one or with a frame over the paper; <kbd>Ctrl</kbd>+<kbd>A</kbd> chooses all</dd>
+      <dt><kbd>Ctrl</kbd>+<kbd>D</kbd></dt><dd>make what is chosen again, beside it; <kbd>Ctrl</kbd>+<kbd>C</kbd> and <kbd>Ctrl</kbd>+<kbd>V</kbd> make it again where the pointer is</dd>
+      <dt><kbd>]</kbd>, <kbd>[</kbd></dt><dd>bring the chosen drawing to the front or send it to the back; its colour is chosen under the tools</dd>
+      <dt><kbd>Delete</kbd></dt><dd>remove what is chosen</dd>
+      <dt>arrow keys</dt><dd>move the chosen node or drawing</dd>
+      <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd></dt><dd>undo; with <kbd>Shift</kbd>, redo</dd>
+      <dt>scroll</dt><dd>move the paper; with <kbd>Ctrl</kbd>, zoom</dd>
+      <dt><kbd>F</kbd></dt><dd>show the whole patch</dd>
+      <dt><kbd>Esc</kbd></dt><dd>let go of a wire, a menu or a choice</dd>
+      <dt><kbd>Z</kbd> <kbd>S</kbd> <kbd>X</kbd> ... <kbd>Q</kbd> <kbd>2</kbd> <kbd>W</kbd> ...</dt><dd>while a <code>keys.in</code> node is chosen or Play is on: play it, two rows as a piano; <kbd>-</kbd> and <kbd>=</kbd> move the octave, <kbd>Esc</kbd> stops</dd>
+    </dl>
+  </details>
+</nav>
+
+<div id="look" role="toolbar" aria-label="How the chosen drawing looks" hidden>
+  <button type="button" class="swatch" data-colour="" data-hint="Ink" aria-label="Colour: ink"></button>
+  <button type="button" class="swatch" data-colour="--walnut" data-hint="Walnut" aria-label="Colour: walnut"></button>
+  <button type="button" class="swatch" data-colour="--pine" data-hint="Pine" aria-label="Colour: pine"></button>
+  <button type="button" class="swatch" data-colour="--ochre" data-hint="Ochre" aria-label="Colour: ochre"></button>
+  <button type="button" class="swatch" data-colour="--clay" data-hint="Clay" aria-label="Colour: clay"></button>
+  <button type="button" class="swatch" data-colour="--wire-audio" data-hint="Blue" aria-label="Colour: blue"></button>
+  <button id="filled" type="button" data-hint="Fill the box" aria-pressed="false">Fill</button>
+  <button id="front" type="button" data-hint="Bring to the front" data-keys="]">Front</button>
+  <button id="back" type="button" data-hint="Send to the back" data-keys="[">Back</button>
+</div>
+
+<div id="palette" hidden>
+  <label for="find">Add a node</label>
+  <input id="find" type="text" autocomplete="off" spellcheck="false" placeholder="type to find a kind"
+         role="combobox" aria-expanded="true" aria-controls="found" aria-autocomplete="list">
+  <ul id="found" role="listbox" aria-label="Kinds"></ul>
+</div>
+
+<section id="piano" aria-label="Playing" hidden>
+  <div id="piano-keys" aria-hidden="true"></div>
+  <p id="piano-says"></p>
+</section>
+
+<footer id="foot">
+  <span id="link" class="pill" data-state="opening">opening</span>
+  <output id="said" aria-live="polite"></output>
+  <details id="told">
+    <summary>Told <span id="count">0</span></summary>
+    <ol id="log"></ol>
+  </details>
+  <span id="zoom">100%</span>
+</footer>
+</body>
+</html>

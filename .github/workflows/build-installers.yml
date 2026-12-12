@@ -29,6 +29,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # JUCE (VST3) needs CMake and a C++ compiler: the macOS and Windows
+      # images carry both (Xcode, Visual Studio with CMake); Linux installs
+      # them here with the libraries JUCE's host links.
       - name: Linux desktop + JUCE build deps
         if: matrix.platform == 'ubuntu-latest'
         run: |
@@ -56,12 +59,43 @@ jobs:
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@a45951ff880207c249adf57334cf2e9bd81d6e1e # v2
+          # The core's kinds are built ahead of time to WebAssembly.
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
         with:
-          workspaces: ". -> target"
+          workspaces: |
+            . -> target
+            core -> target
+
+      # JUCE's CMake build tree (the pinned JUCE source and its compiled
+      # objects), shared by the two builds below that link it: the core's
+      # plugin host and the app. Cargo's own cache drops the build output of
+      # workspace crates, so without this JUCE is fetched and compiled on every
+      # run. Keyed on the runner image too: a newer compiler or Visual Studio
+      # in the image makes CMake refuse an old tree.
+      - name: JUCE build cache key
+        id: juce-key
+        shell: bash
+        run: |
+          echo "dir=${RUNNER_TEMP}/ojhost-juce/${{ matrix.piTarget }}" >> "$GITHUB_OUTPUT"
+          echo "prefix=ojhost-juce-${ImageOS:-$RUNNER_OS}-${ImageVersion:-0}-${{ matrix.piTarget }}-" >> "$GITHUB_OUTPUT"
+      - name: JUCE build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.juce-key.outputs.dir }}
+          key: ${{ steps.juce-key.outputs.prefix }}${{ hashFiles('core/oj-hosting/cpp/**', 'core/oj-hosting/build.rs') }}
+          restore-keys: ${{ steps.juce-key.outputs.prefix }}
 
       - name: Install frontend deps
         run: bun install --frozen-lockfile
+
+      - name: Stage the core (oj, plugin host, kinds built ahead of time)
+        env:
+          # The core's plugin host hosts VST3 (and AU on macOS) through JUCE
+          # beside CLAP: oj-plughost with its `juce` feature.
+          OPENJAMMER_CORE_JUCE: "1"
+          OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
+        run: bun run build:core-bundle --target ${{ matrix.piTarget }}
 
       - name: Build the native app + installers
         env:
@@ -70,8 +104,10 @@ jobs:
           # provision both values to produce VST2-enabled private/public builds.
           OJHOST_ENABLE_VST2: ${{ secrets.OJHOST_ENABLE_VST2 }}
           VST2_SDK_DIR: ${{ secrets.VST2_SDK_DIR }}
-          VST3_SDK_DIR: ${{ secrets.VST3_SDK_DIR }}
-        run: bun run tauri build --features plugin-host-juce
+          # No VST3_SDK_DIR: the installers ship the MIT VST3 SDK that the
+          # pinned JUCE bundles, never a local one with another licence.
+          OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
+        run: bun run tauri build --features plugin-host-juce --config src-tauri/tauri.core.conf.json
 
       - name: Upload installers
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -80,4 +116,49 @@ jobs:
           path: |
             target/release/bundle/**
           if-no-files-found: warn
+          retention-days: 14
+
+  # The headless core for servers (`oj make`), to try without a release:
+  # oj-<version>-x86_64-unknown-linux-musl.tar.xz and its .sha256.
+  headless:
+    name: Build the headless core (x86_64-unknown-linux-musl)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Rust stable (+ musl, and wasm32 for the kinds built ahead of time)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-musl,wasm32-unknown-unknown
+      - name: Rust cache
+        uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
+        with:
+          workspaces: core -> target
+          key: headless-x86_64-unknown-linux-musl
+      # wasmtime's build script compiles a small C helper: for musl it needs
+      # musl-gcc. The program is linked statically, so it runs on Alpine and
+      # on any glibc Linux alike.
+      - name: musl C compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      # oj alone, without sound cards, MIDI or the plugin host, with the
+      # shipped kinds and their prebuilt modules beside it:
+      # dist-headless/oj-<version>-x86_64-unknown-linux-musl.tar.xz and its .sha256.
+      - name: Build the headless core
+        run: bun run build:core-bundle --headless --target x86_64-unknown-linux-musl
+
+      - name: Upload the headless core
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: oj-headless-x86_64-unknown-linux-musl
+          path: |
+            dist-headless/oj-*.tar.xz
+            dist-headless/oj-*.tar.xz.sha256
+          if-no-files-found: error
           retention-days: 14

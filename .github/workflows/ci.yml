@@ -5,7 +5,9 @@ name: CI
 # TypeScript control plane (typecheck + tests + production build).
 #
 # Lane A (per-PR): an affected-selection `changes` job reads `oj plan --json` and
-# runs only the legs a PR actually touches. Non-PR events (push to main/canari,
+# runs only the old app's legs a PR actually touches. The new core (`core/`) is
+# outside that selection: its job runs on every event, needs neither Bun nor
+# `scripts/oj`, and the gate requires it by name. Non-PR events (push to main/canari,
 # manual dispatch) run EVERYTHING. The aggregate `gate` job is the single
 # required check: it starts immediately, watches the run live, and passes only
 # when every selected job is green — so skipping an unaffected leg never weakens
@@ -38,6 +40,7 @@ jobs:
     outputs:
       engine: ${{ steps.plan.outputs.engine }}
       web: ${{ steps.plan.outputs.web }}
+      app: ${{ steps.app.outputs.app }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,11 +100,37 @@ jobs:
           else
             echo "web=false" >> "$GITHUB_OUTPUT"
           fi
+      - id: app
+        name: Does the app on the core need to run?
+        shell: bash
+        run: |
+          # "App on the core" runs the React app against a real engine: it is
+          # needed when the app, its tests, the core, the desktop shell or CI
+          # change. Decided from the diff itself, not from `oj plan` (which
+          # knows only the old app's legs), and FAIL CLOSED like the plan: a
+          # non-PR event, a diff that errors or an empty diff runs it.
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "Non-PR event -> App on the core runs."
+            exit 0
+          fi
+          git fetch --no-tags origin "${{ github.base_ref }}" || true
+          if ! changed="$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")" || [ -z "$changed" ]; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "No trustworthy diff -> App on the core runs."
+            exit 0
+          fi
+          if grep -qE '^(src/|e2e/|e2e-native/|core/|crates/|src-tauri/|packages/|public/|scripts/ci/|scripts/(build|check)-core-web\.ts$|vercel\.json$|\.github/(workflows|actions)/|index\.html$|package\.json$|bun\.lock$|tsconfig[^/]*\.json$|vite\.config\.ts$|vitest\.config\.ts$|playwright\.config\.ts$|rust-toolchain\.toml$|Cargo\.(toml|lock)$)' <<<"$changed"; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Write merge-gate selection
         shell: bash
         env:
           ENGINE: ${{ steps.plan.outputs.engine }}
           WEB: ${{ steps.plan.outputs.web }}
+          APP: ${{ steps.app.outputs.app }}
         run: |
           mkdir -p ci-gate-selection
           {
@@ -111,6 +140,9 @@ jobs:
             fi
             if [ "$WEB" = "true" ]; then
               echo "Web (control plane)"
+            fi
+            if [ "$APP" = "true" ]; then
+              echo "App on the core"
             fi
             if [ "$ENGINE" = "true" ] || [ "$WEB" = "true" ]; then
               echo "Windows native build + audio gate"
@@ -128,6 +160,176 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  core:
+    name: Core (new foundation)
+    # Runs on every event, with no selection step: a full run costs minutes on
+    # one Linux runner, and a check that always runs cannot be skipped by a
+    # selection that went wrong. It uses neither Bun nor scripts/oj, so it outlives the
+    # old app. The Merge gate requires it by name (GATE_WATCH_REQUIRED_JOBS).
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # core/ is its own Cargo workspace with no system dependencies, so it takes
+      # the toolchain straight from rust-toolchain.toml (stable, rustfmt, clippy
+      # and the wasm32 target its tests compile kinds for) instead of setup-rust.
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install || rustup show
+          rustup target list --installed
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: core
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+      # The workspace build above unifies oj-hosting's features with
+      # oj-plughost's, so it is built and tested with its CLAP backend only.
+      # Alone it is the scaffold (no backend), which the old app also builds.
+      # VST3 and AU (`oj-plughost --features juce`) are not built here: JUCE
+      # needs CMake and is fetched at build time. The nightly juce-vst3-parity
+      # lane builds them and plays a real VST3 through the core.
+      - name: Plugin host scaffold (oj-hosting, no backend)
+        run: |
+          cargo clippy -p oj-hosting --all-targets -- -D warnings
+          cargo test -p oj-hosting
+      # Prints the block time for 1,000 sandboxed nodes. It reports only: shared
+      # runners are too noisy to fail a merge on a timing.
+      - name: Report the block time for 1,000 nodes
+        run: cargo run --release -p oj -- bench 1000
+
+  app-core:
+    name: App on the core
+    # The React app against a real new-core engine: the src/core integration
+    # files, the e2e/core-* Playwright specs and the desktop app in core mode
+    # (e2e-native/core-mode.test.ts, under xvfb). Every one of them finds `oj`
+    # in core/target (src/core/__tests__/ojBinary.ts) and skips without it;
+    # OJ_REQUIRED=1 makes a missing engine fail them instead, and the steps
+    # below also fail on any test that was skipped. A test also fails when an
+    # engine says a kind cannot run here, so kinds really run: the engines
+    # build them with the toolchain of rust-toolchain.toml (installed below).
+    # Chosen by "Affected selection" (the `app` output) and then required by
+    # the Merge gate.
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    # 24.04 like the Linux native-e2e job: it has the webkit2gtk-driver package
+    # the desktop step needs (newer images renamed it).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      OJ_REQUIRED: '1'
+      OJ_DEV_SKIP_PI: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup web (Bun + install)
+        uses: ./.github/actions/setup-web
+      # System deps for the desktop shell, stable Rust and one cache for both
+      # workspaces: core/ (the engine, as the Core job caches it) and the root
+      # (oj-tauri for core mode).
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-workspaces: |
+            . -> target
+            core -> target
+      # The engine builds kinds to WebAssembly when it serves a patch: the
+      # toolchain of rust-toolchain.toml, with its wasm32 target, as the Core
+      # job installs it.
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install || rustup show
+          rustup target list --installed
+      # Debug is enough: the tests measure behaviour, not speed. The plugin
+      # host and the test plugins are what corePlugins.integration needs
+      # beside `oj`.
+      - name: Build the engine (oj, oj-plughost, test plugins)
+        working-directory: core
+        run: cargo build -p oj -p oj-plughost -p oj-plugtest
+      # The core for a page (`?core=web`): the engine as one WebAssembly module
+      # and every shipped kind, staged in public/core-web as the site serves
+      # them, then checked as the page checks them (every hash in index.json,
+      # nothing unlisted, the engine compiles). The page's integration file
+      # and e2e/core-web.spec.ts run on it below.
+      - name: Stage the core for a page
+        run: bun run build:core-web --debug
+      - name: Check the staged core against its index
+        run: bun run check:core-web
+      - name: Integration tests on the real engine (none may skip)
+        shell: bash
+        run: |
+          set -o pipefail
+          files=(src/core/__tests__/*.integration.test.ts src/core/web/__tests__/*.integration.test.ts)
+          report="${RUNNER_TEMP}/core-integration.json"
+          bunx vitest run "${files[@]}" --reporter=verbose --reporter=json --outputFile.json="$report"
+          jq -e --argjson files "${#files[@]}" '
+            (.testResults | length) == $files
+            and .numTotalTests > 0
+            and .numPendingTests == 0
+            and .numTodoTests == 0
+            and .numFailedTests == 0
+          ' "$report" > /dev/null || {
+            echo "::error::Expected ${#files[@]} integration files with every test run and passed:"
+            jq '{files: (.testResults | length), numTotalTests, numPassedTests, numFailedTests, numPendingTests, numTodoTests}' "$report"
+            exit 1
+          }
+          jq -r '"\(.testResults | length) files, \(.numTotalTests) tests, \(.numPassedTests) passed, \(.numPendingTests) skipped"' "$report"
+      - name: Install Playwright browser
+        run: bunx playwright install --with-deps chromium
+      - name: Core e2e specs on the real engine (none may skip)
+        shell: bash
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/core-e2e.json
+        run: |
+          set -o pipefail
+          bun run test:e2e -- e2e/core-*.spec.ts --project=chromium --trace off --reporter=line,json
+          jq -e '.stats.expected > 0 and .stats.skipped == 0 and .stats.unexpected == 0' "$PLAYWRIGHT_JSON_OUTPUT_FILE" > /dev/null || {
+            echo "::error::Every core e2e spec must run and pass:"
+            jq '.stats' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+            exit 1
+          }
+          jq -r '.stats | "\(.expected) passed, \(.flaky) flaky, \(.skipped) skipped"' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+      - name: Install native WebDriver and virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y webkit2gtk-driver xvfb
+          cargo install tauri-driver --locked
+      # The Pi sidecar is a bundle-only resource (see the engine job); an empty
+      # dir satisfies tauri-build. The app finds `oj` in core/target, as a
+      # development build does (src-tauri/src/core_engine/locate.rs).
+      - name: Build the frontend and the desktop app
+        run: |
+          bun run build
+          mkdir -p src-tauri/binaries
+          cargo build -p oj-tauri --features custom-protocol
+      - name: The desktop app in core mode (none may skip)
+        shell: bash
+        env:
+          OJ_NATIVE_E2E_RUN: '1'
+        run: |
+          set -o pipefail
+          xvfb-run -a bun test e2e-native/core-mode.test.ts 2>&1 | tee "${RUNNER_TEMP}/core-mode.log"
+          if grep -qE '^[[:space:]]*[1-9][0-9]* (skip|todo)' "${RUNNER_TEMP}/core-mode.log" \
+            || ! grep -qE '^[[:space:]]*[1-9][0-9]* pass' "${RUNNER_TEMP}/core-mode.log"; then
+            echo "::error::core-mode.test.ts must run and pass, not skip."
+            exit 1
+          fi
+          # The app logs what its engine says; a kind it could not build did
+          # not run. (The integration files and the e2e specs fail on this
+          # themselves: src/core/__tests__/kindsRun.ts, e2e/helpers/coreTest.ts.)
+          if grep -F 'cannot run here' "${RUNNER_TEMP}/core-mode.log"; then
+            echo "::error::The app's engine could not run a kind (see the lines above)."
+            exit 1
+          fi
+
   engine:
     name: Engine (Rust workspace)
     needs: changes
@@ -139,6 +341,10 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           nightly: 'true'
+          # ojhost's tests build oj-hosting's probe plugins in core/.
+          cache-workspaces: |
+            . -> target
+            core -> target
       # The Pi sidecar (`src-tauri/binaries`) is a BUNDLE-only resource, built for
       # real by `bun run build:pi-runtime` inside the release/canary bundling jobs.
       # The cargo gate here compiles oj-tauri but never bundles, so an empty dir
@@ -165,7 +371,7 @@ jobs:
       # global-allocator swap `assert_no_alloc` installs. A REQUIRED per-PR check
       # via the aggregate `gate` — an RT-path heap regression fails the merge.
       - name: Install cargo-nextest (no-alloc gate)
-        uses: taiki-e/install-action@6c6fd71fe4fb72c3697d269963d0e15df8adedad # v2
+        uses: taiki-e/install-action@5b4d68e2e660441203ab128a23676f1e4faf1532 # v2
         with:
           tool: cargo-nextest
       - name: RT no-alloc gate (assert_no_alloc)
@@ -184,12 +390,17 @@ jobs:
       - name: Plugin host — real CLAP backend builds + tests
         # The DEFAULT `ojhost` build is a dependency-free scaffold (scan empty,
         # load Unavailable), so the workspace clippy/test above don't exercise the
-        # real hosting code. This compiles, lints, and tests the REAL pure-Rust
-        # CLAP backend (clack, MIT — no C++/CMake) so the plugin-host path stays
-        # green on every commit. The JUCE VST3/AU backend (`--features juce`) needs
-        # CMake + a C++ toolchain + the VST3 SDK and is exercised by installer/release jobs.
+        # real hosting code. This compiles, lints, and tests the old engine's node
+        # over the REAL pure-Rust CLAP backend (clack, MIT — no C++/CMake) so the
+        # plugin-host path stays green on every commit. The hosting itself is
+        # `core/oj-hosting`, whose own tests run in the Core job; its probe
+        # plugins are built in the core's workspace. The JUCE VST3/AU backend
+        # (`--features juce`, and `oj-plughost --features juce` for the core)
+        # needs CMake and a C++ toolchain; JUCE bundles the VST3 SDK. It is
+        # exercised nightly against a real VST3 and by installer/release jobs.
         run: |
           cargo clippy -p ojhost --features clap-host --all-targets -- -D warnings
+          cargo build --manifest-path core/Cargo.toml -p oj-hosting-probes
           cargo test -p ojhost --features clap-host
           # The desktop shell (oj-tauri) is excluded from the workspace gate above.
           # Lint + test it here with the pure-Rust CLAP backend so the IPC surface +
@@ -201,7 +412,9 @@ jobs:
     name: Web (control plane)
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    # 24.04, not latest: `playwright install --with-deps` asks for font packages
+    # the 26.04 image no longer has (fonts-unifont, fonts-freefont-ttf, ...).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup web (Bun + install)
@@ -244,8 +457,10 @@ jobs:
           echo "Build emitted zero warnings — gate GREEN."
       - name: Install Playwright browser
         run: bunx playwright install --with-deps chromium
-      - name: Production PWA smoke test
-        run: bun run test:e2e
+      - name: Fast PR browser lane (legacy 3-spec suite)
+        # Measured locally on 2026-08-17: 29.0s including the production build. The
+        # six realistic journeys stay in the sharded canari/nightly matrix.
+        run: bun run test:e2e -- e2e/arrangement-editing.spec.ts e2e/pwa-smoke.spec.ts e2e/timeline-preview.spec.ts --project=chromium
 
   windows-native:
     name: Windows native build + audio gate
@@ -353,4 +568,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          # Jobs that run on every event; the gate requires each one by name.
+          GATE_WATCH_REQUIRED_JOBS: |
+            Core (new foundation)
+          # The old app's conditional jobs, as chosen by "Affected selection".
+          # Remove this line together with that job.
+          GATE_WATCH_SELECTION_ARTIFACT: ci-gate-selection
         run: bash scripts/ci/gate-watch.sh

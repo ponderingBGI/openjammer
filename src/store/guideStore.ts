@@ -1,10 +1,11 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { StepStatus } from '../components/Guides/GuideStep';
 
 // ============================================
 // Types
 // ============================================
+
+export type StepStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | 'skipped';
 
 export interface StepState {
   status: StepStatus;

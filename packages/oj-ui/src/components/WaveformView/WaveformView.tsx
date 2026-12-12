@@ -1,5 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import { Waveform } from '../Waveform/Waveform';
+import { Hint } from '../Hint/Hint';
 import './WaveformView.css';
 
 export interface WaveformViewProps extends Omit<HTMLAttributes<HTMLDivElement>, 'children'> {
@@ -7,25 +8,26 @@ export interface WaveformViewProps extends Omit<HTMLAttributes<HTMLDivElement>, 
     peaks: number[];
     /** Exact clip length, drawn in `--font-mono` (the Mono-Means-Exact Rule). */
     durationLabel: string;
-    /** The clip's display name — Caveat, truncated to a single line. */
+    /** The clip's display name — Outfit, truncated to a single line. */
     name: ReactNode;
-    /** Marks the clip as showing a cropped region (a small corner indicator). */
+    /** Marks the clip as showing a cropped region (an inset status badge). */
     cropped?: boolean;
-    /** Selected state — a hard accent ring (0 blur), no layout shift. */
+    /** Selected state — a crisp accent edge, no focus ring unless focus-visible. */
     selected?: boolean;
-    /** Being dragged — dims the card so the drag layer reads as the live copy. */
+    /** Being dragged — compresses the card and raises its overlay shadow. */
     dragging?: boolean;
-    /** Hovered as a valid drop target — a hard success ring (0 blur). */
+    /** Hovered as a valid drop target — a dashed accent edge. */
     dropTarget?: boolean;
     /** Whether the card is HTML5-draggable (native drag for library drops). */
     draggable?: boolean;
+    /** Drawn over the trace, in its box: a crop's handles, say. */
+    overlay?: ReactNode;
 }
 
 /**
  * A clip preview card. Composes `Waveform` for the trace, with the clip name in
- * Caveat (truncating) and the exact `durationLabel` in mono. `selected` and
- * `dropTarget` apply hard accent/success rings with zero blur (Hard-Shadow
- * Rule); nothing reflows on state change (No-Surprise Rule). Presentational
+ * Outfit (truncating) and the exact `durationLabel` in mono. `selected` and
+ * `dropTarget` draw inset accent edges without changing box metrics. Presentational
  * only — drag/select/edit logic stays in the app and arrives via callbacks.
  * Replaces the AudioClipVisual presentation.
  */
@@ -38,7 +40,9 @@ export function WaveformView({
     dragging = false,
     dropTarget = false,
     draggable = false,
+    overlay,
     className,
+    title,
     ...rest
 }: WaveformViewProps) {
     const classes = [
@@ -53,22 +57,26 @@ export function WaveformView({
         .join(' ');
 
     return (
-        <div className={classes} draggable={draggable} {...rest}>
-            <div className="oj-waveform-view__preview">
-                <Waveform
-                    className="oj-waveform-view__trace"
-                    data={peaks}
-                    showCenterLine
-                    height={40}
-                />
-                {cropped ? (
-                    <span className="oj-waveform-view__crop" aria-label="Cropped region">
-                        ⟩⟨
-                    </span>
-                ) : null}
-                <span className="oj-waveform-view__duration">{durationLabel}</span>
+        // A `title` is said through the one hint system, never as a native tooltip.
+        <Hint hint={title} describe={false}>
+            <div className={classes} draggable={draggable} {...rest}>
+                <div className="oj-waveform-view__preview">
+                    <Waveform
+                        className="oj-waveform-view__trace"
+                        data={peaks}
+                        showCenterLine
+                        height={40}
+                    />
+                    {overlay}
+                    {cropped ? (
+                        <span className="oj-waveform-view__crop" aria-label="Cropped region">
+                            Cropped
+                        </span>
+                    ) : null}
+                    <span className="oj-waveform-view__duration">{durationLabel}</span>
+                </div>
+                <div className="oj-waveform-view__name">{name}</div>
             </div>
-            <div className="oj-waveform-view__name">{name}</div>
-        </div>
+        </Hint>
     );
 }

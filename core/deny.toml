@@ -1,0 +1,43 @@
+# cargo-deny policy for the core workspace (core/Cargo.lock).
+#
+# The core is its own Cargo workspace, so it gets its own policy instead of the
+# root deny.toml, which describes the old app's tree and goes away with it.
+# supply-chain.yml runs bans, licenses and sources on every pull request that
+# changes core/ Cargo metadata, and advisories (cargo-audit) nightly.
+
+[advisories]
+version = 2
+ignore = []
+
+[licenses]
+version = 2
+# Exactly the licenses in core/Cargo.lock today (`cargo deny list -l license`).
+# The allow-list is exhaustive: a dependency under any other license fails the
+# check, so adding one here is a deliberate decision, made in review. The core's
+# own crates are AGPL-3.0-only (with the Plugin Exception, LICENSING.md §10).
+allow = [
+    "AGPL-3.0-only",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    # ISC: libloading, which the CLAP host (clack-host, in oj-hosting) loads
+    # plugins with, and the off-by-default `cpal` and `midir` features use.
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[bans]
+# Duplicates are reported, not failed: a transitive dependency often forces one.
+multiple-versions = "warn"
+wildcards = "deny"
+# The core's crates depend on each other by path and are never published.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

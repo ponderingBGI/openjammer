@@ -10,6 +10,13 @@ inputs:
     description: Also install the nightly toolchain + wasm32 target (the wasm/no_std legs).
     required: false
     default: 'false'
+  cache-workspaces:
+    description: >
+      The Cargo workspaces whose target folders the cache keeps, as
+      Swatinem/rust-cache's `workspaces` (one `path -> target` per line). A job
+      that builds in the core's workspace too (core/oj-hosting) adds `core`.
+    required: false
+    default: '. -> target'
 
 runs:
   using: composite
@@ -55,3 +62,5 @@ runs:
         toolchain: stable
         components: rustfmt, clippy
     - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      with:
+        workspaces: ${{ inputs.cache-workspaces }}

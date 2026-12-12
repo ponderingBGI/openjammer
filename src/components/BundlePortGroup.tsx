@@ -9,7 +9,7 @@
  */
 
 import { useState, useCallback, useEffect, memo } from 'react';
-import { Button, Port } from '@openjammer/oj-ui';
+import { Button, Port, Hint } from '@openjammer/oj-ui';
 import type { BundlePortDefinition } from '../engine/types';
 import { ScrollContainer } from './common/ScrollContainer';
 import './BundlePortGroup.css';
@@ -94,10 +94,10 @@ export const BundlePortGroup = memo(function BundlePortGroup({
                             >
                                 <span className="bundle-triangle">&#9654;</span>
                             </Button>
-                            <span className="bundle-label" title={bundleInfo.bundleLabel}>
+                            <Hint hint={bundleInfo.bundleLabel}><span className="bundle-label">
                                 {bundleInfo.bundleLabel}
-                                <span className="bundle-count">({channelCount})</span>
-                            </span>
+                            </span></Hint>
+                            <span className="bundle-count">({channelCount})</span>
                         </>
                     )}
 
@@ -106,7 +106,6 @@ export const BundlePortGroup = memo(function BundlePortGroup({
                         kind={port.type}
                         direction={port.direction}
                         connected={!!isConnected}
-                        style={{ width: 14, height: 14 }}
                         data-node-id={nodeId}
                         data-port-id={port.id}
                         data-port-type={port.type}
@@ -128,10 +127,10 @@ export const BundlePortGroup = memo(function BundlePortGroup({
                     {/* Disclosure triangle + label on right for output panel */}
                     {labelPosition === 'right' && (
                         <>
-                            <span className="bundle-label" title={bundleInfo.bundleLabel}>
+                            <Hint hint={bundleInfo.bundleLabel}><span className="bundle-label">
                                 {bundleInfo.bundleLabel}
-                                <span className="bundle-count">({channelCount})</span>
-                            </span>
+                            </span></Hint>
+                            <span className="bundle-count">({channelCount})</span>
                             <Button
                                 variant="ghost"
                                 iconOnly
@@ -166,10 +165,10 @@ export const BundlePortGroup = memo(function BundlePortGroup({
                         >
                             <span className="bundle-triangle">&#9660;</span>
                         </Button>
-                        <span className="bundle-label" title={bundleInfo.bundleLabel}>
+                        <Hint hint={bundleInfo.bundleLabel}><span className="bundle-label">
                             {bundleInfo.bundleLabel}
-                            <span className="bundle-count">({channelCount})</span>
-                        </span>
+                        </span></Hint>
+                        <span className="bundle-count">({channelCount})</span>
                     </>
                 )}
 
@@ -178,7 +177,6 @@ export const BundlePortGroup = memo(function BundlePortGroup({
                     kind={port.type}
                     direction={port.direction}
                     connected={!!isConnected}
-                    style={{ width: 12, height: 12 }}
                     data-node-id={nodeId}
                     data-port-id={port.id}
                     data-port-type={port.type}
@@ -193,10 +191,10 @@ export const BundlePortGroup = memo(function BundlePortGroup({
 
                 {labelPosition === 'right' && (
                     <>
-                        <span className="bundle-label" title={bundleInfo.bundleLabel}>
+                        <Hint hint={bundleInfo.bundleLabel}><span className="bundle-label">
                             {bundleInfo.bundleLabel}
-                            <span className="bundle-count">({channelCount})</span>
-                        </span>
+                        </span></Hint>
+                        <span className="bundle-count">({channelCount})</span>
                         <Button
                             variant="ghost"
                             iconOnly
@@ -224,26 +222,17 @@ export const BundlePortGroup = memo(function BundlePortGroup({
                                 <span className="bundle-channel-connector">
                                     {index === channelCount - 1 ? '└' : '├'}
                                 </span>
-                                <span className="bundle-channel-label" title={channel.label}>
+                                <Hint hint={channel.label}><span className="bundle-channel-label">
                                     {channel.label}
-                                </span>
+                                </span></Hint>
                             </>
                         )}
 
-                        {/* Channel port marker (visual only in expanded view) */}
-                        <div
-                            className={`bundle-channel-marker ${port.type}-port`}
-                            data-channel-id={channel.id}
-                            role="button"
-                            tabIndex={0}
-                            aria-label={`${channel.label} channel`}
-                        />
-
                         {labelPosition === 'right' && (
                             <>
-                                <span className="bundle-channel-label" title={channel.label}>
+                                <Hint hint={channel.label}><span className="bundle-channel-label">
                                     {channel.label}
-                                </span>
+                                </span></Hint>
                                 <span className="bundle-channel-connector">
                                     {index === channelCount - 1 ? '┘' : '┤'}
                                 </span>

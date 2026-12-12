@@ -1,0 +1,573 @@
+{
+  "version": "1.1.0",
+  "name": "Beat rig",
+  "createdAt": "2026-12-06T19:08:54.025Z",
+  "nodes": [
+    {
+      "id": "1796584134021-5n4ckstp3",
+      "type": "keyboard-visual",
+      "category": "input",
+      "position": {
+        "x": 40,
+        "y": 120
+      },
+      "data": {
+        "activeRow": null,
+        "rowOctaves": [
+          5,
+          4,
+          3
+        ],
+        "assignedKey": 2
+      },
+      "ports": [
+        {
+          "id": "row-1",
+          "name": "Row 1",
+          "type": "control",
+          "direction": "output",
+          "position": {
+            "x": 1,
+            "y": 0.22
+          }
+        },
+        {
+          "id": "row-2",
+          "name": "Row 2",
+          "type": "control",
+          "direction": "output",
+          "position": {
+            "x": 1,
+            "y": 0.45
+          }
+        },
+        {
+          "id": "row-3",
+          "name": "Row 3",
+          "type": "control",
+          "direction": "output",
+          "position": {
+            "x": 1,
+            "y": 0.68
+          }
+        },
+        {
+          "id": "pedal",
+          "name": "Pedal",
+          "type": "control",
+          "direction": "output",
+          "position": {
+            "x": 1,
+            "y": 0.88
+          }
+        }
+      ]
+    },
+    {
+      "id": "canvas-input-1796584134022-14-ao6msiba2",
+      "type": "canvas-input",
+      "category": "routing",
+      "position": {
+        "x": 200,
+        "y": 300
+      },
+      "data": {
+        "portName": "In"
+      },
+      "ports": [
+        {
+          "id": "out",
+          "name": "Out",
+          "type": "control",
+          "direction": "output"
+        }
+      ]
+    },
+    {
+      "id": "canvas-output-1796584134022-15-yd51oj3q8",
+      "type": "canvas-output",
+      "category": "routing",
+      "position": {
+        "x": 600,
+        "y": 300
+      },
+      "data": {
+        "portName": "Out"
+      },
+      "ports": [
+        {
+          "id": "in",
+          "name": "In",
+          "type": "control",
+          "direction": "input"
+        }
+      ]
+    },
+    {
+      "id": "1796584134022-4gqbgxcvr",
+      "type": "instrument",
+      "category": "instruments",
+      "position": {
+        "x": 680,
+        "y": 200
+      },
+      "data": {
+        "offsets": {
+          "input-1": 0
+        },
+        "activeInputs": [
+          "input-1"
+        ],
+        "instrumentId": "gm-synth-drum"
+      },
+      "ports": [
+        {
+          "id": "input-panel-1796584134022-16-lijv9vp4s:empty-1796584134022-17-l5z40j8de",
+          "name": "In",
+          "type": "control",
+          "direction": "input",
+          "hideExternalLabel": true
+        },
+        {
+          "id": "output-panel-1796584134022-19-a5y7ugd2e:audio-out",
+          "name": "Out",
+          "type": "audio",
+          "direction": "output",
+          "hideExternalLabel": false
+        }
+      ]
+    },
+    {
+      "id": "input-panel-1796584134022-16-lijv9vp4s",
+      "type": "input-panel",
+      "category": "routing",
+      "position": {
+        "x": 50,
+        "y": 150
+      },
+      "data": {
+        "portLabels": {
+          "empty-1796584134022-17-l5z40j8de": ""
+        },
+        "portHideExternalLabel": {
+          "empty-1796584134022-17-l5z40j8de": true
+        }
+      },
+      "ports": [
+        {
+          "id": "empty-1796584134022-17-l5z40j8de",
+          "name": "",
+          "type": "control",
+          "direction": "output",
+          "position": {
+            "x": 1,
+            "y": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "instrument-visual-1796584134022-18-hqnam6sey",
+      "type": "instrument-visual",
+      "category": "instruments",
+      "position": {
+        "x": 250,
+        "y": 100
+      },
+      "data": {},
+      "ports": [
+        {
+          "id": "audio-out",
+          "name": "Out",
+          "type": "audio",
+          "direction": "output",
+          "position": {
+            "x": 1,
+            "y": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "output-panel-1796584134022-19-a5y7ugd2e",
+      "type": "output-panel",
+      "category": "routing",
+      "position": {
+        "x": 800,
+        "y": 150
+      },
+      "data": {
+        "portLabels": {
+          "audio-out": "Out"
+        }
+      },
+      "ports": [
+        {
+          "id": "audio-out",
+          "name": "Out",
+          "type": "audio",
+          "direction": "input",
+          "position": {
+            "x": 0,
+            "y": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "1796584134022-wjadupta8",
+      "type": "effect",
+      "category": "effects",
+      "position": {
+        "x": 945,
+        "y": 210
+      },
+      "data": {
+        "effectType": "reverb",
+        "params": {
+          "mix": 0.22
+        }
+      },
+      "ports": [
+        {
+          "id": "audio-in",
+          "name": "In",
+          "type": "audio",
+          "direction": "input",
+          "position": {
+            "x": 0,
+            "y": 0.6
+          }
+        },
+        {
+          "id": "audio-out",
+          "name": "Out",
+          "type": "audio",
+          "direction": "output",
+          "position": {
+            "x": 1,
+            "y": 0.6
+          }
+        }
+      ]
+    },
+    {
+      "id": "canvas-input-1796584134022-21-4jkya1eci",
+      "type": "canvas-input",
+      "category": "routing",
+      "position": {
+        "x": 200,
+        "y": 300
+      },
+      "data": {
+        "portName": "In"
+      },
+      "ports": [
+        {
+          "id": "out",
+          "name": "Out",
+          "type": "control",
+          "direction": "output"
+        }
+      ]
+    },
+    {
+      "id": "canvas-output-1796584134022-22-3jo0zlawy",
+      "type": "canvas-output",
+      "category": "routing",
+      "position": {
+        "x": 600,
+        "y": 300
+      },
+      "data": {
+        "portName": "Out"
+      },
+      "ports": [
+        {
+          "id": "in",
+          "name": "In",
+          "type": "control",
+          "direction": "input"
+        }
+      ]
+    },
+    {
+      "id": "1796584134022-duhjivbbw",
+      "type": "speaker",
+      "category": "output",
+      "position": {
+        "x": 1210,
+        "y": 200
+      },
+      "data": {
+        "volume": 1,
+        "isMuted": false,
+        "deviceId": "default"
+      },
+      "ports": [
+        {
+          "id": "audio-in",
+          "name": "In",
+          "type": "audio",
+          "direction": "input",
+          "position": {
+            "x": 0,
+            "y": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "canvas-input-1796584134022-23-9ggbw78sl",
+      "type": "canvas-input",
+      "category": "routing",
+      "position": {
+        "x": 200,
+        "y": 300
+      },
+      "data": {
+        "portName": "In"
+      },
+      "ports": [
+        {
+          "id": "out",
+          "name": "Out",
+          "type": "control",
+          "direction": "output"
+        }
+      ]
+    },
+    {
+      "id": "canvas-output-1796584134022-24-mwnab99ds",
+      "type": "canvas-output",
+      "category": "routing",
+      "position": {
+        "x": 600,
+        "y": 300
+      },
+      "data": {
+        "portName": "Out"
+      },
+      "ports": [
+        {
+          "id": "in",
+          "name": "In",
+          "type": "control",
+          "direction": "input"
+        }
+      ]
+    },
+    {
+      "id": "1796584134022-v42yax1id",
+      "type": "song",
+      "category": "utility",
+      "position": {
+        "x": 40,
+        "y": 500
+      },
+      "data": {},
+      "ports": []
+    }
+  ],
+  "connections": [
+    {
+      "id": "conn-1796584134022-20-2swg4b1jd",
+      "sourceNodeId": "instrument-visual-1796584134022-18-hqnam6sey",
+      "sourcePortId": "audio-out",
+      "targetNodeId": "output-panel-1796584134022-19-a5y7ugd2e",
+      "targetPortId": "audio-out",
+      "type": "audio"
+    },
+    {
+      "id": "1796584134023-5ip8bdfb6",
+      "sourceNodeId": "1796584134021-5n4ckstp3",
+      "sourcePortId": "row-1",
+      "targetNodeId": "1796584134022-4gqbgxcvr",
+      "targetPortId": "input-panel-1796584134022-16-lijv9vp4s:empty-1796584134022-17-l5z40j8de",
+      "type": "control"
+    },
+    {
+      "id": "1796584134023-46274o0u7",
+      "sourceNodeId": "1796584134021-5n4ckstp3",
+      "sourcePortId": "row-2",
+      "targetNodeId": "1796584134022-4gqbgxcvr",
+      "targetPortId": "input-panel-1796584134022-16-lijv9vp4s:empty-1796584134022-17-l5z40j8de",
+      "type": "control"
+    },
+    {
+      "id": "1796584134023-ys4b7wvac",
+      "sourceNodeId": "1796584134021-5n4ckstp3",
+      "sourcePortId": "row-3",
+      "targetNodeId": "1796584134022-4gqbgxcvr",
+      "targetPortId": "input-panel-1796584134022-16-lijv9vp4s:empty-1796584134022-17-l5z40j8de",
+      "type": "control"
+    },
+    {
+      "id": "1796584134023-lko9dk3d5",
+      "sourceNodeId": "1796584134022-4gqbgxcvr",
+      "sourcePortId": "output-panel-1796584134022-19-a5y7ugd2e:audio-out",
+      "targetNodeId": "1796584134022-wjadupta8",
+      "targetPortId": "audio-in",
+      "type": "audio"
+    },
+    {
+      "id": "1796584134023-jzawstxoa",
+      "sourceNodeId": "1796584134022-wjadupta8",
+      "sourcePortId": "audio-out",
+      "targetNodeId": "1796584134022-duhjivbbw",
+      "targetPortId": "audio-in",
+      "type": "audio"
+    }
+  ],
+  "arrangement": {
+    "name": "Beat rig",
+    "tempoBpm": 96,
+    "ppq": 960,
+    "timeSignature": [
+      4,
+      4
+    ],
+    "sources": {
+      "src:midi:beat-rig-groove": {
+        "id": "src:midi:beat-rig-groove",
+        "kind": "midi",
+        "name": "Groove",
+        "notes": [
+          {
+            "id": "beat-42-0",
+            "tick": 0,
+            "durTick": 240,
+            "pitch": 42,
+            "vel": 68
+          },
+          {
+            "id": "beat-42-1",
+            "tick": 480,
+            "durTick": 240,
+            "pitch": 42,
+            "vel": 68
+          },
+          {
+            "id": "beat-42-2",
+            "tick": 960,
+            "durTick": 240,
+            "pitch": 42,
+            "vel": 68
+          },
+          {
+            "id": "beat-42-3",
+            "tick": 1440,
+            "durTick": 240,
+            "pitch": 42,
+            "vel": 68
+          },
+          {
+            "id": "beat-42-4",
+            "tick": 1920,
+            "durTick": 240,
+            "pitch": 42,
+            "vel": 68
+          },
+          {
+            "id": "beat-42-5",
+            "tick": 2400,
+            "durTick": 240,
+            "pitch": 42,
+            "vel": 68
+          },
+          {
+            "id": "beat-42-6",
+            "tick": 2880,
+            "durTick": 240,
+            "pitch": 42,
+            "vel": 68
+          },
+          {
+            "id": "beat-42-7",
+            "tick": 3360,
+            "durTick": 240,
+            "pitch": 42,
+            "vel": 68
+          },
+          {
+            "id": "beat-38-2",
+            "tick": 960,
+            "durTick": 240,
+            "pitch": 38,
+            "vel": 92
+          },
+          {
+            "id": "beat-38-6",
+            "tick": 2880,
+            "durTick": 240,
+            "pitch": 38,
+            "vel": 92
+          },
+          {
+            "id": "beat-36-0",
+            "tick": 0,
+            "durTick": 240,
+            "pitch": 36,
+            "vel": 104
+          },
+          {
+            "id": "beat-36-4",
+            "tick": 1920,
+            "durTick": 240,
+            "pitch": 36,
+            "vel": 104
+          }
+        ],
+        "lengthTick": 3840
+      }
+    },
+    "locations": [
+      {
+        "id": "beat-rig-loop",
+        "name": "Loop",
+        "kind": "loop",
+        "startTick": 0,
+        "endTick": 3840
+      }
+    ],
+    "graph": {
+      "nodes": [
+        {
+          "ref": "kit",
+          "type": "instrument",
+          "data": {
+            "instrumentId": "gm-synth-drum"
+          }
+        },
+        {
+          "ref": "spk",
+          "type": "speaker"
+        }
+      ],
+      "connections": [
+        {
+          "from": "kit",
+          "to": "spk"
+        }
+      ]
+    },
+    "tracks": [
+      {
+        "id": "beat-rig-kit",
+        "ref": "kit",
+        "name": "Kit",
+        "clips": [
+          {
+            "id": "beat-rig-clip",
+            "sourceId": "src:midi:beat-rig-groove",
+            "startTick": 0,
+            "lengthTick": 3840,
+            "name": "Groove"
+          }
+        ]
+      }
+    ],
+    "idCounter": 0,
+    "schemaVersion": 2
+  }
+}

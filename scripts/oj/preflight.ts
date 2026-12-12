@@ -47,6 +47,29 @@ const ciIrrelevant = (p: string): boolean =>
   p === 'CODEOWNERS' ||
   p.startsWith('.github/ISSUE_TEMPLATE/');
 
+/**
+ * Every file under core/ that git tracks or would track. Build output
+ * (core/target, core/kinds/.cache) is ignored by git and so stays out.
+ */
+function coreFiles(): string[] {
+  const out = Bun.spawnSync(['git', 'ls-files', '-co', '--exclude-standard', 'core']);
+  const files = out.exitCode === 0 ? out.stdout.toString().split('\n').filter(Boolean) : [];
+  // No listing means no trustworthy hash: fall back to the manifests, which
+  // still bust the cache on a dependency change.
+  return files.length > 0 ? files : ['core/Cargo.toml', 'core/Cargo.lock'];
+}
+
+/**
+ * Files the old app's Rust legs build: its workspace, and the plugin host in
+ * core/ that `crates/ojhost` depends on by path (core/oj-hosting and the probe
+ * plugins its tests host).
+ */
+const oldAppRust = (p: string): boolean =>
+  p.startsWith('crates/') ||
+  p.startsWith('src-tauri/') ||
+  p.startsWith('core/oj-hosting/') ||
+  p.startsWith('core/oj-hosting-probes/');
+
 // The mapping from changed files -> just recipes. Conservative: when in doubt,
 // select the recipe (a false-positive is a wasted-but-correct run; a false
 // negative would skip a needed gate).
@@ -54,22 +77,22 @@ const RECIPES: RecipeSpec[] = [
   {
     recipe: 'fmt',
     inputs: ['Cargo.toml', 'Cargo.lock'],
-    selects: (c) => anyMatch(c, (p) => p.startsWith('crates/') || p.startsWith('src-tauri/')),
+    selects: (c) => anyMatch(c, oldAppRust),
   },
   {
     recipe: 'clippy',
     inputs: ['Cargo.toml', 'Cargo.lock'],
-    selects: (c) => anyMatch(c, (p) => p.startsWith('crates/') || p.startsWith('src-tauri/')),
+    selects: (c) => anyMatch(c, oldAppRust),
   },
   {
     recipe: 'test',
     inputs: ['Cargo.toml', 'Cargo.lock', '.config/nextest.toml'],
-    selects: (c) => anyMatch(c, (p) => p.startsWith('crates/') || p.startsWith('src-tauri/')),
+    selects: (c) => anyMatch(c, oldAppRust),
   },
   {
     recipe: 'doctest',
     inputs: ['Cargo.toml', 'Cargo.lock'],
-    selects: (c) => anyMatch(c, (p) => p.startsWith('crates/')),
+    selects: (c) => anyMatch(c, (p) => p.startsWith('crates/') || p.startsWith('core/oj-hosting/')),
   },
   {
     recipe: 'nostd',
@@ -90,8 +113,24 @@ const RECIPES: RecipeSpec[] = [
   },
   {
     recipe: 'clap-host',
-    inputs: ['crates/ojhost/Cargo.toml'],
-    selects: (c) => anyMatch(c, (p) => p.startsWith('crates/ojhost/')),
+    inputs: ['crates/ojhost/Cargo.toml', 'core/oj-hosting/Cargo.toml'],
+    selects: (c) =>
+      anyMatch(
+        c,
+        (p) =>
+          p.startsWith('crates/ojhost/') ||
+          p.startsWith('core/oj-hosting/') ||
+          p.startsWith('core/oj-hosting-probes/'),
+      ),
+  },
+  {
+    // The new core is its own Cargo workspace under core/, so only its own
+    // files select it. The plugin host in it also selects the old app's Rust
+    // legs above, since crates/ojhost depends on it.
+    recipe: 'core',
+    // Every file under core/ feeds the hash, so a source-only change reruns it.
+    inputs: coreFiles(),
+    selects: (c) => anyMatch(c, (p) => p.startsWith('core/')),
   },
   {
     recipe: 'web',

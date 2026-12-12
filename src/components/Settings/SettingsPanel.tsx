@@ -1,33 +1,68 @@
-import { useEffect, useState } from 'react';
-import { Button, Tabs } from '@openjammer/oj-ui';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { RowLabel } from './RowLabel';
+import { HINTS } from '../../hints';
+import { Button, Chip, Modal, PanelHeader, SegmentedControl, Swatch, Tabs } from '@openjammer/oj-ui';
+import type { HintEntry } from '@openjammer/oj-ui';
 import { themes, applyTheme, getThemeById, getSavedThemeId, saveThemeId } from '@openjammer/oj-tokens';
-import { KeybindingsPanel } from './KeybindingsPanel';
+import { KeybindingsPanelSafe } from './KeybindingsPanel';
 import { AudioSettingsPanel } from './AudioSettingsPanel';
 import { UpdatesPanel } from './UpdatesPanel';
 import { AboutPanel } from './AboutPanel';
-import { ScrollContainer } from '../common/ScrollContainer';
 import './SettingsPanel.css';
+import { useModalKeymap } from '../../keymap/useKeymap';
+import { DEFAULT_ANSWERS, useOnboardingStore, type Persona } from '../../store/onboardingStore';
 
-const TABS = [
-    { value: 'graphics', label: 'Graphics' },
-    { value: 'keybindings', label: 'Keybindings' },
-    { value: 'audio', label: 'Audio' },
-    { value: 'updates', label: 'Updates' },
-    { value: 'about', label: 'About' },
+/**
+ * How much the instrument shows by default. It is a preference, not a verdict —
+ * every control stays reachable at every density; the persona only decides what
+ * is in the way on the first look.
+ */
+const PERSONAS: { value: Persona; label: string }[] = [
+    { value: 'first', label: 'First time' },
+    { value: 'some', label: 'Dabbled' },
+    { value: 'pro', label: 'Years of it' },
 ];
 
-export function SettingsPanel({ onClose }: { onClose: () => void }) {
-    const [activeTab, setActiveTab] = useState('graphics');
-    const [selectedTheme, setSelectedTheme] = useState(getSavedThemeId());
+type TabId = 'appearance' | 'audio' | 'keybindings' | 'updates' | 'about';
 
-    // Esc closes the panel — keyboard-first, never trap the performer (PRODUCT.md).
+/**
+ * The tab name is the only visible word; what the tab holds is its hint (and
+ * its explain-mode text), not a sentence under the dialog title.
+ */
+const TABS: { value: TabId; label: string; hint: HintEntry }[] = [
+    { value: 'appearance', label: 'Appearance', hint: HINTS.tabAppearance },
+    { value: 'audio', label: 'Audio', hint: HINTS.tabAudio },
+    { value: 'keybindings', label: 'Keybindings', hint: HINTS.tabKeybindings },
+    { value: 'updates', label: 'Updates', hint: HINTS.tabUpdates },
+    { value: 'about', label: 'About', hint: HINTS.tabAbout },
+];
+
+/**
+ * Settings — one overlay dialog, a vertical tab sidebar, and five calm forms
+ * built from the shared `.oj-set-*` row vocabulary (see SettingsPanel.css).
+ *
+ * The overlay chrome is the oj-ui Modal: it owns the scrim, Escape, the Tab
+ * focus trap, initial focus and focus restoration, so this component never
+ * hand-rolls any of it. `useModalKeymap` still parks the app keymap while the
+ * dialog is up, so a shortcut typed in here never reaches the canvas.
+ */
+export function SettingsPanel({ onClose }: { onClose: () => void }) {
+    const [activeTab, setActiveTab] = useState<TabId>('appearance');
+    const persona = useOnboardingStore((state) => state.answers?.exp ?? DEFAULT_ANSWERS.exp);
+    const [selectedTheme, setSelectedTheme] = useState(getSavedThemeId());
+    const themeGroupRef = useRef<HTMLDivElement>(null);
+    useModalKeymap('settings', true);
+
     useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose();
+        const syncTheme = () => setSelectedTheme(getSavedThemeId());
+        window.addEventListener('openjammer:theme-change', syncTheme);
+        window.addEventListener('storage', syncTheme);
+        syncTheme();
+        return () => {
+            window.removeEventListener('openjammer:theme-change', syncTheme);
+            window.removeEventListener('storage', syncTheme);
         };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    }, []);
 
     const handleThemeChange = (themeId: string) => {
         setSelectedTheme(themeId);
@@ -38,25 +73,22 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
         }
     };
 
-    return (
-        <div className="minimal-settings-overlay" onClick={onClose}>
-            <div
-                className="minimal-settings-container"
-                role="dialog"
-                aria-modal="true"
-                aria-label="Settings"
-                onClick={e => e.stopPropagation()}
-            >
-                <div className="minimal-settings-header">
-                    <h2>Settings</h2>
-                    <Button variant="ghost" iconOnly onClick={onClose} aria-label="Close settings">
-                        ✕
-                    </Button>
-                </div>
+    const version = useMemo(
+        () => (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.0.0-dev'),
+        [],
+    );
 
-                <div className="minimal-settings-content">
-                    {/* Sidebar — the canonical vertical SegmentedControl (Tabs). */}
-                    <div className="minimal-sidebar">
+    return (
+        <Modal open onClose={onClose} ariaLabel="Settings" align="center" size="auto">
+            <div className="oj-settings">
+                <PanelHeader
+                    title="Settings"
+                    badge={<Chip title="Application version">v{version}</Chip>}
+                    onClose={onClose}
+                />
+
+                <div className="oj-settings__body">
+                    <div className="oj-settings__sidebar oj-scroll">
                         <Tabs
                             aria-label="Settings sections"
                             value={activeTab}
@@ -65,52 +97,87 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
                         />
                     </div>
 
-                    {/* Main Content */}
-                    <ScrollContainer mode="dropdown" className="minimal-main">
-                        {activeTab === 'graphics' && (
-                            <div className="settings-section">
-                                <h3 style={{ marginTop: 0, marginBottom: '24px' }}>Interface Theme</h3>
-                                <div className="minimal-theme-grid">
-                                    {themes.map(theme => (
-                                        <div
-                                            key={theme.id}
-                                            className={`minimal-theme-card ${selectedTheme === theme.id ? 'active' : ''}`}
-                                            onClick={() => handleThemeChange(theme.id)}
-                                        >
-                                            <div
-                                                style={{
-                                                    height: '60px',
-                                                    background: theme.colors.bgPrimary,
-                                                    borderRadius: '4px',
-                                                    marginBottom: '8px',
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'center'
+                    <div className="oj-settings__pane oj-scroll">
+                        {activeTab === 'appearance' && (
+                            <div className="oj-set">
+                                <section className="oj-set-section">
+                                    <h3 className="oj-set-section__title">Theme</h3>
+                                    <div
+                                        className="oj-set-themes"
+                                        role="radiogroup"
+                                        aria-label="Interface theme"
+                                        ref={themeGroupRef}
+                                    >
+                                        {themes.map((theme, index) => (
+                                            <Swatch
+                                                key={theme.id}
+                                                role="radio"
+                                                aria-checked={selectedTheme === theme.id}
+                                                aria-pressed={undefined}
+                                                tabIndex={selectedTheme === theme.id ? 0 : -1}
+                                                bg={theme.colors.bgPrimary}
+                                                node={theme.colors.bgNode}
+                                                name={theme.name}
+                                                selected={selectedTheme === theme.id}
+                                                onSelect={() => handleThemeChange(theme.id)}
+                                                onKeyDown={(event) => {
+                                                    if (event.key === ' ') {
+                                                        event.preventDefault();
+                                                        handleThemeChange(theme.id);
+                                                        return;
+                                                    }
+                                                    const delta = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+                                                    if (!delta) return;
+                                                    event.preventDefault();
+                                                    const next = themes[(index + delta + themes.length) % themes.length]!;
+                                                    handleThemeChange(next.id);
+                                                    requestAnimationFrame(() => themeGroupRef.current?.querySelector<HTMLButtonElement>(`[role="radio"][aria-checked="true"]`)?.focus());
                                                 }}
-                                            >
-                                                <div style={{ width: '30px', height: '20px', background: theme.colors.bgNode, borderRadius: '2px' }} />
-                                            </div>
-                                            <div style={{ fontSize: '0.9rem', fontWeight: 500 }}>{theme.name}</div>
+                                            />
+                                        ))}
+                                    </div>
+                                </section>
+
+                                <section className="oj-set-section">
+                                    <h3 className="oj-set-section__title">Density</h3>
+                                    <div className="oj-set-row">
+                                        <div className="oj-set-row__text">
+                                            <RowLabel words={HINTS.setDensity}>How much to show</RowLabel>
                                         </div>
-                                    ))}
-                                </div>
+                                        <div className="oj-set-row__control">
+                                            <SegmentedControl
+                                                aria-label="Interface density"
+                                                value={persona}
+                                                options={PERSONAS}
+                                                onChange={(value) => useOnboardingStore.getState().setPersona(value)}
+                                            />
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <section className="oj-set-section">
+                                    <h3 className="oj-set-section__title">First run</h3>
+                                    <div className="oj-set-actions">
+                                        <Button
+                                            hint={HINTS.setRedo}
+                                            onClick={() => {
+                                                useOnboardingStore.getState().reset();
+                                                onClose();
+                                            }}
+                                        >
+                                            Redo setup
+                                        </Button>
+                                    </div>
+                                </section>
                             </div>
                         )}
-                        {activeTab === 'keybindings' && (
-                            <KeybindingsPanel />
-                        )}
-                        {activeTab === 'audio' && (
-                            <AudioSettingsPanel />
-                        )}
-                        {activeTab === 'updates' && (
-                            <UpdatesPanel />
-                        )}
-                        {activeTab === 'about' && (
-                            <AboutPanel />
-                        )}
-                    </ScrollContainer>
+                        {activeTab === 'audio' && <AudioSettingsPanel />}
+                        {activeTab === 'keybindings' && <KeybindingsPanelSafe />}
+                        {activeTab === 'updates' && <UpdatesPanel />}
+                        {activeTab === 'about' && <AboutPanel />}
+                    </div>
                 </div>
             </div>
-        </div>
+        </Modal>
     );
 }

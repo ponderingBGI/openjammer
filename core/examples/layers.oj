@@ -1,0 +1,19 @@
+# A loop that keeps the beat: a two-second phrase of plucks is recorded on
+# the first beat, and every four seconds one more time round is laid over
+# it, up to eight layers. Trigger record, stop, play, undo and clear from
+# anything that gives a trigger; here a slow pulse presses record.
+#   oj render examples/layers.oj --seconds 12 --out layers.wav
+
+node beat  ctl.pulse    rate=2
+node steps note.steps   s1=60 s2=64 s3=67 s4=72 length=4
+node voice audio.pluck  decay=0.3
+node every ctl.pulse    rate=0.25
+node loop  audio.looper length=2 wet=0.6 dry=0.8
+node out   audio.out    volume=0.8
+
+wire beat.tick   -> steps.step
+wire steps.notes -> voice.notes
+wire voice.audio -> loop.audio
+wire every.tick  -> loop.record
+wire beat.tick   -> loop.beat
+wire loop.audio  -> out.audio

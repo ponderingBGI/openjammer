@@ -1,10 +1,18 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { Hint } from '../Hint/Hint';
+import type { HintEntry } from '../Hint/hintStore';
 import './SegmentedControl.css';
 
 /** One selectable segment: a stable `value` and its rendered `label`. */
 export interface SegmentedOption<T extends string> {
     value: T;
     label: ReactNode;
+    /**
+     * What the segment says on hover and on keyboard focus, through the one
+     * hint system. It sits on the segment's button, so Tab and the arrow keys
+     * reach it as the pointer does.
+     */
+    hint?: HintEntry;
 }
 
 export interface SegmentedControlProps<T extends string> {
@@ -32,15 +40,15 @@ export interface SegmentedControlProps<T extends string> {
 }
 
 /**
- * A segmented selector — a row (or column) of sketch buttons where exactly one
- * is active. Rendered as a `tablist` of `tab`s with roving tabindex: the active
- * segment is in the tab order, and Arrow/Home/End move *and* select between
- * segments (automatic activation, the standard tablist pattern) so the control
- * is fully keyboard-operable — a hard requirement on a live instrument. The
- * active segment inks with the accent fill; selection is the only feedback —
- * segments never move on hover or press (DESIGN.md No-Surprise). Theme-agnostic:
- * styled entirely via semantic CSS variables. Replaces `.minimal-tab-btn` and
- * `.oj-upd-seg`.
+ * A segmented selector — a row (or column) of segments inside an inset pill
+ * where exactly one is selected. Rendered as a `tablist` of `tab`s with roving
+ * tabindex: the active segment is in the tab order, and Arrow/Home/End move
+ * *and* select between segments (automatic activation, the standard tablist
+ * pattern) so the control is fully keyboard-operable — a hard requirement on a
+ * live instrument. The selected segment RISES (`--bg-node` + `--shadow-raised`)
+ * rather than taking an accent fill; selection is the only feedback — segments
+ * never move on hover or press. Theme-agnostic: styled entirely via semantic
+ * CSS variables. Replaces `.minimal-tab-btn` and `.oj-upd-seg`.
  */
 export function SegmentedControl<T extends string>({
     options,
@@ -101,21 +109,22 @@ export function SegmentedControl<T extends string>({
             {options.map((option, index) => {
                 const selected = option.value === value;
                 return (
-                    <button
-                        key={option.value}
-                        ref={element => {
-                            buttons.current[index] = element;
-                        }}
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        tabIndex={selected ? 0 : -1}
-                        disabled={disabled}
-                        className={selected ? 'oj-seg__btn is-active' : 'oj-seg__btn'}
-                        onClick={() => onChange(option.value)}
-                    >
-                        {option.label}
-                    </button>
+                    <Hint key={option.value} hint={option.hint?.hint} explain={option.hint?.explain} keys={option.hint?.keys} describe={false}>
+                        <button
+                            ref={element => {
+                                buttons.current[index] = element;
+                            }}
+                            type="button"
+                            role="tab"
+                            aria-selected={selected}
+                            tabIndex={selected ? 0 : -1}
+                            disabled={disabled}
+                            className={selected ? 'oj-seg__btn is-active' : 'oj-seg__btn'}
+                            onClick={() => onChange(option.value)}
+                        >
+                            {option.label}
+                        </button>
+                    </Hint>
                 );
             })}
         </div>

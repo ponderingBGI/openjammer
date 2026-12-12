@@ -1,0 +1,367 @@
+/**
+ * The generic face of a core kind: the existing AutoParamPanel for the number
+ * inputs a person sets, plus what that panel cannot show.
+ *
+ * - An input a wire feeds is DRIVEN: it holds what the wire brings, so its dial
+ *   is not offered. It is listed as driven, with where from and, when the wire
+ *   carries a value, what it brings now.
+ * - A text input is a text field, a colour input a colour well. Each is written
+ *   when the person is done (Enter or leaving the field; the well on change).
+ * - Saving and making are two things (`coreConfirm.ts`): a change is sent at
+ *   once and runs no worker's job; Enter in a field, or on a focused dial, is
+ *   also the confirm, `make <node>`, which makes every worker's job this node
+ *   feeds. When one of those waits for a press, the node's header shows one
+ *   small Make ({@link CoreMakeDownstream}, placed by `NodeWrapper`).
+ * - A `bytes` input (a sampler's zone, a SoundFont, an impulse response) is a
+ *   well: drop a file on it or choose one, and it becomes a blob the engine
+ *   keeps; a blob the patch names whose bytes are not here can be supplied.
+ * - A trigger input (a looper's record, a transport's play) is a small button
+ *   that fires it (`fire <node.port>`): beside whatever a wire brings, and not
+ *   an edit, so nothing goes into undo. An input that follows another node's
+ *   output (`from`, a looper's beat) is a clock, not a press, and has none.
+ */
+
+import { memo, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { Button, IconButton, Input, Hint, type HintEntry } from '@openjammer/oj-ui';
+import type { GraphNode, NodeData } from '../../engine/types';
+import type { PluginManifest } from '../../engine/manifest';
+import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isTextInput } from '../../core/projection';
+import { parseBlobRef } from '../../core/coreLive';
+import { useCoreLive } from '../../core/coreLiveStore';
+import { loadBlob, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
+import { splitRef, type Kind, type KindPort } from '../../core/protocol';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { inWebCore } from '../../core/coreSwitch';
+import { readout } from '../../core/readout';
+import { triggerInputs, triggerValue } from '../../core/projection';
+import { useCoreValue } from '../../core/useCoreValue';
+import { FOLD_HINTS, folded, panelDraws } from '../../core/liveFaces';
+import { useGraphStore } from '../../store/graphStore';
+import { AutoParamPanel } from '../params/AutoParamPanel';
+import { PLUGIN_OWN, pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
+import { CorePluginFace } from './CorePluginFace';
+import { confirmAt, useBehindDownstream } from '../../core/coreConfirm';
+import { HINTS } from '../../hints';
+import './CoreFace.css';
+
+const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { nodeId: string; port: KindPort; from: string; source: KindPort | undefined }) {
+    // Only a value can be watched; a stream or an event shows where it comes from.
+    const value = useCoreValue(source?.flow === 'value' ? from : null);
+    return <li className="core-face__driven" data-driven-input={port.name}>
+        <span className="core-face__name">{port.name}</span>
+        <Hint hint={`${nodeId}.${port.name} is driven by ${from}`}><span className="core-face__from">← {from}</span></Hint>
+        {source?.flow === 'value' && <output className="core-face__value" aria-label={`${nodeId} ${port.name} now`}>{readout(source, value)}</output>}
+    </li>;
+});
+
+export function TextRow({ node, port, value, hint }: { node: GraphNode; port: KindPort; value: string; hint?: HintEntry }) {
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const binding = useCoreRuntime((state) => state.binding);
+    const [draft, setDraft] = useState(value);
+    // What the engine holds changed (an undo, another client): the field follows.
+    const [held, setHeld] = useState(value);
+    if (held !== value) {
+        setHeld(value);
+        setDraft(value);
+    }
+    const commit = () => {
+        if (draft !== value) updateNodeData<NodeData>(node.id, { [port.name]: draft });
+    };
+    const field = <Input
+        aria-label={`${node.id} ${port.name}`}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                // Saved, and confirmed: what this node feeds is made with it, the press right behind the edit.
+                commit();
+                confirmAt(binding, node.id, draft !== value);
+            }
+            if (event.key === 'Escape') setDraft(value);
+            // Typing is not playing: keys stay in the field.
+            event.stopPropagation();
+        }}
+        onMouseDown={(event) => event.stopPropagation()}
+    />;
+    return <label className="core-face__row">
+        <span className="core-face__name">{port.name}</span>
+        {hint ? <Hint {...hint}>{field}</Hint> : field}
+    </label>;
+}
+
+const hex = (n: number) => Math.round(Math.min(1, Math.max(0, n)) * 255).toString(16).padStart(2, '0');
+
+function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; value: [number, number, number, number] }) {
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const [r, g, b, a] = value;
+    return <label className="core-face__row">
+        <span className="core-face__name">{port.name}</span>
+        <input
+            type="color"
+            className="core-face__colour"
+            aria-label={`${node.id} ${port.name}`}
+            value={`#${hex(r)}${hex(g)}${hex(b)}`}
+            onMouseDown={(event) => event.stopPropagation()}
+            onChange={(event) => {
+                const text = event.target.value;
+                const channel = (at: number) => parseInt(text.slice(at, at + 2), 16) / 255;
+                // The well has no alpha: the alpha the input holds is kept.
+                updateNodeData<NodeData>(node.id, { [port.name]: [channel(1), channel(3), channel(5), a] });
+            }}
+        />
+    </label>;
+}
+
+/**
+ * The inputs that choose a device of the computer: no control for them on the
+ * engine in a page, which opens none (the browser's MIDI reaches a node from
+ * its MIDI button, and a page hears no input).
+ */
+const DEVICE_INPUTS: Readonly<Record<string, readonly string[]>> = {
+    'midi.in': ['device', 'name'],
+    'audio.in': ['channel'],
+};
+
+/** Whether an input of a kind has no control here: one that chooses a device, in a page. */
+function deviceInput(kind: string, name: string): boolean {
+    return inWebCore() && (DEVICE_INPUTS[kind]?.includes(name) ?? false);
+}
+
+/** What a file input offers for a kind's bytes. */
+function acceptFor(kind: string): string | undefined {
+    if (WAV_KINDS.has(kind)) return 'audio/*,.wav,.mp3,.ogg,.flac,.aiff,.m4a';
+    if (kind === 'audio.soundfont') return '.sf2';
+    return undefined;
+}
+
+/** A `bytes` input: what it names, and a well to drop or choose a file for it. */
+function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; port: KindPort; value: string }) {
+    const binding = useCoreRuntime((state) => state.binding);
+    const ref = parseBlobRef(value);
+    const missing = useCoreLive((state) => (ref ? state.missing.has(ref.hash) : false));
+    const sending = useCoreLive((state) => (ref ? state.sending[ref.hash] : undefined));
+    const [load, setLoad] = useState<SampleLoad | null>(null);
+    const [over, setOver] = useState(false);
+    const fileRef = useRef<HTMLInputElement>(null);
+    const take = (file: File | undefined) => {
+        if (!file || !binding) return;
+        setLoad({ stage: 'reading', name: file.name });
+        void loadBlob(binding, node.id, port.name, file, setLoad, WAV_KINDS.has(kind) ? 'wav' : 'raw');
+    };
+    const drop = (event: DragEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setOver(false);
+        take(event.dataTransfer.files[0]);
+    };
+    const busy = load && load.stage !== 'done' && load.stage !== 'refused';
+    const shown = sending
+        ? `sending ${Math.round((100 * sending.sent) / Math.max(1, sending.size))}%`
+        : busy
+            ? `${load.stage}…`
+            : ref
+                ? `${ref.name || `${ref.hash.slice(0, 8)}…`}${missing ? ' (missing)' : ''}`
+                : 'empty';
+    return <div
+        className={`core-face__row core-face__blob${over ? ' is-drop-target' : ''}`}
+        data-core-blob={port.name}
+        data-blob-state={missing ? 'missing' : ref ? 'loaded' : 'empty'}
+        onDragOver={(event) => {
+            if (!event.dataTransfer.types.includes('Files')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={drop}
+        onMouseDown={(event) => event.stopPropagation()}
+    >
+        <span className="core-face__name">{port.name}</span>
+        <Hint hint={load?.stage === 'refused' ? load.reason : value || 'Drop a file here or choose one'}><span className={`core-face__file${missing ? ' core-face__file--missing' : ''}`}>{shown}</span></Hint>
+        <Button variant="secondary" className="core-face__load" aria-label={`${node.id} ${port.name}: ${missing ? 'supply' : ref ? 'replace' : 'load'}`} onClick={() => fileRef.current?.click()}>
+            {missing ? 'Supply…' : ref ? 'Replace…' : 'Load…'}
+        </Button>
+        <input
+            ref={fileRef}
+            type="file"
+            accept={acceptFor(kind)}
+            hidden
+            data-core-blob-input={`${node.id}.${port.name}`}
+            onChange={(event) => {
+                take(event.target.files?.[0]);
+                event.target.value = '';
+            }}
+        />
+        {load?.stage === 'refused' && <span className="core-face__problem" role="alert">{load.reason}</span>}
+    </div>;
+}
+
+/** The trigger inputs of a node, each a button that fires it. */
+function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; driven: Record<string, string> }) {
+    const session = useCoreRuntime((state) => state.binding?.session);
+    const [said, setSaid] = useState<string | null>(null);
+    // A trigger the live panel presses itself (a recorder's start and stop) has no second button.
+    const ports = triggerInputs(kind).filter((port) => !panelDraws(kind.id, port.name));
+    if (!ports.length) return null;
+    const fire = (port: KindPort) => {
+        if (!session) return;
+        setSaid(null);
+        void session.fire(`${node.id}.${port.name}`, triggerValue(kind.id, port.name)).then((answer) => {
+            if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to fire ${port.name}`);
+        });
+    };
+    // Space and Enter on a focused button press it: they stay here, not
+    // prevented, so the canvas does not take them for its transport or a node.
+    const keepActivation = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
+    };
+    return <div className="core-face__triggers" role="group" aria-label={`${node.id} triggers`} onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepActivation}>
+        {ports.map((port) => <Button
+            key={port.name}
+            variant="secondary"
+            className="core-face__trigger"
+            data-core-trigger={port.name}
+            aria-label={`${node.id}: fire ${port.name}`}
+            title={driven[port.name] ? `Fire ${port.name} now, beside what ${driven[port.name]} sends` : `Fire ${port.name} now`}
+            onClick={() => fire(port)}
+        >
+            {port.name}
+        </Button>)}
+        {said && <span className="core-face__problem" role="alert">{said}</span>}
+    </div>;
+}
+
+/**
+ * The dials a kind keeps behind More (`FOLDED_INPUTS`), closed at first. The
+ * button counts those not at their default, so a changed one is found.
+ */
+function MoreFold({ node, manifest, ports, hint }: { node: GraphNode; manifest: PluginManifest; ports: readonly KindPort[]; hint?: string }) {
+    const [open, setOpen] = useState(false);
+    const data = node.data as Record<string, unknown>;
+    const names = new Set(ports.map((port) => port.name));
+    const changed = ports.filter((port) => typeof data[port.name] === 'number' && typeof port.default === 'number' && data[port.name] !== port.default).length;
+    const inside = useMemo<PluginManifest>(
+        () => ({ ...manifest, params: manifest.params.map((param) => (names.has(param.name) ? param : { ...param, hidden: true })) }),
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- the names are the content of `ports`
+        [manifest, ports.map((port) => port.name).join(',')],
+    );
+    return <div className="core-face__more">
+        <Button
+            variant="ghost"
+            className="core-face__more-toggle"
+            aria-expanded={open}
+            title={`${hint ?? ports.map((port) => port.name).join(', ')}${changed ? `; ${changed} not at ${changed === 1 ? 'its' : 'their'} default` : ''}`}
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={() => setOpen((was) => !was)}
+        >
+            {open ? '⌄' : '▸'} More{changed ? ` · ${changed} changed` : ''}
+        </Button>
+        {open && <AutoParamPanel node={node} manifest={inside} />}
+    </div>;
+}
+
+/** The generic face for a node of a core kind. */
+export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: PluginManifest; kind: Kind }) {
+    const data = node.data as Record<string, unknown>;
+    const driven = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
+    const drivenKey = Object.entries(driven).map(([port, from]) => `${port}<${from}`).join(',');
+    // A plugin shows some of its parameters (`pluginFaceParams`); the rest are in More.
+    const session = useCoreRuntime((state) => state.binding?.session);
+    const pinned = useCorePlugins((state) => state.pinned[node.id]);
+    const dropped = useCorePlugins((state) => state.dropped[node.id]);
+    const sets = session?.patch.nodes.get(node.id)?.sets;
+    const faceKey = kind.plugin ? [...pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned, dropped)].join(',') : '';
+    // Driven inputs have no dial: the panel is given them hidden.
+    const shown = useMemo<PluginManifest>(
+        () => {
+            const face = new Set(faceKey.split(','));
+            const hide = (name: string) => name in driven || panelDraws(kind.id, name) || folded(kind.id, name) || deviceInput(kind.id, name) || (kind.plugin && (PLUGIN_OWN.has(name) || !face.has(name)));
+            return { ...manifest, params: manifest.params.map((param) => (hide(param.name) ? { ...param, hidden: true } : param)) };
+        },
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- drivenKey is the content of `driven`
+        [manifest, drivenKey, kind.id, faceKey],
+    );
+    const more = kind.in.filter((port) => folded(kind.id, port.name) && !(port.name in driven) && !deviceInput(kind.id, port.name));
+    const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !deviceInput(kind.id, port.name) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
+    // A plugin's state is saved from its panel, not loaded from a file.
+    const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && !panelDraws(kind.id, port.name) && !(kind.plugin && port.name === 'state'));
+    const binding = useCoreRuntime((state) => state.binding);
+    // Enter on a focused dial or slider confirms what it set (the dial sent its value as it moved).
+    const confirmDial = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.key !== 'Enter' || !(event.target instanceof HTMLElement)) return;
+        const dial = event.target.getAttribute('role') === 'slider' || (event.target instanceof HTMLInputElement && event.target.type === 'range');
+        if (!dial || !confirmAt(binding, node.id)) return;
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    return <div className="core-face" onKeyDown={confirmDial}>
+        <TriggerRow node={node} kind={kind} driven={driven} />
+        {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}
+        {more.length > 0 && <MoreFold node={node} manifest={manifest} ports={more} hint={FOLD_HINTS[kind.id]} />}
+        {rows.length > 0 && <div className="core-face__rows">
+            {rows.map((port) => (isTextInput(port)
+                ? <TextRow key={port.name} node={node} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />
+                : <ColourRow key={port.name} node={node} port={port} value={(data[port.name] as [number, number, number, number]) ?? [0, 0, 0, 1]} />))}
+        </div>}
+        {blobs.length > 0 && <div className="core-face__rows" aria-label="Stored bytes">
+            {blobs.map((port) => <BlobRow key={port.name} node={node} kind={kind.id} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />)}
+        </div>}
+        <CoreDrivenList node={node} kind={kind} />
+        {kind.plugin && <CorePluginFace node={node} kind={kind} driven={driven} />}
+    </div>;
+}
+
+/**
+ * The inputs of a core node that a wire drives, with where from and what the
+ * wire brings now. Under the generic face, and under a bespoke one, whose own
+ * control for that input stays (and sets a constant the wire overrides).
+ */
+export function CoreDrivenList({ node, kind, skip }: { node: GraphNode; kind: Kind; skip?: ReadonlySet<string> }) {
+    const driven = ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
+    const session = useCoreRuntime((state) => state.binding?.session);
+    // What the card shows itself (a Picture card's references, as its slots) is not listed again.
+    const rows = kind.in.filter((port) => port.flow === 'value' && port.name in driven && !skip?.has(port.name));
+    if (!rows.length) return null;
+    // The output a wire comes from, read from the session: not a store
+    // subscription, or every face would render again on any edit anywhere.
+    const sourceOf = (from: string): KindPort | undefined => {
+        const [id, output] = splitRef(from);
+        const sourceKind = session?.patch.nodes.get(id)?.kind;
+        return sourceKind ? session?.kinds.get(sourceKind)?.out.find((port) => port.name === output) : undefined;
+    };
+    return <ul className="core-face__drivens" aria-label="Driven inputs">
+        {rows.map((port) => {
+            const from = driven[port.name]!;
+            return <DrivenRow key={port.name} nodeId={node.id} port={port} from={from} source={sourceOf(from)} />;
+        })}
+    </ul>;
+}
+
+/** Make: a filled spark, the card's Make said as a glyph. */
+const MAKE_GLYPH = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path d="M8 1.8c.5 3.4 2.4 5.6 6.2 6.2-3.8.6-5.7 2.8-6.2 6.2-.5-3.4-2.4-5.6-6.2-6.2 3.8-.6 5.7-2.8 6.2-6.2z" fill="currentColor" /></svg>;
+
+/**
+ * One small Make on a node whose changes a worker's job downstream has not
+ * made yet (it waits for a press): `make <node>`, which makes every one of
+ * them with what this node holds now. Gone once nothing downstream is behind.
+ */
+export function CoreMakeDownstream({ nodeId }: { nodeId: string }) {
+    const binding = useCoreRuntime((state) => state.binding);
+    const behind = useBehindDownstream(nodeId);
+    if (!behind) return null;
+    return <div className="core-face__make" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
+        // Space and Enter press the button; they reach no canvas shortcut.
+        if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
+    }}>
+        <IconButton
+            className="core-face__make-button"
+            label={`${nodeId}: ${HINTS.makeDownstream.hint}`}
+            hint={HINTS.makeDownstream}
+            onClick={() => confirmAt(binding, nodeId)}
+            data-core-make={nodeId}
+        >
+            {MAKE_GLYPH}
+        </IconButton>
+    </div>;
+}

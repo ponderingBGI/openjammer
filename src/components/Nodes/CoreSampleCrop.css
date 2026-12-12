@@ -1,0 +1,81 @@
+/*
+ * The crop over an audio.sample's waveform: the old clip editor's look, in
+ * the card. The part that does not play is washed back toward the card's
+ * ground (not black, so it dims in dark mode and lightens in light), the part
+ * that plays is edged in the accent, and each edge is an accent bar with its
+ * grip.
+ */
+.core-crop {
+    position: absolute;
+    inset: var(--space-xs);
+    pointer-events: none;
+}
+
+.core-crop__away {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: color-mix(in srgb, var(--bg-node) 62%, transparent);
+}
+
+.core-crop__kept {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    box-shadow: inset 0 0 0 1px var(--accent-primary);
+}
+
+.core-crop__handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 6px;
+    margin-left: -3px;
+    background: var(--accent-primary);
+    cursor: ew-resize;
+    pointer-events: auto;
+    touch-action: none;
+    /* Over everything on the trace, the length pill in its corner too:
+       nothing may ever cover a handle. */
+    z-index: 2;
+    outline-offset: 2px;
+}
+
+/* A wider grip than it looks, reaching out of the crop: two edges drawn
+   together are still each found from its own side. */
+.core-crop__handle.is-start::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 0 -12px;
+}
+
+.core-crop__handle.is-end::before {
+    content: '';
+    position: absolute;
+    inset: 0 -12px 0 0;
+}
+
+/* A wired edge is the wire's: no grip, nothing to drag. */
+.core-crop__handle.is-wired {
+    cursor: default;
+}
+
+.core-crop__handle.is-wired::after {
+    display: none;
+}
+
+/* The grip: three on-accent lines in the middle of the bar. */
+.core-crop__handle::after {
+    content: '';
+    position: absolute;
+    top: 35%;
+    bottom: 35%;
+    left: 1px;
+    width: 5px;
+    opacity: 0.65;
+    background: linear-gradient(to right, var(--text-on-accent) 1px, transparent 1px) 0 0 / 2px 100% repeat-x;
+}
+
+.core-crop__handle:focus-visible {
+    outline: 2px solid var(--focus-ring, var(--accent-primary));
+}

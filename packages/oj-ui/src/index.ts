@@ -39,14 +39,33 @@ export type { ChipProps, ChipTone } from './components/Chip/Chip';
 export { Kbd } from './components/Kbd/Kbd';
 export type { KbdProps } from './components/Kbd/Kbd';
 
-export { StatusDot } from './components/StatusDot/StatusDot';
-export type { StatusDotProps, StatusDotStatus } from './components/StatusDot/StatusDot';
+export { StatusPill } from './components/StatusPill/StatusPill';
+export type { StatusPillProps, StatusPillStatus } from './components/StatusPill/StatusPill';
 
 export { Spinner } from './components/Spinner/Spinner';
 export type { SpinnerProps } from './components/Spinner/Spinner';
 
 export { ProgressBar } from './components/ProgressBar/ProgressBar';
 export type { ProgressBarProps, ProgressBarTone } from './components/ProgressBar/ProgressBar';
+
+// ── Hover explanations ─────────────────────────────────────────────────────
+export { Hint } from './components/Hint/Hint';
+export type { HintProps } from './components/Hint/Hint';
+export { HintLayer } from './components/Hint/HintLayer';
+export {
+    useHintState,
+    describeHint,
+    getHintState,
+    setExplainMode,
+    enterHint,
+    leaveHint,
+    dismissHint,
+    resetHints,
+    HINT_DELAY_MS,
+    focusFromKeyboard,
+    trackInputModality,
+} from './components/Hint/hintStore';
+export type { HintEntry, HintTarget } from './components/Hint/hintStore';
 
 // ── Form controls ────────────────────────────────────────────────────────────
 export { Textarea } from './components/Textarea/Textarea';
@@ -57,6 +76,10 @@ export type { SliderProps } from './components/Slider/Slider';
 
 export { Toggle } from './components/Toggle/Toggle';
 export type { ToggleProps } from './components/Toggle/Toggle';
+
+export { Knob } from './components/Knob/Knob';
+export type { KnobProps } from './components/Knob/Knob';
+export { knobNorm, knobValue, knobRotation } from './components/Knob/knobMath';
 
 export { SegmentedControl, Tabs } from './components/SegmentedControl/SegmentedControl';
 export type {
@@ -85,6 +108,7 @@ export type { CodeBlockProps } from './components/CodeBlock/CodeBlock';
 // ── Icons ────────────────────────────────────────────────────────────────────
 export {
     IconClose,
+    IconPunch,
     IconChevronDown,
     IconChevronRight,
     IconMute,
@@ -104,6 +128,7 @@ export { IconButton } from './components/IconButton/IconButton';
 export type { IconButtonProps, IconButtonVariant } from './components/IconButton/IconButton';
 
 export { Modal } from './components/Modal/Modal';
+export { useModalOpen } from './components/Modal/modalStore';
 export type { ModalProps, ModalAlign, ModalSize } from './components/Modal/Modal';
 
 export { PanelHeader } from './components/PanelHeader/PanelHeader';
@@ -131,7 +156,9 @@ export type { ValueScrubberProps } from './components/ValueScrubber/ValueScrubbe
 
 export { Cable } from './components/Cable/Cable';
 export type { CableProps, CableKind } from './components/Cable/Cable';
-export { cablePath } from './components/Cable/cablePath';
+export { CableBundle } from './components/Cable/CableBundle';
+export type { CableBundleProps, CableBundleWire } from './components/Cable/CableBundle';
+export { bundleGeometry, cablePath } from './components/Cable/cablePath';
 export type { CablePoint } from './components/Cable/cablePath';
 
 export { Waveform } from './components/Waveform/Waveform';
@@ -140,11 +167,36 @@ export type { WaveformProps } from './components/Waveform/Waveform';
 export { WaveformView } from './components/WaveformView/WaveformView';
 export type { WaveformViewProps } from './components/WaveformView/WaveformView';
 
+export { WaveformCanvas } from './components/WaveformCanvas/WaveformCanvas';
+export type { WaveformCanvasProps } from './components/WaveformCanvas/WaveformCanvas';
+
+export { LaneButton } from './components/LaneButton/LaneButton';
+export type { LaneButtonProps, LaneButtonTone } from './components/LaneButton/LaneButton';
+
+export { TimeRuler } from './components/TimeRuler/TimeRuler';
+export type { TimeRulerMark, TimeRulerProps } from './components/TimeRuler/TimeRuler';
+
 export { DeviceSelect } from './components/DeviceSelect/DeviceSelect';
 export type { DeviceSelectProps, DeviceSelectItem } from './components/DeviceSelect/DeviceSelect';
 
 export { KeyTile } from './components/KeyTile/KeyTile';
 export type { KeyTileProps, KeyTileVariant } from './components/KeyTile/KeyTile';
 
+export { Meter } from './components/Meter/Meter';
+export type { MeterProps, MeterHandle } from './components/Meter/Meter';
+
+export { TransportPill } from './components/TransportPill/TransportPill';
+export { TRANSPORT_HINTS, type TransportHints } from './components/TransportPill/transportHints';
+export type {
+    TransportPillProps,
+    TransportRecord,
+    TransportPosition,
+    TransportTempo,
+    TransportLoop,
+    TransportMetronome,
+} from './components/TransportPill/TransportPill';
+
 export { Banner } from './components/Banner/Banner';
 export type { BannerProps, BannerTone } from './components/Banner/Banner';
+export { ParamRow } from './components/ParamRow/ParamRow';
+export type { ParamRowProps } from './components/ParamRow/ParamRow';

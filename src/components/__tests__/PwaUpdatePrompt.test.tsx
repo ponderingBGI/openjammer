@@ -22,6 +22,7 @@ vi.mock('sonner', () => ({ toast: (...a: unknown[]) => toastFn(...a) }));
 
 import { PwaUpdatePrompt } from '../PwaUpdatePrompt';
 import { useAudioStore } from '../../store/audioStore';
+import { useWebProject } from '../../core/web/webProjectStore';
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -29,6 +30,7 @@ beforeEach(() => {
     toastFn.mockClear();
     needRefresh = false;
     useAudioStore.getState().setAudioContextReady(false);
+    useWebProject.setState({ sounding: false });
 });
 afterEach(() => {
     cleanup();
@@ -53,6 +55,21 @@ describe('PwaUpdatePrompt', () => {
         act(() => vi.advanceTimersByTime(5000));
         expect(updateSW).not.toHaveBeenCalled();
         expect(toastFn).toHaveBeenCalledTimes(1);
+    });
+
+    it('does NOT auto-reload a page whose own engine plays (?core=web) — it prompts instead', () => {
+        needRefresh = true;
+        // The old engine's audio is idle: the page's engine plays in its own AudioContext.
+        useAudioStore.getState().setAudioContextReady(false);
+        useWebProject.setState({ sounding: true });
+        render(<PwaUpdatePrompt />);
+        act(() => vi.advanceTimersByTime(5000));
+        expect(updateSW).not.toHaveBeenCalled();
+        expect(toastFn).toHaveBeenCalledTimes(1);
+        // Its sound stopped: the update applies after the grace period.
+        act(() => useWebProject.setState({ sounding: false }));
+        act(() => vi.advanceTimersByTime(1600));
+        expect(updateSW).toHaveBeenCalledTimes(1);
     });
 
     it('does nothing when no update is pending', () => {

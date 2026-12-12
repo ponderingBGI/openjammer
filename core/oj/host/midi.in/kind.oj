@@ -1,0 +1,31 @@
+kind midi.in
+in  device  value default=0 min=0 max=64
+in  channel value default=0 min=0 max=16
+in  cc      value default=74 min=0 max=127
+in  name    value text default=""
+in  map     value text default=""
+out notes   event note
+out bend    value
+out wheel   value
+out sustain value
+out control value
+out k1 value
+out k2 value
+out k3 value
+out k4 value
+out k5 value
+out k6 value
+out k7 value
+out k8 value
+out f1 value
+out f2 value
+out f3 value
+out f4 value
+out p1 value
+out p2 value
+out p3 value
+out p4 value
+out p5 value
+out p6 value
+out p7 value
+out p8 value

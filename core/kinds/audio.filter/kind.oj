@@ -1,0 +1,6 @@
+kind audio.filter
+in  audio     stream formats=1,2
+in  mode      value default=0 min=0 max=3
+in  cutoff    value default=1000 min=20 max=20000 unit=Hz
+in  resonance value default=0.707 min=0.1 max=20 unit=Q
+out audio     stream formats=as:audio fail=bypass

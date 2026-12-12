@@ -1,0 +1,11 @@
+kind keys.in
+in  channel value default=0 min=0 max=16
+in  cc      value default=74 min=0 max=127
+out notes   event note
+out bend    value
+out wheel   value
+out sustain value
+out control value
+out row1    event note
+out row2    event note
+out row3    event note

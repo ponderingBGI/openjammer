@@ -1,0 +1,49 @@
+/*
+ * The bundle handle: a socket stretched long, a groove for each output it
+ * carries (four at most), sitting under the card's output sockets. Like a
+ * port it is a hole, never a lamp: no glow, no growth on hover; the ring
+ * takes the wiring colour of what it carries when pointed at.
+ */
+.oj-bundle-handle-row {
+    display: flex;
+    flex-direction: row-reverse;
+    min-height: 24px;
+    align-items: center;
+}
+
+.oj-bundle-handle {
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 3px;
+    box-sizing: border-box;
+    width: var(--port-size, 18px);
+    min-height: 30px;
+    padding: 5px 0;
+    border-radius: 9px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-control);
+    box-shadow: var(--shadow-inset);
+    cursor: grab;
+    transition: border-color var(--motion-fast);
+}
+
+.oj-bundle-handle__groove {
+    width: 8px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--text-muted);
+}
+
+.oj-bundle-handle--control:hover {
+    border-color: var(--control-connection);
+}
+
+.oj-bundle-handle--audio:hover {
+    border-color: var(--audio-connection);
+}
+
+.oj-bundle-handle--universal:hover {
+    border-color: var(--universal-connection);
+}

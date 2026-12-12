@@ -1,0 +1,24 @@
+[package]
+name = "oj-web"
+description = "Openjammer core for the browser: patches, ops, checking, layout, merging and running as one WebAssembly module with no imports."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+oj-core = { path = "../oj-core" }
+# The transport, `ctl.transport`, run here as the `oj` host runs it.
+oj-transport = { path = "../oj-transport" }
+# Notes played live, `keys.in` and `midi.in`, run here as the `oj` host runs them.
+oj-notes = { path = "../oj-notes" }
+# The timeline, `timeline.track` and the song, played here as the `oj` host
+# plays them. Its journal of takes writes files, which a page has none of:
+# it is not used here.
+oj-timeline = { path = "../oj-timeline" }
+# What a render is asked for, when it ends and how its file is written, as
+# `oj render` does: a page exports the same file as the computer.
+oj-render = { path = "../oj-render" }

@@ -1,0 +1,157 @@
+/**
+ * The page's AudioWorklet processor on the real engine (`public/core-web`, as
+ * `bun run build:core-web` stages it), driven as the page drives it: boot,
+ * a client on a channel, blocks of sound. Then the engine traps, as a panic
+ * in `oj-web` traps: the processor says so once, plays silence, refuses
+ * every request with why, and answers every question asked of it, so the
+ * page shows `No engine` and nothing waits forever. Skips (and says so) when
+ * nothing is staged; `OJ_REQUIRED=1` makes that an error.
+ */
+
+import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { skipWithoutOj } from '../../__tests__/ojBinary';
+import { loadBundle, type Fetcher, type WebBundle } from '../webAssets';
+
+const STAGED = join(process.cwd(), 'public', 'core-web');
+const skip = skipWithoutOj(existsSync(join(STAGED, 'index.json')), 'the engine for a page: stage it with `bun run build:core-web`');
+
+const files: Fetcher = {
+    async get(url) {
+        const bytes = readFileSync(join(STAGED, url));
+        return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    },
+    async sha256(bytes) {
+        return createHash('sha256').update(new Uint8Array(bytes)).digest('hex');
+    },
+};
+
+interface Processor {
+    process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean;
+}
+
+/** The AudioWorklet's globals, as the processor reads them from its scope. */
+let Made: (new () => Processor) | null = null;
+const scope = globalThis as Record<string, unknown>;
+const ends: MessagePort[] = [];
+
+beforeAll(async () => {
+    scope.sampleRate = 48000;
+    scope.AudioWorkletProcessor = class {
+        readonly port: MessagePort;
+        readonly far: MessagePort;
+        constructor() {
+            const channel = new MessageChannel();
+            this.port = channel.port1;
+            this.far = channel.port2;
+            ends.push(channel.port1, channel.port2);
+        }
+    };
+    scope.registerProcessor = (_name: string, made: new () => Processor) => {
+        Made = made;
+    };
+    await import('../ojWebProcessor');
+});
+
+afterAll(() => {
+    for (const port of ends) port.close();
+    delete scope.AudioWorkletProcessor;
+    delete scope.registerProcessor;
+    delete scope.sampleRate;
+});
+
+/** Messages from one port, waited for by what they say. */
+function listen(port: MessagePort) {
+    const heard: unknown[] = [];
+    const waiters: Array<() => void> = [];
+    port.onmessage = (event: MessageEvent) => {
+        heard.push(event.data);
+        for (const wake of waiters.splice(0)) wake();
+    };
+    const next = async <T,>(match: (data: T) => boolean): Promise<T> => {
+        for (;;) {
+            const found = heard.findIndex((data) => match(data as T));
+            if (found >= 0) return heard.splice(found, 1)[0] as T;
+            await new Promise<void>((wake) => waiters.push(wake));
+        }
+    };
+    return { heard, next };
+}
+
+/** One output of two channels, as the page gives it; filled so that silence is seen to be written. */
+const block = () => [[new Float32Array(128).fill(9), new Float32Array(128).fill(9)]];
+const left = (outputs: Float32Array[][]) => outputs[0]![0]!;
+const right = (outputs: Float32Array[][]) => outputs[0]![1]!;
+
+describe.skipIf(skip)('the engine in a page, on its audio thread', () => {
+    let bundle: WebBundle;
+    beforeAll(async () => {
+        bundle = await loadBundle('', 'wobble', files);
+    });
+
+    it('plays, and once the engine traps it plays silence, says so once, and leaves nobody waiting', async () => {
+        const processor = new Made!() as Processor & { far: MessagePort };
+        const page = listen(processor.far);
+        processor.far.postMessage({ type: 'boot', engine: bundle.engine.slice(0), kinds: bundle.kinds, start: { patch: bundle.patch }, peer: 'page-test', readOnly: false, word: 'w', latencyMs: 0 });
+        await page.next<{ type: string }>((m) => m.type === 'booted');
+
+        // A client, as CoreSession talks to it.
+        const channel = new MessageChannel();
+        ends.push(channel.port1, channel.port2);
+        processor.far.postMessage({ type: 'connect', port: channel.port2 }, [channel.port2]);
+        const client = listen(channel.port1);
+        channel.port1.postMessage('hello oj 1 w');
+        expect(await client.next<string>(() => true)).toBe('ok oj 1');
+
+        let out = block();
+        processor.process([], out);
+        let loudest = 0;
+        for (let i = 0; i < 200; i++) {
+            out = block();
+            expect(processor.process([], out)).toBe(true);
+            for (const s of left(out)) loudest = Math.max(loudest, Math.abs(s));
+        }
+        expect(loudest).toBeGreaterThan(0.001);
+
+        // The module traps. Its block stands in for it: a trap is a throw out of the export.
+        const guarded = (processor as unknown as { engine: { engine: { block: () => never } } }).engine;
+        guarded.engine.block = () => {
+            throw new WebAssembly.RuntimeError('unreachable');
+        };
+        out = block();
+        expect(processor.process([], out)).toBe(true);
+        expect([...left(out), ...right(out)].every((s) => s === 0)).toBe(true);
+        const failed = await page.next<{ type: string; reasons: string[] }>((m) => m.type === 'failed');
+        expect(failed.reasons).toEqual(['the engine in this page stopped: unreachable']);
+
+        // Every block after is silence, and it is said once.
+        for (let i = 0; i < 5; i++) {
+            out = block();
+            expect(processor.process([], out)).toBe(true);
+            expect(left(out).every((s) => s === 0)).toBe(true);
+        }
+
+        // A client's edit is refused with why; a question is answered with why.
+        channel.port1.postMessage('set osc.level 0');
+        expect(await client.next<string>(() => true)).toBe('why the engine in this page stopped: unreachable\nrefused');
+        processor.far.postMessage({ type: 'snapshot', ask: 1 });
+        expect(await page.next<{ type: string; ask?: number }>((m) => m.ask === 1)).toEqual({ type: 'snapshot', ask: 1, why: 'the engine in this page stopped: unreachable' });
+        processor.far.postMessage({ type: 'restore', ask: 2, patch: bundle.patch, layout: '' });
+        expect(await page.next<{ type: string; ask?: number }>((m) => m.ask === 2)).toEqual({ type: 'restored', ask: 2, why: 'the engine in this page stopped: unreachable' });
+        expect(page.heard.filter((m) => (m as { type: string }).type === 'failed')).toEqual([]);
+    });
+
+    it('says why when the engine does not start, and answers a question asked before it would have', async () => {
+        const processor = new Made!() as Processor & { far: MessagePort };
+        const page = listen(processor.far);
+        processor.far.postMessage({ type: 'snapshot', ask: 7 });
+        expect(await page.next<{ ask?: number }>((m) => m.ask === 7)).toEqual({ type: 'snapshot', ask: 7, why: 'the engine is not up' });
+        processor.far.postMessage({ type: 'boot', engine: new ArrayBuffer(8), kinds: [], start: { patch: '' }, peer: 'page-test', readOnly: false, word: 'w', latencyMs: 0 });
+        const failed = await page.next<{ type: string; reasons: string[] }>((m) => m.type === 'failed');
+        expect(failed.reasons).toHaveLength(1);
+        const out = block();
+        expect(processor.process([], out)).toBe(true);
+    });
+});

@@ -7,6 +7,25 @@
  */
 declare const __APP_VERSION__: string;
 
+/**
+ * The SHA-256 of the `core-web/index.json` a production build was made with,
+ * or null (dev server, or no core staged). Undefined under vitest.
+ */
+declare const __OJ_CORE_WEB_PIN__: string | null;
+
+/**
+ * Whether `public/core-web` was staged when the app was built (or the dev
+ * server started): then a browser page with no `?core=` runs the engine in
+ * the page (`src/core/coreSwitch.ts`). Undefined under vitest.
+ */
+declare const __OJ_CORE_WEB_STAGED__: boolean;
+
+/**
+ * The commit the app was built from (short), via the `__APP_BUILD__` define in
+ * `vite.config.ts`; empty when the build had no git. Undefined under vitest.
+ */
+declare const __APP_BUILD__: string;
+
 /** App-specific Vite env vars. */
 interface ImportMetaEnv {
   /** Selects the ojcore transport: 'ojcore-native' or 'ojcore-wasm'. */

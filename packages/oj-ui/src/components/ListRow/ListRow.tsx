@@ -1,4 +1,5 @@
 import type { HTMLAttributes, ReactNode } from 'react';
+import { Hint } from '../Hint/Hint';
 import './ListRow.css';
 
 export interface ListProps extends HTMLAttributes<HTMLDivElement> {
@@ -27,8 +28,7 @@ export function List({ role = 'list', className, children, ...rest }: ListProps)
 export interface ListRowProps extends HTMLAttributes<HTMLDivElement> {
     /** Chosen/active in a multi-pick sense — draws the accent ring + faint fill. */
     selected?: boolean;
-    /** The row that *is* the live value right now (e.g. the model in use) — adds a
-     *  left accent marker so "selected to choose" and "currently in effect" read apart. */
+    /** The row that is live now; its label turns the accent ink, semibold. */
     current?: boolean;
     /** Dims and blocks pointer interaction; sets `aria-disabled` for assistive tech. */
     disabled?: boolean;
@@ -40,8 +40,8 @@ export interface ListRowProps extends HTMLAttributes<HTMLDivElement> {
 /**
  * One row in a {@link List}. Owns the single selected / hover / current ruleset
  * shared by every list surface (DESIGN.md §4 No-Surprise: feedback is color and
- * border only). Hover fills with `--bg-tertiary`; `selected` adds the hard accent
- * ring + faint accent fill; `current` adds a left accent marker. Caveat voice.
+ * border only). Hover fills with `--bg-tertiary`; `selected` adds an accent
+ * outline on keyboard focus; `current` sets the label in the accent ink.
  */
 export function ListRow({
     selected = false,
@@ -50,6 +50,7 @@ export function ListRow({
     actions,
     className,
     children,
+    title,
     ...rest
 }: ListRowProps) {
     const classes = [
@@ -62,16 +63,19 @@ export function ListRow({
         .filter(Boolean)
         .join(' ');
 
+    // A `title` is said through the one hint system, never as a native tooltip.
     return (
-        <div
-            className={classes}
-            aria-disabled={disabled || undefined}
-            aria-selected={selected || undefined}
-            aria-current={current || undefined}
-            {...rest}
-        >
-            <span className="oj-list-row__body">{children}</span>
-            {actions != null && <span className="oj-list-row__actions">{actions}</span>}
-        </div>
+        <Hint hint={title}>
+            <div
+                className={classes}
+                aria-disabled={disabled || undefined}
+                aria-selected={selected || undefined}
+                aria-current={current || undefined}
+                {...rest}
+            >
+                <span className="oj-list-row__body">{children}</span>
+                {actions != null && <span className="oj-list-row__actions">{actions}</span>}
+            </div>
+        </Hint>
     );
 }

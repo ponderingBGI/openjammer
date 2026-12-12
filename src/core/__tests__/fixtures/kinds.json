@@ -1,0 +1,3946 @@
+[
+  {
+    "id": "audio.click",
+    "dir": "core/kinds/audio.click",
+    "in": [
+      {
+        "name": "click",
+        "flow": "event",
+        "type": "trigger",
+        "from": "ctl.transport.click"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "accent",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 1,
+        "max": 8,
+        "unit": "x"
+      },
+      {
+        "name": "pitch",
+        "flow": "value",
+        "type": "number",
+        "default": 1000,
+        "min": 100,
+        "max": 8000,
+        "unit": "Hz"
+      },
+      {
+        "name": "length",
+        "flow": "value",
+        "type": "number",
+        "default": 0.03,
+        "min": 0.002,
+        "max": 0.5,
+        "unit": "s"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.convolution",
+    "dir": "core/kinds/audio.convolution",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "impulse",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      },
+      {
+        "name": "mix",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
+      },
+      {
+        "name": "length",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "unit": "s",
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.delay",
+    "dir": "core/kinds/audio.delay",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "time",
+        "flow": "value",
+        "type": "number",
+        "default": 0.25,
+        "min": 0.001,
+        "max": 2,
+        "unit": "s"
+      },
+      {
+        "name": "feedback",
+        "flow": "value",
+        "type": "number",
+        "default": 0.4,
+        "min": 0,
+        "max": 0.9
+      },
+      {
+        "name": "mix",
+        "flow": "value",
+        "type": "number",
+        "default": 0.3,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.distortion",
+    "dir": "core/kinds/audio.distortion",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "drive",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.envelope",
+    "dir": "core/kinds/audio.envelope",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0.005,
+        "min": 0.0005,
+        "max": 1,
+        "unit": "s"
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 0.12,
+        "min": 0.005,
+        "max": 5,
+        "unit": "s"
+      }
+    ],
+    "out": [
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.filter",
+    "dir": "core/kinds/audio.filter",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "mode",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 3
+      },
+      {
+        "name": "cutoff",
+        "flow": "value",
+        "type": "number",
+        "default": 1000,
+        "min": 20,
+        "max": 20000,
+        "unit": "Hz"
+      },
+      {
+        "name": "resonance",
+        "flow": "value",
+        "type": "number",
+        "default": 0.707,
+        "min": 0.1,
+        "max": 20,
+        "unit": "Q"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.gain",
+    "dir": "core/kinds/audio.gain",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "gain",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      },
+      {
+        "name": "glide",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "unit": "s"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.in",
+    "dir": null,
+    "in": [
+      {
+        "name": "channel",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 1,
+        "max": 64
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      },
+      {
+        "name": "stereo",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "zero"
+      },
+      {
+        "name": "peak",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "rms",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.limiter",
+    "dir": "core/kinds/audio.limiter",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "ceiling",
+        "flow": "value",
+        "type": "number",
+        "default": 0.999,
+        "min": 0.01,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.looper",
+    "dir": "core/kinds/audio.looper",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "record",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "play",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "stop",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "pause",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "clear",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "undo",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "beat",
+        "flow": "event",
+        "type": "trigger",
+        "from": "ctl.transport.beat"
+      },
+      {
+        "name": "length",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 60,
+        "unit": "s"
+      },
+      {
+        "name": "wet",
+        "flow": "value",
+        "type": "number",
+        "default": 0.9,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "dry",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute1",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute2",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute3",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute4",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute5",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute6",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute7",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mute8",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
+      },
+      {
+        "name": "state",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "layers",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "position",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "loop",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "unit": "s",
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.lowpass",
+    "dir": "core/kinds/audio.lowpass",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ]
+      },
+      {
+        "name": "cutoff",
+        "flow": "value",
+        "type": "number",
+        "default": 1000,
+        "min": 20,
+        "max": 20000,
+        "unit": "Hz"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.mix",
+    "dir": "core/kinds/audio.mix",
+    "in": [
+      {
+        "name": "a",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ]
+      },
+      {
+        "name": "b",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.mono",
+    "dir": "core/kinds/audio.mono",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "converts": [
+      "audio",
+      "2",
+      "1"
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.multiply",
+    "dir": "core/kinds/audio.multiply",
+    "in": [
+      {
+        "name": "a",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ]
+      },
+      {
+        "name": "b",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.out",
+    "dir": null,
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "volume",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      },
+      {
+        "name": "mute",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "peak_left",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "peak_right",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "rms_left",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "rms_right",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.pan",
+    "dir": "core/kinds/audio.pan",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "pan",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.pluck",
+    "dir": "core/kinds/audio.pluck",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "decay",
+        "flow": "value",
+        "type": "number",
+        "default": 0.4,
+        "min": 0.005,
+        "max": 10,
+        "unit": "s"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.poly",
+    "dir": "core/kinds/audio.poly",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1
+      },
+      {
+        "name": "range",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 24,
+        "unit": "semitones"
+      },
+      {
+        "name": "sustain",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0.005,
+        "min": 0.001,
+        "max": 5,
+        "unit": "s"
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 0.2,
+        "min": 0.001,
+        "max": 10,
+        "unit": "s"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.3,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.recorder",
+    "dir": null,
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "start",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "stop",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "gate",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "seconds",
+        "flow": "value",
+        "type": "number",
+        "default": 60,
+        "min": 0.1,
+        "max": 600,
+        "unit": "s"
+      }
+    ],
+    "out": [
+      {
+        "name": "take",
+        "flow": "value",
+        "type": "bytes",
+        "default": null,
+        "fail": "hold"
+      },
+      {
+        "name": "recording",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "length",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "unit": "s",
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.reverb",
+    "dir": "core/kinds/audio.reverb",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "size",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "damping",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "mix",
+        "flow": "value",
+        "type": "number",
+        "default": 0.3,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.sample",
+    "dir": "core/kinds/audio.sample",
+    "in": [
+      {
+        "name": "sample",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "play",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "speed",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.0625,
+        "max": 16,
+        "unit": "x"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2",
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.sampler",
+    "dir": "core/kinds/audio.sampler",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "zone1",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "root1",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "zone2",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "root2",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "zone3",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "root3",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "zone4",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "root4",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "zone5",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "root5",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "zone6",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "root6",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "zone7",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "root7",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "zone8",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "root8",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "loop",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "loop_start",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "loop_end",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0.005,
+        "min": 0,
+        "max": 10,
+        "unit": "s"
+      },
+      {
+        "name": "decay",
+        "flow": "value",
+        "type": "number",
+        "default": 0.08,
+        "min": 0,
+        "max": 10,
+        "unit": "s"
+      },
+      {
+        "name": "sustain",
+        "flow": "value",
+        "type": "number",
+        "default": 0.7,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 0.12,
+        "min": 0,
+        "max": 10,
+        "unit": "s"
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1
+      },
+      {
+        "name": "range",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 24,
+        "unit": "semitones"
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.8,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2",
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.saw",
+    "dir": "core/kinds/audio.saw",
+    "in": [
+      {
+        "name": "freq",
+        "flow": "value",
+        "type": "number",
+        "default": 220,
+        "min": 20,
+        "max": 20000,
+        "unit": "Hz"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.sine",
+    "dir": "core/kinds/audio.sine",
+    "in": [
+      {
+        "name": "freq",
+        "flow": "value",
+        "type": "number",
+        "default": 440,
+        "min": 0.01,
+        "max": 20000,
+        "unit": "Hz"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.soundfont",
+    "dir": "core/kinds/audio.soundfont",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "font",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "bank",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 128
+      },
+      {
+        "name": "preset",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 127
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1
+      },
+      {
+        "name": "range",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 24,
+        "unit": "semitones"
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2",
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "memory": 1024,
+    "shipped": true
+  },
+  {
+    "id": "audio.string",
+    "dir": "core/kinds/audio.string",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones"
+      },
+      {
+        "name": "damping",
+        "flow": "value",
+        "type": "number",
+        "default": 0.999,
+        "min": 0.99,
+        "max": 1
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0.001,
+        "min": 0,
+        "max": 1,
+        "unit": "s"
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 0.01,
+        "min": 0,
+        "max": 2,
+        "unit": "s"
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.subtract",
+    "dir": "core/kinds/audio.subtract",
+    "in": [
+      {
+        "name": "a",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ]
+      },
+      {
+        "name": "b",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.sweep",
+    "dir": "core/kinds/audio.sweep",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "lp.audio"
+        ]
+      },
+      {
+        "name": "rate",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0.001,
+        "max": 100,
+        "unit": "Hz",
+        "inside": [
+          "lfo.rate"
+        ]
+      },
+      {
+        "name": "low",
+        "flow": "value",
+        "type": "number",
+        "default": 200,
+        "min": 20,
+        "max": 20000,
+        "unit": "Hz",
+        "inside": [
+          "span.low"
+        ]
+      },
+      {
+        "name": "high",
+        "flow": "value",
+        "type": "number",
+        "default": 2400,
+        "min": 20,
+        "max": 20000,
+        "unit": "Hz",
+        "inside": [
+          "span.high"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "lp.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true
+  },
+  {
+    "id": "audio.voice",
+    "dir": "core/kinds/audio.voice",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "family",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 15
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones"
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0.005,
+        "min": 0,
+        "max": 10,
+        "unit": "s"
+      },
+      {
+        "name": "decay",
+        "flow": "value",
+        "type": "number",
+        "default": 0.08,
+        "min": 0,
+        "max": 10,
+        "unit": "s"
+      },
+      {
+        "name": "sustain",
+        "flow": "value",
+        "type": "number",
+        "default": 0.7,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 0.12,
+        "min": 0,
+        "max": 10,
+        "unit": "s"
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1
+      },
+      {
+        "name": "range",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 24,
+        "unit": "semitones"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.8,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.widen",
+    "dir": "core/kinds/audio.widen",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "bypass"
+      }
+    ],
+    "converts": [
+      "audio",
+      "1",
+      "2"
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.width",
+    "dir": "core/kinds/audio.width",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ]
+      },
+      {
+        "name": "width",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "colour.hsv",
+    "dir": "core/kinds/colour.hsv",
+    "in": [
+      {
+        "name": "hue",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "saturation",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "value",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0
+      },
+      {
+        "name": "alpha",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "colour",
+        "flow": "value",
+        "type": "colour",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "colour.mix",
+    "dir": "core/kinds/colour.mix",
+    "in": [
+      {
+        "name": "a",
+        "flow": "value",
+        "type": "colour",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "b",
+        "flow": "value",
+        "type": "colour",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "mix",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "colour",
+        "flow": "value",
+        "type": "colour",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "colour.split",
+    "dir": "core/kinds/colour.split",
+    "in": [
+      {
+        "name": "colour",
+        "flow": "value",
+        "type": "colour",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "red",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "green",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "blue",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "alpha",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "ctl.add",
+    "dir": "core/kinds/ctl.add",
+    "in": [
+      {
+        "name": "a",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      }
+    ],
+    "out": [
+      {
+        "name": "value",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "ctl.lfo",
+    "dir": "core/kinds/ctl.lfo",
+    "in": [
+      {
+        "name": "rate",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.001,
+        "max": 100,
+        "unit": "Hz"
+      }
+    ],
+    "out": [
+      {
+        "name": "value",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "ctl.multiply",
+    "dir": "core/kinds/ctl.multiply",
+    "in": [
+      {
+        "name": "a",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b",
+        "flow": "value",
+        "type": "number",
+        "default": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "value",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "ctl.print",
+    "dir": null,
+    "in": [
+      {
+        "name": "rate",
+        "flow": "value",
+        "type": "number",
+        "default": 10,
+        "min": 1,
+        "max": 1000,
+        "unit": "Hz"
+      },
+      {
+        "name": "text",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      }
+    ],
+    "out": [],
+    "clock": "own",
+    "shipped": true
+  },
+  {
+    "id": "ctl.probe",
+    "dir": null,
+    "in": [
+      {
+        "name": "rate",
+        "flow": "value",
+        "type": "number",
+        "default": 50,
+        "min": 1,
+        "max": 1000,
+        "unit": "Hz"
+      },
+      {
+        "name": "a",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "c",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "d",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      }
+    ],
+    "out": [],
+    "clock": "own",
+    "shipped": true
+  },
+  {
+    "id": "ctl.pulse",
+    "dir": "core/kinds/ctl.pulse",
+    "in": [
+      {
+        "name": "rate",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0.01,
+        "max": 1000,
+        "unit": "Hz"
+      }
+    ],
+    "out": [
+      {
+        "name": "tick",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "ctl.scale",
+    "dir": "core/kinds/ctl.scale",
+    "in": [
+      {
+        "name": "value",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "low",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "high",
+        "flow": "value",
+        "type": "number",
+        "default": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "value",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "ctl.subtract",
+    "dir": "core/kinds/ctl.subtract",
+    "in": [
+      {
+        "name": "a",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "b",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      }
+    ],
+    "out": [
+      {
+        "name": "value",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "ctl.transport",
+    "dir": null,
+    "in": [
+      {
+        "name": "play",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "pause",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "stop",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "seek",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "bpm",
+        "flow": "value",
+        "type": "number",
+        "default": 120,
+        "min": 10,
+        "max": 999,
+        "unit": "BPM"
+      },
+      {
+        "name": "ramp",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1024,
+        "unit": "beats"
+      },
+      {
+        "name": "per_bar",
+        "flow": "value",
+        "type": "number",
+        "default": 4,
+        "min": 1,
+        "max": 64
+      },
+      {
+        "name": "unit",
+        "flow": "value",
+        "type": "number",
+        "default": 4,
+        "min": 1,
+        "max": 64
+      },
+      {
+        "name": "count_in",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 16,
+        "unit": "bars"
+      },
+      {
+        "name": "loop",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "loop_from",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1000000,
+        "unit": "beats"
+      },
+      {
+        "name": "loop_to",
+        "flow": "value",
+        "type": "number",
+        "default": 4,
+        "min": 0,
+        "max": 1000000,
+        "unit": "beats"
+      },
+      {
+        "name": "autoplay",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "map",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      }
+    ],
+    "out": [
+      {
+        "name": "beat",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      },
+      {
+        "name": "bar",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      },
+      {
+        "name": "click",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      },
+      {
+        "name": "playing",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "counting",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "position",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "bpm",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "bar_number",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "beat_number",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "phase",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "keys.in",
+    "dir": null,
+    "in": [
+      {
+        "name": "channel",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 16
+      },
+      {
+        "name": "cc",
+        "flow": "value",
+        "type": "number",
+        "default": 74,
+        "min": 0,
+        "max": 127
+      }
+    ],
+    "out": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "wheel",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "sustain",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "control",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "row1",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      },
+      {
+        "name": "row2",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      },
+      {
+        "name": "row3",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "midi.in",
+    "dir": null,
+    "in": [
+      {
+        "name": "device",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 64
+      },
+      {
+        "name": "channel",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 16
+      },
+      {
+        "name": "cc",
+        "flow": "value",
+        "type": "number",
+        "default": 74,
+        "min": 0,
+        "max": 127
+      },
+      {
+        "name": "name",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "map",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      }
+    ],
+    "out": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "wheel",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "sustain",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "control",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "k1",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "k2",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "k3",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "k4",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "k5",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "k6",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "k7",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "k8",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "f1",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "f2",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "f3",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "f4",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "p1",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "p2",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "p3",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "p4",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "p5",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "p6",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "p7",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "p8",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "note.steps",
+    "dir": "core/kinds/note.steps",
+    "in": [
+      {
+        "name": "step",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
+        "name": "s1",
+        "flow": "value",
+        "type": "number",
+        "default": 60,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "s2",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "s3",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "s4",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "s5",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "s6",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "s7",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "s8",
+        "flow": "value",
+        "type": "number",
+        "default": -1,
+        "min": -1,
+        "max": 127
+      },
+      {
+        "name": "length",
+        "flow": "value",
+        "type": "number",
+        "default": 8,
+        "min": 1,
+        "max": 8
+      },
+      {
+        "name": "velocity",
+        "flow": "value",
+        "type": "number",
+        "default": 0.8,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "picture.average",
+    "dir": "core/kinds/picture.average",
+    "in": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "colour",
+        "flow": "value",
+        "type": "colour",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fail": "hold"
+      },
+      {
+        "name": "brightness",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "picture.banana",
+    "dir": "core/kinds/picture.banana",
+    "in": [
+      {
+        "name": "prompt",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "image",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image2",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image3",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image4",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "shape",
+        "flow": "value",
+        "type": "text",
+        "default": "square"
+      },
+      {
+        "name": "take",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 16777215
+      },
+      {
+        "name": "model",
+        "flow": "value",
+        "type": "text",
+        "default": "gemini-4-neon-low"
+      },
+      {
+        "name": "wait",
+        "flow": "value",
+        "type": "number",
+        "default": 300,
+        "min": 1,
+        "max": 590,
+        "unit": "s"
+      }
+    ],
+    "out": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ],
+        "fail": "hold"
+      },
+      {
+        "name": "said",
+        "flow": "value",
+        "type": "text",
+        "default": "",
+        "fail": "hold"
+      },
+      {
+        "name": "busy",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "fail": "zero"
+      },
+      {
+        "name": "progress",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "fail": "zero"
+      }
+    ],
+    "clock": "job",
+    "sends": [
+      "google"
+    ],
+    "costs": "attempt",
+    "worker": "python3 -B -E -s worker.py",
+    "needs": [
+      "net",
+      "program agy",
+      "files read ~/.gemini/antigravity-cli/antigravity-oauth-token",
+      "env OJ_AGY"
+    ],
+    "allowed": false,
+    "shipped": true
+  },
+  {
+    "id": "picture.blend",
+    "dir": "core/kinds/picture.blend",
+    "in": [
+      {
+        "name": "a",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "b",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "mix",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ],
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "picture.codex",
+    "dir": "core/kinds/picture.codex",
+    "in": [
+      {
+        "name": "prompt",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "image",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image2",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image3",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image4",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "shape",
+        "flow": "value",
+        "type": "text",
+        "default": "square"
+      },
+      {
+        "name": "take",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 16777215
+      },
+      {
+        "name": "model",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "wait",
+        "flow": "value",
+        "type": "number",
+        "default": 300,
+        "min": 1,
+        "max": 590,
+        "unit": "s"
+      }
+    ],
+    "out": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ],
+        "fail": "hold"
+      },
+      {
+        "name": "said",
+        "flow": "value",
+        "type": "text",
+        "default": "",
+        "fail": "hold"
+      },
+      {
+        "name": "busy",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "fail": "zero"
+      },
+      {
+        "name": "progress",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "fail": "zero"
+      }
+    ],
+    "clock": "job",
+    "sends": [
+      "openai"
+    ],
+    "costs": "attempt",
+    "worker": "python3 -B -E -s worker.py",
+    "needs": [
+      "net",
+      "program codex",
+      "files write ~/.codex",
+      "env OJ_CODEX"
+    ],
+    "allowed": false,
+    "shipped": true
+  },
+  {
+    "id": "picture.comfyui",
+    "dir": "core/kinds/picture.comfyui",
+    "in": [
+      {
+        "name": "prompt",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "image",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image2",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image3",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image4",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "shape",
+        "flow": "value",
+        "type": "text",
+        "default": "square"
+      },
+      {
+        "name": "take",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 16777215
+      },
+      {
+        "name": "negative",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "checkpoint",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "steps",
+        "flow": "value",
+        "type": "number",
+        "default": 20,
+        "min": 1,
+        "max": 150
+      },
+      {
+        "name": "cfg",
+        "flow": "value",
+        "type": "number",
+        "default": 7,
+        "min": 0,
+        "max": 30
+      },
+      {
+        "name": "strength",
+        "flow": "value",
+        "type": "number",
+        "default": 0.6,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "workflow",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "server",
+        "flow": "value",
+        "type": "text",
+        "default": "127.0.0.1:8188"
+      },
+      {
+        "name": "wait",
+        "flow": "value",
+        "type": "number",
+        "default": 600,
+        "min": 1,
+        "max": 3500,
+        "unit": "s"
+      },
+      {
+        "name": "size",
+        "flow": "value",
+        "type": "number",
+        "default": 512,
+        "min": 64,
+        "max": 4096,
+        "unit": "px"
+      },
+      {
+        "name": "width",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 4096,
+        "unit": "px"
+      },
+      {
+        "name": "height",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 4096,
+        "unit": "px"
+      },
+      {
+        "name": "seed",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 16777215
+      }
+    ],
+    "out": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ],
+        "fail": "hold"
+      },
+      {
+        "name": "said",
+        "flow": "value",
+        "type": "text",
+        "default": "",
+        "fail": "hold"
+      },
+      {
+        "name": "busy",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "fail": "zero"
+      },
+      {
+        "name": "progress",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "fail": "zero"
+      }
+    ],
+    "clock": "job",
+    "time": 3600,
+    "sends": [
+      "comfyui"
+    ],
+    "costs": "attempt",
+    "worker": "python3 -B -E -s worker.py",
+    "needs": [
+      "net"
+    ],
+    "allowed": false,
+    "workflows": {
+      "img2img": [
+        "cfg",
+        "checkpoint",
+        "image",
+        "negative",
+        "prompt",
+        "seed",
+        "steps",
+        "strength"
+      ],
+      "txt2img": [
+        "cfg",
+        "checkpoint",
+        "height",
+        "negative",
+        "prompt",
+        "seed",
+        "steps",
+        "width"
+      ]
+    },
+    "shipped": true
+  },
+  {
+    "id": "picture.file",
+    "dir": null,
+    "in": [
+      {
+        "name": "file",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      }
+    ],
+    "out": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ],
+        "fail": "hold"
+      },
+      {
+        "name": "said",
+        "flow": "value",
+        "type": "text",
+        "default": "",
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "picture.fill",
+    "dir": "core/kinds/picture.fill",
+    "in": [
+      {
+        "name": "colour",
+        "flow": "value",
+        "type": "colour",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "to",
+        "flow": "value",
+        "type": "colour",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "width",
+        "flow": "value",
+        "type": "number",
+        "default": 64,
+        "min": 1,
+        "max": 4096,
+        "unit": "px"
+      },
+      {
+        "name": "height",
+        "flow": "value",
+        "type": "number",
+        "default": 64,
+        "min": 1,
+        "max": 4096,
+        "unit": "px"
+      },
+      {
+        "name": "blend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ],
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "picture.openai",
+    "dir": "core/kinds/picture.openai",
+    "in": [
+      {
+        "name": "prompt",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "image",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image2",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image3",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "image4",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "shape",
+        "flow": "value",
+        "type": "text",
+        "default": "square"
+      },
+      {
+        "name": "take",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 16777215
+      },
+      {
+        "name": "model",
+        "flow": "value",
+        "type": "text",
+        "default": "gpt-image-2"
+      },
+      {
+        "name": "url",
+        "flow": "value",
+        "type": "text",
+        "default": "https://api.openai.com/v1"
+      },
+      {
+        "name": "wait",
+        "flow": "value",
+        "type": "number",
+        "default": 300,
+        "min": 1,
+        "max": 590,
+        "unit": "s"
+      },
+      {
+        "name": "width",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 4096,
+        "unit": "px"
+      },
+      {
+        "name": "height",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 4096,
+        "unit": "px"
+      }
+    ],
+    "out": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ],
+        "fail": "hold"
+      },
+      {
+        "name": "said",
+        "flow": "value",
+        "type": "text",
+        "default": "",
+        "fail": "hold"
+      },
+      {
+        "name": "busy",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "fail": "zero"
+      },
+      {
+        "name": "progress",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "fail": "zero"
+      }
+    ],
+    "clock": "job",
+    "sends": [
+      "openai"
+    ],
+    "costs": "attempt",
+    "worker": "python3 -B -E -s worker.py",
+    "needs": [
+      "net",
+      "env OPENAI_API_KEY",
+      "env OJ_IMAGES_KEY",
+      "env OJ_IMAGES_URL"
+    ],
+    "allowed": false,
+    "shipped": true
+  },
+  {
+    "id": "picture.out",
+    "dir": null,
+    "in": [
+      {
+        "name": "rate",
+        "flow": "value",
+        "type": "number",
+        "default": 30,
+        "min": 1,
+        "max": 240,
+        "unit": "Hz"
+      },
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      }
+    ],
+    "out": [],
+    "clock": "own",
+    "shipped": true
+  },
+  {
+    "id": "picture.plasma",
+    "dir": "core/kinds/picture.plasma",
+    "in": [
+      {
+        "name": "seed",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 9999
+      },
+      {
+        "name": "width",
+        "flow": "value",
+        "type": "number",
+        "default": 256,
+        "min": 1,
+        "max": 4096,
+        "unit": "px"
+      },
+      {
+        "name": "height",
+        "flow": "value",
+        "type": "number",
+        "default": 256,
+        "min": 1,
+        "max": 4096,
+        "unit": "px"
+      },
+      {
+        "name": "size",
+        "flow": "value",
+        "type": "number",
+        "default": 3,
+        "min": 0.1,
+        "max": 64
+      },
+      {
+        "name": "low",
+        "flow": "value",
+        "type": "colour",
+        "default": [
+          0,
+          0,
+          0.2,
+          1
+        ]
+      },
+      {
+        "name": "high",
+        "flow": "value",
+        "type": "colour",
+        "default": [
+          1,
+          0.6,
+          0.1,
+          1
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ],
+        "fail": "hold"
+      },
+      {
+        "name": "busy",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "fail": "zero"
+      },
+      {
+        "name": "progress",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "fail": "zero"
+      }
+    ],
+    "clock": "job",
+    "shipped": true
+  },
+  {
+    "id": "text.join",
+    "dir": "core/kinds/text.join",
+    "in": [
+      {
+        "name": "a",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "b",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "between",
+        "flow": "value",
+        "type": "text",
+        "default": " "
+      }
+    ],
+    "out": [
+      {
+        "name": "text",
+        "flow": "value",
+        "type": "text",
+        "default": "",
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "text.number",
+    "dir": "core/kinds/text.number",
+    "in": [
+      {
+        "name": "value",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      },
+      {
+        "name": "digits",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 6
+      }
+    ],
+    "out": [
+      {
+        "name": "text",
+        "flow": "value",
+        "type": "text",
+        "default": "",
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "timeline.track",
+    "dir": null,
+    "in": [
+      {
+        "name": "clock",
+        "flow": "event",
+        "type": "trigger",
+        "from": "ctl.transport.beat"
+      },
+      {
+        "name": "input",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "arm",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      },
+      {
+        "name": "recording",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "start",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      },
+      {
+        "name": "stop",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      },
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "zero"
+      },
+      {
+        "name": "gain",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "pan",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "muted",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true
+  }
+]

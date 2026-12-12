@@ -3,33 +3,30 @@
  *
  * Two halves:
  *   • {@link gatherDiagnostics} captures a fail-CLOSED ALLOWLIST of known-safe
- *     environment facts — version, channel, executor, isolation, platform, UA.
- *     It never reads device labels, LAN peers, file paths, or AI prompts, so the
- *     snapshot cannot leak by construction.
- *   • {@link buildIssueReport} (PURE) renders the snapshot + a tail of the DevLog
- *     into a redacted markdown body and a pre-filled `issues/new` URL. EVERY piece
- *     of free-form text (the user's description, log messages + fields) is run
- *     through {@link redactText} / {@link redactValue} first.
+ *     environment facts — version, channel, executor, isolation, platform, UA —
+ *     for Audio health and the AI agent.
+ *   • {@link buildIssueReport} (PURE) puts the title, the person's words and
+ *     the parts they kept (`reportParts.ts`) into one markdown body and a
+ *     pre-filled `issues/new` URL. Every line is cleaned
+ *     ({@link cleanReportText}).
  *
- * The caller (the IssueReporter modal) shows the user the FULL rendered body
- * before anything is sent — nothing is transmitted automatically.
+ * The caller (the IssueReporter modal) shows the user the exact body before
+ * anything is sent — nothing is transmitted automatically.
  */
 
-import type { LogEntry } from '../store/logStore';
-import { redactText, redactValue } from './redact';
+import { cleanReportText, type KnownPrivate, type ReportPart } from './reportParts';
 
 /** The canonical issues repo (mirrors package.json `repository`). */
 const ISSUES_REPO = 'PonderingBGI/openjammer';
 
-/** Recent log entries attached by default. */
-export const DEFAULT_LOG_TAIL = 80;
-
 /**
- * GitHub rejects/truncates very long `issues/new` URLs, so the pre-filled URL
- * carries at most this many characters of body; the modal's "Copy full report"
- * always has the complete text.
+ * The longest `issues/new` link sent. GitHub refuses links much longer than
+ * 8 KB; a longer report goes by the clipboard instead.
  */
-const URL_BODY_BUDGET = 6000;
+export const MAX_ISSUE_URL = 8000;
+
+/** The body of the issue opened when the report is too long for its link. */
+export const PASTE_BODY = '_Paste the report here._';
 
 /** The fail-closed allowlist of environment facts attached to a report. */
 export interface DiagnosticSnapshot {
@@ -69,88 +66,59 @@ export function gatherDiagnostics(): DiagnosticSnapshot {
     };
 }
 
-/** Render one log entry as a single redacted line for the report's log block. */
-function formatLogEntry(e: LogEntry): string {
-    const ts = new Date(e.ts).toISOString().slice(11, 23); // HH:MM:SS.mmm
-    const msg = redactText(e.message);
-    const fields =
-        e.fields !== undefined ? ` ${redactText(JSON.stringify(redactValue(e.fields)))}` : '';
-    const corr = e.corr !== undefined ? ` #${e.corr}` : '';
-    return `${ts} ${e.level.padEnd(5)} ${e.scope}: ${msg}${fields}${corr}`;
+export interface IssueReportInput {
+    /** Issue title (cleaned too). */
+    title: string;
+    /** The person's own words (cleaned too). */
+    whatHappened: string;
+    /** The parts the person kept, in order. */
+    parts: readonly ReportPart[];
+    /** What must not reach the report (the patch's path and name). */
+    known?: KnownPrivate;
 }
 
-export interface IssueReportInput {
-    /** Issue title (also redacted defensively). */
-    title: string;
-    /** The user's free-form description (redacted defensively). */
-    whatHappened: string;
-    /** The captured environment snapshot. */
-    snapshot: DiagnosticSnapshot;
-    /** The full DevLog ring; the tail is taken from the end. */
-    logs: readonly LogEntry[];
-    /** How many trailing log entries to include (default {@link DEFAULT_LOG_TAIL}). */
-    logTailCount?: number;
-}
+/** The longest title sent; GitHub keeps 256 characters of a title. */
+export const MAX_TITLE = 256;
 
 export interface IssueReport {
-    /** Redacted title. */
+    /** Cleaned title. */
     title: string;
-    /** The FULL redacted markdown body (shown to the user + "Copy full report"). */
+    /** The whole body: what the preview shows, Copy copies and Send sends. */
     body: string;
-    /** Pre-filled `issues/new` URL (body truncated to stay under the length cap). */
+    /**
+     * The `issues/new` link Send opens: with the whole body, or, when that is
+     * longer than {@link MAX_ISSUE_URL}, with {@link PASTE_BODY} for the body
+     * Send puts on the clipboard.
+     */
     url: string;
-    /** Whether the URL body was truncated relative to {@link IssueReport.body}. */
-    truncated: boolean;
+    /** True when the body is too long for the link and goes by the clipboard. */
+    long: boolean;
+}
+
+/** The first `units` UTF-16 units of `text`, never ending inside a character (an emoji's surrogate pair). */
+function cutWhole(text: string, units: number): string {
+    const cut = text.slice(0, units);
+    return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
 }
 
 /**
- * Build the redacted issue body + a pre-filled GitHub `issues/new` URL. PURE: all
- * inputs are passed in (no globals), so it is fully unit-testable.
+ * Build the issue body and its `issues/new` link. PURE: all inputs are passed
+ * in (no globals), so it is fully unit-testable.
  */
 export function buildIssueReport(input: IssueReportInput): IssueReport {
-    const { snapshot, logs } = input;
-    const title = redactText(input.title.trim() || 'OpenJammer issue report');
-    const n = input.logTailCount ?? DEFAULT_LOG_TAIL;
-    const tail = logs.slice(-n);
-    const logBlock = tail.length ? tail.map(formatLogEntry).join('\n') : '(no log entries captured)';
-
-    const env = [
-        `- OpenJammer: ${snapshot.version} (${snapshot.channel})`,
-        `- Executor: ${snapshot.executor}`,
-        `- Cross-origin isolated: ${snapshot.crossOriginIsolated}`,
-        `- Platform: ${snapshot.platform}`,
-        `- User agent: ${redactText(snapshot.userAgent)}`,
-    ].join('\n');
-
-    const whatBlock = redactText(
-        input.whatHappened.trim() || '_(describe what happened and the steps to reproduce)_',
-    );
-
+    const cleanTitle = cleanReportText(input.title.trim() || 'OpenJammer issue report', input.known);
+    const title = cleanTitle.length > MAX_TITLE ? `${cutWhole(cleanTitle, MAX_TITLE - 1)}…` : cleanTitle;
+    const what = cleanReportText(input.whatHappened.trim() || '_(describe what happened and the steps to reproduce)_', input.known);
     const body = [
         '## What happened',
-        whatBlock,
+        what,
         '',
-        '## Environment',
-        env,
-        '',
-        `## Recent logs (redacted, last ${tail.length})`,
-        '```',
-        logBlock,
-        '```',
-        '',
-        '<sub>Generated by OpenJammer’s in-app reporter. Secrets, home-directory paths, and LAN addresses are redacted automatically — please review before posting.</sub>',
+        ...input.parts.flatMap((part) => [`## ${part.name}`, ...part.lines, '']),
+        '<sub>From OpenJammer’s reporter. Home paths start at ~; keys, tokens and LAN addresses are left out.</sub>',
     ].join('\n');
-
-    let urlBody = body;
-    let truncated = false;
-    if (urlBody.length > URL_BODY_BUDGET) {
-        urlBody =
-            `${urlBody.slice(0, URL_BODY_BUDGET)}\n…\n` +
-            '_(log tail truncated for the URL — use “Copy full report” to paste everything)_';
-        truncated = true;
-    }
-
-    return { title, body, url: githubIssueUrl(title, urlBody), truncated };
+    const full = githubIssueUrl(title, body);
+    const long = full.length > MAX_ISSUE_URL;
+    return { title, body, url: long ? githubIssueUrl(title, PASTE_BODY) : full, long };
 }
 
 /** Build a pre-filled GitHub `issues/new` URL with the given title + body. */

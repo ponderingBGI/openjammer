@@ -24,7 +24,15 @@ const JsonRecord = Type.Object({}, { additionalProperties: true });
 const EmptyArgs = Type.Object({});
 const PlanObject = Type.Object({}, { additionalProperties: true });
 
-async function forward(name: string, args: JsonObject): Promise<unknown> {
+/**
+ * The key the call's id rides under in the args (`BRIDGE_CALL_ID` in
+ * `src/ai/bridgeListener.ts`, which takes it out again): the host passes only
+ * name and args through, and on the core the page pairs the bridge request
+ * with the streamed call of the same id.
+ */
+const CALL_ID_KEY = '__ojCallId';
+
+async function forward(name: string, args: JsonObject, callId?: string): Promise<unknown> {
     const env = (globalThis as any).process?.env ?? {};
     const addr: string | undefined = env.OJ_BRIDGE_ADDR;
     const token: string = env.OJ_BRIDGE_TOKEN ?? '';
@@ -45,7 +53,8 @@ async function forward(name: string, args: JsonObject): Promise<unknown> {
 
     return await new Promise((resolve, reject) => {
         const sock = net.connect({ host, port }, () => {
-            sock.write(JSON.stringify({ token, name, args }) + '\n');
+            const sent = callId ? { ...args, [CALL_ID_KEY]: callId } : args;
+            sock.write(JSON.stringify({ token, name, args: sent }) + '\n');
         });
 
         let settled = false;
@@ -72,7 +81,7 @@ async function forward(name: string, args: JsonObject): Promise<unknown> {
 
         timeout = setTimeout(() => {
             fail(new Error(`tool "${name}" timed out waiting for OpenJammer host bridge`));
-        }, 10_000);
+        }, name === 'export_song' ? 3_600_000 : 10_000);
 
         sock.setEncoding('utf8');
         let buf = '';
@@ -131,8 +140,8 @@ function registerGraphTool(
         promptSnippet: opts.promptSnippet,
         promptGuidelines: opts.promptGuidelines,
         parameters: opts.parameters as never,
-        async execute(_toolCallId: string, params: JsonObject) {
-            const data = await forward(opts.name, params ?? {});
+        async execute(toolCallId: string, params: JsonObject) {
+            const data = await forward(opts.name, params ?? {}, toolCallId);
             return {
                 content: [{ type: 'text', text: toolResultText(data) }],
                 details: { data },
@@ -203,12 +212,16 @@ export default function register(pi: ExtensionAPI): void {
     registerGraphTool(pi, {
         name: 'add_node',
         label: 'Add OpenJammer Node',
-        description: 'Add a node of the given registry type to the OpenJammer canvas.',
+        description:
+            'Add a node of the given registry type to the OpenJammer canvas. On the core (the new engine) ' +
+            '`type` is a kind id from list_node_types (e.g. audio.lowpass), `initialData` sets its inputs by ' +
+            'name, and `id` chooses the node id so later calls of the same batch_apply can wire it.',
         promptSnippet: 'Add an OpenJammer canvas node by registry type',        parameters: Type.Object({
             type: Type.String({ description: 'OpenJammer registry node type, e.g. keyboard, instrument, effect, speaker.' }),
             position: Type.Optional(Position),
             parentId: Type.Optional(Type.Union([Type.String(), Type.Null()])),
             initialData: Type.Optional(JsonRecord),
+            id: Type.Optional(Type.String({ description: 'On the core: the new node id (a letter, then letters, digits, _ and -).' })),
         }),
     });
 
@@ -223,7 +236,7 @@ export default function register(pi: ExtensionAPI): void {
     registerGraphTool(pi, {
         name: 'update_node_data',
         label: 'Update OpenJammer Node Data',
-        description: 'Shallow-merge data into an existing OpenJammer node.',
+        description: 'Shallow-merge data into an existing OpenJammer node. On the core the keys are input names and null takes a value away.',
         promptSnippet: 'Update settings/data on an OpenJammer canvas node',
         parameters: Type.Object({ nodeId: Type.String(), data: JsonRecord }),
     });
@@ -243,7 +256,7 @@ export default function register(pi: ExtensionAPI): void {
     registerGraphTool(pi, {
         name: 'remove_connection',
         label: 'Remove OpenJammer Connection',
-        description: 'Remove a connection from the OpenJammer canvas by id.',
+        description: 'Remove a connection from the OpenJammer canvas by id. On the core its id is the input it leads to (node.port).',
         promptSnippet: 'Remove an OpenJammer canvas cable by id',
         parameters: Type.Object({ connectionId: Type.String() }),
     });
@@ -337,7 +350,10 @@ export default function register(pi: ExtensionAPI): void {
             'metered / audio is stopped. Side-effect-free. The one live read that catches ' +
             'a node which wires correctly yet outputs silence — if it reads ~0, probe again.',
         promptSnippet: "Probe a node's live output level to tell a wired-but-silent node from a working one",
-        parameters: Type.Object({ nodeId: Type.String() }),
+        parameters: Type.Object({
+            nodeId: Type.String(),
+            port: Type.Optional(Type.String({ description: 'On the core: the number output to read; else the node\'s level, or the audio.out its sound reaches.' })),
+        }),
     });
 
     registerGraphTool(pi, {
@@ -369,7 +385,11 @@ export default function register(pi: ExtensionAPI): void {
     registerGraphTool(pi, {
         name: 'update_settings',
         label: 'Update OpenJammer Settings',
-        description: 'Apply an allowlisted, reversible OpenJammer settings patch.',
+        description:
+            'Apply an allowlisted, reversible OpenJammer settings patch. On the core the engine is moved while it ' +
+            'plays: outputDevice (a name get_settings lists), sampleRate, latencyMs, themeId, defaultVelocity; ' +
+            'inputDevice may only be "off" (opening a microphone is the person\'s choice). On the core a settings ' +
+            'change is NOT in the undo history: Ctrl+Z does not take it back; change it back with update_settings.',
         promptSnippet: 'Change safe OpenJammer settings to fix setup issues',
         parameters: Type.Object({ patch: JsonRecord }),
     });
@@ -379,7 +399,8 @@ export default function register(pi: ExtensionAPI): void {
         label: 'Read OpenJammer Song Timeline',
         description:
             'Read the OpenJammer SONG TIMELINE (the on-canvas DAW arrangement) as a ' +
-            'readable summary — tracks (by stable id), clips, notes (count + pitch range), ' +
+            'readable summary — tracks (by stable id), clips, addressable note details ' +
+            '(id/pitch/tick/duration/velocity, capped per clip), ' +
             'sections, tempo, and automation, all at bar.beat. Side-effect-free. ALWAYS ' +
             'read this before editing the timeline so you target real ids + know the ppq.',
         promptSnippet: 'Read the OpenJammer song timeline before authoring it',
@@ -387,11 +408,32 @@ export default function register(pi: ExtensionAPI): void {
     });
 
     registerGraphTool(pi, {
+        name: 'export_song',
+        label: 'Export OpenJammer Song',
+        description:
+            'Native-only: export the current arrangement with the same BounceSpec as the ' +
+            'Export dialog. Returns the final path, peak/clipping stats, frames, sample rate, and channels. ' +
+            'On the core the engine keeps the file beside the patch; outPath is not used there.',
+        promptSnippet: 'Export the current OpenJammer song to a native WAV or FLAC file',
+        parameters: Type.Object({
+            outPath: Type.String({ description: 'Absolute destination file path, including extension.' }),
+            sampleRate: Type.Union([Type.Literal(44100), Type.Literal(48000), Type.Literal(88200), Type.Literal(96000)]),
+            bitDepth: Type.Union([Type.Literal('16'), Type.Literal('24'), Type.Literal('32f')]),
+            format: Type.Union([Type.Literal('wav'), Type.Literal('flac')]),
+            tail: Type.Union([
+                Type.Object({ mode: Type.Literal('auto') }),
+                Type.Object({ mode: Type.Literal('fixed'), seconds: Type.Number({ minimum: 0 }) }),
+            ]),
+        }),
+    });
+
+    registerGraphTool(pi, {
         name: 'edit_timeline',
         label: 'Author OpenJammer Song Timeline',
         description:
             'Author the OpenJammer SONG TIMELINE with an ordered list of reversible ' +
-            '`verbs`, applied live and undoable with Ctrl+Z. Each verb is `{kind, ...}`. ' +
+            '`verbs` or shared higher-level `ops`, applied live and undoable with Ctrl+Z. ' +
+            'Operation names include armTrack, setClick, setCountIn, and record (start/stop), plus the timeline edit operations. Each verb is `{kind, ...}`. ' +
             'Times are PPQN ticks (read ppq + bar positions from describe_arrangement ' +
             'FIRST). Common verbs: {kind:"setTempo", tempoBpm}; {kind:"setTrackMute", ' +
             'trackId, mute}; {kind:"addClip", trackId, index, clip:{startTick, notes:' +
@@ -401,11 +443,98 @@ export default function register(pi: ExtensionAPI): void {
             '{kind:"removeClip"|"removeNote"|"removeTrack", ...Id}; {kind:"addSection", ' +
             'index, section:{name, startBar}}; {kind:"addAutomationLane", trackId, index, ' +
             'lane:{ref, param, points:[{tick,value}]}}; {kind:"setAutomationPoint", ' +
-            'laneId, point:{tick,value}}. Ids for ADDED entities are minted for you — omit them.',
+            'laneId, point:{tick,value}}; {kind:"setTrackGain",trackId,gainDb}; ' +
+            '{kind:"setTrackPan",trackId,pan}; {kind:"setAutomationLaneState",laneId,state:"Off"|"Play"}. Ids for ADDED entities are minted for you — omit them. ' +
+            'On the core (the new engine) track gain and pan, clip gain, envelopes and fades, and automation are refused: its song does not hold them yet.',
         promptSnippet:
             'Author the OpenJammer song timeline with reversible verbs (read describe_arrangement first)',
         parameters: Type.Object({
-            verbs: Type.Array(Type.Object({ kind: Type.String() }, { additionalProperties: true })),
+            verbs: Type.Optional(Type.Array(Type.Object({ kind: Type.String() }, { additionalProperties: true }))),
+            ops: Type.Optional(Type.Array(Type.Union([
+                Type.Object({ op: Type.Union([
+                    Type.Literal('moveClips'), Type.Literal('trimClip'), Type.Literal('splitAt'),
+                    Type.Literal('duplicateClips'), Type.Literal('deleteClips'), Type.Literal('setGrid'),
+                    Type.Literal('nudge'), Type.Literal('cutSelection'), Type.Literal('copySelection'),
+                    Type.Literal('paste'), Type.Literal('pasteRepeat'), Type.Literal('selectRange'),
+                    Type.Literal('deleteRange'), Type.Literal('slipClip'), Type.Literal('splitRange'),
+                    Type.Literal('duplicateRange'), Type.Literal('deleteTime'), Type.Literal('insertTime'),
+                    Type.Literal('moveNotes'), Type.Literal('copyNotes'), Type.Literal('resizeNotes'),
+                    Type.Literal('eraseNotes'),
+                ]) }, { additionalProperties: true }),
+                Type.Object({
+                    op: Type.Literal('drawNote'),
+                    clipId: Type.String(),
+                    note: Type.Object({
+                        tick: Type.Number(), durTick: Type.Number(), pitch: Type.Number(),
+                        vel: Type.Optional(Type.Number()),
+                    }),
+                    overlap: Type.Optional(Type.Union([
+                        Type.Literal('relax'), Type.Literal('reject'), Type.Literal('replace'),
+                        Type.Literal('truncate-existing'), Type.Literal('truncate-addition'), Type.Literal('extend'),
+                    ])),
+                }),
+                Type.Object({
+                    op: Type.Literal('setVelocity'),
+                    noteIds: Type.Array(Type.String()),
+                    mode: Type.Union([Type.Literal('delta'), Type.Literal('set'), Type.Literal('ramp')]),
+                    amount: Type.Optional(Type.Number()), from: Type.Optional(Type.Number()),
+                    to: Type.Optional(Type.Number()), smush: Type.Optional(Type.Boolean()),
+                }),
+                Type.Object({
+                    op: Type.Literal('transposeNotes'), noteIds: Type.Array(Type.String()),
+                    semitones: Type.Number(),
+                }),
+                // The roll's Knife (U11). `atTick` is a SOURCE tick, the same
+                // coordinate `note.tick` is in; both halves must clear
+                // `minLengthTick` (default: the draw floor) or the cut is a no-op.
+                Type.Object({
+                    op: Type.Literal('splitNotes'), noteIds: Type.Array(Type.String()),
+                    atTick: Type.Number(), minLengthTick: Type.Optional(Type.Number()),
+                }),
+                Type.Object({
+                    op: Type.Literal('quantizeNotes'), targets: Type.Array(Type.String()), grid: Type.Number(),
+                    endGrid: Type.Optional(Type.Number()), snapStart: Type.Optional(Type.Boolean()),
+                    snapEnd: Type.Optional(Type.Boolean()), strength: Type.Optional(Type.Number()),
+                    swing: Type.Optional(Type.Number()), threshold: Type.Optional(Type.Number()),
+                    position: Type.Optional(Type.Number()),
+                }),
+                Type.Object({
+                    op: Type.Literal('setAutomationPoints'), laneId: Type.String(),
+                    points: Type.Array(Type.Object({ tick: Type.Number(), value: Type.Number() })),
+                }),
+                Type.Object({
+                    op: Type.Literal('moveAutomationPoints'), laneId: Type.String(),
+                    ticks: Type.Array(Type.Number()), deltaTick: Type.Optional(Type.Number()),
+                    deltaValue: Type.Optional(Type.Number()), push: Type.Optional(Type.Boolean()),
+                }),
+                Type.Object({
+                    op: Type.Literal('setAutomationRange'), laneId: Type.String(),
+                    fromTick: Type.Number(), toTick: Type.Number(),
+                    points: Type.Array(Type.Object({ tick: Type.Number(), value: Type.Number() })),
+                    factor: Type.Optional(Type.Number()),
+                }),
+                Type.Object({
+                    op: Type.Literal('createClip'), trackId: Type.String(),
+                    startTick: Type.Number(), lengthTick: Type.Number(),
+                    name: Type.Optional(Type.String()),
+                }),
+                Type.Object({
+                    op: Type.Literal('addMarker'), atTick: Type.Number(),
+                    name: Type.Optional(Type.String()),
+                }),
+                Type.Object({
+                    op: Type.Literal('thinAutomation'), laneId: Type.String(), factor: Type.Optional(Type.Number()),
+                }),
+                Type.Object({ op: Type.Literal('setTrackGain'), trackId: Type.String(), gainDb: Type.Number() }),
+                Type.Object({ op: Type.Literal('setTrackPan'), trackId: Type.String(), pan: Type.Number() }),
+                Type.Object({ op: Type.Literal('addAutomationPoint'), laneId: Type.String(), point: Type.Object({ tick: Type.Number(), value: Type.Number() }) }),
+                Type.Object({ op: Type.Literal('addAutomationPoints'), laneId: Type.String(), points: Type.Array(Type.Object({ tick: Type.Number(), value: Type.Number() })) }),
+                Type.Object({ op: Type.Literal('setLaneState'), laneId: Type.String(), state: Type.Union([Type.Literal('Off'), Type.Literal('Play')]) }),
+                Type.Object({ op: Type.Literal('armTrack'), trackId: Type.String(), armed: Type.Boolean() }),
+                Type.Object({ op: Type.Literal('setClick'), on: Type.Boolean() }),
+                Type.Object({ op: Type.Literal('setCountIn'), bars: Type.Union([Type.Literal(0), Type.Literal(1), Type.Literal(2)]) }),
+                Type.Object({ op: Type.Literal('record'), action: Type.Union([Type.Literal('start'), Type.Literal('stop')]) }),
+            ]))),
         }),
     });
 

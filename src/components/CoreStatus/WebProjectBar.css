@@ -1,0 +1,87 @@
+/* The page's own project in the top bar (`?core=web`). */
+
+.oj-web-project {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-xs);
+}
+
+.oj-web-project__name {
+    display: inline-flex;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: text;
+    border-radius: var(--radius-pill, 999px);
+}
+
+.oj-web-project__name:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+.oj-web-project__rename {
+    width: 18ch;
+}
+
+.oj-web-versions {
+    position: relative;
+    display: inline-flex;
+}
+
+.oj-web-versions__panel {
+    position: absolute;
+    top: calc(100% + var(--space-sm));
+    right: 0;
+    z-index: var(--z-popover);
+    width: min(320px, 90vw);
+    max-height: min(420px, calc(100vh - 96px));
+    overflow-y: auto;
+    padding: var(--space-xs);
+    color: var(--text-primary);
+}
+
+.oj-web-versions__list .oj-list-row {
+    cursor: pointer;
+}
+
+.oj-web-versions__time {
+    flex: none;
+    min-width: 5ch;
+    margin-right: var(--space-sm);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+}
+
+.oj-web-versions__what {
+    display: inline-flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    flex: 1;
+}
+
+.oj-web-versions__summary {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+}
+
+.oj-web-versions__naming {
+    flex: 1;
+    min-width: 0;
+}
+
+/* A selected row grows: its buttons go on a line of their own under the summary. */
+.oj-web-versions__list .oj-list-row__body {
+    flex-wrap: wrap;
+}
+
+.oj-web-versions__acts {
+    display: flex;
+    flex-basis: 100%;
+    gap: var(--space-xs);
+    padding: var(--space-xs) 0 var(--space-2xs, 2px) calc(5ch + var(--space-sm));
+}
