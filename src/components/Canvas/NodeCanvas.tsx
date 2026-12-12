@@ -1532,7 +1532,7 @@ export function NodeCanvas() {
         const onMove = (move: MouseEvent) => {
             if (Math.hypot(move.clientX - from.x, move.clientY - from.y) < 5) return;
             stop();
-            useBundleDrag.getState().pick({ source: rope.sourceNodeId, outputs: [], wires: ids }, rope.type, { x: move.clientX, y: move.clientY });
+            useBundleDrag.getState().pick(parts.ropeInHand(rope.sourceNodeId, rope.wires), rope.type, { x: move.clientX, y: move.clientY });
         };
         const stop = () => {
             window.removeEventListener('mousemove', onMove, true);
@@ -1546,6 +1546,11 @@ export function NodeCanvas() {
     const bundleInHand = useBundleDrag((s) => s.bundle);
     useEffect(() => {
         if (!bundleInHand) return;
+        // A bundle in hand drops a cable armed before it (Enter on a socket): one release lands one of them, never both.
+        if (useCanvasStore.getState().isConnecting) {
+            useCanvasStore.getState().stopConnecting();
+            announce(CABLE_RELEASED);
+        }
         const drag = useBundleDrag.getState();
         const onMove = (event: MouseEvent) => drag.move(event.clientX, event.clientY);
         const onUp = (event: MouseEvent) => {
@@ -1558,19 +1563,29 @@ export function NodeCanvas() {
             if (bundle.wires.length) useGraphStore.setState({ selectedConnectionIds: new Set() });
             void parts.dropBundle(binding, bundle, target.node, target.port);
         };
+        // Escape puts the bundle down and does nothing else: not the Escape ladder (leaving a group, clearing the selection).
         const onKey = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') useBundleDrag.getState().clear();
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            useBundleDrag.getState().clear();
         };
-        // Caught on the way down: a socket under the drop stops the release from bubbling.
+        // The window lost: the release may never come here, so a later one must not drop it.
+        const onBlur = () => useBundleDrag.getState().clear();
+        // Caught on the way down: a socket under the drop stops the release from bubbling, and Escape must come before the ladder.
         window.addEventListener('mousemove', onMove, true);
         window.addEventListener('mouseup', onUp, true);
-        window.addEventListener('keydown', onKey);
+        window.addEventListener('keydown', onKey, true);
+        window.addEventListener('blur', onBlur);
         return () => {
             window.removeEventListener('mousemove', onMove, true);
             window.removeEventListener('mouseup', onUp, true);
-            window.removeEventListener('keydown', onKey);
+            window.removeEventListener('keydown', onKey, true);
+            window.removeEventListener('blur', onBlur);
         };
     }, [bundleInHand]);
+    // A canvas that goes away puts down what it held.
+    useEffect(() => () => useBundleDrag.getState().clear(), []);
 
     const renderRope = useCallback((rope: { key: string; sourceNodeId: string; type: Connection['type']; wires: Connection[] }) => {
         const wires: CableBundleWire[] = [];
