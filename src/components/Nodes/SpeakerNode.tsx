@@ -52,6 +52,7 @@ import {
 import { useGestureBracket } from './nodeControls';
 import { inWebCore, isCoreMode } from '../../core/coreSwitch';
 import { CoreRoutePicker, CoreRouteState } from './CoreSpeakerRoute';
+import { splitStoreId } from '../../core/coreGroups';
 import './SpeakerNode.css';
 
 interface SpeakerNodeProps {
@@ -181,6 +182,8 @@ export const SpeakerNode = memo(function SpeakerNode({
     const currentLabel = currentDevice?.label || 'Default Output';
     const isCurrentLowLatency = currentDevice?.isLowLatency || detectLowLatencyDevice(currentLabel);
     const page = inWebCore();
+    // The engine routes the patch's own speakers: one inside a group plays where the group does.
+    const routable = core && !page && splitStoreId(node.id).holder === null;
 
     /**
      * The list the picker shows: the OS default first, then every enumerated
@@ -307,7 +310,7 @@ export const SpeakerNode = memo(function SpeakerNode({
             <div ref={deviceSelectorRef} className="speaker-route">
                 <div className="speaker-route__row">
                     {/* The engine in a page plays where the browser plays: there is no output to choose. */}
-                    {!page && core && <CoreRoutePicker node={node.id} />}
+                    {routable && <CoreRoutePicker node={node.id} />}
                     {!page && !core && <DeviceSelect
                         items={deviceItems}
                         value={currentDeviceId}
@@ -326,7 +329,7 @@ export const SpeakerNode = memo(function SpeakerNode({
                         icon={isMuted ? <IconMute size={18} /> : <IconSpeaker size={18} />}
                     />
                 </div>
-                {!page && core && <CoreRouteState node={node.id} />}
+                {routable && <CoreRouteState node={node.id} />}
                 {!page && !core && isCurrentLowLatency && (
                     <div className="oj-node__meta">
                         <Chip tone="success">

@@ -101,6 +101,15 @@ describe('the speaker face on the core: an output device per node', () => {
         await waitFor(() => expect(screen.queryAllByRole('option')).toHaveLength(0));
     });
 
+    it('offers no device for a speaker inside a group, which the engine routes not', () => {
+        useCoreRuntime.setState({ binding: { session: engine([]) } as never, status: 'live' });
+        const node = { ...speaker(), id: 'g/out' };
+        render(<SpeakerNode node={node} />);
+        expect(screen.queryByRole('combobox')).toBeNull();
+        // The mute stays.
+        expect(screen.getByRole('button', { name: 'Mute speaker' })).toBeTruthy();
+    });
+
     it('shows an unplugged device as a tinted pill, and its latency while it plays', () => {
         useCoreRuntime.setState({ binding: { session: engine([]) } as never, status: 'live' });
         const node = speaker();
