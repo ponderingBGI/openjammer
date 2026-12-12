@@ -118,9 +118,19 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
         }
         // What `--out` holds is cleared and written by the run, so pins
         // kept there could be replaced by an output of the same name. (A
-        // plan with no `--out` writes nothing.)
+        // plan with no `--out` writes nothing.) A take's folder may be a
+        // link to elsewhere, and the pins may be named through a link, so
+        // both the name given and the file it leads to are looked at.
         let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        if ask.out.is_some() && real(pins).starts_with(real(&out)) {
+        let named = match (pins.parent(), pins.file_name()) {
+            (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => real(parent).join(name),
+            (_, Some(name)) => real(Path::new(".")).join(name),
+            _ => real(pins),
+        };
+        let mut written = vec![real(&out)];
+        written.extend((1..=ask.takes.unwrap_or(0)).map(|t| real(&out.join(format!("take-{t}")))));
+        let inside = |p: &Path| written.iter().any(|folder| p.starts_with(folder));
+        if ask.out.is_some() && (inside(&real(pins)) || inside(&named)) {
             return Err(vec![format!(
                 "--pins {}: keep the pins outside the folder --out names, which the run writes",
                 pins.display()

@@ -258,6 +258,25 @@ fn a_program_runs_oj_make_locked_with_the_grants_and_pins_it_wrote() {
         format!("pin test.paint {version}\n")
     );
     std::fs::remove_file(&inside).unwrap();
+    // The same through links: pins named by a link inside the folder, and
+    // pins in a folder that a take's folder is a link to.
+    #[cfg(unix)]
+    {
+        let link = place.path("run/out/said.txt");
+        std::os::unix::fs::symlink(&pins, &link).unwrap();
+        refused(&make(Some(&link), false), "keep the pins outside");
+        std::fs::remove_file(&link).unwrap();
+        let aside = place.write("aside/said.txt", &format!("pin test.paint {version}\n"));
+        let take = place.path("run/out/take-1");
+        std::os::unix::fs::symlink(place.path("aside"), &take).unwrap();
+        let mut args = vec!["make", "test.paint", "prompt=a boat", &image, "--json"];
+        args.extend(["--pins", aside.as_str(), "--takes", "1", "--out", "run/out"]);
+        refused(&run("locked", &args), "keep the pins outside");
+        assert!(std::fs::read_to_string(&aside)
+            .unwrap()
+            .starts_with("pin test.paint"));
+        std::fs::remove_file(&take).unwrap();
+    }
     // Pinned but not allowed: a worker runs only when the grants say so.
     std::fs::write(&grants, "").unwrap();
     refused(&make(Some(&pins), false), "is not allowed yet");
