@@ -25,7 +25,8 @@ import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, looperMute } from '../../core/liveFaces';
 import type { GraphNode } from '../../engine/types';
-import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY, PLAYABLE_KINDS } from '../../core/coreKeys';
+import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY, PLAYABLE_KINDS, ROW_CODES, ROW_BASES, capOf, pressPedal, releasePedal } from '../../core/coreKeys';
+import { ROW_OUTPUTS } from '../../core/keysModes';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inWebCore } from '../../core/coreSwitch';
@@ -52,6 +53,13 @@ import './CoreLiveFaces.css';
 
 const BLACK = new Set([1, 3, 6, 8, 10]);
 
+/** How hard a pointer plays a key: lower on the key is louder, as on a pad, the only touch a pointer has. */
+function pointerVelocity(event: ReactPointerEvent): number {
+    const box = (event.currentTarget as Element).getBoundingClientRect();
+    const depth = box.height > 0 ? (event.clientY - box.top) / box.height : 0.8;
+    return Math.max(0.2, Math.min(1, 0.3 + depth * 0.7)) || KEY_VELOCITY;
+}
+
 /**
  * Two octaves of piano from the octave the computer keys play. Pressing a key
  * plays it until the pointer lets go or leaves; the letter on a key is the
@@ -68,10 +76,7 @@ const Piano = memo(function Piano({ node }: { node: string }) {
         event.preventDefault();
         (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
         pointerKeys.current.set(event.pointerId, key);
-        // Lower on the key is louder, as on a pad: the only touch a pointer has.
-        const box = (event.currentTarget as Element).getBoundingClientRect();
-        const depth = box.height > 0 ? (event.clientY - box.top) / box.height : 0.8;
-        pressKey(node, key, Math.max(0.2, Math.min(1, 0.3 + depth * 0.7)) || KEY_VELOCITY);
+        pressKey(node, key, pointerVelocity(event));
     };
     // Keys still held when the face goes (the canvas hid, or the node went)
     // are let go: no pointer will lift them here.
@@ -113,6 +118,96 @@ const Piano = memo(function Piano({ node }: { node: string }) {
     </div>;
 });
 
+/**
+ * The old keyboard's three rows, drawn as they lie on the computer: what a
+ * `keys.in` whose row output is wired plays. Each key is the letter that
+ * plays it, lit while it sounds; its note is its name for a screen reader.
+ * Under them Space, the pedal, held while it is down. A pointer plays them
+ * as the keys of the computer do.
+ */
+const RowKeys = memo(function RowKeys({ node }: { node: string }) {
+    const octave = useCoreKeys((state) => state.octave);
+    const pedal = useCoreKeys((state) => state.pedal === node);
+    const held = useHeld(node);
+    const pointerKeys = useRef(new Map<number, number>());
+    useEffect(() => {
+        const held = pointerKeys.current;
+        return () => {
+            for (const key of held.values()) releaseKey(node, key);
+            held.clear();
+        };
+    }, [node]);
+    const down = (key: number, row: number) => (event: ReactPointerEvent) => {
+        event.stopPropagation();
+        event.preventDefault();
+        (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+        pointerKeys.current.set(event.pointerId, key);
+        pressKey(node, key, pointerVelocity(event), row);
+    };
+    const up = (event: ReactPointerEvent) => {
+        const key = pointerKeys.current.get(event.pointerId);
+        if (key === undefined) return;
+        pointerKeys.current.delete(event.pointerId);
+        releaseKey(node, key);
+    };
+    const pedalDown = (event: ReactPointerEvent) => {
+        event.stopPropagation();
+        event.preventDefault();
+        (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+        pressPedal(node);
+    };
+    return <div className="core-rows" role="group" aria-label={`${node} rows`} onMouseDown={(event) => event.stopPropagation()}>
+        {ROW_CODES.map((codes, i) => <div key={i} className={`core-rows__row core-rows__row--${i + 1}`} data-core-row={i + 1}>
+            {codes.map((code, at) => {
+                const key = ROW_BASES[i]! + at + 12 * octave;
+                return <KeyTile
+                    key={code}
+                    variant="key"
+                    size={22}
+                    className="core-rows__key"
+                    label={capOf(code)}
+                    active={held.has(key)}
+                    aria-pressed={held.has(key)}
+                    aria-label={`Row ${i + 1} ${capOf(code)}: ${noteName(key)}`}
+                    tabIndex={-1}
+                    onPointerDown={down(key, i + 1)}
+                    onPointerUp={up}
+                    onPointerCancel={up}
+                    onLostPointerCapture={up}
+                    data-core-key={key}
+                />;
+            })}
+        </div>)}
+        <Hint {...HINTS.keysPedal}>
+            <KeyTile
+                variant="key"
+                size={22}
+                className="core-rows__key core-rows__space"
+                label="Space"
+                active={pedal}
+                aria-pressed={pedal}
+                aria-label={`${node} pedal`}
+                tabIndex={-1}
+                onPointerDown={pedalDown}
+                onPointerUp={releasePedal}
+                onPointerCancel={releasePedal}
+                onLostPointerCapture={releasePedal}
+                data-core-pedal
+            />
+        </Hint>
+    </div>;
+});
+
+/** Whether a wire reads one of a node's row outputs: then its keys are played as rows (`coreKeys.ts`). */
+function useRowsWired(node: string): boolean {
+    return useGraphStore((state) => {
+        for (const conn of state.connections.values()) {
+            if (conn.sourceNodeId === node && ROW_OUTPUTS.includes(conn.sourcePortId)) return true;
+        }
+        return false;
+    });
+}
+
 /** `keys.in` and `midi.in`: Play with the computer keys, pass on Web MIDI, and the piano. */
 export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
     const playing = useCoreKeys((state) => state.playing === node.id);
@@ -134,6 +229,7 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
     const live = playing || (!elsewhere && (moded || (mode === 1 && selected && kind === 'keys.in')));
     // In a page, a midi.in plays what the browser's devices play once MIDI is pressed.
     const page = inWebCore();
+    const rows = useRowsWired(node.id) && kind === 'keys.in';
     const state = live ? `Keys play · octave ${octave >= 0 ? '+' : ''}${octave}` : kind === 'keys.in' || page ? 'Choose it to play' : 'Plays its devices';
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         <div className="core-play__bar">
@@ -161,7 +257,7 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
             <Hint hint={state} describe={false}><output className="core-play__state" aria-live="polite">{state}</output></Hint>
         </div>
         {kind === 'midi.in' && <ControllerPanel node={node} />}
-        <Piano node={node.id} />
+        {rows ? <RowKeys node={node.id} /> : <Piano node={node.id} />}
     </div>;
 }
 
@@ -179,9 +275,18 @@ const VOICES: Readonly<Record<string, number>> = { 'audio.poly': 8, 'audio.voice
 /** An instrument kind: the notes it sounds, from whatever plays into it. */
 export function VoicesPanel({ node, kind = 'audio.poly' }: { node: GraphNode; kind?: string }) {
     // The node whose notes come in, read off its driven map in its own scope.
-    const from = notesSourceOf(node.id, (node.data as { coreDriven?: unknown }).coreDriven);
+    const driven = (node.data as { coreDriven?: unknown }).coreDriven;
+    const from = notesSourceOf(node.id, driven);
     const held = useHeld(from ?? '');
-    const keys = [...held].sort((a, b) => a - b);
+    // Fed by one row of a keys.in: the keys of that row alone, as this page plays it.
+    const row = rowOfDriven(driven);
+    const octave = useCoreKeys((state) => state.octave);
+    const inRow = (key: number) => {
+        if (!row) return true;
+        const low = ROW_BASES[row - 1]! + 12 * octave;
+        return key >= low && key < low + ROW_CODES[row - 1]!.length;
+    };
+    const keys = [...held].filter(inRow).sort((a, b) => a - b);
     const most = VOICES[kind];
     return <div className="core-voices" data-core-live-panel={kind}>
         <span className="core-voices__count">{most ? `${Math.min(most, keys.length)}/${most}` : keys.length}</span>
@@ -189,6 +294,13 @@ export function VoicesPanel({ node, kind = 'audio.poly' }: { node: GraphNode; ki
             {keys.length ? keys.slice(0, most ?? 8).map(noteName).join(' ') : from ? 'silent' : 'nothing plays into it'}
         </span>
     </div>;
+}
+
+/** The row (1 to 3) of a keys.in an instrument's notes come from, by the output its driven map names; 0 for none. */
+function rowOfDriven(driven: unknown): number {
+    const from = driven && typeof driven === 'object' ? (driven as Record<string, unknown>).notes : undefined;
+    const match = typeof from === 'string' ? /\.row([1-3])$/.exec(from) : null;
+    return match ? Number(match[1]) : 0;
 }
 
 /** `audio.voice` and `audio.soundfont`: what it plays, by name, a picker for it, and the notes it sounds. */

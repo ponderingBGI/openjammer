@@ -2,7 +2,7 @@ import { generatorOf, JOB_OUTPUTS } from '../corePictures';
 import { describe, expect, it } from 'vitest';
 import { KNOWN_PLUGIN_IDS } from '../../engine/types';
 import { FACE_TABLE, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND, faceForKind } from '../faces';
-import { isMappedOutput, MINILAB3_MAP } from '../coreControllers';
+import { hiddenOutputCount, isMappedOutput, MINILAB3_MAP, outputShownAtRest } from '../coreControllers';
 import { LIVE_FACES } from '../liveFaces';
 import { lastPerInput } from '../coreGraph';
 import {
@@ -97,6 +97,17 @@ describe('the face table', () => {
         expect(kindForNewNode('looper')).toMatchObject({ kind: 'audio.looper' });
         expect(kindForNewNode('width')).toMatchObject({ kind: 'audio.width' });
         expect(kindForNewNode('subtract')).toMatchObject({ kind: 'audio.subtract' });
+    });
+
+    it('a keys.in\'s rows are on its card as sockets, Row 1 to Row 3, and its card is sized without them', () => {
+        const slice = projectGraph(model(['node k keys.in', 'node v audio.voice', 'wire k.row3 -> v.notes']), emptyOverlay());
+        const outputs = slice.nodes.get('k')!.ports.filter((p) => p.direction === 'output');
+        expect(outputs.map((p) => p.name)).toEqual(['Notes', 'Bend', 'Wheel', 'Sustain', 'Control', 'Row 1', 'Row 2', 'Row 3']);
+        // The card shows a row only once wired, or while a wire from an input is in hand (`NodeWrapper.tsx`).
+        expect(['notes', 'sustain', 'row1', 'row2', 'row3'].map((name) => outputShownAtRest('keys.in', name))).toEqual([true, true, false, false, false]);
+        expect(outputShownAtRest('midi.in', 'row1')).toBe(true);
+        const keys = (shipped as unknown as Kind[]).find((kind) => kind.id === 'keys.in')!;
+        expect(hiddenOutputCount(keys)).toBe(3);
     });
 
     it('shows the knob, fader and pad outputs of a midi.in that its map gives or a wire reads, and no others', () => {

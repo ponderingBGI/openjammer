@@ -113,8 +113,8 @@ export const FACE_TABLE: readonly FaceEntry[] = [
  * face had that the kind does not.
  */
 export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, LiveKind>>> = {
-    keyboard: { kind: 'keys.in', lacks: 'the three rows and the pedal are one note output; per-row key maps are not built' },
-    'keyboard-visual': { kind: 'keys.in', lacks: 'the three rows and the pedal are one note output; per-row key maps are not built' },
+    keyboard: { kind: 'keys.in', lacks: 'the rows are row1 to row3 and the pedal is sustain; a row keeps no octave of its own: its instrument\'s transpose sets it' },
+    'keyboard-visual': { kind: 'keys.in', lacks: 'the rows are row1 to row3 and the pedal is sustain; a row keeps no octave of its own: its instrument\'s transpose sets it' },
     midi: { kind: 'midi.in', lacks: 'the controls are a row of knobs, faders and pads, not a picture of the device' },
     'midi-visual': { kind: 'midi.in', lacks: 'the controls are a row of knobs, faders and pads, not a picture of the device' },
     'minilab-3': { kind: 'midi.in', texts: { name: 'Minilab3', map: MINILAB3_MAP }, lacks: 'its knobs, faders and pads are drawn as a row, not as the hardware; its keys are one note output' },
