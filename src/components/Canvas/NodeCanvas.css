@@ -60,6 +60,16 @@
     pointer-events: none;
 }
 
+/* A bundle's rope, its fanned wires and its count go inert too. One class more
+   than `Cable.css`'s `.oj-bundle:hover …` / `.oj-bundle.is-open …`, so this
+   holds over a bundle that is open or pointed at, whatever order the two
+   sheets load in. */
+.node-canvas.is-connecting .connections-layer .oj-bundle__hit,
+.node-canvas.is-connecting .connections-layer .oj-bundle__wire-hit,
+.node-canvas.is-connecting .connections-layer .oj-bundle__count {
+    pointer-events: none;
+}
+
 .connections-layer svg {
     position: absolute;
     inset: 0;

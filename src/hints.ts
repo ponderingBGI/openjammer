@@ -53,6 +53,7 @@ export const HINTS = {
     clipCropped: { hint: 'Cropped' },
 
     // ── Nodes and library ───────────────────────────────────────────────────
+    bundleHandle: { hint: 'Wire them all', explain: 'Drag onto a node: each goes to the input of its name, or to the next free one that takes it.' },
     pluginWindow: { hint: 'Plugin window', explain: 'Opens or closes the plugin’s own window. Double-clicking the node does the same.' },
     pluginLatency: { hint: 'Latency aligned', explain: 'The engine delays the paths beside it to match.' },
     pluginUnconfined: { hint: 'Unconfined', explain: 'This plugin’s host runs without confinement.' },

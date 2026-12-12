@@ -1,0 +1,356 @@
+{
+  "name": "Rows into a box",
+  "version": "1.1.0",
+  "engine": "webaudio",
+  "engineVersion": "1",
+  "created": "2026-01-01T00:00:00.000Z",
+  "modified": "2026-01-01T00:00:00.000Z",
+  "graph": {
+    "nodes": [
+      {
+        "id": "kb",
+        "type": "keyboard",
+        "category": "input",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "rowOctaves": [
+            5,
+            4,
+            3
+          ],
+          "assignedKey": 2
+        },
+        "ports": [
+          {
+            "id": "output-panel-1796584134029-39-to8m6au5k:port-1",
+            "name": "Row 1",
+            "type": "control",
+            "direction": "output"
+          },
+          {
+            "id": "output-panel-1796584134029-39-to8m6au5k:port-2",
+            "name": "Row 2",
+            "type": "control",
+            "direction": "output"
+          },
+          {
+            "id": "output-panel-1796584134029-39-to8m6au5k:port-3",
+            "name": "Row 3",
+            "type": "control",
+            "direction": "output"
+          }
+        ],
+        "parentId": null,
+        "childIds": [],
+        "specialNodes": []
+      },
+      {
+        "id": "box",
+        "type": "container",
+        "category": "utility",
+        "position": {
+          "x": 420,
+          "y": 0
+        },
+        "data": {
+          "displayName": "Three rows"
+        },
+        "ports": [
+          {
+            "id": "input-panel-1796584134065-245-tb0uo3ga5:port-1",
+            "name": "In 1",
+            "type": "universal",
+            "direction": "input"
+          },
+          {
+            "id": "input-panel-1796584134065-245-tb0uo3ga5:port-2",
+            "name": "In 2",
+            "type": "universal",
+            "direction": "input"
+          },
+          {
+            "id": "input-panel-1796584134065-245-tb0uo3ga5:port-3",
+            "name": "In 3",
+            "type": "universal",
+            "direction": "input"
+          },
+          {
+            "id": "output-panel-1796584134065-247-ylhqjlkok:port-1",
+            "name": "Out",
+            "type": "universal",
+            "direction": "output"
+          }
+        ],
+        "parentId": null,
+        "childIds": [
+          "input-panel-1796584134065-245-tb0uo3ga5",
+          "output-panel-1796584134065-247-ylhqjlkok",
+          "lead",
+          "mid",
+          "low",
+          "mix"
+        ],
+        "specialNodes": [
+          "input-panel-1796584134065-245-tb0uo3ga5",
+          "output-panel-1796584134065-247-ylhqjlkok"
+        ]
+      },
+      {
+        "id": "input-panel-1796584134065-245-tb0uo3ga5",
+        "type": "input-panel",
+        "category": "routing",
+        "position": {
+          "x": 0,
+          "y": 100
+        },
+        "data": {
+          "portLabels": {
+            "port-1": "In 1",
+            "port-2": "In 2",
+            "port-3": "In 3"
+          }
+        },
+        "ports": [
+          {
+            "id": "port-1",
+            "name": "In 1",
+            "type": "universal",
+            "direction": "output"
+          },
+          {
+            "id": "port-2",
+            "name": "In 2",
+            "type": "universal",
+            "direction": "output"
+          },
+          {
+            "id": "port-3",
+            "name": "In 3",
+            "type": "universal",
+            "direction": "output"
+          }
+        ],
+        "parentId": "box",
+        "childIds": []
+      },
+      {
+        "id": "output-panel-1796584134065-247-ylhqjlkok",
+        "type": "output-panel",
+        "category": "routing",
+        "position": {
+          "x": 900,
+          "y": 100
+        },
+        "data": {
+          "portLabels": {
+            "port-1": "Out"
+          }
+        },
+        "ports": [
+          {
+            "id": "port-1",
+            "name": "Out",
+            "type": "universal",
+            "direction": "input"
+          }
+        ],
+        "parentId": "box",
+        "childIds": []
+      },
+      {
+        "id": "lead",
+        "type": "keys",
+        "category": "instruments",
+        "position": {
+          "x": 300,
+          "y": 0
+        },
+        "data": {},
+        "ports": [
+          {
+            "id": "notes-in",
+            "name": "Notes",
+            "type": "control",
+            "direction": "input"
+          },
+          {
+            "id": "audio-out",
+            "name": "Out",
+            "type": "audio",
+            "direction": "output"
+          }
+        ],
+        "parentId": "box",
+        "childIds": []
+      },
+      {
+        "id": "mid",
+        "type": "keys",
+        "category": "instruments",
+        "position": {
+          "x": 300,
+          "y": 150
+        },
+        "data": {},
+        "ports": [
+          {
+            "id": "notes-in",
+            "name": "Notes",
+            "type": "control",
+            "direction": "input"
+          },
+          {
+            "id": "audio-out",
+            "name": "Out",
+            "type": "audio",
+            "direction": "output"
+          }
+        ],
+        "parentId": "box",
+        "childIds": []
+      },
+      {
+        "id": "low",
+        "type": "keys",
+        "category": "instruments",
+        "position": {
+          "x": 300,
+          "y": 300
+        },
+        "data": {},
+        "ports": [
+          {
+            "id": "notes-in",
+            "name": "Notes",
+            "type": "control",
+            "direction": "input"
+          },
+          {
+            "id": "audio-out",
+            "name": "Out",
+            "type": "audio",
+            "direction": "output"
+          }
+        ],
+        "parentId": "box",
+        "childIds": []
+      },
+      {
+        "id": "mix",
+        "type": "add",
+        "category": "utility",
+        "position": {
+          "x": 600,
+          "y": 100
+        },
+        "data": {
+          "resolvedType": "audio"
+        },
+        "ports": [
+          {
+            "id": "in-1",
+            "name": "In 1",
+            "type": "universal",
+            "direction": "input"
+          },
+          {
+            "id": "in-2",
+            "name": "In 2",
+            "type": "universal",
+            "direction": "input"
+          },
+          {
+            "id": "out",
+            "name": "Out",
+            "type": "universal",
+            "direction": "output"
+          }
+        ],
+        "parentId": "box",
+        "childIds": []
+      }
+    ],
+    "edges": [
+      {
+        "id": "r1",
+        "sourceNodeId": "kb",
+        "sourcePortId": "output-panel-1796584134029-39-to8m6au5k:port-1",
+        "targetNodeId": "box",
+        "targetPortId": "input-panel-1796584134065-245-tb0uo3ga5:port-1",
+        "type": "control"
+      },
+      {
+        "id": "r2",
+        "sourceNodeId": "kb",
+        "sourcePortId": "output-panel-1796584134029-39-to8m6au5k:port-2",
+        "targetNodeId": "box",
+        "targetPortId": "input-panel-1796584134065-245-tb0uo3ga5:port-2",
+        "type": "control"
+      },
+      {
+        "id": "r3",
+        "sourceNodeId": "kb",
+        "sourcePortId": "output-panel-1796584134029-39-to8m6au5k:port-3",
+        "targetNodeId": "box",
+        "targetPortId": "input-panel-1796584134065-245-tb0uo3ga5:port-3",
+        "type": "control"
+      },
+      {
+        "id": "i1",
+        "sourceNodeId": "input-panel-1796584134065-245-tb0uo3ga5",
+        "sourcePortId": "port-1",
+        "targetNodeId": "lead",
+        "targetPortId": "notes-in",
+        "type": "control"
+      },
+      {
+        "id": "i2",
+        "sourceNodeId": "input-panel-1796584134065-245-tb0uo3ga5",
+        "sourcePortId": "port-2",
+        "targetNodeId": "mid",
+        "targetPortId": "notes-in",
+        "type": "control"
+      },
+      {
+        "id": "i3",
+        "sourceNodeId": "input-panel-1796584134065-245-tb0uo3ga5",
+        "sourcePortId": "port-3",
+        "targetNodeId": "low",
+        "targetPortId": "notes-in",
+        "type": "control"
+      },
+      {
+        "id": "a1",
+        "sourceNodeId": "lead",
+        "sourcePortId": "audio-out",
+        "targetNodeId": "mix",
+        "targetPortId": "in-1",
+        "type": "audio"
+      },
+      {
+        "id": "a2",
+        "sourceNodeId": "mid",
+        "sourcePortId": "audio-out",
+        "targetNodeId": "mix",
+        "targetPortId": "in-2",
+        "type": "audio"
+      },
+      {
+        "id": "o1",
+        "sourceNodeId": "mix",
+        "sourcePortId": "out",
+        "targetNodeId": "output-panel-1796584134065-247-ylhqjlkok",
+        "targetPortId": "port-1",
+        "type": "audio"
+      }
+    ],
+    "viewport": {
+      "x": 0,
+      "y": 0,
+      "zoom": 1
+    }
+  }
+}
