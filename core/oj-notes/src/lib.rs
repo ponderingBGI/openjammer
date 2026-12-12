@@ -25,6 +25,10 @@ const SUSTAIN: usize = 64;
 const SOUND_OFF: usize = 120;
 const NOTES_OFF: usize = 123;
 
+/// The rows of the computer's keyboard a `keys.in` gives on outputs of their
+/// own, `row1` to `row3`, after its other outputs.
+pub const ROWS: usize = 3;
+
 /// The outputs of `midi.in` that its `map` gives a controller or a key to,
 /// in the order of its manifest: eight knobs, four faders and eight pads.
 pub const MAPPED: [&str; 20] = [
@@ -233,10 +237,18 @@ pub enum When {
 /// <-1 to 1>`, `note <node> cc <controller> <0 to 1>`, or `note <node> midi
 /// <byte> <byte> [<byte>]` with the bytes of one MIDI message in hex.
 pub fn parse(words: &[&str]) -> Result<(String, Play, When), String> {
+    parse_row(words).map(|(node, play, when, _)| (node, play, when))
+}
+
+/// [`parse`], with the row of the computer's keyboard the note was played
+/// on, `row=<1 to 3>`, or 0 when it says none. A `keys.in` gives the notes
+/// of a row on that row's output too (`row1` to `row3`).
+pub fn parse_row(words: &[&str]) -> Result<(String, Play, When, u8), String> {
     let [node, what, rest @ ..] = words else {
         return Err("expected: note <node> on|off|bend|cc|midi ...".into());
     };
     let mut channel = 0u8;
+    let mut row = 0u8;
     let mut when = When::Now;
     let mut plain = Vec::new();
     for word in rest {
@@ -249,13 +261,22 @@ pub fn parse(words: &[&str]) -> Result<(String, Play, When), String> {
                     .ok_or_else(|| format!("channel is 1 to 16, not '{c}'"))?
                     - 1;
             }
+            Some(("row", r)) => {
+                row = r
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|r| (1..=ROWS as u8).contains(r))
+                    .ok_or_else(|| format!("row is 1 to {ROWS}, not '{r}'"))?;
+            }
             Some(("at", f)) => {
                 when = When::At(
                     f.parse()
                         .map_err(|_| format!("at is a frame of the patch, not '{f}'"))?,
                 );
             }
-            Some((other, _)) => return Err(format!("unknown setting '{other}' (channel, at)")),
+            Some((other, _)) => {
+                return Err(format!("unknown setting '{other}' (channel, row, at)"))
+            }
             None => plain.push(*word),
         }
     }
@@ -296,7 +317,7 @@ pub fn parse(words: &[&str]) -> Result<(String, Play, When), String> {
             ))
         }
     };
-    Ok((node.to_string(), play, when))
+    Ok((node.to_string(), play, when, row))
 }
 
 /// Who a note is for.
@@ -318,6 +339,9 @@ struct Waiting {
     /// Whether its frame was worked out from when it arrived, and not
     /// asked for with `at=`: such a frame moves when the clock does.
     arrived: bool,
+    /// The row of the computer's keyboard it was played on, 1 to [`ROWS`],
+    /// or 0 for none.
+    row: u8,
 }
 
 /// What a note source holds between blocks: the keys that are down, which
@@ -325,6 +349,12 @@ struct Waiting {
 #[derive(Clone)]
 struct Held {
     keys: [u128; 16],
+    /// The keys that are down on each row output of a `keys.in`, by
+    /// channel: a key comes up on the rows it went down on.
+    rows: [[u128; 16]; ROWS],
+    /// The keys that are down on no row, by channel. `keys` holds a key
+    /// while it is down here or on a row, so letting go of all reaches it.
+    plain: [u128; 16],
     /// The keys that a device put down, by its number. A key that comes up
     /// is let go here too, whoever played it.
     from: Vec<(u16, [u128; 16])>,
@@ -351,6 +381,8 @@ impl Default for Held {
     fn default() -> Held {
         Held {
             keys: [0; 16],
+            rows: [[0; 16]; ROWS],
+            plain: [0; 16],
             from: Vec::new(),
             bend: 0.0,
             controls: [0.0; 128],
@@ -416,6 +448,30 @@ impl Held {
         }
     }
 
+    /// Let `key` on channel `c` go on `row`, or on every row and on none
+    /// for 0. Gives the rows it let it go on, as bits (row 1 is bit 0), and
+    /// whether it is down still: on another row, or on none.
+    fn rows_up(&mut self, c: u8, key: u8, row: u8) -> (u8, bool) {
+        let (c, bit) = (c as usize, 1u128 << key);
+        if row == 0 {
+            self.plain[c] &= !bit;
+        }
+        let mut rows = 0;
+        let mut still = self.plain[c] & bit != 0;
+        for (r, keys) in self.rows.iter_mut().enumerate() {
+            if keys[c] & bit == 0 {
+                continue;
+            }
+            if row == 0 || row as usize == r + 1 {
+                keys[c] &= !bit;
+                rows |= 1 << r;
+            } else {
+                still = true;
+            }
+        }
+        (rows, still)
+    }
+
     /// Let go of the keys in `keys` on channel `c`, whoever put them down.
     fn up(&mut self, c: u8, keys: u128) {
         self.keys[c as usize] &= !keys;
@@ -471,16 +527,37 @@ impl Inbox {
     /// Put a note in line for the frame it is due at, which was asked for.
     /// Refused when too many are waiting already.
     pub fn put(&mut self, frame: u64, to: To, play: Play) -> Result<(), String> {
-        self.put_as(frame, to, play, false)
+        self.put_as(frame, to, play, false, 0)
     }
 
     /// Put a note in line for the frame it is due at, which was worked out
     /// from when it arrived: [`Inbox::rebase`] moves it.
     pub fn put_arrived(&mut self, frame: u64, to: To, play: Play) -> Result<(), String> {
-        self.put_as(frame, to, play, true)
+        self.put_as(frame, to, play, true, 0)
     }
 
-    fn put_as(&mut self, frame: u64, to: To, play: Play, arrived: bool) -> Result<(), String> {
+    /// [`Inbox::put`] or [`Inbox::put_arrived`] (`arrived`) for a note
+    /// played on a row of the computer's keyboard, 1 to [`ROWS`] (0 for
+    /// none): a `keys.in` gives it on that row's output too.
+    pub fn put_row(
+        &mut self,
+        frame: u64,
+        to: To,
+        play: Play,
+        row: u8,
+        arrived: bool,
+    ) -> Result<(), String> {
+        self.put_as(frame, to, play, arrived, row.min(ROWS as u8))
+    }
+
+    fn put_as(
+        &mut self,
+        frame: u64,
+        to: To,
+        play: Play,
+        arrived: bool,
+        row: u8,
+    ) -> Result<(), String> {
         if self.waiting.len() >= MOST_WAITING {
             return Err(format!(
                 "{MOST_WAITING} notes are waiting already: this one was not taken"
@@ -491,6 +568,7 @@ impl Inbox {
             to,
             play,
             arrived,
+            row,
         });
         Ok(())
     }
@@ -505,6 +583,7 @@ impl Inbox {
             to,
             play,
             arrived,
+            row: 0,
         });
     }
 
@@ -619,7 +698,9 @@ impl Inbox {
     ///
     /// Inputs: `midi.in` has `device`, `channel`, `cc`, `name` and `map`;
     /// `keys.in` has `channel` and `cc`. Outputs: `notes`, `bend`, `wheel`,
-    /// `sustain` and `control`, and on `midi.in` the [`MAPPED`] outputs.
+    /// `sustain` and `control`, and on `midi.in` the [`MAPPED`] outputs, on
+    /// `keys.in` the rows: `row1` to `row3`, the notes played on each row of
+    /// the computer's keyboard (`row=`), which `notes` gives too.
     pub fn run(&mut self, node: &str, source: Source, step: &Step, io: &mut Io<'_>) {
         let skip = (source == Source::Midi) as usize;
         let value = |i: usize| step.ins.get(i).map_or(0.0, |input| io.value(input));
@@ -657,15 +738,28 @@ impl Inbox {
             }
         }
         let notes = step.outs.first().copied();
+        // An unwired row output takes nothing: `emit` refuses it at once.
+        let mut rows = [None; ROWS];
+        if source == Source::Keys {
+            for (r, slot) in rows.iter_mut().enumerate() {
+                *slot = step.outs.get(5 + r).copied();
+            }
+        }
         let mut give = Give {
             held,
             room: EVENTS_PER_BLOCK,
             start: self.start,
             counts: &mut self.counts,
         };
-        let mut emit = |event: Event| {
-            if let Some(slot) = notes {
+        // `on_notes`: whether it goes on `notes` too, which hears every row.
+        let mut emit = |event: Event, on_notes: bool, on_rows: u8| {
+            if let Some(slot) = notes.filter(|_| on_notes) {
                 io.emit(slot, event);
+            }
+            for (r, slot) in rows.iter().enumerate() {
+                if let Some(slot) = slot.filter(|_| on_rows >> r & 1 == 1) {
+                    io.emit(slot, event);
+                }
             }
         };
         // What could not be given in the block before goes first.
@@ -742,7 +836,7 @@ impl Give<'_> {
     /// output is full. A release gives a note-off for each key it lets go:
     /// those that do not fit are carried as note-offs of their own. Once
     /// one is carried, everything after it is too, so the order holds.
-    fn give(&mut self, waiting: Waiting, emit: &mut impl FnMut(Event)) {
+    fn give(&mut self, waiting: Waiting, emit: &mut impl FnMut(Event, bool, u8)) {
         let held = &mut *self.held;
         let full = self.room == 0 && waiting.play.is_note();
         if !held.carry.is_empty() || full {
@@ -764,15 +858,34 @@ impl Give<'_> {
         match waiting.play {
             Play::On(c, key, velocity) => {
                 self.room -= 1;
+                // `notes` hears a key once while rows share it: it hears
+                // its end once too, when the last of them lets go.
+                let bit = 1u128 << key;
+                let on_row = held.rows.iter().any(|keys| keys[c as usize] & bit != 0);
+                let on_plain = held.plain[c as usize] & bit != 0;
+                let again = on_row || waiting.row != 0 && on_plain;
                 held.down(from, c, key);
                 held.velocity[key as usize] = velocity;
-                emit(voice(frame, 0x9, c, key, velocity));
+                let mut rows = 0;
+                match held.rows.get_mut((waiting.row as usize).wrapping_sub(1)) {
+                    Some(keys) => {
+                        keys[c as usize] |= 1 << key;
+                        rows = 1 << (waiting.row - 1);
+                    }
+                    None => held.plain[c as usize] |= 1 << key,
+                }
+                emit(voice(frame, 0x9, c, key, velocity), !again, rows);
             }
             Play::Off(c, key) => {
                 self.room -= 1;
-                held.up(c, 1 << key);
-                held.velocity[key as usize] = 0.0;
-                emit(voice(frame, 0x8, c, key, 0.0));
+                // A key another row, or none, holds still sounds on `notes`:
+                // only this row lets it go.
+                let (rows, still) = held.rows_up(c, key, waiting.row);
+                if !still {
+                    held.up(c, 1 << key);
+                    held.velocity[key as usize] = 0.0;
+                }
+                emit(voice(frame, 0x8, c, key, 0.0), !still, rows);
             }
             Play::Bend(_, amount) => held.bend = amount,
             Play::Control(c, number, v) => {
@@ -808,9 +921,11 @@ impl Give<'_> {
                 if self.room == 0 {
                     let play = Play::Off(c, key);
                     let to = waiting.to.clone();
+                    // Letting go of all lets go of every row, carried or not.
                     held.carry.push(Waiting {
                         play,
                         to,
+                        row: 0,
                         ..waiting
                     });
                     continue;
@@ -818,7 +933,8 @@ impl Give<'_> {
                 self.room -= 1;
                 held.up(c, 1 << key);
                 held.velocity[key as usize] = 0.0;
-                emit(voice(frame, 0x8, c, key, 0.0));
+                let (rows, _) = held.rows_up(c, key, 0);
+                emit(voice(frame, 0x8, c, key, 0.0), true, rows);
             }
         }
     }
@@ -891,6 +1007,15 @@ mod tests {
         ] {
             let line = format!("k {}", play.words());
             assert_eq!(read(&line).unwrap().1, play, "{line}");
+        }
+        // A row of the computer's keyboard rides along; `parse` leaves it out.
+        let row = |line: &str| parse_row(&line.split_whitespace().collect::<Vec<_>>());
+        assert_eq!(row("k on 60 row=2").unwrap().3, 2);
+        assert_eq!(row("k off 60 row=3").unwrap().3, 3);
+        assert_eq!(row("k on 60").unwrap().3, 0);
+        assert_eq!(read("k on 60 row=1").unwrap().1, Play::On(0, 60, VELOCITY));
+        for wrong in ["k on 60 row=0", "k on 60 row=4", "k on 60 row=top"] {
+            assert!(row(wrong).is_err(), "{wrong}");
         }
         assert_eq!(
             Play::from_midi(&[0xd0, 0x40]),
@@ -1024,6 +1149,152 @@ mod tests {
             "k1=74 k3=20 p1=n36"
         );
         assert_eq!(map_with("k1=74", "k1", Mapped::Key(40)), "k1=n40");
+    }
+
+    /// What a `keys.in` gives for `plays` (each with its row, 0 for none),
+    /// one line an event: `on 60 notes row1`, the outputs it goes on.
+    fn given(plays: &[(Play, u8)]) -> Vec<String> {
+        let mut held = Held::default();
+        let mut counts = Counts::default();
+        let mut give = Give {
+            held: &mut held,
+            room: EVENTS_PER_BLOCK,
+            start: 0,
+            counts: &mut counts,
+        };
+        let mut said = Vec::new();
+        let mut emit = |event: Event, notes: bool, rows: u8| {
+            let on = event.data[0] >> 20 & 0xf == 0x9;
+            let key = event.data[0] >> 8 & 0x7f;
+            let mut line = format!("{} {key}", if on { "on" } else { "off" });
+            if notes {
+                line += " notes";
+            }
+            for r in (0..ROWS).filter(|r| rows >> r & 1 == 1) {
+                line += &format!(" row{}", r + 1);
+            }
+            // An event for no output is given nowhere.
+            if notes || rows != 0 {
+                said.push(line);
+            }
+        };
+        for (play, row) in plays {
+            let to = To::Node("keys".into());
+            let (play, row, frame, arrived) = (*play, *row, 0, true);
+            give.give(
+                Waiting {
+                    frame,
+                    to,
+                    play,
+                    arrived,
+                    row,
+                },
+                &mut emit,
+            );
+        }
+        said
+    }
+
+    #[test]
+    fn a_pitch_two_rows_hold_ends_on_notes_with_the_last_and_letting_go_of_all_reaches_it() {
+        let (on, off) = (Play::On(0, 60, 1.0), Play::Off(0, 60));
+        // Row 1 lets go of what row 2 holds too: row1 hears its key-up,
+        // `notes` does not, as row 2 holds it still; letting go of all
+        // reaches row 2. `notes` hears the key begin once, and end once,
+        // so a track that counts what it hears is let go of it.
+        for all in [
+            Play::Release,
+            Play::Control(0, 120, 1.0),
+            Play::Control(0, 123, 1.0),
+        ] {
+            let said = given(&[(on, 1), (on, 2), (off, 1), (all, 0)]);
+            assert_eq!(
+                said,
+                [
+                    "on 60 notes row1",
+                    "on 60 row2",
+                    "off 60 row1",
+                    "off 60 notes row2"
+                ],
+                "{all:?}"
+            );
+        }
+        // Row 2's own key-up ends it on notes once row 1's has.
+        let said = given(&[(on, 1), (on, 2), (off, 2), (off, 1)]);
+        assert_eq!(said[2..], ["off 60 row2", "off 60 notes row1"]);
+        // A key-up with no row lets it go everywhere at once.
+        let said = given(&[(on, 1), (on, 2), (off, 0)]);
+        assert_eq!(said[2..], ["off 60 notes row1 row2"]);
+        // A key held on no row keeps the pitch on notes when a row lets go.
+        let said = given(&[(on, 0), (on, 1), (off, 1), (Play::Release, 0)]);
+        assert_eq!(
+            said,
+            ["on 60 notes", "on 60 row1", "off 60 row1", "off 60 notes"]
+        );
+        let said = given(&[(on, 1), (on, 0), (off, 0)]);
+        assert_eq!(said, ["on 60 notes row1", "off 60 notes row1"]);
+        // A key-up said for a row it is not down on leaves it down, and
+        // letting go of all still reaches it.
+        let said = given(&[(on, 1), (off, 2), (Play::Release, 0)]);
+        assert_eq!(said[1..], ["off 60 notes row1"]);
+    }
+
+    #[test]
+    fn letting_go_of_all_said_with_a_row_lets_go_of_every_row_in_the_next_block_too() {
+        let (to, frame, arrived) = (To::Node("keys".into()), 0, true);
+        let waiting = |play, row| Waiting {
+            frame,
+            to: to.clone(),
+            play,
+            arrived,
+            row,
+        };
+        let mut held = Held::default();
+        let mut counts = Counts::default();
+        let mut said = Vec::new();
+        let mut emit = |event: Event, notes: bool, rows: u8| {
+            let on = event.data[0] >> 20 & 0xf == 0x9;
+            let key = event.data[0] >> 8 & 0x7f;
+            said.push((on, key, notes, rows));
+        };
+        // Key 59 on no row, 60 on rows 1 and 2; then `off all row=1` with
+        // room for one note-off in the block: 60's is carried to the next.
+        for all in [Play::Release, Play::Control(0, 123, 1.0)] {
+            let mut give = Give {
+                held: &mut held,
+                room: 4,
+                start: 0,
+                counts: &mut counts,
+            };
+            give.give(waiting(Play::On(0, 59, 1.0), 0), &mut emit);
+            give.give(waiting(Play::On(0, 60, 1.0), 1), &mut emit);
+            give.give(waiting(Play::On(0, 60, 1.0), 2), &mut emit);
+            give.give(waiting(all, 1), &mut emit);
+            let carried = std::mem::take(&mut held.carry);
+            assert_eq!(carried.len(), 1, "{all:?}");
+            let mut next = Give {
+                held: &mut held,
+                room: EVENTS_PER_BLOCK,
+                start: 0,
+                counts: &mut counts,
+            };
+            for waiting in carried {
+                next.give(waiting, &mut emit);
+            }
+            assert_eq!(held.keys, [0; 16], "{all:?}");
+        }
+        // The key-up of 60 goes on notes and on both rows, as it does
+        // when the block has room.
+        let ups: Vec<_> = said.iter().filter(|s| !s.0).copied().collect();
+        assert_eq!(
+            ups,
+            [
+                (false, 59, true, 0),
+                (false, 60, true, 0b11),
+                (false, 59, true, 0),
+                (false, 60, true, 0b11)
+            ]
+        );
     }
 
     #[test]

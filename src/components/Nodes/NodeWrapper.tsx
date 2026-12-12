@@ -65,7 +65,7 @@ import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescri
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { NodeFrame, NodeShell, PortRow, Hint, StatusPill } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
-import { isMappedOutput } from '../../core/coreControllers';
+import { isMappedOutput, outputShownAtRest } from '../../core/coreControllers';
 import { panelShows } from '../../core/liveFaces';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
@@ -449,7 +449,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const onField = (portId: string) => pictureGenerator !== null && portId === pictureGenerator.prompt.name;
     const inputPorts = node.ports.filter(p => p.direction === 'input' && onFace(p.id) && !isSlot(p.id) && !onField(p.id));
     const onPictureRow = (portId: string) => (pictureGenerator !== null && (portId === pictureGenerator.picture.name || portId === pictureGenerator.said?.name)) || Boolean(photo);
-    const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id));
+    // An output a kind shows only once wired (a `keys.in`'s rows) shows too while a wire from an input is in
+    // hand, since it could end there; a wire from an output could not, so it does not grow the card.
+    const wireFromInput = isConnecting && Boolean(connectingFrom?.length) && connectingFrom!.every((from) =>
+        useGraphStore.getState().nodes.get(from.nodeId)?.ports.find((port) => port.id === from.portId)?.direction === 'input');
+    const outputOnFace = (portId: string) => wireFromInput || hasConnection(portId) || outputShownAtRest(coreKind?.id, portId);
+    const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && outputOnFace(p.id));
 
     // M5: resolve the DISPLAY definition — prefers the OPEN dynamic plugin (set via
     // node.pluginId) so an AI-authored node shows its own name; falls back to the

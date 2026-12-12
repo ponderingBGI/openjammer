@@ -301,21 +301,29 @@ const LOCKED: &str = "in locked mode this computer changes no kind: its kinds an
 /// What stops the patch at `path` from running under the trust mode and its
 /// pins. Empty when nothing does.
 pub fn problems(path: &Path, patch: &Patch, library: &Library) -> Vec<String> {
-    looked_at(path, patch, library).0
+    looked_at(path, &pins_file(path), patch, library).0
 }
 
 /// Check a patch like [`problems`], and hold the library to what was
 /// checked: a kind that was looked at here is built only from the version
 /// that was looked at, even if its file changes before it is built.
 pub fn hold(path: &Path, patch: &Patch, library: &mut Library) -> Vec<String> {
-    let (problems, held) = looked_at(path, patch, library);
+    hold_to(path, &pins_file(path), patch, library)
+}
+
+/// [`hold`], with the pins read from `file` in place of those beside the
+/// patch: `oj make --pins`, for a program that wrote them itself.
+pub fn hold_to(path: &Path, file: &Path, patch: &Patch, library: &mut Library) -> Vec<String> {
+    let (problems, held) = looked_at(path, file, patch, library);
     library.held = held;
     problems
 }
 
-/// The problems, and the version of every kind that was checked.
+/// The problems, and the version of every kind that was checked, with the
+/// pins in `file`.
 fn looked_at(
     path: &Path,
+    file: &Path,
     patch: &Patch,
     library: &Library,
 ) -> (Vec<String>, BTreeMap<String, [u8; 32]>) {
@@ -324,8 +332,7 @@ fn looked_at(
         Ok(mode) => mode,
         Err(problem) => return (vec![problem], none()),
     };
-    let file = pins_file(path);
-    let pins = match read(&file) {
+    let pins = match read(file) {
         Ok(pins) => pins,
         Err(problems) => return (problems, none()),
     };

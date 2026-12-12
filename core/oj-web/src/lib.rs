@@ -366,7 +366,7 @@ impl Session {
                 Ok(vec![format!("module {}", at.map_err(|why| vec![why])?)])
             }
             ["note", rest @ ..] if !layout => {
-                let (node, play, when) = oj_notes::parse(rest).map_err(|why| vec![why])?;
+                let (node, play, when, row) = oj_notes::parse_row(rest).map_err(|why| vec![why])?;
                 // Only a node that takes notes, of the patch as it is now.
                 let kind = self.main.patch.node(&node).map(|n| n.kind.as_str());
                 match kind {
@@ -389,7 +389,7 @@ impl Session {
                     }
                     None => return Err(vec![format!("there is no node '{node}'")]),
                 }
-                self.stage.note(&node, play, when).map_err(|why| vec![why])?;
+                self.stage.note(&node, play, when, row).map_err(|why| vec![why])?;
                 Ok(Vec::new())
             }
             ["run", rate] if !layout => {

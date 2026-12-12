@@ -3,6 +3,8 @@
 import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { HEADLESS_TARGETS, headlessArchive, sha256Line } from '../core-bundle-headless.ts';
+
 export type UpdaterManifest = {
   version: string;
   notes: string;
@@ -88,6 +90,11 @@ export function expectedCanariAssetNames(version: string): string[] {
     `${prefix}_amd64.AppImage.sig`,
     `${prefix}_x64-setup.exe`,
     `${prefix}_x64-setup.exe.sig`,
+    // The headless core for servers (`build:core-bundle --headless`), with its hash.
+    ...HEADLESS_TARGETS.flatMap((target) => {
+      const archive = headlessArchive(version, target);
+      return [archive, `${archive}.sha256`];
+    }),
     'latest.json',
   ].sort();
 }
@@ -167,6 +174,19 @@ export async function assembleCanariRelease(options: BundleOptions): Promise<Upd
     signatureName: `${windowsAsset}.sig`,
     platforms: ['windows-x86_64', 'windows-x86_64-nsis'],
   });
+
+  // The headless core: the archive and its `.sha256`, which must say the
+  // archive's own hash under its own name, so `sha256sum -c` passes on the
+  // published pair. It has no updater entry.
+  for (const target of HEADLESS_TARGETS) {
+    const archive = headlessArchive(version, target);
+    await stage(`headless core for ${target}`, archive, (file) => file.name === archive);
+    await stage(`headless core hash for ${target}`, `${archive}.sha256`, (file) => file.name === `${archive}.sha256`);
+    const said = await readFile(join(outputDir, `${archive}.sha256`), 'utf8');
+    if (said !== sha256Line(join(outputDir, archive))) {
+      throw new Error(`${archive}.sha256 does not hold the hash of ${archive}`);
+    }
+  }
 
   const platforms: UpdaterManifest['platforms'] = {};
   for (const updater of stagedUpdaters) {

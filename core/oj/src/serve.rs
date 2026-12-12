@@ -912,9 +912,10 @@ struct Client {
     /// Whether it came in at the WebSocket door: a page, which may be
     /// closed while a key is down.
     page: bool,
-    /// The keys a page played that are still down: node, channel and key.
+    /// The keys a page played that are still down: node, channel, key and
+    /// row (0 for none), as a key one row lets go of may be down on another.
     /// They are let go when it leaves.
-    down: Vec<(String, u8, u8)>,
+    down: Vec<(String, u8, u8, u8)>,
     /// The answers it waits for that are made off the engine's thread, in
     /// the order it asked, each with what was said to it after it.
     waiting: std::collections::VecDeque<Waiting>,
@@ -3332,7 +3333,7 @@ impl Service {
         words: &[&str],
         at: Instant,
     ) -> Result<Vec<String>, Vec<String>> {
-        let (node, play, when) = crate::notes::parse(words).map_err(|e| vec![e])?;
+        let (node, play, when, row) = crate::notes::parse_row(words).map_err(|e| vec![e])?;
         if self.source(&node).map_err(|e| vec![e])? {
             // A track sounds the note on its instrument from the next block:
             // a person hears what they draw. Not recorded, not said to others.
@@ -3351,11 +3352,10 @@ impl Service {
         };
         let inbox = &mut self.player.sandbox.notes;
         let to = To::Node(node.clone());
-        match when {
-            When::Now => inbox.put_arrived(frame, to, play),
-            When::At(_) => inbox.put(frame, to, play),
-        }
-        .map_err(|e| vec![e])?;
+        let arrived = when == When::Now;
+        inbox
+            .put_row(frame, to, play, row, arrived)
+            .map_err(|e| vec![e])?;
         if !self.binding.is_empty() {
             self.catch_binding(Some(&node), None, play);
         }
@@ -3364,16 +3364,25 @@ impl Service {
         if let Some(found) = self.clients.get_mut(&client).filter(|c| c.page) {
             let down = &mut found.down;
             match play {
-                Play::On(c, key, _) if !down.contains(&(node.clone(), c, key)) => {
-                    down.push((node.clone(), c, key));
+                Play::On(c, key, _) if !down.contains(&(node.clone(), c, key, row)) => {
+                    down.push((node.clone(), c, key, row));
                 }
-                Play::Off(c, key) => down.retain(|d| *d != (node.clone(), c, key)),
+                // A key-up with a row lets go of that row's key; one with
+                // none, of every row's (`oj_notes`).
+                Play::Off(c, key) => {
+                    down.retain(|d| (&d.0, d.1, d.2) != (&node, c, key) || (row != 0 && d.3 != row))
+                }
                 Play::Release => down.retain(|d| d.0 != node),
                 _ => {}
             }
         }
         if matches!(play, Play::On(..) | Play::Off(..) | Play::Release) {
-            let line = format!("played {node} {}", play.words());
+            // The row goes with the note, so another canvas lights that row.
+            let row = match (row, play) {
+                (1.., Play::On(..) | Play::Off(..)) => format!(" row={row}"),
+                _ => String::new(),
+            };
+            let line = format!("played {node} {}{row}", play.words());
             let others: Vec<u64> = self
                 .clients
                 .iter()
@@ -4110,10 +4119,17 @@ impl Service {
     }
 
     /// A client left: the keys it holds down are let go now.
-    fn let_go(&mut self, down: Vec<(String, u8, u8)>) {
+    fn let_go(&mut self, down: Vec<(String, u8, u8, u8)>) {
         let now = self.due(Instant::now());
         let notes = &mut self.player.sandbox.notes;
-        for (node, channel, key) in down {
+        // A key-up with no row lets go of every row's key: once a key.
+        let mut keys: Vec<(String, u8, u8)> = Vec::new();
+        for (node, channel, key, _) in down {
+            if !keys.contains(&(node.clone(), channel, key)) {
+                keys.push((node, channel, key));
+            }
+        }
+        for (node, channel, key) in keys {
             // A key that is to go down later, at a frame of its own, comes
             // up after that: a page that left leaves nothing sounding.
             let frame = notes

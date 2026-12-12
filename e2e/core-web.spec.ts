@@ -309,6 +309,8 @@ test('a sample loaded on a node is kept with the project and plays after a reloa
 
 test('the song this browser kept before comes in by itself, once, as a project of its own, the old data untouched', async ({ page }) => {
     const old = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'src', 'core', '__tests__', 'fixtures', 'old', 'sound-some.project.openjammer'), 'utf8')) as { graph: { nodes: Array<{ id: string }>; edges: Array<{ id: string }> } };
+    // A sampler whose sample this browser's library does not have: the old file holds its name, not its sound.
+    old.graph.nodes.push({ id: 'old-sampler', type: 'sampler', category: 'instruments', position: { x: 300, y: 600 }, data: { sampleId: 'lib-item-not-here', sampleName: 'not-here.wav', rootNote: 48 }, ports: [], parentId: null, childIds: [] } as { id: string });
     const kept = JSON.stringify({ state: { nodes: old.graph.nodes.map((n) => [n.id, n]), connections: old.graph.edges.map((e) => [e.id, e]) }, version: 2 });
     await page.addInitScript((text) => {
         if (!localStorage.getItem('openjammer-graph-v2')) localStorage.setItem('openjammer-graph-v2', text);
@@ -322,9 +324,10 @@ test('the song this browser kept before comes in by itself, once, as a project o
     await expect(page.getByTestId('web-project-name')).toHaveText('Old song', { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(3);
     await expect(offer).toHaveCount(0);
-    // Some of its samples are not in this browser: what did not come is said once it opens.
+    // Its sample is not in this browser: what did not come is said once it opens.
     const report = page.getByRole('dialog', { name: 'Imported Old song' });
     await expect(report.getByRole('list', { name: 'Left behind' })).toBeVisible();
+    await expect(report.getByRole('list', { name: 'Left behind' })).toContainText('not-here.wav');
     await report.getByRole('button', { name: 'Done' }).click();
     await expect(report).toHaveCount(0);
     await page.getByRole('button', { name: 'Versions' }).click();
