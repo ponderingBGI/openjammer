@@ -1160,7 +1160,7 @@ impl<'a> Gen<'a> {
     }
 
     /// Evaluate each of `args` into a new local, in order.
-    fn into_locals(&mut self, args: &[Node]) -> Result<Vec<u32>, Error> {
+    fn eval_locals(&mut self, args: &[Node]) -> Result<Vec<u32>, Error> {
         let mut out = Vec::with_capacity(args.len());
         for arg in args {
             self.expr(arg)?;
@@ -1246,7 +1246,7 @@ impl<'a> Gen<'a> {
             "noise" => self.noise(args, pos)?,
             "onepole" => {
                 self.arity(name, args, pos, 2, 2)?;
-                let v = self.into_locals(args)?;
+                let v = self.eval_locals(args)?;
                 let slot = self.room(4);
                 let last = self.local(ValType::F32);
                 // As audio.lowpass: w = 2 pi hz / sr, k = w / (1 + w), and
@@ -1282,7 +1282,7 @@ impl<'a> Gen<'a> {
             }
             "smooth" => {
                 self.arity(name, args, pos, 2, 2)?;
-                let v = self.into_locals(args)?;
+                let v = self.eval_locals(args)?;
                 let slot = self.room(4);
                 let last = self.local(ValType::F32);
                 self.load(slot);
@@ -1311,19 +1311,19 @@ impl<'a> Gen<'a> {
             }
             "biquad" => {
                 self.arity(name, args, pos, 6, 6)?;
-                let v = self.into_locals(args)?;
+                let v = self.eval_locals(args)?;
                 self.biquad(v[0], [v[1], v[2], v[3], v[4], v[5]]);
             }
             "lowpass" | "highpass" | "bandpass" => {
                 self.arity(name, args, pos, 3, 3)?;
-                let v = self.into_locals(args)?;
+                let v = self.eval_locals(args)?;
                 let c = self.rbj(name, v[1], v[2]);
                 self.biquad(v[0], c);
             }
             "delay" => self.delay(args, pos)?,
             "env" => {
                 self.arity(name, args, pos, 3, 3)?;
-                let v = self.into_locals(args)?;
+                let v = self.eval_locals(args)?;
                 let slot = self.room(4);
                 let level = self.local(ValType::F32);
                 // Up by 1 / (attack * sr) while the gate is open, down by
@@ -1687,7 +1687,7 @@ impl<'a> Gen<'a> {
                 ),
             );
         }
-        let v = self.into_locals(&args[..2])?;
+        let v = self.eval_locals(&args[..2])?;
         let len = (longest * MAX_RATE).ceil() as u32 + 2;
         let slot = self.room(4 + 4 * len as u64);
         let line = slot + 4;
@@ -2268,6 +2268,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::disallowed_methods)] // std's maths to check against, not to make sound.
     fn the_maths_is_close_to_the_true_functions() {
         let manifest = "kind made.maths\nin x value default=0 min=-50 max=50\nout t value\nout e value\nout s value\nout c value\nout m value\nout r value\n";
         let mut maths = node(
@@ -2294,6 +2295,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::disallowed_methods)] // A test tone, not a sound a kind makes.
     fn the_filters_pass_what_they_say_and_stay_bounded() {
         let manifest = "kind made.eq\nin audio stream\nout low stream\nout high stream\nout band stream\nout smooth stream\nout noise stream\nout env stream\n";
         let source = "low = lowpass(audio, 500, 0.707)\nhigh = highpass(audio, 5000, 0.707)\nband = bandpass(audio, 1000, 2)\nsmooth = smooth(audio, 0.01)\nnoise = noise(3)\nenv = env(audio > 0, 0.001, 0.01)\n";
