@@ -407,7 +407,9 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
         const id = claim(idBase(planned.kind, planned.sets));
         made.set(node.id, { id, kind: planned.kind, old: node, sets: planned.sets, at: { ...node.position }, ...(planned.family ? { family: planned.family } : {}) });
         report.carried.push({ old: node.id, type: node.type, id, kind: planned.kind });
-        if (planned.route) routes.push(`audio route ${id} ${quoteDevice(planned.route)}`);
+        // The engine routes the patch's own speakers: one that goes into a group plays on the main output.
+        if (planned.route && containerOf(node)) report.lost.push({ where: id, what: `it played on ${quoteDevice(planned.route)}; inside a group it plays on the main output` });
+        else if (planned.route) routes.push(`audio route ${id} ${quoteDevice(planned.route)}`);
         for (const what of planned.lost) report.lost.push({ where: id, what });
     }
     // What goes inside each group: the nodes carried that stood in its container, and the containers in it.

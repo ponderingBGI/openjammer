@@ -563,6 +563,21 @@ describe('an old Speaker\'s own output device', () => {
         expect(made.report.lost).toEqual([]);
     });
 
+    it('is not asked for a Speaker inside a container, which becomes a group the engine routes not: it is said', async () => {
+        const made = await importOldProject({
+            version: '1.0.0', name: 'Boxed',
+            nodes: [
+                { id: 'box', type: 'container', category: 'utility', position: { x: 0, y: 0 }, data: {}, ports: [] },
+                { id: 's1', type: 'speaker', category: 'output', position: { x: 0, y: 0 }, parentId: 'box', data: { deviceId: 'Headphones' }, ports: [] },
+            ],
+            connections: [],
+        }, KINDS, { outputs: ['null', 'Speakers', 'Headphones'] });
+        const id = made.report.carried.find((c) => c.old === 's1')!.id;
+        expect(made.report.carried.find((c) => c.old === 's1')?.group).toBeDefined();
+        expect(made.routes).toEqual([]);
+        expect(made.report.lost).toContainEqual({ where: id, what: expect.stringContaining('"Headphones"') });
+    });
+
     it('is left out, and not said, when the device is not here or the engine lists none', async () => {
         for (const outputs of [['null', 'Speakers'], undefined]) {
             const made = await importOldProject(project('Headphones'), KINDS, outputs ? { outputs } : {});
