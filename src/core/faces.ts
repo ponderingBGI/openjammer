@@ -100,8 +100,8 @@ export const FACE_TABLE: readonly FaceEntry[] = [
     { kind: 'ctl.subtract', type: 'subtract', bind: [], unbound: 'the constants of a and b are not shown on this face' },
     {
         kind: 'audio.out', type: 'speaker',
+        // The output device is not the patch's: the face routes the node on this computer (`audio route`).
         bind: [{ port: 'volume', path: ['volume'] }, { port: 'mute', path: ['isMuted'], boolean: true }],
-        unbound: 'the output device is chosen when the engine is served (--device), not on this face',
     },
 ];
 

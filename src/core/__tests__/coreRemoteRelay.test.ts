@@ -47,6 +47,8 @@ const ENGINE_REQUESTS = [
     'inside group.1 remove in cutoff', 'kinds', 'check', 'layout', 'layout set osc.x 10', 'sync',
     `merge ${NODE}`, `layout merge ${NODE}`, 'who', 'audio', 'audio mute', 'audio unmute', 'devices',
     'audio device null', 'audio input off', 'audio rate 48000', 'audio latency 10',
+    // Where a node plays is the computer's own: another person cannot route it.
+    'audio route out "Headphones"', 'audio route out',
     'note keys on 60 0.9', 'note keys off all', 'note keys midi 90 3c 64', 'fire looper.record', 'time',
     'transport', 'transport play', 'transport tempo 120', 'transport seek 4', 'notes', 'missing', 'blobs',
     `keep ${HASH} 10`, 'bind keys.k1', 'bind keys.k1 off', 'plugins', 'editor-open verb', 'editor-close verb',

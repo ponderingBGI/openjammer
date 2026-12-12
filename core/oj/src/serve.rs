@@ -210,6 +210,104 @@ fn live_writer(back: Sender<Said>) -> Option<Sender<LiveWrite>> {
     Some(tx)
 }
 
+/// Where this computer writes down which `audio.out` nodes play on a sound
+/// device of their own (`audio route`): `OJ_ROUTES`, or
+/// `~/.config/openjammer/routes`. One line each: the node, a tab, the
+/// device as the engine listed it, a tab, and the full path of its patch.
+/// As with [`live_file`], a patch never says where its nodes play: devices
+/// are this computer's, so a copy of the patch, or a person editing it from
+/// another computer, never moves a node to a device.
+pub fn routes_file() -> PathBuf {
+    match (std::env::var_os("OJ_ROUTES"), std::env::var_os("HOME")) {
+        (Some(file), _) => PathBuf::from(file),
+        (None, Some(home)) => Path::new(&home).join(".config/openjammer/routes"),
+        (None, None) => PathBuf::from("openjammer-routes"),
+    }
+}
+
+/// The routes of the patch at `patch` on this computer, by node.
+fn read_routes(patch: &Path) -> Vec<(String, String)> {
+    let name = live_name(patch);
+    let text = std::fs::read_to_string(routes_file()).unwrap_or_default();
+    (text.lines())
+        .filter_map(route_line)
+        .filter(|(node, device, of)| *of == name && !node.is_empty() && !device.is_empty())
+        .map(|(node, device, _)| (node.to_string(), device.to_string()))
+        .collect()
+}
+
+/// A line of the routes file: the node, its device, and the patch, which is
+/// the rest of the line, tabs and all.
+fn route_line(line: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = line.splitn(3, '\t');
+    Some((parts.next()?, parts.next()?, parts.next()?))
+}
+
+/// The routes file `text` without the lines of the patch named `name`.
+fn routes_but(text: &str, name: &str) -> Vec<String> {
+    (text.lines())
+        .filter(|line| route_line(line).is_none_or(|(_, _, of)| of != name))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Write down the routes of the patch at `patch`, in place of the ones it
+/// had: in a turn of its own and replaced in one step, as the live nodes are.
+fn write_routes(patch: &Path, routes: &[(String, String)]) -> Result<(), String> {
+    let file = routes_file();
+    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
+    file.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .map_err(fail)?;
+    let _turn = crate::turn(&file).map_err(fail)?;
+    let name = live_name(patch);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(fail(e)),
+    };
+    let mut lines = routes_but(&text, &name);
+    lines.extend((routes.iter()).map(|(node, device)| format!("{node}\t{device}\t{name}")));
+    let mut text = lines.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    crate::replace(&file, &text).map_err(fail)
+}
+
+/// The routes of a patch to write down: the patch, and each node with its
+/// device.
+type RoutesWrite = (PathBuf, Vec<(String, String)>);
+
+/// The thread that writes the routes down, and where to send it a set.
+type RoutesWriter = (Sender<RoutesWrite>, std::thread::JoinHandle<()>);
+
+/// How long a stopping service waits for the routes asked for to be
+/// written down: another engine may hold the file's turn meanwhile.
+const ROUTES_PATIENCE: Duration = Duration::from_secs(3);
+
+/// Start the thread that writes the routes down, off the engine's thread,
+/// one set at a time in the order asked. What could not be written comes
+/// back as a problem to say. A service that stops waits for it a while
+/// ([`ROUTES_PATIENCE`]).
+fn routes_writer(back: Sender<Said>) -> std::io::Result<RoutesWriter> {
+    let (tx, rx) = std::sync::mpsc::channel::<RoutesWrite>();
+    let thread = std::thread::Builder::new()
+        .name("oj routes".into())
+        .spawn(move || {
+            for (patch, routes) in rx {
+                if let Err(e) = write_routes(&patch, &routes) {
+                    let line = format!("problem the routes could not be kept: {e}");
+                    if back.send(Said::Problem(line)).is_err() {
+                        break;
+                    }
+                }
+            }
+        })?;
+    Ok((tx, thread))
+}
+
 /// The jobs one press reached, each with what it came to so far.
 type Reached = Vec<(String, Option<crate::sandbox::Pressed>)>;
 
@@ -495,6 +593,9 @@ enum Said {
     LiveKept(u64, String, bool, Result<(), String>),
     /// A scan for plugins that a client asked for is done.
     Scanned(Result<crate::plugins::Scanned, String>),
+    /// A problem found off the engine's thread, to say to every client as
+    /// it is: the routes could not be written down.
+    Problem(String),
     /// The sound devices were listed off the engine's thread, for the
     /// clients that asked `devices` meanwhile: which listing it was, and the
     /// outputs and inputs, or why they could not be listed.
@@ -961,6 +1062,14 @@ struct Service {
     /// [`live_writer`]), once one was asked for; and how many were.
     live_writes: Option<Sender<LiveWrite>>,
     live_asked: u64,
+    /// The `audio.out` nodes heard on a sound device of their own, and
+    /// those devices (see [`crate::side`]).
+    sides: crate::side::Sides,
+    /// The outputs the last `devices` listing named: a route names one.
+    listed_outputs: Vec<String>,
+    /// Where changes of the routes go to be written down (see
+    /// [`routes_writer`]), once one was made.
+    routes_writes: Option<RoutesWriter>,
     /// The fetches that wait for their turn on the fetching thread.
     fetch_queue: FetchQueue,
     /// Where fetches go to the thread that reads and writes out their
@@ -1403,6 +1512,9 @@ pub fn serve(
         held_said: Default::default(),
         live_writes: None,
         live_asked: 0,
+        sides: crate::side::Sides::new(sample_rate),
+        listed_outputs: Vec::new(),
+        routes_writes: None,
         fetch_queue: FetchQueue::default(),
         fetcher: None,
         discovering: None,
@@ -1422,6 +1534,17 @@ pub fn serve(
         _serving: serving,
     };
     service.want_midi();
+    // The nodes this computer played on a device of their own: never
+    // what the patch says. They are taken up before the ring is first
+    // filled, so that not one block of them is heard on the main output.
+    // A device that is not there now is looked for, and its nodes are
+    // silent until it is back. With no route, nothing is done.
+    for (node, device) in read_routes(path) {
+        service.sides.set(&node, Some(device));
+    }
+    if service.sides.in_use() {
+        service.follow_main();
+    }
     sound::start_as_tests_ask();
     // The ring is filled before the device starts, so that it starts with
     // sound and not with an underrun.
@@ -1465,6 +1588,16 @@ pub fn serve(
     ready(&at.display().to_string(), playing.as_deref());
     service.started = Instant::now();
     service.run(&rx);
+    // The side devices fade out and stop, each on its own thread.
+    service.sides.end();
+    // The routes asked for are written down before the engine ends.
+    if let Some((writes, thread)) = service.routes_writes.take() {
+        drop(writes);
+        let patience = Instant::now() + ROUTES_PATIENCE;
+        while !thread.is_finished() && Instant::now() < patience {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
     // A render under way is cancelled, and waited for a while, so that the
     // plugin hosts it started end with it.
     if let Some(rendering) = service.rendering.take() {
@@ -2814,6 +2947,7 @@ impl Service {
                     printed.extend(self.block());
                     // Nobody listens: the sound is let go.
                     self.player.sandbox.output.clear();
+                    self.player.sandbox.buses.iter_mut().for_each(Vec::clear);
                 }
                 printed
             };
@@ -2885,7 +3019,15 @@ impl Service {
                 .input
                 .as_mut()
                 .is_some_and(crate::input::Input::take_changed);
-            if output || input {
+            // A patch with no route makes no side device and pays nothing
+            // for them here: a route asked for follows the main output
+            // first ([`Service::route`]).
+            if self.sides.in_use() {
+                self.follow_main();
+            }
+            let (said, sides) = self.sides.news();
+            news.extend(said);
+            if output || input || sides {
                 news.push("audio changed".to_string());
             }
             for line in news {
@@ -3040,8 +3182,13 @@ impl Service {
             let sandbox = &mut self.player.sandbox;
             if let Some(sound) = &mut self.sound {
                 sound.push(&sandbox.output, sandbox.channels, BLOCK);
+                // The nodes routed to a device of their own, after the
+                // main output, so that it has its block first.
+                let muted = sound.muted();
+                (self.sides).push(&sandbox.buses, sandbox.channels, BLOCK, muted);
             }
             sandbox.output.clear();
+            sandbox.buses.iter_mut().for_each(Vec::clear);
         }
         printed
     }
@@ -4373,6 +4520,10 @@ impl Service {
                 if self.discovering == Some(id) {
                     self.discovering = None;
                 }
+                // A route names a device by the name listed here.
+                if let Ok((outputs, _)) = &listed {
+                    self.listed_outputs = outputs.iter().map(|d| d.name.clone()).collect();
+                }
                 // Each client that waits for it hears it; one that was given
                 // up on is not answered twice.
                 let waiting: Vec<u64> = (self.clients.iter())
@@ -4439,6 +4590,7 @@ impl Service {
             }
             Said::Scanned(scanned) => self.scanned(scanned),
             Said::LiveKept(id, node, on, kept) => self.live_kept(id, &node, on, kept),
+            Said::Problem(line) => self.tell_all(&line),
             Said::Fetched(client, id, answer) => {
                 let lines = match answer {
                     Ok(mut lines) => {
@@ -4973,6 +5125,7 @@ impl Service {
     fn audio_lines(&self) -> Vec<String> {
         let mut lines = vec![self.audio_line()];
         lines.extend(self.input.as_ref().map(crate::input::Input::describe));
+        lines.extend(self.sides.describe());
         lines
     }
 
@@ -4995,7 +5148,7 @@ impl Service {
             })
             .count();
         let (said, sounding) = match &self.sound {
-            Some(sound) => (sound.describe(), sound.sounding()),
+            Some(sound) => (sound.describe(), sound.sounding() || self.sides.sounding()),
             None => ("audio off".to_string(), false),
         };
         format!(
@@ -5050,6 +5203,80 @@ impl Service {
             Ok(_) => self.discovering = Some(id),
             Err(e) => self.end_listing(client, Err(e.to_string())),
         }
+    }
+
+    /// Tell the side devices where the main output plays, at what rate,
+    /// latency and period, and route the patch's `audio.out` nodes to the
+    /// buses of the side devices that are open. Cheap when nothing changed.
+    fn follow_main(&mut self) {
+        // Borrowed, not made: this runs each turn while a node is routed.
+        let main = self.sound.as_ref().map(|sound| {
+            let name = sound.device();
+            // A stand-in keeps the place of the device it names.
+            name.strip_suffix(" (away)").unwrap_or(name)
+        });
+        let (latency_ms, period) = self.sound.as_ref().map_or((sound::LATENCY_MS, 0), |sound| {
+            (sound.settings().latency_ms, sound.format().period)
+        });
+        self.sides.follow_main(main, self.rate, latency_ms, period);
+        if self.sides.take_placed() {
+            let (routes, buses) = self.sides.buses();
+            self.player.sandbox.route(routes, buses);
+        }
+    }
+
+    /// Play the `audio.out` node `node` on a sound device of its own, named
+    /// as the last `devices` listing named it, or with no device back on
+    /// the main output. Only on this computer: it is written down beside
+    /// the live nodes, never in the patch, and a linked page cannot ask it.
+    fn route(&mut self, node: &str, device: &str) -> Result<Vec<String>, Vec<String>> {
+        if self.sound.is_none() {
+            return Err(vec![
+                "nothing is played: serve the patch with --play or --device to choose where"
+                    .to_string(),
+            ]);
+        }
+        if self.kind_of(node) != Some("audio.out") {
+            return Err(vec![format!(
+                "{node} is not an audio.out node of the patch"
+            )]);
+        }
+        let device = (!device.is_empty()).then(|| crate::sound::unquote(device));
+        if let Some(device) = &device {
+            // Only a device as the engine listed it, whole: never a part of
+            // a name, nor a path to something else.
+            if !self.listed_outputs.iter().any(|listed| listed == device) {
+                return Err(vec![format!(
+                    "{device:?} is not an output the engine listed: ask devices, and name one as \
+                     it is listed"
+                )]);
+            }
+        }
+        // Where the main output plays now, as nothing follows it in turn
+        // while no node is routed.
+        self.follow_main();
+        let changed = self.sides.set(node, device);
+        if changed {
+            self.follow_main();
+        }
+        // Written down each time it is asked, also when it is as it was: a
+        // write that failed is made again when the route is asked again.
+        let routes: Vec<(String, String)> = (self.sides.routes().iter())
+            .map(|(node, device)| (node.clone(), device.clone()))
+            .collect();
+        if self.routes_writes.is_none() {
+            match routes_writer(self.back.clone()) {
+                Ok(writer) => self.routes_writes = Some(writer),
+                Err(e) => self.tell_all(&format!("problem the routes could not be kept: {e}")),
+            }
+        }
+        if let Some((writes, _)) = &self.routes_writes {
+            let _ = writes.send((self.path.clone(), routes));
+        }
+        if changed {
+            self.tell_all("audio changed");
+        }
+        Ok(self.audio_lines())
     }
 
     /// Move the patch to another sound device, input, rate or latency while
@@ -5201,6 +5428,12 @@ impl Service {
                 }
             }
         }
+        // The routes follow the new card before its ring is filled: a node
+        // routed to the old one, heard in its mix, goes to a side device of
+        // its own now, and is not heard on the new card for one ring.
+        if self.sides.in_use() {
+            self.follow_main();
+        }
         self.fill_started(before);
         // Only now is the old card done with: its capture is written.
         let let_go = halted.and_then(|()| old.sink.stop());
@@ -5291,7 +5524,7 @@ impl Service {
         let Some(sound) = self.sound.as_mut() else {
             return "nothing plays".to_string();
         };
-        let name = old.sink.name();
+        let name = old.sink.name().to_string();
         // The card that did not start is let go; its settings are not kept.
         let mut failed = sound.replace(old.sink, old.settings);
         let _ = failed.sink.stop();
@@ -5496,6 +5729,12 @@ impl Service {
                 let rest = line.trim_start().trim_start_matches("audio").trim_start();
                 let value = rest.trim_start_matches(what).trim();
                 self.change_audio(what, value)
+            }
+            ["audio", "route", node, ..] => {
+                let rest = line.trim_start().trim_start_matches("audio").trim_start();
+                let device = rest.trim_start_matches("route").trim_start();
+                let device = device.trim_start_matches(node).trim();
+                self.route(node, device)
             }
             ["audio", word @ ("mute" | "unmute")] => {
                 let muted = *word == "mute";
@@ -7628,6 +7867,19 @@ fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_routes_of_a_patch_whose_path_holds_a_tab_are_replaced_whole() {
+        let odd = "/songs/a\tb.oj";
+        let text = format!("click\tHeadphones\t{odd}\nmain\tSpeakers\t/songs/c.oj\n");
+        assert_eq!(
+            text.lines().filter_map(route_line).next(),
+            Some(("click", "Headphones", odd))
+        );
+        // Written again with no route, its line goes; the other patch's stays.
+        assert_eq!(routes_but(&text, odd), ["main\tSpeakers\t/songs/c.oj"]);
+        assert_eq!(routes_but(&text, "b.oj"), text.lines().collect::<Vec<_>>());
+    }
 
     #[test]
     fn the_answer_to_kinds_is_made_once_and_reads_nothing_after() {
