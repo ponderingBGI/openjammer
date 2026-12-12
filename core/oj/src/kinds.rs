@@ -1,7 +1,9 @@
 //! Finding kinds on disk and building them to WebAssembly.
 //!
 //! A kind is a folder named after its id that holds `kind.oj` (the manifest),
-//! `kind.rs` (the source) and `README.md`. Folders are searched in order and
+//! `kind.rs` (the source) and `README.md`, or `kind.sig` in place of
+//! `kind.rs`: a program in the small language `oj` compiles itself
+//! (`sig.rs`), which needs no compiler on the computer. Folders are searched in order and
 //! the first one with a given id wins, so a patch's own `kinds/` folder
 //! overrides the user's, which overrides the shipped ones.
 
@@ -114,6 +116,35 @@ pub fn add_grant(line: &str) -> Result<(), String> {
     text.push_str(line);
     text.push('\n');
     crate::replace(&file, &text).map_err(fail)
+}
+
+/// Take back every grant of a kind (`allow <kind> <version>`), whatever its
+/// version: in a turn of its own and replaced in one step, as
+/// [`add_grant`] writes. Returns how many lines were taken out. A served
+/// engine watching the file stops the kind's nodes at its next look.
+pub fn revoke_grants(kind: &str) -> Result<usize, String> {
+    let file = grants_file();
+    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
+    let _turn = match std::fs::metadata(&file) {
+        Ok(_) => crate::turn(&file).map_err(fail)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(fail(e)),
+    };
+    let text = std::fs::read_to_string(&file).map_err(fail)?;
+    let granted = |line: &str| {
+        let mut words = line.split_whitespace();
+        words.next() == Some("allow") && words.next() == Some(kind)
+    };
+    let gone = text.lines().filter(|line| granted(line)).count();
+    if gone == 0 {
+        return Ok(0);
+    }
+    let kept: String = (text.lines())
+        .filter(|line| !granted(line))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    crate::replace(&file, &kept).map_err(fail)?;
+    Ok(gone)
 }
 
 /// Where this computer writes down the modules it built itself: the file in
@@ -292,13 +323,9 @@ pub(crate) fn key_now(found: &Found) -> Result<Option<[u8; 32]>, String> {
     if found.spec.patch.is_some() || !found.spec.worker.is_empty() || found.module.is_some() {
         return Ok(None);
     }
-    let path = dir.join("kind.rs");
+    let path = dir.join(found.body());
     let source = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(Some(build_key(
-        &found.manifest,
-        &source,
-        &wrapper(&found.spec),
-    )))
+    Ok(Some(build_key(&found.manifest, &source, &found.wrapper())))
 }
 
 /// Whether any kind was built by a compiler that was not confined.
@@ -371,6 +398,8 @@ pub struct Found {
     source: Option<std::sync::Arc<str>>,
     /// Whether it was found among the frozen kinds of a patch.
     frozen: bool,
+    /// Whether its source is a `kind.sig`, which `oj` compiles itself.
+    sig: bool,
     /// For a plugin kind, the plugin it stands for. Such a kind has no
     /// folder of source: the host runs it.
     pub plugin: Option<crate::plugins::Plugin>,
@@ -392,6 +421,7 @@ impl Found {
             module: None,
             source: None,
             frozen: false,
+            sig: false,
             plugin: None,
         })
     }
@@ -412,12 +442,41 @@ impl Found {
         self.inner.as_deref()
     }
 
-    /// The text of its `kind.rs`: the one held, else the file's now.
+    /// Whether its source is a `kind.sig`.
+    pub fn is_sig(&self) -> bool {
+        self.sig
+    }
+
+    /// Whether it is a written kind: a `kind.sig` whose id starts with
+    /// `made.`, which runs only once the person allowed this version of it
+    /// (`oj grant`), as a worker does.
+    pub fn written(&self) -> bool {
+        self.sig && self.spec.id.starts_with(WRITTEN_PREFIX)
+    }
+
+    /// The file its source is in: `kind.sig` or `kind.rs`.
+    pub fn body(&self) -> &'static str {
+        match self.sig {
+            true => "kind.sig",
+            false => "kind.rs",
+        }
+    }
+
+    /// What is built around its source: the crate root for a `kind.rs`, the
+    /// compiler's own version for a `kind.sig`.
+    fn wrapper(&self) -> String {
+        match self.sig {
+            true => crate::sig::WRAPPER.to_string(),
+            false => wrapper(&self.spec),
+        }
+    }
+
+    /// The text of its source: the one held, else the file's now.
     fn source(&self, dir: &Path) -> Result<String, String> {
         match &self.source {
             Some(held) => Ok(held.to_string()),
             None => {
-                let path = dir.join("kind.rs");
+                let path = dir.join(self.body());
                 std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
             }
         }
@@ -453,6 +512,10 @@ pub(crate) struct Prebuilt {
     /// module of `dir`.
     pub(crate) serves: PathBuf,
 }
+
+/// How the id of a written kind starts: a `kind.sig` kind has such an id,
+/// so that a kind someone wrote never takes the place of a shipped one.
+pub const WRITTEN_PREFIX: &str = "made.";
 
 /// The file in a folder of prebuilt modules that lists them.
 pub const PREBUILT_INDEX: &str = "index";
@@ -620,6 +683,7 @@ impl Library {
                     module: None,
                     source: None,
                     frozen: false,
+                    sig: false,
                     plugin: None,
                 },
             );
@@ -667,6 +731,7 @@ impl Library {
                                     module: None,
                                     source: None,
                                     frozen: false,
+                                    sig: false,
                                     plugin: Some(plugin),
                                 };
                                 // A plugin whose file is gone is missing: a
@@ -746,7 +811,7 @@ impl Library {
             };
             let code = found.spec.patch.is_none() && found.spec.worker.is_empty();
             if let (Some(dir), true, None) = (&found.dir, code, &found.source) {
-                if let Ok(text) = std::fs::read_to_string(dir.join("kind.rs")) {
+                if let Ok(text) = std::fs::read_to_string(dir.join(found.body())) {
                     found.source = Some(text.into());
                 }
             }
@@ -823,15 +888,15 @@ impl Library {
         Ok(text.lines().any(|l| l.trim() == line))
     }
 
-    /// The worker kinds whose version on disk the person has allowed now:
-    /// the grants read once, each worker kind's folder hashed once. It reads
-    /// files, so a served engine asks for it from the thread that watches
-    /// them, never for each request.
+    /// The worker kinds and written kinds whose version on disk the person
+    /// has allowed now: the grants read once, each such kind hashed once. It
+    /// reads files, so a served engine asks for it from the thread that
+    /// watches them, never for each request.
     pub fn allowed_workers(&self) -> BTreeSet<String> {
         let text = std::fs::read_to_string(grants_file()).unwrap_or_default();
         let grants: BTreeSet<&str> = text.lines().map(str::trim).collect();
         (self.kinds.iter())
-            .filter(|(_, found)| !found.spec.worker.is_empty())
+            .filter(|(_, found)| !found.spec.worker.is_empty() || found.written())
             .filter(|(id, _)| {
                 self.identity(id).is_ok_and(|version| {
                     grants.contains(format!("allow {id} {}", crate::hash::hex(&version)).as_str())
@@ -937,8 +1002,9 @@ impl Library {
             .as_ref()
             .ok_or_else(|| format!("'{id}' is provided by the host and has no module"))?;
         let source = found.source(dir)?;
-        if found.module.is_some() {
-            // A frozen kind is not built: its module is what was pinned.
+        if found.module.is_some() || found.sig {
+            // A frozen kind is not built: its module is what was pinned. A
+            // kind.sig is read by oj's own compiler, which reaches nothing.
         } else if let Some(word) = build_time_reach(&source) {
             return Err(format!(
                 "kind '{id}': kind.rs uses `{word}`, which can read files or the environment while \
@@ -959,7 +1025,7 @@ impl Library {
         if let Some(module) = &found.module {
             return Ok((module.clone(), Duration::ZERO));
         }
-        let wrapper = wrapper(&found.spec);
+        let wrapper = found.wrapper();
         let ahead = match self.ahead(id, found, &build_key(&found.manifest, &source, &wrapper)) {
             Ahead::Module(bytes) => return Ok((bytes, Duration::ZERO)),
             Ahead::Not(why) => why,
@@ -974,6 +1040,9 @@ impl Library {
             if held.is_none() || built_here(&version, &bytes) {
                 return Ok((bytes, Duration::ZERO));
             }
+        }
+        if found.sig {
+            return self.compile_sig(id, found, &source, &cache, &module, &version);
         }
         if !compiler() {
             return Err(format!(
@@ -1010,17 +1079,43 @@ impl Library {
         });
         let _ = std::fs::remove_dir_all(&build);
         let (bytes, took) = moved?;
-        // This build replaces every older build of the same kind.
-        for old in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
-            let name = old.file_name().to_string_lossy().into_owned();
-            if name.starts_with(&format!("{id}."))
-                && name.ends_with(".wasm")
-                && old.path() != module
-            {
-                let _ = std::fs::remove_file(old.path());
-            }
-        }
+        forget_older(&cache, id, &module);
         remember_built(&version, &bytes);
+        Ok((bytes, took))
+    }
+
+    /// Compile a `kind.sig` here, in this process, and keep the module in
+    /// the cache as a build of `rustc` is kept.
+    fn compile_sig(
+        &self,
+        id: &str,
+        found: &Found,
+        source: &str,
+        cache: &Path,
+        module: &Path,
+        version: &[u8; 32],
+    ) -> Result<(Vec<u8>, Duration), String> {
+        let started = Instant::now();
+        let bytes = crate::sig::compile(&found.spec, &found.manifest, source)
+            .map_err(|e| format!("kind '{id}' did not compile: {e}"))?;
+        let took = started.elapsed();
+        static PARTS: AtomicU64 = AtomicU64::new(0);
+        let part = cache.join(format!(
+            "part.{}.{}.{id}",
+            std::process::id(),
+            PARTS.fetch_add(1, Ordering::Relaxed)
+        ));
+        // The cache is for later runs: one that cannot be written costs a
+        // compile next time, and nothing else.
+        let kept = std::fs::create_dir_all(cache)
+            .and_then(|()| std::fs::write(&part, &bytes))
+            .and_then(|()| std::fs::rename(&part, module));
+        if kept.is_err() {
+            let _ = std::fs::remove_file(&part);
+        } else {
+            forget_older(cache, id, module);
+        }
+        remember_built(version, &bytes);
         Ok((bytes, took))
     }
 
@@ -1150,6 +1245,13 @@ impl Library {
                     );
                 }
             }
+            if found.written() {
+                let _ = write!(
+                    more,
+                    ",\"written\":true,\"allowed\":{}",
+                    allowed.contains(id)
+                );
+            }
             let ours = match &found.dir {
                 Some(dir) => dir.starts_with(&shipped),
                 None => found.plugin.is_none(),
@@ -1219,6 +1321,28 @@ fn read(dir: &Path) -> Result<Found, String> {
     }
     crate::worker::Allowed::from_needs(&spec.needs).map_err(|e| format!("kind.oj: {e}"))?;
     let mut inner = None;
+    let sig = dir.join("kind.sig").is_file();
+    if sig && dir.join("kind.rs").is_file() {
+        return Err(
+            "kind.rs and kind.sig are both here: a kind is built from one of them, so remove the other"
+                .to_string(),
+        );
+    }
+    if sig && !spec.id.starts_with(WRITTEN_PREFIX) {
+        return Err(format!(
+            "kind.sig: a kind written in kind.sig has an id that starts with '{WRITTEN_PREFIX}' \
+             (so that it never takes the place of a shipped kind): name it {WRITTEN_PREFIX}{} and its \
+             folder the same",
+            spec.id.rsplit('.').next().unwrap_or(&spec.id)
+        ));
+    }
+    if sig && !(spec.worker.is_empty() && !spec.is_patch()) {
+        return Err(
+            "kind.sig: a kind written in kind.sig is that program alone: it has no worker and its \
+             ports lead into no patch"
+                .to_string(),
+        );
+    }
     let body = match spec.worker.first() {
         // A kind whose ports lead inside is made of a patch, and so is a
         // kind with no ports at all whose folder holds a patch.oj and no
@@ -1234,13 +1358,14 @@ fn read(dir: &Path) -> Result<Found, String> {
             })?);
             "patch.oj".to_string()
         }
-        None if dir.join("patch.oj").is_file() && !dir.join("kind.rs").is_file() => {
+        None if dir.join("patch.oj").is_file() && !dir.join("kind.rs").is_file() && !sig => {
             return Err(
                 "kind.oj: the kind has a patch.oj, so every port says where it leads inside \
                  (in <name> ... -> node.port, out <name> ... <- node.port)"
                     .to_string(),
             )
         }
+        None if sig => "kind.sig".to_string(),
         None => "kind.rs".to_string(),
         // A worker named `./file` is part of the kind; any other is a
         // program on the path.
@@ -1255,8 +1380,8 @@ fn read(dir: &Path) -> Result<Found, String> {
     for needed in [body.as_str(), "README.md"] {
         if !dir.join(needed).is_file() {
             return Err(format!(
-                "{needed} is missing (a kind is kind.oj, README.md, and kind.rs, a patch.oj or \
-                 its worker)"
+                "{needed} is missing (a kind is kind.oj, README.md, and kind.rs, kind.sig, a \
+                 patch.oj or its worker)"
             ));
         }
     }
@@ -1268,6 +1393,7 @@ fn read(dir: &Path) -> Result<Found, String> {
         module: None,
         source: None,
         frozen: false,
+        sig,
         plugin: None,
     })
 }
@@ -1277,6 +1403,7 @@ fn portless_patch(spec: &KindSpec, dir: &Path) -> bool {
     spec.may_be_a_portless_patch()
         && dir.join("patch.oj").is_file()
         && !dir.join("kind.rs").is_file()
+        && !dir.join("kind.sig").is_file()
 }
 
 /// Give a kind found among frozen ones its built module. A kind made of a
@@ -1398,6 +1525,16 @@ pub unsafe extern "C" fn oj_process(state: i32, table: i32, frames: i32, sample_
         head = crate::sandbox::PICTURE_HEAD,
         rgba8 = crate::sandbox::RGBA8,
     )
+}
+
+/// Remove every older build of a kind from the cache: `module` replaces them.
+fn forget_older(cache: &Path, id: &str, module: &Path) {
+    for old in std::fs::read_dir(cache).into_iter().flatten().flatten() {
+        let name = old.file_name().to_string_lossy().into_owned();
+        if name.starts_with(&format!("{id}.")) && name.ends_with(".wasm") && old.path() != module {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
 }
 
 fn fnv1a(parts: &[&str]) -> u64 {
