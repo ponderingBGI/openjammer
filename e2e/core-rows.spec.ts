@@ -129,9 +129,9 @@ test('a keyboard plays each row on an output of its own, and Space is its pedal'
         expect.stringMatching(/^played split on 72 \S+ row=1$/),
         expect.stringMatching(/^played split on 60 \S+ row=2$/),
         expect.stringMatching(/^played split on 48 \S+ row=3$/),
-        'played split off 72',
-        'played split off 60',
-        'played split off 48',
+        'played split off 72 row=1',
+        'played split off 60 row=2',
+        'played split off 48 row=3',
     ]);
 
     // Mode 3 plays plain, which has no row wired: the tracker layout, notes with no row.
