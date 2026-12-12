@@ -195,12 +195,6 @@ impl Lane {
         self.feed.is_none()
     }
 
-    /// The patch runs at another rate from now on.
-    pub fn set_rate(&mut self, rate: u32) {
-        self.rate = rate;
-        self.make_room();
-    }
-
     /// How much faster the device's clock runs than the main one's, as the
     /// engine has learnt it, in parts in a million.
     pub fn drift_ppm(&self) -> f64 {
@@ -631,21 +625,18 @@ impl Sides {
     /// is not played), with these rate, latency and period.
     /// It makes no memory unless the main output moved.
     pub fn follow_main(&mut self, main: Option<&str>, rate: u32, latency_ms: f32, period: usize) {
-        // A side device is opened again for another latency, or for other
-        // bursts of the main device, which its ring is sized for.
-        let reopen = latency_ms != self.latency_ms || period != self.main_period;
+        // A side device is opened again for another latency, for other
+        // bursts of the main device, or for the patch at another rate: its
+        // ring is sized for them all.
+        let reopen =
+            latency_ms != self.latency_ms || period != self.main_period || rate != self.rate;
         let moved = main != self.main.as_deref();
         if moved {
             self.main = main.map(str::to_string);
         }
         self.main_period = period;
         self.latency_ms = latency_ms;
-        if rate != self.rate {
-            self.rate = rate;
-            for lane in self.sides.iter_mut().filter_map(|s| s.lane.as_mut()) {
-                lane.set_rate(rate);
-            }
-        }
+        self.rate = rate;
         if reopen {
             self.let_go();
         }
@@ -1127,6 +1118,23 @@ mod tests {
         let (lines, _) = sides.news();
         assert_eq!(lines, ["problem the sound device \"Headphones\" is back"]);
         assert_eq!(sides.sides[0].state, State::Playing);
+    }
+
+    #[test]
+    fn a_patch_at_another_rate_gives_its_side_devices_rings_sized_for_it() {
+        let mut sides = Sides::new(96_000);
+        sides.follow_main(Some("Speakers"), 96_000, 40.0, 4096);
+        sides.set("click", Some("Headphones".into()));
+        let side = Format::new(48_000, 2, 40.0);
+        sides.sides[0].lane = Some(Lane::new(side, 96_000, 4096));
+        // The main device plays the patch at 8 kHz now, in periods of as
+        // many frames: eleven times as long.
+        sides.follow_main(Some("Speakers"), 8_000, 40.0, 4096);
+        let fresh = Lane::new(side, 8_000, 4096);
+        assert_eq!(sides.sides.len(), 1, "the route is kept");
+        for lane in sides.sides.iter().filter_map(|s| s.lane.as_ref()) {
+            assert_eq!((lane.target, lane.room), (fresh.target, fresh.room));
+        }
     }
 
     #[test]
