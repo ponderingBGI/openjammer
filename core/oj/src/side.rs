@@ -64,6 +64,9 @@ const FOLLOW_SECONDS: f64 = 0.5;
 const LEARN_SECONDS: f64 = 1.0;
 /// How often a side device's thread asks whether it is still there.
 const LOOK: Duration = Duration::from_millis(250);
+/// How often a side device's thread looks for the feed the engine gives
+/// it, from when it is opened until it starts.
+const FEED_LOOK: Duration = Duration::from_millis(2);
 /// How long a side device's thread waits before it looks again for a
 /// device that is not there.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -124,8 +127,7 @@ impl Lane {
         let room = (2.0 * target + far + 2.0 * burst).ceil() as usize;
         let stats = Arc::new(Stats::default());
         let (ring, feed) = sound::ring_of(format, room, &stats);
-        let most = (BLOCK as f64 * ratio * (1.0 + MOST_DRIFT)).ceil() as usize + 2;
-        Lane {
+        let mut lane = Lane {
             ring,
             feed: Some(feed),
             stats,
@@ -136,8 +138,8 @@ impl Lane {
             room,
             history: vec![0.0; 2],
             at: 1.0,
-            stereo: Vec::with_capacity(most * 2),
-            laid: Vec::with_capacity(most * format.channels),
+            stereo: Vec::new(),
+            laid: Vec::new(),
             smooth: None,
             drift: 0.0,
             fix: 0.0,
@@ -145,7 +147,22 @@ impl Lane {
             dropped: 0,
             skipped: 0,
             quiet_at: None,
-        }
+        };
+        lane.make_room();
+        lane
+    }
+
+    /// Make room for the most a block can come to at the two rates now, so
+    /// that [`Lane::push`] makes no memory on the engine's thread. Between
+    /// blocks `history` keeps at most three frames, and a block of the patch
+    /// comes to at most a frame more than its length at the device's rate,
+    /// made faster by the most the clock is corrected.
+    fn make_room(&mut self) {
+        let ratio = self.format.rate as f64 / self.rate as f64;
+        let most = (BLOCK as f64 * ratio * (1.0 + MOST_DRIFT)).ceil() as usize + 2;
+        self.history.reserve((BLOCK + 4) * 2);
+        self.stereo.reserve(most * 2);
+        self.laid.reserve(most * self.format.channels);
     }
 
     /// What the device plays.
@@ -181,6 +198,7 @@ impl Lane {
     /// The patch runs at another rate from now on.
     pub fn set_rate(&mut self, rate: u32) {
         self.rate = rate;
+        self.make_room();
     }
 
     /// How much faster the device's clock runs than the main one's, as the
@@ -326,14 +344,14 @@ impl Lane {
     }
 }
 
-/// What the engine tells a side device's thread.
-enum Order {
-    /// Start the device opened as `Heard::Opened` of this number said,
-    /// with this feed. A feed for one opened before is let go.
-    Start(u64, Feed),
-    /// Fade out, stop and end.
-    Quit,
-}
+/// The feeds the engine gives a side device's thread, each for the
+/// opening of its number (`Heard::Opened`): a ring made with the thread,
+/// so that giving one takes no lock, makes no memory and wakes nobody.
+/// A feed for an opening before is let go on the thread.
+type Feeds = rtrb::RingBuffer<(u64, Feed)>;
+/// How many feeds can wait for the thread: one an opening, and it opens
+/// one device at a time.
+const FEEDS: usize = 4;
 
 /// What a side device's thread tells the engine.
 enum Heard {
@@ -365,19 +383,21 @@ fn open_side(name: &str, latency_ms: f32, rate: u32) -> Result<Box<dyn Sink>, St
 
 /// The life of one side device, on a thread of its own: open it, start it
 /// when the engine gives it a full ring, look whether it is still there,
-/// and when it is not, look for it again every second. Ends when told, or
-/// when the engine is gone, fading what it plays out first.
+/// and when it is not, look for it again every second. Ends when told
+/// (`end`, or its sender let go), fading what it plays out first.
 fn run_device(
     name: String,
     latency_ms: f32,
     rate: u32,
-    orders: Receiver<Order>,
+    end: Receiver<()>,
+    mut feeds: rtrb::Consumer<(u64, Feed)>,
     said: Sender<Heard>,
 ) {
     let mut sink: Option<Box<dyn Sink>> = None;
     let mut stats: Option<Arc<Stats>> = None;
     let mut opened = 0;
     let mut last_failure: Option<String> = None;
+    let mut looked = Instant::now();
     // A device that stays away for one reason is said once.
     let fail = |why: String, last: &mut Option<String>, said: &Sender<Heard>| {
         if last.as_deref() != Some(why.as_str()) {
@@ -394,58 +414,68 @@ fn run_device(
                         return;
                     }
                     sink = Some(device);
+                    looked = Instant::now();
                 }
                 Err(why) => {
                     fail(why, &mut last_failure, &said);
-                    match orders.recv_timeout(AGAIN) {
-                        Ok(Order::Quit) | Err(RecvTimeoutError::Disconnected) => return,
-                        Ok(Order::Start(..)) | Err(RecvTimeoutError::Timeout) => {}
+                    match end.recv_timeout(AGAIN) {
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
                     }
                 }
             }
             continue;
         };
-        match orders.recv_timeout(LOOK) {
-            Ok(Order::Start(number, feed)) if number == opened && stats.is_none() => {
-                let counted = feed.stats();
-                match device.start(feed) {
-                    Ok(()) => {
-                        stats = Some(counted);
-                        last_failure = None;
-                    }
-                    Err(why) => {
-                        let _ = device.stop();
-                        sink = None;
-                        fail(why, &mut last_failure, &said);
-                        std::thread::sleep(AGAIN);
-                    }
+        // Until it starts, the feed is looked for often: the engine gives
+        // it as soon as the ring holds its level.
+        let wait = if stats.is_some() { LOOK } else { FEED_LOOK };
+        if !matches!(end.recv_timeout(wait), Err(RecvTimeoutError::Timeout)) {
+            if let Some(stats) = &stats {
+                stats.fade.store(true, Ordering::Release);
+                let until = Instant::now() + sound::PLAY_OUT;
+                while !stats.played_out.load(Ordering::Acquire) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(1));
                 }
             }
-            Ok(Order::Start(..)) => {}
-            Ok(Order::Quit) | Err(RecvTimeoutError::Disconnected) => {
-                if let Some(stats) = &stats {
-                    stats.fade.store(true, Ordering::Release);
-                    let until = Instant::now() + sound::PLAY_OUT;
-                    while !stats.played_out.load(Ordering::Acquire) && Instant::now() < until {
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
+            let _ = device.stop();
+            return;
+        }
+        let mut given = None;
+        while let Ok((number, feed)) = feeds.pop() {
+            if number == opened && stats.is_none() {
+                given = Some(feed);
+            }
+        }
+        if let Some(feed) = given {
+            let counted = feed.stats();
+            match device.start(feed) {
+                Ok(()) => {
+                    stats = Some(counted);
+                    last_failure = None;
                 }
-                let _ = device.stop();
+                Err(why) => {
+                    let _ = device.stop();
+                    sink = None;
+                    fail(why, &mut last_failure, &said);
+                    std::thread::sleep(AGAIN);
+                    continue;
+                }
+            }
+        }
+        if looked.elapsed() < LOOK {
+            continue;
+        }
+        looked = Instant::now();
+        for problem in device.problems() {
+            let _ = said.send(Heard::Problem(problem));
+        }
+        if device.lost() {
+            let _ = device.stop();
+            (sink, stats) = (None, None);
+            if said.send(Heard::Lost).is_err() {
                 return;
             }
-            Err(RecvTimeoutError::Timeout) => {
-                for problem in device.problems() {
-                    let _ = said.send(Heard::Problem(problem));
-                }
-                if device.lost() {
-                    let _ = device.stop();
-                    (sink, stats) = (None, None);
-                    if said.send(Heard::Lost).is_err() {
-                        return;
-                    }
-                    std::thread::sleep(AGAIN);
-                }
-            }
+            std::thread::sleep(AGAIN);
         }
     }
 }
@@ -474,7 +504,9 @@ impl State {
 /// One side device, on the engine's side.
 struct Side {
     name: String,
-    orders: Sender<Order>,
+    /// Tells the thread to end; letting it go does too.
+    end: Sender<()>,
+    feeds: rtrb::Producer<(u64, Feed)>,
     heard: Receiver<Heard>,
     thread: Option<std::thread::JoinHandle<()>>,
     lane: Option<Lane>,
@@ -485,19 +517,21 @@ struct Side {
 
 impl Side {
     fn open(name: &str, latency_ms: f32, rate: u32) -> Side {
-        let (orders, taken) = mpsc::channel();
+        let (end, ended) = mpsc::channel();
+        let (feeds, given) = Feeds::new(FEEDS);
         let (says, heard) = mpsc::channel();
         let device = name.to_string();
         let thread = std::thread::Builder::new()
             .name("oj side device".into())
-            .spawn(move || run_device(device, latency_ms, rate, taken, says));
+            .spawn(move || run_device(device, latency_ms, rate, ended, given, says));
         let (thread, state) = match thread {
             Ok(thread) => (Some(thread), State::Opening),
             Err(_) => (None, State::Away),
         };
         Side {
             name: name.to_string(),
-            orders,
+            end,
+            feeds,
             heard,
             thread,
             lane: None,
@@ -508,7 +542,7 @@ impl Side {
 
     /// Fade out and stop, on its own thread: the engine does not wait.
     fn quit(&mut self) -> Option<std::thread::JoinHandle<()>> {
-        let _ = self.orders.send(Order::Quit);
+        let _ = self.end.send(());
         self.thread.take()
     }
 }
@@ -541,6 +575,12 @@ impl Sides {
         }
     }
 
+    /// Whether a node is routed or a side device is open: with neither,
+    /// nothing here needs to follow the main output.
+    pub fn in_use(&self) -> bool {
+        !self.routes.is_empty() || !self.sides.is_empty()
+    }
+
     /// The routes asked for, by node.
     pub fn routes(&self) -> &BTreeMap<String, String> {
         &self.routes
@@ -561,12 +601,15 @@ impl Sides {
 
     /// Follow the main output, which plays on `main` (none when the patch
     /// is not played), with these rate, latency and period.
-    pub fn follow_main(&mut self, main: Option<String>, rate: u32, latency_ms: f32, period: usize) {
+    /// It makes no memory unless the main output moved.
+    pub fn follow_main(&mut self, main: Option<&str>, rate: u32, latency_ms: f32, period: usize) {
         // A side device is opened again for another latency, or for other
         // bursts of the main device, which its ring is sized for.
         let reopen = latency_ms != self.latency_ms || period != self.main_period;
-        let moved = main != self.main;
-        self.main = main;
+        let moved = main != self.main.as_deref();
+        if moved {
+            self.main = main.map(str::to_string);
+        }
         self.main_period = period;
         self.latency_ms = latency_ms;
         if rate != self.rate {
@@ -652,7 +695,8 @@ impl Sides {
             let since = lane.stats.since_called();
             lane.push(bus, channels, frames, muted, since);
             if let Some(feed) = lane.ready() {
-                let _ = side.orders.send(Order::Start(side.opened, feed));
+                // Never full: one feed an opening, taken within a few ms.
+                let _ = side.feeds.push((side.opened, feed));
             }
         }
     }
@@ -933,7 +977,7 @@ mod tests {
     #[test]
     fn routes_to_the_main_device_or_none_open_no_side_device() {
         let mut sides = Sides::new(48_000);
-        sides.follow_main(Some("null".into()), 48_000, 40.0, 256);
+        sides.follow_main(Some("null"), 48_000, 40.0, 256);
         assert!(sides.set("click", Some("null".into())));
         assert!(!sides.set("click", Some("null".into())));
         assert_eq!(sides.buses().1, 0);

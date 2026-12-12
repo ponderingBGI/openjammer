@@ -358,7 +358,7 @@ impl Feed {
 /// Where the sound goes.
 pub trait Sink {
     /// The device's name, as `oj devices` lists it.
-    fn name(&self) -> String;
+    fn name(&self) -> &str;
     /// What it plays.
     fn format(&self) -> Format;
     /// Start playing what `feed` holds.
@@ -798,6 +798,12 @@ impl Sound {
 
     /// The device's name, as `oj devices` lists it.
     pub fn name(&self) -> String {
+        self.sink.name().to_string()
+    }
+
+    /// The device's name, borrowed: the engine asks it as it runs, and
+    /// makes no memory for it.
+    pub fn device(&self) -> &str {
         self.sink.name()
     }
 
@@ -1080,7 +1086,7 @@ impl Sound {
         if self.looked_at.elapsed() >= Duration::from_secs(1) {
             self.looked_at = Instant::now();
             if self.pending || self.sink.lost() {
-                let name = self.sink.name();
+                let name = self.sink.name().to_string();
                 let line = match self.reopen() {
                     Ok(()) => {
                         self.pending = false;
@@ -1190,8 +1196,8 @@ struct Away {
 }
 
 impl Sink for Away {
-    fn name(&self) -> String {
-        self.name.clone()
+    fn name(&self) -> &str {
+        &self.name
     }
 
     fn format(&self) -> Format {
@@ -1216,8 +1222,8 @@ impl Sink for Away {
 struct Unstartable(Format);
 
 impl Sink for Unstartable {
-    fn name(&self) -> String {
-        UNSTARTABLE.into()
+    fn name(&self) -> &str {
+        UNSTARTABLE
     }
 
     fn format(&self) -> Format {
@@ -1241,8 +1247,8 @@ struct Losing {
 }
 
 impl Sink for Losing {
-    fn name(&self) -> String {
-        LOSING.into()
+    fn name(&self) -> &str {
+        LOSING
     }
 
     fn format(&self) -> Format {
@@ -1275,7 +1281,7 @@ struct Plugged {
 }
 
 impl Sink for Plugged {
-    fn name(&self) -> String {
+    fn name(&self) -> &str {
         self.null.name()
     }
 
@@ -1327,8 +1333,8 @@ impl Null {
 }
 
 impl Sink for Null {
-    fn name(&self) -> String {
-        self.name.clone()
+    fn name(&self) -> &str {
+        &self.name
     }
 
     fn format(&self) -> Format {
@@ -1707,8 +1713,8 @@ pub(crate) mod card {
     }
 
     impl Sink for Card {
-        fn name(&self) -> String {
-            self.name.clone()
+        fn name(&self) -> &str {
+            &self.name
         }
 
         fn format(&self) -> Format {
@@ -1792,8 +1798,8 @@ mod tests {
     }
 
     impl Sink for Flaky {
-        fn name(&self) -> String {
-            "flaky".into()
+        fn name(&self) -> &str {
+            "flaky"
         }
         fn format(&self) -> Format {
             Format::new(48_000, 2, 40.0)

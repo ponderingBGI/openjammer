@@ -1473,6 +1473,11 @@ impl Sandbox {
         self.out_bus.clear();
         self.first_out = None;
         self.bus_first = vec![None; self.buses.len()];
+        // A block of each bus is made on the engine's thread: room for it
+        // is made here, between blocks, never while one is made.
+        for bus in &mut self.buses {
+            bus.reserve(crate::BLOCK * self.channels);
+        }
         for &node in &self.out_nodes {
             let id = self.node_ids[node as usize].as_str();
             match self.routes.get(id).filter(|bus| **bus < self.buses.len()) {

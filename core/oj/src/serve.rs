@@ -2993,7 +2993,12 @@ impl Service {
                 .input
                 .as_mut()
                 .is_some_and(crate::input::Input::take_changed);
-            self.follow_main();
+            // A patch with no route makes no side device and pays nothing
+            // for them here: a route asked for follows the main output
+            // first ([`Service::route`]).
+            if self.sides.in_use() {
+                self.follow_main();
+            }
             let (said, sides) = self.sides.news();
             news.extend(said);
             if output || input || sides {
@@ -5178,11 +5183,11 @@ impl Service {
     /// latency and period, and route the patch's `audio.out` nodes to the
     /// buses of the side devices that are open. Cheap when nothing changed.
     fn follow_main(&mut self) {
+        // Borrowed, not made: this runs each turn while a node is routed.
         let main = self.sound.as_ref().map(|sound| {
-            let name = sound.name();
+            let name = sound.device();
             // A stand-in keeps the place of the device it names.
-            name.strip_suffix(" (away)")
-                .map_or(name.clone(), str::to_string)
+            name.strip_suffix(" (away)").unwrap_or(name)
         });
         let (latency_ms, period) = self.sound.as_ref().map_or((sound::LATENCY_MS, 0), |sound| {
             (sound.settings().latency_ms, sound.format().period)
@@ -5221,6 +5226,9 @@ impl Service {
                 )]);
             }
         }
+        // Where the main output plays now, as nothing follows it in turn
+        // while no node is routed.
+        self.follow_main();
         if self.sides.set(node, device) {
             self.follow_main();
             let routes: Vec<(String, String)> = (self.sides.routes().iter())
@@ -5476,7 +5484,7 @@ impl Service {
         let Some(sound) = self.sound.as_mut() else {
             return "nothing plays".to_string();
         };
-        let name = old.sink.name();
+        let name = old.sink.name().to_string();
         // The card that did not start is let go; its settings are not kept.
         let mut failed = sound.replace(old.sink, old.settings);
         let _ = failed.sink.stop();
