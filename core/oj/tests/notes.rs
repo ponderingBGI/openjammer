@@ -943,6 +943,22 @@ fn a_page_that_leaves_before_its_note_is_due_leaves_it_silent() {
 }
 
 #[test]
+fn a_page_that_leaves_lets_go_of_a_key_one_row_still_holds_when_another_let_it_go() {
+    let silent = heard_after("leaves-rows", |patch, client| {
+        let mut page = Page::open(patch);
+        // One pitch on two rows (an octave key moved one row onto the
+        // other's), let go on row 1: row 2 holds it, on notes too.
+        page.ask("note keys on 69 1 row=1");
+        page.ask("note keys on 69 1 row=2");
+        page.ask("note keys off 69 row=1");
+        let then = client.now();
+        drop(page);
+        then + RATE / 10
+    });
+    assert!(silent, "the key row 2 holds sounds on after its page left");
+}
+
+#[test]
 fn a_page_that_does_not_read_is_let_go_and_so_are_its_keys() {
     let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
     let silent = heard_after("evicted", |patch, client| {
