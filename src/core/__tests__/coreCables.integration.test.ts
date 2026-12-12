@@ -20,7 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { cablesOf } from '../cables';
-import { dropBundle } from '../coreCables';
+import { dropBundle, ropeInHand } from '../coreCables';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { applyImport, planImport } from '../coreImport';
 import { CoreSession } from '../CoreSession';
@@ -112,7 +112,7 @@ describe.skipIf(SKIP)('bundled cables on a served patch', () => {
     });
 
     it('rows dropped on three instruments, one after another, give each its own row', async () => {
-        for (const target of ['lead', 'mid', 'low']) expect(await dropBundle(binding, { source: 'solo', outputs: ROWS, wires: [] }, target)).toBe(true);
+        for (const target of ['lead', 'mid', 'low']) expect(await dropBundle(binding, { source: 'solo', outputs: ROWS, wires: [], from: [] }, target)).toBe(true);
         await settle();
         expect(into('lead')).toEqual(['notes <- solo.row1']);
         expect(into('mid')).toEqual(['notes <- solo.row2']);
@@ -121,7 +121,7 @@ describe.skipIf(SKIP)('bundled cables on a served patch', () => {
         // One wire a pair: three plain cables, no rope.
         expect(ropes().filter((rope) => rope.sourceNodeId === 'solo')).toEqual([]);
         // A fourth drop finds every row out already and the notes taken: nothing is asked.
-        expect(await dropBundle(binding, { source: 'solo', outputs: ROWS, wires: [] }, 'lead')).toBe(false);
+        expect(await dropBundle(binding, { source: 'solo', outputs: ROWS, wires: [], from: [] }, 'lead')).toBe(false);
         expect(history().entries).toHaveLength(3);
     });
 
@@ -148,7 +148,7 @@ describe.skipIf(SKIP)('bundled cables on a served patch', () => {
 
     it('wires the rows to the group from the handle in one step, in order to its inputs', async () => {
         const before = history().entries.length;
-        expect(await dropBundle(binding, { source: 'keys', outputs: ROWS, wires: [] }, 'g')).toBe(true);
+        expect(await dropBundle(binding, { source: 'keys', outputs: ROWS, wires: [], from: [] }, 'g')).toBe(true);
         await settle();
         const inputs = groupInputs('g');
         expect(into('g')).toEqual(inputs.map((input, at) => `${input} <- keys.row${at + 1}`).sort());
@@ -165,13 +165,16 @@ describe.skipIf(SKIP)('bundled cables on a served patch', () => {
         expect((await b.edit(['node h group.1'])).ok).toBe(true);
         await until('A has h', () => a.patch.nodes.has('h'));
         await settle();
-        const wires = [...a.patch.wires.keys()].filter((to) => to.startsWith('g.'));
-        expect(await dropBundle(binding, { source: 'keys', outputs: [], wires }, 'h')).toBe(true);
+        // Picked up as the canvas does: the rope's wires, and what each comes from now.
+        const rope = ropes().find((r) => r.sourceNodeId === 'keys' && r.targetNodeId === 'g')!;
+        const picked = ropeInHand('keys', rope.wires);
+        const before = into('g');
+        expect(before).toHaveLength(3);
+        expect(await dropBundle(binding, picked, 'h')).toBe(true);
         await settle();
         expect(into('g')).toEqual([]);
-        // The same kind: each row to the input of its name.
-        expect(into('h')).toEqual(wires.map((to) => `${to.slice(2)} <- ${patch().wires.get(`h.${to.slice(2)}`)}`).sort());
-        expect(into('h')).toHaveLength(3);
+        // The same kind: each row to the input of its name, from the output it came from before the move.
+        expect(into('h')).toEqual(before);
         expect(history().entries.at(-1)?.label).toBe('Move cable');
         history().undo();
         await settle();
@@ -193,6 +196,27 @@ describe.skipIf(SKIP)('bundled cables on a served patch', () => {
         // Nothing of the step was taken back: B's change and the two other wires stay.
         expect(into('h')).toHaveLength(2);
         expect(into('g')).toEqual([]);
+    });
+
+    it('refuses a move whose wires another page rewired from elsewhere while it was in hand', async () => {
+        // After the refused undo, two of the rows still go into h: one cable.
+        const rope = ropes().find((r) => r.sourceNodeId === 'keys' && r.targetNodeId === 'h')!;
+        expect(rope.wires).toHaveLength(2);
+        const picked = ropeInHand('keys', rope.wires);
+        // While it is in hand, B wires both of those inputs from another keyboard instead.
+        const lines = ['node k2 keys.in'];
+        for (const wire of rope.wires) lines.push(`unwire h.${wire.targetPortId}`, `wire k2.${wire.sourcePortId} -> h.${wire.targetPortId}`);
+        expect((await b.edit(lines)).ok).toBe(true);
+        await until('A hears B', () => rope.wires.every((wire) => a.patch.wires.get(`h.${wire.targetPortId}`)?.startsWith('k2.')));
+        await settle();
+        const steps = history().entries.length;
+        const now = into('h');
+        expect(await dropBundle(binding, picked, 'g')).toBe(false);
+        await settle();
+        // Nothing moved: B's wires stay where B put them, and no step was taken.
+        expect(into('h')).toEqual(now);
+        expect(into('g')).toEqual([]);
+        expect(history().entries).toHaveLength(steps);
     });
 
     it('shows an old keyboard\'s rows into a container as one cable once imported', async () => {

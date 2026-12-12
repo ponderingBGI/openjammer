@@ -163,9 +163,13 @@ export function bundleLines(
 /**
  * The lines that move a cable's wires (`inputs`, each `node.port`, all from
  * one node) to another node: the outputs they come from, matched there.
- * Null when the target is where they are, or nothing there matches.
+ * Null when the target is where they are, or nothing there matches. With
+ * `from` (what each input came from when the cable was picked up), also null
+ * when any of them has changed since: the move is all or nothing, and never
+ * carries a wire someone else put there in the meantime.
  */
-export function moveRopeLines(model: CoreModel, inputs: readonly string[], target: string, start?: string): string[] | null {
+export function moveRopeLines(model: CoreModel, inputs: readonly string[], target: string, start?: string, from?: readonly string[]): string[] | null {
+    if (from && (from.length !== inputs.length || inputs.some((ref, at) => model.patch.wires.get(ref) !== from[at]))) return null;
     const sources = inputs.map((ref) => model.patch.wires.get(ref)).filter((ref): ref is string => ref !== undefined);
     if (!sources.length) return null;
     const [source] = splitRef(sources[0]!);

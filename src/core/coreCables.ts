@@ -6,8 +6,10 @@
  * (`coreUndoGuard.ts`). See `docs/bundled-cables.md`.
  */
 
+import type { Connection } from '../engine/types';
 import type { CoreGraphBinding } from './coreGraph';
 import { parseLeadConnection, splitStoreId } from './coreGroups';
+import { corePortName } from './projection';
 import { bundleLines, moveRopeLines } from './cables';
 
 /** A bundle in hand: from a node's handle (`outputs`) or a cable being moved (`wires`). */
@@ -18,6 +20,22 @@ export interface BundleInHand {
     outputs: readonly string[];
     /** A moved cable's wires, by their store ids (the inputs they lead to). */
     wires: readonly string[];
+    /**
+     * What each of `wires` came from when the cable was picked up
+     * (`node.output`, at its level). The move is refused when any of them has
+     * changed since, on this page or another. Empty for a handle.
+     */
+    from: readonly string[];
+}
+
+/** A cable picked up to be moved: its wires, and what each of them comes from now. */
+export function ropeInHand(source: string, wires: readonly Connection[]): BundleInHand {
+    return {
+        source,
+        outputs: [],
+        wires: wires.map((wire) => wire.id),
+        from: wires.map((wire) => `${splitStoreId(wire.sourceNodeId).local}.${corePortName(wire.sourcePortId)}`),
+    };
 }
 
 /** Whether a cable of these wires can be picked up and moved: wires between two nodes, none a group panel's lead. */
@@ -39,7 +57,7 @@ export async function dropBundle(binding: CoreGraphBinding, bundle: BundleInHand
     const inputs = bundle.wires.map((id) => id.slice(prefix.length));
     if (bundle.wires.length && !movable(bundle.wires)) return false;
     const result = await binding.applyEdit(
-        (model) => (inputs.length ? moveRopeLines(model, inputs, to.local, start) : bundleLines(model, from.local, bundle.outputs, to.local, { start })),
+        (model) => (inputs.length ? moveRopeLines(model, inputs, to.local, start, bundle.from) : bundleLines(model, from.local, bundle.outputs, to.local, { start })),
         inputs.length ? 'Move cable' : 'Connect',
         { holder: from.holder, together: true },
     );

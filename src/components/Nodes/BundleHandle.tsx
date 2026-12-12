@@ -29,7 +29,7 @@ export function BundleHandle({ nodeId, outputs, kind }: BundleHandleProps) {
         event.stopPropagation();
         const box = event.currentTarget.getBoundingClientRect();
         useBundleDrag.getState().pick(
-            { source: nodeId, outputs, wires: [] },
+            { source: nodeId, outputs, wires: [], from: [] },
             kind,
             { x: event.clientX, y: event.clientY },
             { x: box.left + box.width / 2, y: box.top + box.height / 2 },

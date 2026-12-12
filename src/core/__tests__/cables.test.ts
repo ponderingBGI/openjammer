@@ -155,6 +155,23 @@ describe('the lines of a bundle', () => {
         expect(moveRopeLines(model(wired), ['g.row1', 'g.row2'], 'mix')).toBeNull();
     });
 
+    it('a cable whose wires changed since it was picked up is not moved', () => {
+        const picked = ['keys.row1', 'keys.row2'];
+        const wired = [...patch, 'wire keys.row1 -> g.row1', 'wire keys.row2 -> g.row2', 'node h group.1'];
+        expect(moveRopeLines(model(wired), ['g.row1', 'g.row2'], 'h', undefined, picked)).toEqual([
+            'unwire g.row1', 'unwire g.row2', 'wire keys.row1 -> h.row1', 'wire keys.row2 -> h.row2',
+        ]);
+        // Both rewired from another keyboard meanwhile: the move would carry that one's wires.
+        const swapped = [...patch, 'node k2 keys.in', 'wire k2.row1 -> g.row1', 'wire k2.row2 -> g.row2', 'node h group.1'];
+        expect(moveRopeLines(model(swapped), ['g.row1', 'g.row2'], 'h', undefined, picked)).toBeNull();
+        // One of them let go meanwhile: not half of it.
+        const half = [...patch, 'wire keys.row1 -> g.row1', 'node h group.1'];
+        expect(moveRopeLines(model(half), ['g.row1', 'g.row2'], 'h', undefined, picked)).toBeNull();
+        // Another row of the same keyboard in its place: not that one either.
+        const other = [...patch, 'wire keys.row1 -> g.row1', 'wire keys.row3 -> g.row2', 'node h group.1'];
+        expect(moveRopeLines(model(other), ['g.row1', 'g.row2'], 'h', undefined, picked)).toBeNull();
+    });
+
     it('moving rows from a group onto an instrument: the rows count as free again', () => {
         const wired = [...patch, 'wire keys.row1 -> g.row1', 'wire keys.row2 -> g.row2'];
         expect(moveRopeLines(model(wired), ['g.row1', 'g.row2'], 'lead')).toEqual(['unwire g.row1', 'unwire g.row2', 'wire keys.row1 -> lead.notes']);
