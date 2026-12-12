@@ -126,3 +126,96 @@
         animation: none;
     }
 }
+
+/*
+ * CableBundle — several wires between the same two nodes as one rope. The
+ * rope is the bundled cable above; thin strands at each end meet each socket.
+ * The single wires are drawn too, hidden until the pointer is on the rope or
+ * one of them is chosen: then they fan out over a faint rope, and each can
+ * be clicked on its own. The count sits on the rope in a tinted pill.
+ */
+.oj-bundle__strand {
+    stroke-width: 1.75px;
+}
+
+.oj-bundle__hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 18px;
+    stroke-linecap: round;
+    pointer-events: stroke;
+    cursor: grab;
+}
+
+/* Fanned out, the rope's target widens into a corridor over its wires, so
+   moving from the rope onto one wire never closes the fan. */
+.oj-bundle:hover .oj-bundle__hit,
+.oj-bundle.is-open .oj-bundle__hit {
+    stroke-width: 44px;
+}
+
+.oj-bundle__fan {
+    opacity: 0;
+    transition: opacity var(--motion-fast);
+}
+
+.oj-bundle__wire-hit {
+    pointer-events: none;
+}
+
+.oj-bundle:hover .oj-bundle__fan,
+.oj-bundle.is-open .oj-bundle__fan {
+    opacity: 1;
+}
+
+.oj-bundle:hover .oj-bundle__wire-hit,
+.oj-bundle.is-open .oj-bundle__wire-hit {
+    pointer-events: stroke;
+}
+
+.oj-bundle__rope {
+    transition: opacity var(--motion-fast);
+}
+
+.oj-bundle:hover .oj-bundle__rope,
+.oj-bundle.is-open .oj-bundle__rope {
+    opacity: 0.28;
+}
+
+.oj-bundle.is-selected .oj-bundle__hit {
+    stroke: color-mix(in oklab, var(--accent-primary) 22%, transparent);
+}
+
+.oj-bundle__count {
+    pointer-events: none;
+}
+
+.oj-bundle__count rect {
+    fill: var(--bg-node);
+    stroke: var(--control-connection);
+    stroke-width: 1.5px;
+}
+
+.oj-bundle--audio .oj-bundle__count rect {
+    stroke: var(--audio-connection);
+}
+
+.oj-bundle--universal .oj-bundle__count rect {
+    stroke: var(--universal-connection);
+}
+
+.oj-bundle__count text {
+    fill: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.oj-bundle.is-temp .oj-bundle__hit,
+.oj-bundle.is-temp .oj-bundle__wire-hit {
+    pointer-events: none;
+}
+
+.oj-bundle.is-temp .oj-bundle__fan {
+    display: none;
+}

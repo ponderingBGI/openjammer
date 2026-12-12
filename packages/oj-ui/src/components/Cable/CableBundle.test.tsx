@@ -1,0 +1,85 @@
+import { fireEvent, render } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { CableBundle, bundleGeometry, type CableBundleWire } from './CableBundle';
+
+/** Three rows from a keyboard's sockets (x 100) to a group's (x 400). */
+const ROWS: CableBundleWire[] = [
+    { id: 'g.row1', start: { x: 100, y: 100 }, end: { x: 400, y: 200 } },
+    { id: 'g.row2', start: { x: 100, y: 124 }, end: { x: 400, y: 224 } },
+    { id: 'g.row3', start: { x: 100, y: 148 }, end: { x: 400, y: 248 } },
+];
+
+function renderInSvg(node: React.ReactNode) {
+    return render(<svg>{node}</svg>);
+}
+
+describe('CableBundle', () => {
+    it('draws one rope with its count on it, and a strand to every socket at each end', () => {
+        const { container } = renderInSvg(<CableBundle wires={ROWS} kind="control" ropeKey="keys>g>control" />);
+        const group = container.querySelector('[data-cable-rope="keys>g>control"]')!;
+        expect(group.getAttribute('data-cable-count')).toBe('3');
+        expect(container.querySelectorAll('.oj-bundle__body')).toHaveLength(1);
+        expect(container.querySelector('.oj-bundle__body')!.getAttribute('class')).toContain('oj-cable--control');
+        expect(container.querySelectorAll('.oj-bundle__strand')).toHaveLength(6);
+        expect(container.querySelector('.oj-bundle__count text')!.textContent).toBe('3');
+        // No native tooltip: words on hover go through the app's hints.
+        expect(container.querySelector('title')).toBeNull();
+    });
+
+    it('lets each strand meet its own socket, and the rope run between the middles', () => {
+        const { ropeStart, ropeEnd, middle } = bundleGeometry(ROWS);
+        expect(ropeStart.y).toBe(124);
+        expect(ropeEnd.y).toBe(224);
+        expect(ropeStart.x).toBeGreaterThan(100);
+        expect(ropeEnd.x).toBeLessThan(400);
+        expect(middle.x).toBeCloseTo((ropeStart.x + ropeEnd.x) / 2);
+        expect(middle.y).toBeCloseTo(174);
+        const { container } = renderInSvg(<CableBundle wires={ROWS} kind="control" />);
+        const strands = [...container.querySelectorAll('.oj-bundle__strand')].map((p) => p.getAttribute('d')!);
+        expect(strands[0]).toMatch(/^M 100 100 /);
+        expect(strands[5]).toMatch(/400 248$/);
+    });
+
+    it('keeps the single wires folded until it is pointed at or chosen', () => {
+        const { container, rerender } = renderInSvg(<CableBundle wires={ROWS} kind="audio" />);
+        const group = () => container.querySelector('.oj-bundle')!.getAttribute('class')!;
+        expect(group()).not.toContain('is-open');
+        expect(container.querySelectorAll('[data-cable-wire]')).toHaveLength(3);
+        rerender(<svg><CableBundle wires={ROWS} kind="audio" selectedIds={['g.row2']} /></svg>);
+        expect(group()).toContain('is-open');
+        expect(group()).not.toContain('is-selected');
+        expect(container.querySelector('[data-cable-wire="g.row2"]')!.getAttribute('class')).toContain('is-selected');
+        rerender(<svg><CableBundle wires={ROWS} kind="audio" selectedIds={ROWS.map((w) => w.id)} /></svg>);
+        expect(group()).toContain('is-selected');
+        expect(container.querySelector('.oj-bundle__body')!.getAttribute('class')).toContain('is-selected');
+    });
+
+    it('chooses every wire from the rope, one from its fanned-out wire, and reports a press on the rope', () => {
+        const all = vi.fn();
+        const one = vi.fn();
+        const down = vi.fn();
+        const { container } = renderInSvg(<CableBundle wires={ROWS} kind="control" open onSelectAll={all} onSelectWire={one} onRopeMouseDown={down} />);
+        const rope = container.querySelector('.oj-bundle__hit')!;
+        fireEvent.mouseDown(rope);
+        fireEvent.click(rope);
+        expect(down).toHaveBeenCalledTimes(1);
+        expect(all).toHaveBeenCalledTimes(1);
+        fireEvent.click(container.querySelector('[data-cable-wire="g.row3"] .oj-cable__hit')!);
+        expect(one).toHaveBeenCalledWith('g.row3');
+        expect(all).toHaveBeenCalledTimes(1);
+    });
+
+    it('draws a rope in hand dashed, with nothing to click', () => {
+        const ends = ROWS.map((w) => ({ ...w, end: { x: 300, y: 300 } }));
+        const { container } = renderInSvg(<CableBundle wires={ends} kind="control" temp />);
+        expect(container.querySelector('.oj-bundle')!.getAttribute('class')).toContain('is-temp');
+        expect(container.querySelector('.oj-bundle__body')!.getAttribute('class')).toContain('is-temp');
+    });
+
+    it('a count of two digits gets a wider pill', () => {
+        const many = Array.from({ length: 12 }, (_, i) => ({ id: `w${i}`, start: { x: 0, y: i * 10 }, end: { x: 300, y: i * 10 } }));
+        const { container } = renderInSvg(<CableBundle wires={many} kind="control" />);
+        expect(container.querySelector('.oj-bundle__count text')!.textContent).toBe('12');
+        expect(Number(container.querySelector('.oj-bundle__count rect')!.getAttribute('width'))).toBe(24);
+    });
+});
