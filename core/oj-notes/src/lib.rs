@@ -858,6 +858,12 @@ impl Give<'_> {
         match waiting.play {
             Play::On(c, key, velocity) => {
                 self.room -= 1;
+                // `notes` hears a key once while rows share it: it hears
+                // its end once too, when the last of them lets go.
+                let bit = 1u128 << key;
+                let on_row = held.rows.iter().any(|keys| keys[c as usize] & bit != 0);
+                let on_plain = held.plain[c as usize] & bit != 0;
+                let again = on_row || waiting.row != 0 && on_plain;
                 held.down(from, c, key);
                 held.velocity[key as usize] = velocity;
                 let mut rows = 0;
@@ -868,7 +874,7 @@ impl Give<'_> {
                     }
                     None => held.plain[c as usize] |= 1 << key,
                 }
-                emit(voice(frame, 0x9, c, key, velocity), true, rows);
+                emit(voice(frame, 0x9, c, key, velocity), !again, rows);
             }
             Play::Off(c, key) => {
                 self.room -= 1;
@@ -1192,7 +1198,8 @@ mod tests {
         let (on, off) = (Play::On(0, 60, 1.0), Play::Off(0, 60));
         // Row 1 lets go of what row 2 holds too: row1 hears its key-up,
         // `notes` does not, as row 2 holds it still; letting go of all
-        // reaches row 2.
+        // reaches row 2. `notes` hears the key begin once, and end once,
+        // so a track that counts what it hears is let go of it.
         for all in [
             Play::Release,
             Play::Control(0, 120, 1.0),
@@ -1203,7 +1210,7 @@ mod tests {
                 said,
                 [
                     "on 60 notes row1",
-                    "on 60 notes row2",
+                    "on 60 row2",
                     "off 60 row1",
                     "off 60 notes row2"
                 ],
@@ -1218,9 +1225,12 @@ mod tests {
         assert_eq!(said[2..], ["off 60 notes row1 row2"]);
         // A key held on no row keeps the pitch on notes when a row lets go.
         let said = given(&[(on, 0), (on, 1), (off, 1), (Play::Release, 0)]);
-        assert_eq!(said[2..], ["off 60 row1", "off 60 notes"]);
+        assert_eq!(
+            said,
+            ["on 60 notes", "on 60 row1", "off 60 row1", "off 60 notes"]
+        );
         let said = given(&[(on, 1), (on, 0), (off, 0)]);
-        assert_eq!(said[2..], ["off 60 notes row1"]);
+        assert_eq!(said, ["on 60 notes row1", "off 60 notes row1"]);
         // A key-up said for a row it is not down on leaves it down, and
         // letting go of all still reaches it.
         let said = given(&[(on, 1), (off, 2), (Play::Release, 0)]);

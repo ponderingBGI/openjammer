@@ -249,6 +249,12 @@ fn rendered(patch: &str, notes: &[(u64, Play, u8)], frames: usize) -> Vec<f32> {
         let notes = &mut player.sandbox.notes;
         notes.put_row(*frame, to, *play, *row, false).unwrap();
     }
+    // The song beside it, if any, which its `timeline.track` nodes play.
+    let (song, problems) = oj::timeline::load_file(Path::new(patch));
+    assert!(problems.is_empty(), "{problems:?}");
+    player
+        .sandbox
+        .set_song(oj::timeline::Song::from_patch(&song));
     player.prime();
     let mut out = Vec::new();
     while player.done() < frames {
@@ -300,6 +306,43 @@ fn a_row_output_gives_the_notes_of_its_row_alone_and_notes_gives_them_all() {
     // Letting go of everything lets go of the rows.
     let all_off = [(100, Play::On(0, 60, 1.0), 1), (4_900, Play::Release, 0)];
     assert!(silent(&rendered(&rows, &all_off, frames)[9_000..]));
+}
+
+#[test]
+fn a_key_two_rows_hold_into_a_track_ends_on_its_instrument_when_both_let_go() {
+    let scratch = Scratch::new("rowstrack");
+    let patch = scratch.write(
+        "track.oj",
+        "node keys keys.in\nnode bass timeline.track\n\
+         node synth audio.poly release=0.01 attack=0.001\nnode out audio.out\n\
+         wire keys.notes -> bass.input\nwire bass.notes -> synth.notes\n\
+         wire synth.audio -> out.audio\n",
+    );
+    scratch.write(
+        "track.oj.song",
+        "node song song ppq=960\nnode bass track name=\"Bass\"\n",
+    );
+    let silent = |s: &[f32]| s.iter().all(|s| *s == 0.0);
+    // One key down on row 1 and row 2, let go on each: the track's
+    // instrument hears it begin, and end once both rows let go.
+    let both = [
+        (100, Play::On(0, 60, 1.0), 1),
+        (200, Play::On(0, 60, 1.0), 2),
+        (2_000, Play::Off(0, 60), 1),
+        (4_000, Play::Off(0, 60), 2),
+    ];
+    let heard = rendered(&patch, &both, 24_000);
+    assert!(!silent(&heard[..4_000]), "the key is heard");
+    assert!(silent(&heard[9_000..]), "it ends when both rows let go");
+    // And a key played after it begins and ends as one does.
+    let mut then = both.to_vec();
+    then.extend([
+        (12_000, Play::On(0, 64, 1.0), 1),
+        (14_000, Play::Off(0, 64), 1),
+    ]);
+    let heard = rendered(&patch, &then, 36_000);
+    assert!(!silent(&heard[12_000..14_000]), "the next key is heard");
+    assert!(silent(&heard[19_000..]), "and ends");
 }
 
 #[test]
