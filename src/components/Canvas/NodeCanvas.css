@@ -56,7 +56,10 @@
     z-index: 100;
 }
 
-.node-canvas.is-connecting .oj-cable__hit {
+.node-canvas.is-connecting .oj-cable__hit,
+.node-canvas.is-connecting .oj-bundle__hit,
+.node-canvas.is-connecting .oj-bundle__wire-hit,
+.node-canvas.is-connecting .oj-bundle__count {
     pointer-events: none;
 }
 

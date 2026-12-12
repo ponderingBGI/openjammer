@@ -104,13 +104,11 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
     const count = rope.locator('.oj-bundle__count');
     await page.mouse.move(5, 1290);
     await page.screenshot({ path: testInfo.outputPath('cables-rest.png') });
-    await page.screenshot({ path: '/home/user/wt/review-cables/cab-shot-rest.png' });
 
     // 3. Pointed at, it fans out into its three wires.
     await count.hover();
     await expect.poll(() => rope.locator('.oj-bundle__fan').evaluate((el) => Number(getComputedStyle(el).opacity))).toBeGreaterThan(0.9);
     await page.screenshot({ path: testInfo.outputPath('cables-fan.png') });
-    await page.screenshot({ path: '/home/user/wt/review-cables/cab-shot-fan.png' });
 
     // One wire picked from the fan, at a point of its own near the group, and deleted alone.
     const wireIds = await rope.locator('[data-cable-wire]').evaluateAll((els) => els.map((el) => el.getAttribute('data-cable-wire')!));
@@ -152,7 +150,6 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
     await drag(page, count, card('h'), async () => {
         await expect(page.locator('.oj-bundle.is-temp')).toHaveCount(1);
         await page.screenshot({ path: testInfo.outputPath('cables-drag.png') });
-        await page.screenshot({ path: '/home/user/wt/review-cables/cab-shot-drag.png' });
     });
     await expect.poll(() => into('h')).toHaveLength(3);
     expect(into('g')).toEqual([]);
@@ -175,5 +172,4 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
     await expect(page.locator('[data-cable-rope][data-cable-count="3"]')).toHaveCount(2, { timeout: 30_000 });
     await page.mouse.move(5, 1290);
     await page.screenshot({ path: testInfo.outputPath('cables-imported.png') });
-    await page.screenshot({ path: '/home/user/wt/review-cables/cab-shot-imported.png' });
 });
