@@ -3451,3 +3451,100 @@ fn a_live_node_taken_away_is_no_longer_live_and_a_new_one_of_its_name_is_not() {
     assert!(!jobs_line(&serving, &place, "live gen"));
     assert_eq!(takes_of(&serving, &place, "gen"), 0);
 }
+
+#[test]
+fn picture_sheet_keeps_reference_order_and_fits_without_enlarging() {
+    let place = Place::new("reference-sheet");
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let white = [255; 4];
+    oj::png::write(&place.dir.join("small.png"), 1, 1, &red).unwrap();
+    oj::png::write(&place.dir.join("tall.png"), 2, 6, &blue.repeat(12)).unwrap();
+    let make = |inputs: &[&str]| {
+        let mut args = vec!["make", "picture.sheet", "--out", "sheet", "--json"];
+        args.extend(inputs);
+        let made = place.oj(&args);
+        assert!(made.ok, "{}{}", made.out, made.err);
+        let count = std::fs::read_to_string(place.dir.join("sheet/count.txt")).unwrap();
+        let file = place.dir.join("sheet/picture.png");
+        if file.exists() {
+            let (w, h, pixels) = oj::png::read(&std::fs::read(file).unwrap()).unwrap();
+            (count, w, h, pixels)
+        } else {
+            (count, 0, 0, vec![])
+        }
+    };
+    let (count, w, h, pixels) =
+        make(&["image4=@tall.png", "gap=1", "height=3", "image=@small.png"]);
+    assert_eq!(count, "2\n");
+    assert_eq!((w, h), (3, 3));
+    assert_eq!(
+        pixels,
+        [white, white, blue, red, white, blue, white, white, blue].concat()
+    );
+
+    // A transparent blue pixel contributes no colour when reduced.
+    oj::png::write(
+        &place.dir.join("alpha.png"),
+        1,
+        2,
+        &[red, [0, 0, 255, 0]].concat(),
+    )
+    .unwrap();
+    let (_, w, h, pixels) = make(&["image2=@alpha.png", "height=1"]);
+    assert_eq!((w, h), (1, 1));
+    assert_eq!(pixels, [255, 0, 0, 128]);
+
+    oj::png::write(&place.dir.join("wide.png"), 4096, 1, &red.repeat(4096)).unwrap();
+    let (count, w, h, _) = make(&[
+        "image=@wide.png",
+        "image2=@wide.png",
+        "image3=@wide.png",
+        "image4=@wide.png",
+    ]);
+    assert_eq!(count, "4\n");
+    assert_eq!((w, h), (4096, 1));
+    // No pictures: don't leave the old sheet behind.
+    assert_eq!(make(&[]), ("0\n".into(), 0, 0, vec![]));
+}
+
+#[test]
+fn picture_same_separates_exact_copies_from_similar_or_missing_photos() {
+    let place = Place::new("picture-same");
+    let white = [255; 4];
+    let black = [0, 0, 0, 255];
+    oj::png::write(&place.dir.join("small.png"), 1, 1, &white).unwrap();
+    oj::png::write(&place.dir.join("white.png"), 2, 1, &white.repeat(2)).unwrap();
+    oj::png::write(&place.dir.join("half.png"), 2, 1, &[white, black].concat()).unwrap();
+    oj::png::write(
+        &place.dir.join("transparent.png"),
+        1,
+        1,
+        &[255, 255, 255, 0],
+    )
+    .unwrap();
+
+    let compare = |left: &str, right: &str| {
+        let mut args = vec!["make", "picture.same", "--out", "score", left];
+        if !right.is_empty() {
+            args.push(right);
+        }
+        let made = place.oj(&args);
+        assert!(made.ok, "{}{}", made.out, made.err);
+        ["valid", "same", "similarity"].map(|key| {
+            std::fs::read_to_string(place.dir.join(format!("score/{key}.txt")))
+                .unwrap()
+                .trim()
+                .parse::<f32>()
+                .unwrap()
+        })
+    };
+    assert_eq!(compare("a=@small.png", ""), [0.0, 0.0, 0.0]);
+    assert_eq!(compare("a=@white.png", "b=@white.png"), [1.0, 1.0, 1.0]);
+    assert_eq!(compare("a=@white.png", "b=@small.png"), [1.0, 0.0, 1.0]);
+    assert_eq!(compare("a=@white.png", "b=@half.png"), [1.0, 0.0, 0.5]);
+    assert_eq!(
+        compare("a=@small.png", "b=@transparent.png"),
+        [1.0, 0.0, 0.0]
+    );
+}
