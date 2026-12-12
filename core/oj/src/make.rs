@@ -34,6 +34,9 @@ pub struct Ask {
     pub takes: Option<usize>,
     /// More folders of kinds.
     pub kinds: Vec<PathBuf>,
+    /// The pins to hold the kinds to, read from this file in place of
+    /// `make.oj.pins` in `--out`; never written.
+    pub pins: Option<PathBuf>,
     /// The sample rate, which a result is kept under.
     pub rate: u32,
 }
@@ -103,8 +106,37 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
         }
     };
     // A patch of its own, which is never written: its bytes are held in
-    // memory, and its trust is that of a patch with no pins in that folder.
+    // memory, and its trust is that of a patch with no pins in that folder,
+    // or with the pins `--pins` names.
     let path = out.join("make.oj");
+    if let Some(pins) = &ask.pins {
+        if !pins.is_file() {
+            return Err(vec![format!(
+                "--pins {}: there is no such file",
+                pins.display()
+            )]);
+        }
+        // What `--out` holds is cleared and written by the run, so pins
+        // kept there could be replaced by an output of the same name. (A
+        // plan with no `--out` writes nothing.) A take's folder may be a
+        // link to elsewhere, and the pins may be named through a link, so
+        // both the name given and the file it leads to are looked at.
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let named = match (pins.parent(), pins.file_name()) {
+            (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => real(parent).join(name),
+            (_, Some(name)) => real(Path::new(".")).join(name),
+            _ => real(pins),
+        };
+        let mut written = vec![real(&out)];
+        written.extend((1..=ask.takes.unwrap_or(0)).map(|t| real(&out.join(format!("take-{t}")))));
+        let inside = |p: &Path| written.iter().any(|folder| p.starts_with(folder));
+        if ask.out.is_some() && (inside(&real(pins)) || inside(&named)) {
+            return Err(vec![format!(
+                "--pins {}: keep the pins outside the folder --out names, which the run writes",
+                pins.display()
+            )]);
+        }
+    }
     let mut store = crate::blobs::Store::beside(&path);
     let mut sets = Vec::new();
     // Pictures from files, which a patch cannot hold: put into the inputs
@@ -188,7 +220,8 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     text.push_str(&wires);
     let specs = library.specs();
     let patch = crate::read_patch(&path, &text, &specs)?;
-    let untrusted = crate::trust::hold(&path, &patch, &mut library);
+    let pins = (ask.pins.clone()).unwrap_or_else(|| crate::trust::pins_file(&path));
+    let untrusted = crate::trust::hold_to(&path, &pins, &patch, &mut library);
     if !untrusted.is_empty() {
         return Err(untrusted);
     }

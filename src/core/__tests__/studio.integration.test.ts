@@ -137,7 +137,8 @@ describe.skipIf(SKIP)('Studio on a real engine', () => {
         await until('the generator added', () => [...page.patch.nodes].find(([, node]) => node.kind === STAND_IN_REFS_KIND)?.[0]);
         const gen = [...page.patch.nodes].find(([, node]) => node.kind === STAND_IN_REFS_KIND)![0];
         expect(page.patch.nodes.get(gen)!.sets.get('prompt')).toBe('"a red boat"');
-        expect(page.layout.nodes.get(gen)?.kind).toBe('place');
+        // The place is its own line of the same edit, and can be heard a moment after the node.
+        await until('the generator placed', () => page.layout.nodes.get(gen)?.kind === 'place');
         await until('the first take', () => news.includes(`${gen} done ran`), 60_000);
         await until('the first take in the sheet', () => sheet().length === 1, 30_000);
         await until('Studio done', () => studio()?.dataset.studioState === 'done');

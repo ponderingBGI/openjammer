@@ -528,11 +528,24 @@ pub(crate) fn read_index(dir: &Path) -> Result<BTreeMap<String, Entry>, String> 
 /// Where the shipped kinds are: beside an installed `oj`, or in the source
 /// tree.
 pub fn shipped_root() -> PathBuf {
-    let root = match std::env::var_os("OJ_HOME") {
-        Some(home) => Path::new(&home).join("kinds"),
-        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../kinds"),
-    };
+    let exe = std::env::current_exe().ok();
+    let root = shipped_in(std::env::var_os("OJ_HOME"), exe.as_deref());
     root.canonicalize().unwrap_or(root)
+}
+
+/// The shipped kinds for `OJ_HOME` and the program that runs: `kinds` in
+/// `OJ_HOME`; else `share/kinds` beside the folder that holds the program,
+/// as an unpacked `oj-<version>/bin/oj` has them, when it is there; else the
+/// source tree `oj` was built from. The prebuilt modules follow, as
+/// `prebuilt` beside the folder found.
+fn shipped_in(home: Option<std::ffi::OsString>, exe: Option<&Path>) -> PathBuf {
+    if let Some(home) = home {
+        return Path::new(&home).join("kinds");
+    }
+    let beside = (exe.and_then(Path::parent).and_then(Path::parent))
+        .map(|top| top.join("share").join("kinds"))
+        .filter(|kinds| kinds.is_dir());
+    beside.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../kinds"))
 }
 
 /// Where the frozen kinds of a patch are kept: beside it, with `.frozen`
@@ -1426,6 +1439,29 @@ mod tests {
             grants_file_in(None, None, None),
             PathBuf::from("openjammer-grants")
         );
+    }
+
+    #[test]
+    fn the_shipped_kinds_are_in_oj_home_else_beside_oj_else_in_the_source() {
+        let top = std::env::temp_dir().join(format!("oj-shipped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(top.join("bin")).unwrap();
+        let exe = top.join("bin").join("oj");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../kinds");
+        // An unpacked oj with no share/kinds beside it uses the source.
+        assert_eq!(shipped_in(None, Some(&exe)), source);
+        assert_eq!(shipped_in(None, None), source);
+        std::fs::create_dir_all(top.join("share/kinds")).unwrap();
+        assert_eq!(shipped_in(None, Some(&exe)), top.join("share/kinds"));
+        // OJ_HOME still wins.
+        let home = Some(std::ffi::OsString::from("/elsewhere"));
+        assert_eq!(
+            shipped_in(home, Some(&exe)),
+            PathBuf::from("/elsewhere/kinds")
+        );
+        // A program at the root of the disk has no folder above its own.
+        assert_eq!(shipped_in(None, Some(Path::new("/oj"))), source);
+        let _ = std::fs::remove_dir_all(&top);
     }
 
     #[test]

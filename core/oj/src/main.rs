@@ -29,7 +29,7 @@ oj: run Openjammer patches
                                          nodes read; --input-file is what
                                          audio.in hears; --takes keeps what
                                          audio.recorder took
-  oj make <kind> [<port>=<value> ...] [<port>=@<file>] --out DIR [--takes N] [--json]
+  oj make <kind> [<port>=<value> ...] [<port>=@<file>] --out DIR [--takes N] [--pins FILE] [--json]
                                        run one kind once, a kind made of a patch
                                          too, with no patch written, and keep
                                          its outputs in DIR (<port>.png for a
@@ -38,8 +38,11 @@ oj: run Openjammer patches
                                          --takes N makes N takes, its take input
                                          set from 1 to N, into DIR/take-<n>/;
                                          --json prints progress as JSON lines
-                                         and a report at the end
-  oj make <kind> [<port>=<value> ...] --plan [--json]
+                                         and a report at the end; --pins FILE
+                                         holds its kinds to the pins in FILE
+                                         (pin <kind> <hash> lines) in place of
+                                         DIR/make.oj.pins, which it never writes
+  oj make <kind> [<port>=<value> ...] --plan [--pins FILE] [--json]
                                        run nothing: say which jobs would run,
                                          what each needs, sends and costs,
                                          whether it is allowed here and whether
@@ -183,6 +186,8 @@ struct Args {
     values: Option<PathBuf>,
     pictures: Option<PathBuf>,
     takes: Option<PathBuf>,
+    /// `oj make --pins FILE`: the pins to hold its kinds to.
+    pins: Option<PathBuf>,
     seconds: f32,
     /// What `oj render` is asked for beyond `--seconds` and `--rate`, as
     /// `(setting, value)` in the words of a served patch's `render`.
@@ -221,6 +226,7 @@ fn parse_args() -> Result<Args, String> {
         values: None,
         pictures: None,
         takes: None,
+        pins: None,
         seconds: 2.0,
         render: Vec::new(),
         rate: 48_000,
@@ -269,6 +275,7 @@ fn parse_args() -> Result<Args, String> {
             "--values" => args.values = Some(value("--values")?.into()),
             "--pictures" => args.pictures = Some(value("--pictures")?.into()),
             "--takes" => args.takes = Some(value("--takes")?.into()),
+            "--pins" => args.pins = Some(value("--pins")?.into()),
             "--tcp" => args.tcp = Some(value("--tcp")?),
             "--ws" => args.ws = Some(value("--ws")?),
             "--listen" => {
@@ -1164,6 +1171,7 @@ fn make(kind: &str, values: &[&str], args: &Args) -> ExitCode {
         plan: args.plan,
         takes,
         kinds: args.kinds.clone(),
+        pins: args.pins.clone(),
         rate: args.rate,
     };
     let ended = oj::make::make(&ask);
