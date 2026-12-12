@@ -5394,6 +5394,12 @@ impl Service {
                 }
             }
         }
+        // The routes follow the new card before its ring is filled: a node
+        // routed to the old one, heard in its mix, goes to a side device of
+        // its own now, and is not heard on the new card for one ring.
+        if self.sides.in_use() {
+            self.follow_main();
+        }
         self.fill_started(before);
         // Only now is the old card done with: its capture is written.
         let let_go = halted.and_then(|()| old.sink.stop());

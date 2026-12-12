@@ -2257,6 +2257,48 @@ fn a_side_device_on_another_clock_is_followed_and_one_unplugged_comes_back() {
 }
 
 #[test]
+fn a_node_routed_to_the_main_device_is_never_heard_on_the_next_one() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("route-main");
+    let patch = scratch.write("p.oj", TWO_OUTS);
+    let folder = scratch.path("");
+    let env = [
+        ("OJ_ROUTES", scratch.path("routes")),
+        ("OJ_TEST_CAPTURES", folder.clone()),
+    ];
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let serving = Serving::start_with(&patch, &["--device", "null", "--latency", "80"], "1", &env);
+    let (ok, said) = oj(&["tell", &patch, "devices"]);
+    assert!(ok, "{said}");
+    // The click is routed to the device the main output plays on: it is
+    // heard in the main mix there.
+    let (ok, said) = oj(&["tell", &patch, "audio route click null"]);
+    assert!(ok && said.contains("state=main"), "{said}");
+    std::thread::sleep(Duration::from_millis(300));
+    // The main output moves on: the click stays with its device, and the
+    // next one never hears it, not in the ring it starts with either.
+    let (ok, said) = oj(&["tell", &patch, "audio device null-48000-slow"]);
+    assert!(ok, "{said}");
+    route_is(&patch, "click", "playing");
+    std::thread::sleep(Duration::from_millis(500));
+    serving.stop(&patch);
+    let (_, heard) = wav(&format!("{folder}/null-48000-slow.wav"));
+    let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+    assert!(left.len() > 24_000, "{} frames", left.len());
+    let first = &left[..24_000];
+    assert!(
+        tone(first, 250.0) > 0.2,
+        "the mix plays: {}",
+        tone(first, 250.0)
+    );
+    assert!(
+        tone(first, 1000.0) < 0.002,
+        "the click was heard on the next device: {}",
+        tone(first, 1000.0)
+    );
+}
+
+#[test]
 fn a_route_is_refused_where_nothing_is_played() {
     let scratch = Scratch::new("unplayed");
     let patch = scratch.write("p.oj", TWO_OUTS);

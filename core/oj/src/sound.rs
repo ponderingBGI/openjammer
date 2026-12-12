@@ -61,6 +61,9 @@ pub const CLOCKED: [(&str, u32, f64); 3] = [
 pub const PLUGGED: &str = "null-plug";
 /// The environment variable that names the file [`PLUGGED`] needs.
 pub const PLUG_FILE: &str = "OJ_TEST_PLUG";
+/// The environment variable that names a folder for tests: a [`CLOCKED`]
+/// device writes what it took there when it is let go, as `<name>.wav`.
+pub const TEST_CAPTURES: &str = "OJ_TEST_CAPTURES";
 
 /// Whether the devices for tests are known ([`TEST_DEVICES`]).
 fn testing() -> bool {
@@ -447,7 +450,9 @@ fn for_tests(name: &str, latency: f32) -> Option<Result<Box<dyn Sink>, String>> 
         return None;
     }
     if let Some((name, rate, ppm)) = CLOCKED.iter().find(|(n, ..)| *n == name) {
-        let mut null = Null::new(Format::new(*rate, 2, latency), None);
+        let capture = std::env::var_os(TEST_CAPTURES)
+            .map(|folder| PathBuf::from(folder).join(format!("{name}.wav")));
+        let mut null = Null::new(Format::new(*rate, 2, latency), capture);
         null.name = name.to_string();
         null.speed = 1.0 + ppm / 1e6;
         return Some(Ok(Box::new(null)));
