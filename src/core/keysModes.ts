@@ -108,7 +108,27 @@ export interface RowsModel {
  * rows: when a wire reads one of its row outputs (`coreKeys.ts`).
  */
 export function playsRows(model: RowsModel, id: string): boolean {
-    for (const from of model.patch.wires.values()) {
+    return readsRow(model.patch.wires.values(), id);
+}
+
+/** A level of the patch for {@link playsRowsAt}: its wires, and the kind made of a patch it is inside (null at the root). */
+export interface RowsLevel {
+    kind: string | null;
+    model: RowsModel & { kinds: ReadonlyMap<string, { out: readonly { inside?: readonly string[] }[] }> };
+}
+
+/**
+ * {@link playsRows} for a `keys.in` at a level: inside a group, a row that
+ * leads out to one of the group's outputs is wired too, as its face shows it.
+ */
+export function playsRowsAt(level: RowsLevel, id: string): boolean {
+    const outs = level.kind === null ? [] : level.model.kinds.get(level.kind)?.out ?? [];
+    return playsRows(level.model, id) || readsRow(outs.flatMap((port) => port.inside ?? []), id);
+}
+
+/** Whether one of these outputs (`node.output`) is a row output of the node `id`. */
+function readsRow(outputs: Iterable<string>, id: string): boolean {
+    for (const from of outputs) {
         const dot = from.lastIndexOf('.');
         if (from.slice(0, dot) === id && ROW_OUTPUTS.includes(from.slice(dot + 1))) return true;
     }

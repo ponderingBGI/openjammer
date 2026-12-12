@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { docFromLines } from '../protocol';
-import { keptMode, keysModes, lowestFreeMode, newKeysMode, nodeOfMode, playsRows, unkeptMode, type KeysModel } from '../keysModes';
+import { keptMode, keysModes, lowestFreeMode, newKeysMode, nodeOfMode, playsRows, playsRowsAt, unkeptMode, type KeysModel } from '../keysModes';
 
 function model(patch: string[], layout: string[] = []): KeysModel {
     return { patch: docFromLines(patch), layout: docFromLines(layout) };
@@ -45,5 +45,16 @@ describe('the rows of a keyboard', () => {
         expect(playsRows({ patch }, 'a')).toBe(true);
         expect(playsRows({ patch }, 'b')).toBe(false);
         expect(playsRows({ patch }, 'c')).toBe(false);
+    });
+
+    it('a keys.in inside a group is played as rows when its row leads out to an output of the group', () => {
+        const patch = docFromLines(['node k keys.in', 'node j keys.in']);
+        const kinds = new Map([['group.1', { out: [{ inside: ['k.row1'] }, { inside: ['j.notes'] }] }]]);
+        expect(playsRowsAt({ kind: 'group.1', model: { patch, kinds } }, 'k')).toBe(true);
+        expect(playsRowsAt({ kind: 'group.1', model: { patch, kinds } }, 'j')).toBe(false);
+        // A wire inside still counts, and at the root no kind's outputs do.
+        const wired = docFromLines(['node k keys.in', 'node v audio.voice', 'wire k.row3 -> v.notes']);
+        expect(playsRowsAt({ kind: 'group.1', model: { patch: wired, kinds: new Map() } }, 'k')).toBe(true);
+        expect(playsRowsAt({ kind: null, model: { patch, kinds } }, 'k')).toBe(false);
     });
 });
