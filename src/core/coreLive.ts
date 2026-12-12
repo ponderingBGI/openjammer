@@ -239,6 +239,8 @@ export interface CoreNote {
     amount?: number;
     controller?: number;
     channel?: number;
+    /** The row of the computer's keyboard a key was played on, 1 to 3: a `keys.in` gives it on `row<n>` too. */
+    row?: number;
 }
 
 /** Read the words after `played <node> `. `null` for what this client does not show. */
@@ -246,13 +248,16 @@ export function parseNote(words: readonly string[]): CoreNote | null {
     const plain = words.filter((w) => !w.includes('='));
     const channelWord = words.find((w) => w.startsWith('channel='));
     const channel = channelWord ? Number(channelWord.slice('channel='.length)) : undefined;
+    const rowWord = words.find((w) => w.startsWith('row='));
+    const row = rowWord ? Number(rowWord.slice('row='.length)) : undefined;
+    const onRow = row ? { row } : {};
     const [what, a, b] = plain;
     const n = (text: string | undefined) => (text === undefined ? undefined : Number(text));
     switch (what) {
         case 'on':
-            return { what: 'on', key: n(a), velocity: n(b), channel };
+            return { what: 'on', key: n(a), velocity: n(b), channel, ...onRow };
         case 'off':
-            return a === 'all' ? { what: 'all', channel } : { what: 'off', key: n(a), channel };
+            return a === 'all' ? { what: 'all', channel } : { what: 'off', key: n(a), channel, ...onRow };
         case 'bend':
             return { what: 'bend', amount: n(a), channel };
         case 'cc':
@@ -274,11 +279,12 @@ export function parsePlayed(rest: string): { node: string; note: CoreNote } | nu
 /** The note request for a key going down or up. Velocity is 0 to 1. */
 export function noteLine(node: string, note: CoreNote): string {
     const channel = note.channel ? ` channel=${note.channel}` : '';
+    const row = note.row ? ` row=${note.row}` : '';
     switch (note.what) {
         case 'on':
-            return `note ${node} on ${note.key} ${round(note.velocity ?? 0.8)}${channel}`;
+            return `note ${node} on ${note.key} ${round(note.velocity ?? 0.8)}${channel}${row}`;
         case 'off':
-            return `note ${node} off ${note.key}${channel}`;
+            return `note ${node} off ${note.key}${channel}${row}`;
         case 'all':
             return `note ${node} off all${channel}`;
         case 'bend':

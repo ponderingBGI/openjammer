@@ -84,6 +84,10 @@ describe('the live lines', () => {
         expect(noteLine('keys', { what: 'all' })).toBe('note keys off all');
         expect(parsePlayed('keys on 64 0.9')).toEqual({ node: 'keys', note: { what: 'on', key: 64, velocity: 0.9, channel: undefined } });
         expect(parsePlayed('midi:1 off all channel=3')?.note).toEqual({ what: 'all', channel: 3 });
+        // A key of a row of the computer's keyboard says its row, and is read back with it.
+        expect(noteLine('keys', { what: 'on', key: 72, velocity: 0.8, row: 1 })).toBe('note keys on 72 0.8 row=1');
+        expect(noteLine('keys', { what: 'off', key: 72, row: 3 })).toBe('note keys off 72 row=3');
+        expect(parsePlayed('keys on 72 0.8 row=1')?.note).toEqual({ what: 'on', key: 72, velocity: 0.8, channel: undefined, row: 1 });
         expect(midiLine('keys', [0x90, 60, 100])).toBe('note keys midi 90 3c 64');
         // Clock ticks and sysex are not notes.
         expect(midiLine('keys', [0xf8])).toBeNull();

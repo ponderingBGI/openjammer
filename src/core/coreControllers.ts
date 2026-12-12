@@ -9,6 +9,8 @@
  * MIDI in is not twenty rows taller.
  */
 
+import { ROW_OUTPUTS } from './keysModes';
+
 /** The outputs a map gives, in the order the engine writes them. */
 export const MAPPED_OUTPUTS = [
     'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8',
@@ -96,9 +98,25 @@ export function shownOutputs<T extends { name: string }>(kind: string, outputs: 
     return outputs.filter((port) => !MAPPED.has(port.name) || given.has(port.name as MappedOutput) || wired(port.name));
 }
 
-/** How many outputs of a kind a fresh node hides: the mapped ones of a `midi.in`. */
+/**
+ * Outputs a kind's card shows as sockets only while a wire reads them, or
+ * while a wire from an input is dragged (one that could end on them): the
+ * rule `shownInputs.ts` keeps for inputs, for outputs. A `keys.in`'s rows:
+ * its card stays as short as it was until a row is wired.
+ */
+export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
+    'keys.in': ROW_OUTPUTS,
+};
+
+/** Whether an output of a kind shows on the card with no wire on it and none being dragged. */
+export function outputShownAtRest(kind: string | undefined, output: string): boolean {
+    return !(kind && Object.hasOwn(OUTPUTS_WHEN_WIRED, kind) && OUTPUTS_WHEN_WIRED[kind].includes(output));
+}
+
+/** How many outputs of a kind a fresh node hides: the mapped ones of a `midi.in`, a `keys.in`'s rows. */
 export function hiddenOutputCount(kind: { id: string; out: readonly { name: string }[] }): number {
-    return kind.id === 'midi.in' ? kind.out.filter((port) => MAPPED.has(port.name)).length : 0;
+    if (kind.id === 'midi.in') return kind.out.filter((port) => MAPPED.has(port.name)).length;
+    return kind.out.filter((port) => !outputShownAtRest(kind.id, port.name)).length;
 }
 
 /**
