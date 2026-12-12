@@ -1246,6 +1246,9 @@ impl Sandbox {
                 // allowed, as a worker does; a grant taken back stops it at
                 // the next block.
                 (Some(_), _) if found.written() && !self.allowed_written(library, id)? => {
+                    // A program that does not build says so first: there
+                    // is nothing to allow in it yet.
+                    library.wasm(id)?;
                     let why = format!(
                         "kind '{id}' was written (its kind.sig) and runs only once this version of \
                          it is allowed. If you trust it, allow it with: oj grant {id}"
