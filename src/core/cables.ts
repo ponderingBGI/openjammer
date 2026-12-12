@@ -69,6 +69,13 @@ export function bundleOutputs(kind: Kind | undefined): string[] {
     return [];
 }
 
+/** The colour a bundle of a kind's outputs is drawn in: theirs when they share one, else universal. */
+export function bundleColour(kind: Kind | undefined, outputs: readonly string[]): ConnectionType {
+    const flows = new Set(outputs.map((name) => kind?.out.find((port) => port.name === name)?.flow));
+    if (flows.size !== 1 || flows.has(undefined)) return 'universal';
+    return flows.has('stream') ? 'audio' : 'control';
+}
+
 /** Whether an output may be wired to an input: the same flow, and for values and events the same type. */
 export function carries(output: KindPort, input: KindPort): boolean {
     return output.flow === input.flow && (output.flow === 'stream' || output.type === input.type);

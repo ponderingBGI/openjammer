@@ -1,6 +1,7 @@
 import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { CableBundle, bundleGeometry, type CableBundleWire } from './CableBundle';
+import { CableBundle, type CableBundleWire } from './CableBundle';
+import { bundleGeometry } from './cablePath';
 
 /** Three rows from a keyboard's sockets (x 100) to a group's (x 400). */
 const ROWS: CableBundleWire[] = [

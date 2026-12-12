@@ -156,9 +156,9 @@ export type { ValueScrubberProps } from './components/ValueScrubber/ValueScrubbe
 
 export { Cable } from './components/Cable/Cable';
 export type { CableProps, CableKind } from './components/Cable/Cable';
-export { CableBundle, bundleGeometry } from './components/Cable/CableBundle';
+export { CableBundle } from './components/Cable/CableBundle';
 export type { CableBundleProps, CableBundleWire } from './components/Cable/CableBundle';
-export { cablePath } from './components/Cable/cablePath';
+export { bundleGeometry, cablePath } from './components/Cable/cablePath';
 export type { CablePoint } from './components/Cable/cablePath';
 
 export { Waveform } from './components/Waveform/Waveform';
