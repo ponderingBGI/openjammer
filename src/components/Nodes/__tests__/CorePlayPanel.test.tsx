@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import type { GraphNode } from '../../../engine/types';
 import { PlayPanel } from '../CoreLiveFaces';
-import { setKeysMode, setKeysModes, useCoreKeys } from '../../../core/coreKeys';
+import type { CoreSession } from '../../../core/CoreSession';
+import { installCoreKeys, pressPedal, setKeysMode, setKeysModes, useCoreKeys } from '../../../core/coreKeys';
 import { CORE_KIND_KEY } from '../../../core/nodeKeys';
 import { useAudioStore } from '../../../store/audioStore';
 import { useGraphStore } from '../../../store/graphStore';
@@ -35,5 +36,34 @@ describe('the Play panel', () => {
         // Play on a node that is gone takes nothing: the mode's plays again.
         useCoreKeys.setState({ playing: 'gone' });
         expect(state(b, 'keys.in')).toMatch(/^Keys play/);
+    });
+
+    it('lets the pedal its pointer holds go when the rows give way to the piano, and not the one the keys hold', () => {
+        const sent: string[] = [];
+        const session = { note: async (line: string) => (sent.push(line), { ok: true, lines: [], reasons: [] }) } as unknown as CoreSession;
+        const off = installCoreKeys(session, () => null, () => () => {});
+        try {
+            const split = node('split', 'keys.in');
+            const wired = new Map([['w', { id: 'w', sourceNodeId: 'split', sourcePortId: 'row1', targetNodeId: 'lead', targetPortId: 'notes' }]]);
+            useGraphStore.setState({ nodes: new Map([['split', split]]), connections: wired } as never);
+            const { container } = render(<PlayPanel node={split} kind="keys.in" />);
+            fireEvent.pointerDown(container.querySelector('[data-core-pedal]')!);
+            expect(useCoreKeys.getState().pedal).toBe('split');
+            // The last row wire goes while the pointer holds Space: the piano
+            // takes the rows' place, and no pointer-up will reach the pedal.
+            act(() => useGraphStore.setState({ connections: new Map() } as never));
+            expect(container.querySelector('[data-core-pedal]')).toBeNull();
+            expect(useCoreKeys.getState().pedal).toBeNull();
+            expect(sent.at(-1)).toBe('note split cc 64 0');
+            // Space on the computer holds a pedal the face never took: it stays.
+            act(() => useGraphStore.setState({ connections: wired } as never));
+            pressPedal('split');
+            act(() => useGraphStore.setState({ connections: new Map() } as never));
+            expect(useCoreKeys.getState().pedal).toBe('split');
+        } finally {
+            off();
+            useCoreKeys.setState({ pedal: null });
+            useGraphStore.setState({ connections: new Map() } as never);
+        }
     });
 });

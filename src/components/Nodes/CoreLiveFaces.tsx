@@ -130,11 +130,17 @@ const RowKeys = memo(function RowKeys({ node }: { node: string }) {
     const pedal = useCoreKeys((state) => state.pedal === node);
     const held = useHeld(node);
     const pointerKeys = useRef(new Map<number, number>());
+    // Whether a pointer here put the pedal down: Space on the computer may hold it too.
+    const pointerPedal = useRef(false);
+    // Keys and a pedal a pointer holds when the face goes (the last row wire
+    // went, and the piano takes its place) are let go: no pointer-up reaches them.
     useEffect(() => {
         const held = pointerKeys.current;
         return () => {
             for (const key of held.values()) releaseKey(node, key);
             held.clear();
+            if (pointerPedal.current && useCoreKeys.getState().pedal === node) releasePedal();
+            pointerPedal.current = false;
         };
     }, [node]);
     const down = (key: number, row: number) => (event: ReactPointerEvent) => {
@@ -154,7 +160,12 @@ const RowKeys = memo(function RowKeys({ node }: { node: string }) {
         event.stopPropagation();
         event.preventDefault();
         (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+        pointerPedal.current = true;
         pressPedal(node);
+    };
+    const pedalUp = () => {
+        pointerPedal.current = false;
+        releasePedal();
     };
     return <div className="core-rows" role="group" aria-label={`${node} rows`} onMouseDown={(event) => event.stopPropagation()}>
         {ROW_CODES.map((codes, i) => <div key={i} className={`core-rows__row core-rows__row--${i + 1}`} data-core-row={i + 1}>
@@ -189,9 +200,9 @@ const RowKeys = memo(function RowKeys({ node }: { node: string }) {
                 aria-label={`${node} pedal`}
                 tabIndex={-1}
                 onPointerDown={pedalDown}
-                onPointerUp={releasePedal}
-                onPointerCancel={releasePedal}
-                onLostPointerCapture={releasePedal}
+                onPointerUp={pedalUp}
+                onPointerCancel={pedalUp}
+                onLostPointerCapture={pedalUp}
                 data-core-pedal
             />
         </Hint>
