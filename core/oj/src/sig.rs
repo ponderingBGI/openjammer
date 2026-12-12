@@ -241,6 +241,9 @@ fn lex(source: &str) -> Result<Vec<(Tok, Pos)>, Error> {
     let (mut line, mut col) = (1u32, 1u32);
     let mut depth = 0u32;
     let mut chars = source.char_indices().peekable();
+    // Just after the last token: where a program that ends too soon ends.
+    let mut after = Pos { line: 1, col: 1 };
+    let mut seen = 0;
     if source.len() > MAX_SOURCE {
         // Where the text passes the cap.
         let before = source
@@ -262,6 +265,12 @@ fn lex(source: &str) -> Result<Vec<(Tok, Pos)>, Error> {
         );
     }
     while let Some(&(i, c)) = chars.peek() {
+        if out.len() != seen {
+            seen = out.len();
+            if out.last().is_some_and(|(tok, _)| *tok != Tok::End) {
+                after = Pos { line, col };
+            }
+        }
         let pos = Pos { line, col };
         if c == '\n' {
             chars.next();
@@ -334,7 +343,10 @@ fn lex(source: &str) -> Result<Vec<(Tok, Pos)>, Error> {
         }
         out.push((if *op == ";" { Tok::End } else { Tok::Op(op) }, pos));
     }
-    out.push((Tok::End, Pos { line, col }));
+    if out.len() != seen && out.last().is_some_and(|(tok, _)| *tok != Tok::End) {
+        after = Pos { line, col };
+    }
+    out.push((Tok::End, after));
     Ok(out)
 }
 
@@ -470,12 +482,11 @@ impl Parser {
     fn expr(&mut self) -> Result<Node, Error> {
         let left = self.sum()?;
         if let Tok::Op(op @ ("<" | ">" | "<=" | ">=" | "==" | "!=")) = *self.peek() {
-            let pos = self.pos();
             self.at += 1;
             let right = self.sum()?;
             return Ok(Node {
+                pos: left.pos,
                 expr: Expr::Bin(op, Box::new(left), Box::new(right)),
-                pos,
             });
         }
         Ok(left)
@@ -499,8 +510,8 @@ impl Parser {
             self.deeper(pos)?;
             let right = part(self)?;
             left = Node {
+                pos: left.pos,
                 expr: Expr::Bin(op, Box::new(left), Box::new(right)),
-                pos,
             };
         }
         self.depth = start;
@@ -778,7 +789,9 @@ impl<'a> Gen<'a> {
                 port.flow == Flow::Stream,
                 None::<Pos>,
             ));
-            self.names.insert(port.name.clone(), Var::Unset);
+            // An effect's input and output often share a name: the name
+            // reads the input, and setting it sets the output.
+            self.names.entry(port.name.clone()).or_insert(Var::Unset);
         }
         let prologue = std::mem::take(&mut self.code);
         self.cost = 0;
@@ -845,8 +858,10 @@ impl<'a> Gen<'a> {
                 }
                 Stmt::Set(name, value, pos) => {
                     let Some(o) = spec.outs.iter().position(|p| p.name == *name) else {
+                        let input = spec.ins.iter().any(|p| p.name == *name);
                         let what = match self.names.get(name) {
-                            Some(_) => format!("'{name}' is an input or a binding, and only an output is set"),
+                            Some(_) if input => format!("'{name}' is an input, and only an output is set"),
+                            Some(_) => format!("'{name}' is a binding, and only an output is set"),
                             None => format!("there is no output '{name}' in kind.oj; write 'let {name} = ...' to bind a name"),
                         };
                         return fail(*pos, what);
@@ -873,7 +888,9 @@ impl<'a> Gen<'a> {
                         ]);
                     }
                     outs[o].3 = Some(*pos);
-                    self.names.insert(name.clone(), Var::Local(l));
+                    if !spec.ins.iter().any(|p| p.name == *name) {
+                        self.names.insert(name.clone(), Var::Local(l));
+                    }
                     self.check_cost(*pos)?;
                 }
             }
@@ -1786,6 +1803,12 @@ impl<'a> Gen<'a> {
     }
 
     fn module(self, process: Vec<I<'static>>) -> Vec<u8> {
+        // The block's code reads and writes memory the host laid out, and
+        // never asks for more.
+        debug_assert!(!process.iter().any(|i| matches!(
+            i,
+            I::MemoryGrow(_) | I::MemoryFill(_) | I::MemoryCopy { .. }
+        )));
         let mut types = TypeSection::new();
         types.ty().function([], [ValType::I32]);
         types
@@ -1894,11 +1917,21 @@ fn turns() -> Function {
 }
 
 /// e^x: 2^(x log2 e), the whole part of the power put in the exponent of a
-/// float and the rest from a polynomial. Relative error about 2e-7.
+/// float and the rest from a polynomial. Relative error within 3e-7.
 fn exp() -> Function {
     let (x, n, p, poly) = (0, 1, 2, 3);
     let mut func = Function::new([(3, ValType::F32)]);
-    for i in [
+    // 2^p for p in -1/2..1/2: its Taylor series to p^6, within 2e-7.
+    let terms = [
+        1.540_353e-4,
+        1.333_355_8e-3,
+        9.618_129e-3,
+        5.550_411e-2,
+        0.240_226_5,
+        std::f32::consts::LN_2,
+        1.0,
+    ];
+    let mut code = vec![
         I::LocalGet(x),
         f(-87.0),
         I::F32Max,
@@ -1907,35 +1940,21 @@ fn exp() -> Function {
         f(std::f32::consts::LOG2_E),
         I::F32Mul,
         I::LocalTee(p),
-        I::F32Floor,
+        I::F32Nearest,
         I::LocalSet(n),
         I::LocalGet(p),
         I::LocalGet(n),
         I::F32Sub,
         I::LocalSet(p),
-        I::LocalGet(p),
-        f(1.333_355_8e-3),
-        I::F32Mul,
-        f(9.618_129e-3),
-        I::F32Add,
-        I::LocalGet(p),
-        I::F32Mul,
-        f(5.550_411e-2),
-        I::F32Add,
-        I::LocalGet(p),
-        I::F32Mul,
-        f(0.240_226_5),
-        I::F32Add,
-        I::LocalGet(p),
-        I::F32Mul,
-        f(std::f32::consts::LN_2),
-        I::F32Add,
-        I::LocalGet(p),
-        I::F32Mul,
-        f(1.0),
-        I::F32Add,
+        f(terms[0]),
+    ];
+    for term in &terms[1..] {
+        code.extend([I::LocalGet(p), I::F32Mul, f(*term), I::F32Add]);
+    }
+    code.extend([
         I::LocalSet(poly),
         I::LocalGet(poly),
+        // times 2^n, built in a float's exponent
         I::LocalGet(n),
         I::I32TruncSatF32S,
         I::I32Const(127),
@@ -1945,8 +1964,9 @@ fn exp() -> Function {
         I::F32ReinterpretI32,
         I::F32Mul,
         I::End,
-    ] {
-        func.instruction(&i);
+    ]);
+    for i in &code {
+        func.instruction(i);
     }
     func
 }
@@ -1983,4 +2003,767 @@ fn tanh() -> Function {
         func.instruction(&i);
     }
     func
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oj_core::abi::Layout;
+    use std::time::Instant;
+    use wasmtime::{Engine, Instance, Memory, Store, TypedFunc};
+
+    /// The longest block the tests run.
+    const MAX_BLOCK: usize = 256;
+
+    /// What a test gives one input for a block.
+    enum Given {
+        Stream(Vec<f32>),
+        Value(f32),
+        Events(Vec<(u32, [u32; 3])>),
+    }
+
+    /// A node of a compiled kind, run as the host runs it: the same layout
+    /// of ports, its state zeroed after them.
+    struct Node {
+        spec: KindSpec,
+        store: Store<()>,
+        memory: Memory,
+        process: TypedFunc<(i32, i32, i32, f32), ()>,
+        layout: Layout,
+        state: usize,
+        rate: f32,
+    }
+
+    /// Whether a module has an import section: a section of id 2.
+    fn has_imports(module: &[u8]) -> bool {
+        let mut at = 8;
+        while at < module.len() {
+            let id = module[at];
+            at += 1;
+            let (mut size, mut shift) = (0usize, 0);
+            loop {
+                let byte = module[at];
+                at += 1;
+                size |= ((byte & 0x7f) as usize) << shift;
+                shift += 7;
+                if byte & 0x80 == 0 {
+                    break;
+                }
+            }
+            if id == 2 {
+                return true;
+            }
+            at += size;
+        }
+        false
+    }
+
+    fn node_of(engine: &Engine, manifest: &str, module: &[u8]) -> Node {
+        let spec = oj_core::parse_kind(manifest).unwrap();
+        assert!(!has_imports(module));
+        let module = wasmtime::Module::new(engine, module).unwrap();
+        assert_eq!(module.imports().count(), 0);
+        let mut store = Store::new(engine, ());
+        let instance = Instance::new(&mut store, &module, &[]).unwrap();
+        let memory = instance.get_memory(&mut store, "memory").unwrap();
+        let bytes = instance
+            .get_typed_func::<(), i32>(&mut store, "oj_state_bytes")
+            .unwrap()
+            .call(&mut store, ())
+            .unwrap() as usize;
+        let process = instance.get_typed_func(&mut store, "oj_process").unwrap();
+        let layout = Layout::new(&spec, memory.data_size(&store), MAX_BLOCK);
+        let state = layout.end.next_multiple_of(16);
+        let need = state + bytes;
+        let pages = need
+            .saturating_sub(memory.data_size(&store))
+            .div_ceil(65536);
+        memory.grow(&mut store, pages as u64).unwrap();
+        layout.write_table(memory.data_mut(&mut store), 0);
+        Node {
+            spec,
+            store,
+            memory,
+            process,
+            layout,
+            state,
+            rate: 48_000.0,
+        }
+    }
+
+    fn node(manifest: &str, source: &str) -> Node {
+        let spec = oj_core::parse_kind(manifest).unwrap();
+        let module = compile(&spec, manifest, source).unwrap_or_else(|e| panic!("{e}"));
+        node_of(&Engine::default(), manifest, &module)
+    }
+
+    impl Node {
+        /// Run one block of `frames` with these inputs, in manifest order;
+        /// the outputs, a number output as one sample.
+        fn block(&mut self, given: &[Given], frames: usize) -> Vec<Vec<f32>> {
+            let data = self.memory.data_mut(&mut self.store);
+            for (port, given) in given.iter().enumerate() {
+                let at = self.layout.ports[port];
+                match given {
+                    Given::Stream(samples) => {
+                        for (i, s) in samples.iter().take(frames).enumerate() {
+                            data[at + 4 * i..at + 4 * i + 4].copy_from_slice(&s.to_le_bytes());
+                        }
+                    }
+                    Given::Value(v) => data[at..at + 4].copy_from_slice(&v.to_le_bytes()),
+                    Given::Events(events) => {
+                        data[at..at + 4].copy_from_slice(&(events.len() as u32).to_le_bytes());
+                        for (n, (frame, words)) in events.iter().enumerate() {
+                            let e = at + 16 + 16 * n;
+                            data[e..e + 4].copy_from_slice(&frame.to_le_bytes());
+                            for (w, word) in words.iter().enumerate() {
+                                data[e + 4 + 4 * w..e + 8 + 4 * w]
+                                    .copy_from_slice(&word.to_le_bytes());
+                            }
+                        }
+                    }
+                }
+            }
+            let call = (
+                self.state as i32,
+                self.layout.table as i32,
+                frames as i32,
+                self.rate,
+            );
+            self.process.call(&mut self.store, call).unwrap();
+            let data = self.memory.data(&self.store);
+            let ins = self.spec.ins.len();
+            (self.spec.outs.iter().enumerate())
+                .map(|(o, port)| {
+                    let at = self.layout.ports[ins + o];
+                    let n = if port.flow == Flow::Stream { frames } else { 1 };
+                    (0..n)
+                        .map(|i| {
+                            f32::from_le_bytes(data[at + 4 * i..at + 4 * i + 4].try_into().unwrap())
+                        })
+                        .collect()
+                })
+                .collect()
+        }
+    }
+
+    const LOWPASS: &str = "kind made.lp\nin audio stream\nin cutoff value default=1000 min=20 max=20000\nout audio stream fail=bypass\n";
+    const TONE: &str = "kind made.tone\nin freq value default=440 min=0.01 max=20000\nin level value default=0.5 min=0 max=1\nout audio stream\n";
+
+    /// A sound with something in every band: a saw and a fast square.
+    fn test_sound(n: usize) -> Vec<f32> {
+        (0..n)
+            .map(|i| (i as f32 * 0.013).fract() - 0.5 + if i % 7 < 3 { 0.25 } else { -0.25 })
+            .collect()
+    }
+
+    #[test]
+    fn a_onepole_is_audio_lowpass_sample_for_sample() {
+        let mut lp = node(LOWPASS, "audio = onepole(audio, cutoff)\n");
+        let input = test_sound(64 * 40);
+        // audio.lowpass, as its kind.rs computes it.
+        let (mut last, mut worst) = (0.0f32, 0.0f32);
+        for block in input.chunks(64) {
+            let out = lp.block(&[Given::Stream(block.to_vec()), Given::Value(800.0)], 64);
+            let w = 6.283_185_5 * 800.0 / 48_000.0;
+            let k = w / (1.0 + w);
+            for (x, y) in block.iter().zip(&out[0]) {
+                last += k * (x - last);
+                worst = worst.max((last - y).abs());
+            }
+        }
+        assert!(worst <= 1e-6, "{worst}");
+    }
+
+    #[test]
+    fn a_sine_is_audio_sine_sample_for_sample() {
+        let mut tone = node(TONE, "audio = sine(freq) * level\n");
+        let mut phase = 0.0f32;
+        for _ in 0..200 {
+            let out = tone.block(&[Given::Value(440.0), Given::Value(0.5)], 128);
+            let step = 440.0 / 48_000.0;
+            for y in &out[0] {
+                // The prelude's sine.
+                let x = phase - (phase as i32) as f32;
+                let x = if x < 0.0 { x + 1.0 } else { x };
+                let s = 2.0 * x - 1.0;
+                let v = -4.0 * s * (1.0 - s.abs());
+                let want = (0.225 * (v * v.abs() - v) + v) * 0.5;
+                assert!((want - y).abs() <= 1e-6, "{want} {y}");
+                phase += step;
+                if phase >= 1.0 {
+                    phase -= (phase as i32) as f32;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_delay_gives_back_what_it_took_its_time_later() {
+        let manifest = "kind made.echo\nin audio stream\nin time value default=0.1 min=0 max=2\nout audio stream\n";
+        let mut echo = node(manifest, "audio = delay(audio, time, 2)\n");
+        let input = test_sound(48_000);
+        let mut out: Vec<f32> = Vec::new();
+        for block in input.chunks(100) {
+            out.extend(&echo.block(&[Given::Stream(block.to_vec()), Given::Value(0.125)], 100)[0]);
+        }
+        // 0.125 s at 48 kHz is 6,000 samples.
+        assert!(out[..6_000].iter().all(|s| *s == 0.0));
+        assert_eq!(&out[6_000..], &input[..input.len() - 6_000]);
+        // A time of 0 is the input itself, and a time past the line is held
+        // at its end.
+        let mut now = node(manifest, "audio = delay(audio, 0)\n");
+        let block = test_sound(64);
+        assert_eq!(
+            now.block(&[Given::Stream(block.clone()), Given::Value(0.0)], 64)[0],
+            block
+        );
+        let mut far = node(manifest, "audio = delay(audio, time, 0.001)\n");
+        let out = far.block(&[Given::Stream(block.clone()), Given::Value(5.0)], 64);
+        assert!(out[0].iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn notes_open_a_gate_at_their_frame_and_triggers_fire_once() {
+        let manifest = "kind made.keys\nin notes event note\nin hit event trigger\nout k value\nout g stream\nout h stream\n";
+        let source = "k = key(notes)\ng = gate(notes) * vel(notes)\nh = hit\n";
+        let mut keys = node(manifest, source);
+        let on = |key: u32, velocity: f32| {
+            [
+                0x4090_0000 | key << 8,
+                ((velocity * 65535.0 + 0.5) as u32) << 16,
+                0,
+            ]
+        };
+        let off = |key: u32| [0x4080_0000 | key << 8, 0, 0];
+        let out = keys.block(
+            &[
+                Given::Events(vec![(10, on(60, 1.0)), (20, off(61)), (30, off(60))]),
+                Given::Events(vec![(5, [0; 3])]),
+            ],
+            64,
+        );
+        assert_eq!(out[0], [60.0]);
+        assert!(out[1][..10].iter().all(|s| *s == 0.0));
+        assert!(
+            out[1][10..30].iter().all(|s| *s == 1.0),
+            "another key's end leaves it on"
+        );
+        assert!(out[1][30..].iter().all(|s| *s == 0.0));
+        assert_eq!(out[2].iter().filter(|s| **s == 1.0).count(), 1);
+        assert_eq!(out[2][5], 1.0);
+    }
+
+    #[test]
+    fn prev_feeds_back_one_sample_and_a_number_output_gives_the_last() {
+        let manifest = "kind made.count\nout n value\nout c stream\n";
+        let mut count = node(
+            manifest,
+            "let c0 = prev(c0) + 1\nn = c0\nc = select(c0 < 1.5, 1, 0)\n",
+        );
+        let out = count.block(&[], 10);
+        assert_eq!(out[0], [10.0]);
+        assert_eq!(out[1], [1.0, 0., 0., 0., 0., 0., 0., 0., 0., 0.]);
+        assert_eq!(count.block(&[], 5)[0], [15.0]);
+    }
+
+    #[test]
+    fn the_maths_is_close_to_the_true_functions() {
+        let manifest = "kind made.maths\nin x value default=0 min=-50 max=50\nout t value\nout e value\nout s value\nout c value\nout m value\nout r value\n";
+        let mut maths = node(
+            manifest,
+            "t = tanh(x)\ne = exp(x)\ns = sin(x)\nc = cos(x)\nm = mtof(x + 69)\nr = x % 3\n",
+        );
+        for i in -400..=400 {
+            let x = i as f32 / 40.0;
+            let out = maths.block(&[Given::Value(x)], 1);
+            let near = |got: f32, want: f32, by: f32| {
+                assert!(
+                    (got - want).abs() <= by * want.abs().max(1.0),
+                    "{x}: {got} for {want}"
+                )
+            };
+            near(out[0][0], x.tanh(), 2e-6);
+            near(out[1][0], x.exp(), 2e-6);
+            // The prelude's sine is a parabola pair: within 0.1%.
+            near(out[2][0], x.sin(), 1.2e-3);
+            near(out[3][0], x.cos(), 1.2e-3);
+            near(out[4][0], 440.0 * (x / 12.0).exp2(), 2e-6);
+            near(out[5][0], x % 3.0, 1e-6);
+        }
+    }
+
+    #[test]
+    fn the_filters_pass_what_they_say_and_stay_bounded() {
+        let manifest = "kind made.eq\nin audio stream\nout low stream\nout high stream\nout band stream\nout smooth stream\nout noise stream\nout env stream\n";
+        let source = "low = lowpass(audio, 500, 0.707)\nhigh = highpass(audio, 5000, 0.707)\nband = bandpass(audio, 1000, 2)\nsmooth = smooth(audio, 0.01)\nnoise = noise(3)\nenv = env(audio > 0, 0.001, 0.01)\n";
+        let mut eq = node(manifest, source);
+        let mut level = |hz: f32, out: usize| {
+            let mut most = 0.0f32;
+            for b in 0..60 {
+                let block: Vec<f32> = (0..128)
+                    .map(|i| ((b * 128 + i) as f32 * hz / 48_000.0 * std::f32::consts::TAU).sin())
+                    .collect();
+                let got = eq.block(&[Given::Stream(block)], 128);
+                if b > 30 {
+                    most = got[out].iter().fold(most, |m, s| m.max(s.abs()));
+                }
+            }
+            most
+        };
+        assert!(level(100.0, 0) > 0.9 && level(5_000.0, 0) < 0.05);
+        assert!(level(15_000.0, 1) > 0.9 && level(200.0, 1) < 0.05);
+        assert!(level(1_000.0, 2) > 0.9 && level(100.0, 2) < 0.1);
+        let out = eq.block(&[Given::Stream(vec![f32::NAN; 128])], 128);
+        let out2 = eq.block(&[Given::Stream(vec![0.0; 128])], 128);
+        // A NaN that came in does not stay in a filter's state.
+        assert!(
+            out2[0]
+                .iter()
+                .chain(&out2[1])
+                .chain(&out2[3])
+                .all(|s| s.is_finite()),
+            "{out:?}"
+        );
+        assert!(out2[4].iter().all(|s| (-1.0..1.0).contains(s)));
+        assert!(out2[4].iter().any(|s| *s != out2[4][0]));
+    }
+
+    /// Where and why a program is refused.
+    fn refused(manifest: &str, source: &str) -> String {
+        let spec = oj_core::parse_kind(manifest).unwrap();
+        compile(&spec, manifest, source).unwrap_err()
+    }
+
+    #[test]
+    fn every_refusal_names_its_line_and_column_in_one_sentence() {
+        let m = "kind made.x\nin audio stream\nin v value\nin n event note\nout audio stream\n";
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "audio = audio @ 2\n",
+                "line 1, column 15",
+                "'@' is not part of kind.sig",
+            ),
+            (
+                "audio = wobble(audio)\n",
+                "line 1, column 9",
+                "'wobble' is not a function",
+            ),
+            (
+                "let a = 1\nlet a = 2\naudio = a\n",
+                "line 2, column 5",
+                "already bound",
+            ),
+            (
+                "let v = 1\naudio = v\n",
+                "line 1, column 5",
+                "is a port of kind.oj",
+            ),
+            (
+                "audio = nothing\n",
+                "line 1, column 9",
+                "there is no 'nothing'",
+            ),
+            (
+                "\n\nlet a = 1\n",
+                "line 3, column 1",
+                "'audio' is never set",
+            ),
+            (
+                "audio = 1\naudio = 2\n",
+                "line 2, column 1",
+                "set already, on line 1",
+            ),
+            (
+                "v = 1\naudio = 0\n",
+                "line 1, column 1",
+                "'v' is an input, and only an output is set",
+            ),
+            (
+                "let q = 1\nq = 2\naudio = 0\n",
+                "line 2, column 1",
+                "'q' is a binding",
+            ),
+            ("x = 1\n", "line 1, column 1", "there is no output 'x'"),
+            (
+                "audio = sine(1, 2)\n",
+                "line 1, column 9",
+                "sine takes (hz), not 2 arguments",
+            ),
+            (
+                "audio = (1 + 2\n",
+                "line 1, column 15",
+                "to close the bracket",
+            ),
+            (
+                "audio = 1 +\n",
+                "line 1, column 12",
+                "a number, a name or '(' comes here",
+            ),
+            ("audio = 1 2\n", "line 1, column 11", "cannot come here"),
+            ("audio = n\n", "line 1, column 9", "is a note input"),
+            (
+                "audio = key(v)\n",
+                "line 1, column 13",
+                "reads a note input",
+            ),
+            (
+                "audio = prev(1 + 1)\n",
+                "line 1, column 14",
+                "prev takes a name",
+            ),
+            (
+                "audio = prev(zz)\n",
+                "line 1, column 14",
+                "there is no 'zz'",
+            ),
+            (
+                "let y = audio\naudio = y\nlet z = audio + y\nlet w = z * audio_\n",
+                "line 4, column 13",
+                "there is no 'audio_'",
+            ),
+            (
+                "audio = delay(audio, 1, 20)\n",
+                "line 1, column 25",
+                "at most 10",
+            ),
+            (
+                "audio = delay(audio, 1, v)\n",
+                "line 1, column 25",
+                "a number of seconds written here",
+            ),
+            (
+                "audio = delay(audio, 1, 6) + delay(audio, 1, 6)\n",
+                "line 1, column 30",
+                "at most 10 seconds together",
+            ),
+            (
+                "audio = noise(v)\n",
+                "line 1, column 15",
+                "seed as a number",
+            ),
+            (
+                "audio = 1e99\n",
+                "line 1, column 9",
+                "'1e99' is not a number",
+            ),
+            ("let let = 1\n", "line 1, column 5", "word of the language"),
+            ("audio + 1\n", "line 1, column 7", "a line is"),
+            ("= 1\n", "line 1, column 1", "a line starts with"),
+            (
+                "audio = audio\n  audio = 1\n",
+                "line 2, column 3",
+                "set already",
+            ),
+        ];
+        for (source, at, why) in cases {
+            let said = refused(m, source);
+            assert!(
+                said.starts_with(&format!("kind.sig {at}: ")),
+                "{source:?}: {said}"
+            );
+            assert!(said.contains(why), "{source:?}: {said}");
+            assert!(!said.contains('\n'), "{said}");
+        }
+        // Too deep.
+        let deep = format!("audio = {}1{}\n", "(".repeat(300), ")".repeat(300));
+        assert!(
+            refused(m, &deep).contains("nests more than"),
+            "{}",
+            refused(m, &deep)
+        );
+        let long = format!("audio = 1{}\n", " + 1".repeat(300));
+        assert!(refused(m, &long).contains("nests more than"));
+        let minus = format!("audio = {}1\n", "-".repeat(300));
+        assert!(refused(m, &minus).contains("nests more than"));
+        // Too long a text, and too much for each sample.
+        let big = format!("audio = 0\n{}", "# a comment line\n".repeat(5_000));
+        let said = refused(m, &big);
+        assert!(
+            said.contains("longer than the 64 KiB") && said.contains("line 3856,"),
+            "{said}"
+        );
+        let busy: String = (0..400)
+            .map(|i| format!("let t{i} = tanh(audio)\n"))
+            .collect();
+        let said = refused(m, &(busy + "audio = 0\n"));
+        assert!(said.contains("does more for each sample"), "{said}");
+    }
+
+    #[test]
+    fn a_manifest_a_program_cannot_serve_is_refused_at_its_line() {
+        let cases: &[(&str, &str)] = &[
+            (
+                "kind made.x\nout a stream\nlimit time 1\n",
+                "kind.oj line 3: a kind.sig kind has no 'limit' lines",
+            ),
+            (
+                "kind made.x\nout a stream\nlimit memory 10\n",
+                "kind.oj line 3: a kind.sig kind has no 'limit' lines",
+            ),
+            (
+                "kind made.x\nclock own\nout a value\n",
+                "kind.oj line 2: a kind.sig kind runs on the patch's clock",
+            ),
+            (
+                "kind made.x\nin t value text\nout a stream\n",
+                "kind.oj line 2: kind.sig reads and writes",
+            ),
+            (
+                "kind made.x\nin p value picture\nout a stream\n",
+                "kind.oj line 2:",
+            ),
+            ("kind made.x\nout e event trigger\n", "kind.oj line 2:"),
+            (
+                "kind made.x\nin a stream formats=2\nout b stream\n",
+                "kind.oj line 2:",
+            ),
+            (
+                "kind made.x\nin c value colour\nout b stream\n",
+                "kind.oj line 2:",
+            ),
+        ];
+        for (manifest, want) in cases {
+            let said = refused(manifest, "a = 0\n");
+            assert!(said.starts_with(want), "{manifest:?}: {said}");
+        }
+    }
+
+    /// A small random number source, so the test needs no crate.
+    struct Dice(u64);
+
+    impl Dice {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+        fn pick<'a>(&mut self, of: &[&'a str]) -> &'a str {
+            of[self.below(of.len())]
+        }
+    }
+
+    const FUZZ: &str = "kind made.fuzz\nin x stream\nin v value default=1 min=-100 max=100\nin t event trigger\nin n event note\nout y stream\nout z value\n";
+
+    const WORDS: &[&str] = &[
+        "x", "v", "t", "n", "y", "z", "a", "b", "let", "pi", "tau", "sr", "0", "1", "0.5", "-3",
+        "1e30", "1e-30", "440", "48000", "(", ")", ",", "=", "+", "-", "*", "/", "%", "<", ">=",
+        "==", "!=", "\n", ";", "#", "@", "..", "1e", "3.4.5", "é",
+    ];
+
+    #[test]
+    fn random_token_streams_never_panic_the_compiler() {
+        let spec = oj_core::parse_kind(FUZZ).unwrap();
+        let mut dice = Dice(0x5eed_1234_abcd_0001);
+        let names: Vec<&str> = FUNCTIONS.iter().map(|(n, _)| *n).collect();
+        let engine = Engine::default();
+        let mut compiled = 0;
+        for _ in 0..30_000 {
+            let n = 1 + dice.below(40);
+            // Half start as a program that sets both outputs, so that
+            // more of them get as far as making a module.
+            let mut text = match dice.below(2) {
+                0 => String::from("y = x\nz = "),
+                _ => String::new(),
+            };
+            for _ in 0..n {
+                let word = match dice.below(5) {
+                    0 => dice.pick(&names),
+                    _ => dice.pick(WORDS),
+                };
+                text.push_str(word);
+                text.push(' ');
+            }
+            if let Ok(module) = compile(&spec, FUZZ, &text) {
+                assert!(
+                    wasmtime::Module::validate(&engine, &module).is_ok(),
+                    "{text}"
+                );
+                assert!(!has_imports(&module), "{text}");
+                compiled += 1;
+            }
+        }
+        // Most streams are not programs; the test is that none panics.
+        eprintln!("{compiled} of 30000 random streams compiled");
+    }
+
+    /// A random expression of at most `depth` levels over the fuzz kind's
+    /// inputs and the names bound so far.
+    fn expression(dice: &mut Dice, depth: u32, bound: &[String]) -> String {
+        let leaf = |dice: &mut Dice| -> String {
+            match dice.below(4) {
+                0 => dice.pick(&["x", "v", "t", "sr", "pi"]).to_string(),
+                1 if !bound.is_empty() => bound[dice.below(bound.len())].clone(),
+                _ => dice
+                    .pick(&["0", "1", "0.25", "-2", "1e30", "-1e-30", "440", "0.001"])
+                    .to_string(),
+            }
+        };
+        if depth == 0 || dice.below(4) == 0 {
+            return leaf(dice);
+        }
+        let sub = |dice: &mut Dice| expression(dice, depth - 1, bound);
+        match dice.below(6) {
+            0 | 1 => {
+                let op = dice.pick(&["+", "-", "*", "/", "%", "<", ">=", "==", "!="]);
+                format!("({} {op} {})", sub(dice), sub(dice))
+            }
+            2 => format!("-{}", sub(dice)),
+            _ => {
+                let (name, args) = FUNCTIONS[dice.below(FUNCTIONS.len())];
+                let count = args.split(',').count();
+                let args: Vec<String> = match name {
+                    "noise" => vec![dice.pick(&["", "7", "-1"]).to_string()],
+                    "prev" => vec![dice.pick(&["y", "z", "x", "a0", "a1"]).to_string()],
+                    "key" | "gate" | "vel" => vec!["n".to_string()],
+                    "delay" => vec![
+                        sub(dice),
+                        sub(dice),
+                        dice.pick(&["0.01", "1", "0.5"]).to_string(),
+                    ],
+                    _ => (0..count).map(|_| sub(dice)).collect(),
+                };
+                format!("{name}({})", args.join(", "))
+            }
+        }
+    }
+
+    #[test]
+    fn random_programs_compile_to_modules_that_validate_import_nothing_and_never_trap() {
+        let spec = oj_core::parse_kind(FUZZ).unwrap();
+        let engine = Engine::default();
+        let mut dice = Dice(0x0dd_ba11_cafe_f00d);
+        let wild = [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            1e-40,
+            -1e30,
+            0.0,
+            1.0,
+        ];
+        let (mut ran, mut refused) = (0, 0);
+        for _ in 0..250 {
+            let mut bound = Vec::new();
+            let mut text = String::new();
+            for i in 0..dice.below(4) {
+                let e = expression(&mut dice, 4, &bound);
+                text.push_str(&format!("let a{i} = {e}\n"));
+                bound.push(format!("a{i}"));
+            }
+            text.push_str(&format!("y = {}\n", expression(&mut dice, 4, &bound)));
+            text.push_str(&format!("z = {}\n", expression(&mut dice, 3, &bound)));
+            let module = match compile(&spec, FUZZ, &text) {
+                Ok(module) => module,
+                Err(e) => {
+                    // A random program may still be refused (prev of a name
+                    // not bound, too many delays), always with a place.
+                    assert!(e.starts_with("kind.sig line "), "{e}");
+                    refused += 1;
+                    continue;
+                }
+            };
+            let mut node = node_of(&engine, FUZZ, &module);
+            for block in 0..3 {
+                let samples: Vec<f32> = (0..MAX_BLOCK)
+                    .map(|i| wild[(i + block) % wild.len()])
+                    .collect();
+                let events = vec![
+                    (3, [0x4090_3c00, 0xffff_0000, 0]),
+                    (9000, [0x4080_3c00, 0, 0]),
+                ];
+                node.block(
+                    &[
+                        Given::Stream(samples),
+                        Given::Value(wild[block % wild.len()]),
+                        Given::Events(vec![(1, [0; 3]), (2, [0; 3])]),
+                        Given::Events(events),
+                    ],
+                    [MAX_BLOCK, 1, 0][block],
+                );
+            }
+            ran += 1;
+        }
+        assert!(ran > 100, "{ran} ran, {refused} refused");
+    }
+
+    /// The most `line`s (each with `{i}` for its number) a program holds
+    /// within the cost cap, and that program.
+    fn fullest(manifest: &str, line: &str, last: &str) -> (usize, String) {
+        let spec = oj_core::parse_kind(manifest).unwrap();
+        let program = |n: usize| -> String {
+            let mut text: String = (0..n)
+                .map(|i| line.replace("{i}", &i.to_string()) + "\n")
+                .collect();
+            text.push_str(&last.replace("{n}", &n.saturating_sub(1).to_string()));
+            text
+        };
+        let (mut low, mut high) = (1, 4_000);
+        while low + 1 < high {
+            let mid = (low + high) / 2;
+            match compile(&spec, manifest, &program(mid)) {
+                Ok(_) => low = mid,
+                Err(e)
+                    if e.contains("does more for each sample")
+                        || e.contains("seconds together")
+                        || e.contains("longer than") =>
+                {
+                    high = mid
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+        (low, program(low))
+    }
+
+    #[test]
+    fn a_program_at_the_cost_cap_runs_well_inside_a_block() {
+        let manifest = "kind made.heavy\nin audio stream\nin v value default=1 min=0 max=10\nout audio stream\n";
+        let worst = [
+            ("let a{i} = tanh(audio + {i})", "audio = a{n}\n"),
+            (
+                "let a{i} = lowpass(audio, 300 + {i}, 0.7)",
+                "audio = a{n}\n",
+            ),
+            ("let a{i} = delay(audio, v * 0.1, 0.1)", "audio = a{n}\n"),
+            ("let a{i} = sine(440 + {i}) * noise({i})", "audio = a{n}\n"),
+            (
+                "let a{i} = mtof(audio) % 3 + exp(audio) / (sin(v) + cos(v))",
+                "audio = a{n}\n",
+            ),
+        ];
+        let frames = 128;
+        // The time of one block at 48 kHz.
+        let budget = frames as f64 / 48_000.0;
+        let engine = Engine::default();
+        for (line, last) in worst {
+            let (count, program) = fullest(manifest, line, last);
+            let spec = oj_core::parse_kind(manifest).unwrap();
+            let module = compile(&spec, manifest, &program).unwrap();
+            let mut node = node_of(&engine, manifest, &module);
+            let input = test_sound(frames);
+            let mut times = Vec::new();
+            for _ in 0..40 {
+                let started = Instant::now();
+                node.block(&[Given::Stream(input.clone()), Given::Value(3.0)], frames);
+                times.push(started.elapsed().as_secs_f64());
+            }
+            times.sort_by(f64::total_cmp);
+            let median = times[times.len() / 2];
+            eprintln!(
+                "{count} x '{line}': {:.3} ms a block of {frames} ({:.0}% of its time)",
+                median * 1e3,
+                100.0 * median / budget
+            );
+            assert!(
+                median < budget / 2.0,
+                "{line}: {median} s for a block of {budget} s"
+            );
+        }
+    }
 }
