@@ -427,6 +427,9 @@ fn run_device(
             match open_side(&name, latency_ms, rate) {
                 Ok(device) => {
                     opened += 1;
+                    // The engine hears this opening fail too, whatever the
+                    // last failure was: it plays nothing until it starts.
+                    last_failure = None;
                     if said.send(Heard::Opened(opened, device.format())).is_err() {
                         return;
                     }
@@ -530,6 +533,12 @@ struct Side {
     /// The number of the opening the lane is for.
     opened: u64,
     state: State,
+    /// What was said of its last failure, until it plays: a device that
+    /// opens and does not start again for one reason is said once.
+    failure: Option<String>,
+    /// Whether it went away since it last played: it is said to be back
+    /// when it plays again.
+    gone: bool,
 }
 
 impl Side {
@@ -554,6 +563,8 @@ impl Side {
             lane: None,
             opened: 0,
             state,
+            failure: None,
+            gone: false,
         }
     }
 
@@ -732,6 +743,7 @@ impl Sides {
                     Err(TryRecvError::Disconnected) => {
                         if side.state != State::Away {
                             (side.state, side.lane, changed) = (State::Away, None, true);
+                            side.gone = true;
                         }
                         break;
                     }
@@ -740,21 +752,22 @@ impl Sides {
                     Heard::Opened(number, format) => {
                         side.lane = Some(Lane::new(format, rate, main_period));
                         side.opened = number;
-                        if side.state == State::Away {
-                            lines.push(format!("problem the sound device {:?} is back", side.name));
-                        }
                         side.state = State::Opening;
                         changed = true;
                     }
                     // Said once: not again while it stays away.
                     Heard::Failed(_) if side.state == State::Away => {}
                     Heard::Failed(why) => {
-                        lines.push(format!(
-                            "problem the sound device {:?}: {why}: what is routed to it is silent \
-                             until it plays",
-                            side.name
-                        ));
+                        if side.failure.as_deref() != Some(why.as_str()) {
+                            lines.push(format!(
+                                "problem the sound device {:?}: {why}: what is routed to it is \
+                                 silent until it plays",
+                                side.name
+                            ));
+                            side.failure = Some(why);
+                        }
                         (side.state, side.lane, changed) = (State::Away, None, true);
+                        side.gone = true;
                     }
                     Heard::Lost => {
                         lines.push(format!(
@@ -763,6 +776,7 @@ impl Sides {
                             side.name
                         ));
                         (side.state, side.lane, changed) = (State::Away, None, true);
+                        side.gone = true;
                     }
                     Heard::Problem(problem) => {
                         lines.push(format!(
@@ -774,7 +788,13 @@ impl Sides {
             }
             let started = side.lane.as_ref().is_some_and(Lane::started);
             if side.state == State::Opening && started {
+                // Back once it plays, not when it opens: one that opens
+                // and does not start is not back.
+                if side.gone {
+                    lines.push(format!("problem the sound device {:?} is back", side.name));
+                }
                 side.state = State::Playing;
+                (side.failure, side.gone) = (None, false);
                 changed = true;
             }
         }
@@ -1031,6 +1051,82 @@ mod tests {
             opened.map(|d| d.name().to_string()).as_deref(),
             Some("Headphones")
         );
+    }
+
+    #[test]
+    fn a_device_that_opens_again_and_again_does_not_start_is_said_away_each_time() {
+        std::env::set_var(sound::TEST_DEVICES, "1");
+        let (end, ended) = mpsc::channel();
+        let (mut give, feeds) = Feeds::new(FEEDS);
+        let (says, heard) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            run_device(sound::UNSTARTABLE.into(), 40.0, 48_000, ended, feeds, says)
+        });
+        // Each opening is given its feed, as the engine gives one when the
+        // ring is full; it never starts.
+        let mut said = Vec::new();
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until && said.iter().filter(|s| **s == "opened").count() < 3 {
+            match heard.recv_timeout(Duration::from_millis(50)) {
+                Ok(Heard::Opened(number, format)) => {
+                    let mut lane = Lane::new(format, 48_000, format.period);
+                    give.push((number, lane.feed.take().unwrap())).unwrap();
+                    said.push("opened");
+                }
+                Ok(Heard::Failed(_)) => said.push("failed"),
+                Ok(Heard::Lost) => said.push("lost"),
+                Ok(Heard::Problem(_)) | Err(_) => {}
+            }
+        }
+        // The last opening's failure too.
+        if let Ok(Heard::Failed(_)) = heard.recv_timeout(Duration::from_secs(1)) {
+            said.push("failed");
+        }
+        end.send(()).unwrap();
+        thread.join().unwrap();
+        assert_eq!(said, ["opened", "failed"].repeat(3));
+    }
+
+    #[test]
+    fn a_failure_said_again_puts_the_device_away_and_is_said_once() {
+        let format = Format::new(48_000, 2, sound::LATENCY_MS);
+        let (end, _ended) = mpsc::channel();
+        let (feeds, _given) = Feeds::new(FEEDS);
+        let (says, heard) = mpsc::channel();
+        let mut sides = Sides::new(48_000);
+        sides.sides.push(Side {
+            name: "Headphones".into(),
+            end,
+            feeds,
+            heard,
+            thread: None,
+            lane: None,
+            opened: 0,
+            state: State::Opening,
+            failure: None,
+            gone: false,
+        });
+        let mut problems = 0;
+        for number in 1..=3 {
+            says.send(Heard::Opened(number, format)).unwrap();
+            problems += sides.news().0.len();
+            assert_eq!(sides.sides[0].state, State::Opening);
+            says.send(Heard::Failed("it does not start".into()))
+                .unwrap();
+            let (lines, changed) = sides.news();
+            assert!(changed);
+            assert_eq!(sides.sides[0].state, State::Away);
+            assert!(sides.sides[0].lane.is_none());
+            problems += lines.len();
+        }
+        assert_eq!(problems, 1, "said once while it stays away for one reason");
+        // It opens and plays: back, and said so once.
+        says.send(Heard::Opened(4, format)).unwrap();
+        assert!(sides.news().0.is_empty(), "not back until it plays");
+        sides.sides[0].lane.as_mut().unwrap().feed.take();
+        let (lines, _) = sides.news();
+        assert_eq!(lines, ["problem the sound device \"Headphones\" is back"]);
+        assert_eq!(sides.sides[0].state, State::Playing);
     }
 
     #[test]
