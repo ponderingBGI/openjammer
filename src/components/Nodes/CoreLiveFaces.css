@@ -258,7 +258,8 @@
     padding: 0;
     align-items: center;
     border-radius: 4px;
-    font-size: 10px;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
 }
 
 .core-rows .core-rows__key:not(.is-active) {
@@ -268,7 +269,8 @@
 .core-rows .core-rows__space {
     width: 150px;
     margin-left: 55px;
-    font-size: 9px;
+    font-family: var(--font-mono);
+    font-size: var(--text-micro);
     letter-spacing: 0.04em;
 }
 
