@@ -27,7 +27,7 @@
 //! that plays on the default, is opened again with the same settings: the
 //! engine makes a new ring for it and starts it once the ring is full.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -46,6 +46,21 @@ pub const UNSTARTABLE: &str = "null-unstartable";
 /// A null device that is lost a third of a second after it starts, and
 /// comes back when it is opened again, known with [`TEST_DEVICES`] only.
 pub const LOSING: &str = "null-losing";
+/// Null devices for tests of a node played on a device of its own, known
+/// and listed with [`TEST_DEVICES`] only: each plays at its own rate on a
+/// clock that runs as much faster or slower as it says, in parts in a
+/// million, as two sound cards' clocks do.
+pub const CLOCKED: [(&str, u32, f64); 3] = [
+    ("null-44100", 44_100, 0.0),
+    ("null-96000-fast", 96_000, 2000.0),
+    ("null-48000-slow", 48_000, -2000.0),
+];
+/// A null device for tests, known and listed with [`TEST_DEVICES`] only,
+/// that is plugged in while the file [`PLUG_FILE`] names is there: it
+/// cannot be opened without it, and is lost when the file goes.
+pub const PLUGGED: &str = "null-plug";
+/// The environment variable that names the file [`PLUGGED`] needs.
+pub const PLUG_FILE: &str = "OJ_TEST_PLUG";
 
 /// Whether the devices for tests are known ([`TEST_DEVICES`]).
 fn testing() -> bool {
@@ -214,6 +229,15 @@ pub struct Stats {
     pub played_out: AtomicBool,
 }
 
+impl Stats {
+    /// How long ago the callback last took sound: none before it first did.
+    pub fn since_called(&self) -> Option<Duration> {
+        let called = self.called_at.load(Ordering::Acquire);
+        let at = self.epoch + Duration::from_nanos(called);
+        (called != 0).then(|| Instant::now().saturating_duration_since(at))
+    }
+}
+
 impl Default for Stats {
     fn default() -> Stats {
         Stats {
@@ -243,6 +267,11 @@ pub struct Feed {
 }
 
 impl Feed {
+    /// What its callback counts, which the engine reads.
+    pub fn stats(&self) -> Arc<Stats> {
+        self.stats.clone()
+    }
+
     /// Fill a buffer of the device with what is ready, and the rest with
     /// silence. This is the whole of the callback: it takes no lock, makes
     /// no memory and waits for nothing.
@@ -386,6 +415,13 @@ pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Sink>, String> {
         // not when the device stops.
         std::fs::File::create(path).map_err(|e| format!("--capture {}: {e}", path.display()))?;
     }
+    if let Some(sink) = settings
+        .device
+        .as_deref()
+        .and_then(|name| for_tests(name, latency))
+    {
+        return sink;
+    }
     match settings.device.as_deref() {
         Some(NULL) => Ok(Box::new(Null::new(
             Format::new(settings.rate.unwrap_or(rate), 2, latency),
@@ -402,6 +438,32 @@ pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Sink>, String> {
         })),
         name => card::open(name, settings),
     }
+}
+
+/// A device for tests of a node played on a device of its own, when
+/// [`TEST_DEVICES`] is set and `name` is one: [`CLOCKED`] or [`PLUGGED`].
+fn for_tests(name: &str, latency: f32) -> Option<Result<Box<dyn Sink>, String>> {
+    if !testing() {
+        return None;
+    }
+    if let Some((name, rate, ppm)) = CLOCKED.iter().find(|(n, ..)| *n == name) {
+        let mut null = Null::new(Format::new(*rate, 2, latency), None);
+        null.name = name.to_string();
+        null.speed = 1.0 + ppm / 1e6;
+        return Some(Ok(Box::new(null)));
+    }
+    if name != PLUGGED {
+        return None;
+    }
+    let file = std::env::var_os(PLUG_FILE).map(PathBuf::from);
+    if !file.as_ref().is_some_and(|file| file.exists()) {
+        return Some(Err(format!(
+            "there is no sound device '{PLUGGED}' (it is unplugged)"
+        )));
+    }
+    let mut null = Null::new(Format::new(RATE, 2, latency), None);
+    null.name = PLUGGED.to_string();
+    Some(Ok(Box::new(Plugged { null, file })))
 }
 
 /// Every device that can play, one line each, the default marked.
@@ -515,6 +577,22 @@ pub fn which(
 /// Every device a patch can play on, the null device first.
 pub fn outputs() -> Vec<Device> {
     let mut all = vec![Device::null()];
+    if testing() {
+        let clocked = CLOCKED.iter().map(|(name, rate, _)| Device {
+            name: name.to_string(),
+            rate: *rate,
+            ranges: vec![(*rate, *rate)],
+            ..Device::null()
+        });
+        all.extend(clocked);
+        let plugged = std::env::var_os(PLUG_FILE).is_some_and(|f| Path::new(&f).exists());
+        if plugged {
+            all.push(Device {
+                name: PLUGGED.into(),
+                ..Device::null()
+            });
+        }
+    }
     all.extend(card::listed(false));
     all
 }
@@ -1081,7 +1159,13 @@ impl Sound {
 
 /// A ring that holds what the device plays in `format`, and its reading end.
 fn ring(format: Format, stats: &Arc<Stats>) -> (rtrb::Producer<f32>, Feed) {
-    let (ring, reader) = rtrb::RingBuffer::new(format.ahead * format.channels);
+    ring_of(format, format.ahead, stats)
+}
+
+/// A ring of `frames` frames for what the device plays in `format`, and
+/// its reading end.
+pub fn ring_of(format: Format, frames: usize, stats: &Arc<Stats>) -> (rtrb::Producer<f32>, Feed) {
+    let (ring, reader) = rtrb::RingBuffer::new(frames * format.channels);
     // A new ring plays from the start: the card it feeds is not let go.
     stats.fade.store(false, Ordering::Release);
     stats.faded.store(false, Ordering::Release);
@@ -1184,11 +1268,44 @@ impl Sink for Losing {
     }
 }
 
+/// A null device for tests that is there while a file is.
+struct Plugged {
+    null: Null,
+    file: Option<PathBuf>,
+}
+
+impl Sink for Plugged {
+    fn name(&self) -> String {
+        self.null.name()
+    }
+
+    fn format(&self) -> Format {
+        self.null.format()
+    }
+
+    fn start(&mut self, feed: Feed) -> Result<(), String> {
+        self.null.start(feed)
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        self.null.stop()
+    }
+
+    fn lost(&mut self) -> bool {
+        !self.file.as_ref().is_some_and(|file| file.exists())
+    }
+}
+
 /// The device that plays nothing. A thread takes a period of sound from the
 /// ring each time a card would, on a steady clock, and keeps it for
 /// `--capture` if asked.
 pub struct Null {
     format: Format,
+    /// The name it is listed under: [`NULL`], or a device for tests.
+    name: String,
+    /// How much faster its clock runs than the computer's: 1, or a little
+    /// more or less for a device for tests ([`CLOCKED`]).
+    speed: f64,
     capture: Option<PathBuf>,
     running: Option<(Arc<AtomicBool>, std::thread::JoinHandle<Vec<f32>>)>,
     /// What it took for `--capture` before it was last halted.
@@ -1200,6 +1317,8 @@ impl Null {
     pub fn new(format: Format, capture: Option<PathBuf>) -> Null {
         Null {
             format,
+            name: NULL.to_string(),
+            speed: 1.0,
             capture,
             running: None,
             kept: Vec::new(),
@@ -1209,7 +1328,7 @@ impl Null {
 
 impl Sink for Null {
     fn name(&self) -> String {
-        NULL.to_string()
+        self.name.clone()
     }
 
     fn format(&self) -> Format {
@@ -1224,12 +1343,14 @@ impl Sink for Null {
             .saturating_sub(self.kept.len());
         let done = Arc::new(AtomicBool::new(false));
         let stop = done.clone();
+        let speed = self.speed;
         let thread = std::thread::Builder::new()
             .name("oj null device".into())
             .spawn(move || {
                 let mut buffer = vec![0.0f32; format.period * format.channels];
                 let mut kept = Vec::new();
-                let each = Duration::from_secs_f64(format.period as f64 / format.rate as f64);
+                let each =
+                    Duration::from_secs_f64(format.period as f64 / format.rate as f64 / speed);
                 let mut next = Instant::now();
                 while !stop.load(Ordering::Relaxed) {
                     // A card's clock is steady: a late period is taken at

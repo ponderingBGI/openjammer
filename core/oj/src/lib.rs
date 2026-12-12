@@ -31,6 +31,7 @@ pub mod recorder;
 pub mod render;
 pub mod sandbox;
 pub mod serve;
+pub mod side;
 pub mod sound;
 pub mod sounds;
 pub mod sync;

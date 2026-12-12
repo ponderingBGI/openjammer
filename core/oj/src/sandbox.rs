@@ -834,9 +834,24 @@ pub struct Sandbox {
     in_meters: HashMap<String, oj_core::level::Meter>,
     /// The `audio.recorder` nodes and the takes they made.
     pub recorders: crate::recorder::Recorders,
-    /// The `audio.out` node that runs first in a block. It starts the block's
-    /// samples and every other one adds to them.
+    /// The `audio.out` node that runs first in a block among those heard
+    /// on the main output. It starts the block's samples and every other
+    /// one adds to them.
     first_out: Option<u32>,
+    /// The `audio.out` nodes of the prepared program, by node index, in the
+    /// order they run.
+    out_nodes: Vec<u32>,
+    /// Which `audio.out` nodes play on a device of their own, by node id:
+    /// the index of their bus in [`Sandbox::buses`]. Whoever serves the
+    /// patch says so ([`Sandbox::route`]); a render routes nothing.
+    routes: HashMap<String, usize>,
+    /// What the routed `audio.out` nodes received, one bus a device, laid
+    /// out as [`Sandbox::output`] is, [`Sandbox::channels`] wide.
+    pub buses: Vec<Vec<f32>>,
+    /// The bus of each routed `audio.out` node, by node index, and the node
+    /// of each bus that runs first in a block.
+    out_bus: HashMap<u32, usize>,
+    bus_first: Vec<Option<u32>>,
     /// What `ctl.probe` nodes read: the node and its four inputs, one entry
     /// per tick, in order.
     pub probed: Vec<(u32, [f32; 4])>,
@@ -1021,6 +1036,11 @@ impl Sandbox {
             node_ids: Vec::new(),
             output: Vec::new(),
             first_out: None,
+            out_nodes: Vec::new(),
+            routes: HashMap::new(),
+            buses: Vec::new(),
+            out_bus: HashMap::new(),
+            bus_first: Vec::new(),
             outlets: HashMap::new(),
             input: crate::input::Block::default(),
             in_meters: HashMap::new(),
@@ -1423,12 +1443,48 @@ impl Sandbox {
         for node in ins {
             self.in_meters.entry(node.to_string()).or_default();
         }
-        self.first_out = program
+        self.out_nodes = program
             .steps
             .iter()
-            .find(|step| matches!(targets[step.kind as usize], Target::Out))
-            .map(|step| step.node);
+            .filter(|step| matches!(targets[step.kind as usize], Target::Out))
+            .map(|step| step.node)
+            .collect();
+        self.place_outs();
         Ok(())
+    }
+
+    /// Play the `audio.out` nodes `routes` names on buses of their own,
+    /// from the next block on: each node's bus by its id, `buses` of them.
+    /// Every other `audio.out` node is heard on [`Sandbox::output`] as
+    /// before. A node that is not in the patch is kept, for when it is.
+    pub fn route(&mut self, routes: HashMap<String, usize>, buses: usize) {
+        self.routes = routes;
+        self.buses.resize_with(buses, Vec::new);
+        self.buses.truncate(buses);
+        for bus in &mut self.buses {
+            bus.clear();
+        }
+        self.place_outs();
+    }
+
+    /// Which output each `audio.out` node adds to, and which node starts
+    /// each output's samples in a block.
+    fn place_outs(&mut self) {
+        self.out_bus.clear();
+        self.first_out = None;
+        self.bus_first = vec![None; self.buses.len()];
+        for &node in &self.out_nodes {
+            let id = self.node_ids[node as usize].as_str();
+            match self.routes.get(id).filter(|bus| **bus < self.buses.len()) {
+                Some(&bus) => {
+                    self.out_bus.insert(node, bus);
+                    self.bus_first[bus].get_or_insert(node);
+                }
+                None => {
+                    self.first_out.get_or_insert(node);
+                }
+            }
+        }
     }
 
     fn load(&mut self, id: &str, wasm: &[u8], spec: &KindSpec) -> Result<Loaded, String> {
@@ -1555,16 +1611,22 @@ impl Runner for Sandbox {
                 // The frames of all channels lie side by side. A patch with
                 // several outputs hears their sum, and an output with fewer
                 // channels than the patch has fills the rest with its last.
+                // A node routed to a device of its own adds to its bus
+                // instead of to what the main output plays.
                 let wide = self.channels;
-                if self.first_out == Some(step.node) {
-                    let more = self.output.len() + io.frames * wide;
-                    self.output.resize(more, 0.0);
+                let (output, first) = match self.out_bus.get(&step.node) {
+                    Some(&bus) => (&mut self.buses[bus], self.bus_first[bus]),
+                    None => (&mut self.output, self.first_out),
+                };
+                if first == Some(step.node) {
+                    let more = output.len() + io.frames * wide;
+                    output.resize(more, 0.0);
                 }
-                let start = self.output.len().saturating_sub(io.frames * wide);
+                let start = output.len().saturating_sub(io.frames * wide);
                 // At its volume, muted or not, and metered.
                 let node = self.node_ids[step.node as usize].as_str();
                 if let Some(outlet) = self.outlets.get_mut(node) {
-                    outlet.hear(step, io, &mut self.output[start..], wide);
+                    outlet.hear(step, io, &mut output[start..], wide);
                 }
                 return;
             }
