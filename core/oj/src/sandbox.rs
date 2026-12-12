@@ -83,8 +83,24 @@ impl wasmtime::ResourceLimiter for Limits {
     }
 }
 
-/// How often the watchdog ticks. A kind stuck for two ticks is stopped.
+/// How often a waiting job is looked at.
 const TICK: Duration = Duration::from_millis(50);
+
+/// How often the watchdog ticks: a run is stopped within one tick of its
+/// time running out. Fine enough for [`WRITTEN_PATIENCE`].
+const WATCH: Duration = Duration::from_millis(5);
+
+/// Seconds one run of a node of a written kind may take: a `kind.sig` whose
+/// id starts with `made.`. Its language has no loops, so an honest program
+/// takes microseconds; a stuck one costs at most this before it is stopped.
+pub const WRITTEN_PATIENCE: f32 = 0.005;
+
+/// The watchdog's ticks a run of `seconds` may take. The first tick may be
+/// nearly over when the run starts, so one more makes sure a run is never
+/// stopped early.
+fn ticks(seconds: f32) -> u64 {
+    (seconds / WATCH.as_secs_f32()).ceil() as u64 + 1
+}
 
 /// How long the inputs of a live node (`live <node> on`) must stay as they
 /// are before the engine presses it by itself. Longer than the gap between
@@ -149,6 +165,11 @@ enum Target {
     /// job fails with the reason that has this index, which says how to
     /// allow it. Only where the sandbox is told to run such a patch.
     NotAllowed(usize),
+    /// A node of a written kind (see [`crate::kinds::Found::written`]) whose
+    /// version this computer has not allowed: it plays nothing, or lets its
+    /// sound through with `fail=bypass`, until it is allowed. The reason has
+    /// this index. Only where the sandbox is told to run such a patch.
+    Unallowed(usize),
     /// A node of a plugin kind, run by a plugin host process.
     Plugin,
     /// `oj make`'s [`GIVEN_KIND`]: gives the picture it was handed.
@@ -998,7 +1019,7 @@ impl Sandbox {
         let (ticker, flag) = (engine.clone(), stop.clone());
         std::thread::spawn(move || {
             while !flag.load(Ordering::Relaxed) {
-                std::thread::sleep(TICK);
+                std::thread::sleep(WATCH);
                 ticker.increment_epoch();
             }
         });
@@ -1221,6 +1242,20 @@ impl Sandbox {
                     };
                     Target::Worker(at)
                 }
+                // A written kind runs only once this version of it is
+                // allowed, as a worker does; a grant taken back stops it at
+                // the next block.
+                (Some(_), _) if found.written() && !self.allowed_written(library, id)? => {
+                    let why = format!(
+                        "kind '{id}' was written (its kind.sig) and runs only once this version of \
+                         it is allowed. If you trust it, allow it with: oj grant {id}"
+                    );
+                    if self.refuse_unallowed {
+                        return Err(why);
+                    }
+                    self.refusals.push(why);
+                    Target::Unallowed(self.refusals.len() - 1)
+                }
                 (Some(_), Some(k)) if self.loaded[k].identity == library.identity(id)? => {
                     Target::Wasm(k)
                 }
@@ -1232,6 +1267,9 @@ impl Sandbox {
                     let (wasm, _) = library.wasm(id)?;
                     let mut loaded = self.load(id, &wasm, &found.spec)?;
                     loaded.identity = library.identity(id)?;
+                    if found.written() {
+                        loaded.seconds = loaded.seconds.min(WRITTEN_PATIENCE);
+                    }
                     loaded.replaces = old;
                     self.loaded.push(loaded);
                     self.by_kind.insert(id.clone(), self.loaded.len() - 1);
@@ -1256,6 +1294,13 @@ impl Sandbox {
             };
             let job = library.kinds[&program.kinds[step.kind as usize]].spec.job;
             self.plan[step.node as usize] = Plan { target, state, job };
+            // Said each time the patch is prepared while it waits, so that
+            // whoever shows the node knows why it is quiet.
+            if let Target::Unallowed(r) = target {
+                let node = &program.nodes[step.node as usize];
+                self.faults
+                    .push(format!("node '{node}' waits: {}", self.refusals[r]));
+            }
         }
         // A node that is gone gives its state back, so that a node added
         // later under its id starts new and a long session does not grow.
@@ -1431,6 +1476,15 @@ impl Sandbox {
         Ok(())
     }
 
+    /// Whether this version of a written kind is allowed here.
+    fn allowed_written(&self, library: &Library, id: &str) -> Result<bool, String> {
+        #[cfg(test)]
+        if self.allow_workers {
+            return Ok(true);
+        }
+        library.allowed(id)
+    }
+
     fn load(&mut self, id: &str, wasm: &[u8], spec: &KindSpec) -> Result<Loaded, String> {
         let module = Module::new(&self.engine, wasm).map_err(|e| format!("kind '{id}': {e}"))?;
         if let Some(import) = module.imports().next() {
@@ -1440,7 +1494,7 @@ impl Sandbox {
                 import.name()
             ));
         }
-        self.store.set_epoch_deadline(2);
+        self.store.set_epoch_deadline(ticks(TICK.as_secs_f32()));
         let mebibytes = spec.memory_limit.unwrap_or(MEMORY);
         let room = mebibytes as usize * (1 << 20);
         self.store.data_mut().memory = room;
@@ -1637,7 +1691,7 @@ impl Runner for Sandbox {
                 return;
             }
             Target::File => return self.run_file(step, io),
-            Target::Faulted => return silence(step, io),
+            Target::Faulted | Target::Unallowed(_) => return silence(step, io),
         };
         if plan.job {
             return self.run_job(plan, step, io);
@@ -1756,11 +1810,8 @@ impl Sandbox {
         loaded
             .layout
             .write_inputs(step, io, data, 0, &loaded.placed);
-        // The watchdog counts whole ticks and the first may be nearly over,
-        // so one more makes sure a kind is never stopped early.
-        let ticks = (loaded.seconds / TICK.as_secs_f32()).ceil() as u64 + 1;
         self.store.data_mut().refused = false;
-        self.store.set_epoch_deadline(ticks);
+        self.store.set_epoch_deadline(ticks(loaded.seconds));
         let call = (
             plan.state as i32,
             loaded.layout.table as i32,
