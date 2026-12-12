@@ -27,12 +27,14 @@ export interface CableBundleProps {
     onSelectAll?: () => void;
     /** Click on one fanned-out wire: choose that one. */
     onSelectWire?: (id: string) => void;
-    /** A button went down on the rope: the start of a drag, or of a click. */
-    onRopeMouseDown?: (event: ReactMouseEvent<SVGPathElement>) => void;
+    /** A button went down on the rope or its count: the start of a drag, or of a click. */
+    onRopeMouseDown?: (event: ReactMouseEvent<SVGElement>) => void;
     /** Marks the rope's `<g>` for the canvas and tests. */
     ropeKey?: string;
-    /** In hand, from a bundle handle or a rope being moved: dashed, and nothing to click. */
+    /** In hand, from a bundle handle or a rope being moved: dashed, its count by the pointer, nothing to click. */
     temp?: boolean;
+    /** Picked up and being moved: drawn faint where it was until it lands. */
+    lifted?: boolean;
 }
 
 /**
@@ -56,6 +58,7 @@ function CableBundleBase({
     onRopeMouseDown,
     ropeKey,
     temp = false,
+    lifted = false,
 }: CableBundleProps) {
     const chosen = new Set(selectedIds);
     const all = wires.length > 0 && wires.every((w) => chosen.has(w.id));
@@ -66,7 +69,7 @@ function CableBundleBase({
     const style = { '--oj-cable-signal': signal.toFixed(3) } as CSSProperties;
     const count = String(wires.length);
     const pillWidth = 10 + count.length * 7;
-    const states = [open || some ? 'is-open' : '', all ? 'is-selected' : '', signal === 0 ? 'is-quiet' : '', temp ? 'is-temp' : ''].filter(Boolean);
+    const states = [open || some ? 'is-open' : '', all ? 'is-selected' : '', signal === 0 ? 'is-quiet' : '', temp ? 'is-temp' : '', lifted ? 'is-lifted' : ''].filter(Boolean);
 
     return (
         <g
@@ -106,8 +109,15 @@ function CableBundleBase({
                     );
                 })}
             </g>
-            {/* The count, on the rope: a tinted pill with a number, no dot. */}
-            <g className="oj-bundle__count" transform={`translate(${middle.x} ${middle.y})`} aria-hidden="true">
+            {/* The count, on the rope: a tinted pill with a number, no dot. Over the fanned
+                wires, so it always takes the whole cable, to choose or to drag. */}
+            <g
+                className="oj-bundle__count"
+                transform={`translate(${temp ? ropeEnd.x : middle.x} ${temp ? ropeEnd.y : middle.y})`}
+                aria-hidden="true"
+                onMouseDown={onRopeMouseDown}
+                onClick={onSelectAll ? (e) => { e.stopPropagation(); onSelectAll(); } : undefined}
+            >
                 <rect x={-pillWidth / 2} y={-8} width={pillWidth} height={16} rx={8} />
                 <text x={0} y={0.5} textAnchor="middle" dominantBaseline="central">{count}</text>
             </g>
@@ -132,6 +142,7 @@ function areEqual(prev: CableBundleProps, next: CableBundleProps): boolean {
         prev.open === next.open &&
         prev.ropeKey === next.ropeKey &&
         prev.temp === next.temp &&
+        prev.lifted === next.lifted &&
         prev.onSelectAll === next.onSelectAll &&
         prev.onSelectWire === next.onSelectWire &&
         prev.onRopeMouseDown === next.onRopeMouseDown &&

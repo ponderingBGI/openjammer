@@ -22,7 +22,7 @@ export function cablePath(start: CablePoint, end: CablePoint): string {
 }
 
 /** How far past the outermost socket the strands meet the rope. */
-const JOIN = 26;
+const JOIN = 56;
 
 const mean = (points: readonly CablePoint[], axis: 'x' | 'y') => points.reduce((sum, p) => sum + p[axis], 0) / points.length;
 
@@ -30,8 +30,12 @@ const mean = (points: readonly CablePoint[], axis: 'x' | 'y') => points.reduce((
 export function bundleGeometry(wires: readonly { start: CablePoint; end: CablePoint }[]) {
     const starts = wires.map((w) => w.start);
     const ends = wires.map((w) => w.end);
-    const ropeStart = { x: Math.max(...starts.map((p) => p.x)) + JOIN, y: mean(starts, 'y') };
-    const ropeEnd = { x: Math.min(...ends.map((p) => p.x)) - JOIN, y: mean(ends, 'y') };
+    const right = Math.max(...starts.map((p) => p.x));
+    const left = Math.min(...ends.map((p) => p.x));
+    // Two nodes close together: the strands take a third of the gap each, so the rope never runs backwards.
+    const join = left > right ? Math.min(JOIN, (left - right) / 3) : JOIN;
+    const ropeStart = { x: right + join, y: mean(starts, 'y') };
+    const ropeEnd = { x: left - join, y: mean(ends, 'y') };
     // The bézier's own middle (t = 1/2), so the count sits on the rope at any slope.
     const offset = Math.min(Math.abs(ropeEnd.x - ropeStart.x) / 2, 100);
     const middle = {

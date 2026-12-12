@@ -1596,10 +1596,11 @@ export function NodeCanvas() {
                 onSelectAll={() => selectWires(ids)}
                 onSelectWire={selectConnection}
                 onRopeMouseDown={(event) => pressRope(rope, event)}
+                lifted={Boolean(bundleInHand?.wires.length) && ids.some((id) => bundleInHand!.wires.includes(id))}
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: getPortPosition reads an untracked cache
-    }, [getPortPosition, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, signalLevels, portLayoutVersion]);
+    }, [getPortPosition, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, signalLevels, portLayoutVersion, bundleInHand]);
 
     // The bundle in hand: from its sockets (a cable being moved) or its handle, to the pointer.
     const bundlePointer = useBundleDrag((s) => s.pointer);

@@ -187,6 +187,11 @@
 }
 
 .oj-bundle__count {
+    pointer-events: all;
+    cursor: grab;
+}
+
+.oj-bundle.is-temp .oj-bundle__count {
     pointer-events: none;
 }
 
@@ -218,4 +223,8 @@
 
 .oj-bundle.is-temp .oj-bundle__fan {
     display: none;
+}
+
+.oj-bundle.is-lifted {
+    opacity: 0.3;
 }

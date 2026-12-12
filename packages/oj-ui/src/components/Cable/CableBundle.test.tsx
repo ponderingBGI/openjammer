@@ -41,6 +41,13 @@ describe('CableBundle', () => {
         expect(strands[5]).toMatch(/400 248$/);
     });
 
+    it('never runs the rope backwards between two nodes close together', () => {
+        const near = ROWS.map((w) => ({ ...w, end: { x: 160, y: w.end.y } }));
+        const { ropeStart, ropeEnd } = bundleGeometry(near);
+        expect(ropeStart.x).toBeCloseTo(120);
+        expect(ropeEnd.x).toBeCloseTo(140);
+    });
+
     it('keeps the single wires folded until it is pointed at or chosen', () => {
         const { container, rerender } = renderInSvg(<CableBundle wires={ROWS} kind="audio" />);
         const group = () => container.querySelector('.oj-bundle')!.getAttribute('class')!;
@@ -68,6 +75,12 @@ describe('CableBundle', () => {
         fireEvent.click(container.querySelector('[data-cable-wire="g.row3"] .oj-cable__hit')!);
         expect(one).toHaveBeenCalledWith('g.row3');
         expect(all).toHaveBeenCalledTimes(1);
+        // The count takes the whole cable, whatever wire runs under it.
+        const count = container.querySelector('.oj-bundle__count')!;
+        fireEvent.mouseDown(count);
+        fireEvent.click(count);
+        expect(down).toHaveBeenCalledTimes(2);
+        expect(all).toHaveBeenCalledTimes(2);
     });
 
     it('draws a rope in hand dashed, with nothing to click', () => {
@@ -75,6 +88,14 @@ describe('CableBundle', () => {
         const { container } = renderInSvg(<CableBundle wires={ends} kind="control" temp />);
         expect(container.querySelector('.oj-bundle')!.getAttribute('class')).toContain('is-temp');
         expect(container.querySelector('.oj-bundle__body')!.getAttribute('class')).toContain('is-temp');
+        // Its count rides by the pointer, where the eye is.
+        const { ropeEnd } = bundleGeometry(ends);
+        expect(container.querySelector('.oj-bundle__count')!.getAttribute('transform')).toBe(`translate(${ropeEnd.x} ${ropeEnd.y})`);
+    });
+
+    it('draws a cable being moved faint where it was', () => {
+        const { container } = renderInSvg(<CableBundle wires={ROWS} kind="control" lifted />);
+        expect(container.querySelector('.oj-bundle')!.getAttribute('class')).toContain('is-lifted');
     });
 
     it('a count of two digits gets a wider pill', () => {
