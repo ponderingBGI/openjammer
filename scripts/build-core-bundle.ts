@@ -212,7 +212,10 @@ if (headless) {
   // The same files pack to the same bytes: every time in the archive is the
   // commit's (or SOURCE_DATE_EPOCH's).
   const commit = spawnSync('git', ['log', '-1', '--format=%ct'], { cwd: root, encoding: 'utf8' });
-  const mtime = Number(process.env.SOURCE_DATE_EPOCH || commit.stdout?.trim() || Date.now() / 1000);
+  const mtime = Number(process.env.SOURCE_DATE_EPOCH || commit.stdout?.trim());
+  if (!Number.isFinite(mtime) || mtime <= 0) {
+    fail('the headless archive needs a time for its files: set SOURCE_DATE_EPOCH, or build in a git checkout');
+  }
   let packed: { archive: string; sha256: string };
   try {
     packed = packHeadless({ parent: headlessDir, folder, outDir: headlessDir, archive: headlessArchive(version, triple), mtime });

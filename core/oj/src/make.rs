@@ -116,6 +116,16 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
                 pins.display()
             )]);
         }
+        // What `--out` holds is cleared and written by the run, so pins
+        // kept there could be replaced by an output of the same name. (A
+        // plan with no `--out` writes nothing.)
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        if ask.out.is_some() && real(pins).starts_with(real(&out)) {
+            return Err(vec![format!(
+                "--pins {}: keep the pins outside the folder --out names, which the run writes",
+                pins.display()
+            )]);
+        }
     }
     let mut store = crate::blobs::Store::beside(&path);
     let mut sets = Vec::new();

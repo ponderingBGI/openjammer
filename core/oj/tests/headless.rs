@@ -249,6 +249,15 @@ fn a_program_runs_oj_make_locked_with_the_grants_and_pins_it_wrote() {
         &make(Some(&place.path("run/missing")), true),
         "there is no such file",
     );
+    // Pins inside the folder the run writes could be replaced by an output
+    // of the same name (`said.txt` here), so they are refused there.
+    let inside = place.write("run/out/said.txt", &format!("pin test.paint {version}\n"));
+    refused(&make(Some(&inside), false), "keep the pins outside");
+    assert_eq!(
+        std::fs::read_to_string(&inside).unwrap(),
+        format!("pin test.paint {version}\n")
+    );
+    std::fs::remove_file(&inside).unwrap();
     // Pinned but not allowed: a worker runs only when the grants say so.
     std::fs::write(&grants, "").unwrap();
     refused(&make(Some(&pins), false), "is not allowed yet");
