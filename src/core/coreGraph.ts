@@ -42,7 +42,7 @@ import { attachCorePlugins } from './corePlugins';
 import { attachCoreTransport } from './coreTransport';
 import { attachCoreSong } from './coreSong';
 import { installCoreKeys, playedNode, setKeysModes } from './coreKeys';
-import { KEYS_KIND, keysModes, newKeysMode } from './keysModes';
+import { KEYS_KIND, keysModes, newKeysMode, playsRows } from './keysModes';
 import { CoreValueHub } from './coreValues';
 import { inDesktopCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
@@ -556,6 +556,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 if (state.selectedNodeIds !== before.selectedNodeIds) listener();
             }),
             () => useAudioStore.getState().defaultVelocity,
+            // Played as the old keyboard's three rows once a row output is wired.
+            (id) => {
+                const { holder, local } = splitStoreId(id);
+                const model = scope(holder)?.model;
+                return model ? playsRows(model, local) : false;
+            },
         ),
         session.on('loaded', (snapshot) => {
             settleNoted();

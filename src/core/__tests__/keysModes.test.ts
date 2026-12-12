@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { docFromLines } from '../protocol';
-import { keptMode, keysModes, lowestFreeMode, newKeysMode, nodeOfMode, unkeptMode, type KeysModel } from '../keysModes';
+import { keptMode, keysModes, lowestFreeMode, newKeysMode, nodeOfMode, playsRows, unkeptMode, type KeysModel } from '../keysModes';
 
 function model(patch: string[], layout: string[] = []): KeysModel {
     return { patch: docFromLines(patch), layout: docFromLines(layout) };
@@ -36,5 +36,14 @@ describe('the number keys of the keyboards', () => {
         expect(keysModes(without).get('c')).toBe(keysModes(before).get('c'));
         // The freed number goes to the next new one.
         expect(newKeysMode(without)).toBe(3);
+    });
+});
+
+describe('the rows of a keyboard', () => {
+    it('a keys.in is played as rows once a wire reads one of its row outputs', () => {
+        const patch = docFromLines(['node a keys.in', 'node b keys.in', 'node c keys.in', 'node v audio.voice', 'node w audio.voice', 'wire a.row2 -> v.notes', 'wire b.notes -> w.notes']);
+        expect(playsRows({ patch }, 'a')).toBe(true);
+        expect(playsRows({ patch }, 'b')).toBe(false);
+        expect(playsRows({ patch }, 'c')).toBe(false);
     });
 });

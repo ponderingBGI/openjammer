@@ -8,8 +8,9 @@ A client sends `note <node> on <key> [<velocity>]`, `note <node> off <key>`, `no
 - `notes` gives each note-on and note-off. A key that is down when the page that played it is closed, or when `note <node> off all` is sent, is let go.
 - `bend` is the pitch bend, -1 to 1. `wheel` is the modulation wheel (controller 1), `sustain` the pedal (controller 64) as 0 or 1, and `control` the controller that `cc` names, each 0 to 1. Controllers 120 and 123 let every key of their channel go.
 - `row1`, `row2` and `row3` give the notes of one row of the computer's keyboard each, so each row can play an instrument of its own, as the old app's keyboard did. A note sent with `row=<1 to 3>` (`note keys on 60 row=1`) is given on that row's output as well as on `notes`; a note without one only on `notes`. A key comes up on the rows it went down on: a note-off needs no `row=` (one with a `row=` lets go of that row's key only), and `off all`, controllers 120 and 123 and a page that closes let every row's keys go. A row output that nothing reads costs nothing.
-- The pedal is `sustain`: the canvas sends controller 64 while Space is down, in a keyboard mode (2 to 9) or while `Play` is on, and a device's sustain pedal does the same.
-- The canvas plays rows when a row output of the node is wired: `Q` to `P` are row 1 from C5, `A` to `L` row 2 from C4 and `Z` to `/` row 3 from C3, a semitone a key, and `-` and `=` move all three by an octave. Otherwise it plays the tracker layout below.
+- The pedal is `sustain`: the canvas sends controller 64 while Space is down in a keyboard mode (2 to 9), as the old app did, and while its Space key is held on the card; a device's sustain pedal does the same.
+- The canvas plays rows when a row output of the node is wired: `Q` to `P` are row 1 from C5, `A` to `L` row 2 from C4 and `Z` to `/` row 3 from C3, a semitone a key, and `-` and `=` move all three by an octave. The numbers are then no notes, so each picks its keyboard mode. Otherwise it plays the tracker layout of the canvas (`core/README.md`, Playing). The card shows the row sockets once a row is wired, and while a wire from an input is dragged; with a row wired its piano is the three rows of keys and Space.
+- An old project's keyboard is imported with its `Row 1` to `Row 3` wires on `row1` to `row3` and its `Pedal` on `sustain`. A row that started on another octave than the canvas plays it from moves its instrument's `transpose` by as much; rows that met in one input take `notes`, since an input takes one wire.
 - A served patch only: a render gets no notes.
 
 ```
@@ -33,6 +34,7 @@ node out  audio.out
 wire keys.row3    -> bass.notes
 wire keys.row1    -> lead.notes
 wire keys.sustain -> bass.pedal
+wire keys.sustain -> lead.pedal
 wire bass.audio   -> mix.a
 wire lead.audio   -> mix.b
 wire mix.audio    -> out.audio

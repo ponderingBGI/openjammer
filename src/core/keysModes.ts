@@ -94,3 +94,23 @@ export function unkeptMode(model: KeysModel, id: string, modes: ReadonlyMap<stri
     const n = modes.get(id);
     return n !== undefined && keptMode(model, id) !== n ? n : undefined;
 }
+
+/** The outputs of a `keys.in` that give one row of the computer's keyboard each. */
+export const ROW_OUTPUTS: readonly string[] = ['row1', 'row2', 'row3'];
+
+/** The wires of a patch, by the input they reach: what {@link playsRows} reads. */
+export interface RowsModel {
+    patch: { wires: ReadonlyMap<string, string> };
+}
+
+/**
+ * Whether the computer's keys play a `keys.in` as the old keyboard's three
+ * rows: when a wire reads one of its row outputs (`coreKeys.ts`).
+ */
+export function playsRows(model: RowsModel, id: string): boolean {
+    for (const from of model.patch.wires.values()) {
+        const dot = from.lastIndexOf('.');
+        if (from.slice(0, dot) === id && ROW_OUTPUTS.includes(from.slice(dot + 1))) return true;
+    }
+    return false;
+}
