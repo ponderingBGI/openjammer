@@ -1128,14 +1128,15 @@ impl Stage {
         node: &str,
         play: oj_notes::Play,
         when: oj_notes::When,
+        row: u8,
     ) -> Result<(), String> {
         let Some(going) = &self.going else {
             return Err("the patch does not play yet: say `run` first".to_string());
         };
         let to = oj_notes::To::Node(node.to_string());
         match when {
-            oj_notes::When::Now => self.notes.put_arrived(going.beat.done(), to, play),
-            oj_notes::When::At(frame) => self.notes.put(frame, to, play),
+            oj_notes::When::Now => self.notes.put_row(going.beat.done(), to, play, row, true),
+            oj_notes::When::At(frame) => self.notes.put_row(frame, to, play, row, false),
         }
     }
 

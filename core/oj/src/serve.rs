@@ -3216,7 +3216,7 @@ impl Service {
         words: &[&str],
         at: Instant,
     ) -> Result<Vec<String>, Vec<String>> {
-        let (node, play, when) = crate::notes::parse(words).map_err(|e| vec![e])?;
+        let (node, play, when, row) = crate::notes::parse_row(words).map_err(|e| vec![e])?;
         if self.source(&node).map_err(|e| vec![e])? {
             // A track sounds the note on its instrument from the next block:
             // a person hears what they draw. Not recorded, not said to others.
@@ -3235,11 +3235,10 @@ impl Service {
         };
         let inbox = &mut self.player.sandbox.notes;
         let to = To::Node(node.clone());
-        match when {
-            When::Now => inbox.put_arrived(frame, to, play),
-            When::At(_) => inbox.put(frame, to, play),
-        }
-        .map_err(|e| vec![e])?;
+        let arrived = when == When::Now;
+        inbox
+            .put_row(frame, to, play, row, arrived)
+            .map_err(|e| vec![e])?;
         if !self.binding.is_empty() {
             self.catch_binding(Some(&node), None, play);
         }
@@ -3257,7 +3256,12 @@ impl Service {
             }
         }
         if matches!(play, Play::On(..) | Play::Off(..) | Play::Release) {
-            let line = format!("played {node} {}", play.words());
+            // The row goes with the note, so another canvas lights that row.
+            let row = match (row, play) {
+                (1.., Play::On(..) | Play::Off(..)) => format!(" row={row}"),
+                _ => String::new(),
+            };
+            let line = format!("played {node} {}{row}", play.words());
             let others: Vec<u64> = self
                 .clients
                 .iter()
