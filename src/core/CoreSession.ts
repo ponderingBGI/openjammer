@@ -299,7 +299,8 @@ const ANSWER_HEADS = new Set([
     // `audio` answers a second line for the sound input; `plugins`, `params` and `learn` their own.
     'input', 'plugin', 'latency', 'param', 'learning', 'scanning',
     // `devices` answers an `output` line for each device and an `input` line for each input.
-    'output',
+    // `audio` answers a `route` line for each node routed to a device of its own.
+    'output', 'route',
     // `blobs` answers a `stored` line a blob, `keep` with `keeping`, `bind` with `binding`.
     'stored', 'keeping', 'binding',
     // `who` answers with this client's number first.
@@ -1275,6 +1276,16 @@ export class CoreSession {
         const answer = await this.request(`audio ${what} ${text}`);
         const input = answer.lines.find((l) => l.head === 'input');
         return { audio: audioOf(answer), input: answer.ok && input ? parseInputLine(input.rest) : null, answer };
+    }
+
+    /**
+     * Play the `audio.out` node `node` on an output of its own, named as
+     * `devices` listed it, or on the main output again with `null`. Not an
+     * edit: where a node plays is this computer's, kept by the engine. The
+     * answer is the `audio` lines, the `route` lines among them.
+     */
+    async route(node: string, device: string | null): Promise<CoreAnswer> {
+        return this.request(device === null ? `audio route ${node}` : `audio route ${node} ${quoteDevice(device)}`);
     }
 
     /** Give the card silence while the patch runs on, or the patch again. */

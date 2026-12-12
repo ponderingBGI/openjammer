@@ -67,9 +67,16 @@ impl Serving {
     /// Serve with [`oj::sound::TEST_DEVICES`] set to `testing`: `slow` to
     /// take ten seconds to list the devices.
     fn start_testing(patch: &str, more: &[&str], testing: &str) -> Serving {
+        Serving::start_with(patch, more, testing, &[])
+    }
+
+    /// Serve as [`Serving::start_testing`] does, with more in the
+    /// environment.
+    fn start_with(patch: &str, more: &[&str], testing: &str, env: &[(&str, &str)]) -> Serving {
         let child = Command::new(env!("CARGO_BIN_EXE_oj"))
             .args(["serve", patch])
             .args(more)
+            .envs(env.iter().copied())
             .env("OJ_STORE", "")
             // Devices that do not start or are lost, for the fallback tests.
             .env(oj::sound::TEST_DEVICES, testing)
@@ -2049,4 +2056,355 @@ fn a_sample_whose_end_moves_before_where_it_plays_stops_at_once() {
     assert_eq!(&cut[2 * 4_800..2 * stop], &input[..2 * (stop - 4_800)]);
     assert_eq!(stop % 64, 0, "stops at frame {stop}, inside a block");
     assert!(cut[2 * stop..].iter().all(|s| *s == 0.0));
+}
+
+/// What `audio` says of the route of `node`, by name: none when it has no
+/// route line.
+fn route(patch: &str, node: &str) -> Option<std::collections::HashMap<String, String>> {
+    let (ok, said) = oj(&["tell", patch, "audio"]);
+    assert!(ok, "{said}");
+    let head = format!("route {node} ");
+    said.lines()
+        .any(|l| l.starts_with(&head))
+        .then(|| fields(&said, &head))
+}
+
+/// Wait until the route of `node` is in `state`.
+fn route_is(patch: &str, node: &str, state: &str) {
+    until(&format!("{node} is {state}"), || {
+        route(patch, node).is_some_and(|r| r["state"] == state)
+    });
+}
+
+const TWO_OUTS: &str = "node mix audio.sine freq=250 level=0.5\nnode main audio.out\n\
+    node beep audio.sine freq=1000 level=0.5\nnode click audio.out\n\
+    wire mix.audio -> main.audio\nwire beep.audio -> click.audio\n";
+
+#[test]
+fn a_node_routed_to_a_device_of_its_own_leaves_the_main_output_as_it_was() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("route");
+    let patch = scratch.write("p.oj", TWO_OUTS);
+    let capture = scratch.path("main.wav");
+    let routes = scratch.path("routes");
+    let serving = Serving::start_with(
+        &patch,
+        &["--device", "null", "--latency", "80", "--capture", &capture],
+        "1",
+        &[("OJ_ROUTES", &routes)],
+    );
+    // A device is named as the engine listed it, after it listed it.
+    let (ok, said) = oj(&["tell", &patch, "audio route click null-44100"]);
+    assert!(
+        !ok && said.contains("is not an output the engine listed"),
+        "{said}"
+    );
+    let (ok, said) = oj(&["tell", &patch, "devices"]);
+    assert!(ok && said.contains("output \"null-44100\" "), "{said}");
+    for wrong in ["/dev/snd/pcmC0D0p", "null-441", "hw:0,0", "../routes"] {
+        let (ok, said) = oj(&["tell", &patch, &format!("audio route click {wrong}")]);
+        assert!(
+            !ok && said.contains("is not an output the engine listed"),
+            "{wrong}: {said}"
+        );
+    }
+    let (ok, said) = oj(&["tell", &patch, "audio route beep null-44100"]);
+    assert!(
+        !ok && said.contains("beep is not an audio.out node"),
+        "{said}"
+    );
+    assert!(route(&patch, "click").is_none());
+
+    // Routed: the click plays on a device of its own, at its own rate.
+    let (ok, said) = oj(&["tell", &patch, "audio route click \"null-44100\""]);
+    assert!(
+        ok && said.contains("route click device=\"null-44100\" state="),
+        "{said}"
+    );
+    route_is(&patch, "click", "playing");
+    let routed_at = heard_frame(&patch);
+    std::thread::sleep(Duration::from_millis(1500));
+    let side = route(&patch, "click").unwrap();
+    assert_eq!(
+        (side["rate"].as_str(), side["channels"].as_str()),
+        ("44100", "2")
+    );
+    assert_eq!(side["sounding"], "yes", "{side:?}");
+    assert_eq!(side["underruns"], "0", "{side:?}");
+    assert_eq!(
+        (side["dropped"].as_str(), side["skipped"].as_str()),
+        ("0", "0")
+    );
+    let latency: f64 = side["latency_ms"].parse().unwrap();
+    assert!((80.0..130.0).contains(&latency), "{side:?}");
+    // Written down on this computer, never in the patch.
+    let kept = std::fs::read_to_string(&routes).unwrap();
+    assert!(kept.starts_with("click\tnull-44100\t"), "{kept}");
+    assert!(!std::fs::read_to_string(&patch)
+        .unwrap()
+        .contains("null-44100"));
+    // The main output is untouched: no underrun, and its sound is the
+    // mix alone, sample for sample, from when the route was taken.
+    assert_eq!(count(&patch, "underruns"), 0, "{:?}", audio(&patch));
+    serving.stop(&patch);
+
+    let (_, heard) = wav(&capture);
+    let alone = scratch.write("alone.oj", "node mix audio.sine freq=250 level=0.5\nnode main audio.out\nwire mix.audio -> main.audio\n");
+    let seconds = format!("{}", heard.len() as f64 / 2.0 / 48_000.0 + 0.1);
+    let rendered = scratch.path("alone.wav");
+    let (ok, said) = oj(&["render", &alone, "--seconds", &seconds, "--out", &rendered]);
+    assert!(ok, "{said}");
+    let (mono, expected) = wav(&rendered);
+    assert_eq!(mono, 1);
+    // The route is taken before the side device plays: from a quarter
+    // second after it played, the main output is the mix alone, on both
+    // sides.
+    let from = routed_at as usize + 12_000;
+    assert!(heard.len() / 2 > from + 24_000, "{} samples", heard.len());
+    let frames = heard.chunks(2).zip(&expected).enumerate().skip(from);
+    for (n, (got, want)) in frames {
+        assert!(
+            (got[0] - want).abs() < 1e-6 && got[1] == got[0],
+            "frame {n}: {got:?} {want}"
+        );
+    }
+    // A render mixes every audio.out, as it always did.
+    let all = scratch.path("all.wav");
+    let (ok, said) = oj(&["render", &patch, "--seconds", "1", "--out", &all]);
+    assert!(ok, "{said}");
+    let (mono, all) = wav(&all);
+    assert_eq!(mono, 1);
+    assert!(tone(&all[..48_000], 1000.0) > 0.4 && tone(&all[..48_000], 250.0) > 0.4);
+}
+
+#[test]
+fn a_side_device_on_another_clock_is_followed_and_one_unplugged_comes_back() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("drift");
+    let patch = scratch.write("p.oj", TWO_OUTS);
+    let routes = scratch.path("routes");
+    let plug = scratch.write("plugged", "");
+    let env = [
+        ("OJ_ROUTES", routes.as_str()),
+        ("OJ_TEST_PLUG", plug.as_str()),
+    ];
+    let serving = Serving::start_with(&patch, &["--device", "null", "--latency", "80"], "1", &env);
+    let (ok, said) = oj(&["tell", &patch, "devices"]);
+    assert!(ok && said.contains("output \"null-plug\" "), "{said}");
+
+    // A card whose clock runs 0.2% fast, at twice the rate: the engine
+    // learns how fast and keeps up, with no gap once it has.
+    let (ok, said) = oj(&["tell", &patch, "audio route click null-96000-fast"]);
+    assert!(ok, "{said}");
+    route_is(&patch, "click", "playing");
+    std::thread::sleep(Duration::from_secs(6));
+    let before = route(&patch, "click").unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    let after = route(&patch, "click").unwrap();
+    let drift: f64 = after["drift_ppm"].parse().unwrap();
+    assert!((1500.0..2500.0).contains(&drift), "{after:?}");
+    assert_eq!(before["underruns"], after["underruns"], "{after:?}");
+    assert_eq!(
+        (after["dropped"].as_str(), after["skipped"].as_str()),
+        ("0", "0")
+    );
+    assert_eq!(after["rate"], "96000");
+
+    // Another node on a card that is unplugged: it is silent, said once,
+    // and plays again when the card is back. The main output plays on.
+    let (ok, said) = oj(&["tell", &patch, "audio route main null-plug"]);
+    assert!(ok, "{said}");
+    route_is(&patch, "main", "playing");
+    let underruns = count(&patch, "underruns");
+    let (heard, mut tell) = client(&patch);
+    std::fs::remove_file(&plug).unwrap();
+    let lost = Instant::now();
+    let mut said = Vec::new();
+    while lost.elapsed() < Duration::from_secs(4)
+        && !said.iter().any(|l: &String| l.contains("was lost"))
+    {
+        if let Ok(line) = heard.recv_timeout(Duration::from_millis(100)) {
+            said.push(line);
+        }
+    }
+    assert!(
+        said.iter()
+            .any(|l| l.starts_with("problem the sound device \"null-plug\" was lost")),
+        "{said:?}"
+    );
+    route_is(&patch, "main", "away");
+    // The other side device and the main output are not held up by it.
+    assert_eq!(route(&patch, "click").unwrap()["state"], "playing");
+    std::fs::write(&plug, "").unwrap();
+    route_is(&patch, "main", "playing");
+    assert_eq!(count(&patch, "underruns"), underruns, "{:?}", audio(&patch));
+    drop(tell.flush());
+
+    // Kept on this computer: served again, the routes are taken up again.
+    serving.stop(&patch);
+    let serving = Serving::start_with(&patch, &["--device", "null", "--latency", "80"], "1", &env);
+    route_is(&patch, "click", "playing");
+    route_is(&patch, "main", "playing");
+    // Back on the main output, and forgotten.
+    let (ok, said) = oj(&["tell", &patch, "audio route click"]);
+    assert!(ok && !said.contains("route click "), "{said}");
+    let (ok, said) = oj(&["tell", &patch, "audio route main"]);
+    assert!(ok, "{said}");
+    until("the routes are forgotten", || {
+        std::fs::read_to_string(&routes).is_ok_and(|text| text.is_empty())
+    });
+    serving.stop(&patch);
+}
+
+#[test]
+fn a_node_routed_to_the_main_device_is_never_heard_on_the_next_one() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("route-main");
+    let patch = scratch.write("p.oj", TWO_OUTS);
+    let folder = scratch.path("");
+    let env = [
+        ("OJ_ROUTES", scratch.path("routes")),
+        ("OJ_TEST_CAPTURES", folder.clone()),
+    ];
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let serving = Serving::start_with(&patch, &["--device", "null", "--latency", "80"], "1", &env);
+    let (ok, said) = oj(&["tell", &patch, "devices"]);
+    assert!(ok, "{said}");
+    // The click is routed to the device the main output plays on: it is
+    // heard in the main mix there.
+    let (ok, said) = oj(&["tell", &patch, "audio route click null"]);
+    assert!(ok && said.contains("state=main"), "{said}");
+    std::thread::sleep(Duration::from_millis(300));
+    // The main output moves on: the click stays with its device, and the
+    // next one never hears it, not in the ring it starts with either.
+    let (ok, said) = oj(&["tell", &patch, "audio device null-48000-slow"]);
+    assert!(ok, "{said}");
+    route_is(&patch, "click", "playing");
+    std::thread::sleep(Duration::from_millis(500));
+    serving.stop(&patch);
+    let (_, heard) = wav(&format!("{folder}/null-48000-slow.wav"));
+    let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+    assert!(left.len() > 24_000, "{} frames", left.len());
+    let first = &left[..24_000];
+    assert!(
+        tone(first, 250.0) > 0.2,
+        "the mix plays: {}",
+        tone(first, 250.0)
+    );
+    assert!(
+        tone(first, 1000.0) < 0.002,
+        "the click was heard on the next device: {}",
+        tone(first, 1000.0)
+    );
+}
+
+#[test]
+fn a_route_kept_on_this_computer_is_taken_up_before_the_first_ring_is_filled() {
+    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("route-start");
+    let patch = scratch.write("p.oj", TWO_OUTS);
+    let capture = scratch.path("main.wav");
+    let routes = scratch.path("routes");
+    // Kept from an earlier run: the click on a device of its own, one
+    // that is there and one that is not.
+    let full = std::fs::canonicalize(&patch).unwrap();
+    for device in ["null-44100", "null-plug"] {
+        std::fs::write(&routes, format!("click\t{device}\t{}\n", full.display())).unwrap();
+        let env = [
+            ("OJ_ROUTES", routes.as_str()),
+            ("OJ_TEST_PLUG", "/no/such/plug"),
+        ];
+        let serving = Serving::start_with(
+            &patch,
+            &["--device", "null", "--latency", "80", "--capture", &capture],
+            "1",
+            &env,
+        );
+        std::thread::sleep(Duration::from_millis(600));
+        serving.stop(&patch);
+        let (_, heard) = wav(&capture);
+        let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+        assert!(left.len() > 24_000, "{} frames", left.len());
+        let first = &left[..24_000];
+        assert!(tone(first, 250.0) > 0.2, "{device}: {}", tone(first, 250.0));
+        assert!(
+            tone(first, 1000.0) < 0.002,
+            "{device}: the click was heard on the main output at the start: {}",
+            tone(first, 1000.0)
+        );
+    }
+}
+
+#[test]
+fn a_route_taken_just_before_the_service_stops_is_still_written_down() {
+    let scratch = Scratch::new("route-stop");
+    let patch = scratch.write("p.oj", TWO_OUTS);
+    let routes = scratch.path("routes");
+    let serving = Serving::start_with(
+        &patch,
+        &["--device", "null"],
+        "1",
+        &[("OJ_ROUTES", &routes)],
+    );
+    let (ok, said) = oj(&["tell", &patch, "devices"]);
+    assert!(ok, "{said}");
+    // Another engine writes the routes file meanwhile: this one's write
+    // waits for its turn, and the service is stopped before it has it.
+    let held = oj::turn(Path::new(&routes)).unwrap();
+    let (ok, said) = oj(&["tell", &patch, "audio route click null-44100"]);
+    assert!(ok, "{said}");
+    let other = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        drop(held);
+    });
+    serving.stop(&patch);
+    other.join().unwrap();
+    let kept = std::fs::read_to_string(&routes).unwrap_or_default();
+    assert!(kept.starts_with("click\tnull-44100\t"), "{kept:?}");
+}
+
+#[test]
+fn a_route_that_could_not_be_written_down_is_written_when_asked_again() {
+    let scratch = Scratch::new("route-again");
+    let patch = scratch.write("p.oj", TWO_OUTS);
+    // The routes file's folder is a file: nothing can be written there.
+    let blocked = scratch.write("blocked", "");
+    let routes = scratch.path("blocked/routes");
+    let serving = Serving::start_with(
+        &patch,
+        &["--device", "null"],
+        "1",
+        &[("OJ_ROUTES", &routes)],
+    );
+    let (ok, said) = oj(&["tell", &patch, "devices"]);
+    assert!(ok, "{said}");
+    let (ok, said) = oj(&[
+        "tell",
+        &patch,
+        "audio route click null-44100",
+        "--listen",
+        "0.5",
+    ]);
+    assert!(
+        ok && said.contains("problem the routes could not be kept"),
+        "{said}"
+    );
+    // Put right, the same route asked again is written down.
+    std::fs::remove_file(&blocked).unwrap();
+    let (ok, said) = oj(&["tell", &patch, "audio route click null-44100"]);
+    assert!(ok, "{said}");
+    until("the route is written down", || {
+        std::fs::read_to_string(&routes).is_ok_and(|t| t.starts_with("click\tnull-44100\t"))
+    });
+    serving.stop(&patch);
+}
+
+#[test]
+fn a_route_is_refused_where_nothing_is_played() {
+    let scratch = Scratch::new("unplayed");
+    let patch = scratch.write("p.oj", TWO_OUTS);
+    let serving = Serving::start_with(&patch, &[], "1", &[("OJ_ROUTES", &scratch.path("routes"))]);
+    let (ok, said) = oj(&["tell", &patch, "audio route click null"]);
+    assert!(!ok && said.contains("nothing is played"), "{said}");
+    serving.stop(&patch);
 }
