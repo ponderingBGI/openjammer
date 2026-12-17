@@ -783,7 +783,7 @@ impl<'a> Gen<'a> {
                         I::LocalSet(count),
                     ]);
                     let var = match ty {
-                        "note" => Var::Note(self.room(12)),
+                        "note" => Var::Note(self.room(16)),
                         _ => Var::Local(self.local(ValType::F32)),
                     };
                     self.names.insert(port.name.clone(), var);
@@ -991,9 +991,10 @@ impl<'a> Gen<'a> {
         Ok(())
     }
 
-    /// Take one note event at `ev` into the note's state at `slot`: a note
-    /// that starts is the one played, with its velocity, and its gate
-    /// opens; the gate closes when that same key stops.
+    /// Take one note event at `ev` into the note's state at `slot` (key,
+    /// velocity, gate, channel): a note that starts is the one played, with
+    /// its velocity, and its gate opens; the gate closes when that same key
+    /// stops on the same channel.
     fn note(&mut self, slot: u64, ev: u32, word: u32) {
         let s = P_STATE;
         self.emits([
@@ -1035,8 +1036,16 @@ impl<'a> Gen<'a> {
             I::LocalGet(s),
             f(1.0),
             I::F32Store(mem(slot + 8)),
+            I::LocalGet(s),
+            I::LocalGet(word),
+            I::I32Const(16),
+            I::I32ShrU,
+            I::I32Const(0xf),
+            I::I32And,
+            I::I32Store(mem(slot + 12)),
             I::Else,
-            // Off: the gate closes when the key is the one held.
+            // Off: the gate closes when the key and its channel are the
+            // ones held.
             I::LocalGet(word),
             I::I32Const(20),
             I::I32ShrU,
@@ -1053,6 +1062,15 @@ impl<'a> Gen<'a> {
             I::LocalGet(s),
             I::F32Load(mem(slot)),
             I::F32Eq,
+            I::I32And,
+            I::LocalGet(word),
+            I::I32Const(16),
+            I::I32ShrU,
+            I::I32Const(0xf),
+            I::I32And,
+            I::LocalGet(s),
+            I::I32Load(mem(slot + 12)),
+            I::I32Eq,
             I::I32And,
             I::If(BlockType::Empty),
             I::LocalGet(s),
@@ -2297,6 +2315,30 @@ mod tests {
         assert!(out[1][30..].iter().all(|s| *s == 0.0));
         assert_eq!(out[2].iter().filter(|s| **s == 1.0).count(), 1);
         assert_eq!(out[2][5], 1.0);
+    }
+
+    #[test]
+    fn a_note_ends_only_on_its_own_channel() {
+        let manifest = "kind made.keys\nin notes event note\nout g stream\n";
+        let mut keys = node(manifest, "g = gate(notes)\n");
+        // MIDI 2.0 words: channel 1 is 0x01, channel 2 is 0x02.
+        let on = |channel: u32, key: u32| [0x4090_0000 | channel << 16 | key << 8, 0xffff << 16, 0];
+        let off = |channel: u32, key: u32| [0x4080_0000 | channel << 16 | key << 8, 0, 0];
+        let out = keys.block(
+            &[Given::Events(vec![
+                (0, on(1, 60)),
+                (10, on(2, 60)),
+                (20, off(1, 60)),
+                (30, off(2, 60)),
+            ])],
+            40,
+        );
+        assert!(
+            out[0][..30].iter().all(|s| *s > 0.0),
+            "the same key ending on another channel leaves it on: {:?}",
+            out[0]
+        );
+        assert!(out[0][30..].iter().all(|s| *s == 0.0));
     }
 
     #[test]
