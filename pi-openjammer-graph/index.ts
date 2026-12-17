@@ -158,6 +158,7 @@ function registerGraphTool(
 const WRITE_NODE_EXAMPLES = [
     { what: 'an effect', name: 'wobble', ports: 'in audio stream\nin rate value default=2 min=0.1 max=20 unit=Hz\nin depth value default=0.5 min=0 max=1\nout audio stream fail=bypass', source: 'let lfo = 0.5 + 0.5 * sine(rate)\naudio = lowpass(audio, 200 + 3000 * lfo * depth, 2)' },
     { what: 'an instrument', name: 'blip', ports: 'in notes event note\nout audio stream', source: 'let level = env(gate(notes), 0.005, 0.3) * vel(notes)\naudio = tanh(2 * sine(mtof(key(notes)))) * level * 0.5' },
+    { what: 'a loop', name: 'organ', ports: 'in notes event note\nout audio stream', source: 'const N = 8\nlet p = phasor(mtof(key(notes)))\nvar sum = 0\nfor k in 1..N + 1 { sum += sin(tau * p * k) / k }\naudio = sum * env(gate(notes), 0.01, 0.3) * 0.2' },
 ];
 
 /**
@@ -169,7 +170,8 @@ const WRITE_NODE_DESCRIPTION = [
     'name: the kind becomes made.<name>. ports: its kind.oj, one port a line: "in <n> stream" (mono sound), "in <n> value default=<x> min=<x> max=<x> [unit=Hz]" (a number), "in <n> event trigger", "in <n> event note", "out <n> stream [fail=bypass]" (fail=bypass lets an effect\'s sound through while it waits or fails), "out <n> value". No text, picture, colour or bytes ports, no limit, clock or needs lines.',
     'source: its kind.sig, run once for every sample. Each line is "let <n> = <expr>" or "<output> = <expr>"; every output is set once; # starts a comment. It reads the ports by name (a trigger input is 1 on its frame; a note input through key(n), gate(n), vel(n)), names bound above, sr, pi, tau. An input and an output of one name: reading gives the input, setting sets the output.',
     'Operators: + - * / % and < > <= >= == != (1 or 0). Functions: min max clamp(x, lo, hi) abs floor sqrt select(c, a, b) tanh exp sin cos mtof(key). With state of their own: phasor(hz) sine(hz) noise() onepole(x, hz) smooth(x, seconds) biquad(x, b0, b1, b2, a1, a2) lowpass(x, hz, q) highpass(x, hz, q) bandpass(x, hz, q) delay(x, seconds[, longest]) env(gate, attack, release) prev(name).',
-    'No loops and no functions of your own; at most 64 KiB, 6000 steps a sample, expressions 200 deep (split with let), 10 s of delay in all; delay reaches at most its longest, 1 s unless said.',
+    'Loops and tables: const N = 64; var s = 0 then s = ... or s += ...; let t = table(N) (N numbers kept, 0 at first; t[i], t[i] = x, t[i] += x; the index wraps); for i in 0..N { ... } (bounds numbers or consts); once { ... } runs at the first sample, to fill tables. No stateful call and no output inside a loop or once: add up in a var.',
+    'No functions of your own; at most 64 KiB, 6000 steps a sample (each loop pass counted), 4096 loop passes a sample, expressions 200 deep (split with let), 10 s of delay in all; delay reaches at most its longest, 1 s unless said.',
     'The answer is the compiler\'s error ("kind.sig line L, column C: why"): fix it and call again, at most four times, then tell the person. Or "Written. It plays once the person allows it." with one node of it placed (none when the patch has one). Never allow it yourself: the person presses Allow on the node. Calling again with the same name writes a new version, which asks again.',
     ...WRITE_NODE_EXAMPLES.map((e) => `Example, ${e.what}: name "${e.name}", ports ${JSON.stringify(e.ports)}, source ${JSON.stringify(e.source)}.`),
 ].join('\n');
