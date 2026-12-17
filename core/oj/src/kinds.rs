@@ -541,13 +541,17 @@ fn read_source(path: &Path) -> Result<String, String> {
 /// Run `command` with its outputs taken, for at most `limit`: `None` when
 /// it ran out of time. It is then killed with every process it started: on
 /// Unix it leads a process group of its own, and the whole group is killed.
-/// Elsewhere only the process itself is killed.
+/// Elsewhere only the process itself is killed. The limit holds for its
+/// outputs too: a process it started that keeps them open past the limit
+/// (one that left the group, or any one where only the process itself is
+/// killed) is not waited for, and the run ran out of time.
 pub(crate) fn output_within(
     command: &mut Command,
     limit: Duration,
 ) -> std::io::Result<Option<std::process::Output>> {
     use std::io::Read;
     use std::process::Stdio;
+    use std::sync::mpsc;
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
     let mut child = command
@@ -555,57 +559,81 @@ pub(crate) fn output_within(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    let started = Instant::now();
+    let deadline = started + limit;
     // Both outputs are read as they come, so that a process that says much
-    // never waits for room in a pipe.
-    let reader = |pipe: Option<Box<dyn Read + Send>>| {
+    // never waits for room in a pipe. Each reader sends what it read once
+    // its pipe closes; one whose pipe never closes is left behind, and ends
+    // when it does.
+    let (read, outputs) = mpsc::channel::<(bool, Vec<u8>)>();
+    let reader = |pipe: Option<Box<dyn Read + Send>>, err: bool| {
+        let read = read.clone();
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             if let Some(mut pipe) = pipe {
                 let _ = pipe.read_to_end(&mut bytes);
             }
-            bytes
-        })
+            let _ = read.send((err, bytes));
+        });
     };
-    let stdout = reader(
+    reader(
         child
             .stdout
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        false,
     );
-    let stderr = reader(
+    reader(
         child
             .stderr
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        true,
     );
-    let started = Instant::now();
+    drop(read);
+    #[cfg(unix)]
+    let group = rustix::process::Pid::from_child(&child);
+    let kill_group = || {
+        #[cfg(unix)]
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    };
     let mut pause = Duration::from_millis(1);
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break Some(status);
         }
-        let Some(left) = limit.checked_sub(started.elapsed()) else {
+        let Some(left) = deadline.checked_duration_since(Instant::now()) else {
             break None;
         };
         std::thread::sleep(pause.min(left));
         pause = (pause * 2).min(Duration::from_millis(20));
     };
     let Some(status) = status else {
-        #[cfg(unix)]
-        let _ = rustix::process::kill_process_group(
-            rustix::process::Pid::from_child(&child),
-            rustix::process::Signal::KILL,
-        );
+        kill_group();
         let _ = child.kill();
         let _ = child.wait();
-        // The group is gone, so the pipes close and the readers end.
-        let _ = (stdout.join(), stderr.join());
         return Ok(None);
     };
+    // It ended: its outputs are taken as they close, until the limit.
+    let (mut stdout, mut stderr) = (None, None);
+    while stdout.is_none() || stderr.is_none() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match outputs.recv_timeout(left) {
+            Ok((false, bytes)) => stdout = Some(bytes),
+            Ok((true, bytes)) => stderr = Some(bytes),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // Something it started keeps them open: whatever is left
+                // of its group goes, and the readers are left behind.
+                kill_group();
+                return Ok(None);
+            }
+        }
+    }
     Ok(Some(std::process::Output {
         status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
+        stdout: stdout.unwrap_or_default(),
+        stderr: stderr.unwrap_or_default(),
     }))
 }
 
@@ -2096,6 +2124,37 @@ mod tests {
         assert_eq!(output.status.code(), Some(3));
         assert_eq!(output.stdout, b"said\n");
         assert_eq!(output.stderr, b"told\n");
+    }
+
+    /// A process that leaves behind one that is out of reach of the kill
+    /// (here it left the group, as any process the helper starts does where
+    /// only the helper is killed) and keeps the outputs open is not waited
+    /// for past the limit: whether the first ends at once or runs out of
+    /// time, the run ran out of time.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn outputs_kept_open_by_what_it_left_behind_are_not_waited_for_past_the_limit() {
+        let dir = std::env::temp_dir().join(format!("oj-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, then) in [("ends", "exit 0"), ("hangs", "sleep 30")] {
+            let pid = dir.join(name);
+            let mut command = Command::new("sh");
+            command
+                .arg("-c")
+                .arg(format!(
+                    "setsid sleep 30 & echo $! > \"$1\"; echo said; echo told >&2; {then}"
+                ))
+                .arg("sh")
+                .arg(&pid);
+            let started = Instant::now();
+            let ran = output_within(&mut command, Duration::from_millis(500)).unwrap();
+            let took = started.elapsed();
+            let pid = std::fs::read_to_string(&pid).unwrap();
+            let _ = Command::new("kill").args(["-KILL", pid.trim()]).status();
+            assert!(ran.is_none(), "{name}: {ran:?}");
+            assert!(took < Duration::from_secs(3), "{name}: {took:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A source that keeps the compiler busy (a constant it evaluates for
