@@ -178,9 +178,12 @@ export function resetCoreWritten(): void {
  * (a line or a `kinds` answer) is marked with the count it was heard at, so
  * a write that ends clears only what was heard before it began: the engine
  * may say the new version's verdict before the app says the write is done.
+ * A `kinds` answer also says which version its verdict is of (`"texts"`):
+ * one heard during the write is kept only when it is of the version written.
+ * A line names no version, so one heard during the write is kept.
  */
 const WRITES = new Map<string, number>();
-const HEARD = new Map<string, number>();
+const HEARD = new Map<string, { turn: number; texts?: string }>();
 
 /** A write of `kind` from this page begins: give what it returns to {@link wroteKind} once the app says it is done. */
 export function beginWrite(kind: string): number {
@@ -189,8 +192,8 @@ export function beginWrite(kind: string): number {
     return turn;
 }
 
-function heardOf(kind: string): void {
-    HEARD.set(kind, WRITES.get(kind) ?? 0);
+function heardOf(kind: string, texts?: string): void {
+    HEARD.set(kind, { turn: WRITES.get(kind) ?? 0, texts });
 }
 
 function without<K, V>(map: ReadonlyMap<K, V>, keys: Iterable<K>): ReadonlyMap<K, V> {
@@ -215,14 +218,17 @@ function withOne<K, V>(map: ReadonlyMap<K, V>, key: K, value: V): ReadonlyMap<K,
 }
 
 /**
- * The write of `kind` that began as `turn` is done: what was said of the
- * version before (and of its `nodes`) no longer holds, unless the engine
- * said something of the kind since the write began, which is kept.
+ * The write of `kind` that began as `turn` is done, of the version whose
+ * {@link textsHash} is `texts`: what was said of the version before (and of
+ * its `nodes`) no longer holds. What the engine said of the kind since the
+ * write began is kept: a line, or a `kinds` answer of the version written.
  */
-export function wroteKind(kind: string, turn: number, nodes: readonly string[] = []): void {
+export function wroteKind(kind: string, turn: number, nodes: readonly string[] = [], texts?: string): void {
     const state = useCoreWritten.getState();
     const stopped = without(state.stopped, nodes);
-    if ((HEARD.get(kind) ?? 0) >= turn) {
+    const heard = HEARD.get(kind);
+    const ofThis = heard !== undefined && (heard.texts === undefined || texts === undefined || heard.texts === texts);
+    if (heard !== undefined && heard.turn >= turn && ofThis) {
         useCoreWritten.setState({ stopped });
         return;
     }
@@ -264,7 +270,7 @@ export function heardKinds(kinds: ReadonlyMap<string, Kind>): void {
     const broken = new Map<string, BuildError>();
     for (const kind of kinds.values()) {
         if (!isWritten(kind)) continue;
-        heardOf(kind.id);
+        heardOf(kind.id, typeof kind.texts === 'string' ? kind.texts : undefined);
         if (typeof kind.problem === 'string') broken.set(kind.id, buildError(kind.problem));
     }
     useCoreWritten.setState({ broken, waiting: new Set<string>(), stopped: state.stopped });
@@ -328,14 +334,18 @@ function forgetNodes(gone: (id: string) => boolean): void {
  * answer says every written kind's verdict (read when attached too, and on
  * every load, reload and reconnect), and a line heard between two answers
  * updates it. A node deleted, or its holder, takes its stop and its source
- * along. No answer says which nodes are stopped, so a new conversation (a
- * reconnect, or another engine) and a patch read afresh (`reloaded`) forget
- * every stop: the engine starts its nodes again on a new start.
+ * along. No answer says which nodes are stopped, so a conversation with
+ * another engine and a patch read afresh (`reloaded`) forget every stop: the
+ * engine starts its nodes again on a new start. Each start of an engine
+ * makes a new word for its door, so a conversation greeted with the word of
+ * the last one is with the same engine, which kept its stops: they stay.
  */
 export function attachCoreWritten(session: CoreSession): () => void {
     const nodesOf = (kind: string) => [...session.patch.nodes].filter(([, node]) => node.kind === kind).map(([id]) => id);
     const prune = () => forgetNodes((id) => nodeThere(session, id) === false);
     const forgetStops = () => useCoreWritten.setState({ stopped: new Map() });
+    // The engine the stops were heard from, by its door's word.
+    let engine: string | null = session.status === 'live' ? session.door().word : null;
     resetCoreWritten();
     if (session.kinds.size) heardKinds(session.kinds);
     const offs = [
@@ -344,7 +354,10 @@ export function attachCoreWritten(session: CoreSession): () => void {
         session.on('kindsRead', heardKinds),
         session.on('allowed', (kind) => heardAllowed(kind, nodesOf)),
         session.on('status', (status) => {
-            if (status === 'live') forgetStops();
+            if (status !== 'live') return;
+            const word = session.door().word;
+            if (word !== engine) forgetStops();
+            engine = word;
         }),
         session.on('loaded', prune),
         session.on('op', (op) => {

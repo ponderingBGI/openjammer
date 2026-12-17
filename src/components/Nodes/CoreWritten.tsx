@@ -26,7 +26,7 @@ import { Chip, Hint, StatusPill, Textarea, type HintEntry } from '@openjammer/oj
 import type { GraphNode } from '../../engine/types';
 import type { Kind } from '../../core/protocol';
 import { allowWrittenFromApp, readKindFromApp, writeKindFromApp, type KindText } from '../../core/desktopEngine';
-import { beginWrite, claimBuild, claimStop, showSource, useCoreWritten, wroteKind } from '../../core/coreWritten';
+import { beginWrite, claimBuild, claimStop, showSource, textsHash, useCoreWritten, wroteKind } from '../../core/coreWritten';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { HINTS } from '../../hints';
 import { useScrollCapture } from '../../hooks/useScrollCapture';
@@ -196,9 +196,11 @@ export function CoreWrittenSource({ node, kind }: { node: GraphNode; kind: Kind 
         setSaving(true);
         setRefused(null);
         const turn = beginWrite(kind.id);
-        write(kind.id, text.ports, draft).then(() => {
+        // The version written, as the engine's kinds answer names it (none where the page cannot hash).
+        const texts = textsHash(text.ports, draft).catch(() => undefined);
+        write(kind.id, text.ports, draft).then(async () => {
             // What was said of the version before no longer holds; the engine says the new one's (and may have already).
-            wroteKind(kind.id, turn, nodesOf(kind.id));
+            wroteKind(kind.id, turn, nodesOf(kind.id), await texts);
             setText({ ...text, source: draft });
         }, (error: unknown) => setRefused(said(error))).finally(() => setSaving(false));
     };

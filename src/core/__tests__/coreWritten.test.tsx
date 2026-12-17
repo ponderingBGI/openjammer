@@ -141,6 +141,22 @@ describe('what the engine says of a written kind', () => {
         expect(useCoreWritten.getState().broken.size).toBe(0);
     });
 
+    it('keeps a kinds answer heard during a write only when it is of the version written', () => {
+        const A = 'a'.repeat(64);
+        const B = 'b'.repeat(64);
+        heardKinds(new Map([['made.wob', wob({ texts: A, problem: 'kind.sig line 2, column 24: there is no \'cutof\'' })]]));
+        // An answer of A, asked before, comes while B is written: A's error is not B's.
+        const first = beginWrite('made.wob');
+        heardKinds(new Map([['made.wob', wob({ texts: A, problem: 'kind.sig line 2, column 24: there is no \'cutof\'' })]]));
+        wroteKind('made.wob', first, [], B);
+        expect(useCoreWritten.getState().broken.size).toBe(0);
+        // An answer of B itself, before the app said the write was done: kept.
+        const second = beginWrite('made.wob');
+        heardKinds(new Map([['made.wob', wob({ texts: B, problem: 'kind.sig line 1, column 3: there is no \'x\'' })]]));
+        wroteKind('made.wob', second, [], B);
+        expect(useCoreWritten.getState().broken.get('made.wob')).toMatchObject({ line: 1, column: 3 });
+    });
+
     it('takes each kinds answer as the engine\'s word: its build error and its wait, whatever lines came before', () => {
         // The page came after the engine said it: the answer says it again.
         heardKinds(new Map([['made.wob', wob({ problem: 'kind.sig line 2, column 24: there is no \'cutof\'' })]]));
@@ -179,6 +195,11 @@ function fakeSession(kinds: Map<string, Kind> = new Map()) {
     const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
     const session = {
         kinds,
+        status: 'idle',
+        word: 'w1',
+        door() {
+            return { url: 'ws://127.0.0.1:1', word: session.word };
+        },
         patch: { nodes: new Map<string, { kind: string }>(), wires: new Map() },
         insides: new Map<string, { patch: { nodes: Map<string, { kind: string }> } }>(),
         on: (event: string, fn: (...args: unknown[]) => void) => {
@@ -206,21 +227,41 @@ describe('what the page knows, kept true to the engine', () => {
         detach();
     });
 
-    it('forgets every stop when the conversation starts again: an engine started again plays its nodes again', () => {
+    it('keeps every stop across a reconnect to the same engine, and forgets them all with another: an engine started again plays its nodes again', () => {
         const fake = fakeSession();
         fake.session.patch.nodes.set('w', { kind: 'made.wob' });
         const detach = fake.attach();
+        fake.say('status', 'live');
         fake.say('failed', STOPPED);
         expect(useCoreWritten.getState().stopped.has('w')).toBe(true);
-        // A reconnect, or another engine after a restart, greets anew.
+        // The socket dropped and came back to the same engine (the same word): it kept its stops.
         fake.say('status', 'retrying');
+        fake.say('status', 'live');
         expect(useCoreWritten.getState().stopped.has('w')).toBe(true);
+        // Another engine after a restart: a new word.
+        fake.say('status', 'retrying');
+        fake.session.word = 'w2';
         fake.say('status', 'live');
         expect(useCoreWritten.getState().stopped.size).toBe(0);
         // Stopped after the greeting: kept through the snapshot.
         fake.say('failed', STOPPED);
         fake.say('loaded', {});
         expect(useCoreWritten.getState().stopped.has('w')).toBe(true);
+        detach();
+    });
+
+    it('keeps the stops of the engine it was attached to while live, until another greets', () => {
+        const fake = fakeSession();
+        fake.session.status = 'live';
+        fake.session.patch.nodes.set('w', { kind: 'made.wob' });
+        const detach = fake.attach();
+        fake.say('failed', STOPPED);
+        fake.say('status', 'retrying');
+        fake.say('status', 'live');
+        expect(useCoreWritten.getState().stopped.has('w')).toBe(true);
+        fake.session.word = 'w2';
+        fake.say('status', 'live');
+        expect(useCoreWritten.getState().stopped.size).toBe(0);
         detach();
     });
 
