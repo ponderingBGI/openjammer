@@ -35,9 +35,13 @@ describe('the Rust install on the assistant\'s message', () => {
         expect(pill()).toBeNull();
     });
 
-    it('is not on a message that is done', () => {
+    it('stays on the message whose write_node still waits, and is not on a message that is done', () => {
         useRustWait.setState({ fraction: 0.5 });
-        render(<ChatMessage entry={{ ...streaming, streaming: false } as ConversationEntry} />);
+        const waits = { ...streaming, streaming: false, actions: [{ name: 'write_node', summary: 'asking the engine…', ok: true, pending: true }] } as ConversationEntry;
+        const { unmount } = render(<ChatMessage entry={waits} />);
+        expect(pill()!.textContent).toBe('Rust 50%');
+        unmount();
+        render(<ChatMessage entry={{ ...streaming, streaming: false, actions: [{ name: 'write_node', summary: 'Written.', ok: true }] } as ConversationEntry} />);
         expect(pill()).toBeNull();
     });
 });
