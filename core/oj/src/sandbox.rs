@@ -134,6 +134,11 @@ struct Loaded {
     mebibytes: u32,
     /// Seconds one run of a node may take.
     seconds: f32,
+    /// Its kind.
+    kind: String,
+    /// Whether its kind is written (see [`crate::kinds::Found::written`]):
+    /// this version runs only while it is allowed here.
+    written: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1154,7 +1159,17 @@ impl Sandbox {
         settle: bool,
     ) -> Result<(), String> {
         let mut targets = Vec::with_capacity(program.kinds.len());
-        self.refusals.clear();
+        // The reasons of the nodes that may not run, taken only with the
+        // plan they belong to: a prepare that stops half way leaves those of
+        // the plan that runs.
+        let mut refusals: Vec<String> = Vec::new();
+        // The kind.sig of each written kind is read once, here: the version
+        // whose grant is looked up is the text that is built and run.
+        let written = library.held_written(&program.kinds);
+        let lib_of = |id: &str| match written.kinds.contains_key(id) {
+            true => &written,
+            false => library,
+        };
         for id in &program.kinds {
             let found = library
                 .kinds
@@ -1224,8 +1239,8 @@ impl Sandbox {
                         if self.refuse_unallowed {
                             return Err(why);
                         }
-                        self.refusals.push(why);
-                        targets.push(Target::NotAllowed(self.refusals.len() - 1));
+                        refusals.push(why);
+                        targets.push(Target::NotAllowed(refusals.len() - 1));
                         continue;
                     }
                     let worked = Worked {
@@ -1265,13 +1280,13 @@ impl Sandbox {
                 // A written kind runs only once this version of it is
                 // allowed, as a worker does; a grant taken back stops it at
                 // the next block.
-                (Some(_), old) if found.written() && !self.allowed_written(library, id)? => {
+                (Some(_), old) if found.written() && !self.allowed_written(&written, id)? => {
                     // A program that does not build says so first: there
                     // is nothing to allow in it yet. The patch then keeps
                     // the program it runs, as for any kind that does not
                     // build, unless that runs a version of this kind that
                     // is no longer allowed: it stops, as a revoke says.
-                    let why = match library.wasm(id) {
+                    let why = match written.wasm(id) {
                         Ok(_) => format!(
                             "kind '{id}' was written (its kind.sig) and runs only once this \
                              version of it is allowed. If you trust it, allow it with: oj grant \
@@ -1286,21 +1301,24 @@ impl Sandbox {
                     if self.refuse_unallowed {
                         return Err(why);
                     }
-                    self.refusals.push(why);
-                    Target::Unallowed(self.refusals.len() - 1)
+                    refusals.push(why);
+                    Target::Unallowed(refusals.len() - 1)
                 }
-                (Some(_), Some(k)) if self.loaded[k].identity == library.identity(id)? => {
+                (Some(_), Some(k)) if self.loaded[k].identity == lib_of(id).identity(id)? => {
                     Target::Wasm(k)
                 }
                 // A kind that is new, or whose files changed since it was
                 // loaded. The changed one takes the place of the old between
                 // two blocks, and its nodes keep their state when the new
-                // source lays it out in as many bytes.
+                // source lays it out in as many bytes. A written kind is
+                // built from the text whose grant was looked up.
                 (Some(_), old) => {
-                    let (wasm, _) = library.wasm(id)?;
+                    let from = lib_of(id);
+                    let (wasm, _) = from.wasm(id)?;
                     let mut loaded = self.load(id, &wasm, &found.spec)?;
-                    loaded.identity = library.identity(id)?;
+                    loaded.identity = from.identity(id)?;
                     if found.written() {
+                        loaded.written = true;
                         loaded.seconds = loaded.seconds.min(WRITTEN_PATIENCE);
                     }
                     loaded.replaces = old;
@@ -1311,6 +1329,7 @@ impl Sandbox {
             });
         }
         self.node_ids = program.nodes.clone();
+        self.refusals = refusals;
         self.plan = vec![
             Plan {
                 target: Target::Faulted,
@@ -1530,6 +1549,52 @@ impl Sandbox {
         crate::kinds::granted(id, version)
     }
 
+    /// Stop every node that runs a version of a written kind that is no
+    /// longer allowed here, in the plan that runs now: from the next block
+    /// it plays nothing, or lets its sound through with `fail=bypass`, as a
+    /// node that waits for its grant. This looks at the grants only, so it
+    /// holds whatever else keeps a new plan from being prepared (another
+    /// kind that does not build, a pin, a patch that does not compile).
+    /// Each node it stops is said in [`Sandbox::faults`]. Returns how many.
+    pub fn withhold_revoked(&mut self) -> usize {
+        // Each loaded version is looked up once.
+        let mut revoked: Vec<(usize, Option<usize>)> = Vec::new();
+        let mut stopped = 0;
+        for node in 0..self.plan.len() {
+            let Target::Wasm(k) = self.plan[node].target else {
+                continue;
+            };
+            if !self.loaded[k].written {
+                continue;
+            }
+            let reason = match revoked.iter().find(|(at, _)| *at == k) {
+                Some(&(_, reason)) => reason,
+                None => {
+                    let loaded = &self.loaded[k];
+                    let reason =
+                        (!self.written_granted(&loaded.kind, &loaded.identity)).then(|| {
+                            self.refusals.push(format!(
+                            "kind '{id}' was written (its kind.sig) and the version that ran is \
+                             no longer allowed. If you trust it, allow it with: oj grant {id}",
+                            id = loaded.kind
+                        ));
+                            self.refusals.len() - 1
+                        });
+                    revoked.push((k, reason));
+                    reason
+                }
+            };
+            if let Some(r) = reason {
+                self.plan[node].target = Target::Unallowed(r);
+                let id = self.node_ids.get(node).map_or("", String::as_str);
+                self.faults
+                    .push(format!("node '{id}' waits: {}", self.refusals[r]));
+                stopped += 1;
+            }
+        }
+        stopped
+    }
+
     /// Play the `audio.out` nodes `routes` names on buses of their own,
     /// from the next block on: each node's bus by its id, `buses` of them.
     /// Every other `audio.out` node is heard on [`Sandbox::output`] as
@@ -1628,6 +1693,8 @@ impl Sandbox {
             room,
             mebibytes,
             seconds: time_limit(spec),
+            kind: id.to_string(),
+            written: false,
         })
     }
 

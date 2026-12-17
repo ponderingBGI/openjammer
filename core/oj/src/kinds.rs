@@ -826,6 +826,28 @@ impl Library {
         }
     }
 
+    /// The written kinds among `ids`, each with its `kind.sig` read once
+    /// now (unless it was held already): the version whose grant is looked
+    /// up is then the very text that is built and run, whatever the file
+    /// holds by then. The pins and the modules built ahead of time are
+    /// this library's.
+    pub fn held_written<'a>(&self, ids: impl IntoIterator<Item = &'a String>) -> Library {
+        let mut written = Library {
+            kinds: BTreeMap::new(),
+            problems: Vec::new(),
+            held: self.held.clone(),
+            prebuilt: self.prebuilt.clone(),
+        };
+        for id in ids {
+            if let Some(found) = self.kinds.get(id).filter(|found| found.written()) {
+                written.kinds.insert(id.clone(), found.clone());
+            }
+        }
+        let ids: Vec<String> = written.kinds.keys().cloned().collect();
+        written.hold_sources(ids.iter().map(String::as_str));
+        written
+    }
+
     /// The hash of everything a kind is built from: the prelude, its
     /// manifest and its source.
     pub fn identity(&self, id: &str) -> Result<[u8; 32], String> {
@@ -1556,6 +1578,31 @@ fn fnv1a(parts: &[&str]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_written_kind_held_for_a_prepare_is_checked_built_and_named_from_one_reading() {
+        let root = std::env::temp_dir().join(format!("oj-written-held-{}", std::process::id()));
+        let dir = root.join("made.once");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("kind.oj"), "kind made.once\nout v value\n").unwrap();
+        std::fs::write(dir.join("README.md"), "A kind for the tests.\n").unwrap();
+        std::fs::write(dir.join("kind.sig"), "v = 1\n").unwrap();
+        let library = Library::discover(std::slice::from_ref(&root));
+        let first = library.identity("made.once").unwrap();
+        let ids = ["made.once".to_string(), "no.such.kind".to_string()];
+        let held = library.held_written(&ids);
+        assert_eq!(held.kinds.len(), 1, "written kinds only");
+        // Saved again after the reading: the held kind is still the first
+        // version, by its name, its build and its module.
+        std::fs::write(dir.join("kind.sig"), "v = 2\n").unwrap();
+        assert_ne!(library.identity("made.once").unwrap(), first);
+        assert_eq!(held.identity("made.once").unwrap(), first);
+        // What `wasm` builds from (not called here: it would write down
+        // the build in the person's own record).
+        assert_eq!(held.kinds["made.once"].source(&dir).unwrap(), "v = 1\n");
+        assert_eq!(library.kinds["made.once"].source(&dir).unwrap(), "v = 2\n");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn the_grants_are_in_the_persons_folder_on_windows_too() {

@@ -735,6 +735,132 @@ fn a_written_kind_plays_on_a_speaker_routed_to_a_device_of_its_own_and_stops_the
     assert!(route().contains("state=playing"), "{}", route());
 }
 
+/// A written kind that halves its sound and gives `v`, as `id`.
+#[cfg(unix)]
+fn halver(id: &str) -> String {
+    format!("kind {id}\nin  audio stream\nout audio stream fail=bypass\nout v value fail=zero\n")
+}
+
+/// A served patch of two written kinds, `a` (`made.a`, v 0.75) into `b`
+/// (`made.b`, v 0.25), both allowed and both heard running.
+#[cfg(unix)]
+fn serve_two(place: &Place) -> (String, served::Served) {
+    place.kind("made.a", &halver("made.a"), "kind.sig", A_GOOD);
+    place.kind("made.b", &halver("made.b"), "kind.sig", B_GOOD);
+    let patch = place.write(
+        "patch.oj",
+        "node s audio.sine freq=440 level=0.5\nnode a made.a\nnode b made.b\nnode out audio.out\n\
+         wire s.audio -> a.audio\nwire a.audio -> b.audio\nwire b.audio -> out.audio\n",
+    );
+    place.grant("made.a");
+    place.grant("made.b");
+    let mut served = served::Served::start(place, &patch);
+    served.say("watch a.v");
+    served.say("watch b.v");
+    for line in ["value a.v 0.75", "value b.v 0.25"] {
+        let (runs, heard) = served.until(line, 30.0);
+        assert!(runs.is_some(), "{line}: {heard:?}");
+    }
+    (patch, served)
+}
+
+#[cfg(unix)]
+const A_GOOD: &str = "audio = audio * 0.5\nv = 0.75\n";
+#[cfg(unix)]
+const B_GOOD: &str = "audio = audio * 0.5\nv = 0.25\n";
+
+/// Take `made.a`'s grant back while something else keeps the patch from
+/// being prepared: node `a` stops within the engine's look at the files
+/// all the same, and says why. `b`, still allowed, plays on.
+#[cfg(unix)]
+fn revoke_stops_a(place: &Place, served: &mut served::Served) {
+    // Whatever was said of the trouble is behind us.
+    let _ = served.until("never said", 0.5);
+    let (ok, said) = place.oj(&["grant", "--revoke", "made.a"]);
+    assert!(ok, "{said}");
+    let (stopped, heard) = served.until("value a.v 0", 10.0);
+    let stopped =
+        stopped.unwrap_or_else(|| panic!("it plays on after its grant was taken back: {heard:?}"));
+    let (_, after) = served.until("never said", 0.5);
+    let said: Vec<&String> = heard.iter().chain(&after).collect();
+    assert!(
+        said.iter()
+            .any(|l| l.starts_with("failed node 'a' waits: kind 'made.a'")),
+        "{said:?}"
+    );
+    assert!(
+        !after
+            .iter()
+            .any(|l| l == "value a.v 0.75" || l == "value b.v 0"),
+        "{after:?}"
+    );
+    eprintln!(
+        "stopped {} ms after the grant was taken back",
+        stopped.as_millis()
+    );
+    assert!(stopped < Duration::from_secs(2), "{stopped:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_revoke_stops_a_served_written_kind_while_another_kinds_edit_does_not_build() {
+    let place = Place::new("other-broken");
+    let (_, mut served) = serve_two(&place);
+    // b is edited half way: it does not build, and its allowed version
+    // plays on, which keeps the patch from being prepared anew.
+    place.write("kinds/made.b/kind.sig", "audio = audio * 0.5\nv = 0.25 +\n");
+    let (told, heard) = served.until_that(
+        |l| l.starts_with("problem kind 'made.b' did not compile"),
+        10.0,
+    );
+    assert!(told.is_some(), "{heard:?}");
+    revoke_stops_a(&place, &mut served);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_revoke_stops_a_served_written_kind_while_its_pin_refuses_its_edit() {
+    let place = Place::new("pin-refuses");
+    let (patch, mut served) = serve_two(&place);
+    let (ok, said) = place.oj(&["pin", &patch]);
+    assert!(ok, "{said}");
+    // a is edited: the pin refuses the new version, so the patch is not
+    // prepared anew and the pinned version plays on.
+    place.write("kinds/made.a/kind.sig", "audio = audio * 0.5\nv = 0.5\n");
+    let (told, heard) = served.until_that(
+        |l| l.starts_with("problem kind 'made.a' is not the version this patch was pinned to"),
+        10.0,
+    );
+    assert!(told.is_some(), "{heard:?}");
+    revoke_stops_a(&place, &mut served);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_revoke_stops_a_served_written_kind_while_the_patch_file_does_not_read() {
+    let place = Place::new("patch-broken");
+    let (patch, mut served) = serve_two(&place);
+    // The file is saved half way: it does not read, and the patch as it
+    // was plays on.
+    std::fs::write(&patch, "node s audio.sine freq=\nwire nothing\n").unwrap();
+    let (told, heard) = served.until_that(|l| l.starts_with("problem "), 10.0);
+    assert!(told.is_some(), "{heard:?}");
+    revoke_stops_a(&place, &mut served);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_revoke_stops_a_served_written_kind_while_a_kind_of_the_patch_is_gone() {
+    let place = Place::new("kind-gone");
+    let (_, mut served) = serve_two(&place);
+    // b's folder goes: the patch no longer compiles on the kinds there are,
+    // and b plays on from the module it has.
+    std::fs::remove_dir_all(place.path("kinds/made.b")).unwrap();
+    let (told, heard) = served.until_that(|l| l.contains("made.b"), 10.0);
+    assert!(told.is_some(), "{heard:?}");
+    revoke_stops_a(&place, &mut served);
+}
+
 /// The tests' `oj` keeps to its folder: the trust mode is open whatever the
 /// person's own trust file says, and what it builds is written down in the
 /// folder, not in the person's record of builds.
