@@ -44,7 +44,7 @@ clack-extensions = { version = "0.1.0", optional = true, features = ["clack-host
 # The plugin side of clack, for tests only: the state round trip defines a
 # plugin in the test process itself, with no library file.
 clack-plugin = "0.1.0"
-libloading = "0.8.9"
+libloading = "0.9.1"
 # Reads the manifest of the real-world plugin matrix (tests/realworld.rs).
 toml = "1.1.2"
 
