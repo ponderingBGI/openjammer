@@ -665,6 +665,9 @@ struct Gen<'a> {
     prevs: Vec<(String, u64, Pos)>,
     /// The local holding the byte offset of this frame in a stream buffer.
     off: u32,
+    /// Each delay's read of its newest place, by where it is in the code,
+    /// with the locals of its time in samples and its input: see `dry`.
+    newest: Vec<(usize, u32, u32)>,
 }
 
 impl<'a> Gen<'a> {
@@ -679,6 +682,7 @@ impl<'a> Gen<'a> {
             names: HashMap::new(),
             prevs: Vec::new(),
             off: 0,
+            newest: Vec::new(),
         }
     }
 
@@ -934,9 +938,23 @@ impl<'a> Gen<'a> {
         // outputs their values: the program runs once as for a first
         // sample, with every store left out, so no state moves on and no
         // stream is written.
-        let dry = body.iter().flat_map(|i| match i {
+        // A delay of less than a sample reads the place it has just
+        // written, so there it takes its input itself: what that place
+        // would hold.
+        let newest = std::mem::take(&mut self.newest);
+        let dry = body.iter().enumerate().flat_map(|(n, i)| match i {
             I::F32Store(_) | I::I32Store(_) => vec![I::Drop, I::Drop],
-            other => vec![other.clone()],
+            other => match newest.iter().find(|(at, ..)| *at == n) {
+                Some(&(_, d, x)) => vec![
+                    other.clone(),
+                    I::LocalGet(x),
+                    I::LocalGet(d),
+                    f(1.0),
+                    I::F32Ge,
+                    I::Select,
+                ],
+                None => vec![other.clone()],
+            },
         });
         let mut code = prologue;
         code.extend([
@@ -1856,6 +1874,11 @@ impl<'a> Gen<'a> {
             I::I32Shl,
             I::I32Add,
             I::F32Load(mem(line)),
+        ]);
+        // The run for no frames writes nothing: there, a time under one
+        // sample (`d` still holds it) reads `x` here instead.
+        self.newest.push((self.code.len() - 1, d, x));
+        self.emits([
             I::LocalTee(d),
             I::LocalGet(part),
             I::LocalGet(P_STATE),
@@ -2278,6 +2301,21 @@ mod tests {
         assert_eq!(written, -1.0, "no stream is written for no frames");
         let ran = count.block(&[sound], 3);
         assert_eq!(ran, vec![vec![1.0, 2.0, 3.0], vec![3.0]]);
+    }
+
+    #[test]
+    fn a_run_for_no_frames_gives_a_delay_of_less_than_a_sample_its_input() {
+        // A delay of 0 reads the sample it was just given: so does the run
+        // for no frames, though it writes nothing.
+        let m = "kind made.now\nin a value\nout v value\nout w value\n";
+        let program = "v = delay(a, 0)\nw = delay(a, 0.5 / sr) + delay(a, 2 / sr)\n";
+        let mut now = node(m, program);
+        let fresh = node(m, program).block(&[Given::Value(5.0)], 3);
+        assert_eq!(now.block(&[Given::Value(1000.0)], 0), [[1000.0], [500.0]]);
+        // Nothing moved on: the first real samples are those of a node
+        // that never ran for no frames.
+        assert_eq!(now.block(&[Given::Value(5.0)], 3), fresh);
+        assert_eq!(fresh, [[5.0], [10.0]]);
     }
 
     #[test]
