@@ -1125,21 +1125,37 @@ impl<'a> Gen<'a> {
             }
             Expr::Bin(op, a, b) => {
                 if *op == "%" {
-                    // a - b * trunc(a / b)
-                    let (x, y) = (self.local(ValType::F32), self.local(ValType::F32));
+                    // a - b * trunc(a / b), in 64 bits: the quotient of
+                    // any two 32-bit numbers fits there, and while it is
+                    // below 2^29 the remainder is exact. Past that, where
+                    // 64 bits no longer hold it, what is left may not be a
+                    // remainder (as large as b or more): then 0, which is
+                    // less than b away from the true one. So is a % 0.
+                    let (x, y) = (self.local(ValType::F64), self.local(ValType::F64));
+                    let r = self.local(ValType::F64);
                     self.expr(a)?;
-                    self.emit(I::LocalSet(x));
+                    self.emits([I::F64PromoteF32, I::LocalSet(x)]);
                     self.expr(b)?;
-                    self.emit(I::LocalSet(y));
                     self.emits([
+                        I::F64PromoteF32,
+                        I::LocalSet(y),
                         I::LocalGet(x),
                         I::LocalGet(y),
                         I::LocalGet(x),
                         I::LocalGet(y),
-                        I::F32Div,
-                        I::F32Trunc,
-                        I::F32Mul,
-                        I::F32Sub,
+                        I::F64Div,
+                        I::F64Trunc,
+                        I::F64Mul,
+                        I::F64Sub,
+                        I::LocalTee(r),
+                        I::F64Const(0.0.into()),
+                        I::LocalGet(r),
+                        I::F64Abs,
+                        I::LocalGet(y),
+                        I::F64Abs,
+                        I::F64Lt,
+                        I::Select,
+                        I::F32DemoteF64,
                     ]);
                     return Ok(());
                 }
@@ -2363,6 +2379,22 @@ mod tests {
             }
         }
         assert_eq!(heard, Some(48_000), "1 s at 48 kHz");
+    }
+
+    #[test]
+    fn a_remainder_is_finite_and_less_than_what_it_divides_by() {
+        let manifest = "kind made.rem\nin a value\nin b value\nout r value\n";
+        let mut rem = node(manifest, "r = a % b\n");
+        let mut at = |a: f32, b: f32| rem.block(&[Given::Value(a), Given::Value(b)], 1)[0][0];
+        assert_eq!(at(7.0, 3.0), 1.0);
+        assert_eq!(at(-7.0, 3.0), -1.0);
+        assert_eq!(at(5.5, -2.0), 1.5);
+        assert_eq!(at(0.75, 0.25), 0.0);
+        // A quotient too large for 32 bits.
+        for (a, b) in [(1.0, 1e-40), (3e38, 1e-38), (-1.0, 1e-30), (1e30, 3.0)] {
+            let r = at(a, b);
+            assert!(r.is_finite() && r.abs() < b.abs(), "{a} % {b} = {r}");
+        }
     }
 
     #[test]
