@@ -1,7 +1,7 @@
 /**
  * The assistant's message while its `write_node` waits for the Rust install:
  * one tinted pill that fills as it goes, and no dots beside it. Gone once
- * the wait ends, and never on a message that is not streaming.
+ * the wait ends, and only on the message whose `write_node` still waits.
  */
 
 import { act, cleanup, render } from '@testing-library/react';
@@ -10,7 +10,7 @@ import { ChatMessage } from '../ChatMessage';
 import { useRustWait } from '../../../core/rustWait';
 import type { ConversationEntry } from '../../../store/agentSessionStore';
 
-const streaming = { id: 'a1', role: 'assistant', markdown: '', actions: [{ name: 'write_node', summary: 'asking the engine…', ok: true }], streaming: true } as unknown as ConversationEntry;
+const streaming = { id: 'a1', role: 'assistant', markdown: '', actions: [{ name: 'write_node', summary: 'asking the engine…', ok: true, pending: true }], streaming: true } as unknown as ConversationEntry;
 
 afterEach(() => {
     cleanup();
@@ -43,5 +43,13 @@ describe('the Rust install on the assistant\'s message', () => {
         unmount();
         render(<ChatMessage entry={{ ...streaming, streaming: false, actions: [{ name: 'write_node', summary: 'Written.', ok: true }] } as ConversationEntry} />);
         expect(pill()).toBeNull();
+    });
+
+    it('is not on another message that streams meanwhile (after New, say)', () => {
+        useRustWait.setState({ fraction: 0.5 });
+        render(<ChatMessage entry={{ ...streaming, actions: [] } as unknown as ConversationEntry} />);
+        expect(pill()).toBeNull();
+        // Its own dots stay.
+        expect(document.querySelector('.command-bar-dots')).toBeTruthy();
     });
 });

@@ -37,7 +37,8 @@ export function ChatMessage({ entry }: { entry: ConversationEntry }) {
     }
 
     // While its write_node waits for the Rust install, the pill is the message's one sign: no dots beside it.
-    const installing = waiting && (entry.streaming === true || entry.actions.some((chip) => chip.pending && chip.name === 'write_node'));
+    // Only the message that holds that pending call shows it, streaming or not.
+    const installing = waiting && entry.actions.some((chip) => chip.pending && chip.name === 'write_node');
     const showThinking = entry.streaming && !installing && !entry.markdown && entry.actions.length === 0;
 
     return (

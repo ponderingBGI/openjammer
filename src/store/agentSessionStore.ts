@@ -381,6 +381,16 @@ function toConversationEntries(msgs: DisplayMessage[]): ConversationEntry[] {
 // Store
 // ============================================================================
 
+/**
+ * A chip as it is saved: a call still pending has no answer that will ever
+ * reach it after a reload (its callback is gone), so it is saved as not answered.
+ */
+function settled(chip: ActionChip): ActionChip {
+    if (!chip.pending) return chip;
+    const { pending: _pending, ...rest } = chip;
+    return { ...rest, summary: 'not answered', ok: false };
+}
+
 export const useAgentSessionStore = create<AgentSessionStore>()(
     persist(
         (set, get) => ({
@@ -562,9 +572,18 @@ export const useAgentSessionStore = create<AgentSessionStore>()(
             partialize: (s) => ({
                 sessionId: s.sessionId,
                 messages: s.messages.slice(-MAX_PERSISTED).map((m) =>
-                    m.role === 'assistant' ? { ...m, streaming: false } : m,
+                    m.role === 'assistant' ? { ...m, streaming: false, actions: m.actions.map(settled) } : m,
                 ),
             }),
+            // A save from before `settled` (or written by another tab) is settled as it is read.
+            merge: (saved, current) => {
+                const s = (saved ?? {}) as Partial<AgentSessionStore>;
+                return {
+                    ...current,
+                    ...s,
+                    ...(Array.isArray(s.messages) ? { messages: s.messages.map((m) => (m.role === 'assistant' && Array.isArray(m.actions) ? { ...m, actions: m.actions.map(settled) } : m)) } : {}),
+                };
+            },
         },
     ),
 );
