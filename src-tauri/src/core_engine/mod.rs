@@ -1077,11 +1077,12 @@ pub async fn core_rust_install_from_settings(
     rust_install(app, true).await
 }
 
-/// Stop the install under way; what it made is removed.
+/// Stop the install under way; what it made is removed. `"too-late"`: it
+/// is being put in place already, and ends installed; `"nothing"`: no
+/// install runs.
 #[tauri::command]
-pub fn core_rust_cancel(app: tauri::AppHandle) -> Result<(), String> {
-    rust_of(&app)?.cancel();
-    Ok(())
+pub fn core_rust_cancel(app: tauri::AppHandle) -> Result<rust::RustCancel, String> {
+    Ok(rust_of(&app)?.cancel())
 }
 
 /// Remove the installed Rust after the person confirmed it in the system's

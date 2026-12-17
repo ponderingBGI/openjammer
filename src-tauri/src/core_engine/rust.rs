@@ -26,6 +26,12 @@
 //! installed only once it is `rust/`, so a half install never counts. Remove
 //! renames `rust/` away and deletes it.
 //!
+//! Every copy of the app running uses the same folders, so an install, a
+//! removal and the cleanup at launch each hold the lock file `rust.lock`
+//! beside them (an OS file lock, let go when the copy holding it ends): the
+//! cleanup leaves what another copy is making, and only one copy installs or
+//! removes at a time.
+//!
 //! The engine is given the toolchain's own compiler,
 //! `rust/rustup/toolchains/<PINNED>-<host>/bin/rustc`, not the rustup proxy:
 //! it needs no `RUSTUP_HOME`, and a `rust-toolchain.toml` in a project folder
@@ -37,6 +43,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -78,6 +85,11 @@ const DOWNLOADED: f64 = 0.05;
 const INSTALLED: &str = "rust";
 const INSTALLING: &str = "rust-installing";
 const LEAVING: &str = "rust-removing";
+/// The lock file every copy of the app takes before it changes the folders.
+const LOCK: &str = "rust.lock";
+
+/// Said when another copy of the app holds [`LOCK`].
+const ELSEWHERE: &str = "Rust is being installed or removed in another window of the app";
 
 /// The host Rust is installed for here, which is also the installer's.
 /// Windows takes the GNU host, so no Visual Studio is needed (a wasm build
@@ -153,6 +165,19 @@ pub enum RustSaid {
     Declined,
 }
 
+/// What came of asking to cancel an install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RustCancel {
+    /// Stopped: it will not be put in place, and what it made is removed.
+    Cancelled,
+    /// It is being put in place already: it ends installed, and Remove takes
+    /// it away.
+    TooLate,
+    /// No install runs.
+    Nothing,
+}
+
 /// Where the installer comes from. Only [`Source::official`] exists outside
 /// tests: no setting and no variable points the app anywhere else.
 #[derive(Debug, Clone)]
@@ -197,10 +222,57 @@ impl Source {
     }
 }
 
+/// The cancel of an install: a flag, and the download it wakes.
+#[derive(Default)]
+pub(crate) struct Stop {
+    asked: AtomicBool,
+    waker: Mutex<Option<Waker>>,
+}
+
+impl Stop {
+    fn stop(&self) {
+        self.asked.store(true, Ordering::SeqCst);
+        let waker = self.waker.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    fn asked(&self) -> bool {
+        self.asked.load(Ordering::SeqCst)
+    }
+
+    /// `work`, unless the cancel comes first: a download that waits for the
+    /// network is dropped at once.
+    async fn or_cancelled<T>(
+        &self,
+        work: impl std::future::Future<Output = T>,
+    ) -> Result<T, String> {
+        let mut work = std::pin::pin!(work);
+        std::future::poll_fn(|cx| {
+            if self.asked() {
+                return Poll::Ready(Err(CANCELLED.to_string()));
+            }
+            *self.waker.lock().unwrap_or_else(|p| p.into_inner()) = Some(cx.waker().clone());
+            // Asked between the look and the waker being kept: seen here.
+            if self.asked() {
+                return Poll::Ready(Err(CANCELLED.to_string()));
+            }
+            work.as_mut().poll(cx).map(Ok)
+        })
+        .await
+    }
+}
+
+const CANCELLED: &str = "the install was cancelled";
+
 /// An install under way.
 struct Running {
-    cancel: Arc<AtomicBool>,
+    stop: Arc<Stop>,
     fraction: f64,
+    /// Past the point of no return: it is being put in place, and a cancel
+    /// is too late.
+    committed: bool,
 }
 
 /// What the install is doing, besides what is on disk.
@@ -275,6 +347,31 @@ impl Rust {
 
     fn installing_dir(&self) -> PathBuf {
         self.data.join(INSTALLING)
+    }
+
+    /// Take the lock every copy of the app takes before it changes the
+    /// folders ([`LOCK`]), without waiting: `None` while another holds it.
+    /// It is let go when the file is dropped, or the copy ends.
+    fn hold(&self) -> Result<Option<std::fs::File>, String> {
+        let at = self.data.join(LOCK);
+        let said = |e: std::io::Error| format!("cannot use {}: {e}", at.display());
+        std::fs::create_dir_all(&self.data).map_err(said)?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&at)
+            .map_err(said)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => Err(said(e)),
+        }
+    }
+
+    /// [`Rust::hold`], with another copy holding it an error.
+    fn hold_or_say(&self) -> Result<std::fs::File, String> {
+        self.hold()?.ok_or_else(|| ELSEWHERE.to_string())
     }
 
     /// The compiler the engine is given (`OJ_RUSTC`), once installed.
@@ -359,6 +456,8 @@ impl Rust {
         if !from_settings && self.declined() {
             return Ok(RustSaid::Declined);
         }
+        // Not asked while another copy of the app installs or removes.
+        drop(self.hold_or_say()?);
         match allow::show(
             &install_dialog(self.confined),
             ask,
@@ -373,7 +472,13 @@ impl Rust {
             }
         }
         self.forget_declined();
-        let cancel = Arc::new(AtomicBool::new(false));
+        let held = self.hold_or_say()?;
+        // Another copy of the app may have installed it while the person
+        // read the dialog.
+        if self.rustc().is_some() {
+            return Ok(RustSaid::Already);
+        }
+        let stop = Arc::new(Stop::default());
         {
             let mut now = self.now();
             if now.running.is_some() {
@@ -381,26 +486,50 @@ impl Rust {
             }
             now.failed = None;
             now.running = Some(Running {
-                cancel: cancel.clone(),
+                stop: stop.clone(),
                 fraction: 0.0,
+                committed: false,
             });
         }
         self.told();
         let me = self.clone();
         let started = std::thread::Builder::new()
             .name("oj-rust-install".into())
-            .spawn(move || me.install(&cancel));
+            .spawn(move || {
+                me.install(&stop);
+                // Held until the install has ended, renew included.
+                drop(held);
+            });
         if let Err(e) = started {
             self.finish(Err(format!("cannot start the install: {e}")));
         }
         Ok(RustSaid::Yes)
     }
 
-    /// Stop an install under way; what it made is removed. Nothing to stop
-    /// is no error.
-    pub fn cancel(&self) {
-        if let Some(running) = &self.now().running {
-            running.cancel.store(true, Ordering::SeqCst);
+    /// Stop an install under way; what it made is removed. Decided under
+    /// the same lock as the install's point of no return ([`Rust::commit`]):
+    /// a cancel it answers `Cancelled` to is never put in place, and one
+    /// that comes after that point is told it is too late.
+    pub fn cancel(&self) -> RustCancel {
+        match self.now().running.as_mut() {
+            None => RustCancel::Nothing,
+            Some(running) if running.committed => RustCancel::TooLate,
+            Some(running) => {
+                running.stop.stop();
+                RustCancel::Cancelled
+            }
+        }
+    }
+
+    /// The install's point of no return: from here it is put in place and a
+    /// cancel is too late; a cancel asked for before stops it here.
+    fn commit(&self) -> Result<(), String> {
+        match self.now().running.as_mut() {
+            Some(running) if !running.stop.asked() => {
+                running.committed = true;
+                Ok(())
+            }
+            _ => Err(CANCELLED.into()),
         }
     }
 
@@ -410,14 +539,25 @@ impl Rust {
         if self.now().running.is_some() {
             return Err("Rust is being installed: cancel the install instead".into());
         }
-        if !self.installed_dir().exists() {
-            return Ok(RustSaid::Already);
+        let leaving = self.data.join(LEAVING);
+        {
+            let _held = self.hold_or_say()?;
+            if !self.installed_dir().exists() {
+                // A removal whose delete failed before is finished now.
+                remove_all(&leaving)?;
+                return Ok(RustSaid::Already);
+            }
         }
         if allow::show(&remove_dialog(), ask, quickest, "another question is open")? != Heard::Yes {
             return Ok(RustSaid::No);
         }
+        let _held = self.hold_or_say()?;
+        if !self.installed_dir().exists() {
+            // Another copy of the app removed it while the person read.
+            remove_all(&leaving)?;
+            return Ok(RustSaid::Already);
+        }
         // Renamed first, so a removal that stops halfway never looks installed.
-        let leaving = self.data.join(LEAVING);
         let _ = remove_all(&leaving);
         std::fs::rename(self.installed_dir(), &leaving)
             .map_err(|e| format!("cannot remove Rust: {e}"))?;
@@ -435,9 +575,13 @@ impl Rust {
     }
 
     /// Remove what a run of the app that stopped mid-install (or mid-removal)
-    /// left behind.
+    /// left behind: only while no copy of the app holds the lock, so what
+    /// another copy is making stays.
     pub fn tidy(&self) {
-        if self.now().running.is_none() {
+        if self.now().running.is_some() {
+            return;
+        }
+        if let Ok(Some(_held)) = self.hold() {
             let _ = remove_all(&self.installing_dir());
             let _ = remove_all(&self.data.join(LEAVING));
         }
@@ -464,10 +608,7 @@ impl Rust {
         }
         {
             let mut now = self.now();
-            let cancelled = now
-                .running
-                .take()
-                .is_some_and(|r| r.cancel.load(Ordering::SeqCst));
+            let cancelled = now.running.take().is_some_and(|r| r.stop.asked());
             now.bytes = None;
             now.failed = match result {
                 Err(_) if cancelled => None,
@@ -481,7 +622,7 @@ impl Rust {
         }
     }
 
-    fn install(&self, cancel: &AtomicBool) {
+    fn install(&self, cancel: &Stop) {
         let result = self.install_steps(cancel);
         if let Err(why) = &result {
             tracing::warn!(target: "core", "Rust was not installed: {why}");
@@ -489,7 +630,7 @@ impl Rust {
         self.finish(result);
     }
 
-    fn install_steps(&self, cancel: &AtomicBool) -> Result<(), String> {
+    fn install_steps(&self, cancel: &Stop) -> Result<(), String> {
         let host = host().ok_or("Rust cannot be installed on this system")?;
         let staging = self.installing_dir();
         remove_all(&staging)?;
@@ -514,7 +655,7 @@ impl Rust {
         ] {
             remove_all(&leftover)?;
         }
-        stopped(cancel)?;
+        self.commit()?;
         let installed = self.installed_dir();
         if installed.exists() {
             // Another version, from an app before this one.
@@ -567,9 +708,9 @@ pub fn remove_dialog() -> Dialog {
     }
 }
 
-fn stopped(cancel: &AtomicBool) -> Result<(), String> {
-    match cancel.load(Ordering::SeqCst) {
-        true => Err("the install was cancelled".into()),
+fn stopped(cancel: &Stop) -> Result<(), String> {
+    match cancel.asked() {
+        true => Err(CANCELLED.into()),
         false => Ok(()),
     }
 }
@@ -655,11 +796,14 @@ async fn fetch(
     url: &str,
     to: &mut dyn std::io::Write,
     most: u64,
-    cancel: &AtomicBool,
+    cancel: &Stop,
     progress: &dyn Fn(f64),
 ) -> Result<[u8; 32], String> {
     let said = |e: reqwest::Error| format!("cannot download {url}: {e}");
-    let mut response = client.get(url).send().await.map_err(said)?;
+    let mut response = cancel
+        .or_cancelled(client.get(url).send())
+        .await?
+        .map_err(said)?;
     if !source.allows(response.url()) {
         return Err(format!(
             "{url} led to {}, which is not {}",
@@ -676,7 +820,7 @@ async fn fetch(
     }
     let mut hash = Sha256::new();
     let mut got = 0u64;
-    while let Some(chunk) = response.chunk().await.map_err(said)? {
+    while let Some(chunk) = cancel.or_cancelled(response.chunk()).await?.map_err(said)? {
         stopped(cancel)?;
         got += chunk.len() as u64;
         if got > most {
@@ -712,7 +856,7 @@ fn download_installer(
     source: &Source,
     host: &str,
     staging: &Path,
-    cancel: &AtomicBool,
+    cancel: &Stop,
     progress: &dyn Fn(f64),
 ) -> Result<PathBuf, String> {
     let url = source.installer_url(host);
@@ -831,7 +975,7 @@ fn run_installer(
     installer: &Path,
     staging: &Path,
     host: &str,
-    cancel: &AtomicBool,
+    cancel: &Stop,
     progress: &dyn Fn(u64),
 ) -> Result<(), String> {
     let mut command = Command::new(installer);
@@ -910,7 +1054,7 @@ fn run_installer(
 fn wait(
     child: &mut Child,
     staging: &Path,
-    cancel: &AtomicBool,
+    cancel: &Stop,
     progress: &dyn Fn(u64),
 ) -> Result<std::process::ExitStatus, String> {
     let mut ticks = 0u32;
@@ -918,10 +1062,10 @@ fn wait(
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             return Ok(status);
         }
-        if cancel.load(Ordering::SeqCst) {
+        if cancel.asked() {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("the install was cancelled".into());
+            return Err(CANCELLED.into());
         }
         ticks += 1;
         if ticks.is_multiple_of(10) {
@@ -1106,12 +1250,34 @@ echo "info: installing component 'rustc'" >&2
         }
     }
 
+    /// The longest a test waits for an install to end.
+    const PATIENCE: Duration = Duration::from_secs(60);
+
     /// The state once no install runs.
     pub(crate) fn settled(rust: &Rust) -> RustState {
-        let until = Instant::now() + Duration::from_secs(60);
+        settled_by(rust, Instant::now() + PATIENCE)
+    }
+
+    fn settled_by(rust: &Rust, until: Instant) -> RustState {
         loop {
             let state = rust.state();
             if !matches!(state, RustState::Installing { .. }) || Instant::now() > until {
+                return state;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// [`settled`], and then, by the same deadline, the page told that
+    /// state and the engine started again `renews` times in all: the install
+    /// tells and renews after it stopped counting as running.
+    pub(crate) fn settled_at(at: &Place, renews: usize) -> RustState {
+        let until = Instant::now() + PATIENCE;
+        let state = settled_by(&at.rust, until);
+        loop {
+            let told = at.told.lock().unwrap().last().map(|s| s.state.clone());
+            let renewed = at.renewed.load(Ordering::SeqCst);
+            if (told.as_ref() == Some(&state) && renewed == renews) || Instant::now() > until {
                 return state;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -1124,11 +1290,13 @@ echo "info: installing component 'rustc'" >&2
             .unwrap_or_else(|p| p.into_inner())
     }
 
+    /// What is in a folder, but the lock file, which stays by design.
     fn entries(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(dir)
             .map(|d| {
                 d.filter_map(Result::ok)
                     .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name != LOCK)
                     .collect()
             })
             .unwrap_or_default();
@@ -1152,7 +1320,7 @@ echo "info: installing component 'rustc'" >&2
             at.rust.begin(false, &yes, Duration::ZERO),
             Ok(RustSaid::Yes)
         );
-        let state = settled(&at.rust);
+        let state = settled_at(&at, 1);
         let RustState::Installed { version, bytes } = &state else {
             panic!("{state:?}");
         };
@@ -1230,7 +1398,7 @@ echo "info: installing component 'rustc'" >&2
             at.rust.begin(false, &answer(true), Duration::ZERO),
             Ok(RustSaid::Yes)
         );
-        let state = settled(&at.rust);
+        let state = settled_at(&at, 0);
         assert_eq!(
             state,
             RustState::Failed {
@@ -1256,7 +1424,7 @@ echo "info: installing component 'rustc'" >&2
             .begin(false, &answer(true), Duration::ZERO)
             .unwrap();
         assert!(
-            matches!(settled(&at2.rust), RustState::Failed { sentence } if sentence.contains("checksum")),
+            matches!(settled_at(&at2, 0), RustState::Failed { sentence } if sentence.contains("checksum")),
         );
         assert!(!log2.join("args").exists());
         for dir in [&at.dir, &log_dir, &at2.dir, &log2] {
@@ -1279,7 +1447,7 @@ echo "info: installing component 'rustc'" >&2
         );
         let at = place("rust-elsewhere", true, sent);
         at.rust.begin(false, &answer(true), Duration::ZERO).unwrap();
-        let state = settled(&at.rust);
+        let state = settled_at(&at, 0);
         assert!(matches!(&state, RustState::Failed { .. }), "{state:?}");
         assert!(!log_dir.join("args").exists());
         assert!(entries(&at.dir.join("data")).is_empty());
@@ -1291,7 +1459,7 @@ echo "info: installing component 'rustc'" >&2
         at2.rust
             .begin(false, &answer(true), Duration::ZERO)
             .unwrap();
-        let state = settled(&at2.rust);
+        let state = settled_at(&at2, 0);
         assert!(
             matches!(&state, RustState::Failed { sentence } if sentence.contains("larger than it should be")),
             "{state:?}"
@@ -1319,7 +1487,7 @@ echo "info: installing component 'rustc'" >&2
         );
         at.rust.begin(false, &answer(true), Duration::ZERO).unwrap();
         assert_eq!(
-            settled(&at.rust),
+            settled_at(&at, 0),
             RustState::Failed {
                 sentence: "the Rust installer stopped: could not download component".into()
             }
@@ -1357,8 +1525,8 @@ echo "info: installing component 'rustc'" >&2
         assert!(at.rust.begin(true, &answer(true), Duration::ZERO).is_err());
         assert!(at.rust.remove(&answer(true), Duration::ZERO).is_err());
         let began = Instant::now();
-        at.rust.cancel();
-        assert_eq!(settled(&at.rust), RustState::Absent);
+        assert_eq!(at.rust.cancel(), RustCancel::Cancelled);
+        assert_eq!(settled_at(&at, 0), RustState::Absent);
         assert!(
             began.elapsed() < Duration::from_secs(10),
             "the installer was not stopped"
@@ -1387,7 +1555,7 @@ echo "info: installing component 'rustc'" >&2
         );
         assert_eq!(nothing.asked.load(Ordering::SeqCst), 0);
         at.rust.begin(true, &answer(true), Duration::ZERO).unwrap();
-        assert!(matches!(settled(&at.rust), RustState::Installed { .. }));
+        assert!(matches!(settled_at(&at, 1), RustState::Installed { .. }));
         // A no keeps it.
         assert_eq!(
             at.rust.remove(&answer(false), Duration::ZERO),
@@ -1462,7 +1630,7 @@ echo "info: installing component 'rustc'" >&2
             Ok(RustSaid::Yes)
         );
         assert!(!at.rust.declined());
-        assert!(matches!(settled(&at.rust), RustState::Installed { .. }));
+        assert!(matches!(settled_at(&at, 1), RustState::Installed { .. }));
         // Nothing was installed before the yes.
         assert_eq!(at.renewed.load(Ordering::SeqCst), 1);
         std::fs::remove_dir_all(&at.dir).unwrap();
@@ -1488,11 +1656,183 @@ echo "info: installing component 'rustc'" >&2
             Ok(RustSaid::Yes)
         );
         assert_eq!(yes.seen.lock().unwrap().as_slice(), [install_dialog(false)]);
-        assert!(matches!(settled(&at.rust), RustState::Installed { .. }));
+        assert!(matches!(settled_at(&at, 1), RustState::Installed { .. }));
         assert!(at.rust.rustc().is_some());
         assert!(at.told.lock().unwrap().iter().all(|s| !s.confined));
         std::fs::remove_dir_all(&at.dir).unwrap();
         std::fs::remove_dir_all(&log_dir).unwrap();
+    }
+
+    /// A second copy of the app, on the same folders: its cleanup at launch
+    /// leaves what the first is installing, and it neither installs nor
+    /// removes meanwhile; once the first is done, its cleanup runs again.
+    #[test]
+    fn another_copy_of_the_app_leaves_an_install_under_way_alone() {
+        let _turn = turn();
+        let log_dir = super::super::process::tests::scratch("rust-copies-log");
+        let first = place(
+            "rust-copies",
+            true,
+            routes(fake_installer(&log_dir, "exec sleep 30"), None),
+        );
+        first
+            .rust
+            .begin(false, &answer(true), Duration::ZERO)
+            .unwrap();
+        let staging = first.dir.join("data").join(INSTALLING);
+        let until = Instant::now() + Duration::from_secs(30);
+        while !log_dir.join("args").exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(staging.is_dir());
+        let second = Rust::for_tests(
+            first.dir.join("data"),
+            first.dir.join("config"),
+            true,
+            Source::local(1),
+            Arc::new(|_| {}),
+            Arc::new(|| {}),
+        );
+        second.tidy();
+        assert!(
+            staging.is_dir(),
+            "the second copy removed the first's install"
+        );
+        let asked = answer(true);
+        assert_eq!(
+            second.begin(true, &asked, Duration::ZERO),
+            Err(ELSEWHERE.to_string())
+        );
+        assert_eq!(asked.asked.load(Ordering::SeqCst), 0, "asked for nothing");
+        std::fs::create_dir_all(first.dir.join("data").join(INSTALLED)).unwrap();
+        assert_eq!(
+            second.remove(&asked, Duration::ZERO),
+            Err(ELSEWHERE.to_string())
+        );
+        std::fs::remove_dir(first.dir.join("data").join(INSTALLED)).unwrap();
+        assert_eq!(first.rust.cancel(), RustCancel::Cancelled);
+        assert_eq!(settled_at(&first, 0), RustState::Absent);
+        // Left behind by a copy that ended mid-install: cleaned up now.
+        std::fs::create_dir_all(&staging).unwrap();
+        second.tidy();
+        assert!(!staging.exists());
+        std::fs::remove_dir_all(&first.dir).unwrap();
+        std::fs::remove_dir_all(&log_dir).unwrap();
+    }
+
+    /// A removal whose delete failed left `rust-removing/`: asking again
+    /// deletes it before it says there is nothing to remove.
+    #[test]
+    fn remove_finishes_a_removal_that_stopped_halfway() {
+        let _turn = turn();
+        let at = place("rust-leftover", true, Vec::new());
+        let leaving = at.dir.join("data").join(LEAVING);
+        std::fs::create_dir_all(leaving.join("rustup/toolchains")).unwrap();
+        std::fs::write(leaving.join("rustup/toolchains/x"), "x").unwrap();
+        let asked = answer(true);
+        assert_eq!(
+            at.rust.remove(&asked, Duration::ZERO),
+            Ok(RustSaid::Already)
+        );
+        assert_eq!(asked.asked.load(Ordering::SeqCst), 0);
+        assert!(!leaving.exists());
+        std::fs::remove_dir_all(&at.dir).unwrap();
+    }
+
+    /// A cancel and the install's point of no return are decided under one
+    /// lock: before it, the install never commits; after it, the cancel is
+    /// told it is too late.
+    #[test]
+    fn a_cancel_is_bound_to_the_point_of_no_return() {
+        let at = place("rust-commit", true, Vec::new());
+        assert_eq!(at.rust.cancel(), RustCancel::Nothing);
+        let running = |committed: bool| Running {
+            stop: Arc::new(Stop::default()),
+            fraction: 0.5,
+            committed,
+        };
+        at.rust.now().running = Some(running(false));
+        assert_eq!(at.rust.cancel(), RustCancel::Cancelled);
+        assert_eq!(at.rust.commit(), Err(CANCELLED.to_string()));
+        at.rust.now().running = Some(running(false));
+        assert_eq!(at.rust.commit(), Ok(()));
+        assert_eq!(at.rust.cancel(), RustCancel::TooLate);
+        let now = at.rust.now();
+        let stop = &now.running.as_ref().unwrap().stop;
+        assert!(!stop.asked(), "a cancel too late stops nothing");
+        drop(now);
+        assert_eq!(
+            serde_json::to_value(RustCancel::TooLate).unwrap(),
+            "too-late"
+        );
+        std::fs::remove_dir_all(&at.dir).unwrap();
+    }
+
+    /// A server that stops sending mid-download: Cancel ends the install at
+    /// once, not when the network gives up.
+    #[test]
+    fn a_cancel_stops_a_download_that_hangs() {
+        let _turn = turn();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hanging = Arc::new(AtomicBool::new(false));
+        let seen = hanging.clone();
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    match stream.read(&mut byte) {
+                        Ok(1) => head.push(byte[0]),
+                        _ => break,
+                    }
+                }
+                let text = String::from_utf8_lossy(&head).into_owned();
+                if text.contains(".sha256") {
+                    let body = format!("{} *./rustup-init\n", "ab".repeat(32));
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                } else {
+                    // A part of what it promised, then nothing.
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\nsome bytes");
+                    let _ = stream.flush();
+                    seen.store(true, Ordering::SeqCst);
+                    kept.push(stream);
+                }
+            }
+        });
+        let at = place("rust-hang", true, Vec::new());
+        let rust = Rust::for_tests(
+            at.dir.join("data"),
+            at.dir.join("config"),
+            true,
+            Source::local(port),
+            Arc::new(|_| {}),
+            Arc::new(|| {}),
+        );
+        rust.begin(false, &answer(true), Duration::ZERO).unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !hanging.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(matches!(rust.state(), RustState::Installing { .. }));
+        let began = Instant::now();
+        assert_eq!(rust.cancel(), RustCancel::Cancelled);
+        assert_eq!(settled(&rust), RustState::Absent);
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "the download was not stopped: {:?}",
+            began.elapsed()
+        );
+        assert!(entries(&at.dir.join("data")).is_empty());
+        std::fs::remove_dir_all(&at.dir).unwrap();
     }
 
     #[test]
