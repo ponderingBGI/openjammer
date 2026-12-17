@@ -280,7 +280,7 @@ describe('what the screen says about the app’s engine', () => {
         await expect(removeRustFromApp(null)).rejects.toThrow(/desktop app/);
         await expect(cancelRustInstall(null)).rejects.toThrow(/desktop app/);
         const answers: Record<string, unknown> = {
-            core_rust_state: { state: 'absent' },
+            core_rust_state: { state: 'absent', confined: false },
             core_rust_install: 'declined',
             core_rust_install_from_settings: 'yes',
             core_rust_remove: 'no',
@@ -293,12 +293,12 @@ describe('what the screen says about the app’s engine', () => {
             return () => {};
         });
         const bridge = { invoke: invoke as DesktopBridge['invoke'], listen: listen as unknown as DesktopBridge['listen'] };
-        expect(await rustStateFromApp(bridge)).toEqual({ state: 'absent' });
+        expect(await rustStateFromApp(bridge)).toEqual({ state: 'absent', confined: false });
         const seen: RustState[] = [];
         await followRust((state) => seen.push(state), bridge);
         expect(listen).toHaveBeenCalledWith('core-rust-progress', expect.any(Function));
-        heard!({ state: 'installing', fraction: 0.25 });
-        expect(seen).toEqual([{ state: 'installing', fraction: 0.25 }]);
+        heard!({ state: 'installing', fraction: 0.25, confined: true });
+        expect(seen).toEqual([{ state: 'installing', fraction: 0.25, confined: true }]);
         expect(await installRustFromApp(bridge, () => false)!()).toBe('declined');
         expect(invoke).toHaveBeenLastCalledWith('core_rust_install');
         expect(await installRustFromSettings(bridge)).toBe('yes');

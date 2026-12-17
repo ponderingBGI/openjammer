@@ -130,15 +130,16 @@ export function readKindFromApp(bridge: DesktopBridge | null = tauriBridge()): R
 /**
  * The Rust compiler the app installs in its own folder, for nodes the
  * assistant writes in Rust (`RustState` in `src-tauri/src/core_engine/rust.rs`).
- * `unsupported`: Rust nodes are not offered on this system. `failed` says the
- * last install's sentence; nothing of it is left on disk.
+ * `failed` says the last install's sentence; nothing of it is left on disk.
+ * `confined`: whether the engine fences in the compiler on this system (Linux);
+ * on macOS and Windows it does not yet, and the install dialog says so.
  */
-export type RustState =
-    | { state: 'unsupported' }
+export type RustState = (
     | { state: 'absent' }
     | { state: 'installing'; fraction: number }
     | { state: 'installed'; version: string; bytes: number }
-    | { state: 'failed'; sentence: string };
+    | { state: 'failed'; sentence: string }
+) & { confined: boolean };
 
 /**
  * What came of asking to install or remove: `yes` (the person said yes in the

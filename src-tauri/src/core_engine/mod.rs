@@ -497,8 +497,8 @@ fn rust_setup(app: &tauri::App) -> Option<Arc<rust::Rust>> {
     let rust = rust::Rust::new(
         data,
         config,
-        Arc::new(move |state| {
-            let _ = tell_to.emit(rust::EVENT, state);
+        Arc::new(move |shown| {
+            let _ = tell_to.emit(rust::EVENT, shown);
         }),
         Arc::new(move || {
             if let Some(core) = renew_in.try_state::<CoreState>() {
@@ -1025,14 +1025,17 @@ fn rust_of(app: &tauri::AppHandle) -> Result<Arc<rust::Rust>, String> {
 }
 
 /// Whether the Rust compiler for nodes the assistant writes is installed,
-/// being installed, failed, absent, or not offered here; the page asks once
-/// and then follows the `core-rust-progress` event.
+/// being installed, failed or absent, and whether it is fenced in on this
+/// system (`confined`); the page asks once and then follows the
+/// `core-rust-progress` event, which carries the same.
 #[tauri::command]
-pub fn core_rust_state(app: tauri::AppHandle) -> rust::RustState {
+pub fn core_rust_state(app: tauri::AppHandle) -> rust::RustShown {
     match rust_of(&app) {
-        Ok(rust) => rust.state(),
-        Err(_) if !rust::RUST_NODES_HERE => rust::RustState::Unsupported,
-        Err(sentence) => rust::RustState::Failed { sentence },
+        Ok(rust) => rust.shown(),
+        Err(sentence) => rust::RustShown {
+            state: rust::RustState::Failed { sentence },
+            confined: rust::CONFINED,
+        },
     }
 }
 

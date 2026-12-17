@@ -43,11 +43,13 @@ use sha2::{Digest, Sha256};
 
 use super::allow::{self, Ask, Dialog, Heard};
 
-/// Where Rust nodes are offered. Elsewhere the state is
-/// [`RustState::Unsupported`] and an install is refused. Linux confines the
-/// compiler (Landlock and seccomp, `core/oj/src/confine.rs`); macOS and
-/// Windows wait for the owner's answer on confining it there.
-pub const RUST_NODES_HERE: bool = cfg!(target_os = "linux");
+/// Whether the engine fences in the compiler on this system: on Linux
+/// `oj __compile` runs it under Landlock and seccomp
+/// (`core/oj/src/confine.rs`). macOS and Windows offer Rust nodes too, with
+/// the compiler not fenced in yet, and the install dialog says so. On a Linux
+/// kernel before 6.2 the engine finds it cannot fence it in, and says so in
+/// its own words; this is the system's answer, not the kernel's.
+pub const CONFINED: bool = cfg!(target_os = "linux");
 
 /// The Rust installed: the stable release of the day this was written. A
 /// newer one here means the old install is not found and is installed anew.
@@ -111,8 +113,6 @@ fn exe(name: &str) -> String {
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum RustState {
-    /// Rust nodes are not offered on this system ([`RUST_NODES_HERE`]).
-    Unsupported,
     Absent,
     /// `fraction` from 0 to 1, a guess from what is on disk.
     Installing {
@@ -126,6 +126,15 @@ pub enum RustState {
     Failed {
         sentence: String,
     },
+}
+
+/// What the page gets: the state, and whether the compiler is fenced in here
+/// ([`CONFINED`]).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct RustShown {
+    #[serde(flatten)]
+    pub state: RustState,
+    pub confined: bool,
 }
 
 /// What came of asking to install or remove.
@@ -203,8 +212,8 @@ struct Now {
     bytes: Option<u64>,
 }
 
-/// Hears every change of [`RustState`].
-pub type OnChange = Arc<dyn Fn(&RustState) + Send + Sync>;
+/// Hears every change of [`RustState`], as the page gets it.
+pub type OnChange = Arc<dyn Fn(&RustShown) + Send + Sync>;
 /// Starts the engine again with the compiler now there (or gone).
 pub type Renew = Arc<dyn Fn() + Send + Sync>;
 
@@ -214,7 +223,8 @@ pub struct Rust {
     data: PathBuf,
     /// The app's config folder: the remembered no lives in it.
     config: PathBuf,
-    here: bool,
+    /// [`CONFINED`], or a test's.
+    confined: bool,
     source: Source,
     now: Mutex<Now>,
     tell: OnChange,
@@ -222,12 +232,12 @@ pub struct Rust {
 }
 
 impl Rust {
-    /// Rust offered here or not, from a source of the test's.
+    /// The compiler fenced in or not, from a source of the test's.
     #[cfg(test)]
     pub(crate) fn for_tests(
         data: PathBuf,
         config: PathBuf,
-        here: bool,
+        confined: bool,
         source: Source,
         tell: OnChange,
         renew: Renew,
@@ -235,7 +245,7 @@ impl Rust {
         Arc::new(Rust {
             data,
             config,
-            here,
+            confined,
             source,
             now: Mutex::new(Now::default()),
             tell,
@@ -247,7 +257,7 @@ impl Rust {
         Arc::new(Rust {
             data,
             config,
-            here: RUST_NODES_HERE,
+            confined: CONFINED,
             source: Source::official(),
             now: Mutex::new(Now::default()),
             tell,
@@ -267,18 +277,22 @@ impl Rust {
         self.data.join(INSTALLING)
     }
 
-    /// The compiler the engine is given (`OJ_RUSTC`): only where Rust nodes
-    /// are offered, and only once installed.
+    /// The compiler the engine is given (`OJ_RUSTC`), once installed.
     pub fn rustc(&self) -> Option<PathBuf> {
         let host = host()?;
         let rustc = toolchain_rustc(&self.installed_dir(), host);
-        (self.here && rustc.is_file()).then_some(rustc)
+        rustc.is_file().then_some(rustc)
+    }
+
+    /// The state as the page gets it.
+    pub fn shown(&self) -> RustShown {
+        RustShown {
+            state: self.state(),
+            confined: self.confined,
+        }
     }
 
     pub fn state(&self) -> RustState {
-        if !self.here {
-            return RustState::Unsupported;
-        }
         let mut now = self.now();
         if let Some(running) = &now.running {
             return RustState::Installing {
@@ -303,7 +317,7 @@ impl Rust {
     }
 
     fn told(&self) {
-        (self.tell)(&self.state());
+        (self.tell)(&self.shown());
     }
 
     fn declined_file(&self) -> PathBuf {
@@ -336,9 +350,6 @@ impl Rust {
         ask: &dyn Ask,
         quickest: Duration,
     ) -> Result<RustSaid, String> {
-        if !self.here {
-            return Err("Rust nodes are not offered on this system yet".into());
-        }
         if self.now().running.is_some() {
             return Err("Rust is being installed already".into());
         }
@@ -348,7 +359,12 @@ impl Rust {
         if !from_settings && self.declined() {
             return Ok(RustSaid::Declined);
         }
-        match allow::show(&install_dialog(), ask, quickest, "another question is open")? {
+        match allow::show(
+            &install_dialog(self.confined),
+            ask,
+            quickest,
+            "another question is open",
+        )? {
             Heard::Yes => {}
             Heard::Quick => return Ok(RustSaid::No),
             Heard::No => {
@@ -522,15 +538,25 @@ pub(crate) fn toolchain_rustc(folder: &Path, host: &str) -> PathBuf {
         .join(exe("rustc"))
 }
 
-pub fn install_dialog() -> Dialog {
+/// The install's question; where the compiler is not fenced in
+/// ([`CONFINED`]), it says so in one more line.
+pub fn install_dialog(confined: bool) -> Dialog {
+    let mut lines = vec![
+        "For nodes the assistant writes in Rust. About 700 MB, from rust-lang.org.".into(),
+        "Only the app's own folder changes. Remove it in Settings.".into(),
+    ];
+    if !confined {
+        lines.push(NOT_FENCED.into());
+    }
     Dialog {
         title: "Install Rust?".into(),
-        lines: vec![
-            "For nodes the assistant writes in Rust. About 700 MB, from rust-lang.org.".into(),
-            "Only the app's own folder changes. Remove it in Settings.".into(),
-        ],
+        lines,
     }
 }
+
+/// The install dialog's line where the compiler is not fenced in.
+pub const NOT_FENCED: &str =
+    "On this computer the Rust compiler is not fenced in yet: only allow nodes you trust.";
 
 pub fn remove_dialog() -> Dialog {
     Dialog {
@@ -1029,11 +1055,14 @@ echo "info: installing component 'rustc'" >&2
     pub(crate) struct Answer {
         pub yes: bool,
         pub asked: AtomicUsize,
+        /// Every dialog shown, in order.
+        pub seen: Mutex<Vec<Dialog>>,
     }
 
     impl Ask for Answer {
-        fn ask(&self, _dialog: &Dialog) -> bool {
+        fn ask(&self, dialog: &Dialog) -> bool {
             self.asked.fetch_add(1, Ordering::SeqCst);
+            self.seen.lock().unwrap().push(dialog.clone());
             self.yes
         }
     }
@@ -1042,17 +1071,18 @@ echo "info: installing component 'rustc'" >&2
         Answer {
             yes,
             asked: AtomicUsize::new(0),
+            seen: Mutex::new(Vec::new()),
         }
     }
 
     pub(crate) struct Place {
         pub dir: PathBuf,
         pub rust: Arc<Rust>,
-        pub told: Arc<Mutex<Vec<RustState>>>,
+        pub told: Arc<Mutex<Vec<RustShown>>>,
         pub renewed: Arc<AtomicUsize>,
     }
 
-    pub(crate) fn place(name: &str, here: bool, routes: Vec<Route>) -> Place {
+    pub(crate) fn place(name: &str, confined: bool, routes: Vec<Route>) -> Place {
         let dir = super::super::process::tests::scratch(name);
         let port = serve(routes);
         let told = Arc::new(Mutex::new(Vec::new()));
@@ -1061,9 +1091,9 @@ echo "info: installing component 'rustc'" >&2
         let rust = Rust::for_tests(
             dir.join("data"),
             dir.join("config"),
-            here,
+            confined,
             Source::local(port),
-            Arc::new(move |state: &RustState| t.lock().unwrap().push(state.clone())),
+            Arc::new(move |shown: &RustShown| t.lock().unwrap().push(shown.clone())),
             Arc::new(move || {
                 r.fetch_add(1, Ordering::SeqCst);
             }),
@@ -1165,7 +1195,13 @@ echo "info: installing component 'rustc'" >&2
             );
         }
         // The page heard it go, and the engine was started again once.
-        let told = at.told.lock().unwrap().clone();
+        let told: Vec<RustState> = at
+            .told
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.state.clone())
+            .collect();
         assert!(matches!(told.first(), Some(RustState::Installing { .. })));
         assert_eq!(told.last(), Some(&state));
         assert_eq!(at.renewed.load(Ordering::SeqCst), 1);
@@ -1373,7 +1409,10 @@ echo "info: installing component 'rustc'" >&2
         assert_eq!(at.rust.rustc(), None);
         assert!(entries(&at.dir.join("data")).is_empty());
         assert_eq!(at.renewed.load(Ordering::SeqCst), renewed + 1);
-        assert_eq!(at.told.lock().unwrap().last(), Some(&RustState::Absent));
+        assert_eq!(
+            at.told.lock().unwrap().last().map(|s| &s.state),
+            Some(&RustState::Absent)
+        );
         // Removed by the person: the assistant does not offer it again unasked.
         assert!(at.rust.declined());
         std::fs::remove_dir_all(&at.dir).unwrap();
@@ -1431,33 +1470,41 @@ echo "info: installing component 'rustc'" >&2
     }
 
     #[test]
-    fn where_rust_nodes_are_not_offered_nothing_is_installed_or_given() {
+    fn where_the_compiler_is_not_fenced_in_the_dialog_says_so_and_rust_installs() {
         let _turn = turn();
-        let log_dir = super::super::process::tests::scratch("rust-elsewhere-os-log");
+        let log_dir = super::super::process::tests::scratch("rust-unfenced-log");
         let at = place(
-            "rust-unsupported",
+            "rust-unfenced",
             false,
             routes(fake_installer(&log_dir, "exit 0"), None),
         );
-        assert_eq!(at.rust.state(), RustState::Unsupported);
-        let yes = answer(true);
-        assert!(at.rust.begin(true, &yes, Duration::ZERO).is_err());
-        assert_eq!(yes.asked.load(Ordering::SeqCst), 0);
-        // A toolchain put there by hand is not given to the engine either.
-        let rustc = toolchain_rustc(&at.dir.join("data/rust"), host_now());
-        std::fs::create_dir_all(rustc.parent().unwrap()).unwrap();
-        std::fs::write(&rustc, "").unwrap();
-        assert_eq!(at.rust.rustc(), None);
         assert_eq!(
-            serde_json::to_value(at.rust.state()).unwrap(),
-            serde_json::json!({ "state": "unsupported" })
+            serde_json::to_value(at.rust.shown()).unwrap(),
+            serde_json::json!({ "state": "absent", "confined": false })
         );
+        let yes = answer(true);
+        assert_eq!(
+            at.rust.begin(false, &yes, Duration::ZERO),
+            Ok(RustSaid::Yes)
+        );
+        assert_eq!(yes.seen.lock().unwrap().as_slice(), [install_dialog(false)]);
+        assert!(matches!(settled(&at.rust), RustState::Installed { .. }));
+        assert!(at.rust.rustc().is_some());
+        assert!(at.told.lock().unwrap().iter().all(|s| !s.confined));
         std::fs::remove_dir_all(&at.dir).unwrap();
         std::fs::remove_dir_all(&log_dir).unwrap();
     }
 
     #[test]
     fn the_state_is_said_as_the_page_reads_it() {
+        assert_eq!(
+            serde_json::to_value(RustShown {
+                state: RustState::Installing { fraction: 0.5 },
+                confined: true
+            })
+            .unwrap(),
+            serde_json::json!({ "state": "installing", "fraction": 0.5, "confined": true })
+        );
         assert_eq!(
             serde_json::to_value(RustState::Installing { fraction: 0.5 }).unwrap(),
             serde_json::json!({ "state": "installing", "fraction": 0.5 })
@@ -1514,7 +1561,7 @@ echo "info: installing component 'rustc'" >&2
 
     #[test]
     fn the_dialog_says_the_owners_words() {
-        let words = install_dialog();
+        let words = install_dialog(true);
         assert_eq!(words.title, "Install Rust?");
         assert_eq!(
             words.lines,
@@ -1523,5 +1570,15 @@ echo "info: installing component 'rustc'" >&2
                 "Only the app's own folder changes. Remove it in Settings."
             ]
         );
+        // Where the compiler is not fenced in, one short line more says so.
+        let unfenced = install_dialog(false);
+        assert_eq!(unfenced.title, words.title);
+        assert_eq!(unfenced.lines[..2], words.lines[..]);
+        assert_eq!(
+            unfenced.lines[2..],
+            ["On this computer the Rust compiler is not fenced in yet: only allow nodes you trust."]
+        );
+        // Linux fences it in; macOS and Windows do not yet.
+        assert_eq!(CONFINED, cfg!(target_os = "linux"));
     }
 }
