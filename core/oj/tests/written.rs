@@ -70,7 +70,14 @@ impl Place {
         let file = self.write("patch.oj", patch);
         let wav = self.path("out.wav");
         let (ok, said) = self.oj(&[
-            "render", &file, "--seconds", seconds, "--out", &wav, "--rate", rate,
+            "render",
+            &file,
+            "--seconds",
+            seconds,
+            "--out",
+            &wav,
+            "--rate",
+            rate,
         ]);
         assert!(ok, "{said}");
         let bytes = std::fs::read(&wav).unwrap();
