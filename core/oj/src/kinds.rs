@@ -331,8 +331,7 @@ pub(crate) fn key_now(found: &Found) -> Result<Option<[u8; 32]>, String> {
     if found.spec.patch.is_some() || !found.spec.worker.is_empty() || found.module.is_some() {
         return Ok(None);
     }
-    let path = dir.join(found.body());
-    let source = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let source = found.source(dir)?;
     Ok(Some(build_key(&found.manifest, &source, &found.wrapper())))
 }
 
@@ -400,10 +399,12 @@ pub struct Found {
     inner: Option<String>,
     /// For a frozen kind, its built module as it was read: what runs.
     module: Option<Vec<u8>>,
-    /// Its `kind.rs` as it was read when it was held (see
+    /// Its source as it was read when it was held (see
     /// [`Library::hold_sources`]): what it is built from then, whatever
-    /// the file holds by the time it is.
-    source: Option<std::sync::Arc<str>>,
+    /// the file holds by the time it is. For a written kind whose file
+    /// could not be read then, the error of that reading: the held copy
+    /// never reads the file again.
+    source: Option<Result<std::sync::Arc<str>, String>>,
     /// Whether it was found among the frozen kinds of a patch.
     frozen: bool,
     /// Whether its source is a `kind.sig`, which `oj` compiles itself.
@@ -479,16 +480,19 @@ impl Found {
         }
     }
 
-    /// The text of its source: the one held, else the file's now.
+    /// The text of its source: the one held (or the error of reading it),
+    /// else the file's now.
     fn source(&self, dir: &Path) -> Result<String, String> {
         match &self.source {
-            Some(held) => Ok(held.to_string()),
-            None => {
-                let path = dir.join(self.body());
-                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
-            }
+            Some(held) => held.as_deref().map(str::to_string).map_err(Clone::clone),
+            None => read_source(&dir.join(self.body())),
         }
     }
+}
+
+/// The text of a kind's source file now.
+fn read_source(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Every kind visible from a set of folders. A clone keeps the kinds as
@@ -809,9 +813,11 @@ impl Library {
             .collect()
     }
 
-    /// Read the `kind.rs` of each of `ids` that is built from one, and
-    /// build it from that text from now on, whatever the file holds later.
-    /// A kind whose file cannot be read is left to fail when it is built.
+    /// Read the source of each of `ids` that is built from one, and build
+    /// it from that text from now on, whatever the file holds later. A
+    /// written kind whose file cannot be read keeps that error: it is never
+    /// named, checked or built from a later reading. Any other kind whose
+    /// file cannot be read is left to fail when it is built.
     pub fn hold_sources<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
         for id in ids {
             let Some(found) = self.kinds.get_mut(id) else {
@@ -819,8 +825,10 @@ impl Library {
             };
             let code = found.spec.patch.is_none() && found.spec.worker.is_empty();
             if let (Some(dir), true, None) = (&found.dir, code, &found.source) {
-                if let Ok(text) = std::fs::read_to_string(dir.join(found.body())) {
-                    found.source = Some(text.into());
+                match read_source(&dir.join(found.body())) {
+                    Ok(text) => found.source = Some(Ok(text.into())),
+                    Err(e) if found.written() => found.source = Some(Err(e)),
+                    Err(_) => {}
                 }
             }
         }
@@ -1641,6 +1649,41 @@ mod tests {
         assert_eq!(held.kinds["made.once"].source(&dir).unwrap(), "v = 1\n");
         assert_eq!(library.kinds["made.once"].source(&dir).unwrap(), "v = 2\n");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_written_kind_whose_kind_sig_could_not_be_read_when_held_never_runs_a_later_reading() {
+        let root = std::env::temp_dir().join(format!("oj-written-unread-{}", std::process::id()));
+        let dir = root.join("made.unread");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("kind.oj"), "kind made.unread\nout v value\n").unwrap();
+        std::fs::write(dir.join("README.md"), "A kind for the tests.\n").unwrap();
+        std::fs::write(dir.join("kind.sig"), "v = 1\n").unwrap();
+        let library = Library::discover(std::slice::from_ref(&root));
+        // The file is gone when the prepare reads it, and back after.
+        std::fs::remove_file(dir.join("kind.sig")).unwrap();
+        let held = library.held_written(&["made.unread".to_string()]);
+        std::fs::write(dir.join("kind.sig"), "v = 1\n").unwrap();
+        let first = held.identity("made.unread").unwrap_err();
+        let again = held.identity("made.unread").unwrap_err();
+        let source = held.kinds["made.unread"].source(&dir).unwrap_err();
+        let key = key_now(&held.kinds["made.unread"]).unwrap_err();
+        let built = held.wasm_with("made.unread", || false);
+        let now = library.identity("made.unread");
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(first.contains("kind.sig"), "{first}");
+        assert_eq!(again, first, "the same error every time");
+        assert_eq!(source, first);
+        assert_eq!(key, first);
+        assert_eq!(
+            built.err().as_deref(),
+            Some(first.as_str()),
+            "never a module"
+        );
+        assert!(
+            now.is_ok(),
+            "the library itself reads the file as it is now"
+        );
     }
 
     #[test]
