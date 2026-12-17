@@ -27,7 +27,7 @@ const EXAMPLES = [...EXTENSION.matchAll(/\{ what: '([^']+)', name: '([^']+)', po
 
 describe('write_node\'s examples', () => {
     it('are there, and the description gives every one', () => {
-        expect(EXAMPLES.map((e) => e.what)).toEqual(['an effect', 'an instrument']);
+        expect(EXAMPLES.map((e) => e.what)).toEqual(['an effect', 'an instrument', 'a loop']);
         expect(EXTENSION).toContain('...WRITE_NODE_EXAMPLES.map(');
         expect(EXTENSION).toContain('description: WRITE_NODE_DESCRIPTION,');
     });

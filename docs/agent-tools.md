@@ -237,9 +237,11 @@ answered by the run of its own call. What changes shape:
   `write_node { name, ports, source }` writes the kind `made.<name>` beside the
   patch: `ports` is its `kind.oj` (one port a line; the `kind` line is the
   tool's), `source` its `kind.sig`, the small signal language `oj` compiles
-  itself (`core/SKILL.md`, `core/README.md`, "A kind written in kind.sig"; the
-  tool's description teaches it with two examples, and a test compiles and
-  plays both with the real `oj`). It writes through the app's
+  itself (`core/SKILL.md`, `core/README.md`, "A kind written in kind.sig" and
+  its "Loops and tables": `const`, `var`, `table(N)` with `t[i]`, loops
+  `for i in 0..N { }` whose bounds are known when compiled, and `once { }`;
+  the tool's description teaches it with three examples, one a loop, and a
+  test compiles and plays each with the real `oj`). It writes through the app's
   `core_write_kind` only (the page names no path and starts nothing), then
   reads the engine's `kinds` until the answer is about the version it wrote
   (its `"texts"`, the SHA-256 of the two texts, matches theirs) and takes the

@@ -3260,6 +3260,13 @@ mod tests {
         let on = [0x4090_4500, 0xffff_0000, 0];
         let out = blip.block(&[Given::Events(vec![(0, on)])], 256);
         assert!(out[0].iter().any(|s| s.abs() > 0.1));
+        let mut organ = node(
+            "kind made.organ\nin notes event note\nout audio stream\n",
+            &program("made.organ"),
+        );
+        let out = organ.block(&[Given::Events(vec![(0, on)])], 256);
+        assert!(out[0].iter().any(|s| s.abs() > 0.1));
+        assert!(out[0].iter().all(|s| s.abs() < 1.0));
     }
 
     /// Where and why a program is refused.
