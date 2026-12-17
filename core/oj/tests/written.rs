@@ -419,8 +419,8 @@ fn a_written_kind_is_pinned_frozen_and_built_for_a_page_like_any_kind() {
     assert_eq!(place.render(&text, "0.05"), pinned);
     std::fs::remove_file(place.path("patch.oj.pins")).unwrap();
 
-    // Frozen, it keeps its kind.sig and its module; the module is what runs,
-    // and is a version of its own, to be allowed as one.
+    // Frozen, it keeps its kind.sig and its module, a version of its own to
+    // be allowed as one; what runs is compiled from the kind.sig.
     let (ok, said) = place.oj(&["freeze", &patch]);
     assert!(ok, "{said}");
     let frozen = place.path("patch.oj.frozen/made.tone");
@@ -935,4 +935,108 @@ fn a_build_for_a_page_takes_away_the_module_of_a_kind_it_withholds() {
     std::fs::create_dir_all(place.path("page/made.tone.wasm/inside")).unwrap();
     let (ok, said) = build();
     assert!(!ok && said.contains("made.tone.wasm"), "{said}");
+}
+
+/// What `oj` compiles from `body` as `made.tone`, in a folder of its own:
+/// the name of its file in the cache and its bytes.
+fn compiled_tone(name: &str, body: &str) -> (String, Vec<u8>) {
+    let place = Place::new(name);
+    place.kind("made.tone", TONE, "kind.sig", body);
+    let patch = place.write(
+        "patch.oj",
+        "node a made.tone\nnode out audio.out\nwire a.audio -> out.audio\n",
+    );
+    let (ok, said) = place.oj(&["build", &patch]);
+    assert!(ok, "{said}");
+    let mut cached = std::fs::read_dir(place.path("kinds/.cache")).unwrap();
+    let file = cached.next().unwrap().unwrap();
+    assert!(cached.next().is_none());
+    let name = file.file_name().to_string_lossy().into_owned();
+    (name, std::fs::read(file.path()).unwrap())
+}
+
+const TONE_PATCH: &str = "node a made.tone\nnode out audio.out\nwire a.audio -> out.audio\n";
+
+/// A module planted in the cache, under the name the allowed version's
+/// build takes, never runs for a written kind: `oj` compiles the kind.sig
+/// and puts its own module there. Once it did, the cache serves later runs.
+#[test]
+fn a_written_kind_runs_what_oj_compiled_not_a_module_planted_in_its_cache() {
+    let (name, own) = compiled_tone("plant-own", "audio = sine(freq) * level\n");
+    let (_, planted) = compiled_tone("plant-other", "audio = sine(freq * 2) * level\n");
+    assert_ne!(own, planted);
+
+    let place = Place::new("planted");
+    place.kind(
+        "made.tone",
+        TONE,
+        "kind.sig",
+        "audio = sine(freq) * level\n",
+    );
+    let cached = place.write(&format!("kinds/.cache/{name}"), "");
+    std::fs::write(&cached, &planted).unwrap();
+    let patch = place.write("patch.oj", TONE_PATCH);
+    place.grant("made.tone");
+    let heard = place.render(TONE_PATCH, "0.05");
+
+    // The source's sound: a reference compiled and run in a folder of its own.
+    let reference = Place::new("plant-ref");
+    reference.kind(
+        "made.tone",
+        TONE,
+        "kind.sig",
+        "audio = sine(freq) * level\n",
+    );
+    reference.write("patch.oj", TONE_PATCH);
+    reference.grant("made.tone");
+    let wanted = reference.render(TONE_PATCH, "0.05");
+    assert!(worst(&heard, &wanted) < 1e-6, "the planted module ran");
+    assert_eq!(std::fs::read(&cached).unwrap(), own);
+
+    // Compiled once here, it is taken from the cache.
+    let (ok, said) = place.oj(&["build", &patch]);
+    assert!(ok && said.contains("up to date"), "{said}");
+}
+
+/// A frozen written kind keeps its kind.wasm, but what runs is compiled
+/// from its kind.sig: a module put in its place does not run, even under a
+/// grant of that frozen folder.
+#[test]
+fn a_frozen_written_kind_runs_its_kind_sig_not_the_module_beside_it() {
+    let (_, planted) = compiled_tone("frozen-other", "audio = sine(freq * 2) * level\n");
+    let place = Place::new("frozen-plant");
+    place.kind(
+        "made.tone",
+        TONE,
+        "kind.sig",
+        "audio = sine(freq) * level\n",
+    );
+    let patch = place.write("patch.oj", TONE_PATCH);
+    place.grant("made.tone");
+    let wanted = place.render(TONE_PATCH, "0.05");
+    let (ok, said) = place.oj(&["freeze", &patch]);
+    assert!(ok, "{said}");
+    // Whoever ships the frozen folder ships its pins too.
+    std::fs::write(place.path("patch.oj.frozen/made.tone/kind.wasm"), &planted).unwrap();
+    let (ok, said) = place.oj(&["pin", &patch]);
+    assert!(ok, "{said}");
+    place.grant("made.tone");
+    let heard = place.render(TONE_PATCH, "0.05");
+    assert!(worst(&heard, &wanted) < 1e-6, "the frozen module ran");
+}
+
+/// A build for a page whose allowed written kind does not compile leaves
+/// no module of it in the folder, whatever was there before.
+#[test]
+fn a_build_for_a_page_leaves_no_module_of_a_written_kind_that_did_not_compile() {
+    let (_, planted) = compiled_tone("page-other", "audio = sine(freq * 2) * level\n");
+    let place = Place::new("page-plant");
+    place.kind("made.tone", TONE, "kind.sig", "audio = sine(freq) *\n");
+    let patch = place.write("patch.oj", TONE_PATCH);
+    place.grant("made.tone");
+    let module = place.write("page/made.tone.wasm", "");
+    std::fs::write(&module, &planted).unwrap();
+    let (ok, said) = place.oj(&["build", &patch, "--out", &place.path("page")]);
+    assert!(!ok && said.contains("did not compile"), "{said}");
+    assert!(!Path::new(&module).exists(), "{said}");
 }

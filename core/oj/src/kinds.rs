@@ -969,6 +969,10 @@ impl Library {
         let Some(prebuilt) = &self.prebuilt else {
             return Ahead::Not("no modules built ahead of time are looked for".into());
         };
+        // A written kind runs only what `oj` compiled from it here.
+        if found.written() {
+            return Ahead::Not("it is a written kind, which oj compiles itself".into());
+        }
         // Only the shipped kinds are built ahead, and a kind of the same
         // name in any other folder is not theirs to run.
         if !found
@@ -1050,7 +1054,12 @@ impl Library {
                 "kind '{id}' changed after its pin was checked: it is not built"
             ));
         }
-        if let Some(module) = &found.module {
+        // A written kind runs only what `oj` compiled from the version that
+        // was allowed: a module that came with its folder (a frozen one, or
+        // one built ahead of time) is never taken for it, and one in the
+        // cache only when this computer's record says it built it from this
+        // version. Its kind.sig is compiled again otherwise, which is quick.
+        if let (Some(module), false) = (&found.module, found.written()) {
             return Ok((module.clone(), Duration::ZERO));
         }
         let wrapper = found.wrapper();
@@ -1063,9 +1072,10 @@ impl Library {
         let module = cache.join(format!("{id}.{hash:016x}.wasm"));
         if let Ok(bytes) = std::fs::read(&module) {
             // A module that lies in the cache came from somewhere. For a
-            // kind that is held to a version, only one this computer built
-            // from that version is taken; any other is built again.
-            if held.is_none() || built_here(&version, &bytes) {
+            // kind that is held to a version, and for a written kind, only
+            // one this computer built from that version is taken; any other
+            // is built again and replaced.
+            if (held.is_none() && !found.written()) || built_here(&version, &bytes) {
                 return Ok((bytes, Duration::ZERO));
             }
         }

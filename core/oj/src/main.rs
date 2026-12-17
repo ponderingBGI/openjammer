@@ -1870,9 +1870,11 @@ fn build(patch: Option<&Path>, args: &Args) -> Outcome {
             }
             Ok((bytes, took))
         });
-        if withheld {
+        if withheld || (found.written() && built.is_err()) {
             // A module an earlier build left in the folder goes too, also
-            // when this version does not compile: a page runs what is there.
+            // when this version does not compile: a page runs what is there,
+            // and for a written kind only what `oj` compiled from the version
+            // allowed may be there.
             if let Some(dir) = &args.out {
                 let file = dir.join(format!("{id}.wasm"));
                 match std::fs::remove_file(&file) {
