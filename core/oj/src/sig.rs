@@ -792,6 +792,95 @@ const COST_TURNS: u64 = 24;
 const COST_EXP: u64 = 57;
 const COST_TANH: u64 = 18 + COST_EXP;
 
+/// Past this quotient a remainder is 0: see [`fold::remainder`].
+const REM_LIMIT: f64 = (1u64 << 29) as f64;
+
+/// What the operators give when a program runs, worked out in Rust: a const
+/// is folded with these, so it is the number its expression gives at a
+/// sample, bit for bit. Each is the wasm instruction [`Gen::expr`] emits
+/// for it, and IEEE: `+ - * /` and comparisons are Rust's own; `%`, `min`
+/// and `max` are written out, as Rust's differ from wasm's.
+mod fold {
+    use super::REM_LIMIT;
+
+    /// The binary operators of kind.sig.
+    pub const BINARY: &[&str] = &["+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!="];
+
+    pub fn binary(op: &str, a: f32, b: f32) -> f32 {
+        let truth = |t: bool| if t { 1.0 } else { 0.0 };
+        match op {
+            "+" => a + b,
+            "-" => a - b,
+            "*" => a * b,
+            "/" => a / b,
+            "%" => remainder(a, b),
+            "<" => truth(a < b),
+            ">" => truth(a > b),
+            "<=" => truth(a <= b),
+            ">=" => truth(a >= b),
+            "==" => truth(a == b),
+            _ => truth(a != b),
+        }
+    }
+
+    /// `a - b * trunc(a / b)` in 64 bits, as the program does it: 0 when
+    /// the quotient is 2^29 or more (or not a number, as for `a % 0`) and
+    /// when what is left is not less than `b`.
+    pub fn remainder(a: f32, b: f32) -> f32 {
+        let (x, y) = (a as f64, b as f64);
+        let q = x / y;
+        let r = x - q.trunc() * y;
+        let kept = r.abs() < y.abs() && q.abs() < REM_LIMIT;
+        (if kept { r } else { 0.0 }) as f32
+    }
+
+    /// wasm's `f32.min`: not a number if either is, and -0 below 0.
+    pub fn min(a: f32, b: f32) -> f32 {
+        if a.is_nan() || b.is_nan() {
+            f32::NAN
+        } else if a == b {
+            if a.is_sign_negative() {
+                a
+            } else {
+                b
+            }
+        } else if a < b {
+            a
+        } else {
+            b
+        }
+    }
+
+    /// wasm's `f32.max`: not a number if either is, and 0 above -0.
+    pub fn max(a: f32, b: f32) -> f32 {
+        if a.is_nan() || b.is_nan() {
+            f32::NAN
+        } else if a == b {
+            if a.is_sign_positive() {
+                a
+            } else {
+                b
+            }
+        } else if a > b {
+            a
+        } else {
+            b
+        }
+    }
+
+    pub fn neg(a: f32) -> f32 {
+        -a
+    }
+
+    pub fn floor(a: f32) -> f32 {
+        a.floor()
+    }
+
+    pub fn abs(a: f32) -> f32 {
+        a.abs()
+    }
+}
+
 /// The stateful calls: each keeps a state of its own for the place it is
 /// called from, so none is called inside a loop or a `once` block.
 const STATEFUL: &[&str] = &[
@@ -1362,9 +1451,20 @@ impl<'a> Gen<'a> {
     }
 
     /// The value of `node`, worked out now: numbers, consts, `pi`, `tau`,
-    /// arithmetic on them, and `min max floor abs`. `what` is what it is,
-    /// for a refusal.
+    /// arithmetic on them, and `min max floor abs`, each as a running
+    /// program works it out ([`fold`]), so a const is the number its
+    /// expression gives at a sample. Only the result must be finite: a part
+    /// that is not (`min(1 / 0, 5)`) gives what it gives at a sample too.
+    /// `what` is what it is, for a refusal.
     fn const_value(&self, node: &Node, what: &str) -> Result<f32, Error> {
+        let v = self.folded(node, what)?;
+        if !v.is_finite() {
+            return fail(node.pos, format!("{what} works out as {v}, not a number"));
+        }
+        Ok(v)
+    }
+
+    fn folded(&self, node: &Node, what: &str) -> Result<f32, Error> {
         let not = |n: &str| {
             fail(
                 node.pos,
@@ -1374,7 +1474,7 @@ impl<'a> Gen<'a> {
                 ),
             )
         };
-        let v = match &node.expr {
+        Ok(match &node.expr {
             Expr::Num(v) => *v,
             Expr::Name(name) => match (self.names.get(name.as_str()), name.as_str()) {
                 (Some(Var::Const(v)), _) => *v,
@@ -1382,25 +1482,8 @@ impl<'a> Gen<'a> {
                 (None, "tau") => std::f32::consts::TAU,
                 _ => return not(&format!("'{name}'")),
             },
-            Expr::Neg(inner) => -self.const_value(inner, what)?,
-            Expr::Bin(op, a, b) => {
-                let (a, b) = (self.const_value(a, what)?, self.const_value(b, what)?);
-                let truth = |t: bool| if t { 1.0 } else { 0.0 };
-                match *op {
-                    "+" => a + b,
-                    "-" => a - b,
-                    "*" => a * b,
-                    "/" => a / b,
-                    "%" if b == 0.0 => 0.0,
-                    "%" => a % b,
-                    "<" => truth(a < b),
-                    ">" => truth(a > b),
-                    "<=" => truth(a <= b),
-                    ">=" => truth(a >= b),
-                    "==" => truth(a == b),
-                    _ => truth(a != b),
-                }
-            }
+            Expr::Neg(inner) => fold::neg(self.folded(inner, what)?),
+            Expr::Bin(op, a, b) => fold::binary(op, self.folded(a, what)?, self.folded(b, what)?),
             Expr::Call(name, args) if matches!(name.as_str(), "min" | "max" | "floor" | "abs") => {
                 let wants = if matches!(name.as_str(), "min" | "max") {
                     2
@@ -1408,21 +1491,17 @@ impl<'a> Gen<'a> {
                     1
                 };
                 self.arity(name, args, node.pos, wants, wants)?;
-                let a = self.const_value(&args[0], what)?;
+                let a = self.folded(&args[0], what)?;
                 match name.as_str() {
-                    "min" => a.min(self.const_value(&args[1], what)?),
-                    "max" => a.max(self.const_value(&args[1], what)?),
-                    "floor" => a.floor(),
-                    _ => a.abs(),
+                    "min" => fold::min(a, self.folded(&args[1], what)?),
+                    "max" => fold::max(a, self.folded(&args[1], what)?),
+                    "floor" => fold::floor(a),
+                    _ => fold::abs(a),
                 }
             }
             Expr::Call(name, _) => return not(&format!("{name}(...)")),
             Expr::Index(name, _) => return not(&format!("{name}[...]")),
-        };
-        if !v.is_finite() {
-            return fail(node.pos, format!("{what} works out as {v}, not a number"));
-        }
-        Ok(v)
+        })
     }
 
     /// Code that leaves the address of the place `index` of the table
@@ -1803,7 +1882,7 @@ impl<'a> Gen<'a> {
                         I::F64Lt,
                         I::LocalGet(q),
                         I::F64Abs,
-                        I::F64Const(((1u64 << 29) as f64).into()),
+                        I::F64Const(REM_LIMIT.into()),
                         I::F64Lt,
                         I::I32And,
                         I::Select,
@@ -3138,6 +3217,129 @@ mod tests {
         let a = (1u32 << 29) as f32 - 64.0;
         assert_eq!(at(a + 1.0, 1.0), 0.0);
         assert_eq!(at(a * 3.0 + 2.0, 3.0), 2.0);
+    }
+
+    /// Numbers at the edges of what the operators do: signed zeros, tiny
+    /// numbers, quotients at the remainder's limit, the largest numbers,
+    /// infinities and what is not a number.
+    const EDGES: &[f32] = &[
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        3.0,
+        -3.0,
+        7.0,
+        0.1,
+        2.5,
+        -2.5,
+        1e-45,
+        1e-40,
+        1.175_494_4e-38,
+        536_870_911.0,
+        536_870_912.0,
+        2_000_000_000.0,
+        2_147_483_648.0,
+        2.970_135_9e16,
+        1e30,
+        3e38,
+        f32::MAX,
+        -f32::MAX,
+        std::f32::consts::PI,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+    ];
+
+    /// The same number, bit for bit; what is not a number, as any such.
+    fn same(a: f32, b: f32) -> bool {
+        a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+    }
+
+    #[test]
+    fn the_folded_operators_give_what_the_program_gives_bit_for_bit() {
+        let manifest = "kind made.ops\nin a value\nin b value\nout r value\n";
+        let calls: &[(&str, fn(f32, f32) -> f32)] = &[
+            ("min(a, b)", fold::min),
+            ("max(a, b)", fold::max),
+            ("-a", |a, _| fold::neg(a)),
+            ("floor(a)", |a, _| fold::floor(a)),
+            ("abs(a)", |a, _| fold::abs(a)),
+        ];
+        let binary = fold::BINARY.iter().map(|op| (format!("a {op} b"), None));
+        let calls = calls.iter().map(|(s, f)| (s.to_string(), Some(*f)));
+        for (expr, call) in binary.chain(calls) {
+            let mut node = node(manifest, &format!("r = {expr}\n"));
+            for &a in EDGES {
+                for &b in EDGES {
+                    let ran = node.block(&[Given::Value(a), Given::Value(b)], 1)[0][0];
+                    let folded = match call {
+                        Some(f) => f(a, b),
+                        None => fold::binary(&expr[2..expr.len() - 2], a, b),
+                    };
+                    assert!(
+                        same(ran, folded),
+                        "{expr} for a = {a:?}, b = {b:?}: the program gives {ran:?}, folded {folded:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_const_is_the_number_its_expression_gives_at_a_sample() {
+        let manifest = "kind made.c\nout r value\n";
+        let at_a_sample = |e: &str| node(manifest, &format!("r = {e}\n")).block(&[], 1)[0][0];
+        let as_const =
+            |e: &str| node(manifest, &format!("const C = {e}\nr = C\n")).block(&[], 1)[0][0];
+        let exprs = [
+            "2000000000 % 3",
+            "2147483648 % 3",
+            "-2147483648 % 3",
+            "29701359000000000 % 13",
+            "536870911 % 1",
+            "1610612735 % 3",
+            "7 % 3",
+            "-7 % 3",
+            "7 % -3",
+            "5.5 % -2",
+            "0.75 % 0.25",
+            "1 % 0.00000000000000000000000000000000000000001",
+            "3 % 0",
+            "-0 % 3",
+            "1 / 3",
+            "0.1 + 0.2",
+            "0.1 * 3",
+            "16777216 + 1",
+            "min(0, -0)",
+            "max(-0, 0)",
+            "max(1 / min(0, -0), -5)",
+            "min(1 / max(-0, 0), 5)",
+            "min(1 / 0, 5)",
+            "max(-1 / 0, -5)",
+            "1 / 0 > 3",
+            "(0 / 0 == 0 / 0) + 2",
+            "(0 / 0 != 0 / 0) + 2",
+            "(min(0 / 0, 1) == min(0 / 0, 1)) + 3",
+            "(max(1, 0 / 0) != max(1, 0 / 0)) + 3",
+            "floor(-2.5) + abs(-3) * pi",
+            "300000000000000000000000000000000000000 * 10 * 0 + 1 < 2",
+            "-(2.5 % 1)",
+        ];
+        for e in exprs {
+            let (ran, folded) = (at_a_sample(e), as_const(e));
+            assert!(
+                same(ran, folded),
+                "{e}: the program gives {ran:?}, the const {folded:?}"
+            );
+        }
+        // What is not a finite number is refused as a const.
+        for e in ["1 / 0", "0 / 0", "min(0 / 0, 1)", "3e38 * 10"] {
+            let spec = oj_core::parse_kind(manifest).unwrap();
+            let refused = compile(&spec, manifest, &format!("const C = {e}\nr = C\n")).unwrap_err();
+            assert!(refused.contains("not a number"), "{e}: {refused}");
+            assert!(!at_a_sample(e).is_finite());
+        }
     }
 
     #[test]
