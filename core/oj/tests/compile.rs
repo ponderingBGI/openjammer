@@ -163,3 +163,29 @@ fn a_named_compiler_that_is_missing_or_does_not_run_is_said_never_replaced() {
         }
     );
 }
+
+/// The toolchain is the one `OJ_RUSTC` resolves to (`--print sysroot`), and
+/// its compiler runs through the confined helper, inside the memory limit:
+/// a compiler that runs out of it is said in one sentence.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_named_compilers_toolchain_builds_and_running_out_of_memory_is_said() {
+    let place = Place::new("toolchain");
+    let patch = with_kind(&place);
+    let toolchain = place.path("toolchain");
+    let rustc = place.script(
+        "toolchain/bin/rustc",
+        &format!(
+            "case \"$1\" in\n  --print) echo '{toolchain}' ;;\n  -V) echo 'rustc 1.0.0 (a test)' ;;\n  \
+             *) [ \"$(ulimit -v)\" = {} ] && echo 'memory allocation of 4294967296 bytes failed' >&2; exit 134 ;;\nesac\n",
+            4096 * 1024
+        ),
+    );
+    let none = place.path("nowhere");
+    let (ok, said) = place.oj(&["build", &patch], &[("PATH", &none), ("OJ_RUSTC", &rustc)]);
+    assert!(!ok, "{said}");
+    assert!(
+        said.contains("kind 'test.dc' did not compile in the 4096 MiB a build may use"),
+        "{said}"
+    );
+}

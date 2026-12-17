@@ -1353,16 +1353,16 @@ impl Library {
         // With a helper the compiler runs confined (see `confine.rs`).
         // Without one it is the compiler `OJ_RUSTC` names, or the `rustc`
         // on the path, with almost none of the caller's environment.
-        let mut command = match (HELPER.get(), toolchain()) {
+        let (mut command, helped) = match (HELPER.get(), toolchain()) {
             (Some(helper), Some(toolchain)) => {
                 let mut command = Command::new(helper);
                 command.arg(HELPER_WORD).arg(toolchain).arg(build);
-                command
+                (command, true)
             }
             _ => {
                 unconfined_allowed(id, std::env::var_os(REQUIRE).is_some())?;
                 UNCONFINED_BUILD.store(true, Ordering::Relaxed);
-                rustc()
+                (rustc(), false)
             }
         };
         let mut remap = build.as_os_str().to_owned();
@@ -1400,11 +1400,11 @@ impl Library {
             UNCONFINED_BUILD.store(true, Ordering::Relaxed);
             stderr = rest.trim_start().to_string();
         }
-        // The confined compiler has an address space of its own size, and a
-        // source that needs more is stopped where it asked for it.
+        // On Linux the helper gives the compiler an address space of a set
+        // size, and a source that needs more is stopped where it asked.
         if !output.status.success()
             && cfg!(target_os = "linux")
-            && HELPER.get().is_some()
+            && helped
             && stderr.contains("memory allocation of")
         {
             return Err(format!(
