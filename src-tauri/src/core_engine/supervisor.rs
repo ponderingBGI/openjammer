@@ -6,6 +6,7 @@
 //! `core-engine` event, which is how the page learns a new door after a
 //! restart (each start of `oj serve` makes a new word, and may take a new port).
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -170,6 +171,8 @@ enum Ctl {
     Restart(u64, bool),
     /// With the ask's number.
     Switch(PathBuf, u64),
+    /// The engine's environment now, with the ask's number.
+    Renew(Vec<(OsString, OsString)>, u64),
 }
 
 /// A status with its place in the order of changes: the page keeps the
@@ -333,6 +336,12 @@ impl Supervisor {
         self.ask(|number| Ctl::Switch(patch, number));
     }
 
+    /// Start the engine again now with the environment `env` (a compiler
+    /// installed or removed), counting from zero, in the mode it is in.
+    pub fn renew(&self, env: Vec<(OsString, OsString)>) {
+        self.ask(|number| Ctl::Renew(env, number));
+    }
+
     /// Stop the engine and the supervisor; waits for both. Safe to call twice.
     pub fn stop(&self) {
         self.cancel.store(true, Ordering::SeqCst);
@@ -443,6 +452,15 @@ fn run(
                 if let Some(running) = engine.take() {
                     running.stop(policy.stop_patience);
                 }
+                backoff.reset();
+                next_start = Some(Instant::now());
+            }
+            Ok(Ctl::Renew(env, number)) => {
+                heard = number;
+                if let Some(running) = engine.take() {
+                    running.stop(policy.stop_patience);
+                }
+                spec.env = env;
                 backoff.reset();
                 next_start = Some(Instant::now());
             }

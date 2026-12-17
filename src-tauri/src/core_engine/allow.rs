@@ -414,6 +414,40 @@ pub fn allow_written(
     )
 }
 
+/// What the person answered a dialog of the app's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Heard {
+    /// Yes, after the dialog was up long enough to be read.
+    Yes,
+    /// Yes, too quickly to have read it: taken as no, and not remembered.
+    Quick,
+    /// No.
+    No,
+}
+
+/// Show `words` and wait for the answer: one dialog of the app's at a time
+/// (any sort: a page that asks while one is open gets `busy`), and a yes
+/// quicker than `quickest` is [`Heard::Quick`].
+pub fn show(
+    words: &Dialog,
+    ask: &dyn Ask,
+    quickest: Duration,
+    busy: &str,
+) -> Result<Heard, String> {
+    if ASKING.swap(true, Ordering::SeqCst) {
+        return Err(busy.to_string());
+    }
+    let began = Instant::now();
+    let yes = ask.ask(words);
+    let read = began.elapsed() >= quickest;
+    ASKING.store(false, Ordering::SeqCst);
+    Ok(match (yes, read) {
+        (true, true) => Heard::Yes,
+        (true, false) => Heard::Quick,
+        (false, _) => Heard::No,
+    })
+}
+
 /// Show `words` (one dialog at a time), and on a yes given after `quickest`
 /// grant the version `shown` and no other.
 fn asked(
@@ -429,14 +463,7 @@ fn asked(
     if !hashed {
         return Err(format!("oj grant showed no version of {kind}"));
     }
-    if ASKING.swap(true, Ordering::SeqCst) {
-        return Err("another kind is being asked about".into());
-    }
-    let began = Instant::now();
-    let yes = ask.ask(&words);
-    let read = began.elapsed() >= quickest;
-    ASKING.store(false, Ordering::SeqCst);
-    if !(yes && read) {
+    if show(&words, ask, quickest, "another kind is being asked about")? != Heard::Yes {
         return Ok(Said::No);
     }
     // The version shown is the one allowed, or none: `oj` refuses when the

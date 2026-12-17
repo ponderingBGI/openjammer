@@ -390,7 +390,7 @@ fn say_stop(patch: &Path) -> Result<(), String> {
 /// ends, and refuse to start one whose parent is already gone. The supervisor's
 /// thread lives as long as the app does, so this is the app dying.
 #[cfg(target_os = "linux")]
-fn die_with_parent(command: &mut Command) {
+pub(super) fn die_with_parent(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     // SAFETY: getpid is async-signal-safe and called before the fork.
     let parent = unsafe { libc::getpid() };
@@ -411,7 +411,7 @@ fn die_with_parent(command: &mut Command) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn die_with_parent(_command: &mut Command) {}
+pub(super) fn die_with_parent(_command: &mut Command) {}
 
 #[cfg(test)]
 pub(crate) mod tests {
