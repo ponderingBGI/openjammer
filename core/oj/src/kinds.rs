@@ -1556,10 +1556,16 @@ pub unsafe extern "C" fn oj_process(state: i32, table: i32, frames: i32, sample_
 }
 
 /// Remove every older build of a kind from the cache: `module` replaces them.
+/// A build is named `<id>.<16 hex digits>.wasm`, and only those of this
+/// very id go: `made.a` leaves `made.a.b` alone.
 fn forget_older(cache: &Path, id: &str, module: &Path) {
     for old in std::fs::read_dir(cache).into_iter().flatten().flatten() {
         let name = old.file_name().to_string_lossy().into_owned();
-        if name.starts_with(&format!("{id}.")) && name.ends_with(".wasm") && old.path() != module {
+        let build = name.strip_suffix(".wasm").and_then(|n| n.rsplit_once('.'));
+        let ours = build.is_some_and(|(kind, hash)| {
+            kind == id && hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        });
+        if ours && old.path() != module {
             let _ = std::fs::remove_file(old.path());
         }
     }
@@ -1578,6 +1584,29 @@ fn fnv1a(parts: &[&str]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_build_forgets_the_older_builds_of_its_own_kind_only() {
+        let cache = std::env::temp_dir().join(format!("oj-forget-{}", std::process::id()));
+        std::fs::create_dir_all(&cache).unwrap();
+        let names = [
+            "made.a.0000000000000001.wasm",
+            "made.a.0000000000000002.wasm",
+            "made.a.b.0000000000000001.wasm",
+            "made.ab.0000000000000001.wasm",
+        ];
+        for name in names {
+            std::fs::write(cache.join(name), b"").unwrap();
+        }
+        forget_older(&cache, "made.a", &cache.join(names[1]));
+        let mut left: Vec<String> = std::fs::read_dir(&cache)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, &names[1..]);
+        let _ = std::fs::remove_dir_all(&cache);
+    }
 
     #[test]
     fn a_written_kind_held_for_a_prepare_is_checked_built_and_named_from_one_reading() {
