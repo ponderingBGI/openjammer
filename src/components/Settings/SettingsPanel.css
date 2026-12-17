@@ -243,3 +243,28 @@
     text-underline-offset: 3px;
     cursor: help;
 }
+
+/* ── Rust (About → Engine, desktop) ─────────────────────────────────────── */
+
+/* The label and, where the compiler is not fenced in, its warn pill on one line. */
+.oj-set-rust__text {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-sm);
+}
+
+.oj-set-rust__unfenced.oj-status-pill,
+.oj-set-row__control .oj-status-pill {
+    font-size: var(--text-sm);
+}
+
+/* The install as it goes: the info tint fills left to right. */
+.oj-set-rust__progress.oj-status-pill {
+    min-width: 5ch;
+    justify-content: center;
+    font-variant-numeric: tabular-nums;
+    background:
+        linear-gradient(to right,
+            color-mix(in oklab, var(--audio-ink) 26%, transparent) var(--rust-done, 0%),
+            color-mix(in oklab, var(--audio-ink) 10%, transparent) var(--rust-done, 0%));
+}

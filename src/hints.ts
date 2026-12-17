@@ -139,6 +139,13 @@ export const HINTS = {
     writtenSource: { hint: 'Its source', keys: 'E', explain: 'What this node is written in. Ctrl+Enter saves; it plays once allowed again. Q leaves.' },
     writtenBuildError: { hint: 'Doesn’t build', explain: 'Its source has an error. Press to see the line.' },
     writtenStopped: { hint: 'Stopped', explain: 'It took too long or too much memory while playing, so the engine stopped it.' },
+    // Rust for nodes the assistant writes in Rust: the assistant's message while it waits, and the Settings row (`CoreRustRow.tsx`).
+    rustInstalling: { hint: 'Installing Rust', explain: 'The assistant waits for it, then writes its node.' },
+    setRust: { hint: 'Rust compiler', explain: 'For nodes the assistant writes in Rust. It lives in the app’s own folder.' },
+    setRustUnfenced: { hint: 'Not fenced in', explain: 'On this computer the Rust compiler runs with your rights. Allow only nodes you trust.' },
+    setRustInstall: { hint: 'Install Rust', explain: 'About 700 MB, from rust-lang.org.' },
+    setRustCancel: { hint: 'Cancel', explain: 'Stops the install and removes what it fetched.' },
+    setRustRemove: { hint: 'Remove Rust', explain: 'Nodes written in Rust no longer build until it is installed again.' },
     // The generator mark's hover, for a kind that sends what it is given away or uses a plan: `{service}` is filled in.
     pictureSends: { hint: 'Sends to {service}.' },
     pictureCosts: { hint: 'Uses your plan.' },
