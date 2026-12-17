@@ -141,6 +141,8 @@ let level = env(gate(notes), 0.005, 0.3) * vel(notes)
 audio = tanh(2 * sine(mtof(key(notes)))) * level * 0.5
 ```
 
+A written kind may be Rust too: `kinds/made.<name>/` with `kind.oj` and `kind.rs`, written as above (a `README.md` is welcome, not needed). It needs the Rust compiler with the wasm32 target, has no crates (one file with the prelude, built with `rustc` alone, no cargo), and gets the same Allow and limits as a `kind.sig`: one run may take 5 ms, and that deadline stops a loop that does not end. Building it may take 30 s. A folder holds `kind.sig` or `kind.rs`, never both.
+
 A written kind plays only once the person allowed this version of it with `oj grant <kind> <patch>`; until then it is quiet (dry with `fail=bypass`) and `oj render` says so. Every edit asks again. Do not run `oj grant` for it yourself: tell the person and let them decide. `oj grant --revoke <kind>` takes a grant back.
 
 A job that needs the network, a GPU or a library is a **worker kind**: `kind.oj` gets `clock job`, `worker ./program` (or a program on the path, such as `worker python3 worker.py`) and `needs net [host]`, `needs files read|write <folder or file>` or `needs env <NAME>` lines, and the folder holds the program instead of `kind.rs`. The program reads requests on standard input and answers on standard output; the conversation is described under "Workers" in `core/README.md`. A worker runs only after the person allowed that exact version with `oj grant <kind> <patch>`. Do not run `oj grant` for a kind the person has not asked you to allow: tell them what it needs and let them decide.
