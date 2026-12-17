@@ -56,6 +56,9 @@ import { validatePlan, type PlanError, type PlanLookups } from './planValidator'
 // Tool descriptors (the catalogue Pi is told about)
 // ============================================================================
 
+/** What `write_node` says off the core: a written node is the core's, in the desktop app. */
+export const WRITE_NOT_HERE = 'write_node: writing a node is offered on the core, in the desktop app only.';
+
 /** One tool's name + description, for building the agent's system prompt. */
 export interface ToolDescriptor {
     name: AgentToolCall['name'];
@@ -101,6 +104,13 @@ export const TOOL_CATALOGUE: readonly ToolDescriptor[] = [
             'existing nodes first. On desktop this compiles the source to a .wasm + a ' +
             'validated manifest and registers a first-class node with its real params; ' +
             'in the browser the source is stored. Reversible by deleting the node.',
+    },
+    {
+        name: 'write_node',
+        description:
+            'On the core, in the desktop app: write a brand-new node as a small kind.sig program ' +
+            '(`name`, `ports` as its kind.oj, `source` as its kind.sig) when no kind can do the job. ' +
+            'Answers with the compiler\'s error, or places one node of it, which plays once the person allows it on the node.',
     },
     {
         name: 'get_graph',
@@ -594,6 +604,8 @@ export function applyToolCall(
             return applyGetSettings(env);
         case 'update_settings':
             return applyUpdateSettings(call.args, env);
+        case 'write_node':
+            return { ok: false, summary: WRITE_NOT_HERE, undo: NO_OP };
         default: {
             const name = (call as { name?: unknown }).name;
             return {

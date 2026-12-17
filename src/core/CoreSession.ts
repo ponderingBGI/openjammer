@@ -138,6 +138,8 @@ export interface CoreSessionEvents {
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
     problem: (reason: string) => void;
+    /** `allowed <kind>`: the person allowed a worker or a written kind; the kinds are read again. */
+    allowed: (kind: string) => void;
     reloaded: () => void;
     stamped: (line: string) => void;
     layoutStamped: (line: string) => void;
@@ -350,7 +352,7 @@ export class CoreSession {
     private everLive = false;
     private readonly listeners: Listeners = {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), value: new Set(),
-        failed: new Set(), print: new Set(), problem: new Set(), reloaded: new Set(),
+        failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), underrun: new Set(),
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
@@ -699,6 +701,7 @@ export class CoreSession {
             case 'allowed':
                 // `allowed <kind>`: the person allowed a worker (`oj grant`, or the desktop app for them):
                 // the kinds are read again, so a card shows Make in place of Allow.
+                this.emit('allowed', rest.trim());
                 if (this.autoLoad) void this.loadKinds();
                 return;
             case 'reloaded':

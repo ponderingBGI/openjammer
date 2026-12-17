@@ -19,7 +19,12 @@
  *   File ▸ Export dialog's request). The engine keeps the file only beside the
  *   patch, in its folder of stored bytes: `outPath` is not used here, and the
  *   answer says where the file lies.
- * - `author_code_node` says why it is not offered here.
+ * - `write_node` writes a node as a small program (a written kind,
+ *   `kinds/made.<name>/` with `kind.oj` and `kind.sig`), in the desktop app
+ *   only, through the app's write (`writeKindFromApp`): it names no path and
+ *   allows nothing. It answers with the compiler's error, or places one node
+ *   of the kind, which plays once the person allows it on the node.
+ *   `author_code_node` and `author_dsp_node` point to it.
  *
  * Every tool call is async here: the engine answers over a socket.
  */
@@ -58,6 +63,9 @@ import { SIGNAL_SILENCE_FLOOR, type AgentToolCall, type EditTimelineArgs, type S
 import type { Verb } from '../song/verbs';
 import type { WorkflowPlan } from './plan';
 import type { Arrangement } from '../song/types';
+import { writeKindFromApp } from '../core/desktopEngine';
+import { useCoreRemote } from '../core/coreRemoteStore';
+import { claimBuild, failureOf, forgetBuild, problemOf, WRITTEN_PREFIX, type BuildError } from '../core/coreWritten';
 
 const NO_OP = (): void => {};
 
@@ -66,11 +74,29 @@ export function coreBinding(): CoreGraphBinding | null {
     return useCoreRuntime.getState().binding;
 }
 
-/** Why authoring a node is not offered on the core yet (N33 / AI6). */
-export const AUTHOR_ON_CORE =
-    'Authoring a node is not offered on the core yet. On the core a new node is a kind: a folder kinds/<id>/ beside the patch with kind.oj, kind.rs and README.md, which oj builds and sandboxes and swaps in while the patch plays. ' +
-    'The engine offers a page no way to write a kind.rs (a page may only edit the patch, its layout, its song and the patch inside a group), and letting one would let a page put code on the computer that then runs, so that is left for the owner to decide. ' +
-    'Build what is asked from the kinds that exist (list_node_types); if none can do it, tell the person what kind is missing and that they can write it with `oj` (core/SKILL.md, "Writing a kind").';
+/** What `author_code_node` and `author_dsp_node` say on the core: one sentence, pointing to `write_node`. */
+export const AUTHOR_ON_CORE = 'On the core a new node is written in kind.sig with write_node, in the desktop app; build from the kinds list_node_types lists first.';
+
+/** What `write_node` says outside the desktop app: a page never writes a kind. */
+export const WRITE_OFF_DESKTOP = 'write_node: writing a node is offered in the desktop app only; build it from the kinds list_node_types lists.';
+
+/** What `write_node` says while the patch is linked with another person's: a written kind never travels over the link. */
+export const WRITE_OVER_LINK = 'write_node: writing a node is not offered while this patch is linked with another person\'s; build it from the kinds list_node_types lists.';
+
+/** What `write_node` answers when the kind was written and builds. */
+export const WRITTEN = 'Written. It plays once the person allows it.';
+
+/** How long `write_node` waits for the engine to say whether the kind builds: under the 10 s the Pi extension waits for an answer. */
+export const WRITE_VERDICT_MS = 6_000;
+/** How often it reads the kinds again meanwhile. */
+const WRITE_LOOK_MS = 250;
+/** How long a kind rewritten in place has to say it does not build: the engine looks at its files every 150 ms. */
+const WRITE_SETTLE_MS = 1_200;
+
+/** A name the engine takes in a kind's id: letters, digits, `_`, `-` and `.`, never starting with `-` or `.`. */
+const WRITTEN_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+/** The longest id the app writes (`MOST_ID` in `src-tauri/src/core_engine/write.rs`). */
+const MOST_ID = 100;
 
 /** What `export_song` says on the core of an `outPath`: the engine writes nowhere but beside the patch. */
 export const EXPORT_PATH_ON_CORE = 'On the core the engine keeps the file beside the patch, in its folder of stored bytes; outPath is not used. The person saves a copy elsewhere with File, Export.';
@@ -165,6 +191,8 @@ async function apply(call: AgentToolCall, binding: CoreGraphBinding): Promise<Ap
         case 'author_code_node':
         case 'author_dsp_node':
             return { ok: false, summary: AUTHOR_ON_CORE, undo: NO_OP };
+        case 'write_node':
+            return writeNode(binding, args);
         case 'export_song':
             return exportSong(binding, args);
         case 'get_logs':
@@ -282,6 +310,108 @@ async function emitPlan(binding: CoreGraphBinding, plan: WorkflowPlan): Promise<
         undo: NO_OP,
         data,
     };
+}
+
+// ---- write_node ------------------------------------------------------------------
+
+/** The port names a `kind.oj` text declares, inputs and outputs. */
+function portNames(manifest: string): { in: string[]; out: string[] } {
+    const names = { in: [] as string[], out: [] as string[] };
+    for (const line of manifest.split('\n')) {
+        const words = line.replace(/#.*/, '').trim().split(/\s+/);
+        if ((words[0] === 'in' || words[0] === 'out') && words[1]) names[words[0]].push(words[1]);
+    }
+    return names;
+}
+
+const sameNames = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((name, i) => name === b[i]);
+
+/**
+ * `write_node { name, ports, source }`: write the kind `made.<name>` through
+ * the app, wait a bounded time for the engine's verdict on it, and answer
+ * with the compiler's error, or place one node of it (when the patch has
+ * none yet) in one step of undo. Never a path, never a process, never a grant:
+ * the person allows it on the node.
+ */
+async function writeNode(binding: CoreGraphBinding, args: Record<string, unknown>): Promise<AppliedToolResult> {
+    if (useCoreRemote.getState().status !== 'off') return { ok: false, summary: WRITE_OVER_LINK, undo: NO_OP };
+    const write = writeKindFromApp();
+    if (!write) return { ok: false, summary: WRITE_OFF_DESKTOP, undo: NO_OP };
+    const asked = typeof args.name === 'string' ? args.name.trim() : '';
+    const name = asked.startsWith(WRITTEN_PREFIX) ? asked.slice(WRITTEN_PREFIX.length) : asked;
+    const kind = `${WRITTEN_PREFIX}${name}`;
+    if (!WRITTEN_NAME.test(name) || kind.length > MOST_ID) {
+        return { ok: false, summary: `write_node: a name is letters, digits, _, - and . (starting with a letter, a digit or _), at most ${MOST_ID - WRITTEN_PREFIX.length} long, not ${JSON.stringify(asked)}.`, undo: NO_OP };
+    }
+    if (typeof args.ports !== 'string' || typeof args.source !== 'string' || !args.source.trim()) {
+        return { ok: false, summary: 'write_node needs `ports` (its kind.oj: one port a line) and `source` (its kind.sig).', undo: NO_OP };
+    }
+    // The manifest names the kind itself: a `kind` line the agent wrote is replaced by this one.
+    const body = args.ports.split('\n').filter((line) => !/^\s*kind\s/.test(line)).join('\n').trim();
+    const ports = `kind ${kind}\n${body}\n`;
+    const source = args.source.endsWith('\n') ? args.source : `${args.source}\n`;
+    const declared = portNames(ports);
+    const session = binding.session;
+    const before = binding.model().kinds.get(kind);
+
+    // What the engine says of this kind from the write on; its toast would say it twice.
+    let broken: BuildError | null = null;
+    let other: string | null = null;
+    const release = claimBuild(kind);
+    const offs = [
+        session.on('problem', (rest) => {
+            const found = problemOf(rest);
+            if (found?.kind === kind) broken = found.error;
+            else if (!found && new RegExp(`(^|[^A-Za-z0-9_.-])${kind.replace(/[.]/g, '\\.')}([^A-Za-z0-9_-]|$)`).test(rest)) other = rest;
+        }),
+        session.on('failed', (rest) => {
+            const found = failureOf(rest);
+            if (found?.what === 'broken' && found.kind === kind) broken = found.error;
+        }),
+    ];
+    try {
+        try {
+            await write(kind, ports, source);
+        } catch (error) {
+            return { ok: false, summary: `write_node: ${error instanceof Error ? error.message : String(error)}`, undo: NO_OP };
+        }
+        forgetBuild(kind);
+        const written = Date.now();
+        const end = written + WRITE_VERDICT_MS;
+        let found = false;
+        while (Date.now() < end) {
+            await new Promise((resolve) => setTimeout(resolve, WRITE_LOOK_MS));
+            if (broken || other) break;
+            const kinds = await session.loadKinds();
+            if (broken || other) break;
+            const now = kinds?.get(kind);
+            const same = now !== undefined && now.written === true && sameNames(now.in.map((p) => p.name), declared.in) && sameNames(now.out.map((p) => p.name), declared.out);
+            // A new kind that is there was read whole, problems and all; one rewritten in place has had time to say it does not build.
+            if (same && (!before || Date.now() - written >= WRITE_SETTLE_MS)) {
+                found = true;
+                break;
+            }
+        }
+        const error = broken as BuildError | null;
+        if (error) {
+            return { ok: false, summary: `write_node: ${kind} does not build: ${error.text}`, undo: NO_OP, data: { kind, error } };
+        }
+        if (other) return { ok: false, summary: `write_node: the engine said: ${other as string}`, undo: NO_OP, data: { kind } };
+        if (!found) {
+            return { ok: false, summary: `write_node: ${kind} was written, but the engine has not taken it within ${WRITE_VERDICT_MS / 1000} s; read get_diagnostics before writing it again.`, undo: NO_OP, data: { kind } };
+        }
+        // One node of it, where add_node puts one, unless the patch has one already.
+        const model = binding.model();
+        const there = [...model.patch.nodes].find(([, node]) => node.kind === kind)?.[0];
+        if (there) return { ok: true, summary: WRITTEN, undo: NO_OP, nodeId: there, data: { kind, nodeId: there, placed: false } };
+        const call = { name: 'add_node', args: { type: kind } } as AgentToolCall;
+        const placed = await edit(binding, [call], labelOf(call), false);
+        if (!placed.ok) return { ...placed, summary: `write_node: ${kind} was written and builds, but its node could not be placed: ${placed.summary}`, data: { kind, ...(placed.data as object | undefined) } };
+        return { ...placed, summary: WRITTEN, data: { kind, placed: true, ...(placed.data as object | undefined) } };
+    } finally {
+        for (const off of offs) off();
+        release();
+    }
 }
 
 // ---- diagnostics ---------------------------------------------------------------
