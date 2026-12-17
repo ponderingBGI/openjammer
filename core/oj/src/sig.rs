@@ -1007,8 +1007,15 @@ impl<'a> Gen<'a> {
         4 + self.locals.len() as u32 - 1
     }
 
+    /// Count `steps` more for each sample, held at the largest count: a
+    /// loop that never runs counts its body's loops, which may multiply
+    /// past any number, and then leaves them out.
+    fn spend(&mut self, steps: u64) {
+        self.cost = self.cost.saturating_add(steps);
+    }
+
     fn emit(&mut self, i: I<'static>) {
-        self.cost += 1;
+        self.spend(1);
         self.code.push(i);
     }
 
@@ -1434,7 +1441,7 @@ impl<'a> Gen<'a> {
             );
         }
         let len = size as u32;
-        self.table += len as u64;
+        self.table = self.table.saturating_add(len as u64);
         if self.table > MAX_TABLE {
             return fail(
                 call,
@@ -1653,7 +1660,7 @@ impl<'a> Gen<'a> {
             self.code.truncate(start);
             self.cost = before;
         } else {
-            self.cost = mark + (self.cost - mark).saturating_mul(count);
+            self.cost = mark.saturating_add(self.cost.saturating_sub(mark).saturating_mul(count));
         }
         Ok(())
     }
@@ -1672,7 +1679,7 @@ impl<'a> Gen<'a> {
         self.once = true;
         self.body(body)?;
         self.once = false;
-        let spent = self.cost - mark;
+        let spent = self.cost.saturating_sub(mark);
         self.cost = mark;
         self.once_cost = self.once_cost.saturating_add(spent);
         if self.once_cost > MAX_ONCE_COST {
@@ -2003,11 +2010,11 @@ impl<'a> Gen<'a> {
             "sqrt" => one(self, I::F32Sqrt)?,
             "tanh" => {
                 one(self, I::Call(F_TANH))?;
-                self.cost += COST_TANH;
+                self.spend(COST_TANH);
             }
             "exp" => {
                 one(self, I::Call(F_EXP))?;
-                self.cost += COST_EXP;
+                self.spend(COST_EXP);
             }
             "sin" | "cos" => {
                 self.arity(name, args, pos, 1, 1)?;
@@ -2017,7 +2024,7 @@ impl<'a> Gen<'a> {
                     self.emits([f(0.25), I::F32Add]);
                 }
                 self.emit(I::Call(F_TURNS));
-                self.cost += COST_TURNS;
+                self.spend(COST_TURNS);
             }
             "mtof" => {
                 self.arity(name, args, pos, 1, 1)?;
@@ -2031,7 +2038,7 @@ impl<'a> Gen<'a> {
                     f(440.0),
                     I::F32Mul,
                 ]);
-                self.cost += COST_EXP;
+                self.spend(COST_EXP);
             }
             "select" => {
                 self.arity(name, args, pos, 3, 3)?;
@@ -2045,7 +2052,7 @@ impl<'a> Gen<'a> {
                 self.phasor(&args[0])?;
                 if name == "sine" {
                     self.emit(I::Call(F_TURNS));
-                    self.cost += COST_TURNS;
+                    self.spend(COST_TURNS);
                 }
             }
             "noise" => self.noise(args, pos)?,
@@ -2372,7 +2379,7 @@ impl<'a> Gen<'a> {
             I::F32Add,
             I::LocalSet(a0),
         ]);
-        self.cost += 2 * COST_TURNS;
+        self.spend(2 * COST_TURNS);
         let over_a0 = |g: &mut Gen, l: u32| {
             g.emits([I::LocalGet(l), I::LocalGet(a0), I::F32Div, I::LocalSet(l)]);
         };
@@ -4155,6 +4162,72 @@ c = count[0]
             "var s = 1\nfor i in 3..3 { s += 100 }\nfor i in -2..1 { s += i }\nv = s\n",
         );
         assert_eq!(none.block(&[], 1)[0], [-2.0]);
+    }
+
+    #[test]
+    fn a_loop_that_never_runs_may_hold_loops_of_any_length_and_costs_nothing() {
+        // Inside it the passes and steps multiply past any number, which
+        // must neither panic (a debug build checks every sum) nor count.
+        let m = "kind made.empty\nin x value\nout v value\n";
+        let huge = "\
+    for j in 0..1000000 {
+      for k in -1000000..1000000 {
+        for l in 0..1000000 {
+          for n in 0..1000000 {
+            for o in 0..1000000 {
+              s += tanh(exp(x * j * k * l * n * o))
+              t[o] += exp(s)
+            }
+            s += exp(x)
+          }
+          s += exp(x)
+        }
+      }
+    }
+";
+        let program = |outer: &str, after: &str| {
+            format!(
+                "let t = table(1)\nvar s = 1\nfor i in {outer} {{\n{huge}}}\n{after}v = s + t[0]\n"
+            )
+        };
+        let mut never = node(m, &program("0..0", ""));
+        assert_eq!(never.block(&[Given::Value(0.5)], 2)[0], [1.0]);
+        let mut never = node(m, &program("5..5", ""));
+        assert_eq!(never.block(&[Given::Value(0.5)], 2)[0], [1.0]);
+        // It costs nothing: as many steps fit after it as with no loop.
+        let spec = oj_core::parse_kind(m).unwrap();
+        let most = |with: bool| {
+            let source = |n: usize| {
+                let steps: String = (0..n).map(|_| "s += tanh(s)\n").collect();
+                match with {
+                    true => program("0..0", &steps),
+                    false => format!("let t = table(1)\nvar s = 1\n{steps}v = s + t[0]\n"),
+                }
+            };
+            let (mut low, mut high) = (0, 1000);
+            while low + 1 < high {
+                let mid = (low + high) / 2;
+                match compile(&spec, m, &source(mid)) {
+                    Ok(_) => low = mid,
+                    Err(e) if e.contains("does more for each sample") => high = mid,
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            low
+        };
+        let fits = most(false);
+        assert!(fits > 10 && fits < 999, "{fits}");
+        assert_eq!(most(true), fits);
+        // A loop that runs once refuses the same loops, at its first.
+        let once = refused(m, &program("0..1", ""));
+        assert!(
+            once.contains("line 4, column 5") && once.contains("4096"),
+            "{once}"
+        );
+        // So does a once block, against its own caps.
+        let in_once = format!("let t = table(1)\nvar s = 1\nonce {{\n{huge}}}\nv = t[0]\n");
+        let in_once = refused(m, &in_once);
+        assert!(in_once.contains("65536"), "{in_once}");
     }
 
     #[test]
