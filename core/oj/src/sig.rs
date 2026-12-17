@@ -3269,7 +3269,8 @@ mod tests {
     #[test]
     fn the_folded_operators_give_what_the_program_gives_bit_for_bit() {
         let manifest = "kind made.ops\nin a value\nin b value\nout r value\n";
-        let calls: &[(&str, fn(f32, f32) -> f32)] = &[
+        type Folded = fn(f32, f32) -> f32;
+        let calls: &[(&str, Folded)] = &[
             ("min(a, b)", fold::min),
             ("max(a, b)", fold::max),
             ("-a", |a, _| fold::neg(a)),
