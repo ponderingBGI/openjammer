@@ -10,12 +10,15 @@
 //! The page can ask to open or start a project, which the person chooses in the
 //! system's folder chooser; it never names a path itself. It can ask to allow a
 //! generator, which the person answers in the system's own dialog ([`allow`]).
+//! It can write a written kind's two files beside the served patch ([`write`])
+//! and ask to allow that kind in the same sort of dialog; it names no path.
 
 pub mod allow;
 pub mod audio;
 pub mod locate;
 pub mod process;
 pub mod supervisor;
+pub mod write;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -847,6 +850,61 @@ pub async fn core_allow_worker(
             &ask,
             allow::QUICKEST_YES,
         )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Allow a written kind (`made.<name>`) beside the served patch, after the
+/// person said yes in the system's dialog. The page names only the kind; the
+/// patch is the one this app's engine serves. The answer is `"yes"`,
+/// `"already"` (no dialog: allowed already) or `"no"`.
+#[tauri::command]
+pub async fn core_allow_written(
+    app: tauri::AppHandle,
+    kind: String,
+) -> Result<allow::Said, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let files = state
+        .files
+        .clone()
+        .ok_or_else(|| state.unavailable.clone().unwrap_or_default())?;
+    let served = state.served();
+    // The environment the engine is started with: the same kinds, the same grants.
+    let env = spec(&files, PathBuf::new(), None, None).env;
+    let ask = NativeAsk { app: app.clone() };
+    tauri::async_runtime::spawn_blocking(move || {
+        let oj = allow::Oj {
+            program: &files.oj,
+            env: &env,
+        };
+        allow::allow_written(&oj, served.as_deref(), &kind, &ask, allow::QUICKEST_YES)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Write a written kind beside the served patch: `ports` as its `kind.oj`
+/// and `source` as its `kind.sig`, in `<the patch's folder>/kinds/<kind>/`,
+/// and nothing else ([`write::write_kind`]). The page names no path. It
+/// starts no process and allows nothing: the engine sees the folder change by
+/// itself, and the kind runs once the person allowed this version
+/// ([`core_allow_written`]). The answer is nothing, or why nothing was written.
+#[tauri::command]
+pub async fn core_write_kind(
+    app: tauri::AppHandle,
+    kind: String,
+    ports: String,
+    source: String,
+) -> Result<(), String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let served = state.served();
+    tauri::async_runtime::spawn_blocking(move || {
+        write::write_kind(served.as_deref(), &kind, &ports, &source)
     })
     .await
     .map_err(|e| e.to_string())?
