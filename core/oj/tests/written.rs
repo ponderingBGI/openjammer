@@ -41,8 +41,9 @@ impl Place {
         run.args(args)
             .current_dir(&self.0)
             .env("OJ_GRANTS", self.path("grants"))
+            .env("OJ_BUILT", self.path("built"))
             .env("OJ_STORE", "")
-            .env_remove("OJ_TRUST")
+            .env("OJ_TRUST", "open")
             .envs(env.iter().copied());
         run
     }
@@ -438,8 +439,19 @@ mod served {
     use std::io::{BufRead, Write};
     use std::sync::mpsc::Receiver;
 
+    /// A child that is ended and waited for when this goes, from the
+    /// moment it is started: also when a test fails before it is served.
+    struct Guard(std::process::Child);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     pub struct Served {
-        child: std::process::Child,
+        _child: Guard,
         write: std::os::unix::net::UnixStream,
         pub heard: Receiver<String>,
     }
@@ -450,12 +462,14 @@ mod served {
         }
 
         pub fn start_with(place: &Place, patch: &str, env: &[(&str, &str)]) -> Served {
-            let child = place
-                .command(&["serve", patch, "--device", "null"], env)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .expect("oj serve starts");
+            let child = Guard(
+                place
+                    .command(&["serve", patch, "--device", "null"], env)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .expect("oj serve starts"),
+            );
             let started = Instant::now();
             let mut write = loop {
                 match std::os::unix::net::UnixStream::connect(format!("{patch}.sock")) {
@@ -478,7 +492,7 @@ mod served {
                 }
             });
             Served {
-                child,
+                _child: child,
                 write,
                 heard,
             }
@@ -517,9 +531,8 @@ mod served {
 
     impl Drop for Served {
         fn drop(&mut self) {
+            // Then the guard ends the child.
             let _ = self.write.write_all(b"stop\n");
-            let _ = self.child.kill();
-            let _ = self.child.wait();
         }
     }
 }
@@ -720,4 +733,32 @@ fn a_written_kind_plays_on_a_speaker_routed_to_a_device_of_its_own_and_stops_the
     let (stopped, heard) = served.until("value f.v 0", 10.0);
     assert!(stopped.is_some(), "{heard:?}");
     assert!(route().contains("state=playing"), "{}", route());
+}
+
+/// The tests' `oj` keeps to its folder: the trust mode is open whatever the
+/// person's own trust file says, and what it builds is written down in the
+/// folder, not in the person's record of builds.
+#[test]
+fn the_tests_oj_keeps_its_trust_and_its_record_of_builds_to_its_folder() {
+    let place = Place::new("isolated");
+    let home = place.path("home");
+    place.write("home/.config/openjammer/trust", "locked\n");
+    place.kind(
+        "made.tone",
+        TONE,
+        "kind.sig",
+        "audio = sine(freq) * level\n",
+    );
+    let patch = place.write(
+        "patch.oj",
+        "node a made.tone\nnode out audio.out\nwire a.audio -> out.audio\n",
+    );
+    let env = [("HOME", home.as_str())];
+    let (ok, said) = place.oj_with(&["grant", "made.tone", &patch], &env);
+    assert!(ok, "{said}");
+    let (ok, said) = place.oj_with(&["build", &patch], &env);
+    assert!(ok, "{said}");
+    let built = std::fs::read_to_string(place.path("built")).unwrap_or_default();
+    assert!(built.starts_with("built "), "{built:?}");
+    assert!(!Path::new(&format!("{home}/.cache/openjammer/built")).exists());
 }
