@@ -234,6 +234,12 @@ function labelOf(call: AgentToolCall): string {
     }
 }
 
+/** An edit's deadline: whether it has passed, and what to call once its lines go to the engine. */
+interface Until {
+    over: () => boolean;
+    sent: () => void;
+}
+
 /** The calls of an edit, or how to make them when its turn comes (against the patch then, and the names claimed then). */
 type Calls = readonly AgentToolCall[] | ((model: CoreModel, claimed: ReadonlySet<string>) => readonly AgentToolCall[]);
 
@@ -241,16 +247,24 @@ type Calls = readonly AgentToolCall[] | ((model: CoreModel, claimed: ReadonlySet
  * Build the calls into lines when the edit's turn comes and ask for them as
  * one edit: all or nothing, one step of undo.
  */
-async function edit(binding: CoreGraphBinding, asked: Calls, label: string, batch: boolean): Promise<AppliedToolResult> {
+async function edit(binding: CoreGraphBinding, asked: Calls, label: string, batch: boolean, until?: Until): Promise<AppliedToolResult> {
     let built: ReturnType<typeof buildBatch> | null = null;
     let calls: readonly AgentToolCall[] = typeof asked === 'function' ? [] : asked;
+    let over = false;
     const result = await binding.applyEdit((model, claimed) => {
+        // Its turn came after the caller's deadline: nothing is asked for.
+        if (until?.over()) {
+            over = true;
+            return null;
+        }
         if (typeof asked === 'function') calls = asked(model, claimed);
         built = buildBatch(model, claimed, calls);
+        if (built.lines?.length) until?.sent();
         return built.lines;
     }, label);
     const made = built as ReturnType<typeof buildBatch> | null;
     const name = batch ? 'batch_apply' : (calls[0]?.name ?? 'edit');
+    if (over) return { ok: false, summary: `${name}: its turn came after the deadline, so nothing was applied.`, undo: NO_OP, data: { late: true } };
     if (!made) return { ok: false, summary: `${name}: ${result.reasons.join('; ') || 'the edit was not asked for'}`, undo: NO_OP };
     if (!made.lines) {
         const failed = made.status[made.status.length - 1]!;
@@ -363,13 +377,17 @@ async function writeNode(binding: CoreGraphBinding, args: Record<string, unknown
     });
     const tail = ahead.then(() => mine);
     WRITING.set(kind, tail);
+    // A placement still on its way when this call answers: the next call waits for it too.
+    let placing: Promise<unknown> = Promise.resolve();
     try {
         if ((await before(ahead, end)) === TIMED_OUT) {
             return { ok: false, summary: `write_node: another write of ${kind} is still under way; read get_diagnostics before writing it again.`, undo: NO_OP, data: { kind } };
         }
-        return await writeNodeNow(binding, write, kind, ports, source, end);
+        return await writeNodeNow(binding, write, kind, ports, source, end, (still) => {
+            placing = still;
+        });
     } finally {
-        done();
+        void placing.then(done, done);
         if (WRITING.get(kind) === tail) void tail.then(() => WRITING.get(kind) === tail && WRITING.delete(kind));
     }
 }
@@ -381,6 +399,7 @@ async function writeNodeNow(
     ports: string,
     source: string,
     end: number,
+    hold: (placing: Promise<unknown>) => void,
 ): Promise<AppliedToolResult> {
     const session = binding.session;
     const late = { ok: false, summary: `write_node: ${kind} was written, but the engine has not taken it within ${WRITE_VERDICT_MS / 1000} s; read get_diagnostics before writing it again.`, undo: NO_OP, data: { kind } } satisfies AppliedToolResult;
@@ -400,10 +419,12 @@ async function writeNodeNow(
         } catch (error) {
             return { ok: false, summary: `write_node: ${error instanceof Error ? error.message : String(error)}`, undo: NO_OP };
         }
-        wroteKind(kind, turn);
         // The engine's `kinds` answer gives each written kind's version as the hash of its two
         // texts: only the answer for this very version says whether it builds.
         const want = await textsHash(ports, source);
+        // Its nodes' stops were of the version before, as on the editor's save.
+        const nodes = [...binding.model().patch.nodes].filter(([, node]) => node.kind === kind).map(([id]) => id);
+        wroteKind(kind, turn, nodes, want);
         let verdict: { problem?: string } | null = null;
         while (Date.now() < end && !verdict && !other) {
             if ((await before(new Promise((resolve) => setTimeout(resolve, WRITE_LOOK_MS)), end)) === TIMED_OUT) break;
@@ -423,7 +444,22 @@ async function writeNodeNow(
         const there = [...model.patch.nodes].find(([, node]) => node.kind === kind)?.[0];
         if (there) return { ok: true, summary: WRITTEN, undo: NO_OP, nodeId: there, data: { kind, nodeId: there, placed: false } };
         const call = { name: 'add_node', args: { type: kind } } as AgentToolCall;
-        const placed = await edit(binding, [call], labelOf(call), false);
+        // Placed within the deadline too: not asked for once it passed, and not waited on past it.
+        let gaveUp = false;
+        let sent = false;
+        const placing = edit(binding, [call], labelOf(call), false, {
+            over: () => gaveUp || Date.now() >= end,
+            sent: () => {
+                sent = true;
+            },
+        });
+        hold(placing);
+        const placed = await before(placing, end);
+        if (placed === TIMED_OUT) {
+            gaveUp = true;
+            if (!sent) return { ok: false, summary: `write_node: ${kind} was written and builds, but its node was not placed within ${WRITE_VERDICT_MS / 1000} s, and will not be; read get_graph before placing one.`, undo: NO_OP, data: { kind, placed: false } };
+            return { ok: false, summary: `write_node: ${kind} was written and builds, but the engine has not said within ${WRITE_VERDICT_MS / 1000} s whether it took its node, so it may or may not be in the patch; read get_graph before placing one.`, undo: NO_OP, data: { kind, unknown: true } };
+        }
         if (!placed.ok) return { ...placed, summary: `write_node: ${kind} was written and builds, but its node could not be placed: ${placed.summary}`, data: { kind, ...(placed.data as object | undefined) } };
         return { ...placed, summary: WRITTEN, data: { kind, placed: true, ...(placed.data as object | undefined) } };
     } finally {
@@ -801,7 +837,8 @@ export function runCoreTool(call: AgentToolCall, side: 'stream' | 'bridge', bind
     return run.result;
 }
 
-/** For tests: forget the runs. */
+/** For tests: forget the runs, and the write_node calls under way. */
 export function _resetCoreToolRuns(): void {
     runs.length = 0;
+    WRITING.clear();
 }

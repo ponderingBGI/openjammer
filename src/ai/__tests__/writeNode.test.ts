@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CoreGraphBinding } from '../../core/coreGraph';
-import { resetCoreWritten } from '../../core/coreWritten';
+import { heardFailure, resetCoreWritten, useCoreWritten } from '../../core/coreWritten';
 
 // The same hash, made at once: the page's (WebCrypto) runs on the real clock,
 // which a loaded machine lets the fake one run ahead of. `coreWritten.test.tsx`
@@ -36,10 +36,10 @@ const half = (more: Partial<Kind>): Kind => ({
 } as Kind);
 
 /** A session that answers `kinds` with what `answer` gives for the n-th ask, and counts its listeners. */
-function fake(answer: (n: number) => Promise<Map<string, Kind> | null>) {
+function fake(answer: (n: number) => Promise<Map<string, Kind> | null>, more: { nodes?: Map<string, { kind: string }>; applyEdit?: (...args: never[]) => unknown } = {}) {
     const listeners = new Set<unknown>();
     let asks = 0;
-    const applyEdit = vi.fn(async () => ({ ok: true, lines: [], undo: [], reasons: [] }));
+    const applyEdit = vi.fn(more.applyEdit ?? (async () => ({ ok: true, lines: [], undo: [], reasons: [] })));
     const session = {
         on: (_event: string, fn: unknown) => {
             listeners.add(fn);
@@ -49,7 +49,7 @@ function fake(answer: (n: number) => Promise<Map<string, Kind> | null>) {
     };
     const binding = {
         session,
-        model: () => ({ patch: { nodes: new Map(), wires: new Map() }, layout: { nodes: new Map(), wires: new Map() }, kinds: new Map() }),
+        model: () => ({ patch: { nodes: more.nodes ?? new Map(), wires: new Map() }, layout: { nodes: new Map(), wires: new Map() }, kinds: new Map([['made.half', half({})]]) }),
         applyEdit,
     } as unknown as CoreGraphBinding;
     return { binding, listeners, applyEdit, asks: () => asks };
@@ -153,5 +153,59 @@ describe('write_node is bound by one deadline', () => {
         expect(await second).toMatchObject({ ok: false, summary: expect.stringMatching(/does not build/) });
         expect(most).toBe(1);
         expect(engine.asks()).toBe(2);
+    });
+});
+
+describe('write_node lets go of what was said of the version before', () => {
+    it('forgets the stop of a node of the kind, as the editor\'s save does', async () => {
+        const want = await textsHash(PORTS, ARGS.source);
+        const engine = fake(async () => new Map([['made.half', half({ texts: want })]]), { nodes: new Map([['w', { kind: 'made.half' }]]) });
+        heardFailure("node 'w' was silenced: it ran for longer than the 0.005 s one run may take");
+        const result = call(engine.binding);
+        await pass(1_000);
+        expect(await result).toMatchObject({ ok: true, summary: WRITTEN, data: { placed: false } });
+        expect(useCoreWritten.getState().stopped.has('w')).toBe(false);
+    });
+});
+
+describe('write_node places its node within the deadline', () => {
+    /** An edit queue whose turn comes when the test says, and whose answer never comes. */
+    function stuck() {
+        let build: ((model: unknown, claimed: ReadonlySet<string>) => string[] | null) | null = null;
+        const applyEdit = (asked: typeof build) => {
+            build = asked;
+            return new Promise(() => {});
+        };
+        return { applyEdit, turn: (model: unknown) => build!(model, new Set()) };
+    }
+
+    it('says the node may or may not be there when it was asked for and no answer came by the deadline', async () => {
+        const want = await textsHash(PORTS, ARGS.source);
+        const queue = stuck();
+        const engine = fake(async () => new Map([['made.half', half({ texts: want })]]), { applyEdit: queue.applyEdit as never });
+        const started = Date.now();
+        let answered = 0;
+        const result = call(engine.binding).then((said) => {
+            answered = Date.now() - started;
+            return said;
+        });
+        await pass(500);
+        expect(engine.applyEdit).toHaveBeenCalledTimes(1);
+        // Its turn comes at once: the add goes to the engine, which never answers.
+        expect(queue.turn(engine.binding.model())).toEqual([expect.stringMatching(/^node \S+ made\.half/)]);
+        await pass(WRITE_VERDICT_MS);
+        expect(await result).toMatchObject({ ok: false, summary: expect.stringMatching(/may or may not be in the patch/), data: { unknown: true } });
+        expect(answered).toBeLessThanOrEqual(WRITE_VERDICT_MS + 50);
+    });
+
+    it('does not ask for the node once the deadline passed while it waited its turn', async () => {
+        const want = await textsHash(PORTS, ARGS.source);
+        const queue = stuck();
+        const engine = fake(async () => new Map([['made.half', half({ texts: want })]]), { applyEdit: queue.applyEdit as never });
+        const result = call(engine.binding);
+        await pass(WRITE_VERDICT_MS + 500);
+        expect(await result).toMatchObject({ ok: false, summary: expect.stringMatching(/its node was not placed within 6 s, and will not be/), data: { placed: false } });
+        // Its turn comes at last: nothing is asked for.
+        expect(queue.turn(engine.binding.model())).toBeNull();
     });
 });
