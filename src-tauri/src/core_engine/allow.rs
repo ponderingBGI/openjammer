@@ -1099,7 +1099,7 @@ pub(crate) mod tests {
         .unwrap_err();
         assert_eq!(refused, "made.tone is a written kind, not a generator");
         // ... and the written kind's never about a worker, or a kind that is
-        // neither (built from Rust, nothing to allow).
+        // neither (made of a patch, nothing to allow).
         assert!(allow_written(
             &scene.oj(),
             scene.served(),
@@ -1110,8 +1110,12 @@ pub(crate) mod tests {
         .is_err());
         let plain = scene.dir.join("set/kinds/made.plain");
         std::fs::create_dir_all(&plain).unwrap();
-        std::fs::write(plain.join("kind.oj"), "kind made.plain\nout v value\n").unwrap();
-        std::fs::write(plain.join("kind.rs"), "pub struct State;\n").unwrap();
+        std::fs::write(
+            plain.join("kind.oj"),
+            "kind made.plain\nout v value <- c.value\n",
+        )
+        .unwrap();
+        std::fs::write(plain.join("patch.oj"), "node c ctl.lfo\n").unwrap();
         std::fs::write(plain.join("README.md"), "Plain.\n").unwrap();
         let refused = allow_written(
             &scene.oj(),
@@ -1122,6 +1126,25 @@ pub(crate) mod tests {
         )
         .unwrap_err();
         assert_eq!(refused, "made.plain is not a written kind");
+        // A `made.` kind written in Rust is a written kind too (`oj` since
+        // `kind.rs` became a written source): its own dialog is shown.
+        let rust = scene.dir.join("set/kinds/made.rusty");
+        std::fs::create_dir_all(&rust).unwrap();
+        std::fs::write(rust.join("kind.oj"), "kind made.rusty\nout v value\n").unwrap();
+        std::fs::write(rust.join("kind.rs"), "pub struct State;\n").unwrap();
+        let no = Answer::new(false);
+        assert_eq!(
+            allow_written(
+                &scene.oj(),
+                scene.served(),
+                "made.rusty",
+                &no,
+                Duration::ZERO
+            ),
+            Ok(Said::No)
+        );
+        assert_eq!(no.asked(), 1);
+        assert_eq!(no.seen.lock().unwrap()[0].title, "Allow \"Rusty\"?");
         // No project served, or not a written kind's id: refused before `oj`.
         assert!(allow_written(&scene.oj(), None, "made.tone", &yes, Duration::ZERO).is_err());
         for bad in ["--json", "../x", "made.", "audio.gain", "made.nothing"] {
