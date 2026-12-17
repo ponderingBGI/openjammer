@@ -363,6 +363,33 @@ enum Expr {
 struct Node {
     expr: Expr,
     pos: Pos,
+    /// Levels of the tree from here down: 1 for a number or a name. The
+    /// code is made by walking the tree, so its height is held to
+    /// [`MAX_DEPTH`], however it was written.
+    height: u32,
+}
+
+impl Node {
+    /// A node of the tree, refused when the tree would be too high.
+    fn new(expr: Expr, pos: Pos) -> Result<Node, Error> {
+        let below = match &expr {
+            Expr::Num(_) | Expr::Name(_) => 0,
+            Expr::Neg(inner) => inner.height,
+            Expr::Bin(_, left, right) => left.height.max(right.height),
+            Expr::Call(_, args) => args.iter().map(|a| a.height).max().unwrap_or(0),
+        };
+        if below + 1 > MAX_DEPTH {
+            return fail(
+                pos,
+                format!("this expression nests more than {MAX_DEPTH} deep: split it with let"),
+            );
+        }
+        Ok(Node {
+            expr,
+            pos,
+            height: below + 1,
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -484,10 +511,8 @@ impl Parser {
         if let Tok::Op(op @ ("<" | ">" | "<=" | ">=" | "==" | "!=")) = *self.peek() {
             self.at += 1;
             let right = self.sum()?;
-            return Ok(Node {
-                pos: left.pos,
-                expr: Expr::Bin(op, Box::new(left), Box::new(right)),
-            });
+            let pos = left.pos;
+            return Node::new(Expr::Bin(op, Box::new(left), Box::new(right)), pos);
         }
         Ok(left)
     }
@@ -509,10 +534,8 @@ impl Parser {
             self.at += 1;
             self.deeper(pos)?;
             let right = part(self)?;
-            left = Node {
-                pos: left.pos,
-                expr: Expr::Bin(op, Box::new(left), Box::new(right)),
-            };
+            let at = left.pos;
+            left = Node::new(Expr::Bin(op, Box::new(left), Box::new(right)), at)?;
         }
         self.depth = start;
         Ok(left)
@@ -533,10 +556,7 @@ impl Parser {
             self.deeper(pos)?;
             let inner = self.unary()?;
             self.depth -= 1;
-            return Ok(Node {
-                expr: Expr::Neg(Box::new(inner)),
-                pos,
-            });
+            return Node::new(Expr::Neg(Box::new(inner)), pos);
         }
         self.primary()
     }
@@ -544,10 +564,7 @@ impl Parser {
     fn primary(&mut self) -> Result<Node, Error> {
         let (tok, pos) = self.next();
         match tok {
-            Tok::Num(v) => Ok(Node {
-                expr: Expr::Num(v),
-                pos,
-            }),
+            Tok::Num(v) => Node::new(Expr::Num(v), pos),
             Tok::Name(name) if *self.peek() == Tok::Op("(") => {
                 self.at += 1;
                 self.deeper(pos)?;
@@ -564,15 +581,9 @@ impl Parser {
                 }
                 self.expect(")", "to close the call,")?;
                 self.depth -= 1;
-                Ok(Node {
-                    expr: Expr::Call(name, args),
-                    pos,
-                })
+                Node::new(Expr::Call(name, args), pos)
             }
-            Tok::Name(name) => Ok(Node {
-                expr: Expr::Name(name),
-                pos,
-            }),
+            Tok::Name(name) => Node::new(Expr::Name(name), pos),
             Tok::Op("(") => {
                 self.deeper(pos)?;
                 let inner = self.expr()?;
@@ -2504,6 +2515,25 @@ mod tests {
         assert!(refused(m, &long).contains("nests more than"));
         let minus = format!("audio = {}1\n", "-".repeat(300));
         assert!(refused(m, &minus).contains("nests more than"));
+        // A chain in brackets, then a chain after them: the tree is as high
+        // as both together, whatever each looked like alone.
+        let split = format!("audio = (1{}){}\n", " + 1".repeat(150), " + 1".repeat(150));
+        assert!(
+            refused(m, &split).contains("nests more than"),
+            "{}",
+            refused(m, &split)
+        );
+        let stacked = format!(
+            "audio = {}1{}\n",
+            "(".repeat(40),
+            format!("{})", " + 1".repeat(150)).repeat(40)
+        );
+        assert!(refused(m, &stacked).contains("nests more than"));
+        // At the limit it is still a program.
+        let most = format!("audio = (1{}){}\n", " + 1".repeat(100), " + 1".repeat(99));
+        let spec = oj_core::parse_kind(m).unwrap();
+        let made = compile(&spec, m, &most);
+        assert!(made.is_ok(), "{:?}", made.err());
         // Too long a text, and too much for each sample.
         let big = format!("audio = 0\n{}", "# a comment line\n".repeat(5_000));
         let said = refused(m, &big);
