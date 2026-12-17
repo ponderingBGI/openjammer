@@ -4632,6 +4632,8 @@ impl Service {
                 if self.kinds_read.is_some_and(|read| began < read) =>
             {
                 self.take_allowed(allowed, began);
+                // The grants may have changed all the same.
+                self.player.sandbox.withhold_revoked();
             }
             Said::Kinds(library, mut problems, began, allowed) => {
                 self.specs = library.specs();
@@ -4668,7 +4670,17 @@ impl Service {
     /// Compile the patch as it stands and run it from now on. Whatever
     /// changed the kinds or the pins comes here (or to [`Self::find_kinds`]),
     /// so the kept answer to `kinds` is made again after it.
+    ///
+    /// Whatever comes of it, a written kind whose grant was taken back
+    /// stops in the plan that runs: a revoke never waits for the patch to
+    /// build again.
     fn rebuild(&mut self) -> Result<(), Vec<String>> {
+        let rebuilt = self.rebuild_plan();
+        self.player.sandbox.withhold_revoked();
+        rebuilt
+    }
+
+    fn rebuild_plan(&mut self) -> Result<(), Vec<String>> {
         self.kinds_answer.forget();
         let untrusted = crate::trust::hold(&self.path, &self.patch, &mut self.library);
         if !untrusted.is_empty() {

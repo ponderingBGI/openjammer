@@ -110,14 +110,15 @@ fn fill(
             }
             // The source kept is the source that was built: one that
             // changed while it was built is not frozen.
-            let source = read(dir.join("kind.rs"))?;
+            let body = found.body();
+            let source = read(dir.join(body))?;
             let (module, _) = library.wasm(&id)?;
-            if read(dir.join("kind.rs"))? != source {
+            if read(dir.join(body))? != source {
                 return Err(format!(
                     "kind '{id}' changed while it was frozen: freeze again"
                 ));
             }
-            put(to.join("kind.rs"), &source)?;
+            put(to.join(body), &source)?;
             put(to.join("kind.wasm"), &module)
         };
         match one() {

@@ -66,7 +66,7 @@ the op was refused and the file is unchanged
 
 ## A kind
 
-A kind is a folder named after its id with three files. All three are required.
+A kind is a folder named after its id with three files. All three are required. A kind may be written in `kind.sig` in place of `kind.rs` (see [A kind written in kind.sig](#a-kind-written-in-kindsig)).
 
 ```
 kinds/audio.lowpass/
@@ -103,6 +103,25 @@ pub fn process(state: &mut State, p: &Ports) {
 ```
 
 `oj` generates the `IN_*` and `OUT_*` constants from `kind.oj` and supplies `Ports` (`oj/src/kind_prelude.rs`). `State` starts as all zero bytes and is one per node.
+
+### A kind written in kind.sig
+
+In place of `kind.rs`, a folder may hold `kind.sig`: a program in a small signal language that `oj` compiles itself, in its own process, straight to the kind's module (`oj/src/sig.rs`). It needs no Rust compiler, so it builds on any computer that has `oj`. A folder with both is refused. Its id starts with `made.` (`kinds/made.wobble/`), so that a kind someone wrote never takes the place of a shipped one, and it is a **written kind**: it runs only once this version of it is allowed (see [Written kinds](#written-kinds)).
+
+```
+# kinds/made.lp/kind.sig: audio.lowpass, written
+audio = onepole(audio, cutoff)
+```
+
+The program runs once for every sample. Each line is `let <name> = <expression>` or `<output> = <expression>` (`;` also ends a line, `#` starts a comment, and inside brackets an expression may go on over lines). An expression reads:
+
+- the ports of `kind.oj`: a mono `stream` or a `number` input is its value now; a `trigger` input is 1 on the frame of a trigger and 0 otherwise; a `note` input is read with `key(n)`, `gate(n)` and `vel(n)`, the last note played and whether it is held (one voice: the gate closes when that key stops on the channel it was played on). An input and an output of the same name (`in audio`, `out audio`) is the input when read and the output when set;
+- the names bound above it, numbers, `sr` (the sample rate), `pi` and `tau`;
+- `+ - * /`, `%` (the remainder, with the sign of `a`: exact while `a / b` is below 2^29; past that, and for `a % 0`, it is 0), `< > <= >= == !=` (1 or 0) and `-x`;
+- maths: `min(a, b)`, `max(a, b)`, `clamp(x, lo, hi)`, `abs`, `floor`, `sqrt`, `select(c, a, b)` (`a` where `c > 0`, else `b`; both are worked out), `tanh`, `exp` (within about 3e-7 of the true value from -87 to 88.72; below that it is `exp(-87)`, about 1.6e-38, and above it the largest number, about 3.4e38), `sin` and `cos` (radians, within about 0.1%), `mtof(key)` (440 Hz at key 69);
+- stateful calls, each with a state of its own: `phasor(hz)` (0 to 1), `sine(hz)` (as `audio.sine`), `noise()` or `noise(seed)` (-1 to 1), `onepole(x, hz)` (as `audio.lowpass`), `smooth(x, seconds)`, `biquad(x, b0, b1, b2, a1, a2)`, `lowpass(x, hz, q)`, `highpass(x, hz, q)`, `bandpass(x, hz, q)`, `delay(x, seconds)` or `delay(x, seconds, longest)` (`seconds` is held to 0 to `longest`, 1 second unless `longest`, a number, says otherwise), `env(gate, attack, release)` (straight up while `gate > 0`, straight down after, 0 to 1), and `prev(name)`, the value `name` had at the sample before, 0 at first: a name may be read with `prev` above its line, and in its own line, for feedback.
+
+Every output is set once. A number output gives what it was at the block's last sample; before time starts, when the engine runs every node once for no frames, it gives what it would be at a first sample, and nothing moves on. There are no loops, no recursion, no functions of your own, no event, text, picture, colour or bytes ports, one channel per stream, and no `limit`, `clock`, `needs`, `sends`, `costs` or `converts` line. A program holds at most 64 KiB of text, does at most 6000 steps for each sample (a count made when it is compiled, about the WebAssembly instructions it runs; on a shared 4-core cloud machine, programs at that cap took a median of 0.03 to 0.09 ms for a block of 128 frames at 48 kHz, 1 to 3% of the block's 2.67 ms, and a test holds them under half of it), nests at most 200 deep (the height of each expression's tree, brackets, chains of `+` or `*` and unary minus together) and holds at most 10 seconds of delay line in all, sized for 192 kHz. Each refusal names its line and column: `kind.sig line 3, column 12: there is no 'cutof': it is not a port of kind.oj, nor bound above`. The module is cached, pinned, frozen and built for a page as a `kind.rs` module is, and runs in the same sandbox: it imports nothing, and its block reads and writes its ports and its state and nothing else.
 
 ### Ports: flow and type
 
@@ -977,7 +996,7 @@ say("layout tidy");                  // a place for every node
 - A merge may leave a patch that does not compile. It is still taken, the answer says the problems, and such a patch takes any op that applies until it compiles again.
 ### Running kinds in a page
 
-A kind is a WebAssembly module of its own, and the core imports nothing, so it cannot call one. The page does. `oj build song.oj --out web/kinds` fills a folder with what the page needs: `kinds.txt` with the id of every kind on a line, for every kind its `<kind>.oj`, for a built kind its `<kind>.wasm`, and for a kind made of a patch its `<kind>.patch.oj`. It refuses a folder where one of these would be the patch itself.
+A kind is a WebAssembly module of its own, and the core imports nothing, so it cannot call one. The page does. `oj build song.oj --out web/kinds` fills a folder with what the page needs: `kinds.txt` with the id of every kind on a line, for every kind its `<kind>.oj`, for a built kind its `<kind>.wasm` (a `kind.sig` kind's too, compiled by `oj`; a written kind's only once it is allowed on the computer that builds), and for a kind made of a patch its `<kind>.patch.oj`. It refuses a folder where one of these would be the patch itself.
 
 ```js
 const kinds = [];                    // the exports of each kind's module, by the number the core gives it
@@ -1085,6 +1104,12 @@ A locked computer runs other people's patches and decides nothing itself: `oj pi
 
 Pins say a kind is the one that was looked at. They do not say who made it: signed kinds are not built yet.
 
+### Written kinds
+
+A kind written in `kind.sig` whose id starts with `made.` (see [A kind written in kind.sig](#a-kind-written-in-kindsig)) is code someone wrote, often an assistant, so it runs only once the person allowed this exact version of it, in the grants file a worker's grant goes in: `oj grant made.wobble song.oj`. Until then `oj render` refuses the patch with how to allow it, and a served patch plays on with the node quiet, or its sound passing through untouched for an output with `fail=bypass`, and says `failed node '<node>' waits: ...`. An edit is a new version, which waits for a grant of its own; a program that does not build says why before it asks. A written kind runs only what `oj` compiled from the version allowed: a module in `kinds/.cache` is taken for it only when this computer's list of builds says it built that module from that version (otherwise the `kind.sig` is compiled again and the cached file replaced), and a module built ahead of time is never taken. Frozen, the kind is a version of its own, its `kind.sig` together with the `kind.wasm` beside it, allowed again; what runs is still compiled from that `kind.sig`, never the `kind.wasm`. `oj build --out` writes the module of a written kind only once it is allowed here, since a page has no grants to ask, and takes away the module an earlier build left in that folder when it is not, or when the source does not compile; each source is read once, so the version allowed is the one written. One run of a written kind's node may take 5 ms, not 0.1 s. The locked mode refuses the grant, as for a worker.
+
+`oj grant --revoke <kind>` takes back every grant of a kind, whatever its version, in every trust mode: in a turn of its own and replaced in one step, as a grant is written. A served patch notices within a look at the files (150 ms) and the node stops at the next block, whatever else keeps the patch from being built again: an edit of this kind or of another that does not build, a pin that refuses an edit, a patch file that does not read, a kind of the patch that is gone. The revoke is applied to the plan that plays, not only to a new one. With `--json` it says `{"kind":...,"revoked":<lines taken out>,"grants":...}`.
+
 ### Allowing a worker from an app
 
 `oj grant` is the one place a yes for a worker is recorded. An app that has no terminal (the desktop app) asks the person in a window of its own and runs `oj grant` for them; a page never allows anything for itself, since it can neither run `oj` nor write the grants file.
@@ -1094,7 +1119,7 @@ oj grant picture.codex song.oj --show --json            # the facts to show, not
 oj grant picture.codex song.oj --version <hash> --json  # allow exactly the version that was shown
 ```
 
-`--show` says what `oj grant` would allow and allows nothing (for a plugin kind `--show`, `--json` and `--version` are refused, and nothing is allowed; a kind in the sandbox answers `{"kind":"<kind>","worker":false,"allowed":true}`); with `--json` it is one object: `kind`, `version` (the hash the yes is tied to), `dir`, `program` (the worker's command), `needs` (each line with `line`, `what` and `detail`, and for `needs program` where it is found now: `found`, `file`, `reads`, and `runner` for a script, or `"found":null`), `sends`, `costs`, `allowed` and `grants` (the file the yes goes in). `--version <hash>` allows the kind only when it is still that version, and writes exactly that version, so that a kind changed after the window showed it is refused (`no longer the version that was shown`) and shown again. The grants file is changed in a turn of its own and replaced in one step, so two `oj grant` at once both keep their line and a served patch that watches it never reads half of it. A served patch notices the new grant without a restart (see [The engine as a service](#the-engine-as-a-service)).
+`--show` says what `oj grant` would allow and allows nothing (for a plugin kind `--show`, `--json` and `--version` are refused, and nothing is allowed; a kind in the sandbox answers `{"kind":"<kind>","worker":false,"written":false,"allowed":true}`); with `--json` it is one object: `kind`, `worker` and `written` (whether it is a worker or a written kind), `version` (the hash the yes is tied to), `dir`, `program` (the worker's command), `needs` (each line with `line`, `what` and `detail`, and for `needs program` where it is found now: `found`, `file`, `reads`, and `runner` for a script, or `"found":null`), `sends`, `costs`, `allowed` and `grants` (the file the yes goes in). `--version <hash>` allows the kind only when it is still that version, and writes exactly that version, so that a kind changed after the window showed it is refused (`no longer the version that was shown`) and shown again. The grants file is changed in a turn of its own and replaced in one step, so two `oj grant` at once both keep their line and a served patch that watches it never reads half of it. A served patch notices the new grant without a restart (see [The engine as a service](#the-engine-as-a-service)).
 
 ## Freezing a patch
 

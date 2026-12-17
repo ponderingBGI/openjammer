@@ -230,7 +230,7 @@ fn make_runs_one_kind_says_its_plan_and_reports_what_came_out() {
     let fill = place.oj(&["grant", "picture.fill", "--show", "--json"]);
     assert_eq!(
         fill.out.trim(),
-        r#"{"kind":"picture.fill","worker":false,"allowed":true}"#
+        r#"{"kind":"picture.fill","worker":false,"written":false,"allowed":true}"#
     );
 
     // It runs: progress lines as it works, one report at the end.

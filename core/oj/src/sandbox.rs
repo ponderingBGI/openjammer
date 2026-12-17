@@ -83,8 +83,24 @@ impl wasmtime::ResourceLimiter for Limits {
     }
 }
 
-/// How often the watchdog ticks. A kind stuck for two ticks is stopped.
+/// How often a waiting job is looked at.
 const TICK: Duration = Duration::from_millis(50);
+
+/// How often the watchdog ticks: a run is stopped within one tick of its
+/// time running out. Fine enough for [`WRITTEN_PATIENCE`].
+const WATCH: Duration = Duration::from_millis(5);
+
+/// Seconds one run of a node of a written kind may take: a `kind.sig` whose
+/// id starts with `made.`. Its language has no loops, so an honest program
+/// takes microseconds; a stuck one costs at most this before it is stopped.
+pub const WRITTEN_PATIENCE: f32 = 0.005;
+
+/// The watchdog's ticks a run of `seconds` may take. The first tick may be
+/// nearly over when the run starts, so one more makes sure a run is never
+/// stopped early.
+fn ticks(seconds: f32) -> u64 {
+    (seconds / WATCH.as_secs_f32()).ceil() as u64 + 1
+}
 
 /// How long the inputs of a live node (`live <node> on`) must stay as they
 /// are before the engine presses it by itself. Longer than the gap between
@@ -118,6 +134,11 @@ struct Loaded {
     mebibytes: u32,
     /// Seconds one run of a node may take.
     seconds: f32,
+    /// Its kind.
+    kind: String,
+    /// Whether its kind is written (see [`crate::kinds::Found::written`]):
+    /// this version runs only while it is allowed here.
+    written: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -149,6 +170,11 @@ enum Target {
     /// job fails with the reason that has this index, which says how to
     /// allow it. Only where the sandbox is told to run such a patch.
     NotAllowed(usize),
+    /// A node of a written kind (see [`crate::kinds::Found::written`]) whose
+    /// version this computer has not allowed: it plays nothing, or lets its
+    /// sound through with `fail=bypass`, until it is allowed. The reason has
+    /// this index. Only where the sandbox is told to run such a patch.
+    Unallowed(usize),
     /// A node of a plugin kind, run by a plugin host process.
     Plugin,
     /// `oj make`'s [`GIVEN_KIND`]: gives the picture it was handed.
@@ -1013,7 +1039,7 @@ impl Sandbox {
         let (ticker, flag) = (engine.clone(), stop.clone());
         std::thread::spawn(move || {
             while !flag.load(Ordering::Relaxed) {
-                std::thread::sleep(TICK);
+                std::thread::sleep(WATCH);
                 ticker.increment_epoch();
             }
         });
@@ -1133,7 +1159,17 @@ impl Sandbox {
         settle: bool,
     ) -> Result<(), String> {
         let mut targets = Vec::with_capacity(program.kinds.len());
-        self.refusals.clear();
+        // The reasons of the nodes that may not run, taken only with the
+        // plan they belong to: a prepare that stops half way leaves those of
+        // the plan that runs.
+        let mut refusals: Vec<String> = Vec::new();
+        // The kind.sig of each written kind is read once, here: the version
+        // whose grant is looked up is the text that is built and run.
+        let written = library.held_written(&program.kinds);
+        let lib_of = |id: &str| match written.kinds.contains_key(id) {
+            true => &written,
+            false => library,
+        };
         for id in &program.kinds {
             let found = library
                 .kinds
@@ -1203,8 +1239,8 @@ impl Sandbox {
                         if self.refuse_unallowed {
                             return Err(why);
                         }
-                        self.refusals.push(why);
-                        targets.push(Target::NotAllowed(self.refusals.len() - 1));
+                        refusals.push(why);
+                        targets.push(Target::NotAllowed(refusals.len() - 1));
                         continue;
                     }
                     let worked = Worked {
@@ -1241,17 +1277,50 @@ impl Sandbox {
                     };
                     Target::Worker(at)
                 }
-                (Some(_), Some(k)) if self.loaded[k].identity == library.identity(id)? => {
+                // A written kind runs only once this version of it is
+                // allowed, as a worker does; a grant taken back stops it at
+                // the next block.
+                (Some(_), old) if found.written() && !self.allowed_written(&written, id)? => {
+                    // A program that does not build says so first: there
+                    // is nothing to allow in it yet. The patch then keeps
+                    // the program it runs, as for any kind that does not
+                    // build, unless that runs a version of this kind that
+                    // is no longer allowed: it stops, as a revoke says.
+                    let why = match written.wasm(id) {
+                        Ok(_) => format!(
+                            "kind '{id}' was written (its kind.sig) and runs only once this \
+                             version of it is allowed. If you trust it, allow it with: oj grant \
+                             {id}"
+                        ),
+                        Err(why) if self.refuse_unallowed => return Err(why),
+                        Err(why) => match old.map(|k| self.loaded[k].identity) {
+                            Some(running) if !self.written_granted(id, &running) => why,
+                            _ => return Err(why),
+                        },
+                    };
+                    if self.refuse_unallowed {
+                        return Err(why);
+                    }
+                    refusals.push(why);
+                    Target::Unallowed(refusals.len() - 1)
+                }
+                (Some(_), Some(k)) if self.loaded[k].identity == lib_of(id).identity(id)? => {
                     Target::Wasm(k)
                 }
                 // A kind that is new, or whose files changed since it was
                 // loaded. The changed one takes the place of the old between
                 // two blocks, and its nodes keep their state when the new
-                // source lays it out in as many bytes.
+                // source lays it out in as many bytes. A written kind is
+                // built from the text whose grant was looked up.
                 (Some(_), old) => {
-                    let (wasm, _) = library.wasm(id)?;
+                    let from = lib_of(id);
+                    let (wasm, _) = from.wasm(id)?;
                     let mut loaded = self.load(id, &wasm, &found.spec)?;
-                    loaded.identity = library.identity(id)?;
+                    loaded.identity = from.identity(id)?;
+                    if found.written() {
+                        loaded.written = true;
+                        loaded.seconds = loaded.seconds.min(WRITTEN_PATIENCE);
+                    }
                     loaded.replaces = old;
                     self.loaded.push(loaded);
                     self.by_kind.insert(id.clone(), self.loaded.len() - 1);
@@ -1260,6 +1329,7 @@ impl Sandbox {
             });
         }
         self.node_ids = program.nodes.clone();
+        self.refusals = refusals;
         self.plan = vec![
             Plan {
                 target: Target::Faulted,
@@ -1276,6 +1346,13 @@ impl Sandbox {
             };
             let job = library.kinds[&program.kinds[step.kind as usize]].spec.job;
             self.plan[step.node as usize] = Plan { target, state, job };
+            // Said each time the patch is prepared while it waits, so that
+            // whoever shows the node knows why it is quiet.
+            if let Target::Unallowed(r) = target {
+                let node = &program.nodes[step.node as usize];
+                self.faults
+                    .push(format!("node '{node}' waits: {}", self.refusals[r]));
+            }
         }
         // A node that is gone gives its state back, so that a node added
         // later under its id starts new and a long session does not grow.
@@ -1453,6 +1530,71 @@ impl Sandbox {
         Ok(())
     }
 
+    /// Whether this version of a written kind is allowed here.
+    fn allowed_written(&self, library: &Library, id: &str) -> Result<bool, String> {
+        #[cfg(test)]
+        if self.allow_workers {
+            return Ok(true);
+        }
+        library.allowed(id)
+    }
+
+    /// Whether `version` of a written kind is allowed here, whatever
+    /// version its files hold now.
+    fn written_granted(&self, id: &str, version: &[u8; 32]) -> bool {
+        #[cfg(test)]
+        if self.allow_workers {
+            return true;
+        }
+        crate::kinds::granted(id, version)
+    }
+
+    /// Stop every node that runs a version of a written kind that is no
+    /// longer allowed here, in the plan that runs now: from the next block
+    /// it plays nothing, or lets its sound through with `fail=bypass`, as a
+    /// node that waits for its grant. This looks at the grants only, so it
+    /// holds whatever else keeps a new plan from being prepared (another
+    /// kind that does not build, a pin, a patch that does not compile).
+    /// Each node it stops is said in [`Sandbox::faults`]. Returns how many.
+    pub fn withhold_revoked(&mut self) -> usize {
+        // Each loaded version is looked up once.
+        let mut revoked: Vec<(usize, Option<usize>)> = Vec::new();
+        let mut stopped = 0;
+        for node in 0..self.plan.len() {
+            let Target::Wasm(k) = self.plan[node].target else {
+                continue;
+            };
+            if !self.loaded[k].written {
+                continue;
+            }
+            let reason = match revoked.iter().find(|(at, _)| *at == k) {
+                Some(&(_, reason)) => reason,
+                None => {
+                    let loaded = &self.loaded[k];
+                    let reason =
+                        (!self.written_granted(&loaded.kind, &loaded.identity)).then(|| {
+                            self.refusals.push(format!(
+                            "kind '{id}' was written (its kind.sig) and the version that ran is \
+                             no longer allowed. If you trust it, allow it with: oj grant {id}",
+                            id = loaded.kind
+                        ));
+                            self.refusals.len() - 1
+                        });
+                    revoked.push((k, reason));
+                    reason
+                }
+            };
+            if let Some(r) = reason {
+                self.plan[node].target = Target::Unallowed(r);
+                let id = self.node_ids.get(node).map_or("", String::as_str);
+                self.faults
+                    .push(format!("node '{id}' waits: {}", self.refusals[r]));
+                stopped += 1;
+            }
+        }
+        stopped
+    }
+
     /// Play the `audio.out` nodes `routes` names on buses of their own,
     /// from the next block on: each node's bus by its id, `buses` of them.
     /// Every other `audio.out` node is heard on [`Sandbox::output`] as
@@ -1501,7 +1643,7 @@ impl Sandbox {
                 import.name()
             ));
         }
-        self.store.set_epoch_deadline(2);
+        self.store.set_epoch_deadline(ticks(TICK.as_secs_f32()));
         let mebibytes = spec.memory_limit.unwrap_or(MEMORY);
         let room = mebibytes as usize * (1 << 20);
         self.store.data_mut().memory = room;
@@ -1551,6 +1693,8 @@ impl Sandbox {
             room,
             mebibytes,
             seconds: time_limit(spec),
+            kind: id.to_string(),
+            written: false,
         })
     }
 
@@ -1704,7 +1848,7 @@ impl Runner for Sandbox {
                 return;
             }
             Target::File => return self.run_file(step, io),
-            Target::Faulted => return silence(step, io),
+            Target::Faulted | Target::Unallowed(_) => return silence(step, io),
         };
         if plan.job {
             return self.run_job(plan, step, io);
@@ -1823,11 +1967,8 @@ impl Sandbox {
         loaded
             .layout
             .write_inputs(step, io, data, 0, &loaded.placed);
-        // The watchdog counts whole ticks and the first may be nearly over,
-        // so one more makes sure a kind is never stopped early.
-        let ticks = (loaded.seconds / TICK.as_secs_f32()).ceil() as u64 + 1;
         self.store.data_mut().refused = false;
-        self.store.set_epoch_deadline(ticks);
+        self.store.set_epoch_deadline(ticks(loaded.seconds));
         let call = (
             plan.state as i32,
             loaded.layout.table as i32,

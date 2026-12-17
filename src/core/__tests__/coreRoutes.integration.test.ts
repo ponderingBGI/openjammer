@@ -64,10 +64,16 @@ describe.skipIf(SKIP)('a node on an output of its own, on a real engine', () => 
         detach = attachCoreLive(sessions[0]!);
     });
 
-    afterAll(() => {
+    afterAll(async () => {
         detach?.();
         for (const session of sessions) session.close();
-        engine?.kill();
+        // The engine writes beside the patch until it ends: its folder is
+        // taken away once it has.
+        if (engine && engine.exitCode === null && engine.signalCode === null) {
+            const gone = new Promise((resolve) => engine!.once('exit', resolve));
+            engine.kill();
+            await gone;
+        }
         _resetCoreAudioSettings();
         if (dir) rmSync(dir, { recursive: true, force: true });
     });

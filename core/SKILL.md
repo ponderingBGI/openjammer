@@ -112,7 +112,7 @@ Rules the compiler enforces:
 
 ## Writing a kind
 
-Create `kinds/<id>/` beside your patch with `kind.oj`, `kind.rs` and `README.md`. All three are required and the folder name is the kind id. Copy a shipped kind from `core/kinds/` as a start. A kind beside the patch overrides a shipped kind of the same id.
+Create `kinds/<id>/` beside your patch with `kind.oj`, `kind.rs` and `README.md` (or `kind.sig` in place of `kind.rs`, below). All three are required and the folder name is the kind id. Copy a shipped kind from `core/kinds/` as a start. A kind beside the patch overrides a shipped kind of the same id.
 
 - `kind.oj` declares ports: `in <name> stream`, `in <name> value default= min= max= unit=`, `in <name> value colour default=1,0.5,0`, `in <name> value text default="..."`, `in <name> event note|trigger`, `in <name> value picture`, `in <name> value bytes`, `in <name> value <your.type>`, and the same with `out`. A kind with a text, picture or bytes output has value ports only. A kind with a stream or event port may still take a text, picture or bytes input.
 - `kind.rs` defines `pub struct State` and `pub fn process(state: &mut State, p: &Ports)`. Use the generated `IN_<NAME>` and `OUT_<NAME>` constants with `p.input`, `p.output`, `p.value` and `p.set`. `p.frames`, `p.sample_rate` and `p.seconds()` describe the block. On a clock of its own, a node first runs once with `p.frames` at 0, before time starts.
@@ -125,6 +125,23 @@ Create `kinds/<id>/` beside your patch with `kind.oj`, `kind.rs` and `README.md`
 - There is no standard library, no allocation, no files, no network and no clock. `kind.rs` is one file: `mod`, `include!`, `include_str!`, `include_bytes!`, `env!`, `option_env!` and inline assembly are refused, even inside a comment. Helpers available: `sine(turns)`, `abs(x)`, `smoothing(seconds, sample_rate)`, `key_hz(key)`.
 - A panic, a run longer than a tenth of a second (ten minutes for a job) or more than 256 MiB of memory stops that node for good; `oj render` reports it with the reason and the patch keeps running. Change the limits with `limit time <seconds>` and `limit memory <mebibytes>` lines in `kind.oj`. A kind whose sound comes out late (look-ahead) says `latency <frames>`, and the engine delays the paths beside it to match.
 - A failed node's value outputs keep what they last held and its streams go silent. Say otherwise on the output's line: `fail=zero` for a value that must drop (a gate), `fail=bypass` for an effect's stream output so the sound passes through untouched. A job that fails runs again when its inputs change.
+
+A **written kind** needs no Rust compiler: the folder `kinds/made.<name>/` holds `kind.oj`, `README.md` and `kind.sig`, a program `oj` compiles itself. Its id starts with `made.`. The program runs for each sample; each line is `let <name> = <expression>` or `<output> = <expression>`, and every output is set once. It reads the ports by name (mono streams and numbers; a trigger input is 1 on its frame; a note input through `key(n)`, `gate(n)`, `vel(n)`), names bound above, `sr`, `pi`, `tau`; it has `+ - * / %`, comparisons (1 or 0), `min max clamp abs floor sqrt select(c, a, b) tanh exp sin cos mtof`, and stateful `phasor(hz) sine(hz) noise(seed) onepole(x, hz) smooth(x, s) biquad(x, b0, b1, b2, a1, a2) lowpass|highpass|bandpass(x, hz, q) delay(x, s[, longest]) env(gate, attack, release) prev(name)`. An input and an output of one name: reading gives the input, setting sets the output. No loops, no event or text outputs, no `limit` lines; at most 64 KiB, 6000 steps a sample, expressions 200 deep (split with `let`) and 10 s of delay. `delay` never reaches past its `longest` (1 s); `a % b` is 0 for `b = 0`; `exp` stops at about 3.4e38; a note's gate closes when its key stops on its own channel. Errors name `kind.sig line L, column C`. See "A kind written in kind.sig" in `core/README.md`.
+
+```
+# kinds/made.wobble/kind.sig (kind.oj: in audio stream, in rate value default=2 min=0.1 max=20,
+# in depth value default=0.5 min=0 max=1, out audio stream fail=bypass)
+let lfo = 0.5 + 0.5 * sine(rate)
+audio = lowpass(audio, 200 + 3000 * lfo * depth, 2)
+```
+
+```
+# kinds/made.blip/kind.sig (kind.oj: in notes event note, out audio stream)
+let level = env(gate(notes), 0.005, 0.3) * vel(notes)
+audio = tanh(2 * sine(mtof(key(notes)))) * level * 0.5
+```
+
+A written kind plays only once the person allowed this version of it with `oj grant <kind> <patch>`; until then it is quiet (dry with `fail=bypass`) and `oj render` says so. Every edit asks again. Do not run `oj grant` for it yourself: tell the person and let them decide. `oj grant --revoke <kind>` takes a grant back.
 
 A job that needs the network, a GPU or a library is a **worker kind**: `kind.oj` gets `clock job`, `worker ./program` (or a program on the path, such as `worker python3 worker.py`) and `needs net [host]`, `needs files read|write <folder or file>` or `needs env <NAME>` lines, and the folder holds the program instead of `kind.rs`. The program reads requests on standard input and answers on standard output; the conversation is described under "Workers" in `core/README.md`. A worker runs only after the person allowed that exact version with `oj grant <kind> <patch>`. Do not run `oj grant` for a kind the person has not asked you to allow: tell them what it needs and let them decide.
 

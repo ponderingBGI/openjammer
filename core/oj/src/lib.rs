@@ -32,6 +32,7 @@ pub mod render;
 pub mod sandbox;
 pub mod serve;
 pub mod side;
+pub mod sig;
 pub mod sound;
 pub mod sounds;
 pub mod sync;
