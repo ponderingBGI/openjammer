@@ -805,7 +805,8 @@ const REM_LIMIT: f64 = (1u64 << 29) as f64;
 mod fold {
     use super::REM_LIMIT;
 
-    /// The binary operators of kind.sig.
+    /// The binary operators of kind.sig, for the test that runs them all.
+    #[cfg(test)]
     pub const BINARY: &[&str] = &["+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!="];
 
     pub fn binary(op: &str, a: f32, b: f32) -> f32 {
