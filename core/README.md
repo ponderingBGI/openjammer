@@ -140,7 +140,7 @@ Every sample still takes a time known when the program is compiled. The 6000 ste
 Four programs that loops and tables make possible (each compiled, allowed and rendered by `oj/tests/written.rs`):
 
 ```
-# kinds/made.partials/kind.sig (kind.oj: in freq value, in level value, out audio stream)
+# kinds/made.partials/kind.sig (kind.oj: in freq value default=220 min=20 max=2000 unit=Hz, in level value default=0.5 min=0 max=1, out audio stream)
 # a saw from 32 partials of one phase, none above 0.45 of the sample rate
 const PARTIALS = 32
 let p = phasor(freq)
@@ -152,7 +152,7 @@ audio = sum * level * 0.5
 ```
 
 ```
-# kinds/made.taps/kind.sig (kind.oj: in audio stream, in spacing value, in decay value, out audio stream fail=bypass)
+# kinds/made.taps/kind.sig (kind.oj: in audio stream, in spacing value default=0.1 min=0.001 max=0.25 unit=s, in decay value default=0.6 min=0 max=0.95, out audio stream fail=bypass)
 # four echoes, spacing seconds apart, each decay times the one before
 const N = 65536
 const TAPS = 4
@@ -169,7 +169,7 @@ audio = audio + wet
 ```
 
 ```
-# kinds/made.wavetable/kind.sig (kind.oj: in freq value, in level value, out audio stream)
+# kinds/made.wavetable/kind.sig (kind.oj: in freq value default=220 min=20 max=2000 unit=Hz, in level value default=0.5 min=0 max=1, out audio stream)
 # one cycle of three partials, put in a table once and read at freq
 const N = 512
 let wave = table(N)

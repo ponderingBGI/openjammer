@@ -1158,6 +1158,23 @@ fn readme_program(id: &str) -> String {
     block[..block.find("```").unwrap()].to_string()
 }
 
+/// The `kind.oj` the README gives beside the program of `id`, in its
+/// first line: `(kind.oj: <port>, <port>, ...)`, a port a line here.
+fn readme_manifest(id: &str) -> String {
+    let program = readme_program(id);
+    let first = program.lines().next().unwrap();
+    let ports = first
+        .split_once("(kind.oj: ")
+        .and_then(|(_, rest)| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("the README gives no kind.oj for {id}: {first}"));
+    let mut manifest = format!("kind {id}\n");
+    for port in ports.split(", ") {
+        manifest.push_str(port);
+        manifest.push('\n');
+    }
+    manifest
+}
+
 /// The largest sample, in magnitude.
 fn peak(samples: &[f32]) -> f32 {
     samples.iter().fold(0.0, |most, s| most.max(s.abs()))
@@ -1167,39 +1184,16 @@ fn peak(samples: &[f32]) -> f32 {
 #[allow(clippy::disallowed_methods)] // std's maths to check against, not to make sound.
 fn loops_and_tables_make_partials_echoes_a_wavetable_and_a_convolution() {
     let place = Place::new("loops");
-    let tone = |id: &str| {
-        format!("kind {id}\nin  freq  value default=220 min=20 max=2000 unit=Hz\nin  level value default=0.5 min=0 max=1\nout audio stream\n")
-    };
-    place.kind(
-        "made.partials",
-        &tone("made.partials"),
-        "kind.sig",
-        &readme_program("made.partials"),
-    );
-    place.kind(
-        "made.taps",
-        "kind made.taps\nin  audio   stream\nin  spacing value default=0.1 min=0.001 max=0.25 unit=s\nin  decay   value default=0.6 min=0 max=0.95\nout audio   stream fail=bypass\n",
-        "kind.sig",
-        &readme_program("made.taps"),
-    );
-    place.kind(
-        "made.wavetable",
-        &tone("made.wavetable"),
-        "kind.sig",
-        &readme_program("made.wavetable"),
-    );
+    // Each as the README shows it: its kind.oj and its program.
+    for id in ["made.partials", "made.taps", "made.wavetable", "made.fir"] {
+        place.kind(id, &readme_manifest(id), "kind.sig", &readme_program(id));
+    }
     // The same three partials, worked out at every sample.
     place.kind(
         "made.direct",
-        &tone("made.direct"),
+        &readme_manifest("made.wavetable").replace("made.wavetable", "made.direct"),
         "kind.sig",
         "let t = tau * phasor(freq)\naudio = (sin(t) + 0.5 * sin(2 * t) + 0.25 * sin(3 * t)) * level * 0.5\n",
-    );
-    place.kind(
-        "made.fir",
-        "kind made.fir\nin  audio stream\nout audio stream fail=bypass\n",
-        "kind.sig",
-        &readme_program("made.fir"),
     );
     place.kind(
         "made.click",
@@ -1271,6 +1265,16 @@ fn loops_and_tables_make_partials_echoes_a_wavetable_and_a_convolution() {
     let apart = worst(&table, &direct);
     assert!(apart < 2e-4, "the wavetable is {apart} from its partials");
     assert!(peak(&table) > 0.3, "{}", peak(&table));
+
+    // Copied as they stand, each sounds: a tone at its defaults, and the
+    // taps give echoes of a click.
+    for tone in ["made.partials", "made.wavetable"] {
+        let heard = peak(&place.render(&alone(tone), "0.1"));
+        assert!(heard > 0.3, "{tone} at its defaults: {heard}");
+    }
+    let echoes = place.render(&through("made.click", "made.taps"), "0.3");
+    let after: Vec<f32> = echoes[1..].iter().copied().filter(|s| *s != 0.0).collect();
+    assert_eq!(after.first(), Some(&0.6), "made.taps at its defaults");
 
     // A convolution of 64 taps, a lowpass at 2.4 kHz: a sine of 200 Hz
     // passes, one of 12 kHz does not.
