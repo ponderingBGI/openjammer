@@ -1200,9 +1200,11 @@ impl Library {
             .as_ref()
             .ok_or_else(|| format!("'{id}' is provided by the host and has no module"))?;
         let source = found.source(dir)?;
-        if found.module.is_some() || found.sig {
+        if (found.module.is_some() && !found.written()) || found.sig {
             // A frozen kind is not built: its module is what was pinned. A
             // kind.sig is read by oj's own compiler, which reaches nothing.
+            // A frozen written kind.rs is compiled again (its module is never
+            // taken), so its source is checked as any other.
         } else if let Some(word) = build_time_reach(&source) {
             return Err(format!(
                 "kind '{id}': kind.rs uses `{word}`, which can read files or the environment while \

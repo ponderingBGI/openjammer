@@ -1293,6 +1293,60 @@ fn a_written_kind_rs_runs_what_oj_built_not_a_module_planted_in_its_cache() {
     assert!(ok && said.contains("up to date"), "{said}");
 }
 
+/// A frozen written `kind.rs` is compiled again, never run from the module
+/// beside it, so its source is checked as any other first: one that would
+/// read a file while it is built is refused before a compiler runs, even
+/// with a module beside it and before anyone allowed it.
+#[cfg(unix)]
+#[test]
+fn a_frozen_written_kind_rs_that_reaches_outside_is_refused_before_it_is_compiled() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new("rs-frozen-reach");
+    place.write("kinds/made.dc/kind.oj", DC);
+    place.write("kinds/made.dc/kind.rs", DC_RS);
+    let patch = place.write("patch.oj", DC_PATCH);
+    let (ok, said) = place.oj(&["freeze", &patch]);
+    assert!(ok, "{said}");
+    let module = place.path("patch.oj.frozen/made.dc/kind.wasm");
+    assert!(Path::new(&module).is_file(), "{said}");
+    let secret = place.write("secret.txt", "not the kind's\n");
+    place.write(
+        "patch.oj.frozen/made.dc/kind.rs",
+        &format!(
+            "const SECRET: &str = include_str!(\"{secret}\");\n\n{}",
+            DC_RS.replace("= level;", "= level + SECRET.len() as f32;")
+        ),
+    );
+    let (ok, said) = place.oj(&["pin", &patch]);
+    assert!(ok, "{said}");
+    // A toolchain whose compiler writes down each time it is asked to
+    // compile, run confined or not.
+    let asked = place.path("asked");
+    let toolchain = place.path("toolchain");
+    let rustc = place.write(
+        "toolchain/bin/rustc",
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\n  --print) echo '{toolchain}' ;;\n  \
+             -V) echo 'rustc 1.0.0 (a test)' ;;\n  *) echo \"$*\" >> '{asked}'; exit 1 ;;\nesac\n"
+        ),
+    );
+    std::fs::set_permissions(&rustc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (ok, said) = place.oj_with(&["build", &patch], &[("OJ_RUSTC", &rustc)]);
+    assert!(
+        !ok && said.contains("kind 'made.dc': kind.rs uses `include_str`"),
+        "{said}"
+    );
+    assert!(!Path::new(&asked).exists(), "a compiler ran");
+    // Nor does a render compile it.
+    let wav = place.path("out.wav");
+    let (ok, said) = place.oj_with(
+        &["render", &patch, "--seconds", "0.05", "--out", &wav],
+        &[("OJ_RUSTC", &rustc)],
+    );
+    assert!(!ok && said.contains("uses `include_str`"), "{said}");
+    assert!(!Path::new(&asked).exists(), "a compiler ran");
+}
+
 const SPIN_RS: &str = "pub struct State;\n\npub fn process(_: &mut State, p: &Ports) {\n    let mut n = 0u32;\n    loop {\n        n = core::hint::black_box(n.wrapping_add(1));\n        if n == 0 && p.value(IN_LEVEL) > 2.0 {\n            break;\n        }\n    }\n}\n";
 
 /// A written `kind.rs` has the written kinds' patience: its language may
