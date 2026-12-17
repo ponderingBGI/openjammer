@@ -1763,12 +1763,17 @@ impl<'a> Gen<'a> {
             I::I32Add,
             I::LocalGet(x),
             I::F32Store(mem(line)),
-            // How far back, in samples: 0 to len - 2, a number.
+            // How far back, in samples: 0 to the longest time at this
+            // rate, and never past the line's end, a number.
             I::LocalGet(v[1]),
             I::LocalGet(P_RATE),
             I::F32Mul,
             f(0.0),
             I::F32Max,
+            f(longest),
+            I::LocalGet(P_RATE),
+            I::F32Mul,
+            I::F32Min,
             f((len - 2) as f32),
             I::F32Min,
             I::LocalTee(d),
@@ -2339,6 +2344,25 @@ mod tests {
             out[0]
         );
         assert!(out[0][30..].iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn a_delay_reaches_back_at_most_its_longest_time_at_any_rate() {
+        let manifest = "kind made.echo\nin audio stream\nin time value\nout audio stream\n";
+        // A delay of at most 1 s, asked for 2: at 48 kHz it gives 1 s.
+        let mut echo = node(manifest, "audio = delay(audio, time, 1)\n");
+        let mut heard = None;
+        for b in 0..1_000usize {
+            let block: Vec<f32> = (0..MAX_BLOCK)
+                .map(|i| (b == 0 && i == 0) as u8 as f32)
+                .collect();
+            let out = echo.block(&[Given::Stream(block), Given::Value(2.0)], MAX_BLOCK);
+            if let Some(i) = out[0].iter().position(|s| *s != 0.0) {
+                heard = Some(b * MAX_BLOCK + i);
+                break;
+            }
+        }
+        assert_eq!(heard, Some(48_000), "1 s at 48 kHz");
     }
 
     #[test]
