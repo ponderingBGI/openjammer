@@ -432,6 +432,39 @@ fn a_written_kind_is_pinned_frozen_and_built_for_a_page_like_any_kind() {
     assert_eq!(place.render(&text, "0.05"), pinned);
 }
 
+/// A written kind of its two files alone, as the desktop app writes one
+/// (`core_write_kind`): no README, and it is found, asked about, allowed,
+/// heard and frozen as any written kind.
+#[test]
+fn a_written_kind_needs_only_its_kind_oj_and_kind_sig() {
+    let place = Place::new("two-files");
+    place.write("kinds/made.tone/kind.oj", TONE);
+    place.write("kinds/made.tone/kind.sig", "audio = sine(freq) * level\n");
+    let text = "node a made.tone\nnode out audio.out\nwire a.audio -> out.audio\n";
+    let patch = place.write("patch.oj", text);
+    let (ok, said) = place.oj(&["grant", "made.tone", &patch, "--show", "--json"]);
+    assert!(ok, "{said}");
+    assert!(
+        said.contains(r#""written":true"#) && said.contains(r#""allowed":false"#),
+        "{said}"
+    );
+    let said = place.refused(text);
+    assert!(said.contains("oj grant made.tone"), "{said}");
+    place.grant("made.tone");
+    let heard = place.render(text, "0.05");
+    assert!(heard.iter().any(|s| s.abs() > 0.1), "silent");
+    let (ok, said) = place.oj(&["freeze", &patch]);
+    assert!(ok, "{said}");
+    let frozen = place.path("patch.oj.frozen/made.tone");
+    assert!(Path::new(&format!("{frozen}/kind.sig")).is_file());
+    assert!(!Path::new(&format!("{frozen}/README.md")).exists());
+    // A kind of any other sort still needs its README.
+    place.write("kinds/test.rs/kind.oj", "kind test.rs\nout v value\n");
+    place.write("kinds/test.rs/kind.rs", "pub struct State;\n");
+    let (ok, said) = place.oj(&["check", &place.write("other.oj", "node r test.rs\n")]);
+    assert!(!ok && said.contains("README.md is missing"), "{said}");
+}
+
 /// An `oj serve` on the null device, with a client watching what it says.
 #[cfg(unix)]
 mod served {

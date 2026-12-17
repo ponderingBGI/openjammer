@@ -66,7 +66,7 @@ the op was refused and the file is unchanged
 
 ## A kind
 
-A kind is a folder named after its id with three files. All three are required. A kind may be written in `kind.sig` in place of `kind.rs` (see [A kind written in kind.sig](#a-kind-written-in-kindsig)).
+A kind is a folder named after its id with three files. All three are required, except that a kind written in `kind.sig` may leave out `README.md`. A kind may be written in `kind.sig` in place of `kind.rs` (see [A kind written in kind.sig](#a-kind-written-in-kindsig)).
 
 ```
 kinds/audio.lowpass/
@@ -106,7 +106,7 @@ pub fn process(state: &mut State, p: &Ports) {
 
 ### A kind written in kind.sig
 
-In place of `kind.rs`, a folder may hold `kind.sig`: a program in a small signal language that `oj` compiles itself, in its own process, straight to the kind's module (`oj/src/sig.rs`). It needs no Rust compiler, so it builds on any computer that has `oj`. A folder with both is refused. Its id starts with `made.` (`kinds/made.wobble/`), so that a kind someone wrote never takes the place of a shipped one, and it is a **written kind**: it runs only once this version of it is allowed (see [Written kinds](#written-kinds)).
+In place of `kind.rs`, a folder may hold `kind.sig`: a program in a small signal language that `oj` compiles itself, in its own process, straight to the kind's module (`oj/src/sig.rs`). It needs no Rust compiler, so it builds on any computer that has `oj`. A folder with both is refused. Its `README.md` is welcome but not needed: the desktop app writes a written kind as `kind.oj` and `kind.sig` alone. Its id starts with `made.` (`kinds/made.wobble/`), so that a kind someone wrote never takes the place of a shipped one, and it is a **written kind**: it runs only once this version of it is allowed (see [Written kinds](#written-kinds)).
 
 ```
 # kinds/made.lp/kind.sig: audio.lowpass, written

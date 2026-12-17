@@ -104,7 +104,11 @@ fn fill(
         let one = || -> Result<(), String> {
             std::fs::create_dir(&to).map_err(|e| format!("{}: {e}", to.display()))?;
             put(to.join("kind.oj"), found.manifest().as_bytes())?;
-            put(to.join("README.md"), &read(dir.join("README.md"))?)?;
+            // A written kind may have no README (`kinds::read`).
+            let readme = dir.join("README.md");
+            if !(found.written() && !readme.exists()) {
+                put(to.join("README.md"), &read(readme)?)?;
+            }
             if let Some(inner) = found.inner() {
                 return put(to.join("patch.oj"), inner.as_bytes());
             }
