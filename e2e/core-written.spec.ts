@@ -58,13 +58,13 @@ test('a written node: Allow asks the app, its source is edited in place, and a v
     });
     await page.exposeFunction('__ojReadKind', (kind: string) => {
         if (kind !== 'made.wob') throw new Error(`there is no kinds/${kind} beside the patch`);
-        return { ports: readFileSync(join(folder, 'kind.oj'), 'utf8'), source: readFileSync(join(folder, 'kind.sig'), 'utf8') };
+        return { ports: readFileSync(join(folder, 'kind.oj'), 'utf8'), source: readFileSync(join(folder, 'kind.sig'), 'utf8'), language: 'sig' };
     });
     await page.addInitScript(() => {
         const w = window as unknown as {
             __asked: Array<{ command: string; args?: Record<string, unknown> }>;
             __ojWriteKind: (kind: string, ports: string, source: string) => Promise<void>;
-            __ojReadKind: (kind: string) => Promise<{ ports: string; source: string }>;
+            __ojReadKind: (kind: string) => Promise<{ ports: string; source: string; language: string }>;
         };
         w.__asked = [];
         const invoke = async (command: string, args?: Record<string, unknown>) => {
@@ -107,7 +107,7 @@ test('a written node: Allow asks the app, its source is edited in place, and a v
     await source.fill(broken);
     await source.press('Control+Enter');
     await expect.poll(async () => (await asked()).filter((a) => a.command === 'core_write_kind')).toEqual([
-        { command: 'core_write_kind', args: { kind: 'made.wob', ports: PORTS, source: broken } },
+        { command: 'core_write_kind', args: { kind: 'made.wob', ports: PORTS, source: broken, language: 'sig' } },
     ]);
     const pill = node.locator('[data-written="broken"]');
     await expect(pill).toHaveText('Doesn’t build', { timeout: 20_000 });
