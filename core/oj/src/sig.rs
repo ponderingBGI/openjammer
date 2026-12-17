@@ -21,7 +21,8 @@
 //! numbers together.
 //!
 //! The module it makes is an ordinary kind: it imports nothing, exports
-//! `memory`, `oj_state_bytes` and `oj_process`, and keeps everything it
+//! `memory`, `oj_state_bytes`, `oj_process` and `oj_kept` (its `once`
+//! blocks run again on a state another module left), and keeps everything it
 //! remembers in its node's state, which the host lays out and zeroes. Its
 //! block loop calls nothing that allocates: it reads and writes the ports
 //! and its state, and nothing else; a table's index is wrapped into the
@@ -155,12 +156,7 @@ fn fail<T>(pos: Pos, message: impl Into<String>) -> Result<T, Error> {
 pub fn compile(spec: &KindSpec, manifest: &str, source: &str) -> Result<Vec<u8>, String> {
     check_manifest(spec, manifest)?;
     let program = parse(source).map_err(|e| e.to_string())?;
-    let mut gen = Gen::new(spec);
-    // FNV-1a of the text, never 0, which a zeroed state holds.
-    let hash = source.bytes().fold(0x811c_9dc5u32, |h, b| {
-        (h ^ b as u32).wrapping_mul(0x0100_0193)
-    });
-    gen.tag = (hash | 1) as i32;
+    let gen = Gen::new(spec);
     let module = gen.program(&program).map_err(|e| e.to_string())?;
     Ok(module)
 }
@@ -788,6 +784,7 @@ const F_PROCESS: u32 = 1;
 const F_TURNS: u32 = 2;
 const F_EXP: u32 = 3;
 const F_TANH: u32 = 4;
+const F_KEPT: u32 = 5;
 
 /// What the helpers cost, counted at their length.
 const COST_TURNS: u64 = 24;
@@ -965,10 +962,10 @@ struct Gen<'a> {
     once_cost: u64,
     /// The numbers of the tables so far.
     table: u64,
-    /// What a `once` block's flag holds once it ran: a hash of the program,
-    /// so that the state of another program left at its place (an edit
-    /// keeps a state of the same size) has it run again.
-    tag: i32,
+    /// Where each `once` block notes in the state that it ran: 1 once it
+    /// ran. `oj_kept` sets them back to 0 when the host gives a node the
+    /// state another module left, so the block runs again under this one.
+    flags: Vec<u64>,
     names: HashMap<String, Var>,
     /// The names `prev` reads, each with its slot and where it was first
     /// asked for.
@@ -997,7 +994,7 @@ impl<'a> Gen<'a> {
             once_passes: 0,
             once_cost: 0,
             table: 0,
-            tag: 1,
+            flags: Vec::new(),
             names: HashMap::new(),
             prevs: Vec::new(),
             off: 0,
@@ -1671,11 +1668,11 @@ impl<'a> Gen<'a> {
     fn once_block(&mut self, body: &[Stmt], pos: Pos) -> Result<(), Error> {
         self.at_top("a once block", pos)?;
         let flag = self.room(4);
+        self.flags.push(flag);
         self.emits([
             I::LocalGet(P_STATE),
             I::I32Load(mem(flag)),
-            I::I32Const(self.tag),
-            I::I32Ne,
+            I::I32Eqz,
             I::If(BlockType::Empty),
         ]);
         let mark = self.cost;
@@ -1697,7 +1694,7 @@ impl<'a> Gen<'a> {
         }
         self.emits([
             I::LocalGet(P_STATE),
-            I::I32Const(self.tag),
+            I::I32Const(1),
             I::I32Store(mem(flag)),
             I::End,
         ]);
@@ -2645,8 +2642,9 @@ impl<'a> Gen<'a> {
             .ty()
             .function([ValType::I32, ValType::I32, ValType::I32, ValType::F32], []);
         types.ty().function([ValType::F32], [ValType::F32]);
+        types.ty().function([ValType::I32], []);
         let mut functions = FunctionSection::new();
-        for ty in [0, 1, 2, 2, 2] {
+        for ty in [0, 1, 2, 2, 2, 3] {
             functions.function(ty);
         }
         let mut memory = MemorySection::new();
@@ -2661,6 +2659,7 @@ impl<'a> Gen<'a> {
         exports.export("memory", ExportKind::Memory, 0);
         exports.export("oj_state_bytes", ExportKind::Func, F_STATE);
         exports.export("oj_process", ExportKind::Func, F_PROCESS);
+        exports.export("oj_kept", ExportKind::Func, F_KEPT);
         let mut code = CodeSection::new();
         let bytes = self.state.max(4).next_multiple_of(16);
         let mut state = Function::new([]);
@@ -2682,6 +2681,16 @@ impl<'a> Gen<'a> {
         code.function(&turns());
         code.function(&exp());
         code.function(&tanh());
+        // oj_kept(state): the once blocks run again for a state another
+        // module left.
+        let mut kept = Function::new([]);
+        for &flag in &self.flags {
+            for i in [I::LocalGet(0), I::I32Const(0), I::I32Store(mem(flag))] {
+                kept.instruction(&i);
+            }
+        }
+        kept.instruction(&I::End);
+        code.function(&kept);
         let mut module = Module::new();
         module
             .section(&types)
@@ -2891,6 +2900,7 @@ mod tests {
         store: Store<()>,
         memory: Memory,
         process: TypedFunc<(i32, i32, i32, f32), ()>,
+        kept: TypedFunc<i32, ()>,
         layout: Layout,
         state: usize,
         rate: f32,
@@ -2934,6 +2944,7 @@ mod tests {
             .call(&mut store, ())
             .unwrap() as usize;
         let process = instance.get_typed_func(&mut store, "oj_process").unwrap();
+        let kept = instance.get_typed_func(&mut store, "oj_kept").unwrap();
         let layout = Layout::new(&spec, memory.data_size(&store), MAX_BLOCK);
         let state = layout.end.next_multiple_of(16);
         let need = state + bytes;
@@ -2947,6 +2958,7 @@ mod tests {
             store,
             memory,
             process,
+            kept,
             layout,
             state,
             rate: 48_000.0,
@@ -4303,7 +4315,8 @@ v = t[x]
         assert_eq!(once.block(&[], 4)[0], [1.0]);
         assert_eq!(once.block(&[], 64)[0], [1.0]);
         // Another program with a state of the same size, given this state
-        // as an edit gives it: its once block runs again.
+        // as an edit gives it (copied, then oj_kept): its once block runs
+        // again, and only once.
         let spec = oj_core::parse_kind(m).unwrap();
         let other = compile(
             &spec,
@@ -4315,6 +4328,7 @@ v = t[x]
         let kept = once.memory.data(&once.store)[once.state..once.state + 16].to_vec();
         let state = edited.state;
         edited.memory.data_mut(&mut edited.store)[state..state + 16].copy_from_slice(&kept);
+        edited.kept.call(&mut edited.store, state as i32).unwrap();
         assert_eq!(edited.block(&[], 2)[0], [11.0]);
         assert_eq!(edited.block(&[], 2)[0], [11.0]);
     }

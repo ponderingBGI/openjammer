@@ -1291,3 +1291,38 @@ fn loops_and_tables_make_partials_echoes_a_wavetable_and_a_convolution() {
          lowpass passes 200 Hz at {low}, 12 kHz at {high}"
     );
 }
+
+/// Each program put in place runs its `once` blocks again, on the tables
+/// its nodes kept: from A to B and back to A, A's once block runs twice in
+/// all, though B's table lies over the word where A noted that it ran and
+/// leaves it as A wrote it. Never twice for one program in place.
+#[cfg(unix)]
+#[test]
+fn a_once_block_runs_again_whenever_its_program_comes_back() {
+    let place = Place::new("onceback");
+    let a = "let t = table(1)\nonce { t[0] += 1 }\nv = t[0]\n";
+    let b = "let t = table(2)\nt[0] = 7\nv = t[0]\n";
+    place.kind(
+        "made.back",
+        "kind made.back\nout v value fail=zero\n",
+        "kind.sig",
+        a,
+    );
+    let patch = place.write("patch.oj", "node x made.back\n");
+    place.grant("made.back");
+    let mut served = served::Served::start(&place, &patch);
+    served.say("watch x.v");
+    // 1 from A's once block, 7 from B, then A's once block adds 1 to the
+    // 7 B left in the table.
+    for (source, then) in [(a, "value x.v 1"), (b, "value x.v 7"), (a, "value x.v 8")] {
+        place.write("kinds/made.back/kind.sig", source);
+        place.grant("made.back");
+        let (ran, heard) = served.until(then, 30.0);
+        assert!(ran.is_some(), "{then}: {heard:?}");
+    }
+    let (_, heard) = served.until("never said", 1.0);
+    assert!(
+        !heard.iter().any(|l| l.starts_with("value x.v")),
+        "{heard:?}"
+    );
+}

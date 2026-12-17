@@ -114,6 +114,9 @@ pub const LIVE_PAUSE: Duration = Duration::from_millis(600);
 struct Loaded {
     memory: Memory,
     process: TypedFunc<(i32, i32, i32, f32), ()>,
+    /// `oj_kept(state)`, which a module may export: called on a node's
+    /// state when it is the state the module this one replaced left.
+    kept: Option<TypedFunc<i32, ()>>,
     /// Where its ports lie in its memory.
     layout: Layout,
     /// The hash of everything the kind is built from. A job's results are
@@ -1672,6 +1675,12 @@ impl Sandbox {
         let process = instance
             .get_typed_func(&mut self.store, "oj_process")
             .map_err(|_| missing("oj_process"))?;
+        let kept = match instance.get_func(&mut self.store, "oj_kept") {
+            Some(kept) => Some(kept.typed(&self.store).map_err(|_| {
+                format!("kind '{id}' exports oj_kept, which must take a state and give nothing")
+            })?),
+            None => None,
+        };
         // Layout, placed after everything the module brought with it.
         let table = memory.data_size(&self.store);
         let layout = Layout::new(spec, table, self.max_block);
@@ -1684,6 +1693,7 @@ impl Sandbox {
         Ok(Loaded {
             memory,
             process,
+            kept,
             layout,
             identity: [0; 32],
             replaces: None,
@@ -1734,12 +1744,26 @@ impl Sandbox {
         // Every node starts with a zeroed state. The memory past the last
         // state may have held the texts of an earlier run.
         let state = &mut loaded.memory.data_mut(&mut self.store)[at..end];
-        match kept {
-            Some(bytes) => state.copy_from_slice(&bytes),
-            None => state.fill(0),
-        }
+        let told = match kept {
+            Some(bytes) => {
+                state.copy_from_slice(&bytes);
+                loaded.kept.clone()
+            }
+            None => {
+                state.fill(0);
+                None
+            }
+        };
         loaded.next_state = loaded.next_state.max(end);
         self.states.insert(node.to_string(), (kind, at));
+        // The module is told that the state is another's, so that what it
+        // does once for a node it does again.
+        if let Some(kept) = told {
+            let seconds = self.loaded[kind].seconds;
+            self.store.set_epoch_deadline(ticks(seconds));
+            kept.call(&mut self.store, at as i32)
+                .map_err(|e| format!("node '{node}': its kind's oj_kept failed: {e}"))?;
+        }
         Ok(at)
     }
 }
