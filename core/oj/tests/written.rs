@@ -1164,6 +1164,7 @@ fn peak(samples: &[f32]) -> f32 {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods)] // std's maths to check against, not to make sound.
 fn loops_and_tables_make_partials_echoes_a_wavetable_and_a_convolution() {
     let place = Place::new("loops");
     let tone = |id: &str| {

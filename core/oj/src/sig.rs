@@ -4118,7 +4118,7 @@ n = t[-1] + N + pi * 0
         let block_time = frames as f64 / 48_000.0;
         let spec = oj_core::parse_kind(manifest).unwrap();
         // The largest count of `body` passes within the caps.
-        let largest = |make: &dyn Fn(usize) -> String| {
+        let largest = |make: Make| {
             let (mut low, mut high) = (1, 70_000);
             while low + 1 < high {
                 let mid = (low + high) / 2;
@@ -4130,35 +4130,25 @@ n = t[-1] + N + pi * 0
             }
             (low, make(low))
         };
-        let programs: [(&str, Box<dyn Fn(usize) -> String>); 4] = [
-            (
-                "a convolution",
-                Box::new(|n| {
-                    format!("const N = {n}\nlet h = table(N)\nlet x = table(N)\nlet w = (prev(w) + 1) % N\nx[w] = audio\nvar y = 0\nfor k in 0..N {{ y += h[k] * x[w - k] }}\naudio = y\n")
-                }),
-            ),
-            (
-                "partials",
-                Box::new(|n| {
-                    format!("let p = phasor(110)\nvar y = 0\nfor k in 1..{} {{ y += sin(tau * p * k) / k }}\naudio = y\n", n + 1)
-                }),
-            ),
-            (
-                "tanh over a table",
-                Box::new(|n| {
-                    format!("let t = table(4096)\nvar y = 0\nfor k in 0..{n} {{ y += tanh(t[k * 7 + audio * 100]) }}\naudio = y\n")
-                }),
-            ),
-            (
-                "a once block at its cap",
-                Box::new(|n| {
-                    format!("let t = table(65536)\nonce {{\n  for i in 0..{n} {{ t[i] = exp(sin(i)) }}\n}}\nlet p = phasor(100) * 65536\naudio = t[p]\n")
-                }),
-            ),
+        // A program of `n` passes.
+        type Make = fn(usize) -> String;
+        let programs: [(&str, Make); 4] = [
+            ("a convolution", |n| {
+                format!("const N = {n}\nlet h = table(N)\nlet x = table(N)\nlet w = (prev(w) + 1) % N\nx[w] = audio\nvar y = 0\nfor k in 0..N {{ y += h[k] * x[w - k] }}\naudio = y\n")
+            }),
+            ("partials", |n| {
+                format!("let p = phasor(110)\nvar y = 0\nfor k in 1..{} {{ y += sin(tau * p * k) / k }}\naudio = y\n", n + 1)
+            }),
+            ("tanh over a table", |n| {
+                format!("let t = table(4096)\nvar y = 0\nfor k in 0..{n} {{ y += tanh(t[k * 7 + audio * 100]) }}\naudio = y\n")
+            }),
+            ("a once block at its cap", |n| {
+                format!("let t = table(65536)\nonce {{\n  for i in 0..{n} {{ t[i] = exp(sin(i)) }}\n}}\nlet p = phasor(100) * 65536\naudio = t[p]\n")
+            }),
         ];
         let engine = Engine::default();
         for (what, make) in &programs {
-            let (count, program) = largest(make);
+            let (count, program) = largest(*make);
             let module = compile(&spec, manifest, &program).unwrap();
             let input = test_sound(frames);
             // The first block of a node, which runs its once blocks.
