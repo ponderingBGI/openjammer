@@ -213,6 +213,12 @@ export interface CoreSessionEvents {
     /** The kinds were read again after `kinds changed <kind>` (a group was made, a port changed). */
     kinds: (kinds: Map<string, Kind>) => void;
     /**
+     * A `kinds` answer was heard, by {@link CoreSession.load} or
+     * {@link CoreSession.loadKinds}: said at once, before any line after it,
+     * so what it says is the engine's word as of that answer.
+     */
+    kindsRead: (kinds: ReadonlyMap<string, Kind>) => void;
+    /**
      * Another client on the engine said what it shows of itself
      * (`here <client> <fields>`), or `who` listed one. Never this session's own.
      */
@@ -356,7 +362,7 @@ export class CoreSession {
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), underrun: new Set(),
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
-        scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(),
+        scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
         settled: new Set(),
     };
@@ -1171,6 +1177,7 @@ export class CoreSession {
         }
         this.kinds = kinds;
         this.kindsHeard = { at: new Map([...this.toldAt].map(([what, at]) => [what, { ...at }])), all: this.toldToAll, kindsAll: this.kindsToldToAll };
+        this.emit('kindsRead', kinds);
     }
 
     /**

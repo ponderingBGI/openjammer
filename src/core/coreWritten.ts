@@ -22,7 +22,7 @@
 
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
-import type { Kind } from './protocol';
+import { parseOp, type CoreOp, type Kind } from './protocol';
 
 /** How a written kind's id starts (`WRITTEN_PREFIX` in `core/oj/src/kinds.rs`). */
 export const WRITTEN_PREFIX = 'made.';
@@ -137,43 +137,105 @@ export function buildClaimed(problem: string): boolean {
     return found !== null && SAYS_ITS_BUILD.has(found.kind);
 }
 
-// ---- what the lines said ----------------------------------------------------------------
+// ---- what the engine says now ----------------------------------------------------------
+
+/**
+ * The hash a served engine's `kinds` answer gives of a written kind's
+ * version (`"texts"`): SHA-256 of its `kind.oj`, a NUL and its `kind.sig`,
+ * in hex. Neither text may hold a NUL (`text_ok` in the desktop app's
+ * `write.rs`), so no two pairs share it.
+ */
+export async function textsHash(ports: string, source: string): Promise<string> {
+    const bytes = new TextEncoder().encode(`${ports}\0${source}`);
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
 export interface CoreWrittenState {
     /** By kind: the version on disk does not build, and why. */
-    broken: Readonly<Record<string, BuildError>>;
-    /** By kind: a node said it waits for this version to be allowed (newer than the kinds answer). */
-    waiting: Readonly<Record<string, true>>;
-    /** By node: stopped at run time, and why. */
-    stopped: Readonly<Record<string, string>>;
+    broken: ReadonlyMap<string, BuildError>;
+    /** Kinds a node said waits for this version to be allowed (newer than the kinds answer). */
+    waiting: ReadonlySet<string>;
+    /** By node (`w`, or `g/w` inside a group): stopped at run time, and why. */
+    stopped: ReadonlyMap<string, string>;
     /** The node whose source is shown in place of its face, if any. */
     source: string | null;
 }
 
-const EMPTY: CoreWrittenState = { broken: {}, waiting: {}, stopped: {}, source: null };
+const empty = (): CoreWrittenState => ({ broken: new Map(), waiting: new Set(), stopped: new Map(), source: null });
 
-export const useCoreWritten = create<CoreWrittenState>(() => ({ ...EMPTY }));
+export const useCoreWritten = create<CoreWrittenState>(() => empty());
 
-function without<T>(map: Readonly<Record<string, T>>, key: string): Record<string, T> {
-    if (!(key in map)) return map as Record<string, T>;
-    const { [key]: _gone, ...rest } = map;
-    return rest;
+/** Start over: nothing is known of any written kind or node. */
+export function resetCoreWritten(): void {
+    WRITES.clear();
+    HEARD.clear();
+    useCoreWritten.setState(empty());
 }
 
-/** A version of `kind` was written from this page: what was said of the one before (and of its `nodes`) no longer holds. */
-export function forgetBuild(kind: string, nodes: readonly string[] = []): void {
+/**
+ * Writes from this page, by kind: how many began. A verdict heard on a kind
+ * (a line or a `kinds` answer) is marked with the count it was heard at, so
+ * a write that ends clears only what was heard before it began: the engine
+ * may say the new version's verdict before the app says the write is done.
+ */
+const WRITES = new Map<string, number>();
+const HEARD = new Map<string, number>();
+
+/** A write of `kind` from this page begins: give what it returns to {@link wroteKind} once the app says it is done. */
+export function beginWrite(kind: string): number {
+    const turn = (WRITES.get(kind) ?? 0) + 1;
+    WRITES.set(kind, turn);
+    return turn;
+}
+
+function heardOf(kind: string): void {
+    HEARD.set(kind, WRITES.get(kind) ?? 0);
+}
+
+function without<K, V>(map: ReadonlyMap<K, V>, keys: Iterable<K>): ReadonlyMap<K, V> {
+    let out: Map<K, V> | null = null;
+    for (const key of keys) {
+        if (!(out ?? map).has(key)) continue;
+        out ??= new Map(map);
+        out.delete(key);
+    }
+    return out ?? map;
+}
+
+function withoutOne<K>(set: ReadonlySet<K>, key: K): ReadonlySet<K> {
+    if (!set.has(key)) return set;
+    const out = new Set(set);
+    out.delete(key);
+    return out;
+}
+
+function withOne<K, V>(map: ReadonlyMap<K, V>, key: K, value: V): ReadonlyMap<K, V> {
+    return new Map(map).set(key, value);
+}
+
+/**
+ * The write of `kind` that began as `turn` is done: what was said of the
+ * version before (and of its `nodes`) no longer holds, unless the engine
+ * said something of the kind since the write began, which is kept.
+ */
+export function wroteKind(kind: string, turn: number, nodes: readonly string[] = []): void {
     const state = useCoreWritten.getState();
-    let stopped = state.stopped;
-    for (const node of nodes) stopped = without(stopped, node);
-    useCoreWritten.setState({ broken: without(state.broken, kind), waiting: without(state.waiting, kind), stopped });
+    const stopped = without(state.stopped, nodes);
+    if ((HEARD.get(kind) ?? 0) >= turn) {
+        useCoreWritten.setState({ stopped });
+        return;
+    }
+    useCoreWritten.setState({ broken: without(state.broken, [kind]), waiting: withoutOne(state.waiting, kind), stopped });
 }
 
 /** Take one `problem` line's rest. */
 export function heardProblem(rest: string): void {
     const found = problemOf(rest);
     if (!found) return;
+    heardOf(found.kind);
     const state = useCoreWritten.getState();
-    useCoreWritten.setState({ broken: { ...state.broken, [found.kind]: found.error }, waiting: without(state.waiting, found.kind) });
+    useCoreWritten.setState({ broken: withOne(state.broken, found.kind, found.error), waiting: withoutOne(state.waiting, found.kind) });
 }
 
 /** Take one `failed` line's rest. */
@@ -181,18 +243,37 @@ export function heardFailure(rest: string): void {
     const found = failureOf(rest);
     if (!found) return;
     const state = useCoreWritten.getState();
-    if (found.what === 'stopped') useCoreWritten.setState({ stopped: { ...state.stopped, [found.node]: found.reason } });
+    if (found.what === 'stopped') {
+        useCoreWritten.setState({ stopped: withOne(state.stopped, found.node, found.reason) });
+        return;
+    }
+    heardOf(found.kind);
     // It waits for a grant: this version builds.
-    else if (found.what === 'waits') useCoreWritten.setState({ waiting: { ...state.waiting, [found.kind]: true }, broken: without(state.broken, found.kind), stopped: without(state.stopped, found.node) });
-    else useCoreWritten.setState({ broken: { ...state.broken, [found.kind]: found.error }, waiting: without(state.waiting, found.kind) });
+    if (found.what === 'waits') useCoreWritten.setState({ waiting: new Set(state.waiting).add(found.kind), broken: without(state.broken, [found.kind]), stopped: without(state.stopped, [found.node]) });
+    else useCoreWritten.setState({ broken: withOne(state.broken, found.kind, found.error), waiting: withoutOne(state.waiting, found.kind) });
+}
+
+/**
+ * Take a `kinds` answer: the engine's word, as of the answer, on every
+ * written kind. A version that does not build says why (`"problem"`), one
+ * that builds says nothing, and whether it waits is its `"allowed"`; a
+ * line heard after the answer updates it again.
+ */
+export function heardKinds(kinds: ReadonlyMap<string, Kind>): void {
+    const state = useCoreWritten.getState();
+    const broken = new Map<string, BuildError>();
+    for (const kind of kinds.values()) {
+        if (!isWritten(kind)) continue;
+        heardOf(kind.id);
+        if (typeof kind.problem === 'string') broken.set(kind.id, buildError(kind.problem));
+    }
+    useCoreWritten.setState({ broken, waiting: new Set<string>(), stopped: state.stopped });
 }
 
 /** The person allowed `kind`: it runs now, and its nodes start afresh. */
 export function heardAllowed(kind: string, nodesOf: (kind: string) => readonly string[]): void {
     const state = useCoreWritten.getState();
-    let stopped = state.stopped;
-    for (const node of nodesOf(kind)) stopped = without(stopped, node);
-    useCoreWritten.setState({ waiting: without(state.waiting, kind), stopped });
+    useCoreWritten.setState({ waiting: withoutOne(state.waiting, kind), stopped: without(state.stopped, nodesOf(kind)) });
 }
 
 /** Show a node's source in place of its face, or none (`null`). */
@@ -200,25 +281,102 @@ export function showSource(node: string | null): void {
     useCoreWritten.setState({ source: node });
 }
 
+/** What the page knows of the nodes there are: the patch, and the insides it read. */
+export interface CoreNodesRead {
+    patch: { nodes: ReadonlyMap<string, { kind: string }> };
+    insides: ReadonlyMap<string, { patch: { nodes: ReadonlyMap<string, { kind: string }> } }>;
+}
+
 /**
- * Keep `useCoreWritten` current from a session's lines. A node deleted takes
- * what was said of it along; a patch read afresh (`reloaded`) starts over.
+ * Whether the node `id` (`w`, or `g/w` inside the node `g` of a kind made of
+ * a patch) is there: undefined when an inside on its way was not read.
+ */
+export function nodeThere(read: CoreNodesRead, id: string): boolean | undefined {
+    const [top, ...inner] = id.split('/');
+    let node = read.patch.nodes.get(top!);
+    for (const name of inner) {
+        if (!node) return false;
+        const inside = read.insides.get(node.kind);
+        if (!inside) return undefined;
+        node = inside.patch.nodes.get(name);
+    }
+    return node !== undefined;
+}
+
+/** The kind holding the node `id` (`g/w`: the kind of `g`), when it is known. */
+function holderKind(read: CoreNodesRead, id: string): string | undefined {
+    const parts = id.split('/');
+    if (parts.length < 2) return undefined;
+    let node = read.patch.nodes.get(parts[0]!);
+    for (const name of parts.slice(1, -1)) {
+        const inside = node && read.insides.get(node.kind);
+        node = inside?.patch.nodes.get(name);
+    }
+    return node?.kind;
+}
+
+/** Forget the stops and the source of nodes for which `gone` holds. */
+function forgetNodes(gone: (id: string) => boolean): void {
+    const state = useCoreWritten.getState();
+    const stopped = without(state.stopped, [...state.stopped.keys()].filter(gone));
+    const source = state.source !== null && gone(state.source) ? null : state.source;
+    if (stopped !== state.stopped || source !== state.source) useCoreWritten.setState({ stopped, source });
+}
+
+/**
+ * Keep `useCoreWritten` true to the engine from a session: each `kinds`
+ * answer says every written kind's verdict (read when attached too, and on
+ * every load, reload and reconnect), and a line heard between two answers
+ * updates it. A node deleted, or its holder, takes its stop and its source
+ * along. No answer says which nodes are stopped, so a new conversation (a
+ * reconnect, or another engine) and a patch read afresh (`reloaded`) forget
+ * every stop: the engine starts its nodes again on a new start.
  */
 export function attachCoreWritten(session: CoreSession): () => void {
     const nodesOf = (kind: string) => [...session.patch.nodes].filter(([, node]) => node.kind === kind).map(([id]) => id);
+    const prune = () => forgetNodes((id) => nodeThere(session, id) === false);
+    const forgetStops = () => useCoreWritten.setState({ stopped: new Map() });
+    resetCoreWritten();
+    if (session.kinds.size) heardKinds(session.kinds);
     const offs = [
         session.on('problem', heardProblem),
         session.on('failed', heardFailure),
+        session.on('kindsRead', heardKinds),
         session.on('allowed', (kind) => heardAllowed(kind, nodesOf)),
-        session.on('op', (op) => {
-            if (op.op !== 'del' && op.op !== 'kind') return;
-            const state = useCoreWritten.getState();
-            useCoreWritten.setState({ stopped: without(state.stopped, op.id), source: state.source === op.id ? null : state.source });
+        session.on('status', (status) => {
+            if (status === 'live') forgetStops();
         }),
-        session.on('reloaded', () => useCoreWritten.setState({ ...EMPTY })),
+        session.on('loaded', prune),
+        session.on('op', (op) => {
+            if (op.op === 'del' || op.op === 'kind') forgetNodes((id) => id === op.id || id.startsWith(`${op.id}/`));
+            prune();
+        }),
+        session.on('inside', (kind, line) => {
+            // An op inside a kind: `w` deleted or made another kind inside a
+            // node of it. Its holder is not named, so every `…/w` held by a
+            // node of that kind (or by one not read) goes.
+            let op: CoreOp | null = null;
+            try {
+                op = parseOp(line);
+            } catch {
+                op = null;
+            }
+            if (op && (op.op === 'del' || op.op === 'kind')) {
+                const name = op.id;
+                forgetNodes((id) => {
+                    const parts = id.split('/');
+                    const at = parts.indexOf(name, 1);
+                    if (at < 1) return false;
+                    const holder = holderKind(session, parts.slice(0, at + 1).join('/'));
+                    return holder === undefined || holder === kind;
+                });
+            }
+            prune();
+        }),
+        session.on('reloaded', forgetStops),
     ];
     return () => {
         for (const off of offs) off();
-        useCoreWritten.setState({ ...EMPTY });
+        resetCoreWritten();
     };
 }

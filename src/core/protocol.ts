@@ -97,6 +97,10 @@ export interface Kind {
     allowed?: boolean;
     /** A written kind (`made.<name>`, a `kind.sig` beside the patch): it runs only once `allowed`. */
     written?: boolean;
+    /** A written kind's version as the engine last read it: the SHA-256 (hex) of its `kind.oj`, a NUL and its `kind.sig` (`textsHash` in `coreWritten.ts`). */
+    texts?: string;
+    /** Why that version of a written kind does not build, as the compiler says it: `kind.sig line 2, column 37: ...`. */
+    problem?: string;
     /** A `limit time` in seconds, when the manifest says one. */
     time?: number;
     /** A `limit memory` in MiB, when the manifest says one. */

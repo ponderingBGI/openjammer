@@ -241,7 +241,12 @@ answered by the run of its own call. What changes shape:
   tool's description teaches it with two examples, and a test compiles and
   plays both with the real `oj`). It writes through the app's
   `core_write_kind` only (the page names no path and starts nothing), then
-  waits at most 6 s for the engine's verdict:
+  reads the engine's `kinds` until the answer is about the version it wrote
+  (its `"texts"`, the SHA-256 of the two texts, matches theirs) and takes the
+  verdict from it (`"problem"`). The whole call takes at most 6 s, a `kinds`
+  ask that does not come back included; after that it places nothing. Two
+  calls for one kind run one after the other, so only one node is placed.
+  It answers:
   - the compiler's error, as the engine said it
     (`kind.sig line L, column C: why`), with `ok: false`: the agent fixes it
     and calls again, at most four times;

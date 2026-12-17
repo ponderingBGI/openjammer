@@ -26,9 +26,10 @@ import { Chip, Hint, StatusPill, Textarea, type HintEntry } from '@openjammer/oj
 import type { GraphNode } from '../../engine/types';
 import type { Kind } from '../../core/protocol';
 import { allowWrittenFromApp, readKindFromApp, writeKindFromApp, type KindText } from '../../core/desktopEngine';
-import { claimBuild, claimStop, forgetBuild, showSource, useCoreWritten } from '../../core/coreWritten';
+import { beginWrite, claimBuild, claimStop, showSource, useCoreWritten, wroteKind } from '../../core/coreWritten';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { HINTS } from '../../hints';
+import { useScrollCapture } from '../../hooks/useScrollCapture';
 import { setLeave, setNodeKeys } from './selectedNodeKeys';
 import './CoreWritten.css';
 
@@ -74,9 +75,9 @@ function useAllowedNow(kind: Kind): boolean | undefined {
 export function CoreNodePill({ nodeId, kind }: { nodeId: string; kind: Kind }) {
     const written = kind.written === true;
     const allowedNow = useAllowedNow(kind);
-    const broken = useCoreWritten((state) => (written ? state.broken[kind.id] : undefined));
-    const heardWaiting = useCoreWritten((state) => written && state.waiting[kind.id] === true);
-    const stopped = useCoreWritten((state) => (kind.plugin ? undefined : state.stopped[nodeId]));
+    const broken = useCoreWritten((state) => (written ? state.broken.get(kind.id) : undefined));
+    const heardWaiting = useCoreWritten((state) => written && state.waiting.has(kind.id));
+    const stopped = useCoreWritten((state) => (kind.plugin ? undefined : state.stopped.get(nodeId)));
     const [asking, setAsking] = useState(false);
     const [refused, setRefused] = useState<string | null>(null);
     // The app's ways, or null outside it: then the node says nothing of a grant.
@@ -141,13 +142,20 @@ const MOST_ROWS = 12;
 
 /** A written node's source, in place of its face. */
 export function CoreWrittenSource({ node, kind }: { node: GraphNode; kind: Kind }) {
-    const broken = useCoreWritten((state) => state.broken[kind.id]);
+    const broken = useCoreWritten((state) => state.broken.get(kind.id));
     const [text, setText] = useState<KindText | null>(null);
     const [draft, setDraft] = useState('');
     const [refused, setRefused] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
-    const editor = useRef<HTMLDivElement>(null);
+    const editor = useRef<HTMLDivElement | null>(null);
     const under = useRef<HTMLPreElement>(null);
+    // A source longer than its rows scrolls under the wheel; the canvas does not pan.
+    const { ref: wheelRef } = useScrollCapture<HTMLDivElement>({ capture: false });
+    const editorRef = useCallback((element: HTMLDivElement | null) => {
+        editor.current = element;
+        wheelRef(element);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the hook's ref sets its own state, the same each time
+    }, []);
 
     useEffect(() => {
         const read = readKindFromApp();
@@ -187,9 +195,10 @@ export function CoreWrittenSource({ node, kind }: { node: GraphNode; kind: Kind 
         if (!write || !text || saving) return;
         setSaving(true);
         setRefused(null);
+        const turn = beginWrite(kind.id);
         write(kind.id, text.ports, draft).then(() => {
-            // What was said of the version before no longer holds; the engine says the new one's.
-            forgetBuild(kind.id, nodesOf(kind.id));
+            // What was said of the version before no longer holds; the engine says the new one's (and may have already).
+            wroteKind(kind.id, turn, nodesOf(kind.id));
             setText({ ...text, source: draft });
         }, (error: unknown) => setRefused(said(error))).finally(() => setSaving(false));
     };
@@ -212,7 +221,7 @@ export function CoreWrittenSource({ node, kind }: { node: GraphNode; kind: Kind 
                 {port.name}
             </Chip>)}
         </div>
-        <div ref={editor} className="core-written__editor" style={{ '--written-rows': rows } as CSSProperties}>
+        <div ref={editorRef} className="core-written__editor" style={{ '--written-rows': rows } as CSSProperties}>
             <pre ref={under} className="core-written__under" aria-hidden="true">
                 {lines.map((line, i) => <span key={i} className={i + 1 === badLine ? 'core-written__bad' : undefined} data-written-line={i + 1}>{line}{'\n'}</span>)}
             </pre>

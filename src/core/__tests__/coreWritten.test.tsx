@@ -23,15 +23,22 @@ import {
     claimBuild,
     claimStop,
     failureClaimed,
+    attachCoreWritten,
+    beginWrite,
     failureOf,
-    forgetBuild,
     heardAllowed,
     heardFailure,
+    heardKinds,
     heardProblem,
+    nodeThere,
     problemOf,
+    resetCoreWritten,
     showSource,
+    textsHash,
     useCoreWritten,
+    wroteKind,
 } from '../coreWritten';
+import type { CoreSession } from '../CoreSession';
 
 const PROBLEM = "kind 'made.wob' did not compile: kind.sig line 2, column 24: there is no 'cutof': it is not a port of kind.oj, nor bound above";
 const WAITS = "node 'w' waits: kind 'made.wob' was written (its kind.sig) and runs only once this version of it is allowed. If you trust it, allow it with: oj grant made.wob";
@@ -73,7 +80,7 @@ function desktop(answer: (command: string, args?: Record<string, unknown>) => un
 }
 
 beforeEach(() => {
-    useCoreWritten.setState({ broken: {}, waiting: {}, stopped: {}, source: null });
+    resetCoreWritten();
 });
 
 afterEach(() => {
@@ -102,17 +109,164 @@ describe('what the engine says of a written kind', () => {
 
     it('keeps what was said per kind and per node, until a new version or a grant', () => {
         heardProblem(PROBLEM);
-        expect(useCoreWritten.getState().broken['made.wob']).toMatchObject({ line: 2 });
+        expect(useCoreWritten.getState().broken.get('made.wob')).toMatchObject({ line: 2 });
         // A node waits for a grant: this version builds.
         heardFailure(WAITS);
-        expect(useCoreWritten.getState()).toMatchObject({ broken: {}, waiting: { 'made.wob': true } });
+        expect(useCoreWritten.getState().broken.size).toBe(0);
+        expect([...useCoreWritten.getState().waiting]).toEqual(['made.wob']);
         heardFailure(STOPPED);
-        expect(useCoreWritten.getState().stopped).toEqual({ w: 'it ran for longer than the 0.005 s one run may take' });
+        expect([...useCoreWritten.getState().stopped]).toEqual([['w', 'it ran for longer than the 0.005 s one run may take']]);
         heardAllowed('made.wob', () => ['w']);
-        expect(useCoreWritten.getState()).toMatchObject({ waiting: {}, stopped: {} });
+        expect(useCoreWritten.getState().waiting.size + useCoreWritten.getState().stopped.size).toBe(0);
         heardFailure(BROKEN);
-        forgetBuild('made.wob');
-        expect(useCoreWritten.getState().broken).toEqual({});
+        const turn = beginWrite('made.wob');
+        wroteKind('made.wob', turn);
+        expect(useCoreWritten.getState().broken.size).toBe(0);
+    });
+
+    it('keeps a verdict the engine said before the app said the write was done, and keeps all when the write fails', () => {
+        heardProblem(PROBLEM);
+        // Said of the version before: it goes once the write is done.
+        const first = beginWrite('made.wob');
+        // Said of the version written, before the app's answer came.
+        heardFailure(BROKEN);
+        wroteKind('made.wob', first);
+        expect(useCoreWritten.getState().broken.get('made.wob')).toMatchObject({ line: 1, column: 16 });
+        // A write that is refused calls nothing: what was said stays.
+        beginWrite('made.wob');
+        expect(useCoreWritten.getState().broken.get('made.wob')).toMatchObject({ line: 1 });
+        // A write that began after the verdict clears it.
+        const third = beginWrite('made.wob');
+        wroteKind('made.wob', third);
+        expect(useCoreWritten.getState().broken.size).toBe(0);
+    });
+
+    it('takes each kinds answer as the engine\'s word: its build error and its wait, whatever lines came before', () => {
+        // The page came after the engine said it: the answer says it again.
+        heardKinds(new Map([['made.wob', wob({ problem: 'kind.sig line 2, column 24: there is no \'cutof\'' })]]));
+        expect(useCoreWritten.getState().broken.get('made.wob')).toMatchObject({ line: 2, column: 24, why: "there is no 'cutof'" });
+        // Mended meanwhile: the next answer says nothing of it.
+        heardKinds(new Map([['made.wob', wob()]]));
+        expect(useCoreWritten.getState().broken.size).toBe(0);
+        // A wait heard, then allowed while the page was away: the answer's allowed is the word.
+        heardFailure(WAITS);
+        heardKinds(new Map([['made.wob', wob({ allowed: true })]]));
+        expect(useCoreWritten.getState().waiting.size).toBe(0);
+        // A line after the answer updates it.
+        heardFailure(WAITS);
+        expect(useCoreWritten.getState().waiting.has('made.wob')).toBe(true);
+        // A kind no longer there takes its error along.
+        heardProblem(PROBLEM);
+        heardKinds(new Map());
+        expect(useCoreWritten.getState().broken.size).toBe(0);
+    });
+
+    it('hashes the two texts as the engine does: kind.oj, a NUL, kind.sig', async () => {
+        // printf 'kind made.x\n\0a = 1\n' | sha256sum
+        expect(await textsHash('kind made.x\n', 'a = 1\n')).toBe('96d51dfed2d2e8a3c509898eccba198d56fde7ae2f6c5a223a1a41d54594f71d');
+    });
+
+    it('never takes an inherited name for a node: a node called constructor or toString was not stopped', () => {
+        const plain: Kind = { id: 'audio.lowpass', dir: null, in: [], out: [] };
+        const { container } = render(<><CoreNodePill nodeId="constructor" kind={plain} /><CoreNodePill nodeId="toString" kind={plain} /></>);
+        expect(container.textContent).toBe('');
+        expect(nodeThere({ patch: { nodes: new Map() }, insides: new Map() }, 'constructor')).toBe(false);
+    });
+});
+
+/** A session as `attachCoreWritten` uses one: its events said by the test. */
+function fakeSession(kinds: Map<string, Kind> = new Map()) {
+    const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+    const session = {
+        kinds,
+        patch: { nodes: new Map<string, { kind: string }>(), wires: new Map() },
+        insides: new Map<string, { patch: { nodes: Map<string, { kind: string }> } }>(),
+        on: (event: string, fn: (...args: unknown[]) => void) => {
+            if (!listeners.has(event)) listeners.set(event, new Set());
+            listeners.get(event)!.add(fn);
+            return () => listeners.get(event)!.delete(fn);
+        },
+    };
+    const say = (event: string, ...args: unknown[]) => act(() => listeners.get(event)?.forEach((fn) => fn(...args)));
+    return { session, say, attach: () => attachCoreWritten(session as unknown as CoreSession) };
+}
+
+describe('what the page knows, kept true to the engine', () => {
+    it('reads the kinds the session holds when attached: a page that loads after the error was said shows it', () => {
+        const fake = fakeSession(new Map([['made.wob', wob({ problem: 'kind.sig line 2, column 24: there is no \'cutof\'' })]]));
+        const detach = fake.attach();
+        expect(useCoreWritten.getState().broken.get('made.wob')).toMatchObject({ line: 2 });
+        // Every kinds answer after (a reload, a reconnect) is the engine's word again.
+        fake.say('kindsRead', new Map([['made.wob', wob()]]));
+        expect(useCoreWritten.getState().broken.size).toBe(0);
+        // A patch read afresh keeps what the kinds said: the files did not change the kind.
+        fake.say('problem', PROBLEM);
+        fake.say('reloaded');
+        expect(useCoreWritten.getState().broken.get('made.wob')).toMatchObject({ line: 2 });
+        detach();
+    });
+
+    it('forgets every stop when the conversation starts again: an engine started again plays its nodes again', () => {
+        const fake = fakeSession();
+        fake.session.patch.nodes.set('w', { kind: 'made.wob' });
+        const detach = fake.attach();
+        fake.say('failed', STOPPED);
+        expect(useCoreWritten.getState().stopped.has('w')).toBe(true);
+        // A reconnect, or another engine after a restart, greets anew.
+        fake.say('status', 'retrying');
+        expect(useCoreWritten.getState().stopped.has('w')).toBe(true);
+        fake.say('status', 'live');
+        expect(useCoreWritten.getState().stopped.size).toBe(0);
+        // Stopped after the greeting: kept through the snapshot.
+        fake.say('failed', STOPPED);
+        fake.say('loaded', {});
+        expect(useCoreWritten.getState().stopped.has('w')).toBe(true);
+        detach();
+    });
+
+    it('takes a node inside a group along when it, or its holder, goes', () => {
+        const fake = fakeSession();
+        const { nodes } = fake.session.patch;
+        nodes.set('g', { kind: 'group.1' });
+        nodes.set('h', { kind: 'group.2' });
+        fake.session.insides.set('group.1', { patch: { nodes: new Map([['w', { kind: 'made.wob' }], ['x', { kind: 'audio.sine' }]]) } });
+        fake.session.insides.set('group.2', { patch: { nodes: new Map([['w', { kind: 'made.wob' }]]) } });
+        const detach = fake.attach();
+        fake.say('failed', "node 'g/w' was silenced: its kind failed (trap)");
+        fake.say('failed', "node 'h/w' was silenced: its kind failed (trap)");
+        fake.say('failed', "node 'g/x' was silenced: its kind failed (trap)");
+        act(() => showSource('g/w'));
+        // `w` deleted inside group.1 (the session kept its copy current before saying it): g/w goes, h/w stays.
+        fake.session.insides.get('group.1')!.patch.nodes.delete('w');
+        fake.say('inside', 'group.1', 'del w');
+        expect([...useCoreWritten.getState().stopped.keys()].sort()).toEqual(['g/x', 'h/w']);
+        expect(useCoreWritten.getState().source).toBeNull();
+        // Made again, healthy: no Stopped.
+        fake.session.insides.get('group.1')!.patch.nodes.set('w', { kind: 'made.wob' });
+        fake.say('inside', 'group.1', 'node w made.wob');
+        expect(useCoreWritten.getState().stopped.has('g/w')).toBe(false);
+        // An inside this page never read: w of that kind goes all the same.
+        fake.session.insides.delete('group.2');
+        fake.say('inside', 'group.2', 'kind w audio.sine');
+        expect(useCoreWritten.getState().stopped.has('h/w')).toBe(false);
+        // The holder goes: what was inside it goes too.
+        nodes.delete('g');
+        fake.say('op', { op: 'del', id: 'g' }, 'del g', false);
+        expect(useCoreWritten.getState().stopped.size).toBe(0);
+        detach();
+    });
+
+    it('lets go of a node that is not there after a snapshot', () => {
+        const fake = fakeSession();
+        fake.session.patch.nodes.set('w', { kind: 'made.wob' });
+        const detach = fake.attach();
+        fake.say('failed', STOPPED);
+        act(() => showSource('w'));
+        fake.session.patch.nodes.delete('w');
+        fake.say('loaded', {});
+        expect(useCoreWritten.getState().stopped.size).toBe(0);
+        expect(useCoreWritten.getState().source).toBeNull();
+        detach();
     });
 });
 
@@ -275,7 +429,7 @@ describe('the source, in place of the face', () => {
         fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true });
         await waitFor(() => expect(asked.filter((a) => a.command === 'core_write_kind')).toEqual([{ command: 'core_write_kind', args: { kind: 'made.wob', ports: PORTS, source: fixed } }]));
         // What was said of the old version goes.
-        await waitFor(() => expect(useCoreWritten.getState().broken).toEqual({}));
+        await waitFor(() => expect(useCoreWritten.getState().broken.size).toBe(0));
         fireEvent.keyDown(field, { key: 'Enter', metaKey: true });
         await waitFor(() => expect(asked.filter((a) => a.command === 'core_write_kind')).toHaveLength(2));
         // Never an allow from here.
@@ -305,6 +459,21 @@ describe('the source, in place of the face', () => {
         fireEvent.change(field, { target: { value: 'audio = audio\n' } });
         fireEvent.keyDown(field, { key: 'Escape' });
         expect(useCoreWritten.getState().source).toBeNull();
+    });
+
+    it('scrolls a long source under the wheel, and the canvas does not pan', async () => {
+        desktop((command) => (command === 'core_read_kind' ? { ports: PORTS, source: Array.from({ length: 30 }, (_, i) => `let a${i} = ${i}`).join('\n') } : null));
+        showSource('w');
+        const canvas = vi.fn();
+        const { container } = render(<div><CoreWrittenSource node={node} kind={wob()} /></div>);
+        container.firstElementChild!.addEventListener('wheel', canvas);
+        const field = await screen.findByRole('textbox', { name: 'w source' });
+        await waitFor(() => expect((field as HTMLTextAreaElement).value).toContain('a29'));
+        const wheel = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true });
+        field.dispatchEvent(wheel);
+        // The field's own scrolling is left to it; the canvas never hears the wheel.
+        expect(wheel.defaultPrevented).toBe(false);
+        expect(canvas).not.toHaveBeenCalled();
     });
 
     it('is not offered outside the desktop app', () => {

@@ -65,7 +65,7 @@ import type { WorkflowPlan } from './plan';
 import type { Arrangement } from '../song/types';
 import { writeKindFromApp } from '../core/desktopEngine';
 import { useCoreRemote } from '../core/coreRemoteStore';
-import { claimBuild, failureOf, forgetBuild, problemOf, WRITTEN_PREFIX, type BuildError } from '../core/coreWritten';
+import { beginWrite, buildError, claimBuild, problemOf, textsHash, wroteKind, WRITTEN_PREFIX } from '../core/coreWritten';
 
 const NO_OP = (): void => {};
 
@@ -86,12 +86,14 @@ export const WRITE_OVER_LINK = 'write_node: writing a node is not offered while 
 /** What `write_node` answers when the kind was written and builds. */
 export const WRITTEN = 'Written. It plays once the person allows it.';
 
-/** How long `write_node` waits for the engine to say whether the kind builds: under the 10 s the Pi extension waits for an answer. */
+/**
+ * How long one `write_node` takes at most, from the call to its answer: its
+ * turn behind another call for the same kind, the write, and the wait for the
+ * engine's verdict. Under the 10 s the Pi extension waits for an answer.
+ */
 export const WRITE_VERDICT_MS = 6_000;
 /** How often it reads the kinds again meanwhile. */
 const WRITE_LOOK_MS = 250;
-/** How long a kind rewritten in place has to say it does not build: the engine looks at its files every 150 ms. */
-const WRITE_SETTLE_MS = 1_200;
 
 /** A name the engine takes in a kind's id: letters, digits, `_`, `-` and `.`, never starting with `-` or `.`. */
 const WRITTEN_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
@@ -314,17 +316,18 @@ async function emitPlan(binding: CoreGraphBinding, plan: WorkflowPlan): Promise<
 
 // ---- write_node ------------------------------------------------------------------
 
-/** The port names a `kind.oj` text declares, inputs and outputs. */
-function portNames(manifest: string): { in: string[]; out: string[] } {
-    const names = { in: [] as string[], out: [] as string[] };
-    for (const line of manifest.split('\n')) {
-        const words = line.replace(/#.*/, '').trim().split(/\s+/);
-        if ((words[0] === 'in' || words[0] === 'out') && words[1]) names[words[0]].push(words[1]);
-    }
-    return names;
+/** What a promise gives, or `TIMED_OUT` once `end` (a `Date.now()`) has passed. */
+const TIMED_OUT = Symbol('timed out');
+function before<T>(promise: Promise<T>, end: number): Promise<T | typeof TIMED_OUT> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<typeof TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(TIMED_OUT), Math.max(0, end - Date.now()));
+    });
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
-const sameNames = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((name, i) => name === b[i]);
+/** The last `write_node` of each kind: the next one waits for it, so one node is ever placed. */
+const WRITING = new Map<string, Promise<void>>();
 
 /**
  * `write_node { name, ports, source }`: write the kind `made.<name>` through
@@ -334,6 +337,7 @@ const sameNames = (a: readonly string[], b: readonly string[]) => a.length === b
  * the person allows it on the node.
  */
 async function writeNode(binding: CoreGraphBinding, args: Record<string, unknown>): Promise<AppliedToolResult> {
+    const end = Date.now() + WRITE_VERDICT_MS;
     if (useCoreRemote.getState().status !== 'off') return { ok: false, summary: WRITE_OVER_LINK, undo: NO_OP };
     const write = writeKindFromApp();
     if (!write) return { ok: false, summary: WRITE_OFF_DESKTOP, undo: NO_OP };
@@ -350,55 +354,69 @@ async function writeNode(binding: CoreGraphBinding, args: Record<string, unknown
     const body = args.ports.split('\n').filter((line) => !/^\s*kind\s/.test(line)).join('\n').trim();
     const ports = `kind ${kind}\n${body}\n`;
     const source = args.source.endsWith('\n') ? args.source : `${args.source}\n`;
-    const declared = portNames(ports);
-    const session = binding.session;
-    const before = binding.model().kinds.get(kind);
 
-    // What the engine says of this kind from the write on; its toast would say it twice.
-    let broken: BuildError | null = null;
-    let other: string | null = null;
-    const release = claimBuild(kind);
-    const offs = [
-        session.on('problem', (rest) => {
-            const found = problemOf(rest);
-            if (found?.kind === kind) broken = found.error;
-            else if (!found && new RegExp(`(^|[^A-Za-z0-9_.-])${kind.replace(/[.]/g, '\\.')}([^A-Za-z0-9_-]|$)`).test(rest)) other = rest;
-        }),
-        session.on('failed', (rest) => {
-            const found = failureOf(rest);
-            if (found?.what === 'broken' && found.kind === kind) broken = found.error;
-        }),
-    ];
+    // One call for a kind at a time, the whole of it: a second waits for the first's node.
+    const ahead = WRITING.get(kind) ?? Promise.resolve();
+    let done = () => {};
+    const mine = new Promise<void>((resolve) => {
+        done = resolve;
+    });
+    const tail = ahead.then(() => mine);
+    WRITING.set(kind, tail);
     try {
+        if ((await before(ahead, end)) === TIMED_OUT) {
+            return { ok: false, summary: `write_node: another write of ${kind} is still under way; read get_diagnostics before writing it again.`, undo: NO_OP, data: { kind } };
+        }
+        return await writeNodeNow(binding, write, kind, ports, source, end);
+    } finally {
+        done();
+        if (WRITING.get(kind) === tail) void tail.then(() => WRITING.get(kind) === tail && WRITING.delete(kind));
+    }
+}
+
+async function writeNodeNow(
+    binding: CoreGraphBinding,
+    write: NonNullable<ReturnType<typeof writeKindFromApp>>,
+    kind: string,
+    ports: string,
+    source: string,
+    end: number,
+): Promise<AppliedToolResult> {
+    const session = binding.session;
+    const late = { ok: false, summary: `write_node: ${kind} was written, but the engine has not taken it within ${WRITE_VERDICT_MS / 1000} s; read get_diagnostics before writing it again.`, undo: NO_OP, data: { kind } } satisfies AppliedToolResult;
+    // A problem the engine says of this kind that is not its build (its folder, its manifest).
+    let other: string | null = null;
+    // Its build failures are said here, not in a toast.
+    const release = claimBuild(kind);
+    const off = session.on('problem', (rest) => {
+        if (!problemOf(rest) && new RegExp(`(^|[^A-Za-z0-9_.-])${kind.replace(/[.]/g, '\\.')}([^A-Za-z0-9_-]|$)`).test(rest)) other = rest;
+    });
+    try {
+        const turn = beginWrite(kind);
         try {
-            await write(kind, ports, source);
+            if ((await before(write(kind, ports, source), end)) === TIMED_OUT) {
+                return { ok: false, summary: `write_node: the app has not said within ${WRITE_VERDICT_MS / 1000} s that ${kind} was written; read get_diagnostics before writing it again.`, undo: NO_OP, data: { kind } };
+            }
         } catch (error) {
             return { ok: false, summary: `write_node: ${error instanceof Error ? error.message : String(error)}`, undo: NO_OP };
         }
-        forgetBuild(kind);
-        const written = Date.now();
-        const end = written + WRITE_VERDICT_MS;
-        let found = false;
-        while (Date.now() < end) {
-            await new Promise((resolve) => setTimeout(resolve, WRITE_LOOK_MS));
-            if (broken || other) break;
-            const kinds = await session.loadKinds();
-            if (broken || other) break;
+        wroteKind(kind, turn);
+        // The engine's `kinds` answer gives each written kind's version as the hash of its two
+        // texts: only the answer for this very version says whether it builds.
+        const want = await textsHash(ports, source);
+        let verdict: { problem?: string } | null = null;
+        while (Date.now() < end && !verdict && !other) {
+            if ((await before(new Promise((resolve) => setTimeout(resolve, WRITE_LOOK_MS)), end)) === TIMED_OUT) break;
+            const kinds = await before(session.loadKinds(), end);
+            if (kinds === TIMED_OUT) break;
             const now = kinds?.get(kind);
-            const same = now !== undefined && now.written === true && sameNames(now.in.map((p) => p.name), declared.in) && sameNames(now.out.map((p) => p.name), declared.out);
-            // A new kind that is there was read whole, problems and all; one rewritten in place has had time to say it does not build.
-            if (same && (!before || Date.now() - written >= WRITE_SETTLE_MS)) {
-                found = true;
-                break;
-            }
-        }
-        const error = broken as BuildError | null;
-        if (error) {
-            return { ok: false, summary: `write_node: ${kind} does not build: ${error.text}`, undo: NO_OP, data: { kind, error } };
+            if (now?.written === true && now.texts === want) verdict = { problem: now.problem };
         }
         if (other) return { ok: false, summary: `write_node: the engine said: ${other as string}`, undo: NO_OP, data: { kind } };
-        if (!found) {
-            return { ok: false, summary: `write_node: ${kind} was written, but the engine has not taken it within ${WRITE_VERDICT_MS / 1000} s; read get_diagnostics before writing it again.`, undo: NO_OP, data: { kind } };
+        if (!verdict || Date.now() >= end) return late;
+        if (typeof verdict.problem === 'string') {
+            const error = buildError(verdict.problem);
+            return { ok: false, summary: `write_node: ${kind} does not build: ${error.text}`, undo: NO_OP, data: { kind, error } };
         }
         // One node of it, where add_node puts one, unless the patch has one already.
         const model = binding.model();
@@ -409,7 +427,7 @@ async function writeNode(binding: CoreGraphBinding, args: Record<string, unknown
         if (!placed.ok) return { ...placed, summary: `write_node: ${kind} was written and builds, but its node could not be placed: ${placed.summary}`, data: { kind, ...(placed.data as object | undefined) } };
         return { ...placed, summary: WRITTEN, data: { kind, placed: true, ...(placed.data as object | undefined) } };
     } finally {
-        for (const off of offs) off();
+        off();
         release();
     }
 }
