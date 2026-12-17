@@ -65,6 +65,36 @@ export function allowWorkersThroughApp(bridge: DesktopBridge): void {
     setAllowWorker((kind, patch) => bridge.invoke<AllowSaid>('core_allow_worker', { kind, patch }));
 }
 
+/**
+ * Ask the app to allow a written kind (`made.<name>`) beside the patch its
+ * engine serves, in the system's own dialog (`core_allow_written`): the page
+ * names only the kind. Resolves as allowing a worker does: `'yes'`, `'already'`
+ * (no dialog) or `'no'`; rejects with the app's sentence (not a written kind,
+ * a changed version, the locked trust mode). Null outside the desktop app.
+ */
+export type AllowWritten = (kind: string) => Promise<AllowSaid>;
+
+export function allowWrittenFromApp(bridge: DesktopBridge | null = tauriBridge()): AllowWritten | null {
+    if (!bridge) return null;
+    return (kind) => bridge.invoke<AllowSaid>('core_allow_written', { kind });
+}
+
+/**
+ * Ask the app to write a written kind beside the patch its engine serves
+ * (`core_write_kind`): `ports` is its `kind.oj`, `source` its `kind.sig`. The
+ * app chooses the folder (`<patch folder>/kinds/<kind>/`); the page names no
+ * path. Resolves once both files are written, and allows nothing: the engine
+ * reads the kind by itself, says a compile error as its `problem` line, and
+ * runs it only once this version is allowed. Rejects with one plain sentence
+ * when nothing was written. Null outside the desktop app.
+ */
+export type WriteKind = (kind: string, ports: string, source: string) => Promise<void>;
+
+export function writeKindFromApp(bridge: DesktopBridge | null = tauriBridge()): WriteKind | null {
+    if (!bridge) return null;
+    return (kind, ports, source) => bridge.invoke<void>('core_write_kind', { kind, ports, source });
+}
+
 const sameDoor = (a: CoreTarget, b: CoreTarget) => a.url === b.url && a.word === b.word;
 
 /**

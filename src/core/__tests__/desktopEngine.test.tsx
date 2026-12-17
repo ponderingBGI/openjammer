@@ -17,7 +17,7 @@ import { useCoreRuntime } from '../coreRuntime';
 import { desktopEngineView, patchName, statusView } from '../coreStatusView';
 import { isDesktopCore, type CoreTarget } from '../coreSwitch';
 import { askDesktopProject, tauriBridge, type DesktopBridge } from '../desktopBridge';
-import { allowWorkersThroughApp, followDesktopEngine, type DesktopEngineStatus, type StampedEngineStatus } from '../desktopEngine';
+import { allowWorkersThroughApp, allowWrittenFromApp, followDesktopEngine, writeKindFromApp, type DesktopEngineStatus, type StampedEngineStatus } from '../desktopEngine';
 import { allowWorkerFromApp, setAllowWorker } from '../corePictures';
 
 afterEach(() => {
@@ -174,6 +174,31 @@ describe('the desktop switch and bridge', () => {
             expect(invoke).toHaveBeenCalledWith('core_allow_worker', { kind: 'picture.codex', patch: '/music/set/set.oj' });
         } finally {
             setAllowWorker(null);
+        }
+    });
+
+    it('writes and allows a written kind only through the app, naming the kind and the texts, never a path', async () => {
+        // Outside the desktop app there is no way to either.
+        expect(allowWrittenFromApp()).toBeNull();
+        expect(writeKindFromApp()).toBeNull();
+        expect(allowWrittenFromApp(null)).toBeNull();
+        expect(writeKindFromApp(null)).toBeNull();
+        const invoke = vi.fn(async (command: string, _args?: Record<string, unknown>) => (command === 'core_allow_written' ? 'no' : null) as unknown);
+        const bridge = { invoke: invoke as DesktopBridge['invoke'], listen: vi.fn() };
+        const ports = 'kind made.tone\nout audio stream\n';
+        const source = 'audio = sine(440) * 0.5\n';
+        await expect(writeKindFromApp(bridge)!('made.tone', ports, source)).resolves.toBeNull();
+        expect(invoke).toHaveBeenLastCalledWith('core_write_kind', { kind: 'made.tone', ports, source });
+        expect(await allowWrittenFromApp(bridge)!('made.tone')).toBe('no');
+        expect(invoke).toHaveBeenLastCalledWith('core_allow_written', { kind: 'made.tone' });
+        // The app's refusal reaches the page as its sentence.
+        invoke.mockRejectedValueOnce('kinds/made.x is another sort of kind (it has no kind.sig): only a kind written in kind.sig is written over');
+        await expect(writeKindFromApp(bridge)!('made.x', ports, source)).rejects.toMatch(/another sort of kind/);
+        // Found from the app's own bridge in the desktop app.
+        (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen: vi.fn(async () => () => {}) } };
+        expect(await allowWrittenFromApp()!('made.tone')).toBe('no');
+        for (const [, args] of invoke.mock.calls) {
+            expect(JSON.stringify(args ?? {})).not.toMatch(/patch|path|dir|\//);
         }
     });
 });

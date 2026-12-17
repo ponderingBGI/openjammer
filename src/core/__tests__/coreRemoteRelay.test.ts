@@ -7,7 +7,7 @@
  * here (a generator) is the host's alone to add or change.
  */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -133,6 +133,59 @@ describe('what the other page may send', () => {
             const source = readFileSync(join(__dirname, '..', file), 'utf8');
             expect(source, file).not.toMatch(/allowWorkerFromApp|setAllowWorker|core_allow_worker|allowWorkersThroughApp/);
         }
+    });
+
+    it('never passes on a written kind\'s write or its allow: a remote person never writes, authors or grants here', () => {
+        const ports = 'kind made.tone\nout audio stream\n';
+        const source = 'audio = sine(440) * 0.5';
+        for (const line of [
+            'kind write made.tone',
+            `kind write made.tone ${source}`,
+            ' kind write made.tone',
+            'kind\twrite made.tone',
+            'write made.tone',
+            `core_write_kind made.tone`,
+            JSON.stringify({ cmd: 'core_write_kind', kind: 'made.tone', ports, source }),
+            'core_allow_written made.tone',
+            JSON.stringify({ cmd: 'core_allow_written', kind: 'made.tone' }),
+            'grant made.tone',
+            'oj grant made.tone',
+            'oj grant --revoke made.tone',
+            'allow made.tone',
+        ]) {
+            expect(readPeerMessage(line).ok, line).toBe(false);
+        }
+        expect(readPeerMessage('kind write made.tone')).toEqual({ ok: false, reason: 'not-allowed' });
+        // Inside an edit those words are the op that sets node `write`'s kind:
+        // it writes no file, and a written kind is neither shipped nor pinned
+        // until this side's person pins it, so the trust rule holds it back.
+        const stamped = readPeerMessage('stamped 1.0@b - kind write made.tone');
+        if (!stamped.ok || stamped.message.type !== 'edit') throw new Error('not read as an edit');
+        const written = new Map<string, Kind>([['made.tone', { id: 'made.tone', dir: '/song/kinds/made.tone', in: [], out: [] }]]);
+        expect(heldKind(stamped.message, written, { hold: true, allowed: new Set() })).toBe('made.tone');
+        expect(heldKind(stamped.message, new Map(), { hold: true, allowed: new Set() })).toBe('made.tone');
+        expect(readPeerMessage({ cmd: 'core_write_kind', kind: 'made.tone', ports, source }).ok).toBe(false);
+        expect(readPeerMessage({ kind: 'made.tone', ports, source }).ok).toBe(false);
+    });
+
+    it('never reaches the desktop app: the link\'s modules import nothing that leads to its bridge', () => {
+        const dir = join(__dirname, '..');
+        const BRIDGE = /desktopBridge|desktopEngine|__TAURI__|core_write_kind|core_allow_written|writeKindFromApp|allowWrittenFromApp|tauriBridge/;
+        // Every module the link loads, through its relative imports.
+        const seen = new Set<string>();
+        const visit = (file: string) => {
+            if (seen.has(file)) return;
+            seen.add(file);
+            const source = readFileSync(file, 'utf8');
+            expect(source, file).not.toMatch(BRIDGE);
+            for (const [, spec] of source.matchAll(/^\s*(?:import|export)[^'"]*?from\s+['"](\.[^'"]+)['"]/gm)) {
+                const base = join(file, '..', spec);
+                const found = [`${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].find((f) => existsSync(f));
+                if (found) visit(found);
+            }
+        };
+        for (const file of ['coreRemote.ts', 'coreRemoteRelay.ts']) visit(join(dir, file));
+        expect(seen.size).toBeGreaterThan(2);
     });
 
     it('never passes on a workflow import: only this side\'s person adds a kind beside the patch', () => {
