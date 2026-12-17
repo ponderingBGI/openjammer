@@ -98,6 +98,16 @@ export const WRITTEN = 'Written. It plays once the person allows it.';
 export const WRITTEN_UNBUILT = 'Written. It is built once the person allows it; a build error then shows on the node and in get_diagnostics.';
 
 /**
+ * What `write_node` answers for a Rust kind the engine cannot build yet: Rust
+ * was installed, but the engine starts again with it only once no take is
+ * recorded and no transport rolls (`renew_when_free` in the app).
+ */
+export const writtenForLater = (kind: string) => `write_node: ${kind} was written. The engine takes the new Rust once no take is recorded and the transport has stopped, and builds it then; read get_diagnostics after that, then place its node with add_node.`;
+
+/** What the engine says of a kind.rs it has no compiler for (`core/oj/src/kinds.rs`). */
+const NO_COMPILER = /there is no Rust compiler to build it|cannot run rustc to build/;
+
+/**
  * How long one `write_node` takes at most, from the call to its answer: its
  * turn behind another call for the same kind, the write, and the wait for the
  * engine's verdict. Under the 10 s the Pi extension waits for an answer.
@@ -442,6 +452,8 @@ async function writeNodeNow(
     const session = binding.session;
     const seconds = (language === 'rust' ? RUST_WRITE_VERDICT_MS : WRITE_VERDICT_MS) / 1000;
     const answer = built ? WRITTEN : WRITTEN_UNBUILT;
+    // Unfenced, the engine has not built it before Allow: no "builds" said of it.
+    const written = built ? 'was written and builds' : 'was written';
     const late = { ok: false, summary: `write_node: ${kind} was written, but the engine has not taken it within ${seconds} s; read get_diagnostics before writing it again.`, undo: NO_OP, data: { kind } } satisfies AppliedToolResult;
     // A problem the engine says of this kind that is not its build (its folder, its manifest).
     let other: string | null = null;
@@ -451,6 +463,8 @@ async function writeNodeNow(
         if (!problemOf(rest) && new RegExp(`(^|[^A-Za-z0-9_.-])${kind.replace(/[.]/g, '\\.')}([^A-Za-z0-9_-]|$)`).test(rest)) other = rest;
     });
     try {
+        // Linked while it waited (for the install, or another write of this kind): not written now.
+        if (useCoreRemote.getState().status !== 'off') return { ok: false, summary: WRITE_OVER_LINK, undo: NO_OP, data: { kind } };
         const turn = beginWrite(kind);
         try {
             if ((await before(write(kind, ports, source, language), end)) === TIMED_OUT) {
@@ -476,6 +490,7 @@ async function writeNodeNow(
         if (other) return { ok: false, summary: `write_node: the engine said: ${other as string}`, undo: NO_OP, data: { kind } };
         if (!verdict || Date.now() >= end) return late;
         if (typeof verdict.problem === 'string') {
+            if (language === 'rust' && NO_COMPILER.test(verdict.problem)) return { ok: false, summary: writtenForLater(kind), undo: NO_OP, data: { kind, built: false } };
             const error = buildError(verdict.problem);
             return { ok: false, summary: `write_node: ${kind} does not build: ${error.text}`, undo: NO_OP, data: { kind, error } };
         }
@@ -497,10 +512,10 @@ async function writeNodeNow(
         const placed = await before(placing, end);
         if (placed === TIMED_OUT) {
             gaveUp = true;
-            if (!sent) return { ok: false, summary: `write_node: ${kind} was written and builds, but its node was not placed within ${seconds} s, and will not be; read get_graph before placing one.`, undo: NO_OP, data: { kind, placed: false } };
-            return { ok: false, summary: `write_node: ${kind} was written and builds, but the engine has not said within ${seconds} s whether it took its node, so it may or may not be in the patch; read get_graph before placing one.`, undo: NO_OP, data: { kind, unknown: true } };
+            if (!sent) return { ok: false, summary: `write_node: ${kind} ${written}, but its node was not placed within ${seconds} s, and will not be; read get_graph before placing one.`, undo: NO_OP, data: { kind, placed: false } };
+            return { ok: false, summary: `write_node: ${kind} ${written}, but the engine has not said within ${seconds} s whether it took its node, so it may or may not be in the patch; read get_graph before placing one.`, undo: NO_OP, data: { kind, unknown: true } };
         }
-        if (!placed.ok) return { ...placed, summary: `write_node: ${kind} was written and builds, but its node could not be placed: ${placed.summary}`, data: { kind, ...(placed.data as object | undefined) } };
+        if (!placed.ok) return { ...placed, summary: `write_node: ${kind} ${written}, but its node could not be placed: ${placed.summary}`, data: { kind, ...(placed.data as object | undefined) } };
         return { ...placed, summary: answer, data: { kind, placed: true, ...(placed.data as object | undefined) } };
     } finally {
         off();

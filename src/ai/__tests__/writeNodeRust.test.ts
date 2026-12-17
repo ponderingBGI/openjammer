@@ -22,7 +22,7 @@ import type { RustState } from '../../core/desktopEngine';
 import { RUST_CANCELLED, RUST_DECLINED, RUST_INSTALL_WAIT_MS } from '../../core/coreRust';
 import { useRustWait } from '../../core/rustWait';
 import { useCoreRemote } from '../../core/coreRemoteStore';
-import { _resetCoreToolRuns, applyCoreToolCall, WRITE_OFF_DESKTOP, WRITE_OVER_LINK, WRITTEN, WRITTEN_UNBUILT } from '../coreTools';
+import { _resetCoreToolRuns, applyCoreToolCall, WRITE_OFF_DESKTOP, WRITE_OVER_LINK, WRITTEN, WRITTEN_UNBUILT, writtenForLater } from '../coreTools';
 import type { AgentToolCall } from '../types';
 
 const LP = 'pub struct State { last: f32 }\n\npub fn process(state: &mut State, p: &Ports) {\n    let k = 0.1;\n    for (out, x) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {\n        state.last += k * (x - state.last);\n        *out = state.last;\n    }\n}\n';
@@ -146,6 +146,28 @@ describe('write_node in Rust, with Rust installed', () => {
         await pass(1_000);
         expect(await result).toMatchObject({ ok: true, summary: WRITTEN_UNBUILT });
     });
+
+    it('never says an unfenced kind builds when its node is not placed', async () => {
+        app({ state: 'installed', version: '1.95.0', bytes: 7e8, confined: false });
+        const { binding, applyEdit } = engine();
+        applyEdit.mockResolvedValueOnce({ ok: false, lines: [], undo: [], reasons: ['the patch is full'] } as never);
+        const result = call(binding);
+        await pass(1_000);
+        const said = await result;
+        expect(said.ok).toBe(false);
+        expect(said.summary).toMatch(/^write_node: made\.lp was written, but its node could not be placed/);
+        expect(said.summary).not.toContain('builds');
+    });
+
+    it('says plainly that the kind waits for the engine to start again with the new Rust', async () => {
+        // Installed while a take records: the engine running now has no compiler yet.
+        app({ state: 'installed', version: '1.95.0', bytes: 7e8, confined: true });
+        const { binding, applyEdit } = engine("kind 'made.lp' cannot run here: it is not built, and there is no Rust compiler to build it (rustc was not found). Install Rust with the wasm32-unknown-unknown target (rustup target add wasm32-unknown-unknown) to build kinds on this computer.");
+        const result = call(binding);
+        await pass(1_000);
+        expect(await result).toMatchObject({ ok: false, summary: writtenForLater('made.lp') });
+        expect(applyEdit).not.toHaveBeenCalled();
+    });
 });
 
 describe('write_node in Rust, without Rust', () => {
@@ -186,6 +208,37 @@ describe('write_node in Rust, without Rust', () => {
         expect(fake.commands().filter((c) => c === 'core_write_kind')).toHaveLength(1);
         expect(fake.commands().filter((c) => c === 'core_rust_install')).toHaveLength(1);
         expect(applyEdit).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes nothing when the patch was linked while it waited for the install', async () => {
+        const fake = app({ state: 'absent', confined: true }, 'yes');
+        const { binding, applyEdit } = engine();
+        const result = call(binding);
+        await pass(200);
+        useCoreRemote.setState({ status: 'connected' } as never);
+        fake.tell({ state: 'installed', version: '1.95.0', bytes: 7e8, confined: true });
+        await pass(1_000);
+        expect(await result).toMatchObject({ ok: false, summary: WRITE_OVER_LINK });
+        expect(fake.commands()).not.toContain('core_write_kind');
+        expect(applyEdit).not.toHaveBeenCalled();
+    });
+
+    it('keeps the pill while another call still waits for the install', async () => {
+        const fake = app({ state: 'installing', fraction: 0.3, confined: true });
+        // The first call waits 2 s at most, the second the whole install.
+        const { ensureRust } = await import('../../core/coreRust');
+        const bridge = (await import('../../core/desktopBridge')).tauriBridge();
+        const first = ensureRust(bridge, 2_000);
+        const second = ensureRust(bridge);
+        await pass(200);
+        fake.tell({ state: 'installing', fraction: 0.5, confined: true });
+        await pass(3_000);
+        expect((await first).ok).toBe(false);
+        expect(useRustWait.getState().fraction).toBe(0.5);
+        fake.tell({ state: 'installed', version: '1.95.0', bytes: 7e8, confined: true });
+        await pass(200);
+        expect(await second).toMatchObject({ ok: true });
+        expect(useRustWait.getState().fraction).toBeNull();
     });
 
     it('waits for an install already under way without asking for another', async () => {
