@@ -7,7 +7,7 @@
 //! the first one with a given id wins, so a patch's own `kinds/` folder
 //! overrides the user's, which overrides the shipped ones.
 
-use crate::confine::{HELPER_WORD, REQUIRE, UNCONFINED};
+use crate::confine::{COMPILE_MEBIBYTES, HELPER_WORD, REQUIRE, UNCONFINED};
 use oj_core::json::quote;
 use oj_core::{parse_kind, KindSpec, Kinds};
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,6 +59,12 @@ const HOST_KINDS: &[&str] = &[
     // A track of the timeline: the notes of a song, played on the transport.
     crate::timeline::KIND,
 ];
+
+/// How long the compiler may take to build one kind. One that takes longer
+/// is stopped, with every process it started, and the kind is not built: a
+/// source that keeps the compiler busy (a constant it evaluates for ever)
+/// never holds a build for good.
+pub const COMPILE_TIME: Duration = Duration::from_secs(30);
 
 static HELPER: OnceLock<PathBuf> = OnceLock::new();
 static UNCONFINED_BUILD: AtomicBool = AtomicBool::new(false);
@@ -287,7 +293,8 @@ pub fn folder_now(dir: &Path) -> Result<[u8; 32], String> {
     Ok(hash.finish())
 }
 
-/// Whether a Rust compiler can be run here. One that was found is not asked
+/// Whether a Rust compiler can be run here: the one `OJ_RUSTC` names when
+/// it is set, else the `rustc` on the path. One that was found is not asked
 /// for again; one that was not is looked for each time, so a compiler
 /// installed while `oj serve` runs is found at the next try. Without one, only
 /// kinds that are already built can run.
@@ -297,9 +304,7 @@ pub fn compiler_present() -> bool {
         return true;
     }
     let found = toolchain().is_some()
-        || Command::new("rustc")
-            .env_clear()
-            .envs(toolchain_env())
+        || rustc()
             .arg("-V")
             .output()
             .is_ok_and(|out| out.status.success());
@@ -354,6 +359,44 @@ fn toolchain_env() -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsStri
     std::env::vars_os().filter(|(k, _)| KEEP.iter().any(|name| k == name))
 }
 
+/// The variable that names the Rust compiler to build kinds with, in place
+/// of the `rustc` on the path: an app that installed one in a folder of its
+/// own sets it.
+pub const RUSTC_VARIABLE: &str = "OJ_RUSTC";
+
+/// The compiler `OJ_RUSTC` names, when it is set.
+fn named_rustc() -> Option<PathBuf> {
+    std::env::var_os(RUSTC_VARIABLE)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The Rust compiler to ask: the one `OJ_RUSTC` names, else the `rustc` on
+/// the path, with almost none of the caller's environment (`RUSTUP_HOME`
+/// and `CARGO_HOME` stay, so a rustup proxy finds its toolchain).
+fn rustc() -> Command {
+    let mut command = Command::new(named_rustc().unwrap_or_else(|| PathBuf::from("rustc")));
+    command.env_clear().envs(toolchain_env());
+    command
+}
+
+/// Why the compiler `OJ_RUSTC` names cannot build, when it is set and
+/// cannot: it is never stood in for by the `rustc` on the path.
+pub fn named_rustc_problem() -> Option<String> {
+    let path = named_rustc()?;
+    let named = format!("{RUSTC_VARIABLE} names {}", path.display());
+    if !path.is_file() {
+        return Some(format!("{named}, which is not there"));
+    }
+    match rustc().arg("-V").output() {
+        Ok(out) if out.status.success() => None,
+        Ok(_) => Some(format!("{named}, which does not run as a Rust compiler")),
+        Err(e) => Some(format!(
+            "{named}, which does not run as a Rust compiler ({e})"
+        )),
+    }
+}
+
 /// Refuses a build whose compiler would not be confined when the caller
 /// requires confinement.
 fn unconfined_allowed(id: &str, required: bool) -> Result<(), String> {
@@ -365,7 +408,8 @@ fn unconfined_allowed(id: &str, required: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The folder of the toolchain `rustc` resolves to. One that was found is
+/// The folder of the toolchain the compiler resolves to (the one `OJ_RUSTC`
+/// names, else the `rustc` on the path). One that was found is
 /// not asked for again; a missing one is looked for at each build, so a
 /// compiler installed while `oj serve` runs is confined like any other.
 fn toolchain() -> Option<&'static PathBuf> {
@@ -373,12 +417,7 @@ fn toolchain() -> Option<&'static PathBuf> {
     if let Some(found) = TOOLCHAIN.get() {
         return Some(found);
     }
-    let out = Command::new("rustc")
-        .env_clear()
-        .envs(toolchain_env())
-        .args(["--print", "sysroot"])
-        .output()
-        .ok()?;
+    let out = rustc().args(["--print", "sysroot"]).output().ok()?;
     let path = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
     if !(out.status.success() && crate::confine::rustc_in(&path).is_file()) {
         return None;
@@ -497,6 +536,77 @@ impl Found {
 /// The text of a kind's source file now.
 fn read_source(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Run `command` with its outputs taken, for at most `limit`: `None` when
+/// it ran out of time. It is then killed with every process it started: on
+/// Unix it leads a process group of its own, and the whole group is killed.
+/// Elsewhere only the process itself is killed.
+pub(crate) fn output_within(
+    command: &mut Command,
+    limit: Duration,
+) -> std::io::Result<Option<std::process::Output>> {
+    use std::io::Read;
+    use std::process::Stdio;
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    // Both outputs are read as they come, so that a process that says much
+    // never waits for room in a pipe.
+    let reader = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = reader(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let stderr = reader(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let started = Instant::now();
+    let mut pause = Duration::from_millis(1);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        let Some(left) = limit.checked_sub(started.elapsed()) else {
+            break None;
+        };
+        std::thread::sleep(pause.min(left));
+        pause = (pause * 2).min(Duration::from_millis(20));
+    };
+    let Some(status) = status else {
+        #[cfg(unix)]
+        let _ = rustix::process::kill_process_group(
+            rustix::process::Pid::from_child(&child),
+            rustix::process::Signal::KILL,
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        // The group is gone, so the pipes close and the readers end.
+        let _ = (stdout.join(), stderr.join());
+        return Ok(None);
+    };
+    Ok(Some(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    }))
 }
 
 /// Every kind visible from a set of folders. A clone keeps the kinds as
@@ -1139,6 +1249,13 @@ impl Library {
             return self.compile_sig(id, found, &source, &cache, &module, &version);
         }
         if !compiler() {
+            if let Some(problem) = named_rustc_problem() {
+                return Err(format!(
+                    "kind '{id}' cannot run here: {ahead}, and {problem}. Set {RUSTC_VARIABLE} \
+                     to a Rust compiler with the wasm32-unknown-unknown target, or unset it to \
+                     use the rustc on the path."
+                ));
+            }
             return Err(format!(
                 "kind '{id}' cannot run here: {ahead}, and there is no Rust compiler to build it \
                  (rustc was not found). Install Rust with the wasm32-unknown-unknown target \
@@ -1158,7 +1275,7 @@ impl Library {
         let build = build_folder(built_file(), &turn)?;
         std::fs::create_dir_all(&cache)
             .map_err(|e| format!("cannot create {}: {e}", cache.display()))?;
-        let built = Self::build(id, dir, &build, &wrapper, &source);
+        let built = Self::build(id, dir, &build, &wrapper, &source, COMPILE_TIME);
         // The module is read where the compiler left it and those bytes are
         // what runs and what is written down: the copy in the cache is for
         // later runs, and is checked then.
@@ -1213,13 +1330,15 @@ impl Library {
         Ok((bytes, took))
     }
 
-    /// Compiles one kind's wrapper to `kind.wasm` inside `build`.
+    /// Compiles one kind's wrapper to `kind.wasm` inside `build`, giving
+    /// the compiler at most `limit`.
     fn build(
         id: &str,
         dir: &Path,
         build: &Path,
         wrapper: &str,
         source: &str,
+        limit: Duration,
     ) -> Result<Duration, String> {
         let wrapper_path = build.join("build.rs");
         let write = |p: &Path, text: &str| {
@@ -1232,8 +1351,8 @@ impl Library {
         write(&wrapper_path, wrapper)?;
         let started = Instant::now();
         // With a helper the compiler runs confined (see `confine.rs`).
-        // Without one it is the `rustc` on the path with almost none of the
-        // caller's environment.
+        // Without one it is the compiler `OJ_RUSTC` names, or the `rustc`
+        // on the path, with almost none of the caller's environment.
         let mut command = match (HELPER.get(), toolchain()) {
             (Some(helper), Some(toolchain)) => {
                 let mut command = Command::new(helper);
@@ -1243,15 +1362,13 @@ impl Library {
             _ => {
                 unconfined_allowed(id, std::env::var_os(REQUIRE).is_some())?;
                 UNCONFINED_BUILD.store(true, Ordering::Relaxed);
-                let mut command = Command::new("rustc");
-                command.env_clear().envs(toolchain_env());
-                command
+                rustc()
             }
         };
         let mut remap = build.as_os_str().to_owned();
         remap.push("=");
         remap.push(dir);
-        let output = command
+        command
             .args(["--edition", "2021", "--target", "wasm32-unknown-unknown"])
             .args(["--crate-type", "cdylib", "--crate-name", "kind"])
             .args([
@@ -1267,13 +1384,32 @@ impl Library {
             .arg(remap)
             .arg("-o")
             .arg(build.join("kind.wasm"))
-            .arg(&wrapper_path)
-            .output()
-            .map_err(|e| format!("cannot run rustc to build '{id}': {e}"))?;
+            .arg(&wrapper_path);
+        let output = match output_within(&mut command, limit) {
+            Ok(Some(output)) => output,
+            Ok(None) => {
+                return Err(format!(
+                    "kind '{id}' did not compile in {} s",
+                    limit.as_secs_f32()
+                ))
+            }
+            Err(e) => return Err(format!("cannot run rustc to build '{id}': {e}")),
+        };
         let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         if let Some(rest) = stderr.strip_prefix(UNCONFINED) {
             UNCONFINED_BUILD.store(true, Ordering::Relaxed);
             stderr = rest.trim_start().to_string();
+        }
+        // The confined compiler has an address space of its own size, and a
+        // source that needs more is stopped where it asked for it.
+        if !output.status.success()
+            && cfg!(target_os = "linux")
+            && HELPER.get().is_some()
+            && stderr.contains("memory allocation of")
+        {
+            return Err(format!(
+                "kind '{id}' did not compile in the {COMPILE_MEBIBYTES} MiB a build may use"
+            ));
         }
         if !output.status.success() {
             let hint = "\n(kinds build with: rustup target add wasm32-unknown-unknown)";
@@ -1903,5 +2039,97 @@ mod tests {
         // Built from the held text, which reaches nothing: it gets as far
         // as wanting a compiler.
         assert!(built.contains("no Rust compiler"), "{built}");
+    }
+
+    /// A process that runs out of time is killed with every process it
+    /// started, at once, and says nothing more; one that ends in time gives
+    /// its outputs.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_runs_out_of_time_is_killed_with_what_it_started() {
+        let dir = std::env::temp_dir().join(format!("oj-within-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid = dir.join("pid");
+        let mut slow = Command::new("sh");
+        slow.arg("-c")
+            .arg("sleep 30 & echo $! > \"$1\"; echo started; wait")
+            .arg("sh")
+            .arg(&pid);
+        let started = Instant::now();
+        let ran = output_within(&mut slow, Duration::from_millis(300)).unwrap();
+        assert!(ran.is_none());
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        // The sleep the shell started is gone too, not only the shell: it
+        // has ended, or is dead and waits to be reaped by whoever took it.
+        let pid = std::fs::read_to_string(&pid).unwrap();
+        let gone = (0..100).any(|_| {
+            let alive = match std::fs::read_to_string(format!("/proc/{}/stat", pid.trim())) {
+                Ok(stat) => stat
+                    .rsplit(')')
+                    .next()
+                    .is_some_and(|rest| !rest.trim_start().starts_with('Z')),
+                Err(_) if cfg!(target_os = "linux") => false,
+                Err(_) => Command::new("kill")
+                    .args(["-0", pid.trim()])
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .unwrap()
+                    .success(),
+            };
+            std::thread::sleep(Duration::from_millis(10));
+            !alive
+        });
+        assert!(gone, "the sleep {} still runs", pid.trim());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut quick = Command::new("sh");
+        quick.args(["-c", "echo said; echo told >&2; exit 3"]);
+        let output = output_within(&mut quick, Duration::from_secs(30))
+            .unwrap()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(3));
+        assert_eq!(output.stdout, b"said\n");
+        assert_eq!(output.stderr, b"told\n");
+    }
+
+    /// A source that keeps the compiler busy (a constant it evaluates for
+    /// ever) is stopped at the build's limit, with one sentence.
+    #[test]
+    fn a_kind_rs_that_keeps_the_compiler_busy_is_stopped_at_the_limit() {
+        if !compiler_present() || std::env::var_os(REQUIRE).is_some() {
+            panic!("this test needs rustc, and builds with no helper");
+        }
+        let place = std::env::temp_dir().join(format!("oj-slow-{}", std::process::id()));
+        let build = place.join("build");
+        std::fs::create_dir_all(&build).unwrap();
+        let spec = parse_kind("kind test.slow\nout v value\n").unwrap();
+        let source = "const fn spin(n: u64) -> u64 {\n    let (mut i, mut x) = (0, 0);\n    \
+                      while i < n {\n        x ^= i;\n        i += 1;\n    }\n    x\n}\n\
+                      #[allow(long_running_const_eval)]\nconst SLOW: u64 = spin(u64::MAX);\n\
+                      pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n    \
+                      p.set(OUT_V, SLOW as f32);\n}\n";
+        let started = Instant::now();
+        let built = Library::build(
+            "test.slow",
+            &place,
+            &build,
+            &wrapper(&spec),
+            source,
+            Duration::from_secs(1),
+        );
+        assert_eq!(
+            built,
+            Err("kind 'test.slow' did not compile in 1 s".to_string())
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        let _ = std::fs::remove_dir_all(&place);
     }
 }
