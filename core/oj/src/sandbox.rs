@@ -91,8 +91,10 @@ const TICK: Duration = Duration::from_millis(50);
 const WATCH: Duration = Duration::from_millis(5);
 
 /// Seconds one run of a node of a written kind may take: a `kind.sig` whose
-/// id starts with `made.`. Its language has no loops, so an honest program
-/// takes microseconds; a stuck one costs at most this before it is stopped.
+/// id starts with `made.`. Its loops are bounded when it is compiled, so an
+/// honest program takes well under a millisecond (see the test
+/// `a_program_at_the_loop_caps_runs_well_inside_a_written_kinds_time`); a
+/// stuck one costs at most this before it is stopped.
 pub const WRITTEN_PATIENCE: f32 = 0.005;
 
 /// The watchdog's ticks a run of `seconds` may take. The first tick may be
