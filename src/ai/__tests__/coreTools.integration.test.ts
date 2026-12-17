@@ -413,7 +413,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
             expect(done.ok).toBe(true);
             // Written once, through the app's write alone: no path, no allow.
             expect(asked.map((a) => a.command)).toEqual(['core_write_kind']);
-            expect(asked[0]!.args).toEqual({ kind: 'made.trem', ports: 'kind made.trem\nin audio stream\nin rate value default=4 min=0.1 max=20\nout audio stream fail=bypass\n', source: `${tremolo.source}\n` });
+            expect(asked[0]!.args).toEqual({ kind: 'made.trem', ports: 'kind made.trem\nin audio stream\nin rate value default=4 min=0.1 max=20\nout audio stream fail=bypass\n', source: `${tremolo.source}\n`, language: 'sig' });
             expect(readdirSync(join(dir, 'kinds', 'made.trem')).sort()).toEqual(['kind.oj', 'kind.sig']);
             // One node of it, in the patch file, as one step of undo labelled as add_node labels one.
             const placed = await until('the node in the patch file', () => [...patchNow().nodes].find(([, n]) => n.kind === 'made.trem')?.[0]);

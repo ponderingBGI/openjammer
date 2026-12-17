@@ -473,7 +473,7 @@ describe('the source, in place of the face', () => {
     });
 
     it('saves with Ctrl+Enter through the app (Cmd+Enter too), and Q leaves', async () => {
-        const asked = desktop((command) => (command === 'core_read_kind' ? { ports: PORTS, source: SOURCE } : null));
+        const asked = desktop((command) => (command === 'core_read_kind' ? { ports: PORTS, source: SOURCE, language: 'sig' } : null));
         heardProblem(PROBLEM);
         showSource('w');
         render(<CoreWrittenSource node={node} kind={wob()} />);
@@ -484,7 +484,7 @@ describe('the source, in place of the face', () => {
         // Changed: the old error's line is no longer underlined.
         expect(document.querySelector('.core-written__bad')).toBeNull();
         fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true });
-        await waitFor(() => expect(asked.filter((a) => a.command === 'core_write_kind')).toEqual([{ command: 'core_write_kind', args: { kind: 'made.wob', ports: PORTS, source: fixed } }]));
+        await waitFor(() => expect(asked.filter((a) => a.command === 'core_write_kind')).toEqual([{ command: 'core_write_kind', args: { kind: 'made.wob', ports: PORTS, source: fixed, language: 'sig' } }]));
         // What was said of the old version goes.
         await waitFor(() => expect(useCoreWritten.getState().broken.size).toBe(0));
         fireEvent.keyDown(field, { key: 'Enter', metaKey: true });
@@ -497,6 +497,19 @@ describe('the source, in place of the face', () => {
         expect(useCoreWritten.getState().source).toBeNull();
     });
 
+
+    it('saves a kind written in Rust as Rust: the language the app read is the one written', async () => {
+        const rust = 'pub struct State;\npub fn process(_: &mut State, p: &Ports) {}\n';
+        const asked = desktop((command) => (command === 'core_read_kind' ? { ports: PORTS, source: rust, language: 'rust' } : null));
+        showSource('w');
+        render(<CoreWrittenSource node={node} kind={wob()} />);
+        const field = await screen.findByRole('textbox', { name: 'w source' }) as HTMLTextAreaElement;
+        await waitFor(() => expect(field.value).toBe(rust));
+        const changed = rust.replace('{}', '{ let _ = p.frames; }');
+        fireEvent.change(field, { target: { value: changed } });
+        fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true });
+        await waitFor(() => expect(asked.filter((a) => a.command === 'core_write_kind')).toEqual([{ command: 'core_write_kind', args: { kind: 'made.wob', ports: PORTS, source: changed, language: 'rust' } }]));
+    });
     it('says the app\'s refusal of a save, keeps the edit, and Escape with nothing changed leaves', async () => {
         desktop((command) => {
             if (command === 'core_write_kind') throw 'kind.sig is longer than 64 KiB';

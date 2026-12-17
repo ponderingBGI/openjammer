@@ -80,9 +80,15 @@ export function allowWrittenFromApp(bridge: DesktopBridge | null = tauriBridge()
     return (kind) => bridge.invoke<AllowSaid>('core_allow_written', { kind });
 }
 
+/** What a written kind's source is written in: `kind.sig` (`sig`) or `kind.rs` (`rust`). */
+export type KindLanguage = 'sig' | 'rust';
+
 /**
  * Ask the app to write a written kind beside the patch its engine serves
- * (`core_write_kind`): `ports` is its `kind.oj`, `source` its `kind.sig`. The
+ * (`core_write_kind`): `ports` is its `kind.oj`, `source` its `kind.sig`, or
+ * its `kind.rs` when `language` is `rust`. A kind's language is never
+ * changed: writing a `kind.sig` kind as Rust (or the other way) is refused
+ * whole, and nothing changes. The
  * app chooses the folder (`<patch folder>/kinds/<kind>/`); the page names no
  * path. Resolves once both files are written, and allows nothing: the engine
  * reads the kind by itself, says a compile error as its `problem` line, and
@@ -90,8 +96,8 @@ export function allowWrittenFromApp(bridge: DesktopBridge | null = tauriBridge()
  * waits for the first. Null outside the desktop app.
  *
  * Rejects with one plain sentence. What is then on disk:
- * - `kind.oj could not be written: …`: the new `kind.sig` beside the old
- *   `kind.oj` (in a new folder, the new `kind.sig` alone, not yet a kind to
+ * - `kind.oj could not be written: …`: the new source beside the old
+ *   `kind.oj` (in a new folder, the new source alone, not yet a kind to
  *   the engine). That pair runs only if the person allowed that exact
  *   version before; writing both again puts it right.
  * - any other sentence: nothing changed. Old files are as they were, and a
@@ -101,17 +107,18 @@ export function allowWrittenFromApp(bridge: DesktopBridge | null = tauriBridge()
  *   `.kind.*.part` file in the kind's folder (the next write ignores it), or
  *   the empty folder this write made.
  */
-export type WriteKind = (kind: string, ports: string, source: string) => Promise<void>;
+export type WriteKind = (kind: string, ports: string, source: string, language?: KindLanguage) => Promise<void>;
 
 export function writeKindFromApp(bridge: DesktopBridge | null = tauriBridge()): WriteKind | null {
     if (!bridge) return null;
-    return (kind, ports, source) => bridge.invoke<void>('core_write_kind', { kind, ports, source });
+    return (kind, ports, source, language = 'sig') => bridge.invoke<void>('core_write_kind', { kind, ports, source, language });
 }
 
-/** A written kind's two texts, as the app read them: its `kind.oj` and its `kind.sig`. */
+/** A written kind's two texts, as the app read them: its `kind.oj` and its source, in `language`. */
 export interface KindText {
     ports: string;
     source: string;
+    language: KindLanguage;
 }
 
 /**
