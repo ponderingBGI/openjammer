@@ -1127,12 +1127,13 @@ impl<'a> Gen<'a> {
                 if *op == "%" {
                     // a - b * trunc(a / b), in 64 bits: the quotient of
                     // any two 32-bit numbers fits there, and while it is
-                    // below 2^29 the remainder is exact. Past that, where
-                    // 64 bits no longer hold it, what is left may not be a
-                    // remainder (as large as b or more): then 0, which is
-                    // less than b away from the true one. So is a % 0.
+                    // below 2^29 the remainder is exact. From 2^29 on what
+                    // is left may be wrong (of the wrong sign, or as large
+                    // as b), so it is 0, as for a % 0: past the limit is
+                    // looked at on the quotient itself, and a result that
+                    // is still not less than b is 0 too.
                     let (x, y) = (self.local(ValType::F64), self.local(ValType::F64));
-                    let r = self.local(ValType::F64);
+                    let (q, r) = (self.local(ValType::F64), self.local(ValType::F64));
                     self.expr(a)?;
                     self.emits([I::F64PromoteF32, I::LocalSet(x)]);
                     self.expr(b)?;
@@ -1140,11 +1141,12 @@ impl<'a> Gen<'a> {
                         I::F64PromoteF32,
                         I::LocalSet(y),
                         I::LocalGet(x),
-                        I::LocalGet(y),
                         I::LocalGet(x),
                         I::LocalGet(y),
                         I::F64Div,
+                        I::LocalTee(q),
                         I::F64Trunc,
+                        I::LocalGet(y),
                         I::F64Mul,
                         I::F64Sub,
                         I::LocalTee(r),
@@ -1154,6 +1156,11 @@ impl<'a> Gen<'a> {
                         I::LocalGet(y),
                         I::F64Abs,
                         I::F64Lt,
+                        I::LocalGet(q),
+                        I::F64Abs,
+                        I::F64Const(((1u64 << 29) as f64).into()),
+                        I::F64Lt,
+                        I::I32And,
                         I::Select,
                         I::F32DemoteF64,
                     ]);
@@ -2427,6 +2434,24 @@ mod tests {
             let r = at(a, b);
             assert!(r.is_finite() && r.abs() < b.abs(), "{a} % {b} = {r}");
         }
+    }
+
+    #[test]
+    fn a_remainder_past_its_quotient_limit_is_0() {
+        let manifest = "kind made.rem\nin a value\nin b value\nout r value\n";
+        let mut rem = node(manifest, "r = a % b\n");
+        let mut at = |a: f32, b: f32| rem.block(&[Given::Value(a), Given::Value(b)], 1)[0][0];
+        // a / b is about 2.3e15, past 2^29: 0, as the README says, not -4.
+        assert_eq!(at(2.970_135_9e16, 13.0), 0.0);
+        assert_eq!(at(-2.970_135_9e16, 13.0), 0.0);
+        assert_eq!(at(1.0, 1e-40), 0.0);
+        assert_eq!(at(7.0, 3.0), 1.0);
+        assert_eq!(at(-7.0, 3.0), -1.0);
+        assert_eq!(at(7.0, -3.0), 1.0);
+        // Just under the limit it is still exact.
+        let a = (1u32 << 29) as f32 - 64.0;
+        assert_eq!(at(a + 1.0, 1.0), 0.0);
+        assert_eq!(at(a * 3.0 + 2.0, 3.0), 2.0);
     }
 
     #[test]
