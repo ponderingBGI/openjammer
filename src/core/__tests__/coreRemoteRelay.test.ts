@@ -150,7 +150,7 @@ describe('what the other page may send', () => {
         }
     });
 
-    it('never passes on a written kind\'s write or its allow: a remote person never writes, authors or grants here', () => {
+    it('never passes on a written kind\'s write, read or allow: a remote person never writes, reads its source, authors or grants here', () => {
         const ports = 'kind made.tone\nout audio stream\n';
         const source = 'audio = sine(440) * 0.5';
         for (const line of [
@@ -163,6 +163,11 @@ describe('what the other page may send', () => {
             JSON.stringify({ cmd: 'core_write_kind', kind: 'made.tone', ports, source }),
             'core_allow_written made.tone',
             JSON.stringify({ cmd: 'core_allow_written', kind: 'made.tone' }),
+            'core_read_kind made.tone',
+            JSON.stringify({ cmd: 'core_read_kind', kind: 'made.tone' }),
+            'read made.tone',
+            'kind read made.tone',
+            'source made.tone',
             'grant made.tone',
             'oj grant made.tone',
             'oj grant --revoke made.tone',
@@ -181,6 +186,7 @@ describe('what the other page may send', () => {
         expect(heldKind(stamped.message, new Map(), { hold: true, allowed: new Set() })).toBe('made.tone');
         expect(readPeerMessage({ cmd: 'core_write_kind', kind: 'made.tone', ports, source }).ok).toBe(false);
         expect(readPeerMessage({ kind: 'made.tone', ports, source }).ok).toBe(false);
+        expect(readPeerMessage({ cmd: 'core_read_kind', kind: 'made.tone' }).ok).toBe(false);
     });
 
     it('finds every relative module a source loads: from, side effect, re-export and dynamic import', () => {
@@ -205,7 +211,7 @@ describe('what the other page may send', () => {
 
     it('never reaches the desktop app: the link\'s modules import nothing that leads to its bridge', () => {
         const dir = join(__dirname, '..');
-        const BRIDGE = /desktopBridge|desktopEngine|__TAURI__|core_write_kind|core_allow_written|writeKindFromApp|allowWrittenFromApp|tauriBridge/;
+        const BRIDGE = /desktopBridge|desktopEngine|__TAURI__|core_write_kind|core_allow_written|core_read_kind|writeKindFromApp|allowWrittenFromApp|readKindFromApp|tauriBridge|coreWritten/;
         // Every module the link loads, through all its relative imports.
         const seen = new Set<string>();
         const visit = (file: string) => {

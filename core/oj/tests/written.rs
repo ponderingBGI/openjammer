@@ -706,6 +706,79 @@ fn a_grant_taken_back_stops_a_served_written_kind_whose_edit_does_not_build() {
     assert!(served.until("value f.v 0.75", 10.0).0.is_some());
 }
 
+/// The hash a served `kinds` answer gives of a written kind's two texts.
+fn texts(manifest: &str, source: &str) -> String {
+    let mut hash = oj_core::hash::Sha256::default();
+    hash.update(manifest.as_bytes())
+        .update(b"\0")
+        .update(source.as_bytes());
+    oj_core::hash::hex(&hash.finish())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_served_kinds_answer_says_each_written_versions_texts_and_its_build_error() {
+    use served::Served;
+    let place = Place::new("answer");
+    let manifest = "kind made.half\nin  audio stream\nout audio stream fail=bypass\n";
+    let broken = "audio = audio * 0.5 +\n";
+    let good = "audio = audio * 0.5\n";
+    place.kind("made.half", manifest, "kind.sig", broken);
+    let patch = place.write(
+        "patch.oj",
+        "node s audio.sine freq=440 level=0.5\nnode out audio.out\nwire s.audio -> out.audio\n",
+    );
+    let mut served = Served::start(&place, &patch);
+    // The `kind` line of made.half in a `kinds` answer.
+    let half = |served: &mut Served| {
+        served.say("kinds");
+        let (_, heard) = served.until("ok", 10.0);
+        let line = heard
+            .iter()
+            .find(|l| l.starts_with("kind ") && l.contains("\"id\":\"made.half\""));
+        line.unwrap_or_else(|| panic!("{heard:?}")).clone()
+    };
+    // Broken before the engine started: nobody heard it said, the answer
+    // says it, as the compiler said it, with the version's hash.
+    let first = half(&mut served);
+    assert!(
+        first.contains("\"problem\":\"kind.sig line 1, column "),
+        "{first}"
+    );
+    assert!(
+        first.contains(&format!("\"texts\":\"{}\"", texts(manifest, broken))),
+        "{first}"
+    );
+    // Mended: no problem any more, and the hash is the new version's.
+    place.write("kinds/made.half/kind.sig", good);
+    let want = format!("\"texts\":\"{}\"", texts(manifest, good));
+    let started = Instant::now();
+    let mended = loop {
+        let line = half(&mut served);
+        if line.contains(&want) || started.elapsed() > Duration::from_secs(10) {
+            break line;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        mended.contains(&want) && !mended.contains("\"problem\""),
+        "{mended}"
+    );
+    // Broken again while served: said once, and from then on in the answer.
+    place.write("kinds/made.half/kind.sig", broken);
+    let (told, heard) = served.until_that(
+        |l| l.starts_with("problem kind 'made.half' did not compile: kind.sig line 1"),
+        10.0,
+    );
+    assert!(told.is_some(), "{heard:?}");
+    let again = half(&mut served);
+    assert!(
+        again.contains("\"problem\":\"kind.sig line 1, column ")
+            && again.contains(&format!("\"texts\":\"{}\"", texts(manifest, broken))),
+        "{again}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_written_kind_plays_on_a_speaker_routed_to_a_device_of_its_own_and_stops_there() {

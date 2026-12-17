@@ -78,6 +78,7 @@ signal reaches a speaker) before a single node is created.
 ### DSP-node authoring
 
 - **author_code_node** — author a brand-new DSP node from Faust source — PREFER reusing/stitching existing nodes first. On desktop this compiles the source to a .wasm + a validated manifest and registers a first-class node with its real params; in the browser the source is stored. Reversible by deleting the node.
+- **write_node** — On the core, in the desktop app: write a brand-new node as a small kind.sig program (`name`, `ports` as its kind.oj, `source` as its kind.sig) when no kind can do the job. Answers with the compiler's error, or places one node of it, which plays once the person allows it on the node.
 
 ### Reads / introspection (side-effect-free)
 
@@ -232,8 +233,33 @@ answered by the run of its own call. What changes shape:
   length, peak, clipped samples, the notes the engine sent and where the file
   lies: the engine keeps it only beside the patch, in its folder of stored
   bytes, so `outPath` is not used and nothing is written elsewhere.
-- **Not offered on the core.** `author_code_node` and `author_dsp_node` return
-  `ok: false` with the reason: no request lets a page write kind files.
+- **A new node on the core is written: `write_node`.** In the desktop app only,
+  `write_node { name, ports, source }` writes the kind `made.<name>` beside the
+  patch: `ports` is its `kind.oj` (one port a line; the `kind` line is the
+  tool's), `source` its `kind.sig`, the small signal language `oj` compiles
+  itself (`core/SKILL.md`, `core/README.md`, "A kind written in kind.sig"; the
+  tool's description teaches it with two examples, and a test compiles and
+  plays both with the real `oj`). It writes through the app's
+  `core_write_kind` only (the page names no path and starts nothing), then
+  reads the engine's `kinds` until the answer is about the version it wrote
+  (its `"texts"`, the SHA-256 of the two texts, matches theirs) and takes the
+  verdict from it (`"problem"`). The whole call takes at most 6 s, a `kinds`
+  ask that does not come back included; after that it places nothing. Two
+  calls for one kind run one after the other, so only one node is placed.
+  It answers:
+  - the compiler's error, as the engine said it
+    (`kind.sig line L, column C: why`), with `ok: false`: the agent fixes it
+    and calls again, at most four times;
+  - or "Written. It plays once the person allows it.", and one node of the
+    kind is placed where `add_node` places one, in one step of undo
+    (`Agent: add made.<name>`); none when the patch has one already.
+
+  The tool never allows anything: a written kind runs only once the person
+  presses Allow on its node and says yes in the system's dialog, for that
+  exact version. In a browser page, off the core, and while the patch is
+  linked with another person's, `write_node` refuses with one sentence.
+  `author_code_node` and `author_dsp_node` answer `ok: false` with one
+  sentence that points to `write_node`.
 
 ---
 

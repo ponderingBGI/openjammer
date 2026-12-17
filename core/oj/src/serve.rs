@@ -70,7 +70,7 @@ use crate::play::Player;
 use crate::sound::{self, Sound};
 use crate::BLOCK;
 use oj_core::{compile, diff, Clock, Const, Doc, Kinds, Op, Patch, Slot, Stamped};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -586,8 +586,15 @@ enum Said {
     /// The kinds on disk changed, or the pins or the grants did: the
     /// library read, the problems found, when the reading began, and the
     /// worker kinds allowed then (hashed on the watching thread, so that
-    /// the engine's never does).
-    Kinds(Box<Library>, Vec<String>, Instant, BTreeSet<String>),
+    /// the engine's never does), and the written kinds' versions and
+    /// whether they build (`None`: only the grants changed, so they did not).
+    Kinds(
+        Box<Library>,
+        Vec<String>,
+        Instant,
+        BTreeSet<String>,
+        Option<BTreeMap<String, kinds::WrittenVersion>>,
+    ),
     /// A change of the live nodes was written down, or could not be: its
     /// number, the node, whether it is live, and why not.
     LiveKept(u64, String, bool, Result<(), String>),
@@ -1137,6 +1144,12 @@ struct Service {
     /// were read from began to be read.
     allowed: BTreeSet<String>,
     allowed_at: Instant,
+    /// Each written kind's version on disk and whether it builds, and when
+    /// the files they were read from began to be read: the `kinds` answer
+    /// says them, so a client that comes later knows what one that heard
+    /// the `problem` line knows.
+    written: BTreeMap<String, kinds::WrittenVersion>,
+    written_at: Instant,
     /// The answer to `kinds`, kept until the kinds, the pins or the grants
     /// change (see [`KindsAnswer`]).
     kinds_answer: KindsAnswer,
@@ -1184,14 +1197,16 @@ impl KindsAnswer {
 }
 
 /// The lines that answer `kinds`: each kind as JSON, the ones the patch
-/// pins (`pinned`) and the worker kinds allowed (`allowed`) marked. It
-/// hashes nothing and reads no file.
+/// pins (`pinned`) and the worker kinds allowed (`allowed`) marked, each
+/// written kind with its version and its build error (`written`). It hashes
+/// nothing and reads no file.
 fn kinds_lines(
     library: &Library,
     pinned: &BTreeSet<String>,
     allowed: &BTreeSet<String>,
+    written: &BTreeMap<String, kinds::WrittenVersion>,
 ) -> Vec<String> {
-    (library.json_with(pinned, allowed).lines())
+    (library.json_with(pinned, allowed, written).lines())
         .filter(|l| l.trim_start().starts_with('{'))
         .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
         .collect()
@@ -1450,6 +1465,9 @@ pub fn serve(
     );
     let allowed_at = Instant::now();
     let allowed = loaded.library.allowed_workers();
+    // Built here once, so that the first `kinds` answer says already which
+    // written kind does not build.
+    let written = loaded.library.written_versions();
     let mut service = Service {
         history: crate::history::History::open(path),
         kept_pictures: std::sync::mpsc::channel(),
@@ -1459,6 +1477,8 @@ pub fn serve(
         job_told: HashMap::new(),
         allowed,
         allowed_at,
+        written,
+        written_at: allowed_at,
         kinds_answer: KindsAnswer::default(),
         path: path.clone(),
         text,
@@ -1995,19 +2015,23 @@ fn look_at_files(
             let began = Instant::now();
             let library = Library::discover(&roots);
             let mut problems = library.problems.clone();
+            // The written kinds are built with their version noted, the
+            // others as they are.
+            let written = (!grants_only).then(|| library.written_versions());
+            let said = written.iter().flat_map(|w| w.values());
+            problems.extend(said.filter_map(|version| version.problem.clone()));
             for (id, found) in library.kinds.iter().filter(|_| !grants_only) {
                 let built = found.dir.is_some()
                     && found.spec.worker.is_empty()
-                    && found.spec.patch.is_none();
+                    && found.spec.patch.is_none()
+                    && !found.written();
                 if let Some(problem) = built.then(|| library.wasm(id).err()).flatten() {
                     problems.push(problem);
                 }
             }
             let allowed = library.allowed_workers();
-            if tx
-                .send(Said::Kinds(Box::new(library), problems, began, allowed))
-                .is_err()
-            {
+            let kinds = Said::Kinds(Box::new(library), problems, began, allowed, written);
+            if tx.send(kinds).is_err() {
                 return;
             }
         }
@@ -4628,19 +4652,21 @@ impl Service {
             // Read before the kinds were last read here (an `expose` right
             // after another, say), it would put back the ports from before;
             // but what it found allowed is newer than what is known.
-            Said::Kinds(_, _, began, allowed)
+            Said::Kinds(_, _, began, allowed, written)
                 if self.kinds_read.is_some_and(|read| began < read) =>
             {
                 self.take_allowed(allowed, began);
+                self.take_written(written, began);
                 // The grants may have changed all the same.
                 self.player.sandbox.withhold_revoked();
             }
-            Said::Kinds(library, mut problems, began, allowed) => {
+            Said::Kinds(library, mut problems, began, allowed, written) => {
                 self.specs = library.specs();
                 self.library = *library;
                 // A kind the person allowed meanwhile (`oj grant`, or the
                 // desktop app for them) runs from now on, without a restart.
                 self.take_allowed(allowed, began);
+                self.take_written(written, began);
                 // The patch as it runs is built again on the new kinds: a
                 // changed kind takes the place of the old one here.
                 if let Err(more) = self.rebuild() {
@@ -4665,6 +4691,23 @@ impl Service {
         self.allowed = allowed;
         self.allowed_at = at;
         self.kinds_answer.forget();
+    }
+
+    /// Take the written kinds' versions found from files read from `at` on,
+    /// unless what is known was read later.
+    fn take_written(
+        &mut self,
+        written: Option<BTreeMap<String, kinds::WrittenVersion>>,
+        at: Instant,
+    ) {
+        let Some(written) = written.filter(|_| at >= self.written_at) else {
+            return;
+        };
+        if written != self.written {
+            self.written = written;
+            self.kinds_answer.forget();
+        }
+        self.written_at = at;
     }
 
     /// Compile the patch as it stands and run it from now on. Whatever
@@ -5729,7 +5772,12 @@ impl Service {
                 .map(|op| format!("is {op}"))
                 .collect()),
             ["kinds"] => Ok(self.kinds_answer.lines(|| {
-                kinds_lines(&self.library, &crate::trust::pinned(&self.path), &self.allowed)
+                kinds_lines(
+                    &self.library,
+                    &crate::trust::pinned(&self.path),
+                    &self.allowed,
+                    &self.written,
+                )
             })),
             ["check"] => self.check(),
             ["audio"] => Ok(self.audio_lines()),
@@ -7922,7 +7970,12 @@ mod tests {
         let mut ask = |kept: &mut KindsAnswer| {
             kept.lines(|| {
                 reads += 1;
-                kinds_lines(&library, &crate::trust::pinned(&patch), &allowed)
+                kinds_lines(
+                    &library,
+                    &crate::trust::pinned(&patch),
+                    &allowed,
+                    &BTreeMap::new(),
+                )
             })
         };
         let first = ask(&mut kept);

@@ -50,6 +50,7 @@ import { runAction } from '../Shell/runAction';
 import { isCoreMode } from '../../core/coreSwitch';
 import { toggleCoreSound } from '../../core/coreLiveStore';
 import { coreParts } from '../../core/coreParts';
+import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
 
 /** A take dragged out of a Picture card (`core/corePhotos.ts`, where it is made). */
 const TAKE_DRAG_TYPE = 'application/x-oj-take';
@@ -984,6 +985,11 @@ export function NodeCanvas() {
              * behind them and a rebound key must keep behaving as it always has.
              */
             if (actionId === 'canvas.exitLevel') {
+                // Out of a written node's source first, as out of a group.
+                if (leaveInside()) {
+                    e.preventDefault();
+                    return;
+                }
                 if (currentViewNodeId !== null) {
                     e.preventDefault();
                     exitToParent();
@@ -995,10 +1001,24 @@ export function NodeCanvas() {
                 return;
             }
 
+            if (actionId === 'canvas.confirmNode') {
+                // Enter on the one node selected: its one action (a written node's Allow). Otherwise the key is not
+                // the canvas's, and a focused control keeps its own Enter.
+                const selectedIds = Array.from(useGraphStore.getState().selectedNodeIds);
+                const onControl = e.target instanceof Element && e.target.closest('button, a, [role="button"], [role="slider"], [data-port-id]');
+                if (selectedIds.length === 1 && !onControl && nodeKeys(selectedIds[0]!)?.enter?.()) e.preventDefault();
+                return;
+            }
+
             if (actionId === 'canvas.enterNode') {
                 const selectedIds = Array.from(useGraphStore.getState().selectedNodeIds);
                 // Use fresh state to avoid stale closure issues.
                 const selectedNode = selectedIds.length === 1 ? useGraphStore.getState().nodes.get(selectedIds[0]) : undefined;
+                if (selectedNode && nodeKeys(selectedNode.id)?.inside?.()) {
+                    // A written node: its source, in place of its face.
+                    e.preventDefault();
+                    return;
+                }
                 if (selectedNode) {
                     // M5: resolve via the node's OPEN identity when set, so a
                     // dynamic AI node honours its dynamic def's canEnter:false.
@@ -1287,6 +1307,7 @@ export function NodeCanvas() {
          */
         const levelActions = ['canvas.enterNode', 'canvas.exitLevel'];
         const regularActions = [
+            'canvas.confirmNode',
             'canvas.escape', 'edit.delete', 'canvas.deleteBackspace',
             'canvas.transport', 'view.ghostMode', 'edit.undo', 'edit.redo',
             'canvas.copy', 'canvas.paste', 'canvas.multiConnect',

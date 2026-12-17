@@ -13,6 +13,7 @@ import { CoreLivePanel } from '../components/Nodes/CoreLiveFaces';
 import { CoreOutputs } from '../components/Nodes/CoreOutputs';
 import { CorePictureCard } from '../components/Nodes/CorePictureCard';
 import { CorePhotoCard } from '../components/Nodes/CorePhotoCard';
+import { CoreNodePill, CoreWrittenSource } from '../components/Nodes/CoreWritten';
 import { CoreLibraryHost } from '../components/Library/CoreLibraryPanel';
 import { CoreMIDIHost } from '../components/MIDI/CoreMIDIHost';
 import { dropOnCanvas } from './coreLibrary';
@@ -33,6 +34,6 @@ export { tauriBridge } from './desktopBridge';
 const transport = { usePillTransport, toggleCoreTransport };
 
 /** The parts the always-loaded app shows on the core, handed over through `coreParts.ts`. */
-export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, CoreLibraryHost, CoreMIDIHost, dropOnCanvas, dropPhotosOnCanvas, dropTakeOnCanvas, dropWorkflowsOnCanvas, transport, cables: { cablesOf, bundleOutputs, bundleColour, dropBundle, movable, ropeInHand, BundleHandle } };
+export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, CoreLibraryHost, CoreMIDIHost, dropOnCanvas, dropPhotosOnCanvas, dropTakeOnCanvas, dropWorkflowsOnCanvas, transport, cables: { cablesOf, bundleOutputs, bundleColour, dropBundle, movable, ropeInHand, BundleHandle } };
 
 export type CoreParts = typeof CORE_PARTS;

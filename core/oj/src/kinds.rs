@@ -525,6 +525,17 @@ pub(crate) struct Prebuilt {
     pub(crate) serves: PathBuf,
 }
 
+/// What a served engine knows of a written kind's version on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenVersion {
+    /// The SHA-256 of its two texts as read: `kind.oj`, a NUL, `kind.sig`
+    /// (neither may hold a NUL). Whoever wrote them can tell this version
+    /// from another without the prelude the grant's hash also holds.
+    pub texts: [u8; 32],
+    /// Why this version does not build, as [`Library::wasm`] says it.
+    pub problem: Option<String>,
+}
+
 /// How the id of a written kind starts: a `kind.sig` kind has such an id,
 /// so that a kind someone wrote never takes the place of a shipped one.
 pub const WRITTEN_PREFIX: &str = "made.";
@@ -854,6 +865,36 @@ impl Library {
         let ids: Vec<String> = written.kinds.keys().cloned().collect();
         written.hold_sources(ids.iter().map(String::as_str));
         written
+    }
+
+    /// Each written kind's version on disk and whether it builds: its
+    /// source read once (see [`Library::held_written`]), so that the hash
+    /// and the build are of the same text. It reads files and compiles, so a
+    /// served engine asks for it from the thread that watches them.
+    pub fn written_versions(&self) -> BTreeMap<String, WrittenVersion> {
+        let ids: Vec<String> = (self.kinds.iter())
+            .filter(|(_, found)| found.written())
+            .map(|(id, _)| id.clone())
+            .collect();
+        let held = self.held_written(&ids);
+        (held.kinds.iter())
+            .map(|(id, found)| {
+                let source = match &found.source {
+                    Some(Ok(text)) => text.as_bytes(),
+                    _ => &[],
+                };
+                let mut texts = crate::hash::Sha256::default();
+                texts
+                    .update(found.manifest.as_bytes())
+                    .update(b"\0")
+                    .update(source);
+                let version = WrittenVersion {
+                    texts: texts.finish(),
+                    problem: held.wasm(id).err(),
+                };
+                (id.clone(), version)
+            })
+            .collect()
     }
 
     /// The hash of everything a kind is built from: the prelude, its
@@ -1247,12 +1288,20 @@ impl Library {
     /// that is not a plugin) is marked `"shipped":true`, so that a client can
     /// tell what a patch may use that nobody here chose.
     pub fn json_marked(&self, pinned: &BTreeSet<String>) -> String {
-        self.json_with(pinned, &self.allowed_workers())
+        self.json_with(pinned, &self.allowed_workers(), &BTreeMap::new())
     }
 
     /// [`Library::json_marked`] with the worker kinds allowed already known
-    /// (`allowed`): it hashes no folder and reads no grants.
-    pub fn json_with(&self, pinned: &BTreeSet<String>, allowed: &BTreeSet<String>) -> String {
+    /// (`allowed`): it hashes no folder and reads no grants. A written kind
+    /// `written` knows the version of says it too: `"texts"`, the hash of
+    /// its two texts, and `"problem"`, the compiler's sentence, while that
+    /// version does not build.
+    pub fn json_with(
+        &self,
+        pinned: &BTreeSet<String>,
+        allowed: &BTreeSet<String>,
+        written: &BTreeMap<String, WrittenVersion>,
+    ) -> String {
         let shipped = shipped_root();
         let mut out = String::from("[");
         for (i, (id, found)) in self.kinds.iter().enumerate() {
@@ -1297,6 +1346,15 @@ impl Library {
                     ",\"written\":true,\"allowed\":{}",
                     allowed.contains(id)
                 );
+                if let Some(version) = written.get(id) {
+                    let _ = write!(more, ",\"texts\":\"{}\"", crate::hash::hex(&version.texts));
+                    if let Some(problem) = &version.problem {
+                        // The compiler's sentence, without the kind it names.
+                        let said = format!("kind '{id}' did not compile: ");
+                        let problem = problem.strip_prefix(&said).unwrap_or(problem);
+                        let _ = write!(more, ",\"problem\":{}", quote(problem));
+                    }
+                }
             }
             let ours = match &found.dir {
                 Some(dir) => dir.starts_with(&shipped),

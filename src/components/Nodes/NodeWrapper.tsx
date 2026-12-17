@@ -69,6 +69,7 @@ import { isMappedOutput, outputShownAtRest } from '../../core/coreControllers';
 import { panelShows } from '../../core/liveFaces';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
+import { useCoreWritten } from '../../core/coreWritten';
 import { useInputShown } from '../../core/shownInputs';
 import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
 
@@ -128,6 +129,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     }, []);
 
     const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
+    // A written node's source, shown in place of its face (`CoreWritten.tsx`).
+    const sourceOpen = useCoreWritten((state) => state.source === node.id);
     const selectNode = useGraphStore((s) => s.selectNode);
     const moveNodes = useGraphStore((s) => s.moveNodes);
     const beginGesture = useGraphStore((s) => s.beginGesture);
@@ -511,6 +514,11 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
 
     const coreForHeader = coreKind && !pictureGenerator ? coreParts() : null;
     const downstreamMake = coreForHeader ? <coreForHeader.CoreMakeDownstream nodeId={node.id} /> : null;
+    // A written node's one pill (Allow, Doesn't build), or Stopped on any node the engine stopped: in the header,
+    // where a node's one action goes, so the card keeps its height.
+    const nodePill = coreForHeader && coreKind ? <coreForHeader.CoreNodePill nodeId={node.id} kind={coreKind} /> : null;
+    // A written node shows its source in place of its face (E; Q leaves).
+    const sourceShown = sourceOpen && coreKind?.written === true;
 
     const renderNodeContent = () => {
         // The core's parts come with its lazy chunk (`core/coreMode.ts`), loaded before a kind can resolve.
@@ -543,6 +551,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 return <span key={port.id} className="core-photo-card__more-socket" data-socket-at-rest={hasConnection(port.id) ? 'shown' : 'hidden'}>{socket}</span>;
             });
             return <><core.CorePhotoCard node={node} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /></>;
+        }
+        if (dynamic && node.pluginId && sourceShown) {
+            return <core.CoreWrittenSource node={node} kind={coreKind} />;
         }
         if (dynamic && node.pluginId) {
             return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
@@ -700,6 +711,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                     {/* A node whose changes a worker's job below has not made yet: one small Make, in the header,
                         so the node keeps its height and its wires stay where they are when it comes and goes. A
                         Picture card has its own Make. */}
+                    {nodePill}
                     {downstreamMake}
                     {hosted ? <Hint {...HINTS.pluginWindow} hint={corePlugin?.editor ? 'Close plugin window' : 'Open plugin window'}><button
                     type="button"

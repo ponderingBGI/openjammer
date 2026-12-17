@@ -39,6 +39,7 @@ import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, typ
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreLive } from './coreLiveStore';
 import { attachCorePlugins } from './corePlugins';
+import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
 import { attachCoreSong } from './coreSong';
 import { installCoreKeys, playedNode, setKeysModes } from './coreKeys';
@@ -543,6 +544,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const offs = [
         attachCoreLive(session),
         attachCorePlugins(session),
+        attachCoreWritten(session),
         attachCoreTransport(session),
         attachCoreSong(session),
         installCoreKeys(

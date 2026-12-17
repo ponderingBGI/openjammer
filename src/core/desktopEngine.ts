@@ -107,6 +107,25 @@ export function writeKindFromApp(bridge: DesktopBridge | null = tauriBridge()): 
     return (kind, ports, source) => bridge.invoke<void>('core_write_kind', { kind, ports, source });
 }
 
+/** A written kind's two texts, as the app read them: its `kind.oj` and its `kind.sig`. */
+export interface KindText {
+    ports: string;
+    source: string;
+}
+
+/**
+ * Ask the app for a written kind's two files beside the patch its engine
+ * serves (`core_read_kind`), for its source view: the page names only the
+ * kind, never a path. Rejects with the app's sentence (not a written kind,
+ * none of that name, a link, over 64 KiB). Null outside the desktop app.
+ */
+export type ReadKind = (kind: string) => Promise<KindText>;
+
+export function readKindFromApp(bridge: DesktopBridge | null = tauriBridge()): ReadKind | null {
+    if (!bridge) return null;
+    return (kind) => bridge.invoke<KindText>('core_read_kind', { kind });
+}
+
 const sameDoor = (a: CoreTarget, b: CoreTarget) => a.url === b.url && a.word === b.word;
 
 /**

@@ -138,6 +138,8 @@ export interface CoreSessionEvents {
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
     problem: (reason: string) => void;
+    /** `allowed <kind>`: the person allowed a worker or a written kind; the kinds are read again. */
+    allowed: (kind: string) => void;
     reloaded: () => void;
     stamped: (line: string) => void;
     layoutStamped: (line: string) => void;
@@ -210,6 +212,12 @@ export interface CoreSessionEvents {
     inside: (kind: string, rest: string) => void;
     /** The kinds were read again after `kinds changed <kind>` (a group was made, a port changed). */
     kinds: (kinds: Map<string, Kind>) => void;
+    /**
+     * A `kinds` answer was heard, by {@link CoreSession.load} or
+     * {@link CoreSession.loadKinds}: said at once, before any line after it,
+     * so what it says is the engine's word as of that answer.
+     */
+    kindsRead: (kinds: ReadonlyMap<string, Kind>) => void;
     /**
      * Another client on the engine said what it shows of itself
      * (`here <client> <fields>`), or `who` listed one. Never this session's own.
@@ -350,11 +358,11 @@ export class CoreSession {
     private everLive = false;
     private readonly listeners: Listeners = {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), value: new Set(),
-        failed: new Set(), print: new Set(), problem: new Set(), reloaded: new Set(),
+        failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), underrun: new Set(),
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
-        scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(),
+        scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
         settled: new Set(),
     };
@@ -699,6 +707,7 @@ export class CoreSession {
             case 'allowed':
                 // `allowed <kind>`: the person allowed a worker (`oj grant`, or the desktop app for them):
                 // the kinds are read again, so a card shows Make in place of Allow.
+                this.emit('allowed', rest.trim());
                 if (this.autoLoad) void this.loadKinds();
                 return;
             case 'reloaded':
@@ -1168,6 +1177,7 @@ export class CoreSession {
         }
         this.kinds = kinds;
         this.kindsHeard = { at: new Map([...this.toldAt].map(([what, at]) => [what, { ...at }])), all: this.toldToAll, kindsAll: this.kindsToldToAll };
+        this.emit('kindsRead', kinds);
     }
 
     /**
