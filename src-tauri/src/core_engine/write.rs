@@ -307,6 +307,16 @@ pub struct KindText {
 /// `kind.sig` kind's, under the patch's folder and no link, each file a plain
 /// file (no link) of at most [`MOST_TEXT`] bytes of UTF-8. It waits for a
 /// write under way ([`WRITING`]), so the two texts are of one version.
+///
+/// Each file is opened without following a link and checked as opened
+/// ([`read_text`]). The folders are looked at by name: another program of
+/// the same person could still swap `kinds` or `kinds/<kind>` for a link
+/// between that look and the open, and the read would then give a plain
+/// `kind.oj` / `kind.sig` of at most 64 KiB from where that link leads.
+/// Closing that needs opening each file from the folder's own handle
+/// (`openat`), which the standard library does not offer. That program can
+/// read such a file itself already, the text goes only to this app's own
+/// page, and the link between two people never carries a read.
 pub fn read_kind(served: Option<&Path>, kind: &str) -> Result<KindText, String> {
     written_ok(kind)?;
     let _one = WRITING.lock().unwrap_or_else(|p| p.into_inner());
@@ -352,7 +362,37 @@ pub fn read_kind(served: Option<&Path>, kind: &str) -> Result<KindText, String> 
     })
 }
 
-/// One text of a written kind: a plain file, at most [`MOST_TEXT`] bytes of UTF-8.
+/// `O_NOFOLLOW` and `O_NONBLOCK` (so that a FIFO put in a file's place never
+/// holds the read): from `libc` on Linux, where they differ between
+/// architectures, and the values every BSD and macOS share elsewhere.
+#[cfg(target_os = "linux")]
+const NO_LINK: i32 = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+#[cfg(all(unix, not(target_os = "linux")))]
+const NO_LINK: i32 = 0x0100 | 0x0004;
+
+/// `FILE_FLAG_OPEN_REPARSE_POINT`: a link (or any reparse point) is opened
+/// itself, never what it leads to; the handle's metadata then says it.
+#[cfg(windows)]
+const NO_LINK: u32 = 0x0020_0000;
+
+/// Open `path` to read it, never through a link in its last part: a link
+/// put there after it was looked at is refused (Unix) or opened as itself
+/// (Windows), so the handle is what lies at that name.
+fn open_no_link(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, NO_LINK);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, NO_LINK);
+    options.open(path)
+}
+
+/// One text of a written kind: a plain file, at most [`MOST_TEXT`] bytes of
+/// UTF-8. The file is opened without following a link, the opened handle is
+/// checked (a plain file, not too long) and the text read from that handle,
+/// so a file swapped for a link or another sort of file after the look is
+/// never read.
 fn read_text(folder: &Path, name: &str) -> Result<String, String> {
     use std::io::Read;
     let path = folder.join(name);
@@ -366,9 +406,24 @@ fn read_text(folder: &Path, name: &str) -> Result<String, String> {
         }
         Err(e) => return Err(format!("{name} cannot be read: {}", e.kind())),
     }
+    meanwhile("read", &path).map_err(|e| format!("{name} cannot be read: {}", e.kind()))?;
+    let file = open_no_link(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("there is no {name} in this kind"),
+        // A link in its place since the look: `O_NOFOLLOW` refuses it.
+        _ => format!("{name} is not a plain file or cannot be read: nothing was read"),
+    })?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("{name} cannot be read: {}", e.kind()))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!("{name} is not a plain file: nothing was read"));
+    }
+    if meta.len() > MOST_TEXT as u64 {
+        return Err(format!("{name} is longer than 64 KiB"));
+    }
     let mut bytes = Vec::new();
-    std::fs::File::open(&path)
-        .and_then(|file| file.take(MOST_TEXT as u64 + 1).read_to_end(&mut bytes))
+    file.take(MOST_TEXT as u64 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|e| format!("{name} cannot be read: {}", e.kind()))?;
     if bytes.len() > MOST_TEXT {
         return Err(format!("{name} is longer than 64 KiB"));
@@ -378,7 +433,8 @@ fn read_text(folder: &Path, name: &str) -> Result<String, String> {
 
 /// Where a test plays another writer: at `"make"` just before a folder is
 /// made, `"check"` just before a folder is looked into, `"put"` just before a
-/// file is written, `"between"` between the two files. Nothing happens there outside the tests.
+/// file is written, `"between"` between the two files, `"read"` just before
+/// a file that was looked at is opened to be read. Nothing happens there outside the tests.
 #[cfg(test)]
 fn meanwhile(at: &str, path: &Path) -> std::io::Result<()> {
     tests::MEANWHILE.with(|hook| match hook.borrow_mut().as_mut() {
@@ -1125,6 +1181,63 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(read_kind(Some(&patch), "made.tone").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Another program of the same person swaps a file for a link between
+    /// the look and the read: the read refuses it, and never gives what the
+    /// link leads to.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_swapped_for_a_link_after_the_look_is_not_read() {
+        use std::os::unix::fs::symlink;
+        let (dir, patch) = project("read-swapped");
+        write_kind(Some(&patch), "made.tone", PORTS, SOURCE).unwrap();
+        let secret = dir.join("secret.txt");
+        std::fs::write(&secret, "not the patch's\n").unwrap();
+        for name in ["kind.sig", "kind.oj"] {
+            let secret = secret.clone();
+            let read = with_meanwhile(
+                move |at, path| {
+                    if at == "read" && path.file_name().is_some_and(|n| n == name) {
+                        std::fs::remove_file(path)?;
+                        symlink(&secret, path)?;
+                    }
+                    Ok(())
+                },
+                || read_kind(Some(&patch), "made.tone"),
+            );
+            let refused = read.expect_err(name);
+            assert!(!refused.contains("not the patch's"), "{refused}");
+            assert!(refused.starts_with(name), "{refused}");
+            // Put back for the next.
+            let file = dir.join("set/kinds/made.tone").join(name);
+            std::fs::remove_file(&file).unwrap();
+            std::fs::write(&file, if name == "kind.oj" { PORTS } else { SOURCE }).unwrap();
+        }
+        // A FIFO in its place never holds the read.
+        #[cfg(target_os = "linux")]
+        {
+            let read = with_meanwhile(
+                |at, path| {
+                    if at == "read" && path.file_name().is_some_and(|n| n == "kind.sig") {
+                        std::fs::remove_file(path)?;
+                        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+                            .map_err(std::io::Error::other)?;
+                        // SAFETY: a valid C string; mkfifo reads it only.
+                        if unsafe { libc::mkfifo(c.as_ptr(), 0o600) } != 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                    }
+                    Ok(())
+                },
+                || read_kind(Some(&patch), "made.tone"),
+            );
+            assert_eq!(
+                read.unwrap_err(),
+                "kind.sig is not a plain file: nothing was read"
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
