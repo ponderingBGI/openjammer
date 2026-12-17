@@ -1,4 +1,13 @@
-/* U23 — Presence overlay styles. Lives inside the transformed canvas content. */
+/*
+ * U23 — Presence overlay. Lives inside the transformed canvas content.
+ *
+ * A peer's colour is data, so it paints only the cursor arrow, the outline of
+ * what they chose, and their name pill: a faint tint of it over the surface
+ * with a hairline in the full colour, as in the collaboration control. The
+ * text, the shadow and the surface under the tint are tokens, which is what
+ * keeps a peer's name legible no matter which colour they picked, in either
+ * theme. No dots: the colour is the pill's, never a point beside the name.
+ */
 
 .presence-overlay {
     position: absolute;
@@ -14,24 +23,48 @@
     will-change: left, top;
 }
 
+/* Outline the arrow with the surface token so it reads over a node or the grid. */
+.presence-cursor svg path {
+    stroke: var(--bg-node);
+    paint-order: stroke fill;
+}
+
+.presence-name {
+    display: inline-flex;
+    align-items: center;
+    max-width: 220px;
+    padding: 2px 8px;
+    border: 1px solid var(--peer-color, var(--border-strong));
+    border-radius: var(--radius-pill);
+    background: color-mix(in oklab, var(--peer-color, var(--bg-tertiary)) 16%, var(--bg-node));
+    box-shadow: var(--shadow-raised);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .presence-cursor-label {
     position: absolute;
     left: 14px;
     top: 12px;
-    font-size: 11px;
-    line-height: 1;
-    color: #fff;
-    padding: 2px 6px;
-    border-radius: 4px;
-    white-space: nowrap;
-    font-weight: 600;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+/* Sits on the outline's top edge, so it names the choice without covering the node's head. */
+.presence-selection-label {
+    position: absolute;
+    left: 10px;
+    top: -11px;
+    box-shadow: none;
 }
 
 .presence-selection {
     position: absolute;
-    border: 2px dashed;
-    border-radius: 8px;
+    border: 1.5px dashed;
+    border-radius: var(--radius-lg);
     pointer-events: none;
-    opacity: 0.85;
 }

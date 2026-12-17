@@ -14,6 +14,7 @@ import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useServiceWorker } from '../hooks/usePWA';
 import { useAudioStore } from '../store/audioStore';
+import { useWebProject } from '../core/web/webProjectStore';
 
 /** Build channel (mirrors the diagnostics snapshot) for a channel-aware message. */
 const CHANNEL =
@@ -23,7 +24,10 @@ const CHANNEL =
 
 export function PwaUpdatePrompt() {
     const { needRefresh, updateServiceWorker } = useServiceWorker();
-    const audioReady = useAudioStore((s) => s.isAudioContextReady);
+    // The old engine's audio, or the engine in the page (`?core=web`) playing in this tab.
+    const oldAudio = useAudioStore((s) => s.isAudioContextReady);
+    const pageSounding = useWebProject((s) => s.sounding);
+    const audioReady = oldAudio || pageSounding;
     const toastShown = useRef(false);
 
     useEffect(() => {
@@ -40,12 +44,13 @@ export function PwaUpdatePrompt() {
         if (!toastShown.current) {
             toastShown.current = true;
             toast(`A new ${CHANNEL} version is ready`, {
-                description: 'It will apply automatically when you stop audio, or update now.',
+                // The page's own engine plays until the tab goes: only the person chooses the moment.
+                description: oldAudio ? 'It will apply automatically when you stop audio, or update now.' : 'Update at a break: the page reloads.',
                 duration: Infinity,
                 action: { label: 'Update now', onClick: () => updateServiceWorker() },
             });
         }
-    }, [needRefresh, audioReady, updateServiceWorker]);
+    }, [needRefresh, audioReady, oldAudio, updateServiceWorker]);
 
     return null;
 }

@@ -1,0 +1,148 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { CoreSession } from '../CoreSession';
+import type { DesktopBridge } from '../desktopBridge';
+import { _resetCoreAudioSettings, bufferFor, changeAudio, loadRemembered, nextChoice, useCoreAudioSettings, type AudioChoice } from '../coreAudioSettings';
+import { useCoreLive } from '../coreLiveStore';
+
+function bridge(calls: [string, unknown][], remembered: unknown = {}, fails = false): DesktopBridge {
+    return {
+        invoke: async <T,>(command: string, args?: Record<string, unknown>) => {
+            calls.push([command, args]);
+            if (fails && command === 'core_audio_remember') throw new Error('disk full');
+            return (command === 'core_audio_choice' ? remembered : undefined) as T;
+        },
+        listen: async () => () => undefined,
+    };
+}
+
+const AUDIO = 'device="Card" rate=48000 channels=2 period=256 ahead=480 latency_ms=10.0 muted=no';
+
+function session(ok: boolean, asked: string[], rate = 48000): CoreSession {
+    return {
+        changeAudio: async (what: string, value: string | number) => {
+            asked.push(`${what} ${value}`);
+            return ok
+                ? { audio: { device: 'Card', rate, latencyMs: 10 }, input: null, answer: { ok: true, lines: [], reasons: [] } }
+                : { audio: null, input: null, answer: { ok: false, gone: false, lines: [], reasons: ['no such card: Nope', 'it plays on Card again'] } };
+        },
+        request: async (line: string) => {
+            asked.push(line);
+            return { ok: true, lines: [{ head: 'audio', rest: AUDIO }], reasons: [] };
+        },
+        devices: async () => ({ outputs: [], inputs: [] }),
+    } as unknown as CoreSession;
+}
+
+describe('the Audio tab on the core', () => {
+    afterEach(() => _resetCoreAudioSettings());
+
+    it('remembers what changed, forgets the default device and input, and keeps a chosen latency', () => {
+        let choice = nextChoice({}, 'device', 'USB Audio');
+        choice = nextChoice(choice, 'input', 'Mic');
+        choice = nextChoice(choice, 'rate', 96000);
+        choice = nextChoice(choice, 'latency', 10);
+        expect(choice).toEqual({ device: 'USB Audio', input: 'Mic', rate: 96000, latencyMs: 10 });
+        choice = nextChoice(choice, 'device', 'default');
+        choice = nextChoice(choice, 'input', 'off');
+        choice = nextChoice(choice, 'latency', 40);
+        // A latency chosen by hand is kept even at the engine's 40 ms, so the
+        // next start can tell it from no choice at all (the USB default).
+        expect(choice).toEqual({ rate: 96000, latencyMs: 40 });
+        expect(bufferFor(40)).toBe('balanced');
+        expect(bufferFor(18)).toBe('interactive');
+        expect(bufferFor(200)).toBe('playback');
+    });
+
+    it('moves the patch, and the desktop app remembers it for the next start', async () => {
+        const calls: [string, unknown][] = [];
+        const desk = bridge(calls, { rate: 44100 });
+        await loadRemembered(desk);
+        expect(useCoreAudioSettings.getState().remembered).toEqual({ rate: 44100 });
+        const asked: string[] = [];
+        expect(await changeAudio(session(true, asked, 44100), 'device', 'Card', desk)).toBe(true);
+        expect(asked).toEqual(['device Card']);
+        expect(useCoreLive.getState().audio).toMatchObject({ device: 'Card', latencyMs: 10 });
+        expect(calls.at(-1)).toEqual(['core_audio_remember', { choice: { rate: 44100, device: 'Card' } }]);
+        expect(useCoreAudioSettings.getState()).toMatchObject({ changing: null, refused: null, remembered: { rate: 44100, device: 'Card' } });
+    });
+
+    it('shows a refusal in the engine words, reads what plays, and remembers nothing', async () => {
+        const calls: [string, unknown][] = [];
+        const asked: string[] = [];
+        expect(await changeAudio(session(false, asked), 'device', 'Nope', bridge(calls))).toBe(false);
+        expect(useCoreAudioSettings.getState().refused).toBe('no such card: Nope it plays on Card again');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(asked).toEqual(['device Nope', 'audio']);
+        expect(useCoreLive.getState().audio).toMatchObject({ device: 'Card' });
+        expect(calls).toEqual([]);
+    });
+
+    it('says so when it plays there but the app could not remember it', async () => {
+        const calls: [string, unknown][] = [];
+        expect(await changeAudio(session(true, []), 'latency', 10, bridge(calls, {}, true))).toBe(true);
+        expect(useCoreAudioSettings.getState().refused).toMatch(/could not remember it: Error: disk full/);
+    });
+
+    it('remembers the rate a card was opened at when it cannot play the remembered one', async () => {
+        const calls: [string, unknown][] = [];
+        const desk = bridge(calls, { rate: 96000 });
+        await loadRemembered(desk);
+        expect(await changeAudio(session(true, [], 48000), 'device', 'Card', desk)).toBe(true);
+        expect(calls.at(-1)).toEqual(['core_audio_remember', { choice: { rate: 48000, device: 'Card' } }]);
+        // A rate the engine chose itself is still not remembered.
+        expect(nextChoice({}, 'device', 'Card', 44100)).toEqual({ device: 'Card' });
+    });
+
+    it('keeps the pickers shut until the choice is written', async () => {
+        let written = () => {};
+        const desk: DesktopBridge = {
+            invoke: async <T,>(command: string) => {
+                if (command === 'core_audio_remember') await new Promise<void>((resolve) => (written = resolve));
+                return {} as T;
+            },
+            listen: async () => () => undefined,
+        };
+        await loadRemembered(desk);
+        const done = changeAudio(session(true, []), 'device', 'Card', desk);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(useCoreAudioSettings.getState().changing).toBe('device');
+        written();
+        expect(await done).toBe(true);
+        expect(useCoreAudioSettings.getState().changing).toBeNull();
+    });
+
+    it('writes a change made before the remembered choice was read on top of it', async () => {
+        const calls: [string, unknown][] = [];
+        let read: (choice: AudioChoice) => void = () => {};
+        const desk: DesktopBridge = {
+            invoke: async <T,>(command: string, args?: Record<string, unknown>) => {
+                calls.push([command, args]);
+                if (command === 'core_audio_choice') return (await new Promise<AudioChoice>((resolve) => (read = resolve))) as T;
+                return undefined as T;
+            },
+            listen: async () => () => undefined,
+        };
+        void loadRemembered(desk);
+        const done = changeAudio(session(true, []), 'latency', 10, desk);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        read({ device: 'USB', rate: 48000 });
+        expect(await done).toBe(true);
+        expect(calls.at(-1)).toEqual(['core_audio_remember', { choice: { device: 'USB', rate: 48000, latencyMs: 10 } }]);
+    });
+
+    it('writes nothing when what the app remembers cannot be read', async () => {
+        const calls: [string, unknown][] = [];
+        const desk: DesktopBridge = {
+            invoke: async <T,>(command: string, args?: Record<string, unknown>) => {
+                calls.push([command, args]);
+                if (command === 'core_audio_choice') throw new Error('unreadable');
+                return undefined as T;
+            },
+            listen: async () => () => undefined,
+        };
+        await loadRemembered(desk);
+        expect(await changeAudio(session(true, []), 'latency', 10, desk)).toBe(true);
+        expect(calls.map(([command]) => command)).not.toContain('core_audio_remember');
+        expect(useCoreAudioSettings.getState().refused).toMatch(/could not read what it remembers/);
+    });
+});

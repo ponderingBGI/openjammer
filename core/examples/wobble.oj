@@ -1,0 +1,13 @@
+# A saw through a filter whose cutoff is swept by a slow LFO.
+# Render it:  oj render examples/wobble.oj --seconds 4 --out wobble.wav
+
+node lfo    ctl.lfo        rate=0.5
+node sweep  ctl.scale      low=200 high=2400
+node osc    audio.saw      freq=110 level=0.4
+node lp     audio.lowpass
+node out    audio.out
+
+wire lfo.value   -> sweep.value
+wire sweep.value -> lp.cutoff
+wire osc.audio   -> lp.audio
+wire lp.audio    -> out.audio

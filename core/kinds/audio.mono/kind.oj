@@ -1,0 +1,4 @@
+kind audio.mono
+converts audio 2 -> 1
+in  audio  stream formats=2
+out audio  stream

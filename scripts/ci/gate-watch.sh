@@ -6,6 +6,16 @@
 # This job starts immediately, waits for the affected-selection artifact, then
 # polls the current workflow run so the required check is clickable and useful
 # while CI is still running.
+#
+# The gate expects the union of two lists:
+#   GATE_WATCH_REQUIRED_JOBS       jobs that run on every event (one name per
+#                                  line), e.g. "Core (new foundation)". They need
+#                                  no selection step, so nothing outside the
+#                                  workflow decides whether they are checked.
+#   GATE_WATCH_SELECTION_ARTIFACT  the artifact the "Affected selection" job
+#                                  publishes with the conditional jobs it chose.
+#                                  Unset or empty: no selection is awaited.
+# Either source failing fails the gate; an empty union fails it too.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -14,7 +24,8 @@ repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 run_id="${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
 token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 gate_job="${GATE_WATCH_JOB_NAME:-Merge gate}"
-artifact_name="${GATE_WATCH_SELECTION_ARTIFACT:-ci-gate-selection}"
+artifact_name="${GATE_WATCH_SELECTION_ARTIFACT:-}"
+required_jobs="${GATE_WATCH_REQUIRED_JOBS:-}"
 poll_seconds="${GATE_WATCH_POLL_SECONDS:-15}"
 timeout_seconds="${GATE_WATCH_TIMEOUT_SECONDS:-5400}"
 selection_file="${GATE_WATCH_SELECTION_FILE:-}"
@@ -126,8 +137,9 @@ wait_for_selection() {
   local start now jobs_json changed_conclusion
   start="$(date +%s)"
   if [ -n "$selection_file" ]; then
+    # Return sed's status: a missing selection file must fail the gate.
     load_selection_from_file "$selection_file"
-    return 0
+    return
   fi
 
   while true; do
@@ -160,9 +172,30 @@ wait_for_selection() {
   done
 }
 
-mapfile -t expected_jobs < <(wait_for_selection)
+# Collect the expected jobs in a file, never through `< <(...)`: a process
+# substitution drops its exit status, so a selection that errored would read as
+# merely empty, and with always-required jobs present the gate would then pass
+# on those alone. Here a failed selection fails the gate.
+expected_file="$tmpdir/expected-jobs.txt"
+: > "$expected_file"
+if [ -n "$required_jobs" ]; then
+  printf '%s\n' "$required_jobs" | sed '/^[[:space:]]*$/d' >> "$expected_file"
+fi
+if [ -n "$artifact_name" ] || [ -n "$selection_file" ]; then
+  if ! wait_for_selection > "$tmpdir/selection.txt"; then
+    echo "::error::Merge gate could not read the affected selection."
+    exit 1
+  fi
+  if ! grep -q '[^[:space:]]' "$tmpdir/selection.txt"; then
+    echo "::error::Merge gate selection was empty."
+    exit 1
+  fi
+  cat "$tmpdir/selection.txt" >> "$expected_file"
+fi
+
+mapfile -t expected_jobs < <(awk '!seen[$0]++' "$expected_file")
 if [ "${#expected_jobs[@]}" -eq 0 ]; then
-  echo "::error::Merge gate selection was empty."
+  echo "::error::Merge gate expects no jobs: set GATE_WATCH_REQUIRED_JOBS or GATE_WATCH_SELECTION_ARTIFACT."
   exit 1
 fi
 

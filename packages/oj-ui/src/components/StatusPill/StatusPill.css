@@ -1,0 +1,47 @@
+/*
+ * StatusPill — a state is the label itself, tinted. A faint wash of the state
+ * colour sits behind its contrast-safe `*-ink` text, the same "fill with the
+ * state colour, write with its ink" pairing the danger/success buttons use.
+ * It inherits the size and face of the run it sits in, so a mono readout stays
+ * mono and a sans label stays sans; only the colour and the ground change.
+ */
+.oj-status-pill {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+
+.oj-status-pill--ok {
+    background: color-mix(in oklab, var(--accent-success) 16%, transparent);
+    color: var(--success-ink);
+}
+
+.oj-status-pill--warn {
+    background: color-mix(in oklab, var(--accent-warning) 20%, transparent);
+    color: var(--warning-ink);
+}
+
+.oj-status-pill--bad {
+    background: color-mix(in oklab, var(--accent-danger) 14%, transparent);
+    color: var(--danger-ink);
+}
+
+.oj-status-pill--idle {
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+}
+
+.oj-status-pill--info {
+    background: color-mix(in oklab, var(--audio-ink) 12%, transparent);
+    color: var(--audio-ink);
+}

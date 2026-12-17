@@ -1,0 +1,131 @@
+/*
+ * A hosted plugin's part of the generic core face: one quiet bar (Learn,
+ * More), the More list when open, and the plugin footer the old hosted node
+ * had (`.plugin-node-footer` in AutoParamPanel.css), bled to the card's edges.
+ */
+.core-plugin-face {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    /* As wide as the card its dials and ports make, never wider: a long line here wraps. */
+    width: 0;
+    min-width: 100%;
+}
+
+.core-plugin-face__bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-xs);
+}
+
+.core-plugin-face__bar .oj-btn {
+    height: 26px;
+    min-height: 26px;
+    font-size: var(--text-sm);
+}
+
+.core-plugin-face__stopped .oj-callout__body,
+.core-plugin-face__stopped > div:last-child {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-xs);
+}
+
+.core-plugin-face__ramp {
+    padding: var(--space-xs) 0 0;
+    border-top: 1px solid var(--border-subtle);
+}
+
+/* The parameter table bleeds to the card's edges; above the plugin's own bar it stops at its bottom. */
+.core-face:has(.core-plugin-face) > .auto-param-panel--table {
+    margin-bottom: 0;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+/* The footer sits on the card's bottom edge, as on the old hosted node. */
+.core-plugin-face__footer {
+    /* The node body's own padding (12px 14px in NodeShell.css), undone. */
+    margin: var(--space-xs) -14px -12px;
+    border-radius: 0 0 13px 13px;
+}
+
+.core-plugin-face__unconfined {
+    color: var(--warning-ink);
+}
+
+.core-plugin-more {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    max-height: 220px;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+
+.core-plugin-more .oj-input {
+    height: 26px;
+    font-size: var(--text-sm);
+}
+
+.core-plugin-more__list {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.core-plugin-more__heading {
+    margin: var(--space-xs) 0 0;
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    font-weight: 500;
+}
+
+.core-plugin-more__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-xs);
+    min-height: 26px;
+    padding-left: var(--space-xs);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
+}
+
+.core-plugin-more__row:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+.core-plugin-more__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.core-plugin-more__act.oj-btn {
+    flex: none;
+    width: 24px;
+    min-width: 24px;
+    height: 22px;
+    min-height: 22px;
+    padding: 0;
+    font-family: var(--font-mono);
+}
+
+.core-plugin-more__empty {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+}
+
+/* Safe Mode holds the plugin back: one pill, the why on hover. */
+.core-plugin-face__held {
+    align-self: flex-start;
+    cursor: help;
+}

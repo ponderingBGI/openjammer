@@ -175,11 +175,6 @@ export function createDefaultInternalStructure(parentNode: GraphNode): InternalS
         case 'keyboard':
             return createKeyboardInternals();
 
-        case 'piano':
-        case 'cello':
-        case 'electricCello':
-        case 'violin':
-        case 'saxophone':
         case 'strings':
         case 'keys':
         case 'winds':
@@ -199,10 +194,8 @@ export function createDefaultInternalStructure(parentNode: GraphNode): InternalS
             return createSamplerInternals();
 
         case 'song':
-            // The song node's interior is the TIMELINE (SongInterior), not a graph —
-            // it has NO child nodes. Empty internals keep it childless so it is never
-            // mistaken for a sub-graph container (the canvas enters it on its
-            // `interior:'timeline'` flag, not on childIds).
+            // The Song node binds the peer arrangement surface and has no graph
+            // children of its own.
             return createEmptyInternals();
 
         default:
@@ -210,8 +203,7 @@ export function createDefaultInternalStructure(parentNode: GraphNode): InternalS
     }
 }
 
-/** No internal structure at all — for nodes whose interior is a bespoke view
- * (the song timeline), not a sub-canvas of child nodes. */
+/** No internal graph structure at all. */
 function createEmptyInternals(): InternalStructure {
     return {
         internalNodes: new Map<string, GraphNode>(),
@@ -457,7 +449,7 @@ function createInstrumentInternals(): InternalStructure {
         data: {},
         ports: [
             // Only audio output - key input ports are added dynamically per bundle
-            { id: 'audio-out', name: 'Audio', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } }
+            { id: 'audio-out', name: 'Out', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } }
         ],
         parentId: null,
         childIds: []
@@ -474,11 +466,11 @@ function createInstrumentInternals(): InternalStructure {
         position: { x: 800, y: 150 },
         data: {
             portLabels: {
-                'audio-out': 'Audio'
+                'audio-out': 'Out'
             }
         },
         ports: [
-            { id: 'audio-out', name: 'Audio', type: 'audio', direction: 'input', position: { x: 0, y: 0.5 } }
+            { id: 'audio-out', name: 'Out', type: 'audio', direction: 'input', position: { x: 0, y: 0.5 } }
         ],
         parentId: null,
         childIds: []
@@ -1231,7 +1223,7 @@ function createSamplerInternals(): InternalStructure {
         data: {},  // Inherits from parent sampler node via parentId
         ports: [
             // Only audio output - key input ports are added dynamically per bundle
-            { id: 'audio-out', name: 'Audio', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } }
+            { id: 'audio-out', name: 'Out', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } }
         ],
         parentId: null,
         childIds: []
@@ -1248,11 +1240,11 @@ function createSamplerInternals(): InternalStructure {
         position: { x: 800, y: 150 },
         data: {
             portLabels: {
-                'audio-out': 'Audio'
+                'audio-out': 'Out'
             }
         },
         ports: [
-            { id: 'audio-out', name: 'Audio', type: 'audio', direction: 'input', position: { x: 0, y: 0.5 } }
+            { id: 'audio-out', name: 'Out', type: 'audio', direction: 'input', position: { x: 0, y: 0.5 } }
         ],
         parentId: null,
         childIds: []

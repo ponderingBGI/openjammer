@@ -84,3 +84,11 @@ ds-bundle/
 
 # Generated third-party Rust notice bundle (`just licenses`; bundled into installers at release)
 THIRD-PARTY-RUST.html
+perf-results/
+
+# The new core staged for the installers by `bun run build:core-bundle`.
+/src-tauri/core-bundle
+# The headless download of the core, by `bun run build:core-bundle --headless`.
+/dist-headless
+# The core for a page, staged by `bun run build:core-web`.
+/public/core-web

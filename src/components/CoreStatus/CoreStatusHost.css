@@ -1,0 +1,36 @@
+/*
+ * The engine connection banner: bottom-right over the stage, clear of the
+ * plugin bench (bottom-left). In the tokenLiteralGate's scope: no literal colours.
+ */
+.core-status {
+    position: fixed;
+    right: var(--space-md);
+    bottom: var(--space-md);
+    z-index: var(--z-popover);
+    width: 400px;
+    max-width: calc(100vw - 2 * var(--space-md));
+}
+
+.core-status .oj-banner {
+    box-shadow: var(--shadow-overlay);
+}
+
+.core-status__door {
+    display: flex;
+    gap: var(--space-sm);
+    width: 100%;
+}
+
+.core-status__door .oj-input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+/* The door field takes its own row under the words, not a column beside them. */
+.core-status .oj-banner {
+    flex-wrap: wrap;
+}
+
+.core-status .oj-banner__actions {
+    flex: 1 0 100%;
+}

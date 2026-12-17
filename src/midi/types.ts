@@ -72,6 +72,8 @@ export interface MIDIDeviceInfo {
   state: 'connected' | 'disconnected';
   type: 'input' | 'output';
   version?: string;
+  /** On the core: the number a `midi.in`'s `device` takes for it. */
+  number?: number;
 }
 
 // ============================================================================

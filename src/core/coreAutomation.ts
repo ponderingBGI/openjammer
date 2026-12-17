@@ -1,0 +1,251 @@
+/**
+ * Automation on the core: the arrangement's lanes as the song's `automation`
+ * nodes, and the parameters a lane of a track can move.
+ *
+ * The song holds a lane as `automation track="<track>" target="<target>"
+ * state="Off" interp="Linear" points="<tick>:<value> ..."`, and the engine
+ * plays it (`core/README.md`, "Automation"). A lane's target is a number value
+ * input of the patch, `node.port`, or its track's `gain` (in dB, as the old
+ * app's lanes were) or `pan`.
+ *
+ * The arrangement keeps the lane as it always did (`ref`, `param`, `points`,
+ * `state`, `interp`), so the lane view, the verbs, undo and the agent work as
+ * before. On the core a lane of an input has `ref` = `node.port` and
+ * `param` = 0; a lane of the track's gain or pan keeps the old address,
+ * `<track ref>:output:gain` (or `:pan`), param 0.
+ *
+ * Pure: the patch and the kinds are handed in.
+ */
+
+import { outputStageRefs, trackOutputParams, type AddressableParam } from '../song/automation';
+import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from '../song/types';
+import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind } from './protocol';
+import { songId, type SongNames } from './coreSongNotes';
+
+/** What a lane of the song moves, as its `target` says it. */
+export type LaneTarget = 'gain' | 'pan' | `${string}.${string}`;
+
+const TRACK_KIND = 'timeline.track';
+const OUTPUT_GAIN = ':output:gain';
+const OUTPUT_PAN = ':output:pan';
+
+/** The song's target of an arrangement lane, or null when the lane names none the song can hold. */
+export function laneTarget(lane: Pick<AutomationLane, 'ref' | 'param'>): LaneTarget | null {
+    if (lane.ref.endsWith(OUTPUT_GAIN)) return 'gain';
+    if (lane.ref.endsWith(OUTPUT_PAN)) return 'pan';
+    try {
+        const [node, port] = splitRef(lane.ref);
+        return /^[A-Za-z0-9_.-]+$/.test(node) && /^[A-Za-z0-9_-]+$/.test(port) ? `${node}.${port}` : null;
+    } catch {
+        return null;
+    }
+}
+
+/** The arrangement's address of a song lane's target on `track`. */
+export function laneRef(target: string, track: Pick<ArrangementTrack, 'id' | 'ref'>): string {
+    const refs = outputStageRefs(track);
+    if (target === 'gain') return refs.gain;
+    if (target === 'pan') return refs.pan;
+    return target;
+}
+
+/** A lane's points as the song writes them: `<tick>:<value>` words, in the order of their ticks. */
+export function writePoints(points: readonly AutomationPoint[]): string {
+    return [...points]
+        .filter((point) => Number.isFinite(point.tick) && Number.isFinite(point.value))
+        .sort((a, b) => a.tick - b.tick)
+        .map((point) => `${Math.max(0, Math.round(point.tick))}:${formatNumber(point.value)}`)
+        .join(' ');
+}
+
+/** The furthest tick a point may be on, as the engine's song has it (`MAX_TICK` in `oj-timeline`). */
+const MAX_POINT_TICK = 16_777_216;
+
+/** A number as Rust's `str::parse` for a float reads one, without its words for the infinite and not-a-number. */
+const RUST_FLOAT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
+ * The points a song lane's `points` holds, read as the engine reads them
+ * (`parse_points` in `oj-timeline`): `<tick>:<value>` words, a tick a whole
+ * number from 0 to 2^24 and a value a finite 32-bit float, in any form a
+ * Rust float takes (`960:0.5`, `0:1e+3`, `960.0:-.5`). Null when a word is
+ * not one: the engine would not take the song, and the page must not show
+ * the lane as one with fewer points, or write it back so.
+ */
+export function readPoints(text: string): AutomationPoint[] | null {
+    const points: AutomationPoint[] = [];
+    for (const word of text.split(/\s+/)) {
+        if (!word) continue;
+        const split = word.indexOf(':');
+        if (split < 0) return null;
+        const [at, value] = [word.slice(0, split), word.slice(split + 1)];
+        if (!RUST_FLOAT.test(at) || !RUST_FLOAT.test(value)) return null;
+        const tick = Number(at);
+        const read = Math.fround(Number(value));
+        if (!Number.isInteger(tick) || tick < 0 || tick > MAX_POINT_TICK || !Number.isFinite(read)) return null;
+        points.push({ tick: tick === 0 ? 0 : tick, value: Number(value) });
+    }
+    return points.sort((a, b) => a.tick - b.tick);
+}
+
+/**
+ * The song's inputs of an arrangement lane: its track, target, state
+ * (`Off`, or nothing for `Play`), way between points (`Linear`, or nothing
+ * for `Discrete`) and points. The states the old app reserved for writing
+ * play as the old app kept them: Write as Off, Touch and Latch as Play. A
+ * curve other than a straight line plays as steps, as it did in the old app.
+ */
+export function laneSets(lane: AutomationLane, trackName: string): Array<[string, string | null]> | null {
+    const target = laneTarget(lane);
+    if (!target) return null;
+    const state = lane.state === 'Off' || lane.state === 'Write' ? '"Off"' : null;
+    const interp = lane.interp === 'Linear' ? '"Linear"' : null;
+    return [
+        ['track', quoteText(trackName)],
+        ['target', quoteText(target)],
+        ['state', state],
+        ['interp', interp],
+        ['points', quoteText(writePoints(lane.points))],
+    ];
+}
+
+/** Why a lane of an input of a kind made of a patch is not heard. */
+const GROUP_TROUBLE = 'Group: a lane cannot move an input of a group yet';
+
+/** Why a lane's target is not heard, or null when it is: a short word for the lane's pill, then after a colon the rest for its hover hint. */
+export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, target: string): string | null {
+    if (target === 'gain' || target === 'pan') return null;
+    let node: string;
+    let port: string;
+    try {
+        [node, port] = splitRef(target);
+    } catch {
+        return 'Unusable: this lane names no node.port';
+    }
+    const kind = kinds.get(patch.nodes.get(node)?.kind ?? '');
+    const input = kind?.in.find((p) => p.name === port);
+    if (!patch.nodes.has(node)) return 'Gone: its node is not in the patch';
+    if (kind?.patch) return GROUP_TROUBLE;
+    if (!input || input.flow !== 'value' || input.type !== 'number') return 'Unusable: this lane moves only a number value input';
+    if (patch.wires.has(target)) return 'Wired: the wire wins, so this lane is not heard';
+    return null;
+}
+
+/** The node ids the sound of the track node `node` reaches through the patch's wires, the node itself left out. */
+function downstream(patch: CoreDoc, node: string): string[] {
+    const outgoing = new Map<string, string[]>();
+    for (const [to, from] of patch.wires) {
+        try {
+            const a = splitRef(from)[0];
+            const b = splitRef(to)[0];
+            outgoing.set(a, [...(outgoing.get(a) ?? []), b]);
+        } catch {
+            // A wire the patch holds names node.port; anything else is no path.
+        }
+    }
+    const seen = new Set<string>([node]);
+    const queue = [node];
+    const order: string[] = [];
+    while (queue.length) {
+        const at = queue.shift()!;
+        for (const next of outgoing.get(at) ?? []) {
+            if (seen.has(next)) continue;
+            seen.add(next);
+            order.push(next);
+            queue.push(next);
+        }
+    }
+    return order;
+}
+
+/** A value input of a node as a parameter a lane can move: `ref` = `node.port`, `id` = 0. */
+function inputParam(node: string, kindId: string, kind: Kind | undefined, port: string, status?: string): AddressableParam {
+    const spec = kind?.in.find((p) => p.name === port);
+    const min = typeof spec?.min === 'number' ? spec.min : 0;
+    const max = typeof spec?.max === 'number' && spec.max > min ? spec.max : min + 1;
+    const fallback = typeof spec?.default === 'number' ? spec.default : min;
+    const param: AddressableParam = {
+        ref: `${node}.${port}`,
+        id: 0,
+        name: port,
+        min,
+        max,
+        default: Math.max(min, Math.min(max, fallback)),
+        label: { group: `${node} (${kindId})`, name: spec?.unit ? `${port} (${spec.unit})` : port },
+    };
+    if (status) param.status = status;
+    return param;
+}
+
+/**
+ * The parameters a lane of `track` can move on the core: the track's gain
+ * (dB) and pan, then every number value input of the nodes its sound reaches
+ * through the patch (its instrument and what follows it), in that order, that
+ * nothing is wired to, a group's own inputs left out (it plays as what is
+ * inside it). The target of a lane the track has already is listed
+ * too, wherever it is, with why it is not heard when it is not.
+ */
+export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, track: ArrangementTrack, names?: SongNames): AddressableParam[] {
+    const params: AddressableParam[] = trackOutputParams(track);
+    const node = songId(track.id ?? track.ref, names);
+    const listed = new Set<string>();
+    for (const id of downstream(patch, node)) {
+        const n = patch.nodes.get(id);
+        if (!n || n.kind === TRACK_KIND) continue;
+        const kind = kinds.get(n.kind);
+        // A kind made of a patch (a group) is played as the nodes inside it: its own inputs are no lane's to move yet.
+        if (kind?.patch) continue;
+        for (const port of kind?.in ?? []) {
+            if (port.flow !== 'value' || port.type !== 'number' || port.from) continue;
+            const ref = `${id}.${port.name}`;
+            if (patch.wires.has(ref)) continue;
+            listed.add(ref);
+            params.push(inputParam(id, n.kind, kind, port.name));
+        }
+    }
+    for (const lane of track.automation ?? []) {
+        const target = laneTarget(lane);
+        if (!target || target === 'gain' || target === 'pan' || listed.has(target)) continue;
+        listed.add(target);
+        const [id, port] = splitRef(target);
+        const kindId = patch.nodes.get(id)?.kind ?? '';
+        params.push(inputParam(id, kindId || 'gone', kinds.get(kindId), port, laneTrouble(patch, kinds, target) ?? undefined));
+    }
+    return params;
+}
+
+/** The lanes of the arrangement whose address of the track's gain or pan names another ref than the track's now: each with the ref it should have. */
+export function laneRefsToFollow(arr: Arrangement): Map<string, string> {
+    const moved = new Map<string, string>();
+    for (const track of arr.tracks) {
+        for (const lane of track.automation ?? []) {
+            const target = laneTarget(lane);
+            if (target !== 'gain' && target !== 'pan') continue;
+            const ref = laneRef(target, track);
+            if (lane.id && ref !== lane.ref) moved.set(lane.id, ref);
+        }
+    }
+    return moved;
+}
+
+/**
+ * The tracks, by arrangement id, whose lanes of their gain or pan a change
+ * from `before` to `after` added or changed: such a lane is heard through
+ * the track's strip, as its fader is, so the track needs one as a change of
+ * its mix does (see `mixChanged` in `coreMixer.ts`).
+ */
+export function mixLanesChanged(before: Arrangement | null | undefined, after: Arrangement): string[] {
+    const key = (track: ArrangementTrack) => JSON.stringify((track.automation ?? [])
+        .filter((lane) => {
+            const target = laneTarget(lane);
+            return target === 'gain' || target === 'pan';
+        })
+        .map((lane) => [lane.id, laneTarget(lane), lane.state ?? 'Play', lane.interp ?? 'Discrete', lane.points]));
+    const had = new Map((before?.tracks ?? []).map((track) => [track.id ?? track.ref, key(track)]));
+    const changed: string[] = [];
+    for (const track of after.tracks) {
+        const now = key(track);
+        if (now !== '[]' && now !== had.get(track.id ?? track.ref)) changed.push(track.id ?? track.ref);
+    }
+    return changed;
+}

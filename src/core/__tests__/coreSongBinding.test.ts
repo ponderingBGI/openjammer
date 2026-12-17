@@ -1,0 +1,770 @@
+/**
+ * The arrangement following a core session, against a session held by hand:
+ * what is answered, and when, is the test's to say. Detaching stops the work
+ * still waiting, each local edit is counted until its own answer, a play
+ * whose seek is answered after a pause does not play, and the arrangement
+ * store takes in a song from the engine without losing its ids, its place
+ * or a song that waited for a gesture.
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
+import { useHistoryStore } from '../../store/historyStore';
+import { normalizeArrangement } from '../../song/normalize';
+import { buildTempoMap, tickToSample } from '../../song/tempoMap';
+import type { Arrangement, MidiSource } from '../../song/types';
+import { trackParamsRevision } from '../../song/automation';
+import type { CoreAnswer, CoreSession } from '../CoreSession';
+import { attachCoreSong, songBeingRead } from '../coreSong';
+import { EditLog, songEditsSent } from '../coreSongQueue';
+import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitSongOps, type CoreDoc } from '../protocol';
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const OK: CoreAnswer = { ok: true, lines: [], reasons: [] };
+
+/** A session whose answers come when the test gives them. */
+class HeldSession {
+    status = 'live';
+    patch: CoreDoc = docFromLines(['node clock ctl.transport autoplay=0']);
+    song: CoreDoc = emptyDoc();
+    requests: Array<{ line: string; answer: (a: CoreAnswer) => void }> = [];
+    transports: Array<{ words: string; answer: (a: CoreAnswer) => void }> = [];
+    private songs: Array<(doc: CoreDoc | null) => void> = [];
+    private listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+
+    on(event: string, listener: (...args: unknown[]) => void): () => void {
+        const set = this.listeners.get(event) ?? new Set();
+        set.add(listener);
+        this.listeners.set(event, set);
+        return () => set.delete(listener);
+    }
+
+    loadSong(): Promise<CoreDoc | null> {
+        return new Promise((resolve) => this.songs.push(resolve));
+    }
+
+    /** Answer the oldest `song` read with `lines`. */
+    giveSong(lines: string[]): void {
+        this.song = docFromLines(lines);
+        this.songs.shift()?.(this.song);
+    }
+
+    /** How many times the page asked whether the engine records: answered at once, as nothing records. */
+    recordAsked = 0;
+
+    request(line: string): Promise<CoreAnswer> {
+        if (line === 'record') {
+            this.recordAsked += 1;
+            return Promise.resolve(OK);
+        }
+        return new Promise((answer) => this.requests.push({ line, answer }));
+    }
+
+    /** Song ops, asked as the one request the session makes of them, and answered as the test says. */
+    async songOps(ops: readonly string[]): Promise<{ ok: boolean; undo: string[]; reasons: string[] }> {
+        const answer = await this.request(songOpsRequest(ops));
+        return { ok: answer.ok, undo: answer.lines.filter((l) => l.head === 'undo').map((l) => `song ${l.rest}`), reasons: answer.reasons };
+    }
+
+    /** Patch edits asked, each as its ops, and how. */
+    edits: string[][] = [];
+    editOptions: Array<{ together?: boolean; ahead?: number } | undefined> = [];
+
+    /** The engine takes each op of the edit, and tells everyone, before it answers. */
+    async edit(lines: string[], _taken?: unknown, options?: { together?: boolean; ahead?: number }): Promise<{ ok: boolean; undo: string[]; reasons: string[] }> {
+        this.edits.push([...lines]);
+        this.editOptions.push(options);
+        await Promise.resolve();
+        for (const line of lines) this.patchOp(line);
+        return { ok: true, undo: [], reasons: [] };
+    }
+
+    transport(words: string): Promise<CoreAnswer> {
+        return new Promise((answer) => this.transports.push({ words, answer }));
+    }
+
+    /** The engine takes a patch op and tells everyone. */
+    patchOp(line: string): void {
+        const parsed = parseOp(line)!;
+        applyOp(this.patch, parsed);
+        for (const listener of this.listeners.get('op') ?? []) listener(parsed, line);
+    }
+
+    /** The engine tells everyone `event`. */
+    emit(event: string, ...args: unknown[]): void {
+        for (const listener of this.listeners.get(event) ?? []) listener(...args);
+    }
+
+    /** The engine takes a song op and tells everyone. */
+    tell(op: string): void {
+        const parsed = parseOp(op)!;
+        applyOp(this.song, parsed);
+        for (const listener of this.listeners.get('song') ?? []) listener(parsed, op);
+    }
+}
+
+const SONG = [
+    'node song song name="S" ppq=960',
+    'node t track name="T" order=0',
+    'node m midi name="M" len=3840',
+    'node m.n0 note of="m" at=0 len=480 key=60 vel=100',
+    'node c clip track="t" source="m" at=0 len=3840',
+];
+
+let detach: (() => void) | null = null;
+
+function attach(session: HeldSession): void {
+    detach = attachCoreSong(session as unknown as CoreSession);
+}
+
+afterEach(() => {
+    detach?.();
+    detach = null;
+    setSongTransportDriver(null);
+    useArrangementStore.getState().setArrangement(null);
+    useHistoryStore.getState().clear();
+});
+
+describe('the arrangement following a core session', () => {
+    it('takes in nothing a session it stopped following answers late', async () => {
+        useArrangementStore.getState().setArrangement(null);
+        const session = new HeldSession();
+        attach(session);
+        detach!();
+        detach = null;
+        const other: Arrangement = normalizeArrangement({ name: 'Other', tempoBpm: 100, ppq: 960, graph: { nodes: [], connections: [] }, tracks: [{ id: 'x', ref: 'x', clips: [] }] });
+        useArrangementStore.getState().setArrangement(other);
+        session.giveSong(SONG);
+        await flush();
+        expect(useArrangementStore.getState().arrangement?.name).toBe('Other');
+    });
+
+    it('lets two exports waiting at once both hear an edit the engine refused on its way', async () => {
+        const session = new HeldSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: 't', name: 'One' });
+        await flush();
+        expect(session.requests.map((r) => r.line)).toEqual(['song set t.name "One"']);
+        // The dialog and the agent's tool wait on the same queued edit.
+        const dialog = songEditsSent();
+        const agent = songEditsSent();
+        session.requests[0]!.answer({ ok: false, lines: [], reasons: ['there is no track t'] });
+        expect(await dialog).toEqual(['The song refused an edit: there is no track t']);
+        expect(await agent).toEqual(['The song refused an edit: there is no track t']);
+        // A wait after it, with nothing on its way, hears none: the refusal is old news.
+        expect(await songEditsSent()).toEqual([]);
+    });
+
+    it('counts its own edits until their answers, not another client\'s', async () => {
+        const session = new HeldSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const store = useArrangementStore.getState();
+        expect(store.arrangement?.tracks[0]?.clips[0]?.startTick).toBe(0);
+        store.apply({ kind: 'setTrackName', trackId: 't', name: 'One' });
+        store.apply({ kind: 'moveClip', clipId: 'c', startTick: 1920 });
+        await flush();
+        // The first edit is asked; another client's op is told; then ours.
+        expect(session.requests.map((r) => r.line)).toEqual(['song set t.name "One"']);
+        session.tell('node lead track name="Lead"');
+        session.tell('set t.name "One"');
+        await flush();
+        // The second edit is not answered yet: the arrangement keeps it.
+        expect(useArrangementStore.getState().arrangement?.tracks.find((t) => t.id === 't')?.clips[0]?.startTick).toBe(1920);
+        session.requests[0]!.answer(OK);
+        await flush();
+        expect(session.requests[1]?.line).toBe('song set c.at 1920');
+        expect(useArrangementStore.getState().arrangement?.tracks.find((t) => t.id === 't')?.clips[0]?.startTick).toBe(1920);
+        session.tell('set c.at 1920');
+        session.requests[1]!.answer(OK);
+        await flush();
+        // Both answered: the other client's track is taken in, with ours.
+        const arr = useArrangementStore.getState().arrangement!;
+        expect(arr.tracks.map((t) => t.id).sort()).toEqual(['lead', 't']);
+        expect(arr.tracks.find((t) => t.id === 't')?.clips[0]?.startTick).toBe(1920);
+    });
+
+    it('sends a change of thousands of ops as a few song ops requests, and says the op a refused one names', async () => {
+        const session = new HeldSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const arr = useArrangementStore.getState().arrangement!;
+        const source = arr.sources!['m'] as MidiSource;
+        // A source of six thousand notes more: an import, a paste of a long part.
+        const notes = Array.from({ length: 6000 }, (_, i) => ({ id: `n${i}`, tick: i * 10, durTick: 5, pitch: 40 + (i % 40), vel: 90 }));
+        useArrangementStore.getState().setArrangement({ ...arr, sources: { ...arr.sources, m: { ...source, notes: [...source.notes, ...notes] } } }, { preserveHistory: true });
+        await flush();
+        // Asked one request at a time, each all or none: the first is on its way.
+        expect(session.requests).toHaveLength(1);
+        const first = session.requests[0]!.line;
+        expect(first.startsWith('song ops node ')).toBe(true);
+        expect(splitSongOps(first.slice('song ops '.length))).toHaveLength(SONG_OPS_MOST);
+        session.requests[0]!.answer(OK);
+        await flush();
+        const second = session.requests[1]!.line;
+        expect(splitSongOps(second.slice('song ops '.length)).length).toBeGreaterThanOrEqual(6000 - SONG_OPS_MOST);
+        const refusals = songEditsSent();
+        session.requests[1]!.answer({ ok: false, lines: [], reasons: ["op 7 of 1904 ('node m.n4102 note'): no room"] });
+        expect(await refusals).toEqual(["The song refused an edit: op 7 of 1904 ('node m.n4102 note'): no room"]);
+        expect(session.requests).toHaveLength(2);
+    });
+
+    it('rewires the instrument of a track whose name once read as another\'s id', async () => {
+        // `bass_5f1` is what the page writes for `bass_1`; `bass_1` was written beside it, and is `bass_1~2` here.
+        const session = new HeldSession();
+        session.patch = docFromLines([
+            'node clock ctl.transport autoplay=0',
+            'node bass_5f1 timeline.track',
+            'node bass_1 timeline.track',
+            'node one audio.poly',
+            'node two audio.poly',
+            'node three audio.poly',
+            'wire bass_5f1.notes -> one.notes',
+            'wire bass_1.notes -> two.notes',
+        ]);
+        attach(session);
+        session.giveSong(['node song song name="S" ppq=960', 'node bass_5f1 track name="Page" order=0', 'node bass_1 track name="Hand" order=1']);
+        await flush();
+        const store = useArrangementStore.getState();
+        expect(store.arrangement?.tracks.map((t) => [t.id, t.ref])).toEqual([['bass_1', 'one'], ['bass_1~2', 'two']]);
+        // The first track is deleted here; the second keeps its id.
+        store.apply({ kind: 'removeTrack', trackId: 'bass_1' });
+        await flush();
+        // The ops of one change go as one request, all or none.
+        expect(session.requests.map((r) => r.line)).toEqual(['song ops del bass_5f1; set bass_1.order 0']);
+        session.tell('del bass_5f1');
+        session.tell('set bass_1.order 0');
+        session.requests[0]!.answer(OK);
+        await flush();
+        expect(useArrangementStore.getState().arrangement?.tracks.map((t) => t.id)).toEqual(['bass_1~2']);
+        // Its instrument changed on the canvas reaches it.
+        session.patchOp('unwire two.notes');
+        session.patchOp('wire bass_1.notes -> three.notes');
+        await flush();
+        expect(useArrangementStore.getState().arrangement?.tracks.map((t) => [t.id, t.ref])).toEqual([['bass_1~2', 'three']]);
+    });
+
+    it('says the song read on open is a read, and a song started by hand is not', async () => {
+        const seen: boolean[] = [];
+        const stop = useArrangementStore.subscribe((state, before) => {
+            if (!before.arrangement && state.arrangement) seen.push(songBeingRead());
+        });
+        const session = new HeldSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        expect(useArrangementStore.getState().arrangement).not.toBeNull();
+        useArrangementStore.getState().setArrangement(null);
+        // A starter: a song made here, where there was none.
+        useArrangementStore.getState().setArrangement(normalizeArrangement({ name: 'New', tempoBpm: 120, ppq: 960, graph: { nodes: [], connections: [] }, tracks: [{ id: 'n', ref: 'n', clips: [] }] }));
+        stop();
+        expect(seen).toEqual([true, false]);
+        expect(songBeingRead()).toBe(false);
+    });
+
+    it('does not play when paused before the seek of a play is answered', async () => {
+        const session = new HeldSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().play();
+        useArrangementStore.getState().stop();
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'pause']);
+        session.transports[0]!.answer(OK);
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'pause']);
+    });
+});
+
+describe('the mixer on a core session', () => {
+    /** A track made before the mixer: its voice straight into an output set to half. */
+    const legacy = () => {
+        const session = new HeldSession();
+        session.patch = docFromLines([
+            'node clock ctl.transport autoplay=0',
+            'node t timeline.track',
+            'node v audio.poly',
+            'node o audio.out volume=0.5',
+            'wire t.notes -> v.notes',
+            'wire v.audio -> o.audio',
+        ]);
+        return session;
+    };
+    const answerAll = async (session: HeldSession) => {
+        for (let i = 0; i < 20; i++) {
+            await flush();
+            const waiting = session.requests.splice(0);
+            if (!waiting.length && i > 2) break;
+            for (const request of waiting) request.answer(OK);
+        }
+    };
+    const said = (session: HeldSession, lines: string[]) => lines.push(...session.requests.map((r) => r.line));
+
+    it('gives a track its strip when its fader first moves while another edit is on its way', async () => {
+        const session = legacy();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const store = useArrangementStore.getState();
+        // An edit on its way: the fader's move is held back until it is answered.
+        store.apply({ kind: 'setTrackName', trackId: 't', name: 'One' });
+        await flush();
+        expect(session.requests.map((r) => r.line)).toEqual(['song set t.name "One"']);
+        store.beginGesture('Adjust track gain');
+        store.previewGesture({ kind: 'setTrackGain', trackId: 't', gainDb: -6 });
+        await flush();
+        expect(session.requests).toHaveLength(1);
+        session.requests.shift()!.answer(OK);
+        await flush();
+        await flush();
+        // Sent once the edit is answered, the strip with it.
+        expect(session.requests.map((r) => r.line)).toEqual(['song set t.gain 0.5011872']);
+        await answerAll(session);
+        const wires = session.edits.flat();
+        expect(wires).toContain('wire t.gain -> o.volume');
+        expect(wires).toContain('wire t.muted -> o.mute');
+        // A few lines ahead of their answers, not one round trip each.
+        expect(session.editOptions).toEqual(session.edits.map(() => ({ ahead: EDIT_LINES_AHEAD })));
+        expect(session.patch.wires.get('o.volume')).toBe('t.gain');
+        store.commitGesture();
+        await answerAll(session);
+    });
+
+    it('does not carry an output\'s old volume over a gain set while the strip was on its way', async () => {
+        const session = legacy();
+        // Patch edits wait for the test to let them through.
+        const held: Array<() => void> = [];
+        const edit = session.edit.bind(session);
+        session.edit = async (lines: string[]) => {
+            await new Promise<void>((resolve) => held.push(resolve));
+            return edit(lines);
+        };
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const store = useArrangementStore.getState();
+        const lines: string[] = [];
+        const answer = async () => {
+            for (let i = 0; i < 5; i++) {
+                await flush();
+                said(session, lines);
+                for (const request of session.requests.splice(0)) request.answer(OK);
+            }
+        };
+        // A pan change gives the track its strip, which carries the output's half into the song...
+        store.apply({ kind: 'setTrackPan', trackId: 't', pan: -0.5 });
+        await answer();
+        // ...the strip's edit is on its way (made from a track with no gain) when the fader moves.
+        expect(held.length).toBeGreaterThan(0);
+        store.apply({ kind: 'setTrackGain', trackId: 't', gainDb: -0.5 });
+        for (let i = 0; i < 10; i++) {
+            held.splice(0).forEach((go) => go());
+            await answer();
+        }
+        expect(session.patch.wires.get('o.volume')).toBe('t.gain');
+        // The gain the hand set is the last one said: the old half is not carried over it.
+        const gains = lines.filter((line) => line.startsWith('song set t.gain'));
+        expect(gains).toEqual(['song set t.gain 0.9440609']);
+    });
+
+    it('gives a track with no strip its strip when a lane of its gain or pan is drawn, so the lane is heard', async () => {
+        const session = legacy();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const store = useArrangementStore.getState();
+        // A lane of a node's input needs no strip: nothing is wired for it.
+        store.apply({ kind: 'addAutomationLane', trackId: 't', index: 0, lane: { id: 'cut', ref: 'v.level', param: 0, points: [{ tick: 0, value: 0.2 }] } });
+        await answerAll(session);
+        expect(session.patch.wires.has('o.volume')).toBe(false);
+        // A lane of its gain is heard through the strip: the track gets it.
+        const ref = store.arrangement?.tracks[0]?.ref ?? 't';
+        store.apply({ kind: 'addAutomationLane', trackId: 't', index: 1, lane: { id: 'vol', ref: `${ref}:output:gain`, param: 0, points: [{ tick: 0, value: -6 }] } });
+        const lines: string[] = [];
+        for (let i = 0; i < 20; i++) {
+            await flush();
+            said(session, lines);
+            for (const request of session.requests.splice(0)) request.answer(OK);
+        }
+        expect(lines.some((line) => line.startsWith('song node vol automation') && line.includes('target="gain"'))).toBe(true);
+        expect(session.patch.wires.get('o.volume')).toBe('t.gain');
+        expect(session.patch.wires.get('o.mute')).toBe('t.muted');
+        expect([...session.patch.wires.entries()].some(([to, from]) => from === 't.pan' && to.endsWith('.pan'))).toBe(true);
+    });
+
+    it('tells the lanes to read what they can move again when the patch is rewired', async () => {
+        const session = legacy();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const before = trackParamsRevision();
+        // An op of another client is followed in a microtask, once for the ops told together.
+        session.patchOp('wire t.gain -> o.volume');
+        await Promise.resolve();
+        expect(trackParamsRevision()).toBeGreaterThan(before);
+        const wired = trackParamsRevision();
+        session.patchOp('set o.mute 1');
+        await Promise.resolve();
+        expect(trackParamsRevision()).toBe(wired);
+        session.patchOp('unwire o.volume');
+        await Promise.resolve();
+        expect(trackParamsRevision()).toBeGreaterThan(wired);
+    });
+
+    it('follows the ops of an edit under way once, when the edit has settled', async () => {
+        const session = legacy();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const before = trackParamsRevision();
+        // The echoes of this page's own edit: nothing is read again until it settles.
+        for (const line of ['wire t.gain -> o.volume', 'wire t.muted -> o.mute', 'unwire o.volume']) {
+            const parsed = parseOp(line)!;
+            applyOp(session.patch, parsed);
+            session.emit('op', parsed, line, true);
+        }
+        await flush();
+        expect(trackParamsRevision()).toBe(before);
+        session.emit('settled');
+        expect(trackParamsRevision()).toBe(before + 1);
+        // Settled again with no op since: nothing to follow.
+        session.emit('settled');
+        expect(trackParamsRevision()).toBe(before + 1);
+    });
+
+    it('carries the output\'s old volume into a track with no gain of its own', async () => {
+        const session = legacy();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().apply({ kind: 'setTrackPan', trackId: 't', pan: -0.5 });
+        const lines: string[] = [];
+        for (let i = 0; i < 20; i++) {
+            await flush();
+            said(session, lines);
+            for (const request of session.requests.splice(0)) request.answer(OK);
+        }
+        expect(lines).toContain('song set t.gain 0.5');
+    });
+});
+
+describe('recording on a core session', () => {
+    const armed = () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track arm=1']);
+        return session;
+    };
+
+    const opened = async (session: HeldSession) => {
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+    };
+
+    it('shows the tracks the patch has armed once the song is read, and asks whether the engine records', async () => {
+        const session = armed();
+        await opened(session);
+        expect(session.recordAsked).toBe(1);
+        expect(useArrangementStore.getState().armedTrackIds).toEqual(['t']);
+    });
+
+    it('does not play a recording whose binding went away before the engine began it', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        const asked = session.requests.at(-1)!;
+        expect(asked.line).toBe('record on');
+        detach!();
+        detach = null;
+        useArrangementStore.setState({ recordError: null });
+        asked.answer(OK);
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual([]);
+        // What the engine began for it is ended.
+        expect(session.requests.at(-1)?.line).toBe('record off');
+    });
+
+    it('leaves the store alone when a recording asked before a detach is refused', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        detach!();
+        detach = null;
+        useArrangementStore.setState({ recordError: null });
+        session.requests.at(-1)!.answer({ ok: false, lines: [], reasons: ['no'] });
+        await flush();
+        expect(useArrangementStore.getState().recordError).toBeNull();
+    });
+
+    it('does not play a recording of a document closed before the engine began it', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        const asked = session.requests.at(-1)!;
+        useArrangementStore.getState().setArrangement(null);
+        asked.answer(OK);
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual(['pause']);
+        expect(session.requests.at(-1)?.line).toBe('record off');
+    });
+
+    it('plays a recording nobody cancelled from where it was asked', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        session.requests.at(-1)!.answer(OK);
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0']);
+        session.transports[0]!.answer(OK);
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'play']);
+    });
+
+    it('does not start a recording stopped while it waited behind an edit', async () => {
+        const session = armed();
+        await opened(session);
+        const store = useArrangementStore.getState();
+        store.apply({ kind: 'setTrackName', trackId: 't', name: 'One' });
+        await flush();
+        expect(session.requests.map((r) => r.line)).toEqual(['song set t.name "One"']);
+        await useArrangementStore.getState().record();
+        useArrangementStore.getState().stop();
+        session.requests[0]!.answer(OK);
+        await flush();
+        expect(session.requests.map((r) => r.line)).not.toContain('record on');
+        expect(session.transports.map((t) => t.words)).not.toContain('play');
+    });
+
+    it('ends a recording whose seek the transport refused, and says so', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        session.requests.at(-1)!.answer(OK);
+        await flush();
+        session.transports[0]!.answer({ ok: false, lines: [], reasons: ['no transport clock'] });
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0']);
+        expect(session.requests.at(-1)?.line).toBe('record off');
+        expect(useArrangementStore.getState().isRecording).toBe(false);
+        expect(useArrangementStore.getState().recordError).toContain('no transport clock');
+    });
+
+    it('ends a recording whose play the transport refused, and says so', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        session.requests.at(-1)!.answer(OK);
+        await flush();
+        session.transports[0]!.answer(OK);
+        await flush();
+        session.transports[1]!.answer({ ok: false, lines: [], reasons: ['gone'] });
+        await flush();
+        expect(session.requests.at(-1)?.line).toBe('record off');
+        expect(useArrangementStore.getState().recordError).toContain('gone');
+    });
+
+    it('keeps a sound that was in the song before a take of the same bytes when the take is undone', async () => {
+        const session = armed();
+        const hex = 'ab'.repeat(32);
+        const sound = `src_3aaudio_3a${hex}`;
+        const blob = `blob:${hex}:rec.wav`;
+        attach(session);
+        session.giveSong([...SONG, `node ${sound} audio name="Old" sound=${blob} frames=4800 rate=48000 channels=1`]);
+        await flush();
+        // The engine puts in only a clip: the song has those bytes already.
+        session.tell(`node take.sound clip track="t" source="${sound}" at=0 len=960`);
+        session.emit('took', 't', 'take.sound', sound);
+        await flush();
+        expect(useArrangementStore.getState().arrangement?.tracks[0]?.clips.some((c) => c.id === 'take.sound')).toBe(true);
+        useArrangementStore.getState().undo();
+        const arr = useArrangementStore.getState().arrangement!;
+        expect(arr.tracks[0]?.clips.some((c) => c.id === 'take.sound')).toBe(false);
+        expect(Object.keys(arr.sources ?? {}).some((id) => id.startsWith('src:audio:'))).toBe(true);
+    });
+
+    it('takes away the sound a take made when the take is undone', async () => {
+        const session = armed();
+        const hex = 'cd'.repeat(32);
+        const sound = `src_3aaudio_3a${hex}`;
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        session.tell(`node ${sound} audio name="New" sound=blob:${hex}:rec.wav frames=4800 rate=48000 channels=1`);
+        session.tell(`node take.sound clip track="t" source="${sound}" at=0 len=960`);
+        session.emit('took', 't', 'take.sound', sound);
+        await flush();
+        useArrangementStore.getState().undo();
+        const arr = useArrangementStore.getState().arrangement!;
+        expect(Object.keys(arr.sources ?? {}).some((id) => id.startsWith('src:audio:'))).toBe(false);
+    });
+
+    it('arms a track whose node came during an edit before Record asks the engine to record', async () => {
+        // The edit that makes the track's node, held as the engine makes it: its ops told as its echo, the answer later.
+        class SlowSession extends HeldSession {
+            held: Array<{ lines: string[]; told: () => void; answer: () => void }> = [];
+            override edit(lines: string[], taken?: unknown, options?: { together?: boolean; ahead?: number }): Promise<{ ok: boolean; undo: string[]; reasons: string[] }> {
+                if (!lines.some((line) => line.startsWith('node t '))) return super.edit(lines, taken, options);
+                this.edits.push([...lines]);
+                this.editOptions.push(options);
+                return new Promise((resolve) => this.held.push({
+                    lines,
+                    told: () => {
+                        for (const line of lines) {
+                            const parsed = parseOp(line)!;
+                            applyOp(this.patch, parsed);
+                            this.emit('op', parsed, line, true);
+                        }
+                    },
+                    answer: () => {
+                        resolve({ ok: true, undo: [], reasons: [] });
+                        this.emit('settled');
+                    },
+                }));
+            }
+        }
+        const session = new SlowSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        // A change of the track asks for its node.
+        useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: 't', name: 'One' });
+        await flush();
+        for (const asked of session.requests.splice(0)) asked.answer(OK);
+        await flush();
+        const making = session.held[0]!;
+        expect(making.lines.some((line) => line.startsWith('node t timeline.track'))).toBe(true);
+        // Its node is not made yet: arming waits for it.
+        expect(useArrangementStore.getState().armTrack('t', true).ok).toBe(true);
+        // The node is told, as the edit's echo, and Record is pressed before the edit is answered.
+        making.told();
+        await useArrangementStore.getState().record();
+        making.answer();
+        await flush();
+        await flush();
+        expect(session.requests.map((r) => r.line)).toContain('record on');
+        // By then the track is armed: the take hears it from the start.
+        expect(session.edits.flat()).toContain('set t.arm 1');
+        expect(session.patch.nodes.get('t')?.sets.get('arm')).toBe('1');
+    });
+
+    it('makes one input for two tracks armed before the patch tells the first', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track', 'node u timeline.track']);
+        attach(session);
+        session.giveSong([...SONG, 'node u track name="U" order=1']);
+        await flush();
+        const store = useArrangementStore.getState();
+        expect(store.armTrack('t', true).ok).toBe(true);
+        expect(store.armTrack('u', true).ok).toBe(true);
+        await flush();
+        await flush();
+        const made = session.edits.flat().filter((line) => / keys\.in$/.test(line));
+        expect(made).toEqual(['node keys keys.in']);
+        expect(session.patch.wires.get('u.input')).toBe('keys.notes');
+    });
+});
+
+describe('the arrangement store taking in a song from the engine', () => {
+    const base = (tempoBpm: number, extra: Partial<Arrangement> = {}): Arrangement => ({
+        name: 'S',
+        tempoBpm,
+        ppq: 960,
+        timeSignature: [4, 4],
+        graph: { nodes: [], connections: [] },
+        sources: { m: { id: 'm', kind: 'midi', name: 'M', lengthTick: 15360, notes: [{ id: 'note-1', tick: 0, durTick: 480, pitch: 60 }] } },
+        tracks: [{ id: 't', ref: 't', clips: [{ id: 'c', sourceId: 'm', startTick: 0, lengthTick: 15360 }] }],
+        ...extra,
+    });
+
+    it('mints no id another client already took', () => {
+        const store = useArrangementStore.getState();
+        store.setArrangement(base(120));
+        const taken = base(120);
+        const source = taken.sources!.m as Extract<NonNullable<Arrangement['sources']>[string], { kind: 'midi' }>;
+        source.notes.push({ id: 'note-50', tick: 960, durTick: 480, pitch: 62 });
+        // A song from the engine has no counter of its own.
+        delete taken.idCounter;
+        expect(useArrangementStore.getState().adoptArrangement(taken)).toBe(true);
+        expect(useArrangementStore.getState().mintId('note')).toBe('note-51');
+    });
+
+    it('keeps the playhead\'s beat when the tempo changes under it', () => {
+        setSongTransportDriver({ play: () => {}, pause: () => {}, seek: () => {}, loop: () => {}, lacks: () => '' });
+        const slow = base(120);
+        useArrangementStore.getState().setArrangement(slow);
+        useArrangementStore.setState({
+            isPlaying: true,
+            transportMotion: 1,
+            transportPending: null,
+            playheadTick: 7680,
+            transportSample: tickToSample(buildTempoMap(normalizeArrangement(slow)), 7680),
+            transportFrameAtMs: globalThis.performance?.now() ?? Date.now(),
+        });
+        expect(useArrangementStore.getState().adoptArrangement(base(240))).toBe(true);
+        expect(Math.abs(useArrangementStore.getState().currentTick() - 7680)).toBeLessThan(200);
+        useArrangementStore.setState({ isPlaying: false });
+    });
+
+    it('lets whoever waited for a gesture hear it close when it is aborted', () => {
+        const store = useArrangementStore.getState();
+        store.setArrangement(base(120));
+        store.beginGesture('Move');
+        store.previewGesture({ kind: 'moveClip', clipId: 'c', startTick: 960 });
+        const open: boolean[] = [];
+        const off = useArrangementStore.subscribe((state) => open.push(state.isGestureOpen()));
+        useArrangementStore.getState().abortGesture();
+        off();
+        expect(open.length).toBeGreaterThan(0);
+        expect(open.at(-1)).toBe(false);
+        expect(useArrangementStore.getState().arrangement?.tracks[0]?.clips[0]?.startTick).toBe(0);
+    });
+});
+
+describe('the log an export waits on', () => {
+    it('keeps a refusal until every wait that covers it has read it, then lets it go', async () => {
+        const log = new EditLog();
+        const one = log.queue();
+        const two = log.queue();
+        let settle: () => void = () => {};
+        const queue = new Promise<void>((resolve) => { settle = resolve; });
+        const first = log.wait(queue);
+        const second = log.wait(queue);
+        log.answer(one, 'refused one');
+        log.answer(two);
+        settle();
+        expect(await first).toEqual(['refused one']);
+        expect(await second).toEqual(['refused one']);
+        expect(log.kept).toBe(0);
+        // A wait that begins after an edit was answered does not hear of it.
+        const three = log.queue();
+        log.answer(three, 'refused three');
+        expect(await log.wait(Promise.resolve())).toEqual([]);
+        expect(log.kept).toBe(0);
+    });
+
+    it('keeps a refusal for a wait still running when another that covers it ends', async () => {
+        const log = new EditLog();
+        const one = log.queue();
+        let settleEarly: () => void = () => {};
+        let settleLate: () => void = () => {};
+        const early = log.wait(new Promise<void>((resolve) => { settleEarly = resolve; }));
+        const late = log.wait(new Promise<void>((resolve) => { settleLate = resolve; }));
+        log.answer(one, 'refused one');
+        settleEarly();
+        expect(await early).toEqual(['refused one']);
+        expect(log.kept).toBe(1);
+        settleLate();
+        expect(await late).toEqual(['refused one']);
+        expect(log.kept).toBe(0);
+    });
+});

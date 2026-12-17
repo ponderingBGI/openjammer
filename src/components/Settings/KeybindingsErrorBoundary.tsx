@@ -6,6 +6,7 @@
  */
 
 import { Component, type ReactNode } from 'react';
+import { Button } from '@openjammer/oj-ui';
 
 interface Props {
     children: ReactNode;
@@ -40,12 +41,11 @@ export class KeybindingsErrorBoundary extends Component<Props, State> {
                 <div className="keybindings-error">
                     <h4>Something went wrong</h4>
                     <p>
-                        An error occurred while rendering the keybindings panel.
-                        This may have been caused by invalid keybinding data.
+                        The keys panel failed, likely from bad key data.
                     </p>
-                    <button onClick={this.handleReset}>
+                    <Button variant="primary" onClick={this.handleReset}>
                         Try Again
-                    </button>
+                    </Button>
                 </div>
             );
         }

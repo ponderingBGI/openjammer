@@ -24,6 +24,7 @@ import type { NodeType, PortDefinition, Position } from '../engine/types';
 import type { ParamDecl } from '../engine/manifest';
 import type { WorkflowPlan } from './plan';
 import type { Verb } from '../song/verbs';
+import type { TimelineOp } from '../song/ops';
 import type { Severity } from '@openjammer/oj-protocol';
 
 // ============================================================================
@@ -78,6 +79,8 @@ export const AGENT_TOOL_NAMES = [
     'remove_connection',
     'author_dsp_node',
     'author_code_node',
+    // On the core, in the desktop app: a node written in kind.sig (`coreTools.ts`).
+    'write_node',
     'get_graph',
     'list_node_types',
     'find_nodes',
@@ -94,6 +97,7 @@ export const AGENT_TOOL_NAMES = [
     'update_settings',
     'describe_arrangement',
     'edit_timeline',
+    'export_song',
 ] as const;
 
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number];
@@ -114,6 +118,8 @@ export interface AddNodeArgs {
     parentId?: string | null;
     /** Optional initial `data` overrides merged over the definition defaults. */
     initialData?: Record<string, unknown>;
+    /** On the core only: the new node's id, so later calls of one batch can wire it. */
+    id?: string;
 }
 
 /** Arguments for `remove_node`. */
@@ -291,6 +297,8 @@ export interface GetDiagnosticsArgs {
 export interface GetSignalArgs {
     /** The canvas node id to probe. */
     nodeId: string;
+    /** On the core only: the number output to read (else the node's level, or the meters of the audio.out it reaches). */
+    port?: string;
 }
 
 /** A node's output level above which we call it "producing sound" (below = silent). */
@@ -342,7 +350,7 @@ export interface SettingsPatch {
     outputDeviceId?: string | null;
     /** Selected input device id, or null for the system default. */
     inputDeviceId?: string | null;
-    /** UI theme id (e.g. 'cream' | 'cyberpunk' | 'midnight'). */
+    /** UI theme id ('light' | 'dark'). */
     themeId?: string;
     /** Default note velocity, 0..1. */
     defaultVelocity?: number;
@@ -350,8 +358,9 @@ export interface SettingsPatch {
 
 /**
  * Arguments for the READ tool `describe_arrangement`: none. Returns a readable
- * summary of the current SONG TIMELINE — tracks (by stable id), clips, notes (count +
- * pitch range), sections, tempo, and automation, all at bar.beat. SIDE-EFFECT-FREE.
+ * summary of the current SONG TIMELINE — tracks (by stable id), clips, capped
+ * addressable note details, sections, tempo, and automation, all at bar.beat.
+ * SIDE-EFFECT-FREE.
  * The agent calls it to GROUND itself in the arrangement before editing it (the same
  * "read the canvas first" discipline `get_graph` serves for the node graph).
  */
@@ -366,7 +375,32 @@ export type DescribeArrangementArgs = Record<string, never>;
  */
 export interface EditTimelineArgs {
     /** The reversible timeline edits to apply, in order, as one undoable step. */
-    verbs: Verb[];
+    verbs?: Verb[];
+    /** Higher-level operations shared byte-for-byte with the arrangement surface. */
+    ops?: TimelineOp[];
+}
+
+/** Native-only arrangement bounce. Its fields mirror the Tauri BounceSpec contract. */
+export interface ExportSongArgs {
+    outPath: string;
+    sampleRate: 44_100 | 48_000 | 88_200 | 96_000;
+    bitDepth: '16' | '24' | '32f';
+    format: 'wav' | 'flac';
+    tail: { mode: 'auto' } | { mode: 'fixed'; seconds: number };
+}
+
+/**
+ * Arguments for `write_node` (on the core, in the desktop app): a node written
+ * as a small program. `name` makes the kind `made.<name>`; `ports` is its
+ * `kind.oj` (one port a line), `source` its `kind.sig`, or its `kind.rs` with
+ * `language: 'rust'`.
+ */
+export interface WriteNodeArgs {
+    name: string;
+    ports: string;
+    source: string;
+    /** `'sig'` when not given. */
+    language?: 'sig' | 'rust';
 }
 
 /** Discriminated union of every concrete tool call an agent may emit. */
@@ -378,6 +412,7 @@ export type AgentToolCall =
     | { name: 'remove_connection'; args: RemoveConnectionArgs }
     | { name: 'author_dsp_node'; args: AuthorDspNodeArgs }
     | { name: 'author_code_node'; args: AuthorCodeNodeArgs }
+    | { name: 'write_node'; args: WriteNodeArgs }
     | { name: 'get_graph'; args: GetGraphArgs }
     | { name: 'list_node_types'; args: ListNodeTypesArgs }
     | { name: 'find_nodes'; args: FindNodesArgs }
@@ -390,7 +425,8 @@ export type AgentToolCall =
     | { name: 'get_settings'; args: GetSettingsArgs }
     | { name: 'update_settings'; args: UpdateSettingsArgs }
     | { name: 'describe_arrangement'; args: DescribeArrangementArgs }
-    | { name: 'edit_timeline'; args: EditTimelineArgs };
+    | { name: 'edit_timeline'; args: EditTimelineArgs }
+    | { name: 'export_song'; args: ExportSongArgs };
 
 // ============================================================================
 // Streamed transcript events

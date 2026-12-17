@@ -73,9 +73,12 @@ render:
     cargo run -p ojcore-native --bin render --features demo -- "{{wav}}" 2
 
 # Real pure-Rust CLAP backend (clack, MIT). The default ojhost build is a
-# dependency-free scaffold, so this leg is the only one that exercises real hosting.
+# dependency-free scaffold, so this leg is the only one that exercises real hosting
+# in the old engine. The hosting itself is core/oj-hosting (tested by `core`);
+# ojhost's tests host its probe plugins, built in the core's workspace.
 clap-host:
     cargo clippy -p ojhost --features clap-host --all-targets -- -D warnings
+    cargo build --manifest-path core/Cargo.toml -p oj-hosting-probes
     cargo test -p ojhost --features clap-host
 
 # ── Web control plane ────────────────────────────────────────────────────────
@@ -87,6 +90,16 @@ web:
     bun run test:run
     bun run build
 
+# ── New core (core/, its own Cargo workspace) ──────────────────────────────────
+# Format, lint and test the new foundation. Its tests compile kinds to
+# WebAssembly, so the wasm32-unknown-unknown target must be installed.
+core:
+    cd core && cargo fmt --all -- --check
+    cd core && cargo clippy --workspace --all-targets -- -D warnings
+    cd core && cargo test --workspace
+    cd core && cargo clippy -p oj-hosting --all-targets -- -D warnings
+    cd core && cargo test -p oj-hosting
+
 # ── Aggregates the CI lanes call (dependency form: run in listed order) ────────
 # `test-rt` (assert_no_alloc) is a REQUIRED per-PR check, wired into the ci.yml
 # engine job's merge gate. It is kept as its own recipe (not folded into `rust`)
@@ -94,7 +107,7 @@ web:
 # command CI and lefthook can both call without re-encoding it.
 rust: fmt clippy test doctest nostd wasm render clap-host
 
-ci: rust web
+ci: rust web core
 
 # ── Local fast-feedback entry point (Layer 2) ──────────────────────────────────
 # Shells to the merged `oj` Bun CLI, which DECIDES which recipes to run

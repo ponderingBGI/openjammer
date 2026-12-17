@@ -1,0 +1,14 @@
+# Codex makes a picture on your ChatGPT plan, and says what it made. The
+# picture is kept: render again and it comes from the kept results. Change
+# `take` for another picture of the same prompt.
+# Sign in once:           codex login
+# Allow the worker once:  oj grant picture.codex examples/imagine.oj
+# Render it:              oj render examples/imagine.oj --seconds 1 --pictures .
+# Start from a picture:   wire another picture into gen.image
+
+node gen   picture.codex prompt="a small lighthouse on a rocky island at dusk, warm light in its windows, gouache" shape="wide"
+node show  picture.out
+node said  ctl.print
+
+wire gen.picture -> show.picture
+wire gen.said    -> said.text

@@ -1,9 +1,10 @@
 //! The hosted plugin as an ojcore node — "everything is a plugin".
 //!
-//! [`HostedPlugin`] is the safe Rust handle to a loaded third-party plugin.
-//! [`PluginHostNode`] wraps it as an [`ojcore::DspInstance`] so the engine drives
-//! a VST3/CLAP/AU plugin through the exact same `activate / process / set_param /
-//! note_on / note_off` surface as a built-in node. [`PluginHostLoader`] is the
+//! [`HostedPlugin`] (from `oj-hosting`) is the safe Rust handle to a loaded
+//! third-party plugin. [`PluginHostNode`] wraps it as an [`ojcore::DspInstance`]
+//! so the engine drives a VST3/CLAP/AU plugin through the exact same
+//! `activate / process / set_param / note_on / note_off` surface as a built-in
+//! node. [`PluginHostLoader`] is the
 //! [`ojcore::PluginLoader`] registered under manifest id `host.plugin`, lowering
 //! to [`ojproto::PrimitiveKind::PluginHost`].
 //!
@@ -12,14 +13,13 @@
 //! after [`DspInstance::activate`].
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use ojcore::{DspInstance, ParamDecl, PluginLoader, PluginManifest, PortDecl, ProcessCtx};
-use ojcore::{DspKind, ExtId, StateSave, UiKind};
+use ojcore::{DspKind, ExtId, LatencyExt, StateSave, TailExt, UiKind};
 use ojproto::PrimitiveKind;
 
-use crate::backend::{self, HostedBackend};
-use crate::descriptor::PluginDescriptor;
-use crate::error::HostError;
+use oj_hosting::{HostedPlugin, PluginDescriptor};
 
 /// Historical/base hosted-plugin id prefix. Concrete hosted plugins register
 /// under `host.plugin.<format>.<hash>` so multiple scanned plugins coexist in the
@@ -45,63 +45,6 @@ fn fnv1a32_hex(bytes: &[u8]) -> String {
     format!("{hash:08x}")
 }
 
-/// A loaded, processable third-party plugin. The safe wrapper over a
-/// backend-specific [`HostedBackend`]. Construct via [`HostedPlugin::load`].
-pub struct HostedPlugin {
-    backend: Box<dyn HostedBackend>,
-    descriptor: PluginDescriptor,
-}
-
-/// A native top-level editor window for a hosted plugin. This is control/UI-rate
-/// only and intentionally separate from the audio-thread DSP instance.
-pub struct PluginEditor {
-    backend: Box<dyn backend::EditorBackend>,
-}
-
-impl PluginEditor {
-    pub fn open(desc: &PluginDescriptor) -> Result<Self, HostError> {
-        Ok(Self {
-            backend: backend::open_editor(desc)?,
-        })
-    }
-
-    pub fn focus(&mut self) {
-        self.backend.focus();
-    }
-
-    pub fn close(&mut self) {
-        self.backend.close();
-    }
-}
-
-impl HostedPlugin {
-    /// Load and activate the plugin described by `desc` at `sample_rate` /
-    /// `max_block`. Returns [`HostError::Unavailable`] in the scaffold build (no
-    /// hosting backend compiled in).
-    pub fn load(
-        desc: &PluginDescriptor,
-        sample_rate: f32,
-        max_block: usize,
-    ) -> Result<Self, HostError> {
-        let backend = backend::open(desc, sample_rate, max_block)?;
-        Ok(Self {
-            backend,
-            descriptor: desc.clone(),
-        })
-    }
-
-    /// The static descriptor this plugin was loaded from.
-    pub fn descriptor(&self) -> &PluginDescriptor {
-        &self.descriptor
-    }
-
-    /// The plugin's reported processing latency in samples (for PDC). Valid
-    /// after load (which activates the backend).
-    pub fn latency_samples(&self) -> u32 {
-        self.backend.latency_samples()
-    }
-}
-
 /// An [`ojcore::DspInstance`] backed by a hosted third-party plugin.
 ///
 /// The engine activates this with the run's sample rate + block size, then calls
@@ -109,19 +52,28 @@ impl HostedPlugin {
 /// all scratch at load/activate, so `process` is allocation-free.
 pub struct PluginHostNode {
     plugin: HostedPlugin,
+    latency: LatencyExt,
+    tail: TailExt,
     /// Latched `true` once the plugin faults (a segfault caught at the foreign-code
     /// boundary). From then on `process` runs a dry passthrough and never re-enters
     /// the plugin — the crash latch (mirrors `ojwasm`'s `bypassed`). Cleared only by
     /// a fresh `instantiate` on the next off-RT graph swap.
     faulted: bool,
+    /// The host-boundary OutputGuard had to scrub or clamp foreign audio.
+    output_faulted: bool,
 }
 
 impl PluginHostNode {
     /// Wrap an already-loaded [`HostedPlugin`] as a DSP node.
     pub fn new(plugin: HostedPlugin) -> Self {
+        let latency = LatencyExt::new(plugin.latency_samples());
+        let tail = TailExt::new(plugin.tail_samples());
         Self {
             plugin,
+            latency,
+            tail,
             faulted: false,
+            output_faulted: false,
         }
     }
 
@@ -140,7 +92,17 @@ impl PluginHostNode {
 
 impl DspInstance for PluginHostNode {
     fn activate(&mut self, sample_rate: f32, max_block: usize) {
-        self.plugin.backend.activate(sample_rate, max_block);
+        self.plugin.activate(sample_rate, max_block);
+        self.latency = LatencyExt::new(self.plugin.latency_samples());
+        self.tail = TailExt::new(self.plugin.tail_samples());
+    }
+
+    fn start_processing(&mut self) {
+        self.plugin.start_processing();
+    }
+
+    fn stop_processing(&mut self) {
+        self.plugin.stop_processing();
     }
 
     fn process(&mut self, ctx: &mut ProcessCtx<'_, '_>) {
@@ -157,28 +119,41 @@ impl DspInstance for PluginHostNode {
         // glitch. We never re-enter the plugin this session (latch-and-quarantine).
         let faulted = self
             .plugin
-            .backend
             .process_guarded(ctx.inputs, ctx.outputs, ctx.nframes);
         if faulted {
             self.faulted = true;
             dry_passthrough(ctx);
+        } else {
+            // The guard lives here, at the last point foreign samples exist
+            // before joining the graph. NaN/Inf and denormals become zero;
+            // excessive finite output is hard-clamped to +/-4 headroom.
+            for output in ctx.outputs.iter_mut() {
+                let n = ctx.nframes.min(output.len());
+                if ojcore::sanitize(&mut output[..n]).non_finite {
+                    self.output_faulted = true;
+                }
+            }
         }
     }
 
     fn set_param(&mut self, id: u16, value: f32) {
-        self.plugin.backend.set_param(id, value);
+        self.plugin.set_param(id, value);
     }
 
     fn note_on(&mut self, note: u8, vel: u8) {
-        self.plugin.backend.note_on(note, vel);
+        self.plugin.note_on(note, vel);
     }
 
     fn note_off(&mut self, note: u8) {
-        self.plugin.backend.note_off(note);
+        self.plugin.note_off(note);
     }
 
     fn runtime_degraded(&self) -> bool {
         self.faulted
+    }
+
+    fn runtime_fault(&self) -> Option<ojproto::FaultKind> {
+        self.output_faulted.then_some(ojproto::FaultKind::NonFinite)
     }
 
     /// Provide the `oj.state` capability (save half): a caller downcasts the
@@ -186,7 +161,9 @@ impl DspInstance for PluginHostNode {
     /// node keeps providing it (its last good state is still the backend's).
     fn extension(&self, id: ExtId) -> Option<&dyn core::any::Any> {
         match id {
+            ExtId::Latency => Some(&self.latency),
             ExtId::State => Some(self),
+            ExtId::Tail => Some(&self.tail),
             _ => None,
         }
     }
@@ -194,17 +171,17 @@ impl DspInstance for PluginHostNode {
     /// Restore half of `oj.state`: push a prior session's blob into the plugin at
     /// construction (off-RT), so a reloaded project comes up exactly as left.
     fn restore_state(&mut self, blob: &[u8]) {
-        self.plugin.backend.restore_state(blob);
+        self.plugin.restore_state(blob);
     }
 
     fn deactivate(&mut self) {
-        self.plugin.backend.deactivate();
+        self.plugin.deactivate();
     }
 }
 
 impl StateSave for PluginHostNode {
     fn save(&self) -> Vec<u8> {
-        self.plugin.backend.save_state()
+        self.plugin.save_state()
     }
 }
 
@@ -218,7 +195,7 @@ impl StateSave for PluginHostNode {
 ///
 /// `instantiate` loads the real plugin off the RT thread. If loading fails (no
 /// backend in the scaffold build, or a bad plugin), it falls back to a silent
-/// [`PassthroughNode`] so the graph still compiles and runs — the engine never
+/// an internal passthrough node so the graph still compiles and runs — the engine never
 /// panics on a missing plugin.
 pub struct PluginHostLoader {
     manifest: PluginManifest,
@@ -236,6 +213,9 @@ impl PluginHostLoader {
         let params: Vec<ParamDecl> = if descriptor.params.is_empty() {
             (0..descriptor.param_count.min(u16::MAX as u32) as u16)
                 .map(|i| ParamDecl {
+                    module: String::new(),
+                    unit: String::new(),
+                    flags: 0,
                     id: i,
                     name: alloc_param_name(i),
                     min: 0.0,
@@ -250,6 +230,9 @@ impl PluginHostLoader {
                 .take(u16::MAX as usize)
                 .enumerate()
                 .map(|(i, p)| ParamDecl {
+                    module: p.module.clone(),
+                    unit: p.unit.clone(),
+                    flags: p.flags,
                     id: i as u16,
                     name: p.name.clone(),
                     min: p.min as f32,
@@ -307,7 +290,12 @@ impl PluginLoader for PluginHostLoader {
     }
 
     fn instantiate(&self, sample_rate: f32, max_block: usize) -> Box<dyn DspInstance> {
-        match HostedPlugin::load(&self.descriptor, sample_rate, max_block) {
+        match HostedPlugin::load_with_activation_timeout(
+            &self.descriptor,
+            sample_rate,
+            max_block,
+            Duration::from_millis(500),
+        ) {
             Ok(plugin) => Box::new(PluginHostNode::new(plugin)),
             Err(e) => {
                 if let Ok(mut slot) = self.last_error.lock() {
@@ -367,7 +355,7 @@ impl DspInstance for PassthroughNode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::descriptor::{PluginFormat, PortCounts};
+    use oj_hosting::{HostedBackend, PluginFormat, PortCounts};
 
     fn sample_desc(params: u32) -> PluginDescriptor {
         PluginDescriptor {
@@ -377,13 +365,19 @@ mod tests {
             path: "/plugins/AcmeSynth.clap".into(),
             format: PluginFormat::Clap,
             is_instrument: true,
+            features: vec!["instrument".into()],
+            has_gui: false,
             ports: PortCounts {
                 audio_in: 0,
                 audio_out: 2,
             },
+            audio_ports: Vec::new(),
+            port_configs: Vec::new(),
+            note_ports: PortCounts::default(),
             param_count: params,
             params: Vec::new(),
             latency_samples: 128,
+            identity: String::new(),
         }
     }
 
@@ -457,17 +451,6 @@ mod tests {
         assert_eq!(out, input);
     }
 
-    #[test]
-    fn hosted_plugin_load_is_unavailable_in_scaffold() {
-        // Gated load behind the real backend; in the scaffold this returns
-        // Unavailable rather than instantiating anything.
-        #[cfg(not(any(feature = "clap-host", feature = "juce")))]
-        {
-            let res = HostedPlugin::load(&sample_desc(0), 48_000.0, 64);
-            assert!(matches!(res, Err(HostError::Unavailable)));
-        }
-    }
-
     /// A backend that reports a guarded-process FAULT starting at its `fault_at`-th
     /// `process_guarded` call, standing in for a real crashing plugin so the crash
     /// latch is provable in the device-free sandbox. (The real-segfault path — the
@@ -527,13 +510,13 @@ mod tests {
         // The node hosts a backend that faults on its 2nd block. The fault must
         // latch the node to a dry passthrough — the app and the rest of the graph
         // keep running, and no garbage escapes ("a held note beats a glitch").
-        let plugin = HostedPlugin {
-            backend: Box::new(FaultingBackend {
+        let plugin = HostedPlugin::from_backend(
+            Box::new(FaultingBackend {
                 calls: 0,
                 fault_at: 2,
             }),
-            descriptor: sample_desc(0),
-        };
+            sample_desc(0),
+        );
         let mut node = PluginHostNode::new(plugin);
         node.activate(48_000.0, 64);
 
@@ -608,12 +591,12 @@ mod tests {
     #[test]
     fn hosted_plugin_provides_the_oj_state_save_restore_seam() {
         // SAVE via the engine's path: extension(State) -> downcast -> StateSave::save.
-        let node = PluginHostNode::new(HostedPlugin {
-            backend: Box::new(StatefulBackend {
+        let node = PluginHostNode::new(HostedPlugin::from_backend(
+            Box::new(StatefulBackend {
                 blob: vec![9, 8, 7],
             }),
-            descriptor: sample_desc(0),
-        });
+            sample_desc(0),
+        ));
         let any = node
             .extension(ExtId::State)
             .expect("a hosted plugin provides oj.state");
@@ -621,16 +604,18 @@ mod tests {
             .downcast_ref::<PluginHostNode>()
             .expect("downcasts to the node");
         assert_eq!(StateSave::save(saver), vec![9, 8, 7]);
-        assert!(
-            node.extension(ExtId::Latency).is_none(),
-            "only oj.state is provided (not yet-unwired capabilities)"
+        assert_eq!(
+            node.extension(ExtId::Latency)
+                .and_then(|ext| ext.downcast_ref::<LatencyExt>())
+                .map(LatencyExt::latency_samples),
+            Some(0)
         );
 
         // RESTORE into a fresh node via the &mut seam (what compile applies at load).
-        let mut fresh = PluginHostNode::new(HostedPlugin {
-            backend: Box::new(StatefulBackend { blob: Vec::new() }),
-            descriptor: sample_desc(0),
-        });
+        let mut fresh = PluginHostNode::new(HostedPlugin::from_backend(
+            Box::new(StatefulBackend { blob: Vec::new() }),
+            sample_desc(0),
+        ));
         fresh.restore_state(&[1, 2, 3]);
         let restored = fresh.extension(ExtId::State).unwrap();
         assert_eq!(

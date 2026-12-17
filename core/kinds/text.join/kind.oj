@@ -1,0 +1,5 @@
+kind text.join
+in  a       value text
+in  b       value text
+in  between value text default=" "
+out text    value text

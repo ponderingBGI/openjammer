@@ -1,0 +1,280 @@
+/* Live panels of core kinds: a piano, the voices sounding, a sample well. */
+
+.core-play {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    width: 272px;
+}
+
+.core-play__bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+}
+
+/* Its number key: a keycap, tinted while its mode is the one on. */
+.core-play__mode.is-on {
+    background: color-mix(in srgb, var(--accent-primary) 18%, var(--bg-node));
+    border-color: var(--accent-primary);
+}
+
+.core-play__state {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.core-play__note {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+}
+
+.core-play__note--problem {
+    color: var(--warning-ink);
+}
+
+/* Fifteen white keys across the panel; a black key sits over the gap after
+   the white key before it. */
+.core-piano {
+    --core-piano-white: calc(272px / 15);
+    position: relative;
+    height: 72px;
+    touch-action: none;
+}
+
+.core-piano .core-piano__key {
+    position: absolute;
+    top: 0;
+    left: calc(var(--core-piano-at) * var(--core-piano-white));
+    width: var(--core-piano-white);
+    height: 72px;
+    min-width: 0;
+    padding: 0;
+}
+
+.core-piano .core-piano__key.oj-key-tile--black {
+    z-index: 1;
+    width: calc(var(--core-piano-white) * 0.6);
+    height: 44px;
+}
+
+/* The tile's own socket is the old face's patch point; here the piano only plays. */
+.core-piano .oj-key-tile__port {
+    display: none;
+}
+
+.core-voices {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+}
+
+.core-voices__count {
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+}
+
+.core-sample {
+    width: 208px;
+}
+
+/* The length stands clear of the end handle's bar and grip at 1. */
+.core-sample .oj-waveform-view__duration {
+    right: calc(var(--space-xs) + 10px);
+}
+
+/* Cropped: no word on the trace (nothing may sit over a crop handle). The
+   washed-out ends show it, and the length, which is then the cropped one,
+   becomes an accent-tinted pill. */
+.core-sample__clip--cropped .oj-waveform-view__duration {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--accent-primary) 18%, var(--bg-node));
+    box-shadow: inset 0 0 0 1px var(--accent-primary);
+    border-radius: var(--radius-pill);
+}
+
+.core-sample__replace.oj-btn {
+    width: 100%;
+    margin-top: var(--space-xs);
+}
+
+.core-sample__progress,
+.core-sample__problem {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+}
+
+.core-sample__problem {
+    color: var(--warning-ink);
+}
+
+/* audio.voice: the family by name over the voices sounding. */
+.core-voice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+}
+
+/* audio.in: the old Microphone card's meter and route (MicrophoneNode.css),
+   the device being the engine's one input. */
+.core-input {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    min-width: 0;
+}
+
+/* audio.recorder: the old Recorder card (RecorderNode.css); a take is dragged out. */
+.core-recorder,
+.core-looper,
+.core-plugin {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    min-width: 0;
+}
+
+.core-recorder.recorder-node {
+    gap: var(--space-sm);
+    min-width: 0;
+}
+
+.core-recorder__take.oj-list-row {
+    cursor: grab;
+}
+
+/* audio.looper: how far round the loop is. */
+.core-looper__ring {
+    flex: 1 1 auto;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: linear-gradient(to right, var(--text-secondary) calc(var(--core-looper-at) * 100%), var(--border-subtle) 0);
+}
+
+/* Its layers, oldest first as the kind numbers them, each with its mute.
+   A muted layer is a tinted row with its name dimmed, and its mute shows
+   the muted speaker in the danger ink, as the old Looper card did. */
+.core-looper__layers {
+    gap: 3px;
+    max-height: 216px;
+}
+
+.core-looper__layer.oj-list-row {
+    gap: var(--space-xs);
+    padding: 2px var(--space-xs);
+    cursor: default;
+}
+
+.core-looper__layer .oj-list-row__body {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-sm);
+    min-width: 0;
+}
+
+.core-looper__name {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-primary);
+    white-space: nowrap;
+}
+
+.core-looper__from {
+    overflow: hidden;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.core-looper__layer.is-muted,
+.core-looper__layer.is-muted:hover {
+    background: color-mix(in oklab, var(--accent-danger) 10%, var(--bg-tertiary));
+}
+
+/* On the tinted row the muted ink would fall under 4.5:1 (about 4.1 light,
+   4.0 dark); the secondary ink holds 5.3 and 5.5. */
+.core-looper__layer.is-empty .core-looper__name {
+    color: var(--text-muted);
+}
+
+.core-looper__layer.is-muted .core-looper__name,
+.core-looper__layer.is-muted .core-looper__from {
+    color: var(--text-secondary);
+}
+
+.core-looper__mute[aria-pressed='true'],
+.core-looper__silence[aria-pressed='true'] {
+    color: var(--danger-ink);
+}
+
+/* The way to every missing sample at once, under the one this node lacks. */
+.core-sample__relink {
+  margin-top: var(--space-xs);
+}
+
+/* The old keyboard's three rows (a keys.in with a row wired): small keycaps in
+   the stagger of a real keyboard, Space under them. As high as the piano and a
+   little more, so the card keeps its size. */
+.core-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    touch-action: none;
+}
+
+.core-rows__row {
+    display: flex;
+    gap: 3px;
+}
+
+.core-rows__row--2 {
+    margin-left: 11px;
+}
+
+.core-rows__row--3 {
+    margin-left: 22px;
+}
+
+/* A keycap, not a pad: square corners, the letter in the middle at the
+   piano's legend size. */
+.core-rows .core-rows__key {
+    width: 22px;
+    height: 24px;
+    min-width: 0;
+    padding: 0;
+    align-items: center;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+}
+
+.core-rows .core-rows__key:not(.is-active) {
+    color: var(--text-primary);
+}
+
+.core-rows .core-rows__space {
+    width: 150px;
+    margin-left: 55px;
+    font-family: var(--font-mono);
+    font-size: var(--text-micro);
+    letter-spacing: 0.04em;
+}
+
+/* The rows play; they patch through the card's Row sockets. */
+.core-rows .oj-key-tile__port {
+    display: none;
+}

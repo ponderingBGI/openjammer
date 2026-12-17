@@ -1,0 +1,18 @@
+/* An empty card's cue: a glyph and two words, quiet, centred in its space. */
+.oj-empty-cue {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    cursor: default;
+}
+
+.oj-empty-cue__glyph {
+    font-size: var(--text-md);
+    line-height: 1;
+    color: var(--text-tertiary, var(--text-secondary));
+}

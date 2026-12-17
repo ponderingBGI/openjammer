@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import { AudioHealthPanel } from '../AudioHealthPanel';
 import { useAudioStore } from '../../../store/audioStore';
+import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 
 beforeEach(() => {
     useAudioStore.getState().setAudioContextReady(false);
@@ -87,5 +88,20 @@ describe('AudioHealthPanel', () => {
             window.removeEventListener('openjammer:toggle-settings', onToggle);
         }
         expect(toggled).toBe(true);
+    });
+
+    it('offers no AI in a page, whose engine authors no nodes', () => {
+        window.history.replaceState(null, '', '/?core=web');
+        _resetCoreModeForTests();
+        try {
+            render(<AudioHealthPanel />);
+            open();
+            expect(screen.getByRole('dialog', { name: /audio health/i })).toBeTruthy();
+            expect(screen.queryByRole('button', { name: /ask ai/i })).toBeNull();
+            expect(screen.getByRole('button', { name: /open settings/i })).toBeTruthy();
+        } finally {
+            window.history.replaceState(null, '', '/');
+            _resetCoreModeForTests();
+        }
     });
 });

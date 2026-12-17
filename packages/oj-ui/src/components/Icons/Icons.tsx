@@ -52,6 +52,18 @@ export function IconClose(props: IconProps) {
     );
 }
 
+/** Punch in: a take dropped between two range brackets. */
+export function IconPunch(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <polyline points="7 5 4 5 4 19 7 19" />
+            <polyline points="17 5 20 5 20 19 17 19" />
+            <line x1="12" y1="7" x2="12" y2="15" />
+            <polyline points="9 12 12 15 15 12" />
+        </Icon>
+    );
+}
+
 /** Disclosure chevron pointing down (an expanded/expandable region). */
 export function IconChevronDown(props: IconProps) {
     return (

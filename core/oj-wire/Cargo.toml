@@ -1,0 +1,15 @@
+[package]
+name = "oj-wire"
+description = "The real-time wire between the oj engine and a plugin host: one shared memory region per plugin node, with a block's audio, events and a wake-up."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Maps the region's file into both processes. MIT or Apache-2.0.
+memmap2 = "0.9.12"
+
+# Wakes the other side through a futex in the shared region, with no lock.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

@@ -1,0 +1,27 @@
+# A plucked line through a fuzz, a resonant filter that a slow LFO opens and
+# closes, an echo and a room. The LFO reaches the cutoff through two maths
+# nodes: times 1800, plus 300, so the filter sweeps from 300 to 2100 Hz.
+# Render it:  oj render examples/space.oj --seconds 6 --out space.wav
+
+node beat   ctl.pulse        rate=4
+node steps  note.steps       s1=45 s2=57 s3=52 s4=-1 s5=48 s6=55 s7=-1 s8=60
+node voice  audio.pluck      decay=0.3 level=0.6
+node fuzz   audio.distortion drive=0.4 level=0.5
+node lfo    ctl.lfo          rate=0.25
+node depth  ctl.multiply     b=1800
+node offset ctl.add          b=300
+node filter audio.filter     mode=0 resonance=3
+node echo   audio.delay      time=0.375 feedback=0.45 mix=0.35
+node room   audio.reverb     size=0.7 damping=0.4 mix=0.3
+node out    audio.out
+
+wire beat.tick    -> steps.step
+wire steps.notes  -> voice.notes
+wire voice.audio  -> fuzz.audio
+wire lfo.value    -> depth.a
+wire depth.value  -> offset.a
+wire offset.value -> filter.cutoff
+wire fuzz.audio   -> filter.audio
+wire filter.audio -> echo.audio
+wire echo.audio   -> room.audio
+wire room.audio   -> out.audio

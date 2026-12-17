@@ -1,0 +1,193 @@
+name: Deploy web
+
+# The site and the core for a page (`?core=web`) built from ONE commit and
+# deployed together with `vercel deploy --prebuilt`, so the engine a page
+# fetches (public/core-web, checked against its index.json) is always the one
+# built from the same sources as the page that fetches it.
+#
+# Inert until the owner adds the secret VERCEL_TOKEN: without it the `ready`
+# job says so and the deploy job is skipped, Vercel's own Git integration
+# keeps deploying as today, and that build has no public/core-web, so the
+# page shows its `No engine` pill. Nothing here reads or prints a secret
+# beyond handing it to the Vercel CLI.
+#
+# Needs (repository settings, Secrets and variables > Actions):
+#   secret   VERCEL_TOKEN        a Vercel token with access to the project
+#   VERCEL_ORG_ID, VERCEL_PROJECT_ID   as variables or secrets (from
+#            `vercel link`, .vercel/project.json: orgId and projectId)
+# Once this deploys, turn off Vercel's own deploys for these branches
+# (vercel.json `git.deploymentEnabled`, or the project's Git settings), or
+# each commit deploys twice.
+#
+# Runs after CI passed on a push to main (production) or canari (preview),
+# or by hand (preview, unless `production` is ticked on main).
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main, canari]
+  workflow_dispatch:
+    inputs:
+      production:
+        description: Deploy to production (main only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One queue per branch, whichever way the run started: an automatic run
+# (head_branch `main`) and one by hand (ref_name `main`) of the same branch
+# never deploy side by side. A queue alone does not stop a run for an older
+# commit that comes after a newer one; the deploy job checks that too.
+concurrency:
+  group: deploy-web-${{ github.event.workflow_run.head_branch || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  ready:
+    name: Ready to deploy?
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.check.outputs.deploy }}
+      sha: ${{ steps.check.outputs.sha }}
+      production: ${{ steps.check.outputs.production }}
+    steps:
+      - id: check
+        shell: bash
+        env:
+          # Only whether it is set, never its value.
+          HAS_TOKEN: ${{ secrets.VERCEL_TOKEN != '' }}
+          HAS_IDS: ${{ (vars.VERCEL_ORG_ID != '' || secrets.VERCEL_ORG_ID != '') && (vars.VERCEL_PROJECT_ID != '' || secrets.VERCEL_PROJECT_ID != '') }}
+          EVENT: ${{ github.event_name }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          WANT_PRODUCTION: ${{ inputs.production }}
+        run: |
+          skip() {
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy web skipped::$1"
+            echo "### Deploy web skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          if [ "$HAS_TOKEN" != "true" ]; then
+            skip "The secret VERCEL_TOKEN is not set, so this workflow does not deploy. Vercel's own Git integration deploys as before, without the core for a page (the page shows No engine)."
+          fi
+          if [ "$HAS_IDS" != "true" ]; then
+            skip "VERCEL_ORG_ID and VERCEL_PROJECT_ID are not both set (as variables or secrets), so this workflow does not deploy."
+          fi
+          if [ "$EVENT" = "workflow_run" ]; then
+            # Only a push to this repository whose CI passed: never a pull request, never a fork.
+            [ "$RUN_EVENT" = "push" ] || skip "CI ran for a $RUN_EVENT, not a push."
+            [ "$RUN_REPO" = "$REPO" ] || skip "CI ran for another repository."
+            [ "$RUN_CONCLUSION" = "success" ] || skip "CI did not pass on $RUN_SHA ($RUN_CONCLUSION)."
+            branch="$RUN_BRANCH"
+            sha="$RUN_SHA"
+            production=$([ "$branch" = "main" ] && echo true || echo false)
+          else
+            branch="$REF_NAME"
+            sha="$SHA"
+            # The branch main, never a tag of the same name.
+            production=$([ "$REF" = "refs/heads/main" ] && [ "$WANT_PRODUCTION" = "true" ] && echo true || echo false)
+          fi
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "production=$production" >> "$GITHUB_OUTPUT"
+          echo "Deploying $branch at $sha (production: $production)."
+
+  deploy:
+    name: Build the site and the core for a page, deploy prebuilt
+    needs: ready
+    if: needs.ready.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID || secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID || secrets.VERCEL_PROJECT_ID }}
+      VERCEL_TELEMETRY_DISABLED: '1'
+      # Pinned: the CLI that builds and uploads the site.
+      VERCEL_CLI: vercel@66.5.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.ready.outputs.sha }}
+          persist-credentials: false
+      - name: Setup web (Bun + install)
+        uses: ./.github/actions/setup-web
+      # The toolchain of rust-toolchain.toml, with the wasm32 target the
+      # engine and the kinds build for.
+      - name: Rust toolchain (rust-toolchain.toml)
+        working-directory: core
+        run: |
+          rustup toolchain install || rustup show
+          rustup target list --installed
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: core
+      - name: Stage the core for a page
+        run: bun run build:core-web
+      - name: Check the staged core against its index
+        run: bun run check:core-web
+      # The token reaches the CLI as VERCEL_TOKEN in its environment, never on a
+      # command line, where a process list would show it (Vercel CLI docs,
+      # Global Options, "Token"). Only `pull` and `deploy` are given it.
+      - name: Vercel project settings
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          TARGET: ${{ needs.ready.outputs.production == 'true' && 'production' || 'preview' }}
+        run: bunx "$VERCEL_CLI" pull --yes --environment="$TARGET"
+      # Runs the project's build (`bun run build`) here, so public/core-web
+      # staged above goes into the output with the page built from the same commit.
+      # No token: the build runs every build tool and dependency, and needs only
+      # the settings `pull` left in .vercel (checked with vercel@66.5.0: it
+      # builds with no token and no login).
+      - name: Build
+        env:
+          PROD: ${{ needs.ready.outputs.production == 'true' && '--prod' || '' }}
+        run: bunx "$VERCEL_CLI" build $PROD
+      - name: The output holds the checked core
+        run: |
+          test -f .vercel/output/static/core-web/index.json
+          cmp public/core-web/index.json .vercel/output/static/core-web/index.json
+      # A production run for a commit that is no longer main's head (CI of an
+      # older commit that finished after a newer one, a run by hand that waited
+      # behind a newer one) would put an older site over a newer one: it stops
+      # here. A rollback is Vercel's own (Instant Rollback), not this workflow.
+      - name: Still main's head?
+        id: fresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.ready.outputs.sha }}
+          PRODUCTION: ${{ needs.ready.outputs.production }}
+        run: |
+          if [ "$PRODUCTION" != "true" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          head="$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)"
+          if [ "$head" = "$SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy web skipped::$SHA is not main's head ($head) any more, so it is not deployed over it."
+            echo "### Deploy web skipped: $SHA is not main's head ($head)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Deploy prebuilt
+        if: steps.fresh.outputs.current == 'true'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          PROD: ${{ needs.ready.outputs.production == 'true' && '--prod' || '' }}
+        run: |
+          url="$(bunx "$VERCEL_CLI" deploy --prebuilt $PROD)"
+          echo "Deployed: $url"
+          echo "Deployed: $url" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,10 @@
+[package]
+name = "oj-notes"
+description = "Notes played live, the host kinds keys.in and midi.in: notes and controllers due on their frames, a midi.in's map. Run by the oj host and by the core in a page."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+oj-core = { path = "../oj-core" }

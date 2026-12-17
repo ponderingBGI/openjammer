@@ -5,6 +5,13 @@
 // owns the lowering to the render schedule; this is the authoring/display layer.
 
 import type { Arrangement } from './types';
+import { PPQ } from '@openjammer/oj-protocol';
+import {
+    buildTempoMap,
+    secondsToTick as mapSecondsToTick,
+    tickToSample,
+    tickToSeconds as mapTickToSeconds,
+} from './tempoMap';
 
 /** Resolved timing constants for an arrangement (defaults applied). */
 export interface Timebase {
@@ -17,12 +24,12 @@ export interface Timebase {
     tempoBpm: number;
 }
 
-export const DEFAULT_PPQ = 960;
+export { PPQ as DEFAULT_PPQ };
 export const DEFAULT_TIME_SIGNATURE: [number, number] = [4, 4];
 
 /** Resolve an arrangement's timebase (PPQ + time signature → ticks per beat/bar). */
 export function timebase(arr: Pick<Arrangement, 'ppq' | 'timeSignature' | 'tempoBpm'>): Timebase {
-    const ppq = arr.ppq ?? DEFAULT_PPQ;
+    const ppq = arr.ppq ?? PPQ;
     const [beatsPerBar, beatUnit] = arr.timeSignature ?? DEFAULT_TIME_SIGNATURE;
     // PPQ counts quarter notes; a beat of 1/beatUnit is (4/beatUnit) quarter notes.
     const ticksPerBeat = Math.round((ppq * 4) / beatUnit);
@@ -31,18 +38,17 @@ export function timebase(arr: Pick<Arrangement, 'ppq' | 'timeSignature' | 'tempo
 
 /** Seconds per tick at the arrangement's tempo (the same constant `conduct` uses). */
 export function secondsPerTick(arr: Pick<Arrangement, 'ppq' | 'tempoBpm'>): number {
-    const ppq = arr.ppq ?? DEFAULT_PPQ;
-    return 60 / (arr.tempoBpm * ppq);
+    return mapTickToSeconds(buildTempoMap(arr), 1);
 }
 
 /** Convert a tick to seconds at the arrangement's tempo. */
 export function tickToSeconds(arr: Pick<Arrangement, 'ppq' | 'tempoBpm'>, tick: number): number {
-    return tick * secondsPerTick(arr);
+    return mapTickToSeconds(buildTempoMap(arr), tick);
 }
 
 /** Convert seconds to a (possibly fractional) tick at the arrangement's tempo. */
 export function secondsToTick(arr: Pick<Arrangement, 'ppq' | 'tempoBpm'>, seconds: number): number {
-    return seconds / secondsPerTick(arr);
+    return mapSecondsToTick(buildTempoMap(arr), seconds);
 }
 
 /** A musical position: 1-based bar and beat plus the leftover ticks inside the beat. */
@@ -82,9 +88,7 @@ export function arrangementLengthTicks(arr: Arrangement): number {
     let last = 0;
     for (const track of arr.tracks) {
         for (const clip of track.clips) {
-            for (const n of clip.notes) {
-                last = Math.max(last, clip.startTick + n.tick + Math.max(1, n.durTick));
-            }
+            last = Math.max(last, clip.startTick + Math.max(0, clip.lengthTick));
         }
         for (const lane of track.automation ?? []) {
             for (const p of lane.points) last = Math.max(last, p.tick);
@@ -93,4 +97,18 @@ export function arrangementLengthTicks(arr: Arrangement): number {
     const tb = timebase(arr);
     // Round up to a whole bar so the ruler always ends on a bar line, min one bar.
     return Math.max(tb.ticksPerBar, Math.ceil(last / tb.ticksPerBar) * tb.ticksPerBar);
+}
+
+/**
+ * How far into its source a clip's window moves when the window's start
+ * moves `deltaTick` from `fromTick`, in the unit `sourceStart` holds: ticks
+ * for MIDI, the sound's own frames for audio (as the conductor and the core
+ * read it), through the tempo map between the two places.
+ */
+export function sourceDelta(arr: Arrangement, sourceId: string, fromTick: number, deltaTick: number): number {
+    const source = arr.sources?.[sourceId];
+    if (source?.kind !== 'audio' || deltaTick === 0) return deltaTick;
+    const map = buildTempoMap(arr);
+    const seconds = (tickToSample(map, fromTick + deltaTick) - tickToSample(map, fromTick)) / map.sample_rate;
+    return Math.round(seconds * source.sampleRate);
 }

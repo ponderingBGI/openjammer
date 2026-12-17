@@ -14,7 +14,7 @@
 
 import { EphemeralStore } from 'loro-crdt';
 import type { Value } from 'loro-crdt';
-import type { PeerPresence } from './types';
+import { PEER_COLORS, type PeerPresence } from './types';
 import { logWarn } from '../utils/log';
 
 /** Default eviction timeout: a peer that hasn't updated in 30s is dropped. */
@@ -167,11 +167,6 @@ export class PresenceManager {
 // ----------------------------------------------------------------------------
 // Helpers
 // ----------------------------------------------------------------------------
-
-const PEER_COLORS = [
-    '#ef4444', '#f97316', '#eab308', '#22c55e',
-    '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899',
-];
 
 /** Deterministically pick a stable color for a peer id. */
 export function colorForPeer(peerId: string): string {

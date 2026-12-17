@@ -1,0 +1,31 @@
+kind audio.sampler
+in  notes      event note
+in  zone1      value bytes
+in  root1      value default=-1 min=-1 max=127
+in  zone2      value bytes
+in  root2      value default=-1 min=-1 max=127
+in  zone3      value bytes
+in  root3      value default=-1 min=-1 max=127
+in  zone4      value bytes
+in  root4      value default=-1 min=-1 max=127
+in  zone5      value bytes
+in  root5      value default=-1 min=-1 max=127
+in  zone6      value bytes
+in  root6      value default=-1 min=-1 max=127
+in  zone7      value bytes
+in  root7      value default=-1 min=-1 max=127
+in  zone8      value bytes
+in  root8      value default=-1 min=-1 max=127
+in  loop       value default=0 min=0 max=1
+in  loop_start value default=0 min=0 max=1
+in  loop_end   value default=1 min=0 max=1
+in  attack     value default=0.005 min=0 max=10 unit=s
+in  decay      value default=0.08 min=0 max=10 unit=s
+in  sustain    value default=0.7 min=0 max=1
+in  release    value default=0.12 min=0 max=10 unit=s
+in  pedal      value default=0 min=0 max=1
+in  bend       value default=0 min=-1 max=1
+in  range      value default=2 min=0 max=24 unit=semitones
+in  transpose  value default=0 min=-48 max=48 unit=semitones
+in  level      value default=0.8 min=0 max=4 unit=x
+out audio      stream formats=2,1

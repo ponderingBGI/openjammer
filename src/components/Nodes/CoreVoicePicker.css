@@ -1,0 +1,120 @@
+/* The voice picker on the core (CoreVoicePicker.tsx): the name is the control,
+   as on the old Instrument card, and the list opens inside the card. */
+
+.core-voice-picker {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    min-width: 0;
+}
+
+.core-voice-picker__name {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    width: 100%;
+    min-width: 0;
+    padding: var(--space-xs) var(--space-sm);
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-sm);
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: var(--text-md);
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition: color var(--motion-fast), border-color var(--motion-fast);
+}
+
+.core-voice-picker__name:hover:not(:disabled) {
+    border-color: var(--accent-primary);
+    color: var(--accent-ink);
+}
+
+.core-voice-picker__name:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+.core-voice-picker__name:disabled {
+    cursor: default;
+    color: var(--text-secondary);
+}
+
+.core-voice-picker__label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.core-voice-picker__caret {
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+}
+
+.core-voice-picker__panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    padding: var(--space-xs);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+}
+
+.core-voice-picker__list {
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.core-voice-picker__list .oj-menu {
+    padding: 0;
+    background: none;
+    border: 0;
+    box-shadow: none;
+}
+
+.core-voice-picker__row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    width: 100%;
+    min-width: 0;
+}
+
+.core-voice-picker__row > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.core-voice-picker__hint {
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+}
+
+.core-voice-picker__item.is-current {
+    background: color-mix(in oklab, var(--accent-primary) 14%, transparent);
+}
+
+/* The tint behind the current row costs the muted hint its contrast. */
+.core-voice-picker__item.is-current .core-voice-picker__hint {
+    color: var(--text-secondary);
+}
+
+.core-voice-picker__empty,
+.core-voice-picker__foot {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    line-height: 1.35;
+    color: var(--text-muted);
+}

@@ -1,0 +1,6 @@
+kind colour.split
+in  colour value colour
+out red    value
+out green  value
+out blue   value
+out alpha  value

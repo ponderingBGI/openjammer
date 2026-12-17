@@ -22,6 +22,7 @@ interface CanvasStore {
     // Transform State
     pan: Position;
     zoom: number;
+    canvasRect: { left: number; top: number; width: number; height: number };
 
     // Interaction State
     isDragging: boolean;
@@ -43,6 +44,7 @@ interface CanvasStore {
     panBy: (delta: Position) => void;
     zoomTo: (zoom: number, center?: Position) => void;
     resetView: () => void;
+    setCanvasRect: (rect: { left: number; top: number; width: number; height: number }) => void;
 
     // Interaction Actions
     setDragging: (isDragging: boolean) => void;
@@ -67,10 +69,18 @@ const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2;
 const DEFAULT_ZOOM = 1;
 
+/**
+ * The band at the top of the canvas the floating transport pill sits in. A
+ * fresh or fitted view starts the patch below it, so the pill never covers the
+ * headers of the first row of nodes, whatever the window's width.
+ */
+export const TRANSPORT_BAND = 56;
+
 export const useCanvasStore = create<CanvasStore>((set, get) => ({
     // Initial State
-    pan: { x: 0, y: 0 },
+    pan: { x: 0, y: TRANSPORT_BAND },
     zoom: DEFAULT_ZOOM,
+    canvasRect: { left: 0, top: 0, width: 0, height: 0 },
     isDragging: false,
     isPanning: false,
     isConnecting: false,
@@ -110,7 +120,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         }
     },
 
-    resetView: () => set({ pan: { x: 0, y: 0 }, zoom: DEFAULT_ZOOM }),
+    resetView: () => set({ pan: { x: 0, y: TRANSPORT_BAND }, zoom: DEFAULT_ZOOM }),
+    setCanvasRect: (canvasRect) => set({ canvasRect }),
 
     // Interaction Actions
     setDragging: (isDragging) => set({ isDragging }),
@@ -164,18 +175,18 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
 
     // Coordinate Transforms
     screenToCanvas: (screenPos) => {
-        const { pan, zoom } = get();
+        const { pan, zoom, canvasRect } = get();
         return {
-            x: (screenPos.x - pan.x) / zoom,
-            y: (screenPos.y - pan.y) / zoom
+            x: (screenPos.x - canvasRect.left - pan.x) / zoom,
+            y: (screenPos.y - canvasRect.top - pan.y) / zoom
         };
     },
 
     canvasToScreen: (canvasPos) => {
-        const { pan, zoom } = get();
+        const { pan, zoom, canvasRect } = get();
         return {
-            x: canvasPos.x * zoom + pan.x,
-            y: canvasPos.y * zoom + pan.y
+            x: canvasPos.x * zoom + pan.x + canvasRect.left,
+            y: canvasPos.y * zoom + pan.y + canvasRect.top
         };
     },
 
@@ -185,13 +196,14 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
 
         // Calculate zoom to fit bounds
         const scaleX = viewportWidth / (bounds.width + padding * 2);
-        const scaleY = viewportHeight / (bounds.height + padding * 2);
+        const usable = Math.max(1, viewportHeight - TRANSPORT_BAND);
+        const scaleY = usable / (bounds.height + padding * 2);
         const newZoom = Math.min(Math.max(Math.min(scaleX, scaleY), MIN_ZOOM), MAX_ZOOM, 1.5);
 
         // Calculate pan to center bounds
         const newPan = {
             x: (viewportWidth / 2) - (bounds.centerX * newZoom),
-            y: (viewportHeight / 2) - (bounds.centerY * newZoom)
+            y: TRANSPORT_BAND + (usable / 2) - (bounds.centerY * newZoom)
         };
 
         set({ zoom: newZoom, pan: newPan });
