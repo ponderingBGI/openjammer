@@ -611,7 +611,7 @@ const F_TANH: u32 = 4;
 
 /// What the helpers cost, counted at their length.
 const COST_TURNS: u32 = 24;
-const COST_EXP: u32 = 34;
+const COST_EXP: u32 = 57;
 const COST_TANH: u32 = 18 + COST_EXP;
 
 /// The parameters of `oj_process`.
@@ -1981,9 +1981,14 @@ fn turns() -> Function {
 
 /// e^x: 2^(x log2 e), the whole part of the power put in the exponent of a
 /// float and the rest from a polynomial. Relative error within 3e-7.
+/// ln 2 in two parts: the first with few enough bits that n times it is
+/// exact for every n `exp` meets.
+const LN2_HI: f32 = 0.693_145_75;
+const LN2_LO: f32 = 1.428_606_8e-6;
+
 fn exp() -> Function {
-    let (x, n, p, poly) = (0, 1, 2, 3);
-    let mut func = Function::new([(3, ValType::F32)]);
+    let (x, n, p, poly, whole, half) = (0, 1, 2, 3, 4, 5);
+    let mut func = Function::new([(3, ValType::F32), (2, ValType::I32)]);
     // 2^p for p in -1/2..1/2: its Taylor series to p^6, within 2e-7.
     let terms = [
         1.540_353e-4,
@@ -1994,20 +1999,31 @@ fn exp() -> Function {
         std::f32::consts::LN_2,
         1.0,
     ];
+    // x = n ln 2 + r, with ln 2 in two parts so that r keeps its
+    // precision for a large x; then e^x = 2^n 2^p, p = r / ln 2.
     let mut code = vec![
         I::LocalGet(x),
         f(-87.0),
         I::F32Max,
-        f(88.0),
+        // ln of the largest number: from here on it is that number.
+        f(88.722_84),
         I::F32Min,
+        I::LocalTee(x),
         f(std::f32::consts::LOG2_E),
         I::F32Mul,
-        I::LocalTee(p),
         I::F32Nearest,
         I::LocalSet(n),
-        I::LocalGet(p),
+        I::LocalGet(x),
         I::LocalGet(n),
+        f(LN2_HI),
+        I::F32Mul,
         I::F32Sub,
+        I::LocalGet(n),
+        f(LN2_LO),
+        I::F32Mul,
+        I::F32Sub,
+        f(std::f32::consts::LOG2_E),
+        I::F32Mul,
         I::LocalSet(p),
         f(terms[0]),
     ];
@@ -2017,15 +2033,31 @@ fn exp() -> Function {
     code.extend([
         I::LocalSet(poly),
         I::LocalGet(poly),
-        // times 2^n, built in a float's exponent
+        // times 2^n as 2^h times 2^(n - h), h half of n, each built in a
+        // float's exponent: n reaches 128, one past what an exponent holds.
         I::LocalGet(n),
         I::I32TruncSatF32S,
+        I::LocalTee(whole),
+        I::I32Const(1),
+        I::I32ShrS,
+        I::LocalTee(half),
         I::I32Const(127),
         I::I32Add,
         I::I32Const(23),
         I::I32Shl,
         I::F32ReinterpretI32,
         I::F32Mul,
+        I::LocalGet(whole),
+        I::LocalGet(half),
+        I::I32Sub,
+        I::I32Const(127),
+        I::I32Add,
+        I::I32Const(23),
+        I::I32Shl,
+        I::F32ReinterpretI32,
+        I::F32Mul,
+        f(f32::MAX),
+        I::F32Min,
         I::End,
     ]);
     for i in &code {
@@ -2395,6 +2427,25 @@ mod tests {
             let r = at(a, b);
             assert!(r.is_finite() && r.abs() < b.abs(), "{a} % {b} = {r}");
         }
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)] // std's maths to check against, not to make sound.
+    fn exp_reaches_the_largest_number_and_stays_there() {
+        let manifest = "kind made.exp\nin x value\nout e value\n";
+        let mut exp = node(manifest, "e = exp(x)\n");
+        let mut at = |x: f32| exp.block(&[Given::Value(x)], 1)[0][0];
+        for x in [85.0f32, 88.0, 88.5, 88.7] {
+            let want = (x as f64).exp();
+            let got = at(x) as f64;
+            assert!(
+                ((got - want) / want).abs() < 2e-6,
+                "exp({x}) = {got}, not {want}"
+            );
+        }
+        assert_eq!(at(88.73), f32::MAX);
+        assert_eq!(at(1_000.0), f32::MAX);
+        assert!(at(-1_000.0) >= 0.0 && at(-1_000.0) < 1e-37);
     }
 
     #[test]
