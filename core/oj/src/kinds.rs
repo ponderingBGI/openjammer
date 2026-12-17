@@ -409,6 +409,8 @@ pub struct Found {
     frozen: bool,
     /// Whether its source is a `kind.sig`, which `oj` compiles itself.
     sig: bool,
+    /// Whether it is a written kind (see [`Found::written`]).
+    written: bool,
     /// For a plugin kind, the plugin it stands for. Such a kind has no
     /// folder of source: the host runs it.
     pub plugin: Option<crate::plugins::Plugin>,
@@ -431,6 +433,7 @@ impl Found {
             source: None,
             frozen: false,
             sig: false,
+            written: false,
             plugin: None,
         })
     }
@@ -456,11 +459,12 @@ impl Found {
         self.sig
     }
 
-    /// Whether it is a written kind: a `kind.sig` whose id starts with
-    /// `made.`, which runs only once the person allowed this version of it
-    /// (`oj grant`), as a worker does.
+    /// Whether it is a written kind: one whose id starts with `made.` and
+    /// that is built from its `kind.sig` or its `kind.rs`, which runs only
+    /// once the person allowed this version of it (`oj grant`), as a worker
+    /// does.
     pub fn written(&self) -> bool {
-        self.sig && self.spec.id.starts_with(WRITTEN_PREFIX)
+        self.written
     }
 
     /// The file its source is in: `kind.sig` or `kind.rs`.
@@ -528,8 +532,8 @@ pub(crate) struct Prebuilt {
 /// What a served engine knows of a written kind's version on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WrittenVersion {
-    /// The SHA-256 of its two texts as read: `kind.oj`, a NUL, `kind.sig`
-    /// (neither may hold a NUL). Whoever wrote them can tell this version
+    /// The SHA-256 of its two texts as read: `kind.oj`, a NUL, its
+    /// `kind.sig` or `kind.rs` (neither may hold a NUL). Whoever wrote them can tell this version
     /// from another without the prelude the grant's hash also holds.
     pub texts: [u8; 32],
     /// Why this version does not build, as [`Library::wasm`] says it.
@@ -537,7 +541,8 @@ pub struct WrittenVersion {
 }
 
 /// How the id of a written kind starts: a `kind.sig` kind has such an id,
-/// so that a kind someone wrote never takes the place of a shipped one.
+/// so that a kind someone wrote never takes the place of a shipped one, and
+/// a `kind.rs` kind with such an id is a written kind too.
 pub const WRITTEN_PREFIX: &str = "made.";
 
 /// The file in a folder of prebuilt modules that lists them.
@@ -707,6 +712,7 @@ impl Library {
                     source: None,
                     frozen: false,
                     sig: false,
+                    written: false,
                     plugin: None,
                 },
             );
@@ -755,6 +761,7 @@ impl Library {
                                     source: None,
                                     frozen: false,
                                     sig: false,
+                                    written: false,
                                     plugin: Some(plugin),
                                 };
                                 // A plugin whose file is gone is missing: a
@@ -845,7 +852,7 @@ impl Library {
         }
     }
 
-    /// The written kinds among `ids`, each with its `kind.sig` read once
+    /// The written kinds among `ids`, each with its source read once
     /// now (unless it was held already): the version whose grant is looked
     /// up is then the very text that is built and run, whatever the file
     /// holds by then. The pins and the modules built ahead of time are
@@ -1107,7 +1114,7 @@ impl Library {
         // was allowed: a module that came with its folder (a frozen one, or
         // one built ahead of time) is never taken for it, and one in the
         // cache only when this computer's record says it built it from this
-        // version. Its kind.sig is compiled again otherwise, which is quick.
+        // version. It is compiled again otherwise.
         if let (Some(module), false) = (&found.module, found.written()) {
             return Ok((module.clone(), Duration::ZERO));
         }
@@ -1427,10 +1434,14 @@ fn read(dir: &Path) -> Result<Found, String> {
     let mut inner = None;
     let sig = dir.join("kind.sig").is_file();
     if sig && dir.join("kind.rs").is_file() {
-        return Err(
-            "kind.rs and kind.sig are both here: a kind is built from one of them, so remove the other"
-                .to_string(),
-        );
+        // A written kind is allowed for the one text the person was shown.
+        let why = match spec.id.starts_with(WRITTEN_PREFIX) {
+            true => "a written kind has one source",
+            false => "a kind is built from one of them",
+        };
+        return Err(format!(
+            "kind.rs and kind.sig are both here: {why}, so remove the other"
+        ));
     }
     if sig && !spec.id.starts_with(WRITTEN_PREFIX) {
         return Err(format!(
@@ -1481,14 +1492,19 @@ fn read(dir: &Path) -> Result<Found, String> {
             None => "README.md".to_string(),
         },
     };
+    // A written kind is a program of its own, in kind.sig or kind.rs, whose
+    // id starts with made.: it runs only once this version is allowed.
+    let written = spec.id.starts_with(WRITTEN_PREFIX)
+        && spec.worker.is_empty()
+        && (body == "kind.sig" || body == "kind.rs");
     // A written kind is its two files: the desktop app writes only those
     // (`core_write_kind`), so its README is welcome but not needed.
-    let readme = (!sig).then_some("README.md");
+    let readme = (!written).then_some("README.md");
     for needed in std::iter::once(body.as_str()).chain(readme) {
         if !dir.join(needed).is_file() {
             return Err(format!(
                 "{needed} is missing (a kind is kind.oj, README.md, and kind.rs, kind.sig, a \
-                 patch.oj or its worker; a kind.sig kind may leave out README.md)"
+                 patch.oj or its worker; a written kind may leave out README.md)"
             ));
         }
     }
@@ -1501,6 +1517,7 @@ fn read(dir: &Path) -> Result<Found, String> {
         source: None,
         frozen: false,
         sig,
+        written,
         plugin: None,
     })
 }

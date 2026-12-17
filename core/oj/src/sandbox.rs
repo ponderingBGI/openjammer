@@ -90,9 +90,10 @@ const TICK: Duration = Duration::from_millis(50);
 /// time running out. Fine enough for [`WRITTEN_PATIENCE`].
 const WATCH: Duration = Duration::from_millis(5);
 
-/// Seconds one run of a node of a written kind may take: a `kind.sig` whose
-/// id starts with `made.`. Its language has no loops, so an honest program
-/// takes microseconds; a stuck one costs at most this before it is stopped.
+/// Seconds one run of a node of a written kind may take: a `kind.sig` or a
+/// `kind.rs` whose id starts with `made.`. This deadline, not the language,
+/// is what stops a slow one: a `kind.rs` may loop for ever, and the
+/// watchdog stops it here. An honest program takes microseconds.
 pub const WRITTEN_PATIENCE: f32 = 0.005;
 
 /// The watchdog's ticks a run of `seconds` may take. The first tick may be
@@ -1163,7 +1164,7 @@ impl Sandbox {
         // plan they belong to: a prepare that stops half way leaves those of
         // the plan that runs.
         let mut refusals: Vec<String> = Vec::new();
-        // The kind.sig of each written kind is read once, here: the version
+        // The source of each written kind is read once, here: the version
         // whose grant is looked up is the text that is built and run.
         let written = library.held_written(&program.kinds);
         let lib_of = |id: &str| match written.kinds.contains_key(id) {
@@ -1288,9 +1289,9 @@ impl Sandbox {
                     // is no longer allowed: it stops, as a revoke says.
                     let why = match written.wasm(id) {
                         Ok(_) => format!(
-                            "kind '{id}' was written (its kind.sig) and runs only once this \
-                             version of it is allowed. If you trust it, allow it with: oj grant \
-                             {id}"
+                            "kind '{id}' was written (its {}) and runs only once this version \
+                             of it is allowed. If you trust it, allow it with: oj grant {id}",
+                            found.body()
                         ),
                         Err(why) if self.refuse_unallowed => return Err(why),
                         Err(why) => match old.map(|k| self.loaded[k].identity) {
@@ -1574,10 +1575,10 @@ impl Sandbox {
                     let reason =
                         (!self.written_granted(&loaded.kind, &loaded.identity)).then(|| {
                             self.refusals.push(format!(
-                            "kind '{id}' was written (its kind.sig) and the version that ran is \
+                                "kind '{id}' was written and the version that ran is \
                              no longer allowed. If you trust it, allow it with: oj grant {id}",
-                            id = loaded.kind
-                        ));
+                                id = loaded.kind
+                            ));
                             self.refusals.len() - 1
                         });
                     revoked.push((k, reason));
