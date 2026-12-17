@@ -62,9 +62,16 @@ impl Place {
 
     /// Render a patch for `seconds`: its samples, one channel.
     fn render(&self, patch: &str, seconds: &str) -> Vec<f32> {
+        self.render_at(patch, seconds, "48000")
+    }
+
+    /// Render a patch for `seconds` at `rate` Hz.
+    fn render_at(&self, patch: &str, seconds: &str, rate: &str) -> Vec<f32> {
         let file = self.write("patch.oj", patch);
         let wav = self.path("out.wav");
-        let (ok, said) = self.oj(&["render", &file, "--seconds", seconds, "--out", &wav]);
+        let (ok, said) = self.oj(&[
+            "render", &file, "--seconds", seconds, "--out", &wav, "--rate", rate,
+        ]);
         assert!(ok, "{said}");
         let bytes = std::fs::read(&wav).unwrap();
         bytes[44..]
@@ -1275,6 +1282,29 @@ fn loops_and_tables_make_partials_echoes_a_wavetable_and_a_convolution() {
     let echoes = place.render(&through("made.click", "made.taps"), "0.3");
     let after: Vec<f32> = echoes[1..].iter().copied().filter(|s| *s != 0.0).collect();
     assert_eq!(after.first(), Some(&0.6), "made.taps at its defaults");
+    // Its ring holds the longest echo, 4 x 0.25 s, at 192 kHz.
+    let longest = place.render_at(
+        &through("made.click", "made.taps spacing=0.25 decay=0.5"),
+        "1.05",
+        "192000",
+    );
+    let heard: Vec<(usize, f32)> = longest
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| **s != 0.0)
+        .map(|(i, s)| (i, *s))
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            (0, 1.0),
+            (48_000, 0.5),
+            (96_000, 0.25),
+            (144_000, 0.125),
+            (192_000, 0.0625)
+        ],
+        "made.taps at 192 kHz"
+    );
 
     // A convolution of 64 taps, a lowpass at 2.4 kHz: a sine of 200 Hz
     // passes, one of 12 kHz does not.
