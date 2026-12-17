@@ -7,7 +7,7 @@
  * here (a generator) is the host's alone to add or change.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -70,6 +70,21 @@ const ENGINE_REQUESTS = [
 /** The only lines the link ever says to the engine for something the other page sent. */
 const ENGINE_SHAPES = /^(merge \S|layout merge \S|here name="|blob [0-9a-f]{64} \d+ \d+ )/;
 
+/**
+ * The relative modules `source` loads, in order: `import … from`, `export … from`,
+ * a side-effect `import './x'` and a dynamic `import('./x')`. Bare package names
+ * are left out.
+ */
+function relativeImports(source: string): string[] {
+    const found: Array<[number, string]> = [];
+    const forms = [
+        /\bfrom\s*(['"])(\.{1,2}\/[^'"]+)\1/g,
+        /\bimport\s*(['"])(\.{1,2}\/[^'"]+)\1/g,
+        /\bimport\s*\(\s*(['"])(\.{1,2}\/[^'"]+)\1\s*\)/g,
+    ];
+    for (const form of forms) for (const match of source.matchAll(form)) found.push([match.index, match[2]]);
+    return found.sort((a, b) => a[0] - b[0]).map(([, spec]) => spec);
+}
 describe('what the other page may send', () => {
     it('drops every request the engine knows, or passes it only in the link\'s own shape, written anew', () => {
         for (const line of ENGINE_REQUESTS) {
@@ -168,19 +183,40 @@ describe('what the other page may send', () => {
         expect(readPeerMessage({ kind: 'made.tone', ports, source }).ok).toBe(false);
     });
 
+    it('finds every relative module a source loads: from, side effect, re-export and dynamic import', () => {
+        const sample = [
+            "import { a } from './a';",
+            'import b, {',
+            '    c,',
+            "} from \"./b\";",
+            "import type { T } from './types';",
+            "import './sideEffect';",
+            "import\t'./tabbed'",
+            "export * from './star';",
+            "export { d as e } from '../up';",
+            "const late = await import('./late');",
+            "void import ( \"./spaced\" );",
+            "import { x } from 'react';",
+            "const lib = await import('vitest');",
+            "const text = 'nothing from here';",
+        ].join('\n');
+        expect(relativeImports(sample)).toEqual(['./a', './b', './types', './sideEffect', './tabbed', './star', '../up', './late', './spaced']);
+    });
+
     it('never reaches the desktop app: the link\'s modules import nothing that leads to its bridge', () => {
         const dir = join(__dirname, '..');
         const BRIDGE = /desktopBridge|desktopEngine|__TAURI__|core_write_kind|core_allow_written|writeKindFromApp|allowWrittenFromApp|tauriBridge/;
-        // Every module the link loads, through its relative imports.
+        // Every module the link loads, through all its relative imports.
         const seen = new Set<string>();
         const visit = (file: string) => {
             if (seen.has(file)) return;
             seen.add(file);
             const source = readFileSync(file, 'utf8');
             expect(source, file).not.toMatch(BRIDGE);
-            for (const [, spec] of source.matchAll(/^\s*(?:import|export)[^'"]*?from\s+['"](\.[^'"]+)['"]/gm)) {
+            for (const spec of relativeImports(source)) {
                 const base = join(file, '..', spec);
-                const found = [`${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].find((f) => existsSync(f));
+                const found = [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')].find((f) => existsSync(f) && statSync(f).isFile());
+                expect(found, `${file} imports ${spec}`).toBeDefined();
                 if (found) visit(found);
             }
         };

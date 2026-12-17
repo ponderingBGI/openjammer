@@ -85,8 +85,20 @@ export function allowWrittenFromApp(bridge: DesktopBridge | null = tauriBridge()
  * app chooses the folder (`<patch folder>/kinds/<kind>/`); the page names no
  * path. Resolves once both files are written, and allows nothing: the engine
  * reads the kind by itself, says a compile error as its `problem` line, and
- * runs it only once this version is allowed. Rejects with one plain sentence
- * when nothing was written. Null outside the desktop app.
+ * runs it only once this version is allowed. One write at a time: a second
+ * waits for the first. Null outside the desktop app.
+ *
+ * Rejects with one plain sentence. What is then on disk:
+ * - `kind.oj could not be written: …`: the new `kind.sig` beside the old
+ *   `kind.oj` (in a new folder, the new `kind.sig` alone, not yet a kind to
+ *   the engine). That pair runs only if the person allowed that exact
+ *   version before; writing both again puts it right.
+ * - any other sentence: nothing changed. Old files are as they were, and a
+ *   `kinds` or `kinds/<kind>` folder this write made is taken away again
+ *   (only while empty, so never with another's file in it).
+ * - either way, when taking something away fails too: a leftover
+ *   `.kind.*.part` file in the kind's folder (the next write ignores it), or
+ *   the empty folder this write made.
  */
 export type WriteKind = (kind: string, ports: string, source: string) => Promise<void>;
 
