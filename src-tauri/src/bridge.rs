@@ -195,7 +195,10 @@ mod tests {
     #[test]
     fn a_song_export_is_waited_for_as_long_as_the_agent_waits() {
         let none = serde_json::json!({});
-        assert_eq!(answer_deadline("export_song", &none), Duration::from_secs(3_600));
+        assert_eq!(
+            answer_deadline("export_song", &none),
+            Duration::from_secs(3_600)
+        );
         assert_eq!(answer_deadline("get_graph", &none), Duration::from_secs(30));
         assert_eq!(answer_deadline("", &none), Duration::from_secs(30));
     }
@@ -204,11 +207,17 @@ mod tests {
     fn a_rust_write_node_is_waited_for_through_the_install_and_its_build() {
         let rust = serde_json::json!({ "name": "lp", "language": "rust" });
         // The page waits 10 min for the install and 45 s for the build; the Pi extension 11.5 min.
-        assert_eq!(answer_deadline("write_node", &rust), Duration::from_secs(660));
+        assert_eq!(
+            answer_deadline("write_node", &rust),
+            Duration::from_secs(660)
+        );
         assert!(Duration::from_secs(600 + 45) < answer_deadline("write_node", &rust));
         assert!(answer_deadline("write_node", &rust) < Duration::from_secs(11 * 60 + 30));
         // Other writes, and other tools with the same argument, keep theirs.
-        for sig in [serde_json::json!({ "name": "lp" }), serde_json::json!({ "language": "sig" })] {
+        for sig in [
+            serde_json::json!({ "name": "lp" }),
+            serde_json::json!({ "language": "sig" }),
+        ] {
             assert_eq!(answer_deadline("write_node", &sig), Duration::from_secs(30));
         }
         assert_eq!(answer_deadline("add_node", &rust), Duration::from_secs(30));
