@@ -930,13 +930,26 @@ impl<'a> Gen<'a> {
         }
         self.check_cost(end)?;
         let body = std::mem::take(&mut self.code);
+        // The run for no frames, before time starts, gives the number
+        // outputs their values: the program runs once as for a first
+        // sample, with every store left out, so no state moves on and no
+        // stream is written.
+        let dry = body.iter().flat_map(|i| match i {
+            I::F32Store(_) | I::I32Store(_) => vec![I::Drop, I::Drop],
+            other => vec![other.clone()],
+        });
         let mut code = prologue;
         code.extend([
-            I::Block(BlockType::Empty),
             I::LocalGet(P_FRAMES),
             I::I32Const(0),
             I::I32LeS,
-            I::BrIf(0),
+            I::If(BlockType::Empty),
+            I::I32Const(0),
+            I::LocalSet(self.off),
+        ]);
+        code.extend(dry);
+        code.extend([
+            I::Else,
             I::Loop(BlockType::Empty),
             I::LocalGet(frame),
             I::I32Const(2),
@@ -2166,6 +2179,27 @@ mod tests {
         (0..n)
             .map(|i| (i as f32 * 0.013).fract() - 0.5 + if i % 7 < 3 { 0.25 } else { -0.25 })
             .collect()
+    }
+
+    #[test]
+    fn a_run_for_no_frames_gives_the_numbers_and_moves_nothing_on() {
+        // A number only: a clock's rate, say, read before its first tick.
+        let mut rate = node("kind made.rate\nout v value\n", "v = 1000\n");
+        assert_eq!(rate.block(&[], 0), vec![vec![1000.0]]);
+        // A count and a sound: the run for no frames gives the count of a
+        // first sample, and the first real sample is still the first.
+        let m = "kind made.count\nin audio stream\nout audio stream\nout n value\n";
+        let mut count = node(m, "let c = prev(c) + 1\naudio = audio * 0 + c\nn = c\n");
+        let sound = Given::Stream(vec![9.0; 4]);
+        let data = count.memory.data_mut(&mut count.store);
+        let out = count.layout.ports[1];
+        data[out..out + 4].copy_from_slice(&(-1.0f32).to_le_bytes());
+        assert_eq!(count.block(std::slice::from_ref(&sound), 0)[1], vec![1.0]);
+        let data = count.memory.data(&count.store);
+        let written = f32::from_le_bytes(data[out..out + 4].try_into().unwrap());
+        assert_eq!(written, -1.0, "no stream is written for no frames");
+        let ran = count.block(&[sound], 3);
+        assert_eq!(ran, vec![vec![1.0, 2.0, 3.0], vec![3.0]]);
     }
 
     #[test]
