@@ -9,7 +9,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -25,11 +25,29 @@ const EXAMPLES = [...EXTENSION.matchAll(/\{ what: '([^']+)', name: '([^']+)', po
     source: m[4]!.replace(/\\n/g, '\n'),
 }));
 
+/** The Rust example, as the extension writes it: one line, `{ rust, name, ports, source }` in single quotes. */
+const RUST = (() => {
+    const m = /const WRITE_NODE_RUST_EXAMPLE = \{ rust: '([^']+)', name: '([^']+)', ports: '([^']*)', source: '([^']*)' \};/.exec(EXTENSION);
+    return m ? { what: m[1]!, name: m[2]!, ports: m[3]!.replace(/\\n/g, '\n'), source: m[4]!.replace(/\\n/g, '\n') } : null;
+})();
+
+/** Whether `rustc` here builds for wasm32, as `oj` needs for a `kind.rs`. */
+const WASM32 = (() => {
+    const run = spawnSync('rustc', ['--print', 'target-libdir', '--target', 'wasm32-unknown-unknown'], { encoding: 'utf8' });
+    return run.status === 0 && run.stdout.trim() !== '' && existsSync(run.stdout.trim());
+})();
+
 describe('write_node\'s examples', () => {
     it('are there, and the description gives every one', () => {
         expect(EXAMPLES.map((e) => e.what)).toEqual(['an effect', 'an instrument', 'a loop']);
         expect(EXTENSION).toContain('...WRITE_NODE_EXAMPLES.map(');
         expect(EXTENSION).toContain('description: WRITE_NODE_DESCRIPTION,');
+    });
+
+    it('has one Rust example, a lowpass, which the description gives with language "rust"', () => {
+        expect(RUST).toMatchObject({ what: 'a lowpass', name: 'lp' });
+        expect(RUST!.source).toContain('pub fn process(state: &mut State, p: &Ports)');
+        expect(EXTENSION).toContain('Example, ${WRITE_NODE_RUST_EXAMPLE.rust}: language "rust"');
     });
 });
 
@@ -79,4 +97,33 @@ describe.skipIf(skipWithoutOj())('write_node\'s examples on the real oj', () => 
             expect(rendered.said).not.toMatch(/peak 0\.000\b/);
         }, 120_000);
     }
+
+    // Needs a Rust compiler for wasm32 too, as the app installs one.
+    it.skipIf(!WASM32)('the Rust lowpass (made.lp) builds and plays once allowed, lower than what it is given', () => {
+        const id = `made.${RUST!.name}`;
+        const folder = join(dir, 'rust');
+        mkdirSync(join(folder, 'kinds', id), { recursive: true });
+        writeFileSync(join(folder, 'kinds', id, 'kind.oj'), `kind ${id}\n${RUST!.ports}\n`);
+        writeFileSync(join(folder, 'kinds', id, 'kind.rs'), `${RUST!.source}\n`);
+        const patch = join(folder, 'patch.oj');
+        const play = (cutoff: number) => {
+            writeFileSync(patch, ['node s audio.sine freq=4000 level=0.5', `node x ${id} cutoff=${cutoff}`, 'node out audio.out', 'wire s.audio -> x.audio', 'wire x.audio -> out.audio', ''].join('\n'));
+            const rendered = oj(['render', patch, '--seconds', '0.2', '--out', join(folder, 'out.wav')]);
+            expect(rendered.ok, rendered.said).toBe(true);
+            return Number(/peak (\d\.\d{3})/.exec(rendered.said)?.[1]);
+        };
+        // A written kind.rs waits for its grant too.
+        writeFileSync(patch, `node x ${id}\nnode out audio.out\nwire x.audio -> out.audio\n`);
+        const refused = oj(['render', patch, '--seconds', '0.1', '--out', join(folder, 'out.wav')]);
+        expect(refused.ok, refused.said).toBe(false);
+        expect(refused.said).toContain(`oj grant ${id}`);
+        const granted = oj(['grant', id, patch]);
+        expect(granted.ok, granted.said).toBe(true);
+        // The grant is for the kind's version: the patch around it may change.
+        const open = play(20000);
+        const low = play(100);
+        expect(open).toBeGreaterThan(0.3);
+        expect(low).toBeGreaterThan(0);
+        expect(low).toBeLessThan(open / 4);
+    }, 120_000);
 });

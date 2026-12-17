@@ -206,7 +206,7 @@ describe('the desktop switch and bridge', () => {
         const ports = 'kind made.tone\nout audio stream\n';
         const source = 'audio = sine(440) * 0.5\n';
         await expect(writeKindFromApp(bridge)!('made.tone', ports, source)).resolves.toBeNull();
-        expect(invoke).toHaveBeenLastCalledWith('core_write_kind', { kind: 'made.tone', ports, source });
+        expect(invoke).toHaveBeenLastCalledWith('core_write_kind', { kind: 'made.tone', ports, source, language: 'sig' });
         expect(await allowWrittenFromApp(bridge)!('made.tone')).toBe('no');
         expect(invoke).toHaveBeenLastCalledWith('core_allow_written', { kind: 'made.tone' });
         // The app's refusal reaches the page as its sentence.

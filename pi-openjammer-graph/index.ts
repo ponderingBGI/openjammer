@@ -81,7 +81,7 @@ async function forward(name: string, args: JsonObject, callId?: string): Promise
 
         timeout = setTimeout(() => {
             fail(new Error(`tool "${name}" timed out waiting for OpenJammer host bridge`));
-        }, name === 'export_song' ? 3_600_000 : 10_000);
+        }, bridgeWait(name, args));
 
         sock.setEncoding('utf8');
         let buf = '';
@@ -111,6 +111,19 @@ async function forward(name: string, args: JsonObject, callId?: string): Promise
         });
         sock.on('error', fail);
     });
+}
+
+/**
+ * How long a tool's answer is waited for. `write_node` in Rust may first wait
+ * for the Rust install (10 min at most, `RUST_INSTALL_WAIT_MS` in
+ * `src/core/coreRust.ts`) and then for a build (45 s, `RUST_WRITE_VERDICT_MS`
+ * in `src/ai/coreTools.ts`): the page answers within both, and the app's host
+ * waits 11 min for it (`answer_deadline` in `src-tauri/src/bridge.rs`).
+ */
+function bridgeWait(name: string, args: JsonObject): number {
+    if (name === 'export_song') return 3_600_000;
+    if (name === 'write_node' && args.language === 'rust') return 11 * 60_000 + 30_000;
+    return 10_000;
 }
 
 function toolResultText(data: unknown): string {
@@ -162,6 +175,14 @@ const WRITE_NODE_EXAMPLES = [
 ];
 
 /**
+ * The Rust example `write_node`'s description gives: the one-pole lowpass of
+ * `core/kinds/audio.lowpass`. It compiles and plays with the real `oj` and a
+ * Rust compiler (`writeNodeExamples.integration.test.ts` reads it from here):
+ * keep it on one line, in this shape.
+ */
+const WRITE_NODE_RUST_EXAMPLE = { rust: 'a lowpass', name: 'lp', ports: 'in audio stream\nin cutoff value default=1000 min=20 max=20000 unit=Hz\nout audio stream fail=bypass', source: 'pub struct State { last: f32 }\n\npub fn process(state: &mut State, p: &Ports) {\n    let w = 6.2831855 * p.value(IN_CUTOFF) / p.sample_rate;\n    let k = w / (1.0 + w);\n    for (out, x) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {\n        state.last += k * (x - state.last);\n        *out = state.last;\n    }\n}' };
+
+/**
  * What the model learns of `write_node`: the facts of `kind.sig` from
  * `core/SKILL.md` and `core/README.md` ("A kind written in kind.sig"), short.
  */
@@ -174,6 +195,9 @@ const WRITE_NODE_DESCRIPTION = [
     'No functions of your own; at most 64 KiB, 6000 steps a sample (each loop pass counted), 4096 loop passes a sample, expressions 200 deep (split with let), 10 s of delay in all; delay reaches at most its longest, 1 s unless said.',
     'The answer is the compiler\'s error ("kind.sig line L, column C: why"): fix it and call again, at most four times, then tell the person. Or "Written. It plays once the person allows it." with one node of it placed (none when the patch has one). Never allow it yourself: the person presses Allow on the node. Calling again with the same name writes a new version, which asks again.',
     ...WRITE_NODE_EXAMPLES.map((e) => `Example, ${e.what}: name "${e.name}", ports ${JSON.stringify(e.ports)}, source ${JSON.stringify(e.source)}.`),
+    'language "rust": only when kind.sig cannot do it. source is then its kind.rs: one file of Rust with no crates, no std (no I/O, files, network, clock, allocation or f32::sin; use sine(turns), root(x), abs(x)), no mod, include!, env! or asm. It defines pub struct State (all zero bytes at first, one per node) and pub fn process(state: &mut State, p: &Ports), run once a block. Ports by the constants IN_<NAME> and OUT_<NAME>: p.input(IN_X) and p.output(OUT_X) are a stream\'s f32 samples (p.frames of them), p.value(IN_X) and p.set(OUT_X, v) a number, p.sample_rate; p.events(IN_X), p.emit(OUT_X, Event::note_on(frame, key, velocity)), key_hz(key), smoothing(seconds, sample_rate). A run may take 5 ms, a build 30 s.',
+    'The first Rust call may ask the person to install Rust (about 700 MB, minutes; the call waits). After a no the answer says Rust is not installed: write kind.sig then and do not ask again. Where the compiler is confined (Linux: no network, writes only its build folder) a Rust node is built before Allow and errors come back as for kind.sig; elsewhere it is not fenced in, is built only once the person allows it, and the answer says so. A kind keeps its language: to change it, use another name.',
+    `Example, ${WRITE_NODE_RUST_EXAMPLE.rust}: language "rust", name "${WRITE_NODE_RUST_EXAMPLE.name}", ports ${JSON.stringify(WRITE_NODE_RUST_EXAMPLE.ports)}, source ${JSON.stringify(WRITE_NODE_RUST_EXAMPLE.source)}.`,
 ].join('\n');
 
 /**
@@ -348,11 +372,12 @@ export default function register(pi: ExtensionAPI): void {
         name: 'write_node',
         label: 'Write OpenJammer Node',
         description: WRITE_NODE_DESCRIPTION,
-        promptSnippet: 'Write a new OpenJammer node as a small kind.sig program when no kind can do the job (desktop app, core)',
+        promptSnippet: 'Write a new OpenJammer node as a small kind.sig program (or kind.rs Rust) when no kind can do the job (desktop app, core)',
         parameters: Type.Object({
             name: Type.String({ description: 'The kind is made.<name>: letters, digits, _, - and ., e.g. wobble.' }),
             ports: Type.String({ description: 'Its kind.oj: one port a line, e.g. "in audio stream\nout audio stream fail=bypass".' }),
-            source: Type.String({ description: 'Its kind.sig: the program, run once a sample.' }),
+            source: Type.String({ description: 'Its kind.sig (the program, run once a sample), or its kind.rs with language "rust".' }),
+            language: Type.Optional(Type.Union([Type.Literal('sig'), Type.Literal('rust')], { description: '"sig" (the default) or "rust".' })),
         }),
     });
 

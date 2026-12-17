@@ -1328,3 +1328,21 @@ button.command-bar-ai-thinking:focus-visible {
         animation: none;
     }
 }
+
+/* The Rust install the assistant waits for: one info pill whose tint fills
+   left to right as it goes (no dots, no sentence). */
+.command-bar-rust.oj-status-pill {
+    align-self: flex-start;
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    padding: 3px 10px;
+    background:
+        linear-gradient(to right,
+            color-mix(in oklab, var(--audio-ink) 12%, transparent) var(--rust-done, 0%),
+            color-mix(in oklab, var(--audio-ink) 4%, transparent) var(--rust-done, 0%));
+}
+
+.command-bar-rust__percent {
+    margin-left: 0.4em;
+    font-variant-numeric: tabular-nums;
+}

@@ -122,7 +122,7 @@ fn handle_conn(stream: TcpStream, inner: Arc<BridgeInner>, app: AppHandle) {
         serde_json::json!({ "reqId": req_id, "name": name, "args": args }),
     );
 
-    let resp = match rx.recv_timeout(answer_deadline(name)) {
+    let resp = match rx.recv_timeout(answer_deadline(name, &args)) {
         Ok(v) => v,
         Err(_) => {
             inner
@@ -139,12 +139,17 @@ fn handle_conn(stream: TcpStream, inner: Arc<BridgeInner>, app: AppHandle) {
 /// How long the host waits for the page to answer a tool call. A song export
 /// renders the whole song before it answers (on the core too, where the engine
 /// renders it), so it gets the hour the Pi extension waits for it
-/// (`pi-openjammer-graph/index.ts`); every other tool answers within seconds.
-fn answer_deadline(name: &str) -> Duration {
-    if name == "export_song" {
-        Duration::from_secs(3_600)
-    } else {
-        Duration::from_secs(30)
+/// (`pi-openjammer-graph/index.ts`). A `write_node` in Rust may first wait for
+/// the Rust install (10 min at most) and then for its build (45 s): it gets 11
+/// min, within the 11.5 min the Pi extension waits for it. Every other tool
+/// answers within seconds.
+fn answer_deadline(name: &str, args: &serde_json::Value) -> Duration {
+    match name {
+        "export_song" => Duration::from_secs(3_600),
+        "write_node" if args.get("language").and_then(|v| v.as_str()) == Some("rust") => {
+            Duration::from_secs(11 * 60)
+        }
+        _ => Duration::from_secs(30),
     }
 }
 
@@ -189,8 +194,32 @@ mod tests {
 
     #[test]
     fn a_song_export_is_waited_for_as_long_as_the_agent_waits() {
-        assert_eq!(answer_deadline("export_song"), Duration::from_secs(3_600));
-        assert_eq!(answer_deadline("get_graph"), Duration::from_secs(30));
-        assert_eq!(answer_deadline(""), Duration::from_secs(30));
+        let none = serde_json::json!({});
+        assert_eq!(
+            answer_deadline("export_song", &none),
+            Duration::from_secs(3_600)
+        );
+        assert_eq!(answer_deadline("get_graph", &none), Duration::from_secs(30));
+        assert_eq!(answer_deadline("", &none), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_rust_write_node_is_waited_for_through_the_install_and_its_build() {
+        let rust = serde_json::json!({ "name": "lp", "language": "rust" });
+        // The page waits 10 min for the install and 45 s for the build; the Pi extension 11.5 min.
+        assert_eq!(
+            answer_deadline("write_node", &rust),
+            Duration::from_secs(660)
+        );
+        assert!(Duration::from_secs(600 + 45) < answer_deadline("write_node", &rust));
+        assert!(answer_deadline("write_node", &rust) < Duration::from_secs(11 * 60 + 30));
+        // Other writes, and other tools with the same argument, keep theirs.
+        for sig in [
+            serde_json::json!({ "name": "lp" }),
+            serde_json::json!({ "language": "sig" }),
+        ] {
+            assert_eq!(answer_deadline("write_node", &sig), Duration::from_secs(30));
+        }
+        assert_eq!(answer_deadline("add_node", &rust), Duration::from_secs(30));
     }
 }

@@ -392,12 +392,15 @@ export interface ExportSongArgs {
 /**
  * Arguments for `write_node` (on the core, in the desktop app): a node written
  * as a small program. `name` makes the kind `made.<name>`; `ports` is its
- * `kind.oj` (one port a line), `source` its `kind.sig`.
+ * `kind.oj` (one port a line), `source` its `kind.sig`, or its `kind.rs` with
+ * `language: 'rust'`.
  */
 export interface WriteNodeArgs {
     name: string;
     ports: string;
     source: string;
+    /** `'sig'` when not given. */
+    language?: 'sig' | 'rust';
 }
 
 /** Discriminated union of every concrete tool call an agent may emit. */

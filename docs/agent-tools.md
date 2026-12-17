@@ -78,7 +78,7 @@ signal reaches a speaker) before a single node is created.
 ### DSP-node authoring
 
 - **author_code_node** — author a brand-new DSP node from Faust source — PREFER reusing/stitching existing nodes first. On desktop this compiles the source to a .wasm + a validated manifest and registers a first-class node with its real params; in the browser the source is stored. Reversible by deleting the node.
-- **write_node** — On the core, in the desktop app: write a brand-new node as a small kind.sig program (`name`, `ports` as its kind.oj, `source` as its kind.sig) when no kind can do the job. Answers with the compiler's error, or places one node of it, which plays once the person allows it on the node.
+- **write_node** — On the core, in the desktop app: write a brand-new node as a small kind.sig program (`name`, `ports` as its kind.oj, `source` as its kind.sig) when no kind can do the job; with `language: "rust"` the source is a kind.rs, and Rust is installed first once the person says yes. Answers with the compiler's error, or places one node of it, which plays once the person allows it on the node.
 
 ### Reads / introspection (side-effect-free)
 
@@ -255,6 +255,21 @@ answered by the run of its own call. What changes shape:
   - or "Written. It plays once the person allows it.", and one node of the
     kind is placed where `add_node` places one, in one step of undo
     (`Agent: add made.<name>`); none when the patch has one already.
+
+  With `language: "rust"` the source is a `kind.rs` (one file with the
+  prelude, no crates, no standard library; the description gives the ABI and
+  a one-pole lowpass). First the tool makes sure the app has Rust: if not, it
+  asks through the assistant's guarded install (`core_rust_install`: the
+  app's own dialog; a no is remembered, and then the answer is a plain
+  "Rust is not installed ... write it in kind.sig"). It waits for an install
+  at most 10 minutes, while one tinted pill on the assistant's message shows
+  how far it is, then writes with `language: "rust"` and waits up to 45 s for
+  the build's verdict (the Pi extension waits 11.5 minutes for such a call).
+  Where the compiler is not fenced in (`confined` false: macOS, Windows) the
+  engine builds a written `kind.rs` only after Allow, so the answer is
+  "Written. It is built once the person allows it; ...". A kind keeps its
+  language: the app refuses to write a `kind.sig` kind as Rust, or the other
+  way round.
 
   The tool never allows anything: a written kind runs only once the person
   presses Allow on its node and says yes in the system's dialog, for that

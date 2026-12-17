@@ -1,5 +1,5 @@
 /**
- * A node of a written kind (`made.<name>`, its program in `kind.sig`) on the
+ * A node of a written kind (`made.<name>`, its program in `kind.sig`, or Rust in `kind.rs`) on the
  * canvas, and any core node stopped at run time. Show, don't tell: the face
  * is drawn as usual, and one tinted pill in the header says the one thing
  * that matters now (`CoreNodePill`):
@@ -16,7 +16,7 @@
  *   memory limit, a trap), for every kind but a plugin, which has its own.
  *
  * With a written node selected, E shows its source in place of the face
- * (`CoreWrittenSource`): its ports as chips, its `kind.sig` to edit, the
+ * (`CoreWrittenSource`): its ports as chips, its source to edit, the
  * compiler's error under its line. Ctrl+Enter (Cmd+Enter) saves through the
  * app (`writeKindFromApp`); Q leaves. The page names no path.
  */
@@ -198,7 +198,7 @@ export function CoreWrittenSource({ node, kind }: { node: GraphNode; kind: Kind 
         const turn = beginWrite(kind.id);
         // The version written, as the engine's kinds answer names it (none where the page cannot hash).
         const texts = textsHash(text.ports, draft).catch(() => undefined);
-        write(kind.id, text.ports, draft).then(async () => {
+        write(kind.id, text.ports, draft, text.language).then(async () => {
             // What was said of the version before no longer holds; the engine says the new one's (and may have already).
             wroteKind(kind.id, turn, nodesOf(kind.id), await texts);
             setText({ ...text, source: draft });

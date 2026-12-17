@@ -301,6 +301,21 @@ impl Stop {
     }
 }
 
+/// Start the install's thread. A test can make it fail
+/// ([`tests::FAIL_START`]), as a system out of threads does.
+fn start_install(run: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    // The tests are Unix's only, and so is their switch.
+    #[cfg(all(test, unix))]
+    if tests::FAIL_START.with(|f| f.get()) {
+        drop(run);
+        return Err(std::io::Error::other("no thread for it"));
+    }
+    std::thread::Builder::new()
+        .name("oj-rust-install".into())
+        .spawn(run)
+        .map(drop)
+}
+
 const CANCELLED: &str = "the install was cancelled";
 
 /// An install under way.
@@ -542,16 +557,20 @@ impl Rust {
         }
         self.told();
         let me = self.clone();
-        let started = std::thread::Builder::new()
-            .name("oj-rust-install".into())
-            .spawn(move || {
-                me.install(&stop);
-                // Held until the install has ended, renew included.
-                drop(held);
-            });
+        // The lock is shared with the thread, so that when the thread cannot
+        // be started (and its closure is dropped with its share) this call
+        // still holds it through that install's cleanup.
+        let held = Arc::new(Mutex::new(Some(held)));
+        let in_thread = held.clone();
+        let started = start_install(move || {
+            me.install(&stop);
+            // Held until the install has ended, renew included.
+            drop(in_thread.lock().unwrap_or_else(|p| p.into_inner()).take());
+        });
         if let Err(e) = started {
             self.finish(Err(format!("cannot start the install: {e}")));
         }
+        drop(held);
         Ok(RustSaid::Yes)
     }
 
@@ -1155,6 +1174,11 @@ pub(crate) mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::time::Instant;
 
+    thread_local! {
+        /// Whether [`start_install`] fails on this thread.
+        pub(crate) static FAIL_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
     /// What the stand-in server answers for a path: status line, extra
     /// headers, body.
     type Route = (String, String, String, Vec<u8>);
@@ -1710,6 +1734,58 @@ echo "info: installing component 'rustc'" >&2
         assert!(at.told.lock().unwrap().iter().all(|s| !s.confined));
         std::fs::remove_dir_all(&at.dir).unwrap();
         std::fs::remove_dir_all(&log_dir).unwrap();
+    }
+
+    /// The install's thread cannot be started: the install fails with that
+    /// sentence, and the lock every copy of the app takes is still held while
+    /// that install is cleaned up and the page is told, then let go.
+    #[test]
+    fn an_install_whose_thread_cannot_start_keeps_the_lock_through_its_cleanup() {
+        let _turn = turn();
+        let held_when_told = Arc::new(Mutex::new(Vec::new()));
+        let dir = super::super::process::tests::scratch("rust-no-thread");
+        let data = dir.join("data");
+        let (seen, lock) = (held_when_told.clone(), data.join(LOCK));
+        let rust = Rust::for_tests(
+            data.clone(),
+            dir.join("config"),
+            true,
+            Source::local(1),
+            Arc::new(move |shown: &RustShown| {
+                // Another copy of the app tries the lock as each state is told.
+                let file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(false)
+                    .open(&lock)
+                    .unwrap();
+                let held = matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+                seen.lock().unwrap().push((shown.state.clone(), held));
+            }),
+            Arc::new(|| {}),
+        );
+        // A half install a run before left behind: this one's cleanup takes it.
+        std::fs::create_dir_all(data.join(INSTALLING).join("tmp")).unwrap();
+        FAIL_START.with(|f| f.set(true));
+        let said = rust.begin(false, &answer(true), Duration::ZERO);
+        FAIL_START.with(|f| f.set(false));
+        assert_eq!(said, Ok(RustSaid::Yes));
+        let failed = RustState::Failed {
+            sentence: "cannot start the install: no thread for it".into(),
+        };
+        assert_eq!(rust.state(), failed);
+        assert_eq!(
+            held_when_told.lock().unwrap().as_slice(),
+            [
+                (RustState::Installing { fraction: 0.0 }, true),
+                (failed, true),
+            ],
+            "the lock is held until the failed install was cleaned up and told"
+        );
+        assert!(!data.join(INSTALLING).exists());
+        // And let go afterwards.
+        assert!(rust.hold().unwrap().is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A second copy of the app, on the same folders: its cleanup at launch

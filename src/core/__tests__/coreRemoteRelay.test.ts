@@ -153,6 +153,7 @@ describe('what the other page may send', () => {
     it('never passes on a written kind\'s write, read or allow: a remote person never writes, reads its source, authors or grants here', () => {
         const ports = 'kind made.tone\nout audio stream\n';
         const source = 'audio = sine(440) * 0.5';
+        const rust = 'pub struct State; pub fn process(_: &mut State, _: &Ports) {}';
         for (const line of [
             'kind write made.tone',
             `kind write made.tone ${source}`,
@@ -161,6 +162,15 @@ describe('what the other page may send', () => {
             'write made.tone',
             `core_write_kind made.tone`,
             JSON.stringify({ cmd: 'core_write_kind', kind: 'made.tone', ports, source }),
+            // A Rust kind's write, and the Rust install it may ask for.
+            JSON.stringify({ cmd: 'core_write_kind', kind: 'made.lp', ports, source: rust, language: 'rust' }),
+            `kind write made.lp ${rust}`,
+            'kind write made.lp --rust',
+            'core_rust_install',
+            JSON.stringify({ cmd: 'core_rust_install' }),
+            JSON.stringify({ cmd: 'core_rust_install_from_settings' }),
+            JSON.stringify({ cmd: 'core_rust_remove' }),
+            'install rust',
             'core_allow_written made.tone',
             JSON.stringify({ cmd: 'core_allow_written', kind: 'made.tone' }),
             'core_read_kind made.tone',
@@ -187,6 +197,9 @@ describe('what the other page may send', () => {
         expect(readPeerMessage({ cmd: 'core_write_kind', kind: 'made.tone', ports, source }).ok).toBe(false);
         expect(readPeerMessage({ kind: 'made.tone', ports, source }).ok).toBe(false);
         expect(readPeerMessage({ cmd: 'core_read_kind', kind: 'made.tone' }).ok).toBe(false);
+        expect(readPeerMessage({ cmd: 'core_write_kind', kind: 'made.lp', ports, source: rust, language: 'rust' }).ok).toBe(false);
+        expect(readPeerMessage({ kind: 'made.lp', ports, source: rust, language: 'rust' }).ok).toBe(false);
+        expect(readPeerMessage({ cmd: 'core_rust_install' }).ok).toBe(false);
     });
 
     it('finds every relative module a source loads: from, side effect, re-export and dynamic import', () => {
@@ -211,7 +224,7 @@ describe('what the other page may send', () => {
 
     it('never reaches the desktop app: the link\'s modules import nothing that leads to its bridge', () => {
         const dir = join(__dirname, '..');
-        const BRIDGE = /desktopBridge|desktopEngine|__TAURI__|core_write_kind|core_allow_written|core_read_kind|writeKindFromApp|allowWrittenFromApp|readKindFromApp|tauriBridge|coreWritten|core_rust_|installRust|removeRust|cancelRust/;
+        const BRIDGE = /desktopBridge|desktopEngine|__TAURI__|core_write_kind|core_allow_written|core_read_kind|writeKindFromApp|allowWrittenFromApp|readKindFromApp|tauriBridge|coreWritten|core_rust_|installRust|removeRust|cancelRust|coreRust|ensureRust|rustWait/;
         // Every module the link loads, through all its relative imports.
         const seen = new Set<string>();
         const visit = (file: string) => {

@@ -109,7 +109,8 @@ export const TOOL_CATALOGUE: readonly ToolDescriptor[] = [
         name: 'write_node',
         description:
             'On the core, in the desktop app: write a brand-new node as a small kind.sig program ' +
-            '(`name`, `ports` as its kind.oj, `source` as its kind.sig) when no kind can do the job. ' +
+            '(`name`, `ports` as its kind.oj, `source` as its kind.sig) when no kind can do the job; ' +
+            'with `language: "rust"` the source is a kind.rs, and Rust is installed first once the person says yes. ' +
             'Answers with the compiler\'s error, or places one node of it, which plays once the person allows it on the node.',
     },
     {
