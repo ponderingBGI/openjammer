@@ -455,6 +455,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         useGraphStore.getState().nodes.get(from.nodeId)?.ports.find((port) => port.id === from.portId)?.direction === 'input');
     const outputOnFace = (portId: string) => wireFromInput || hasConnection(portId) || outputShownAtRest(coreKind?.id, portId);
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && outputOnFace(p.id));
+    // The outputs the old app bundled (a keyboard's rows), picked up as one from a handle under the sockets.
+    const cableParts = coreKind ? coreParts()?.cables : undefined;
+    const bundled = cableParts && coreKind ? cableParts.bundleOutputs(coreKind) : [];
+    const bundleHandle = cableParts && bundled.length > 1
+        ? <cableParts.BundleHandle key=":bundle" nodeId={node.id} outputs={bundled} kind={cableParts.bundleColour(coreKind, bundled)} />
+        : null;
 
     // M5: resolve the DISPLAY definition — prefers the OPEN dynamic plugin (set via
     // node.pluginId) so an AI-authored node shows its own name; falls back to the
@@ -710,7 +716,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 agentPending={isAgentPending}
                 headerProps={{ onMouseDown: handleHeaderMouseDown }}
                 inputs={inputPorts.map((port) => renderPort(port, 'input'))}
-                outputs={outputPorts.map((port) => renderPort(port, 'output'))}
+                outputs={bundleHandle ? [...outputPorts.map((port) => renderPort(port, 'output')), bundleHandle] : outputPorts.map((port) => renderPort(port, 'output'))}
             >
                 {renderNodeContent()}
             </NodeShell>
