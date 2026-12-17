@@ -60,11 +60,15 @@ function childrenOf(pid: number): number[] {
  */
 async function endDriver(browser: TauriWebDriver, driver: ReturnType<typeof Bun.spawn> | null) {
     const apps = driver ? childrenOf(driver.pid).flatMap(childrenOf) : [];
-    await browser.quit();
-    await until('the app to close with its session', () => (apps.some(alive) ? undefined : true), 10_000);
-    if (driver) {
-        driver.kill();
-        await driver.exited;
+    try {
+        await browser.quit();
+        await until('the app to close with its session', () => (apps.some(alive) ? undefined : true), 10_000);
+    } finally {
+        // Also when the app did not close: the driver never outlives the test.
+        if (driver) {
+            driver.kill();
+            await driver.exited;
+        }
     }
 }
 
@@ -83,8 +87,11 @@ let driver: ReturnType<typeof Bun.spawn> | null = null;
 const browser = new TauriWebDriver();
 
 afterAll(async () => {
-    await endDriver(browser, driver);
-    if (dir) await rm(dir, { recursive: true, force: true });
+    try {
+        await endDriver(browser, driver);
+    } finally {
+        if (dir) await rm(dir, { recursive: true, force: true });
+    }
 });
 
 // Under OJ_REQUIRED=1 (CI's "App on the core" job), an enabled run without a
@@ -200,4 +207,26 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
             await rm(home, { recursive: true, force: true });
         }
     }, 360_000);
+});
+
+// Needs no app: a stand-in driver whose "app" (its child's child) never closes.
+describe.skipIf(process.platform !== 'linux')('ending the driver', () => {
+    test('kills and reaps the driver even when the app does not close', async () => {
+        const stand = Bun.spawn(['sh', '-c', 'sh -c "sleep 60 & wait" & wait'], { stdout: 'ignore', stderr: 'ignore' });
+        const apps = await until('the stand-in app', () => {
+            const found = childrenOf(stand.pid).flatMap(childrenOf);
+            return found.length ? found : undefined;
+        }, 5_000);
+        try {
+            const ended = await endDriver(new TauriWebDriver(), stand).then(() => 'closed', (e: Error) => e.message);
+            expect(ended).toBe('timed out waiting for the app to close with its session');
+            expect(alive(stand.pid)).toBe(false);
+            expect(stand.exitCode ?? stand.signalCode).not.toBeNull();
+        } finally {
+            stand.kill();
+            for (const app of apps) {
+                try { process.kill(app, 'SIGKILL'); } catch { /* gone */ }
+            }
+        }
+    }, 30_000);
 });
