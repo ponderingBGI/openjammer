@@ -131,8 +131,9 @@ export function readKindFromApp(bridge: DesktopBridge | null = tauriBridge()): R
  * The Rust compiler the app installs in its own folder, for nodes the
  * assistant writes in Rust (`RustState` in `src-tauri/src/core_engine/rust.rs`).
  * `failed` says the last install's sentence; nothing of it is left on disk.
- * `confined`: whether the engine fences in the compiler on this system (Linux);
- * on macOS and Windows it does not yet, and the install dialog says so.
+ * `confined`: whether the engine fences in the compiler on this system, as the
+ * engine itself says (a Linux kernel that can enforce its limits); elsewhere
+ * it does not yet, and the install dialog says so.
  */
 export type RustState = (
     | { state: 'absent' }
@@ -191,10 +192,17 @@ export function installRustFromSettings(bridge: DesktopBridge | null = tauriBrid
     return bridge.invoke<RustSaid>('core_rust_install_from_settings');
 }
 
-/** Stop the install under way; the app removes what it made. */
-export function cancelRustInstall(bridge: DesktopBridge | null = tauriBridge()): Promise<void> {
+/**
+ * What came of a cancel: `cancelled` (it is never put in place, and what it
+ * made is removed), `too-late` (it is being put in place already and ends
+ * installed; Remove takes it away) or `nothing` (no install runs).
+ */
+export type RustCancel = 'cancelled' | 'too-late' | 'nothing';
+
+/** Stop the install under way; the app removes what it made, unless it is too late. */
+export function cancelRustInstall(bridge: DesktopBridge | null = tauriBridge()): Promise<RustCancel> {
     if (!bridge) return Promise.reject(new Error('Rust is installed this way in the desktop app only'));
-    return bridge.invoke<void>('core_rust_cancel');
+    return bridge.invoke<RustCancel>('core_rust_cancel');
 }
 
 /** Remove the app's Rust, once the person confirmed it in the system's dialog. For Settings. */

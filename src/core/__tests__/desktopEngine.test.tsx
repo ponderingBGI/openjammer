@@ -284,7 +284,7 @@ describe('what the screen says about the app’s engine', () => {
             core_rust_install: 'declined',
             core_rust_install_from_settings: 'yes',
             core_rust_remove: 'no',
-            core_rust_cancel: null,
+            core_rust_cancel: 'too-late',
         };
         const invoke = vi.fn(async (command: string, _args?: Record<string, unknown>) => answers[command]);
         let heard: ((state: RustState) => void) | null = null;
@@ -303,7 +303,7 @@ describe('what the screen says about the app’s engine', () => {
         expect(invoke).toHaveBeenLastCalledWith('core_rust_install');
         expect(await installRustFromSettings(bridge)).toBe('yes');
         expect(invoke).toHaveBeenLastCalledWith('core_rust_install_from_settings');
-        await cancelRustInstall(bridge);
+        expect(await cancelRustInstall(bridge)).toBe('too-late');
         expect(invoke).toHaveBeenLastCalledWith('core_rust_cancel');
         expect(await removeRustFromApp(bridge)).toBe('no');
         expect(invoke).toHaveBeenLastCalledWith('core_rust_remove');
