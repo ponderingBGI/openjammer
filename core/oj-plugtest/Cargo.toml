@@ -11,7 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # The plugin side of clack, a CLAP binding in pure Rust (MIT OR Apache-2.0).
-clack-plugin = "0.1.1"
+clack-plugin = "0.2.0"
 clack-extensions = { version = "0.1.1", features = ["clack-plugin", "audio-ports", "gui", "note-ports", "params", "state", "latency", "timer"] }
 # dlopen of libX11 for the editor window, found when the editor opens.
 [target.'cfg(unix)'.dependencies]
