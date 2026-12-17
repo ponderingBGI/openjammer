@@ -119,22 +119,49 @@ impl CoreState {
     }
 
     /// Start the engine again with the compiler as it is now (installed or
-    /// removed). An engine not started yet starts with it anyway.
+    /// removed). An engine not started yet starts with it anyway. The
+    /// compiler is looked up while the supervisor is held, and sent before it
+    /// is let go: of an install's renew and a removal's, the one that looked
+    /// last reaches the engine last.
     fn renew(&self) {
         let Some(files) = &self.files else {
             return;
         };
-        let env = spec(
-            files,
-            PathBuf::new(),
-            self.device.clone(),
-            self.audio.clone(),
-            self.rustc(),
-        )
-        .env;
-        if let Some(supervisor) = self.supervisor().as_ref() {
+        let held = self.supervisor();
+        if let Some(supervisor) = held.as_ref() {
+            let env = spec(
+                files,
+                PathBuf::new(),
+                self.device.clone(),
+                self.audio.clone(),
+                self.rustc(),
+            )
+            .env;
             supervisor.renew(env);
         }
+    }
+
+    /// Whether a take is being recorded or a transport rolls, as the engine
+    /// says in its `audio` line: a restart for the compiler waits for that.
+    /// An engine that is not running, or cannot say, is not waited for.
+    fn taking(&self) -> bool {
+        match self.status().status {
+            EngineStatus::Running { patch, .. } => audio::ask(Path::new(&patch), "audio")
+                .and_then(|lines| audio::in_use(&lines))
+                .is_ok_and(|now| now.recording > 0 || now.rolling > 0),
+            _ => false,
+        }
+    }
+
+    /// [`CoreState::renew`] now, unless a take is being recorded or a
+    /// transport rolls ([`CoreState::taking`]): then nothing is done, and the
+    /// answer is false.
+    fn renew_unless_taking(&self) -> bool {
+        if self.taking() {
+            return false;
+        }
+        self.renew();
+        true
     }
 
     /// Stop the engine; the app is closing.
@@ -494,21 +521,57 @@ fn rust_setup(app: &tauri::App) -> Option<Arc<rust::Rust>> {
     let config = app.path().app_config_dir().ok()?;
     let tell_to = app.handle().clone();
     let renew_in = app.handle().clone();
+    // Whether a restart waits for a take or a transport to end: it reads
+    // the compiler when it restarts, so one waiting is enough.
+    let waiting = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let rust = rust::Rust::new(
         data,
         config,
         Arc::new(move |shown| {
             let _ = tell_to.emit(rust::EVENT, shown);
         }),
-        Arc::new(move || {
-            if let Some(core) = renew_in.try_state::<CoreState>() {
-                core.renew();
-            }
-        }),
+        Arc::new(move || renew_when_free(&renew_in, &waiting)),
     );
     // What an app that stopped mid-install left.
     rust.tidy();
     Some(rust)
+}
+
+/// Start the engine again for the compiler, now, or once no take is being
+/// recorded and no transport rolls: a restart ends a take and a render. Any
+/// number of asks while one waits are that one.
+fn renew_when_free(app: &tauri::AppHandle, waiting: &Arc<std::sync::atomic::AtomicBool>) {
+    use std::sync::atomic::Ordering;
+    if waiting.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(core) = app.try_state::<CoreState>() else {
+        return;
+    };
+    if core.renew_unless_taking() || waiting.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tracing::info!(target: "core", "the engine starts again with the compiler once the take or transport ends");
+    let (app, still) = (app.clone(), waiting.clone());
+    let spawned = std::thread::Builder::new()
+        .name("oj-rust-renew".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let Some(core) = app.try_state::<CoreState>() else {
+                still.store(false, Ordering::SeqCst);
+                return;
+            };
+            if !core.taking() {
+                // Let go first: an ask from now on is not taken for this one.
+                still.store(false, Ordering::SeqCst);
+                core.renew();
+                return;
+            }
+        });
+    if spawned.is_err() {
+        waiting.store(false, Ordering::SeqCst);
+        core.renew();
+    }
 }
 
 /// The patch a launch serves: the one named on the command line, else the
@@ -1749,6 +1812,95 @@ mod tests {
         );
         assert!(!env(&state).iter().any(|(k, _)| k == "OJ_RUSTC"));
         *held.lock().unwrap() = None;
+        state.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A restart for the compiler waits while a take is recorded or a
+    /// transport rolls, as the engine says, and happens once it ends.
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_for_the_compiler_waits_for_a_take_to_end() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let dir = process::tests::scratch("renew-take");
+        let log = dir.join("starts");
+        let engine = process::tests::script(
+            &dir,
+            "engine.sh",
+            &format!(
+                "echo start >> '{}'\nprintf 'ws://127.0.0.1:1 w\\n' > \"$2.ws\"\necho \"serving $2 at ws://127.0.0.1:1\"\nexec sleep 30\n",
+                log.display()
+            ),
+        );
+        let state = CoreState {
+            supervisor: Mutex::new(None),
+            files: Some(locate::CoreFiles {
+                oj: engine,
+                plughost: None,
+                oj_home: None,
+                prebuilt: None,
+            }),
+            unavailable: None,
+            found: true,
+            remember: None,
+            documents: dir.join("Documents"),
+            on_status: Arc::new(|_| {}),
+            policy: Policy {
+                first_delay: Duration::from_millis(50),
+                max_delay: Duration::from_millis(200),
+                max_attempts: 3,
+                healthy_after: Duration::from_secs(10),
+                stop_patience: Duration::from_millis(200),
+            },
+            device: Some("null".into()),
+            audio: None,
+            rust: None,
+        };
+        let starts = || {
+            std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let patch = a_patch(&dir, "song", "");
+        state.serve(patch.clone()).unwrap();
+        let running = wait_for(&state, |s| matches!(s, EngineStatus::Running { .. }));
+        assert!(
+            matches!(running, EngineStatus::Running { .. }),
+            "{running:?}"
+        );
+        // The engine's meeting point, saying how many takes are recorded.
+        let recording = Arc::new(AtomicU32::new(1));
+        let says = recording.clone();
+        let listener =
+            std::os::unix::net::UnixListener::bind(format!("{}.sock", patch.display())).unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                let mut out = stream.try_clone().unwrap();
+                let mut lines = BufReader::new(stream).lines();
+                let _hello = lines.next();
+                let _ask = lines.next();
+                let _ = write!(
+                    out,
+                    "ok oj 1\naudio off sounding=no recording={} rolling=0\nok\n",
+                    says.load(Ordering::SeqCst)
+                );
+            }
+        });
+        assert!(state.taking());
+        assert!(!state.renew_unless_taking(), "a take is cut off");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(starts(), 1, "started again during a take");
+        recording.store(0, Ordering::SeqCst);
+        assert!(!state.taking());
+        assert!(state.renew_unless_taking());
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while starts() < 2 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(starts(), 2, "not started again once the take ended");
         state.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }

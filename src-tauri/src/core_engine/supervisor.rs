@@ -394,13 +394,11 @@ fn run(
                 patch: patch_of(&spec),
                 attempt: backoff.failures() + 1,
             });
-            let started = if safe {
-                let mut safe_spec = spec.clone();
-                safe_spec.args.push(SAFE_ARG.into());
-                Engine::start(&safe_spec, &called_off)
-            } else {
-                Engine::start(&spec, &called_off)
-            };
+            let mut now = with_compiler_present(&spec);
+            if safe {
+                now.args.push(SAFE_ARG.into());
+            }
+            let started = Engine::start(&now, &called_off);
             match started {
                 Ok(started) if called_off() => {
                     started.stop(policy.stop_patience);
@@ -489,6 +487,16 @@ fn run(
     }
 }
 
+/// The spec as an engine starts now: a compiler (`OJ_RUSTC`) that is gone
+/// since, removed by another copy of the app, is not passed on, so the engine
+/// looks for the one on its path as it would without one.
+fn with_compiler_present(spec: &EngineSpec) -> EngineSpec {
+    let mut now = spec.clone();
+    now.env
+        .retain(|(name, value)| name != "OJ_RUSTC" || std::path::Path::new(value).is_file());
+    now
+}
+
 /// Count a failure, say what comes next, and return when to start again.
 fn failed(
     backoff: &mut Backoff,
@@ -531,6 +539,25 @@ mod tests {
     use super::super::process::tests::script;
     use super::super::process::tests::{real_oj, scratch, spec};
     use super::*;
+
+    #[test]
+    fn a_compiler_removed_since_is_not_passed_to_a_new_start() {
+        let dir = scratch("gone-rustc");
+        let rustc = dir.join("rustc");
+        std::fs::write(&rustc, "").unwrap();
+        let mut given = spec(PathBuf::from("oj"), dir.join("p.oj"));
+        given.env = vec![
+            ("OJ_HOME".into(), dir.clone().into_os_string()),
+            ("OJ_RUSTC".into(), rustc.clone().into_os_string()),
+        ];
+        assert_eq!(with_compiler_present(&given).env, given.env);
+        std::fs::remove_file(&rustc).unwrap();
+        assert_eq!(
+            with_compiler_present(&given).env,
+            [("OJ_HOME".into(), dir.clone().into_os_string())]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn quick() -> Policy {
         Policy {
