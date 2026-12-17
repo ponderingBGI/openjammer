@@ -297,6 +297,22 @@ describe('what the page knows, kept true to the engine', () => {
         detach();
     });
 
+    it('looks at every place a name stands in a path: g/w/w goes when w changes inside the inner group', () => {
+        const fake = fakeSession();
+        fake.session.patch.nodes.set('g', { kind: 'group.outer' });
+        fake.session.insides.set('group.outer', { patch: { nodes: new Map([['w', { kind: 'group.inner' }]]) } });
+        fake.session.insides.set('group.inner', { patch: { nodes: new Map([['w', { kind: 'made.wob' }]]) } });
+        const detach = fake.attach();
+        fake.say('failed', "node 'g/w/w' was silenced: its kind failed (trap)");
+        act(() => showSource('g/w/w'));
+        // The inner `w` is made another kind: it is still there, so only the op can clear it.
+        fake.session.insides.get('group.inner')!.patch.nodes.set('w', { kind: 'audio.sine' });
+        fake.say('inside', 'group.inner', 'kind w audio.sine');
+        expect(useCoreWritten.getState().stopped.size).toBe(0);
+        expect(useCoreWritten.getState().source).toBeNull();
+        detach();
+    });
+
     it('lets go of a node that is not there after a snapshot', () => {
         const fake = fakeSession();
         fake.session.patch.nodes.set('w', { kind: 'made.wob' });

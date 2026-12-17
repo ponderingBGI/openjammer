@@ -377,11 +377,13 @@ export function attachCoreWritten(session: CoreSession): () => void {
             if (op && (op.op === 'del' || op.op === 'kind')) {
                 const name = op.id;
                 forgetNodes((id) => {
+                    // Every place the name stands in the path: `g/w/w` has two.
                     const parts = id.split('/');
-                    const at = parts.indexOf(name, 1);
-                    if (at < 1) return false;
-                    const holder = holderKind(session, parts.slice(0, at + 1).join('/'));
-                    return holder === undefined || holder === kind;
+                    return parts.some((part, at) => {
+                        if (at < 1 || part !== name) return false;
+                        const holder = holderKind(session, parts.slice(0, at + 1).join('/'));
+                        return holder === undefined || holder === kind;
+                    });
                 });
             }
             prune();
