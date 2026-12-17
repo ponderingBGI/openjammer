@@ -62,9 +62,23 @@ impl Place {
 
     /// Render a patch for `seconds`: its samples, one channel.
     fn render(&self, patch: &str, seconds: &str) -> Vec<f32> {
+        self.render_at(patch, seconds, "48000")
+    }
+
+    /// Render a patch for `seconds` at `rate` Hz.
+    fn render_at(&self, patch: &str, seconds: &str, rate: &str) -> Vec<f32> {
         let file = self.write("patch.oj", patch);
         let wav = self.path("out.wav");
-        let (ok, said) = self.oj(&["render", &file, "--seconds", seconds, "--out", &wav]);
+        let (ok, said) = self.oj(&[
+            "render",
+            &file,
+            "--seconds",
+            seconds,
+            "--out",
+            &wav,
+            "--rate",
+            rate,
+        ]);
         assert!(ok, "{said}");
         let bytes = std::fs::read(&wav).unwrap();
         bytes[44..]
@@ -1145,4 +1159,207 @@ fn a_build_for_a_page_leaves_no_module_of_a_written_kind_that_did_not_compile() 
     let (ok, said) = place.oj(&["build", &patch, "--out", &place.path("page")]);
     assert!(!ok && said.contains("did not compile"), "{said}");
     assert!(!Path::new(&module).exists(), "{said}");
+}
+
+/// The program under `# kinds/<id>/kind.sig` in the README's "Loops and
+/// tables", as the reader sees it.
+fn readme_program(id: &str) -> String {
+    let readme = include_str!("../../README.md");
+    let start = readme
+        .find(&format!("# kinds/{id}/kind.sig"))
+        .unwrap_or_else(|| panic!("the README has no {id}"));
+    let block = &readme[start..];
+    block[..block.find("```").unwrap()].to_string()
+}
+
+/// The `kind.oj` the README gives beside the program of `id`, in its
+/// first line: `(kind.oj: <port>, <port>, ...)`, a port a line here.
+fn readme_manifest(id: &str) -> String {
+    let program = readme_program(id);
+    let first = program.lines().next().unwrap();
+    let ports = first
+        .split_once("(kind.oj: ")
+        .and_then(|(_, rest)| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("the README gives no kind.oj for {id}: {first}"));
+    let mut manifest = format!("kind {id}\n");
+    for port in ports.split(", ") {
+        manifest.push_str(port);
+        manifest.push('\n');
+    }
+    manifest
+}
+
+/// The largest sample, in magnitude.
+fn peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0, |most, s| most.max(s.abs()))
+}
+
+#[test]
+#[allow(clippy::disallowed_methods)] // std's maths to check against, not to make sound.
+fn loops_and_tables_make_partials_echoes_a_wavetable_and_a_convolution() {
+    let place = Place::new("loops");
+    // Each as the README shows it: its kind.oj and its program.
+    for id in ["made.partials", "made.taps", "made.wavetable", "made.fir"] {
+        place.kind(id, &readme_manifest(id), "kind.sig", &readme_program(id));
+    }
+    // The same three partials, worked out at every sample.
+    place.kind(
+        "made.direct",
+        &readme_manifest("made.wavetable").replace("made.wavetable", "made.direct"),
+        "kind.sig",
+        "let t = tau * phasor(freq)\naudio = (sin(t) + 0.5 * sin(2 * t) + 0.25 * sin(3 * t)) * level * 0.5\n",
+    );
+    place.kind(
+        "made.click",
+        CLICK,
+        "kind.sig",
+        "let n = prev(n) + 1\naudio = select(n < 1.5, 1, 0)\n",
+    );
+    place.write("patch.oj", "");
+    for kind in [
+        "made.partials",
+        "made.taps",
+        "made.wavetable",
+        "made.direct",
+        "made.fir",
+        "made.click",
+    ] {
+        place.grant(kind);
+    }
+    let alone =
+        |node: &str| format!("node a {node}\nnode out audio.out\nwire a.audio -> out.audio\n");
+    let through = |source: &str, fx: &str| {
+        format!("node src {source}\nnode fx {fx}\nnode out audio.out\nwire src.audio -> fx.audio\nwire fx.audio -> out.audio\n")
+    };
+
+    // Partials: a saw of 120 Hz, which repeats every 400 samples, close
+    // to the sum of its 32 sines worked out here.
+    let saw = place.render(&alone("made.partials freq=120 level=0.5"), "0.2");
+    let mut far = 0.0f32;
+    for (n, got) in saw.iter().enumerate() {
+        let p = (n as f64 * 120.0 / 48_000.0).fract();
+        let want: f64 = (1..=32)
+            .map(|k| (std::f64::consts::TAU * p * k as f64).sin() / k as f64)
+            .sum::<f64>()
+            * 0.25;
+        far = far.max((want as f32 - got).abs());
+    }
+    assert!(far < 0.005, "the partials are {far} from their sum");
+    assert!((0.3..0.6).contains(&peak(&saw)), "{}", peak(&saw));
+    let repeats = worst(&saw[400..4_400], &saw[800..4_800]);
+    assert!(repeats < 0.01, "{repeats}");
+
+    // Taps: a click comes back four times, 750 samples apart (1/64 s),
+    // each half the one before, and nothing else.
+    let taps = place.render(
+        &through("made.click", "made.taps spacing=0.015625 decay=0.5"),
+        "0.1",
+    );
+    let heard: Vec<(usize, f32)> = taps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| **s != 0.0)
+        .map(|(i, s)| (i, *s))
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            (0, 1.0),
+            (750, 0.5),
+            (1_500, 0.25),
+            (2_250, 0.125),
+            (3_000, 0.0625)
+        ]
+    );
+
+    // A wavetable: as the partials worked out at every sample, within
+    // what reading a table of 512 between its places loses.
+    let table = place.render(&alone("made.wavetable freq=220 level=0.5"), "0.2");
+    let direct = place.render(&alone("made.direct freq=220 level=0.5"), "0.2");
+    let apart = worst(&table, &direct);
+    assert!(apart < 2e-4, "the wavetable is {apart} from its partials");
+    assert!(peak(&table) > 0.3, "{}", peak(&table));
+
+    // Copied as they stand, each sounds: a tone at its defaults, and the
+    // taps give echoes of a click.
+    for tone in ["made.partials", "made.wavetable"] {
+        let heard = peak(&place.render(&alone(tone), "0.1"));
+        assert!(heard > 0.3, "{tone} at its defaults: {heard}");
+    }
+    let echoes = place.render(&through("made.click", "made.taps"), "0.3");
+    let after: Vec<f32> = echoes[1..].iter().copied().filter(|s| *s != 0.0).collect();
+    assert_eq!(after.first(), Some(&0.6), "made.taps at its defaults");
+    // Its ring holds the longest echo, 4 x 0.25 s, at 192 kHz.
+    let longest = place.render_at(
+        &through("made.click", "made.taps spacing=0.25 decay=0.5"),
+        "1.05",
+        "192000",
+    );
+    let heard: Vec<(usize, f32)> = longest
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| **s != 0.0)
+        .map(|(i, s)| (i, *s))
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            (0, 1.0),
+            (48_000, 0.5),
+            (96_000, 0.25),
+            (144_000, 0.125),
+            (192_000, 0.0625)
+        ],
+        "made.taps at 192 kHz"
+    );
+
+    // A convolution of 64 taps, a lowpass at 2.4 kHz: a sine of 200 Hz
+    // passes, one of 12 kHz does not.
+    let low = place.render(&through("audio.sine freq=200 level=0.5", "made.fir"), "0.2");
+    let high = place.render(
+        &through("audio.sine freq=12000 level=0.5", "made.fir"),
+        "0.2",
+    );
+    let (low, high) = (peak(&low[2_000..]), peak(&high[2_000..]));
+    assert!((0.45..0.55).contains(&low), "200 Hz comes out at {low}");
+    assert!(high < 0.01, "12 kHz comes out at {high}");
+    eprintln!(
+        "partials {far:e} from their sum, wavetable {apart:e} from its partials, \
+         lowpass passes 200 Hz at {low}, 12 kHz at {high}"
+    );
+}
+
+/// Each program put in place runs its `once` blocks again, on the tables
+/// its nodes kept: from A to B and back to A, A's once block runs twice in
+/// all, though B's table lies over the word where A noted that it ran and
+/// leaves it as A wrote it. Never twice for one program in place.
+#[cfg(unix)]
+#[test]
+fn a_once_block_runs_again_whenever_its_program_comes_back() {
+    let place = Place::new("onceback");
+    let a = "let t = table(1)\nonce { t[0] += 1 }\nv = t[0]\n";
+    let b = "let t = table(2)\nt[0] = 7\nv = t[0]\n";
+    place.kind(
+        "made.back",
+        "kind made.back\nout v value fail=zero\n",
+        "kind.sig",
+        a,
+    );
+    let patch = place.write("patch.oj", "node x made.back\n");
+    place.grant("made.back");
+    let mut served = served::Served::start(&place, &patch);
+    served.say("watch x.v");
+    // 1 from A's once block, 7 from B, then A's once block adds 1 to the
+    // 7 B left in the table.
+    for (source, then) in [(a, "value x.v 1"), (b, "value x.v 7"), (a, "value x.v 8")] {
+        place.write("kinds/made.back/kind.sig", source);
+        place.grant("made.back");
+        let (ran, heard) = served.until(then, 30.0);
+        assert!(ran.is_some(), "{then}: {heard:?}");
+    }
+    let (_, heard) = served.until("never said", 1.0);
+    assert!(
+        !heard.iter().any(|l| l.starts_with("value x.v")),
+        "{heard:?}"
+    );
 }

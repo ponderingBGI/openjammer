@@ -6,17 +6,27 @@
 //! `<output> = <expression>`, run once for every sample. An expression reads
 //! the kind's inputs by their names in `kind.oj`, the names bound above it,
 //! numbers, `pi`, `tau` and `sr` (the sample rate), and calls the functions
-//! of [`FUNCTIONS`]. The language has no loops, no recursion and no memory
-//! of its own beyond the state of its stateful calls, so every sample takes
-//! a time known when it is compiled: the program is refused when that time
-//! is more than [`MAX_COST`] steps, its text longer than [`MAX_SOURCE`], or
-//! its delay lines longer than [`MAX_DELAY_SECONDS`] together.
+//! of [`FUNCTIONS`]. Besides those lines a program has `const` numbers, `var`
+//! names it may set again, tables of numbers it keeps (`let t = table(N)`,
+//! read and written as `t[i]`), loops `for i in A..B { ... }` whose bounds
+//! are known when it is compiled, and `once { ... }` blocks that run at a
+//! node's first sample. It has no recursion, no loop whose count is decided
+//! as it plays and no memory of its own beyond its tables and the state of
+//! its stateful calls, so every sample takes a time known when it is
+//! compiled: the program is refused when that time is more than [`MAX_COST`]
+//! steps (its loops, which multiply when nested, at most [`MAX_PASSES`]
+//! passes), its `once` blocks more than [`MAX_ONCE_COST`] steps, its text
+//! longer than [`MAX_SOURCE`], its delay lines longer than
+//! [`MAX_DELAY_SECONDS`] together or its tables larger than [`MAX_TABLE`]
+//! numbers together.
 //!
 //! The module it makes is an ordinary kind: it imports nothing, exports
-//! `memory`, `oj_state_bytes` and `oj_process`, and keeps everything it
+//! `memory`, `oj_state_bytes`, `oj_process` and `oj_kept` (its `once`
+//! blocks run again on a state another module left), and keeps everything it
 //! remembers in its node's state, which the host lays out and zeroes. Its
 //! block loop calls nothing that allocates: it reads and writes the ports
-//! and its state, and nothing else.
+//! and its state, and nothing else; a table's index is wrapped into the
+//! table, so no read or write leaves it.
 
 use oj_core::{Flow, KindSpec};
 use std::collections::HashMap;
@@ -34,6 +44,32 @@ pub const MAX_SOURCE: usize = 64 * 1024;
 /// `a_program_at_the_cost_cap_runs_well_inside_a_block`).
 pub const MAX_COST: u32 = 6000;
 
+/// The most passes of its loops one sample may take, all its loops together:
+/// a loop inside another runs its passes for each pass of the outer one.
+/// Checked on the loops' bounds alone, before their bodies are looked at, so
+/// that a loop far too long is refused at its `for` with its count. A pass
+/// costs at least its count and test, about ten steps, so [`MAX_COST`] ends
+/// a program near 600 passes of an empty loop: this cap is the plain bound
+/// a reader can check by hand, and the steps the true one. The outer loop's
+/// passes count too: 64 passes of a loop of 63 are 4096, and 64 by 64 is
+/// 4160, refused.
+pub const MAX_PASSES: u64 = 4096;
+
+/// The most steps the `once` blocks of a program may take together: the
+/// steps of about 83 samples at [`MAX_COST`], run at a node's first sample
+/// only, to fill tables (see the test
+/// `a_program_at_the_loop_caps_runs_well_inside_a_written_kinds_time`).
+pub const MAX_ONCE_COST: u64 = 500_000;
+
+/// The most passes of loops the `once` blocks may take together.
+pub const MAX_ONCE_PASSES: u64 = 65_536;
+
+/// The most numbers the tables of one node may hold together: 1 MiB.
+pub const MAX_TABLE: u64 = 262_144;
+
+/// The deepest loops and `once` blocks may nest.
+const MAX_BLOCKS: u32 = 8;
+
 /// The most seconds of delay line one node may hold, all its `delay` calls
 /// together. Each line is sized for [`MAX_RATE`].
 pub const MAX_DELAY_SECONDS: f32 = 10.0;
@@ -46,7 +82,7 @@ const MAX_DEPTH: u32 = 200;
 
 /// What the cache key of a compiled kind holds besides its files: a change
 /// to the code this compiler makes changes it, so old modules are not taken.
-pub const WRAPPER: &str = "kind.sig, compiled by oj: sig 1";
+pub const WRAPPER: &str = "kind.sig, compiled by oj: sig 2";
 
 /// The functions a program may call: name, arguments, and what each does.
 pub const FUNCTIONS: &[(&str, &str)] = &[
@@ -120,9 +156,8 @@ fn fail<T>(pos: Pos, message: impl Into<String>) -> Result<T, Error> {
 pub fn compile(spec: &KindSpec, manifest: &str, source: &str) -> Result<Vec<u8>, String> {
     check_manifest(spec, manifest)?;
     let program = parse(source).map_err(|e| e.to_string())?;
-    let module = Gen::new(spec)
-        .program(&program)
-        .map_err(|e| e.to_string())?;
+    let gen = Gen::new(spec);
+    let module = gen.program(&program).map_err(|e| e.to_string())?;
     Ok(module)
 }
 
@@ -185,8 +220,9 @@ fn check_manifest(spec: &KindSpec, manifest: &str) -> Result<(), String> {
             let at = at(side, Some(&port.name));
             if !is_name(&port.name) || is_reserved(&port.name) {
                 return Err(format!(
-                    "{at}: kind.sig names its ports with letters, digits and _, and not 'let', \
-                     'pi', 'tau' or 'sr', so '{}' cannot be one of its ports",
+                    "{at}: kind.sig names its ports with letters, digits and _, and not a word \
+                     of the language ('let', 'var', 'const', 'for', 'in', 'once', 'pi', 'tau', \
+                     'sr'), so '{}' cannot be one of its ports",
                     port.name
                 ));
             }
@@ -217,7 +253,10 @@ fn is_name(word: &str) -> bool {
 }
 
 fn is_reserved(word: &str) -> bool {
-    matches!(word, "let" | "pi" | "tau" | "sr")
+    matches!(
+        word,
+        "let" | "var" | "const" | "for" | "in" | "once" | "pi" | "tau" | "sr"
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -233,7 +272,8 @@ enum Tok {
 }
 
 const OPS: &[&str] = &[
-    "<=", ">=", "==", "!=", "<", ">", "+", "-", "*", "/", "%", "(", ")", ",", "=", ";",
+    "<=", ">=", "==", "!=", "+=", "..", "<", ">", "+", "-", "*", "/", "%", "(", ")", "[", "]", "{",
+    "}", ",", "=", ";",
 ];
 
 fn lex(source: &str) -> Result<Vec<(Tok, Pos)>, Error> {
@@ -291,11 +331,15 @@ fn lex(source: &str) -> Result<Vec<(Tok, Pos)>, Error> {
             }
             continue;
         }
-        if c.is_ascii_digit() || c == '.' {
+        if c.is_ascii_digit() || (c == '.' && !source[i..].starts_with("..")) {
             let start = i;
             let mut end = i;
             let mut last = ' ';
             while let Some(&(j, d)) = chars.peek() {
+                // `0..8`: the number ends where a range starts.
+                if d == '.' && source[j..].starts_with("..") {
+                    break;
+                }
                 let exponent_sign = (d == '-' || d == '+') && (last == 'e' || last == 'E');
                 if d.is_ascii_digit() || d == '.' || d == 'e' || d == 'E' || exponent_sign {
                     last = d;
@@ -337,8 +381,8 @@ fn lex(source: &str) -> Result<Vec<(Tok, Pos)>, Error> {
         }
         col += op.len() as u32;
         match *op {
-            "(" => depth += 1,
-            ")" => depth = depth.saturating_sub(1),
+            "(" | "[" => depth += 1,
+            ")" | "]" => depth = depth.saturating_sub(1),
             _ => {}
         }
         out.push((if *op == ";" { Tok::End } else { Tok::Op(op) }, pos));
@@ -357,6 +401,8 @@ enum Expr {
     Neg(Box<Node>),
     Bin(&'static str, Box<Node>, Box<Node>),
     Call(String, Vec<Node>),
+    /// A place of a table: `t[i]`.
+    Index(String, Box<Node>),
 }
 
 #[derive(Debug, Clone)]
@@ -374,7 +420,7 @@ impl Node {
     fn new(expr: Expr, pos: Pos) -> Result<Node, Error> {
         let below = match &expr {
             Expr::Num(_) | Expr::Name(_) => 0,
-            Expr::Neg(inner) => inner.height,
+            Expr::Neg(inner) | Expr::Index(_, inner) => inner.height,
             Expr::Bin(_, left, right) => left.height.max(right.height),
             Expr::Call(_, args) => args.iter().map(|a| a.height).max().unwrap_or(0),
         };
@@ -394,14 +440,43 @@ impl Node {
 
 #[derive(Debug)]
 enum Stmt {
+    /// `let <name> = <expr>`, and `let <name> = table(N)`.
     Let(String, Node, Pos),
-    Set(String, Node, Pos),
+    /// `<name> = <expr>`, or `<name> += <expr>` when it adds: an output,
+    /// or a `var`.
+    Set(String, bool, Node, Pos),
+    /// `const <name> = <expr>`.
+    Const(String, Node, Pos),
+    /// `var <name> = <expr>`.
+    Var(String, Node, Pos),
+    /// `<table>[<index>] = <expr>`, or `+=`.
+    Write(String, Node, bool, Node, Pos),
+    /// `for <name> in <from>..<to> { ... }`.
+    For(String, Node, Node, Vec<Stmt>, Pos),
+    /// `once { ... }`.
+    Once(Vec<Stmt>, Pos),
+}
+
+impl Stmt {
+    fn pos(&self) -> Pos {
+        match self {
+            Stmt::Let(_, _, p)
+            | Stmt::Set(_, _, _, p)
+            | Stmt::Const(_, _, p)
+            | Stmt::Var(_, _, p)
+            | Stmt::Write(_, _, _, _, p)
+            | Stmt::For(_, _, _, _, p)
+            | Stmt::Once(_, p) => *p,
+        }
+    }
 }
 
 struct Parser {
     toks: Vec<(Tok, Pos)>,
     at: usize,
     depth: u32,
+    /// How deep the loops and `once` blocks being read are.
+    blocks: u32,
 }
 
 fn parse(source: &str) -> Result<Vec<Stmt>, Error> {
@@ -409,6 +484,7 @@ fn parse(source: &str) -> Result<Vec<Stmt>, Error> {
         toks: lex(source)?,
         at: 0,
         depth: 0,
+        blocks: 0,
     };
     let mut out = Vec::new();
     while p.at < p.toks.len() {
@@ -464,26 +540,118 @@ impl Parser {
         }
     }
 
+    /// The name after `word`, which may not be a word of the language.
+    fn new_name(&mut self, word: &str) -> Result<(String, Pos), Error> {
+        let (name, at) = self.next();
+        let Tok::Name(name) = name else {
+            return fail(
+                at,
+                format!("a name comes after '{word}', not {}", said(&name)),
+            );
+        };
+        if is_reserved(&name) {
+            return fail(
+                at,
+                format!("'{name}' is a word of the language and cannot be bound"),
+            );
+        }
+        Ok((name, at))
+    }
+
+    /// `=`, or `+=`: whether it adds.
+    fn assign(&mut self, what: &str) -> Result<bool, Error> {
+        match self.next() {
+            (Tok::Op("="), _) => Ok(false),
+            (Tok::Op("+="), _) => Ok(true),
+            (tok, pos) => fail(pos, format!("{what} '=' comes here, not {}", said(&tok))),
+        }
+    }
+
+    /// The statements of a block, from its `{` to its `}`.
+    fn block(&mut self, opened: Pos) -> Result<Vec<Stmt>, Error> {
+        self.expect("{", "the block starts on the same line:")?;
+        self.blocks += 1;
+        if self.blocks > MAX_BLOCKS {
+            return fail(
+                opened,
+                format!("loops and once blocks nest at most {MAX_BLOCKS} deep"),
+            );
+        }
+        let mut out = Vec::new();
+        loop {
+            while self.at < self.toks.len() && *self.peek() == Tok::End {
+                self.at += 1;
+            }
+            if self.at >= self.toks.len() {
+                return fail(opened, "the block opened here is never closed with '}'");
+            }
+            if *self.peek() == Tok::Op("}") {
+                self.at += 1;
+                break;
+            }
+            out.push(self.statement()?);
+            match self.peek() {
+                Tok::End | Tok::Op("}") => {}
+                tok => {
+                    return fail(
+                        self.pos(),
+                        format!("{} cannot come here: a line holds one statement", said(tok)),
+                    )
+                }
+            }
+        }
+        self.blocks -= 1;
+        Ok(out)
+    }
+
     fn statement(&mut self) -> Result<Stmt, Error> {
         let (tok, pos) = self.next();
         match tok {
-            Tok::Name(word) if word == "let" => {
-                let (name, at) = self.next();
-                let Tok::Name(name) = name else {
-                    return fail(at, format!("a name comes after 'let', not {}", said(&name)));
-                };
-                if is_reserved(&name) {
-                    return fail(
-                        at,
-                        format!("'{name}' is a word of the language and cannot be bound"),
-                    );
-                }
+            Tok::Name(word) if word == "let" || word == "const" || word == "var" => {
+                let (name, at) = self.new_name(&word)?;
                 self.expect("=", "after the name,")?;
-                Ok(Stmt::Let(name, self.expr()?, at))
+                let value = self.expr()?;
+                Ok(match word.as_str() {
+                    "let" => Stmt::Let(name, value, at),
+                    "const" => Stmt::Const(name, value, at),
+                    _ => Stmt::Var(name, value, at),
+                })
+            }
+            Tok::Name(word) if word == "for" => {
+                let (name, at) = self.new_name("for")?;
+                match self.next() {
+                    (Tok::Name(word), _) if word == "in" => {}
+                    (tok, pos) => {
+                        return fail(
+                            pos,
+                            format!(
+                                "a loop is 'for {name} in <from>..<to> {{', so 'in' comes here, \
+                                 not {}",
+                                said(&tok)
+                            ),
+                        )
+                    }
+                }
+                let from = self.sum()?;
+                self.expect("..", "a loop's bounds are '<from>..<to>', so")?;
+                let to = self.sum()?;
+                let body = self.block(pos)?;
+                Ok(Stmt::For(name, from, to, body, at))
+            }
+            Tok::Name(word) if word == "once" => Ok(Stmt::Once(self.block(pos)?, pos)),
+            Tok::Name(name) if *self.peek() == Tok::Op("[") => {
+                let open = self.pos();
+                self.at += 1;
+                self.deeper(open)?;
+                let index = self.expr()?;
+                self.expect("]", "to close the index,")?;
+                self.depth -= 1;
+                let adds = self.assign("after a table's place,")?;
+                Ok(Stmt::Write(name, index, adds, self.expr()?, pos))
             }
             Tok::Name(name) => {
-                self.expect("=", "a line is 'let <name> = ...' or '<output> = ...', so")?;
-                Ok(Stmt::Set(name, self.expr()?, pos))
+                let adds = self.assign("a line is 'let <name> = ...' or '<output> = ...', so")?;
+                Ok(Stmt::Set(name, adds, self.expr()?, pos))
             }
             tok => fail(
                 pos,
@@ -583,6 +751,14 @@ impl Parser {
                 self.depth -= 1;
                 Node::new(Expr::Call(name, args), pos)
             }
+            Tok::Name(name) if *self.peek() == Tok::Op("[") => {
+                self.at += 1;
+                self.deeper(pos)?;
+                let index = self.expr()?;
+                self.expect("]", "to close the index,")?;
+                self.depth -= 1;
+                Node::new(Expr::Index(name, Box::new(index)), pos)
+            }
             Tok::Name(name) => Node::new(Expr::Name(name), pos),
             Tok::Op("(") => {
                 self.deeper(pos)?;
@@ -608,11 +784,109 @@ const F_PROCESS: u32 = 1;
 const F_TURNS: u32 = 2;
 const F_EXP: u32 = 3;
 const F_TANH: u32 = 4;
+const F_KEPT: u32 = 5;
 
 /// What the helpers cost, counted at their length.
-const COST_TURNS: u32 = 24;
-const COST_EXP: u32 = 57;
-const COST_TANH: u32 = 18 + COST_EXP;
+const COST_TURNS: u64 = 24;
+const COST_EXP: u64 = 57;
+const COST_TANH: u64 = 18 + COST_EXP;
+
+/// Past this quotient a remainder is 0: see [`fold::remainder`].
+const REM_LIMIT: f64 = (1u64 << 29) as f64;
+
+/// What the operators give when a program runs, worked out in Rust: a const
+/// is folded with these, so it is the number its expression gives at a
+/// sample, bit for bit. Each is the wasm instruction [`Gen::expr`] emits
+/// for it, and IEEE: `+ - * /` and comparisons are Rust's own; `%`, `min`
+/// and `max` are written out, as Rust's differ from wasm's.
+mod fold {
+    use super::REM_LIMIT;
+
+    /// The binary operators of kind.sig, for the test that runs them all.
+    #[cfg(test)]
+    pub const BINARY: &[&str] = &["+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!="];
+
+    pub fn binary(op: &str, a: f32, b: f32) -> f32 {
+        let truth = |t: bool| if t { 1.0 } else { 0.0 };
+        match op {
+            "+" => a + b,
+            "-" => a - b,
+            "*" => a * b,
+            "/" => a / b,
+            "%" => remainder(a, b),
+            "<" => truth(a < b),
+            ">" => truth(a > b),
+            "<=" => truth(a <= b),
+            ">=" => truth(a >= b),
+            "==" => truth(a == b),
+            _ => truth(a != b),
+        }
+    }
+
+    /// `a - b * trunc(a / b)` in 64 bits, as the program does it: 0 when
+    /// the quotient is 2^29 or more (or not a number, as for `a % 0`) and
+    /// when what is left is not less than `b`.
+    pub fn remainder(a: f32, b: f32) -> f32 {
+        let (x, y) = (a as f64, b as f64);
+        let q = x / y;
+        let r = x - q.trunc() * y;
+        let kept = r.abs() < y.abs() && q.abs() < REM_LIMIT;
+        (if kept { r } else { 0.0 }) as f32
+    }
+
+    /// wasm's `f32.min`: not a number if either is, and -0 below 0.
+    pub fn min(a: f32, b: f32) -> f32 {
+        if a.is_nan() || b.is_nan() {
+            f32::NAN
+        } else if a == b {
+            if a.is_sign_negative() {
+                a
+            } else {
+                b
+            }
+        } else if a < b {
+            a
+        } else {
+            b
+        }
+    }
+
+    /// wasm's `f32.max`: not a number if either is, and 0 above -0.
+    pub fn max(a: f32, b: f32) -> f32 {
+        if a.is_nan() || b.is_nan() {
+            f32::NAN
+        } else if a == b {
+            if a.is_sign_positive() {
+                a
+            } else {
+                b
+            }
+        } else if a > b {
+            a
+        } else {
+            b
+        }
+    }
+
+    pub fn neg(a: f32) -> f32 {
+        -a
+    }
+
+    pub fn floor(a: f32) -> f32 {
+        a.floor()
+    }
+
+    pub fn abs(a: f32) -> f32 {
+        a.abs()
+    }
+}
+
+/// The stateful calls: each keeps a state of its own for the place it is
+/// called from, so none is called inside a loop or a `once` block.
+const STATEFUL: &[&str] = &[
+    "phasor", "sine", "noise", "onepole", "smooth", "biquad", "lowpass", "highpass", "bandpass",
+    "delay", "env", "prev",
+];
 
 /// The parameters of `oj_process`.
 const P_STATE: u32 = 0;
@@ -650,15 +924,48 @@ enum Var {
     Note(u64),
     /// An output not set yet.
     Unset,
+    /// A `var`: a value in a local that may be set again.
+    Mut(u32),
+    /// A `const`: a number known when the program is compiled.
+    Const(f32),
+    /// A table: its numbers in the state from this offset, and how many.
+    Table(u64, u32),
+    /// A loop's count: in this i32 local, from `.1` to below `.2`.
+    Count(u32, i32, i32),
 }
+
+/// An output: the local of its buffer's address, the local of its value,
+/// whether it is a stream, and where it was set.
+type Out = (u32, u32, bool, Option<Pos>);
 
 struct Gen<'a> {
     spec: &'a KindSpec,
     locals: Vec<ValType>,
     code: Vec<I<'static>>,
-    cost: u32,
+    /// The steps of one sample so far; while a `once` block is made, its
+    /// steps too, which are taken out of it at its end.
+    cost: u64,
     state: u64,
     delay_seconds: f32,
+    outs: Vec<Out>,
+    /// How deep in loops and `once` blocks the code being made is.
+    blocks: u32,
+    /// Whether it is in a `once` block.
+    once: bool,
+    /// The passes each pass of the code being made stands for: the product
+    /// of the counts of the loops around it.
+    times: u64,
+    /// The passes of the loops of a sample so far, and of the `once` blocks.
+    passes: u64,
+    once_passes: u64,
+    /// The steps of the `once` blocks so far.
+    once_cost: u64,
+    /// The numbers of the tables so far.
+    table: u64,
+    /// Where each `once` block notes in the state that it ran: 1 once it
+    /// ran. `oj_kept` sets them back to 0 when the host gives a node the
+    /// state another module left, so the block runs again under this one.
+    flags: Vec<u64>,
     names: HashMap<String, Var>,
     /// The names `prev` reads, each with its slot and where it was first
     /// asked for.
@@ -679,6 +986,15 @@ impl<'a> Gen<'a> {
             cost: 0,
             state: 0,
             delay_seconds: 0.0,
+            outs: Vec::new(),
+            blocks: 0,
+            once: false,
+            times: 1,
+            passes: 0,
+            once_passes: 0,
+            once_cost: 0,
+            table: 0,
+            flags: Vec::new(),
             names: HashMap::new(),
             prevs: Vec::new(),
             off: 0,
@@ -691,8 +1007,15 @@ impl<'a> Gen<'a> {
         4 + self.locals.len() as u32 - 1
     }
 
+    /// Count `steps` more for each sample, held at the largest count: a
+    /// loop that never runs counts its body's loops, which may multiply
+    /// past any number, and then leaves them out.
+    fn spend(&mut self, steps: u64) {
+        self.cost = self.cost.saturating_add(steps);
+    }
+
     fn emit(&mut self, i: I<'static>) {
-        self.cost += 1;
+        self.spend(1);
         self.code.push(i);
     }
 
@@ -795,10 +1118,9 @@ impl<'a> Gen<'a> {
                 }
             }
         }
-        let mut outs = Vec::new();
         for (o, port) in spec.outs.iter().enumerate() {
             let l = self.local(ValType::F32);
-            outs.push((
+            self.outs.push((
                 addr[spec.ins.len() + o],
                 l,
                 port.flow == Flow::Stream,
@@ -851,72 +1173,14 @@ impl<'a> Gen<'a> {
             ]);
         }
         for stmt in program {
-            match stmt {
-                Stmt::Let(name, value, pos) => {
-                    if spec.ins.iter().chain(&spec.outs).any(|p| p.name == *name) {
-                        return fail(
-                            *pos,
-                            format!("'{name}' is a port of kind.oj: bind another name"),
-                        );
-                    }
-                    if self.names.contains_key(name) {
-                        return fail(
-                            *pos,
-                            format!("'{name}' is already bound: each name is bound once"),
-                        );
-                    }
-                    self.expr(value)?;
-                    let l = self.local(ValType::F32);
-                    self.emit(I::LocalSet(l));
-                    self.names.insert(name.clone(), Var::Local(l));
-                    self.check_cost(*pos)?;
-                }
-                Stmt::Set(name, value, pos) => {
-                    let Some(o) = spec.outs.iter().position(|p| p.name == *name) else {
-                        let input = spec.ins.iter().any(|p| p.name == *name);
-                        let what = match self.names.get(name) {
-                            Some(_) if input => format!("'{name}' is an input, and only an output is set"),
-                            Some(_) => format!("'{name}' is a binding, and only an output is set"),
-                            None => format!("there is no output '{name}' in kind.oj; write 'let {name} = ...' to bind a name"),
-                        };
-                        return fail(*pos, what);
-                    };
-                    if let Some(before) = outs[o].3 {
-                        return fail(
-                            *pos,
-                            format!(
-                                "the output '{name}' is set already, on line {}",
-                                before.line
-                            ),
-                        );
-                    }
-                    self.expr(value)?;
-                    let (at, l, stream, _) = outs[o];
-                    self.emit(I::LocalSet(l));
-                    if stream {
-                        self.emits([
-                            I::LocalGet(at),
-                            I::LocalGet(self.off),
-                            I::I32Add,
-                            I::LocalGet(l),
-                            I::F32Store(mem(0)),
-                        ]);
-                    }
-                    outs[o].3 = Some(*pos);
-                    if !spec.ins.iter().any(|p| p.name == *name) {
-                        self.names.insert(name.clone(), Var::Local(l));
-                    }
-                    self.check_cost(*pos)?;
-                }
-            }
+            self.statement(stmt)?;
+            self.check_cost(stmt.pos())?;
         }
         let end = Pos {
-            line: program.last().map_or(1, |s| match s {
-                Stmt::Let(_, _, p) | Stmt::Set(_, _, p) => p.line,
-            }),
+            line: program.last().map_or(1, |s| s.pos().line),
             col: 1,
         };
-        if let Some(o) = outs.iter().position(|o| o.3.is_none()) {
+        if let Some(o) = self.outs.iter().position(|o| o.3.is_none()) {
             return fail(
                 end,
                 format!(
@@ -987,7 +1251,7 @@ impl<'a> Gen<'a> {
             I::End,
         ]);
         // A number output gives what it was at the block's last sample.
-        for &(at, l, stream, _) in &outs {
+        for &(at, l, stream, _) in &self.outs {
             if !stream {
                 code.extend([I::LocalGet(at), I::LocalGet(l), I::F32Store(mem(0))]);
             }
@@ -996,8 +1260,449 @@ impl<'a> Gen<'a> {
         Ok(self.module(code))
     }
 
+    /// Whether `name` may be bound here: not a port, not bound already.
+    fn bindable(&self, name: &str, pos: Pos) -> Result<(), Error> {
+        let spec = self.spec;
+        if spec.ins.iter().chain(&spec.outs).any(|p| p.name == *name) {
+            return fail(
+                pos,
+                format!("'{name}' is a port of kind.oj: bind another name"),
+            );
+        }
+        if self.names.contains_key(name) {
+            return fail(
+                pos,
+                format!("'{name}' is already bound: each name is bound once"),
+            );
+        }
+        Ok(())
+    }
+
+    /// Refuse what stands only at the top of the program, outside loops and
+    /// `once` blocks.
+    fn at_top(&self, what: &str, pos: Pos) -> Result<(), Error> {
+        if self.blocks > 0 {
+            return fail(
+                pos,
+                format!("{what} stands at the top of the program, outside loops and once blocks"),
+            );
+        }
+        Ok(())
+    }
+
+    fn statement(&mut self, stmt: &Stmt) -> Result<(), Error> {
+        match stmt {
+            Stmt::Let(name, value, pos) => {
+                if let Expr::Call(call, args) = &value.expr {
+                    if call == "table" {
+                        return self.make_table(name, args, value.pos, *pos);
+                    }
+                }
+                self.bindable(name, *pos)?;
+                self.expr(value)?;
+                let l = self.local(ValType::F32);
+                self.emit(I::LocalSet(l));
+                self.names.insert(name.clone(), Var::Local(l));
+            }
+            Stmt::Var(name, value, pos) => {
+                self.bindable(name, *pos)?;
+                self.expr(value)?;
+                let l = self.local(ValType::F32);
+                self.emit(I::LocalSet(l));
+                self.names.insert(name.clone(), Var::Mut(l));
+            }
+            Stmt::Const(name, value, pos) => {
+                self.at_top("a const", *pos)?;
+                self.bindable(name, *pos)?;
+                let v = self.const_value(value, "a const")?;
+                self.names.insert(name.clone(), Var::Const(v));
+            }
+            Stmt::Set(name, adds, value, pos) => self.set(name, *adds, value, *pos)?,
+            Stmt::Write(name, index, adds, value, pos) => {
+                let slot = self.place(name, index, *pos)?;
+                let (at, v) = (self.local(ValType::I32), self.local(ValType::F32));
+                self.emit(I::LocalSet(at));
+                if *adds {
+                    self.emits([I::LocalGet(at), I::F32Load(mem(slot))]);
+                }
+                self.expr(value)?;
+                if *adds {
+                    self.emit(I::F32Add);
+                }
+                self.emit(I::LocalSet(v));
+                // A table holds numbers: what is not one is kept as 0, as
+                // what is too small to matter, so that it never sticks nor
+                // slows the processor down.
+                self.flush(v);
+                self.emits([I::LocalGet(at), I::LocalGet(v), I::F32Store(mem(slot))]);
+            }
+            Stmt::For(name, from, to, body, pos) => self.for_loop(name, from, to, body, *pos)?,
+            Stmt::Once(body, pos) => self.once_block(body, *pos)?,
+        }
+        Ok(())
+    }
+
+    /// `name = value`, or `name += value`: a `var`, or an output.
+    fn set(&mut self, name: &str, adds: bool, value: &Node, pos: Pos) -> Result<(), Error> {
+        let spec = self.spec;
+        let refused = match self.names.get(name) {
+            Some(Var::Mut(l)) => {
+                let l = *l;
+                if adds {
+                    self.emit(I::LocalGet(l));
+                }
+                self.expr(value)?;
+                if adds {
+                    self.emit(I::F32Add);
+                }
+                self.emit(I::LocalSet(l));
+                return Ok(());
+            }
+            Some(Var::Count(..)) => Some(format!(
+                "'{name}' counts the loop's passes, and cannot be set"
+            )),
+            Some(Var::Const(_)) => Some(format!("'{name}' is a const, and cannot be set")),
+            Some(Var::Table(..)) => Some(format!(
+                "'{name}' is a table: set one of its places, with {name}[i] = ..."
+            )),
+            _ => None,
+        };
+        if let Some(why) = refused {
+            return fail(pos, why);
+        }
+        let Some(o) = spec.outs.iter().position(|p| p.name == *name) else {
+            let input = spec.ins.iter().any(|p| p.name == *name);
+            let what = match self.names.get(name) {
+                Some(_) if input => format!("'{name}' is an input, and only an output is set"),
+                Some(_) => format!("'{name}' is a binding, and only an output or a var is set (write 'var {name} = ...' to set it again)"),
+                None => format!("there is no output '{name}' in kind.oj; write 'let {name} = ...' to bind a name"),
+            };
+            return fail(pos, what);
+        };
+        if self.blocks > 0 {
+            return fail(
+                pos,
+                format!(
+                    "the output '{name}' is set once a sample, outside loops and once blocks: \
+                     add up in a var, and set it after the loop"
+                ),
+            );
+        }
+        if adds {
+            return fail(
+                pos,
+                format!("an output is set once, so it takes '=', not '+=': write '{name} = ...'"),
+            );
+        }
+        if let Some(before) = self.outs[o].3 {
+            return fail(
+                pos,
+                format!(
+                    "the output '{name}' is set already, on line {}",
+                    before.line
+                ),
+            );
+        }
+        self.expr(value)?;
+        let (at, l, stream, _) = self.outs[o];
+        self.emit(I::LocalSet(l));
+        if stream {
+            self.emits([
+                I::LocalGet(at),
+                I::LocalGet(self.off),
+                I::I32Add,
+                I::LocalGet(l),
+                I::F32Store(mem(0)),
+            ]);
+        }
+        self.outs[o].3 = Some(pos);
+        if !spec.ins.iter().any(|p| p.name == *name) {
+            self.names.insert(name.to_string(), Var::Local(l));
+        }
+        Ok(())
+    }
+
+    /// `let name = table(size)`: room for its numbers in the state, zeroed
+    /// by the host.
+    fn make_table(&mut self, name: &str, args: &[Node], call: Pos, pos: Pos) -> Result<(), Error> {
+        self.at_top("a table", pos)?;
+        self.bindable(name, pos)?;
+        if args.len() != 1 {
+            return fail(
+                call,
+                format!("table takes (size), not {} arguments", args.len()),
+            );
+        }
+        let size = self.const_value(&args[0], "a table's size")?;
+        if size.fract() != 0.0 || !(1.0..=MAX_TABLE as f32).contains(&size) {
+            return fail(
+                args[0].pos,
+                format!("a table's size is a whole number from 1 to {MAX_TABLE}, not {size}"),
+            );
+        }
+        let len = size as u32;
+        self.table = self.table.saturating_add(len as u64);
+        if self.table > MAX_TABLE {
+            return fail(
+                call,
+                format!(
+                    "the tables of a kind.sig hold at most {MAX_TABLE} numbers together, and \
+                     with this one they hold {}",
+                    self.table
+                ),
+            );
+        }
+        let slot = self.room(4 * len as u64);
+        self.names.insert(name.to_string(), Var::Table(slot, len));
+        Ok(())
+    }
+
+    /// The value of `node`, worked out now: numbers, consts, `pi`, `tau`,
+    /// arithmetic on them, and `min max floor abs`, each as a running
+    /// program works it out ([`fold`]), so a const is the number its
+    /// expression gives at a sample. Only the result must be finite: a part
+    /// that is not (`min(1 / 0, 5)`) gives what it gives at a sample too.
+    /// `what` is what it is, for a refusal.
+    fn const_value(&self, node: &Node, what: &str) -> Result<f32, Error> {
+        let v = self.folded(node, what)?;
+        if !v.is_finite() {
+            return fail(node.pos, format!("{what} works out as {v}, not a number"));
+        }
+        Ok(v)
+    }
+
+    fn folded(&self, node: &Node, what: &str) -> Result<f32, Error> {
+        let not = |n: &str| {
+            fail(
+                node.pos,
+                format!(
+                    "{what} is known when the program is compiled, from numbers and consts, and \
+                     {n} is not"
+                ),
+            )
+        };
+        Ok(match &node.expr {
+            Expr::Num(v) => *v,
+            Expr::Name(name) => match (self.names.get(name.as_str()), name.as_str()) {
+                (Some(Var::Const(v)), _) => *v,
+                (None, "pi") => std::f32::consts::PI,
+                (None, "tau") => std::f32::consts::TAU,
+                _ => return not(&format!("'{name}'")),
+            },
+            Expr::Neg(inner) => fold::neg(self.folded(inner, what)?),
+            Expr::Bin(op, a, b) => fold::binary(op, self.folded(a, what)?, self.folded(b, what)?),
+            Expr::Call(name, args) if matches!(name.as_str(), "min" | "max" | "floor" | "abs") => {
+                let wants = if matches!(name.as_str(), "min" | "max") {
+                    2
+                } else {
+                    1
+                };
+                self.arity(name, args, node.pos, wants, wants)?;
+                let a = self.folded(&args[0], what)?;
+                match name.as_str() {
+                    "min" => fold::min(a, self.folded(&args[1], what)?),
+                    "max" => fold::max(a, self.folded(&args[1], what)?),
+                    "floor" => fold::floor(a),
+                    _ => fold::abs(a),
+                }
+            }
+            Expr::Call(name, _) => return not(&format!("{name}(...)")),
+            Expr::Index(name, _) => return not(&format!("{name}[...]")),
+        })
+    }
+
+    /// Code that leaves the address of the place `index` of the table
+    /// `name` on the stack, less the offset it returns, which goes in the
+    /// load or store. The index is rounded down and wrapped into the table:
+    /// -1 is its last place, its size its first, and what is not a number
+    /// its first, so no read or write leaves it.
+    fn place(&mut self, name: &str, index: &Node, pos: Pos) -> Result<u64, Error> {
+        let (slot, len) = match self.names.get(name) {
+            Some(Var::Table(slot, len)) => (*slot, *len),
+            Some(_) => {
+                return fail(
+                    pos,
+                    format!(
+                        "'{name}' is not a table, so it has no places to read or set with [ ]: \
+                         make one with let {name} = table(N)"
+                    ),
+                )
+            }
+            None => {
+                return fail(
+                    pos,
+                    format!(
+                        "there is no table '{name}': make one above with let {name} = table(N)"
+                    ),
+                )
+            }
+        };
+        // A loop's count that never leaves the table needs no wrapping.
+        if let Expr::Name(n) = &index.expr {
+            if let Some(&Var::Count(c, from, to)) = self.names.get(n.as_str()) {
+                if from >= 0 && to as i64 <= len as i64 {
+                    self.emits([
+                        I::LocalGet(c),
+                        I::I32Const(2),
+                        I::I32Shl,
+                        I::LocalGet(P_STATE),
+                        I::I32Add,
+                    ]);
+                    return Ok(slot);
+                }
+            }
+        }
+        self.expr(index)?;
+        let k = self.local(ValType::I32);
+        let len = len as i32;
+        self.emits([
+            I::F32Floor,
+            I::I32TruncSatF32S,
+            I::I32Const(len),
+            I::I32RemS,
+            I::LocalTee(k),
+            I::I32Const(len),
+            I::I32Add,
+            I::LocalGet(k),
+            I::LocalGet(k),
+            I::I32Const(0),
+            I::I32LtS,
+            I::Select,
+            I::I32Const(2),
+            I::I32Shl,
+            I::LocalGet(P_STATE),
+            I::I32Add,
+        ]);
+        Ok(slot)
+    }
+
+    /// The statements of a block, in a scope of their own: what they bind
+    /// is gone after it.
+    fn body(&mut self, body: &[Stmt]) -> Result<(), Error> {
+        let outer = self.names.clone();
+        self.blocks += 1;
+        for stmt in body {
+            self.statement(stmt)?;
+        }
+        self.blocks -= 1;
+        self.names = outer;
+        Ok(())
+    }
+
+    fn for_loop(
+        &mut self,
+        name: &str,
+        from: &Node,
+        to: &Node,
+        body: &[Stmt],
+        pos: Pos,
+    ) -> Result<(), Error> {
+        let bound = |g: &Gen, node: &Node| -> Result<i32, Error> {
+            let v = g.const_value(node, "a loop's bound")?;
+            if v.fract() != 0.0 || v.abs() > 1.0e6 {
+                return fail(
+                    node.pos,
+                    format!("a loop's bound is a whole number of at most a million, not {v}"),
+                );
+            }
+            Ok(v as i32)
+        };
+        let (lo, hi) = (bound(self, from)?, bound(self, to)?);
+        if hi < lo {
+            return fail(
+                to.pos,
+                format!(
+                    "this loop from {lo} to {hi} runs backwards: write the smaller bound first"
+                ),
+            );
+        }
+        self.bindable(name, pos)?;
+        let count = (hi - lo) as u64;
+        let passes = self.times.saturating_mul(count);
+        let (total, cap, what) = match self.once {
+            false => (&mut self.passes, MAX_PASSES, "a sample"),
+            true => (&mut self.once_passes, MAX_ONCE_PASSES, "their once blocks"),
+        };
+        *total = total.saturating_add(passes);
+        if *total > cap {
+            let total = *total;
+            return fail(
+                pos,
+                format!(
+                    "the loops of a kind.sig run at most {cap} passes for {what}, a loop inside \
+                     another once for each of its passes, and with this one they run {total}"
+                ),
+            );
+        }
+        let start = self.code.len();
+        let before = self.cost;
+        let c = self.local(ValType::I32);
+        self.emits([I::I32Const(lo), I::LocalSet(c), I::Loop(BlockType::Empty)]);
+        let mark = self.cost;
+        let (times, outer) = (self.times, self.names.clone());
+        self.times = passes;
+        self.names.insert(name.to_string(), Var::Count(c, lo, hi));
+        self.body(body)?;
+        self.names = outer;
+        self.times = times;
+        self.emits([
+            I::LocalGet(c),
+            I::I32Const(1),
+            I::I32Add,
+            I::LocalTee(c),
+            I::I32Const(hi),
+            I::I32LtS,
+            I::BrIf(0),
+            I::End,
+        ]);
+        if count == 0 {
+            // A loop that never runs: checked, and left out.
+            self.code.truncate(start);
+            self.cost = before;
+        } else {
+            self.cost = mark.saturating_add(self.cost.saturating_sub(mark).saturating_mul(count));
+        }
+        Ok(())
+    }
+
+    fn once_block(&mut self, body: &[Stmt], pos: Pos) -> Result<(), Error> {
+        self.at_top("a once block", pos)?;
+        let flag = self.room(4);
+        self.flags.push(flag);
+        self.emits([
+            I::LocalGet(P_STATE),
+            I::I32Load(mem(flag)),
+            I::I32Eqz,
+            I::If(BlockType::Empty),
+        ]);
+        let mark = self.cost;
+        self.once = true;
+        self.body(body)?;
+        self.once = false;
+        let spent = self.cost.saturating_sub(mark);
+        self.cost = mark;
+        self.once_cost = self.once_cost.saturating_add(spent);
+        if self.once_cost > MAX_ONCE_COST {
+            return fail(
+                pos,
+                format!(
+                    "the once blocks of a kind.sig take at most {MAX_ONCE_COST} steps together, \
+                     and with this one they take {}: make them smaller",
+                    self.once_cost
+                ),
+            );
+        }
+        self.emits([
+            I::LocalGet(P_STATE),
+            I::I32Const(1),
+            I::I32Store(mem(flag)),
+            I::End,
+        ]);
+        Ok(())
+    }
+
     fn check_cost(&self, pos: Pos) -> Result<(), Error> {
-        if self.cost > MAX_COST {
+        if self.cost > MAX_COST as u64 {
             return fail(
                 pos,
                 format!(
@@ -1103,7 +1808,15 @@ impl<'a> Gen<'a> {
     /// The value of a name.
     fn read(&mut self, name: &str, pos: Pos) -> Result<(), Error> {
         match self.names.get(name).copied() {
-            Some(Var::Local(l)) => self.emit(I::LocalGet(l)),
+            Some(Var::Local(l) | Var::Mut(l)) => self.emit(I::LocalGet(l)),
+            Some(Var::Const(v)) => self.emit(f(v)),
+            Some(Var::Count(c, ..)) => self.emits([I::LocalGet(c), I::F32ConvertI32S]),
+            Some(Var::Table(..)) => {
+                return fail(
+                    pos,
+                    format!("'{name}' is a table: read one of its places, with {name}[i]"),
+                )
+            }
             Some(Var::Stream(at)) => self.emits([
                 I::LocalGet(at),
                 I::LocalGet(self.off),
@@ -1176,7 +1889,7 @@ impl<'a> Gen<'a> {
                         I::F64Lt,
                         I::LocalGet(q),
                         I::F64Abs,
-                        I::F64Const(((1u64 << 29) as f64).into()),
+                        I::F64Const(REM_LIMIT.into()),
                         I::F64Lt,
                         I::I32And,
                         I::Select,
@@ -1204,6 +1917,10 @@ impl<'a> Gen<'a> {
                 }
             }
             Expr::Call(name, args) => self.call(name, args, node.pos)?,
+            Expr::Index(name, index) => {
+                let slot = self.place(name, index, node.pos)?;
+                self.emit(I::F32Load(mem(slot)));
+            }
         }
         Ok(())
     }
@@ -1233,13 +1950,10 @@ impl<'a> Gen<'a> {
         Ok(())
     }
 
-    /// A number written in the program, for an argument that sizes state.
-    fn constant(node: &Node) -> Option<f32> {
-        match &node.expr {
-            Expr::Num(v) => Some(*v),
-            Expr::Neg(inner) => Self::constant(inner).map(|v| -v),
-            _ => None,
-        }
+    /// A number known when the program is compiled, for an argument that
+    /// sizes state.
+    fn constant(&self, node: &Node) -> Option<f32> {
+        self.const_value(node, "").ok()
     }
 
     /// Evaluate each of `args` into a new local, in order.
@@ -1261,7 +1975,22 @@ impl<'a> Gen<'a> {
             g.emit(i);
             Ok(())
         };
+        if self.blocks > 0 && STATEFUL.contains(&name) {
+            return fail(
+                pos,
+                format!(
+                    "{name} keeps a state of its own for the place it is called from, so it is \
+                     called outside loops and once blocks: keep what a loop remembers in a table"
+                ),
+            );
+        }
         match name {
+            "table" => {
+                return fail(
+                    pos,
+                    "table(N) makes a table, on a line of its own: let <name> = table(N)",
+                )
+            }
             "min" | "max" => {
                 self.arity(name, args, pos, 2, 2)?;
                 self.expr(&args[0])?;
@@ -1281,11 +2010,11 @@ impl<'a> Gen<'a> {
             "sqrt" => one(self, I::F32Sqrt)?,
             "tanh" => {
                 one(self, I::Call(F_TANH))?;
-                self.cost += COST_TANH;
+                self.spend(COST_TANH);
             }
             "exp" => {
                 one(self, I::Call(F_EXP))?;
-                self.cost += COST_EXP;
+                self.spend(COST_EXP);
             }
             "sin" | "cos" => {
                 self.arity(name, args, pos, 1, 1)?;
@@ -1295,7 +2024,7 @@ impl<'a> Gen<'a> {
                     self.emits([f(0.25), I::F32Add]);
                 }
                 self.emit(I::Call(F_TURNS));
-                self.cost += COST_TURNS;
+                self.spend(COST_TURNS);
             }
             "mtof" => {
                 self.arity(name, args, pos, 1, 1)?;
@@ -1309,7 +2038,7 @@ impl<'a> Gen<'a> {
                     f(440.0),
                     I::F32Mul,
                 ]);
-                self.cost += COST_EXP;
+                self.spend(COST_EXP);
             }
             "select" => {
                 self.arity(name, args, pos, 3, 3)?;
@@ -1323,7 +2052,7 @@ impl<'a> Gen<'a> {
                 self.phasor(&args[0])?;
                 if name == "sine" {
                     self.emit(I::Call(F_TURNS));
-                    self.cost += COST_TURNS;
+                    self.spend(COST_TURNS);
                 }
             }
             "noise" => self.noise(args, pos)?,
@@ -1563,9 +2292,14 @@ impl<'a> Gen<'a> {
         self.arity("noise", args, pos, 0, 1)?;
         let seed = match args.first() {
             None => 0.0,
-            Some(arg) => match Self::constant(arg) {
+            Some(arg) => match self.constant(arg) {
                 Some(v) => v,
-                None => return fail(arg.pos, "noise takes its seed as a number written here"),
+                None => {
+                    return fail(
+                        arg.pos,
+                        "noise takes its seed as a number written here, or a const",
+                    )
+                }
             },
         };
         // A seed that is never 0, which xorshift would keep.
@@ -1645,7 +2379,7 @@ impl<'a> Gen<'a> {
             I::F32Add,
             I::LocalSet(a0),
         ]);
-        self.cost += 2 * COST_TURNS;
+        self.spend(2 * COST_TURNS);
         let over_a0 = |g: &mut Gen, l: u32| {
             g.emits([I::LocalGet(l), I::LocalGet(a0), I::F32Div, I::LocalSet(l)]);
         };
@@ -1745,14 +2479,14 @@ impl<'a> Gen<'a> {
         self.arity("delay", args, pos, 2, 3)?;
         let longest = match args.get(2) {
             None => 1.0,
-            Some(arg) => match Self::constant(arg) {
+            Some(arg) => match self.constant(arg) {
                 Some(v) if v > 0.0 && v <= MAX_DELAY_SECONDS => v,
                 _ => {
                     return fail(
                         arg.pos,
                         format!(
-                            "delay's longest time is a number of seconds written here, above 0 \
-                             and at most {MAX_DELAY_SECONDS}"
+                            "delay's longest time is a number of seconds written here or a \
+                             const, above 0 and at most {MAX_DELAY_SECONDS}"
                         ),
                     )
                 }
@@ -1908,8 +2642,9 @@ impl<'a> Gen<'a> {
             .ty()
             .function([ValType::I32, ValType::I32, ValType::I32, ValType::F32], []);
         types.ty().function([ValType::F32], [ValType::F32]);
+        types.ty().function([ValType::I32], []);
         let mut functions = FunctionSection::new();
-        for ty in [0, 1, 2, 2, 2] {
+        for ty in [0, 1, 2, 2, 2, 3] {
             functions.function(ty);
         }
         let mut memory = MemorySection::new();
@@ -1924,6 +2659,7 @@ impl<'a> Gen<'a> {
         exports.export("memory", ExportKind::Memory, 0);
         exports.export("oj_state_bytes", ExportKind::Func, F_STATE);
         exports.export("oj_process", ExportKind::Func, F_PROCESS);
+        exports.export("oj_kept", ExportKind::Func, F_KEPT);
         let mut code = CodeSection::new();
         let bytes = self.state.max(4).next_multiple_of(16);
         let mut state = Function::new([]);
@@ -1945,6 +2681,16 @@ impl<'a> Gen<'a> {
         code.function(&turns());
         code.function(&exp());
         code.function(&tanh());
+        // oj_kept(state): the once blocks run again for a state another
+        // module left.
+        let mut kept = Function::new([]);
+        for &flag in &self.flags {
+            for i in [I::LocalGet(0), I::I32Const(0), I::I32Store(mem(flag))] {
+                kept.instruction(&i);
+            }
+        }
+        kept.instruction(&I::End);
+        code.function(&kept);
         let mut module = Module::new();
         module
             .section(&types)
@@ -2154,6 +2900,7 @@ mod tests {
         store: Store<()>,
         memory: Memory,
         process: TypedFunc<(i32, i32, i32, f32), ()>,
+        kept: TypedFunc<i32, ()>,
         layout: Layout,
         state: usize,
         rate: f32,
@@ -2197,6 +2944,7 @@ mod tests {
             .call(&mut store, ())
             .unwrap() as usize;
         let process = instance.get_typed_func(&mut store, "oj_process").unwrap();
+        let kept = instance.get_typed_func(&mut store, "oj_kept").unwrap();
         let layout = Layout::new(&spec, memory.data_size(&store), MAX_BLOCK);
         let state = layout.end.next_multiple_of(16);
         let need = state + bytes;
@@ -2210,6 +2958,7 @@ mod tests {
             store,
             memory,
             process,
+            kept,
             layout,
             state,
             rate: 48_000.0,
@@ -2492,6 +3241,130 @@ mod tests {
         assert_eq!(at(a * 3.0 + 2.0, 3.0), 2.0);
     }
 
+    /// Numbers at the edges of what the operators do: signed zeros, tiny
+    /// numbers, quotients at the remainder's limit, the largest numbers,
+    /// infinities and what is not a number.
+    const EDGES: &[f32] = &[
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        3.0,
+        -3.0,
+        7.0,
+        0.1,
+        2.5,
+        -2.5,
+        1e-45,
+        1e-40,
+        1.175_494_4e-38,
+        536_870_911.0,
+        536_870_912.0,
+        2_000_000_000.0,
+        2_147_483_648.0,
+        2.970_135_9e16,
+        1e30,
+        3e38,
+        f32::MAX,
+        -f32::MAX,
+        std::f32::consts::PI,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+    ];
+
+    /// The same number, bit for bit; what is not a number, as any such.
+    fn same(a: f32, b: f32) -> bool {
+        a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+    }
+
+    #[test]
+    fn the_folded_operators_give_what_the_program_gives_bit_for_bit() {
+        let manifest = "kind made.ops\nin a value\nin b value\nout r value\n";
+        type Folded = fn(f32, f32) -> f32;
+        let calls: &[(&str, Folded)] = &[
+            ("min(a, b)", fold::min),
+            ("max(a, b)", fold::max),
+            ("-a", |a, _| fold::neg(a)),
+            ("floor(a)", |a, _| fold::floor(a)),
+            ("abs(a)", |a, _| fold::abs(a)),
+        ];
+        let binary = fold::BINARY.iter().map(|op| (format!("a {op} b"), None));
+        let calls = calls.iter().map(|(s, f)| (s.to_string(), Some(*f)));
+        for (expr, call) in binary.chain(calls) {
+            let mut node = node(manifest, &format!("r = {expr}\n"));
+            for &a in EDGES {
+                for &b in EDGES {
+                    let ran = node.block(&[Given::Value(a), Given::Value(b)], 1)[0][0];
+                    let folded = match call {
+                        Some(f) => f(a, b),
+                        None => fold::binary(&expr[2..expr.len() - 2], a, b),
+                    };
+                    assert!(
+                        same(ran, folded),
+                        "{expr} for a = {a:?}, b = {b:?}: the program gives {ran:?}, folded {folded:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_const_is_the_number_its_expression_gives_at_a_sample() {
+        let manifest = "kind made.c\nout r value\n";
+        let at_a_sample = |e: &str| node(manifest, &format!("r = {e}\n")).block(&[], 1)[0][0];
+        let as_const =
+            |e: &str| node(manifest, &format!("const C = {e}\nr = C\n")).block(&[], 1)[0][0];
+        let exprs = [
+            "2000000000 % 3",
+            "2147483648 % 3",
+            "-2147483648 % 3",
+            "29701359000000000 % 13",
+            "536870911 % 1",
+            "1610612735 % 3",
+            "7 % 3",
+            "-7 % 3",
+            "7 % -3",
+            "5.5 % -2",
+            "0.75 % 0.25",
+            "1 % 0.00000000000000000000000000000000000000001",
+            "3 % 0",
+            "-0 % 3",
+            "1 / 3",
+            "0.1 + 0.2",
+            "0.1 * 3",
+            "16777216 + 1",
+            "min(0, -0)",
+            "max(-0, 0)",
+            "max(1 / min(0, -0), -5)",
+            "min(1 / max(-0, 0), 5)",
+            "min(1 / 0, 5)",
+            "max(-1 / 0, -5)",
+            "1 / 0 > 3",
+            "(0 / 0 == 0 / 0) + 2",
+            "(0 / 0 != 0 / 0) + 2",
+            "(min(0 / 0, 1) == min(0 / 0, 1)) + 3",
+            "(max(1, 0 / 0) != max(1, 0 / 0)) + 3",
+            "floor(-2.5) + abs(-3) * pi",
+            "300000000000000000000000000000000000000 * 10 * 0 + 1 < 2",
+            "-(2.5 % 1)",
+        ];
+        for e in exprs {
+            let (ran, folded) = (at_a_sample(e), as_const(e));
+            assert!(
+                same(ran, folded),
+                "{e}: the program gives {ran:?}, the const {folded:?}"
+            );
+        }
+        // What is not a finite number is refused as a const.
+        for e in ["1 / 0", "0 / 0", "min(0 / 0, 1)", "3e38 * 10"] {
+            let spec = oj_core::parse_kind(manifest).unwrap();
+            let refused = compile(&spec, manifest, &format!("const C = {e}\nr = C\n")).unwrap_err();
+            assert!(refused.contains("not a number"), "{e}: {refused}");
+            assert!(!at_a_sample(e).is_finite());
+        }
+    }
+
     #[test]
     #[allow(clippy::disallowed_methods)] // std's maths to check against, not to make sound.
     fn exp_reaches_the_largest_number_and_stays_there() {
@@ -2612,6 +3485,13 @@ mod tests {
         let on = [0x4090_4500, 0xffff_0000, 0];
         let out = blip.block(&[Given::Events(vec![(0, on)])], 256);
         assert!(out[0].iter().any(|s| s.abs() > 0.1));
+        let mut organ = node(
+            "kind made.organ\nin notes event note\nout audio stream\n",
+            &program("made.organ"),
+        );
+        let out = organ.block(&[Given::Events(vec![(0, on)])], 256);
+        assert!(out[0].iter().any(|s| s.abs() > 0.1));
+        assert!(out[0].iter().all(|s| s.abs() < 1.0));
     }
 
     /// Where and why a program is refused.
@@ -2740,6 +3620,196 @@ mod tests {
                 "line 2, column 3",
                 "set already",
             ),
+            // Loops, tables, consts and once blocks.
+            (
+                "var s = 0\nfor i in 0..v { s += i }\naudio = s\n",
+                "line 2, column 13",
+                "a loop's bound is known when the program is compiled, from numbers and consts, and 'v' is not",
+            ),
+            (
+                "let k = 4\nfor i in 0..k { }\naudio = 0\n",
+                "line 2, column 13",
+                "'k' is not",
+            ),
+            (
+                "for i in 0..sine(1) { }\naudio = 0\n",
+                "line 1, column 13",
+                "sine(...) is not",
+            ),
+            (
+                "for i in 0..2.5 { }\naudio = 0\n",
+                "line 1, column 13",
+                "a whole number",
+            ),
+            (
+                "for i in 4..2 { }\naudio = 0\n",
+                "line 1, column 13",
+                "runs backwards",
+            ),
+            (
+                "for i in 0..5000 { }\naudio = 0\n",
+                "line 1, column 5",
+                "at most 4096 passes for a sample",
+            ),
+            (
+                // 64 + 64 x 64: a nest of 64 by 64 is past the cap.
+                "for i in 0..64 {\n  for j in 0..64 { }\n}\naudio = 0\n",
+                "line 2, column 7",
+                "and with this one they run 4160",
+            ),
+            (
+                // 64 + 64 x 63 passes are let through, and the steps end it.
+                "for i in 0..64 {\n  for j in 0..63 { }\n}\naudio = 0\n",
+                "line 1, column 5",
+                "does more for each sample",
+            ),
+            (
+                "const N = 64\nfor i in 0..N {\n  for j in 0..N + 1 { }\n}\naudio = 0\n",
+                "line 3, column 7",
+                "a loop inside another once for each of its passes, and with this one they run 4224",
+            ),
+            (
+                "let t = table(8)\nvar s = 0\nfor i in 0..800 { s += tanh(t[i * 3]) }\naudio = s\n",
+                "line 3, column 5",
+                "does more for each sample",
+            ),
+            (
+                "audio = audio[0]\n",
+                "line 1, column 9",
+                "'audio' is not a table, so it has no places to read or set with [ ]",
+            ),
+            (
+                "let t = table(4)\naudio = t + 1\n",
+                "line 2, column 9",
+                "'t' is a table: read one of its places, with t[i]",
+            ),
+            (
+                "let t = table(4)\nlet u = table(4)\naudio = t[u]\n",
+                "line 3, column 11",
+                "'u' is a table",
+            ),
+            (
+                "audio = w[1]\n",
+                "line 1, column 9",
+                "there is no table 'w'",
+            ),
+            (
+                "let t = table(4)\nt = 1\naudio = 0\n",
+                "line 2, column 1",
+                "set one of its places",
+            ),
+            (
+                "let t = table(v)\naudio = 0\n",
+                "line 1, column 15",
+                "a table's size is known when the program is compiled",
+            ),
+            (
+                "let t = table(0)\naudio = 0\n",
+                "line 1, column 15",
+                "a whole number from 1 to 262144",
+            ),
+            (
+                "let t = table(200000)\nlet u = table(100000)\naudio = 0\n",
+                "line 2, column 9",
+                "at most 262144 numbers together, and with this one they hold 300000",
+            ),
+            (
+                "audio = table(4)\n",
+                "line 1, column 9",
+                "on a line of its own",
+            ),
+            (
+                "for i in 0..4 { let t = table(4) }\naudio = 0\n",
+                "line 1, column 21",
+                "a table stands at the top of the program",
+            ),
+            (
+                "var s = 0\nfor i in 0..4 { s += sine(100 * i) }\naudio = s\n",
+                "line 2, column 22",
+                "sine keeps a state of its own",
+            ),
+            (
+                "once { let p = prev(audio) }\naudio = 0\n",
+                "line 1, column 16",
+                "prev keeps a state",
+            ),
+            (
+                "for i in 0..4 { audio = i }\n",
+                "line 1, column 17",
+                "set once a sample, outside loops",
+            ),
+            (
+                "for i in 0..4 { i = 2 }\naudio = 0\n",
+                "line 1, column 17",
+                "'i' counts the loop's passes, and cannot be set",
+            ),
+            (
+                "const N = 4\nN = 5\naudio = 0\n",
+                "line 2, column 1",
+                "'N' is a const",
+            ),
+            (
+                "const N = audio * 2\naudio = 0\n",
+                "line 1, column 11",
+                "a const is known when the program is compiled, from numbers and consts, and 'audio' is not",
+            ),
+            (
+                "const N = 1 / 0\naudio = 0\n",
+                "line 1, column 11",
+                "works out as inf",
+            ),
+            ("audio += 1\n", "line 1, column 1", "takes '=', not '+='"),
+            (
+                "for i in 0..4 {\n  let x = i\naudio = 0\n",
+                "line 1, column 1",
+                "never closed",
+            ),
+            (
+                "for i in 0..4\n{ }\naudio = 0\n",
+                "line 1, column 14",
+                "the block starts on the same line",
+            ),
+            (
+                "for 1 in 0..4 { }\naudio = 0\n",
+                "line 1, column 5",
+                "a name comes after 'for'",
+            ),
+            (
+                "for i of 0..4 { }\naudio = 0\n",
+                "line 1, column 7",
+                "'in' comes here",
+            ),
+            (
+                "once { once { } }\naudio = 0\n",
+                "line 1, column 8",
+                "a once block stands at the top",
+            ),
+            (
+                "for i in 0..2 { for j in 0..2 { for k in 0..2 { for l in 0..2 { for m in 0..2 { for n in 0..2 { for o in 0..2 { for p in 0..2 { for q in 0..2 { } } } } } } } } }\naudio = 0\n",
+                "line 1, column 129",
+                "nest at most 8 deep",
+            ),
+            (
+                "for i in 0..4 { }\nlet i = 1\nlet i = 2\naudio = 0\n",
+                "line 3, column 5",
+                "already bound",
+            ),
+            (
+                "for audio in 0..4 { }\naudio = 0\n",
+                "line 1, column 5",
+                "is a port of kind.oj",
+            ),
+            (
+                "let t = table(4)\nonce { for i in 0..70000 { t[i] = i } }\naudio = 0\n",
+                "line 2, column 12",
+                "at most 65536 passes for their once blocks",
+            ),
+            (
+                "let t = table(4)\nonce { for i in 0..60000 { t[i] = tanh(i) } }\naudio = 0\n",
+                "line 2, column 1",
+                "the once blocks of a kind.sig take at most 500000 steps together",
+            ),
+            ("let for = 1\naudio = 0\n", "line 1, column 5", "word of the language"),
         ];
         for (source, at, why) in cases {
             let said = refused(m, source);
@@ -2856,7 +3926,8 @@ mod tests {
     const WORDS: &[&str] = &[
         "x", "v", "t", "n", "y", "z", "a", "b", "let", "pi", "tau", "sr", "0", "1", "0.5", "-3",
         "1e30", "1e-30", "440", "48000", "(", ")", ",", "=", "+", "-", "*", "/", "%", "<", ">=",
-        "==", "!=", "\n", ";", "#", "@", "..", "1e", "3.4.5", "é",
+        "==", "!=", "\n", ";", "#", "@", "..", "1e", "3.4.5", "é", "for", "in", "var", "const",
+        "once", "table", "{", "}", "[", "]", "+=", "0..4", "i", "w", "w[i]",
     ];
 
     #[test]
@@ -2898,6 +3969,12 @@ mod tests {
     /// A random expression of at most `depth` levels over the fuzz kind's
     /// inputs and the names bound so far.
     fn expression(dice: &mut Dice, depth: u32, bound: &[String]) -> String {
+        expression_of(dice, depth, bound, false)
+    }
+
+    /// As [`expression`]; a `pure` one calls no stateful function, so that
+    /// it may stand in a loop.
+    fn expression_of(dice: &mut Dice, depth: u32, bound: &[String], pure: bool) -> String {
         let leaf = |dice: &mut Dice| -> String {
             match dice.below(4) {
                 0 => dice.pick(&["x", "v", "t", "sr", "pi"]).to_string(),
@@ -2910,7 +3987,7 @@ mod tests {
         if depth == 0 || dice.below(4) == 0 {
             return leaf(dice);
         }
-        let sub = |dice: &mut Dice| expression(dice, depth - 1, bound);
+        let sub = |dice: &mut Dice| expression_of(dice, depth - 1, bound, pure);
         match dice.below(6) {
             0 | 1 => {
                 let op = dice.pick(&["+", "-", "*", "/", "%", "<", ">=", "==", "!="]);
@@ -2918,7 +3995,12 @@ mod tests {
             }
             2 => format!("-{}", sub(dice)),
             _ => {
-                let (name, args) = FUNCTIONS[dice.below(FUNCTIONS.len())];
+                let usable: Vec<_> = FUNCTIONS
+                    .iter()
+                    .filter(|(n, _)| !pure || !STATEFUL.contains(n))
+                    .filter(|(n, _)| !pure || !matches!(*n, "key" | "gate" | "vel"))
+                    .collect();
+                let (name, args) = *usable[dice.below(usable.len())];
                 let count = args.split(',').count();
                 let args: Vec<String> = match name {
                     "noise" => vec![dice.pick(&["", "7", "-1"]).to_string()],
@@ -3067,6 +4149,344 @@ mod tests {
             assert!(
                 median < budget / 2.0,
                 "{line}: {median} s for a block of {budget} s"
+            );
+        }
+    }
+
+    #[test]
+    fn a_loop_adds_up_its_passes_and_a_table_keeps_its_numbers() {
+        let m = "kind made.sum\nin x value\nout s value\nout t value\nout c stream\n";
+        let source = "\
+const N = 4
+let hist = table(N)
+let w = (prev(w) + 1) % N
+hist[w] = x
+var acc = 0
+for i in 0..N {
+  for j in 1..3 { acc += i * j }
+}
+var sum = 0
+for k in 0..N { sum += hist[k] }
+let count = table(1)
+count[0] += 1
+s = acc
+t = sum
+c = count[0]
+";
+        let mut sum = node(m, source);
+        // 3 * (0 + 1 + 2 + 3) = 18; the last four inputs, summed.
+        let out = sum.block(&[Given::Value(2.0)], 3);
+        assert_eq!(out[0], [18.0]);
+        assert_eq!(out[1], [6.0]);
+        assert_eq!(out[2], [1.0, 2.0, 3.0]);
+        let out = sum.block(&[Given::Value(0.5)], 2);
+        // Two of the 2s, and two of the halves.
+        assert_eq!(out[1], [2.0 * 2.0 + 2.0 * 0.5]);
+        assert_eq!(out[2], [4.0, 5.0]);
+        // A loop that never runs, and one from below 0.
+        let m = "kind made.none\nout v value\n";
+        let mut none = node(
+            m,
+            "var s = 1\nfor i in 3..3 { s += 100 }\nfor i in -2..1 { s += i }\nv = s\n",
+        );
+        assert_eq!(none.block(&[], 1)[0], [-2.0]);
+    }
+
+    #[test]
+    fn a_loop_that_never_runs_may_hold_loops_of_any_length_and_costs_nothing() {
+        // Inside it the passes and steps multiply past any number, which
+        // must neither panic (a debug build checks every sum) nor count.
+        let m = "kind made.empty\nin x value\nout v value\n";
+        let huge = "\
+    for j in 0..1000000 {
+      for k in -1000000..1000000 {
+        for l in 0..1000000 {
+          for n in 0..1000000 {
+            for o in 0..1000000 {
+              s += tanh(exp(x * j * k * l * n * o))
+              t[o] += exp(s)
+            }
+            s += exp(x)
+          }
+          s += exp(x)
+        }
+      }
+    }
+";
+        let program = |outer: &str, after: &str| {
+            format!(
+                "let t = table(1)\nvar s = 1\nfor i in {outer} {{\n{huge}}}\n{after}v = s + t[0]\n"
+            )
+        };
+        let mut never = node(m, &program("0..0", ""));
+        assert_eq!(never.block(&[Given::Value(0.5)], 2)[0], [1.0]);
+        let mut never = node(m, &program("5..5", ""));
+        assert_eq!(never.block(&[Given::Value(0.5)], 2)[0], [1.0]);
+        // It costs nothing: as many steps fit after it as with no loop.
+        let spec = oj_core::parse_kind(m).unwrap();
+        let most = |with: bool| {
+            let source = |n: usize| {
+                let steps: String = (0..n).map(|_| "s += tanh(s)\n").collect();
+                match with {
+                    true => program("0..0", &steps),
+                    false => format!("let t = table(1)\nvar s = 1\n{steps}v = s + t[0]\n"),
+                }
+            };
+            let (mut low, mut high) = (0, 1000);
+            while low + 1 < high {
+                let mid = (low + high) / 2;
+                match compile(&spec, m, &source(mid)) {
+                    Ok(_) => low = mid,
+                    Err(e) if e.contains("does more for each sample") => high = mid,
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            low
+        };
+        let fits = most(false);
+        assert!(fits > 10 && fits < 999, "{fits}");
+        assert_eq!(most(true), fits);
+        // A loop that runs once refuses the same loops, at its first.
+        let once = refused(m, &program("0..1", ""));
+        assert!(
+            once.contains("line 4, column 5") && once.contains("4096"),
+            "{once}"
+        );
+        // So does a once block, against its own caps.
+        let in_once = format!("let t = table(1)\nvar s = 1\nonce {{\n{huge}}}\nv = t[0]\n");
+        let in_once = refused(m, &in_once);
+        assert!(in_once.contains("65536"), "{in_once}");
+    }
+
+    #[test]
+    fn a_table_index_is_wrapped_into_the_table_and_never_leaves_it() {
+        let m = "kind made.wrap\nin x value\nout v value\n";
+        let source = "\
+let before = table(3)
+let t = table(5)
+let after = table(3)
+once {
+  for i in 0..5 { t[i] = i + 1 }
+  for i in 0..3 {
+    before[i] = 100
+    after[i] = 100
+  }
+}
+t[x + 1000] += 0
+v = t[x]
+";
+        let mut node = node(m, source);
+        let cases = [
+            (0.0, 1.0),
+            (4.0, 5.0),
+            (5.0, 1.0),
+            (6.9, 2.0),
+            (-1.0, 5.0),
+            (-0.5, 5.0),
+            (-5.0, 1.0),
+            (-6.0, 5.0),
+            (1e30, 3.0),
+            (-1e30, 3.0),
+            (f32::NAN, 1.0),
+            (f32::INFINITY, 3.0),
+            (f32::NEG_INFINITY, 3.0),
+        ];
+        for (x, want) in cases {
+            assert_eq!(node.block(&[Given::Value(x)], 1)[0], [want], "t[{x}]");
+        }
+        // Held to i32::MAX and i32::MIN: 2 and -3 + 5 = 2 once wrapped,
+        // so 3. Every write stayed in the table: the tables around it, at
+        // its two sides in the state, still hold 100.
+        let data = node.memory.data(&node.store);
+        let word = |at: usize| f32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+        for i in (0..3).chain(8..11) {
+            assert_eq!(word(node.state + 4 * i), 100.0);
+        }
+    }
+
+    #[test]
+    fn a_once_block_runs_at_the_first_sample_and_again_for_another_program() {
+        let m = "kind made.once\nout v value\n";
+        let source = "let t = table(1)\nonce { t[0] += 1 }\nv = t[0]\n";
+        let mut once = node(m, source);
+        // The run for no frames moves nothing on, a once block's writes
+        // too: the first sample still runs it, and only it.
+        assert_eq!(once.block(&[], 0)[0], [0.0]);
+        assert_eq!(once.block(&[], 4)[0], [1.0]);
+        assert_eq!(once.block(&[], 64)[0], [1.0]);
+        // Another program with a state of the same size, given this state
+        // as an edit gives it (copied, then oj_kept): its once block runs
+        // again, and only once.
+        let spec = oj_core::parse_kind(m).unwrap();
+        let other = compile(
+            &spec,
+            m,
+            "let t = table(1)\nonce { t[0] += 10 }\nv = t[0]\n",
+        )
+        .unwrap();
+        let mut edited = node_of(&Engine::default(), m, &other);
+        let kept = once.memory.data(&once.store)[once.state..once.state + 16].to_vec();
+        let state = edited.state;
+        edited.memory.data_mut(&mut edited.store)[state..state + 16].copy_from_slice(&kept);
+        edited.kept.call(&mut edited.store, state as i32).unwrap();
+        assert_eq!(edited.block(&[], 2)[0], [11.0]);
+        assert_eq!(edited.block(&[], 2)[0], [11.0]);
+    }
+
+    #[test]
+    fn consts_size_tables_delays_and_seeds_and_read_as_numbers() {
+        let m = "kind made.c\nin audio stream\nout audio stream\nout n value\n";
+        let source = "\
+const SECONDS = 0.25 * 2
+const N = floor(max(3, 2) * 4) + -1 % 2
+let t = table(N)
+t[N - 1] = 7
+audio = delay(audio, 0.1, SECONDS) + noise(N) * 0
+n = t[-1] + N + pi * 0
+";
+        let mut node = node(m, source);
+        let out = node.block(&[Given::Stream(test_sound(8))], 8);
+        assert_eq!(out[1], [7.0 + 11.0]);
+    }
+
+    #[test]
+    fn random_programs_with_loops_and_tables_validate_and_never_trap() {
+        let spec = oj_core::parse_kind(FUZZ).unwrap();
+        let engine = Engine::default();
+        let mut dice = Dice(0x1007_7ab1_e5ee_d5ed);
+        let wild = [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            -1e30,
+            0.0,
+            1.0,
+            -7.5,
+        ];
+        let (mut ran, mut refused) = (0, 0);
+        for _ in 0..200 {
+            let n = 1 + dice.below(70);
+            let lo = dice.below(5) as i32 - 2;
+            let hi = lo + dice.below(40) as i32;
+            let outer = ["i".to_string(), "acc".to_string(), "x".to_string()];
+            let inner = |dice: &mut Dice| expression_of(dice, 3, &outer, true);
+            let mut text = format!("const N = {n}\nlet w = table(N)\nvar acc = 0\n");
+            text.push_str(&format!(
+                "once {{\n  for j in 0..N {{ w[j] = {} }}\n}}\n",
+                expression_of(&mut dice, 2, &["j".to_string()], true)
+            ));
+            text.push_str(&format!(
+                "for i in {lo}..{hi} {{\n  w[{}] += {}\n  acc += w[{}]\n}}\n",
+                inner(&mut dice),
+                inner(&mut dice),
+                inner(&mut dice)
+            ));
+            text.push_str(&format!("y = acc + w[{}]\n", expression(&mut dice, 3, &[])));
+            text.push_str(&format!("z = {}\n", expression(&mut dice, 2, &[])));
+            let module = match compile(&spec, FUZZ, &text) {
+                Ok(module) => module,
+                Err(e) => {
+                    assert!(e.starts_with("kind.sig line "), "{e}");
+                    refused += 1;
+                    continue;
+                }
+            };
+            let mut node = node_of(&engine, FUZZ, &module);
+            for block in 0..3 {
+                let samples: Vec<f32> = (0..MAX_BLOCK)
+                    .map(|i| wild[(i + block) % wild.len()])
+                    .collect();
+                node.block(
+                    &[
+                        Given::Stream(samples),
+                        Given::Value(wild[block % wild.len()]),
+                        Given::Events(vec![(1, [0; 3])]),
+                        Given::Events(vec![]),
+                    ],
+                    [MAX_BLOCK, 1, 0][block],
+                );
+            }
+            ran += 1;
+        }
+        assert!(ran > 100, "{ran} ran, {refused} refused");
+    }
+
+    #[test]
+    fn a_program_at_the_loop_caps_runs_well_inside_a_written_kinds_time() {
+        // The heaviest a sample may be, through loops over tables, and the
+        // heaviest once block, run as the host runs a written kind: blocks
+        // of 64 frames at 48 kHz, each run allowed 5 ms.
+        let manifest = "kind made.heavy\nin audio stream\nin v value default=1 min=0 max=10\nout audio stream\n";
+        let patience = crate::sandbox::WRITTEN_PATIENCE as f64;
+        let frames = 64;
+        let block_time = frames as f64 / 48_000.0;
+        let spec = oj_core::parse_kind(manifest).unwrap();
+        // The largest count of `body` passes within the caps.
+        let largest = |make: Make| {
+            let (mut low, mut high) = (1, 70_000);
+            while low + 1 < high {
+                let mid = (low + high) / 2;
+                match compile(&spec, manifest, &make(mid)) {
+                    Ok(_) => low = mid,
+                    Err(e) if e.contains("at most") || e.contains("does more") => high = mid,
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            (low, make(low))
+        };
+        // A program of `n` passes.
+        type Make = fn(usize) -> String;
+        let programs: [(&str, Make); 4] = [
+            ("a convolution", |n| {
+                format!("const N = {n}\nlet h = table(N)\nlet x = table(N)\nlet w = (prev(w) + 1) % N\nx[w] = audio\nvar y = 0\nfor k in 0..N {{ y += h[k] * x[w - k] }}\naudio = y\n")
+            }),
+            ("partials", |n| {
+                format!("let p = phasor(110)\nvar y = 0\nfor k in 1..{} {{ y += sin(tau * p * k) / k }}\naudio = y\n", n + 1)
+            }),
+            ("tanh over a table", |n| {
+                format!("let t = table(4096)\nvar y = 0\nfor k in 0..{n} {{ y += tanh(t[k * 7 + audio * 100]) }}\naudio = y\n")
+            }),
+            ("a once block at its cap", |n| {
+                format!("let t = table(65536)\nonce {{\n  for i in 0..{n} {{ t[i] = exp(sin(i)) }}\n}}\nlet p = phasor(100) * 65536\naudio = t[p]\n")
+            }),
+        ];
+        let engine = Engine::default();
+        for (what, make) in &programs {
+            let (count, program) = largest(*make);
+            let module = compile(&spec, manifest, &program).unwrap();
+            let input = test_sound(frames);
+            // The first block of a node, which runs its once blocks.
+            let mut firsts = Vec::new();
+            for _ in 0..9 {
+                let mut node = node_of(&engine, manifest, &module);
+                let started = Instant::now();
+                node.block(&[Given::Stream(input.clone()), Given::Value(3.0)], frames);
+                firsts.push(started.elapsed().as_secs_f64());
+            }
+            let mut node = node_of(&engine, manifest, &module);
+            let mut times = Vec::new();
+            for _ in 0..60 {
+                let started = Instant::now();
+                node.block(&[Given::Stream(input.clone()), Given::Value(3.0)], frames);
+                times.push(started.elapsed().as_secs_f64());
+            }
+            firsts.sort_by(f64::total_cmp);
+            times.sort_by(f64::total_cmp);
+            let (first, median) = (firsts[firsts.len() / 2], times[times.len() / 2]);
+            eprintln!(
+                "{what}, {count} passes: a block of {frames} takes {:.3} ms ({:.0}% of its time, \
+                 {:.0}% of the 5 ms), the first {:.3} ms ({:.0}% of the 5 ms)",
+                median * 1e3,
+                100.0 * median / block_time,
+                100.0 * median / patience,
+                first * 1e3,
+                100.0 * first / patience
+            );
+            assert!(median < block_time / 2.0, "{what}: {median} s a block");
+            assert!(
+                first < patience / 2.0,
+                "{what}: {first} s for a first block"
             );
         }
     }
