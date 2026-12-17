@@ -304,7 +304,8 @@ impl Stop {
 /// Start the install's thread. A test can make it fail
 /// ([`tests::FAIL_START`]), as a system out of threads does.
 fn start_install(run: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
-    #[cfg(test)]
+    // The tests are Unix's only, and so is their switch.
+    #[cfg(all(test, unix))]
     if tests::FAIL_START.with(|f| f.get()) {
         drop(run);
         return Err(std::io::Error::other("no thread for it"));

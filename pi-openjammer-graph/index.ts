@@ -117,7 +117,8 @@ async function forward(name: string, args: JsonObject, callId?: string): Promise
  * How long a tool's answer is waited for. `write_node` in Rust may first wait
  * for the Rust install (10 min at most, `RUST_INSTALL_WAIT_MS` in
  * `src/core/coreRust.ts`) and then for a build (45 s, `RUST_WRITE_VERDICT_MS`
- * in `src/ai/coreTools.ts`): the page answers within both.
+ * in `src/ai/coreTools.ts`): the page answers within both, and the app's host
+ * waits 11 min for it (`answer_deadline` in `src-tauri/src/bridge.rs`).
  */
 function bridgeWait(name: string, args: JsonObject): number {
     if (name === 'export_song') return 3_600_000;
