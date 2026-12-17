@@ -888,3 +888,51 @@ fn the_tests_oj_keeps_its_trust_and_its_record_of_builds_to_its_folder() {
     assert!(built.starts_with("built "), "{built:?}");
     assert!(!Path::new(&format!("{home}/.cache/openjammer/built")).exists());
 }
+
+#[test]
+fn a_build_for_a_page_takes_away_the_module_of_a_kind_it_withholds() {
+    let place = Place::new("withheld");
+    place.kind(
+        "made.tone",
+        TONE,
+        "kind.sig",
+        "audio = sine(freq) * level\n",
+    );
+    let patch = place.write(
+        "patch.oj",
+        "node a made.tone\nnode out audio.out\nwire a.audio -> out.audio\n",
+    );
+    let page = place.path("page");
+    let module = place.path("page/made.tone.wasm");
+    let build = || place.oj(&["build", &patch, "--out", &page]);
+    place.grant("made.tone");
+    let (ok, said) = build();
+    assert!(ok, "{said}");
+    assert!(Path::new(&module).is_file(), "{said}");
+
+    // Taken back: the module an earlier build left there goes.
+    let (ok, said) = place.oj(&["grant", "--revoke", "made.tone"]);
+    assert!(ok, "{said}");
+    let (ok, said) = build();
+    assert!(ok && said.contains("not written to --out"), "{said}");
+    assert!(!Path::new(&module).exists(), "{said}");
+
+    // Allowed, then edited into a program that does not build: that
+    // version is not allowed, and the module of the one that was goes too.
+    place.grant("made.tone");
+    let (ok, said) = build();
+    assert!(ok && Path::new(&module).is_file(), "{said}");
+    place.write("kinds/made.tone/kind.sig", "audio = sine(freq) *\n");
+    let (ok, said) = build();
+    assert!(!ok && said.contains("did not compile"), "{said}");
+    assert!(!Path::new(&module).exists(), "{said}");
+
+    // A module that cannot be taken away is an error, never a quiet pass.
+    place.write(
+        "kinds/made.tone/kind.sig",
+        "audio = sine(freq) * level * 0.5\n",
+    );
+    std::fs::create_dir_all(place.path("page/made.tone.wasm/inside")).unwrap();
+    let (ok, said) = build();
+    assert!(!ok && said.contains("made.tone.wasm"), "{said}");
+}

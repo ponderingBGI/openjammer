@@ -1803,7 +1803,11 @@ fn layout(path: &Path) -> Outcome {
 }
 
 fn build(patch: Option<&Path>, args: &Args) -> Outcome {
-    let library = Library::discover(&kinds::roots(patch, &args.kinds));
+    let mut library = Library::discover(&kinds::roots(patch, &args.kinds));
+    // Each source is read once: the version whose grant is looked up is
+    // the text that is built and written out.
+    let ids: Vec<String> = library.kinds.keys().cloned().collect();
+    library.hold_sources(ids.iter().map(String::as_str));
     let mut errors = library.problems.clone();
     // With --out, a folder gets what a page needs to run the kinds: each
     // kind's manifest, its module, and the patch a kind is made of.
@@ -1866,6 +1870,19 @@ fn build(patch: Option<&Path>, args: &Args) -> Outcome {
             }
             Ok((bytes, took))
         });
+        if withheld {
+            // A module an earlier build left in the folder goes too, also
+            // when this version does not compile: a page runs what is there.
+            if let Some(dir) = &args.out {
+                let file = dir.join(format!("{id}.wasm"));
+                match std::fs::remove_file(&file) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        errors.push(format!("{}: {e}", file.display()));
+                    }
+                    _ => {}
+                }
+            }
+        }
         if withheld && built.is_ok() {
             println!(
                 "{id:<16} not written to --out: it is a written kind and this version is not allowed here (oj grant {id})"
