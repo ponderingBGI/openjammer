@@ -444,6 +444,22 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
             expect(asked.map((a) => a.command)).toEqual(['core_write_kind', 'core_write_kind']);
         }, 30_000);
 
+        it('places one node when two calls for one new kind come at once, and answers each for its own version', async () => {
+            const twice = { name: 'twice', ports: 'in audio stream\nout audio stream fail=bypass', source: 'audio = audio * 0.5' };
+            const [first, second] = await Promise.all([
+                tool({ name: 'write_node', args: twice }, 'bridge'),
+                tool({ name: 'write_node', args: { ...twice, source: 'audio = audio * 0.25 +' } }, 'bridge'),
+            ]);
+            expect(first).toMatchObject({ ok: true, summary: WRITTEN });
+            // The second is the engine's verdict on its own version, not the first's.
+            expect(second).toMatchObject({ ok: false, summary: expect.stringMatching(/^write_node: made\.twice does not build: kind\.sig line 1, /) });
+            const third = await tool({ name: 'write_node', args: { ...twice, source: 'audio = audio * 0.75' } }, 'bridge');
+            expect(third).toMatchObject({ ok: true, summary: WRITTEN, nodeId: first.nodeId });
+            await until('the node in the patch file', () => [...patchNow().nodes.values()].some((n) => n.kind === 'made.twice'));
+            expect([...patchNow().nodes.values()].filter((n) => n.kind === 'made.twice')).toHaveLength(1);
+            expect(history().entries.map((e) => e.label)).toEqual(['Agent: add made.twice']);
+        }, 30_000);
+
         it('refuses in a page outside the desktop app, and while the patch is linked with another person\'s', async () => {
             delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
             expect(await tool({ name: 'write_node', args: tremolo }, 'bridge')).toMatchObject({ ok: false, summary: WRITE_OFF_DESKTOP });
