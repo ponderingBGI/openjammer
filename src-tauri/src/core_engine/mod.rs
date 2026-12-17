@@ -483,6 +483,10 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
             Err(reason) => return unavailable(None, true, reason),
         }
     }
+    // Whether the compiler is fenced in here is the engine's answer.
+    if let Some(rust) = &rust {
+        rust.learn_confined(&files.oj);
+    }
     let patch = match first_patch(launch, remember_at.as_deref(), &documents) {
         Ok(patch) => patch,
         // The core is there: the person can still pick a project.
@@ -1097,7 +1101,7 @@ pub fn core_rust_state(app: tauri::AppHandle) -> rust::RustShown {
         Ok(rust) => rust.shown(),
         Err(sentence) => rust::RustShown {
             state: rust::RustState::Failed { sentence },
-            confined: rust::CONFINED,
+            confined: false,
         },
     }
 }

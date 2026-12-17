@@ -50,13 +50,50 @@ use sha2::{Digest, Sha256};
 
 use super::allow::{self, Ask, Dialog, Heard};
 
-/// Whether the engine fences in the compiler on this system: on Linux
-/// `oj __compile` runs it under Landlock and seccomp
-/// (`core/oj/src/confine.rs`). macOS and Windows offer Rust nodes too, with
-/// the compiler not fenced in yet, and the install dialog says so. On a Linux
-/// kernel before 6.2 the engine finds it cannot fence it in, and says so in
-/// its own words; this is the system's answer, not the kernel's.
-pub const CONFINED: bool = cfg!(target_os = "linux");
+/// Whether the engine `oj` fences in the compiler on this system: it is
+/// asked (`oj __compile --can-confine`), and tries on itself the limits a
+/// build gets (Landlock and seccomp, `core/oj/src/confine.rs`). A Linux
+/// kernel that cannot enforce them all (before 6.2, or Landlock off) gets
+/// `no`; so does an engine that does not know the question. macOS and Windows
+/// do not fence it in yet and are not asked. Where it is not fenced in, the
+/// install dialog says so, and the engine builds a written kind.rs only once
+/// it is allowed.
+pub fn engine_confines(oj: &Path) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let mut command = Command::new(oj);
+    command
+        .args(["__compile", "--can-confine"])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    super::process::die_with_parent(&mut command);
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut said = String::new();
+                if let Some(mut out) = child.stdout.take() {
+                    let _ = out.read_to_string(&mut said);
+                }
+                return status.success() && said.trim() == "yes";
+            }
+            Ok(None) if std::time::Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
 
 /// The Rust installed: the stable release of the day this was written. A
 /// newer one here means the old install is not found and is installed anew.
@@ -141,7 +178,7 @@ pub enum RustState {
 }
 
 /// What the page gets: the state, and whether the compiler is fenced in here
-/// ([`CONFINED`]).
+/// ([`engine_confines`]).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct RustShown {
     #[serde(flatten)]
@@ -295,8 +332,9 @@ pub struct Rust {
     data: PathBuf,
     /// The app's config folder: the remembered no lives in it.
     config: PathBuf,
-    /// [`CONFINED`], or a test's.
-    confined: bool,
+    /// [`engine_confines`], once the engine was found and asked
+    /// ([`Rust::learn_confined`]); not fenced in until then.
+    confined: std::sync::OnceLock<bool>,
     source: Source,
     now: Mutex<Now>,
     tell: OnChange,
@@ -317,7 +355,7 @@ impl Rust {
         Arc::new(Rust {
             data,
             config,
-            confined,
+            confined: std::sync::OnceLock::from(confined),
             source,
             now: Mutex::new(Now::default()),
             tell,
@@ -329,12 +367,23 @@ impl Rust {
         Arc::new(Rust {
             data,
             config,
-            confined: CONFINED,
+            confined: std::sync::OnceLock::new(),
             source: Source::official(),
             now: Mutex::new(Now::default()),
             tell,
             renew,
         })
+    }
+
+    /// Ask the engine `oj` whether it fences in the compiler here
+    /// ([`engine_confines`]); asked once, the first answer stays.
+    pub fn learn_confined(&self, oj: &Path) {
+        let _ = self.confined.get_or_init(|| engine_confines(oj));
+    }
+
+    /// Whether the compiler is fenced in here, as the engine said.
+    pub fn confined(&self) -> bool {
+        self.confined.get().copied().unwrap_or(false)
     }
 
     fn now(&self) -> std::sync::MutexGuard<'_, Now> {
@@ -385,7 +434,7 @@ impl Rust {
     pub fn shown(&self) -> RustShown {
         RustShown {
             state: self.state(),
-            confined: self.confined,
+            confined: self.confined(),
         }
     }
 
@@ -459,7 +508,7 @@ impl Rust {
         // Not asked while another copy of the app installs or removes.
         drop(self.hold_or_say()?);
         match allow::show(
-            &install_dialog(self.confined),
+            &install_dialog(self.confined()),
             ask,
             quickest,
             "another question is open",
@@ -680,7 +729,7 @@ pub(crate) fn toolchain_rustc(folder: &Path, host: &str) -> PathBuf {
 }
 
 /// The install's question; where the compiler is not fenced in
-/// ([`CONFINED`]), it says so in one more line.
+/// ([`engine_confines`]), it says so in one more line.
 pub fn install_dialog(confined: bool) -> Dialog {
     let mut lines = vec![
         "For nodes the assistant writes in Rust. About 700 MB, from rust-lang.org.".into(),
@@ -1918,7 +1967,41 @@ echo "info: installing component 'rustc'" >&2
             unfenced.lines[2..],
             ["On this computer the Rust compiler is not fenced in yet: only allow nodes you trust."]
         );
-        // Linux fences it in; macOS and Windows do not yet.
-        assert_eq!(CONFINED, cfg!(target_os = "linux"));
+    }
+
+    /// The page and the dialog follow the engine's own answer: `yes` only
+    /// from an engine that says it, asked as a build is.
+    #[test]
+    fn whether_the_compiler_is_fenced_in_is_the_engines_answer() {
+        let dir = super::super::process::tests::scratch("rust-confines");
+        let engine = |name: &str, body: &str| {
+            super::super::process::tests::script(&dir, name, &format!("{body}\n"))
+        };
+        let says_yes = engine(
+            "yes.sh",
+            r#"[ "$1 $2" = "__compile --can-confine" ] && [ -z "$HOME" ] && echo yes"#,
+        );
+        let says_no = engine("no.sh", "echo no");
+        let older = engine(
+            "older.sh",
+            "echo 'oj __compile is run by oj itself' >&2; exit 2",
+        );
+        let linux = cfg!(target_os = "linux");
+        assert_eq!(engine_confines(&says_yes), linux);
+        assert!(!engine_confines(&says_no));
+        assert!(!engine_confines(&older));
+        assert!(!engine_confines(&dir.join("not-there")));
+        // Not fenced in until the engine was asked; then its answer stays.
+        let rust = Rust::new(
+            dir.join("data"),
+            dir.join("config"),
+            Arc::new(|_| {}),
+            Arc::new(|| {}),
+        );
+        assert!(!rust.shown().confined);
+        rust.learn_confined(&says_yes);
+        rust.learn_confined(&says_no);
+        assert_eq!(rust.shown().confined, linux);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
