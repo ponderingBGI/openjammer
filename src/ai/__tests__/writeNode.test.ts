@@ -5,9 +5,19 @@
  * bound by one deadline, a `kinds` ask that never comes back included.
  */
 
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CoreGraphBinding } from '../../core/coreGraph';
-import { resetCoreWritten, textsHash } from '../../core/coreWritten';
+import { resetCoreWritten } from '../../core/coreWritten';
+
+// The same hash, made at once: the page's (WebCrypto) runs on the real clock,
+// which a loaded machine lets the fake one run ahead of. `coreWritten.test.tsx`
+// holds the page's hash to `sha256sum`.
+vi.mock('../../core/coreWritten', async (original) => ({
+    ...(await original<typeof import('../../core/coreWritten')>()),
+    textsHash: async (ports: string, source: string) => createHash('sha256').update(`${ports}\0${source}`).digest('hex'),
+}));
+const textsHash = async (ports: string, source: string) => createHash('sha256').update(`${ports}\0${source}`).digest('hex');
 import type { Kind } from '../../core/protocol';
 import { _resetCoreToolRuns, applyCoreToolCall, WRITE_VERDICT_MS, WRITTEN } from '../coreTools';
 import type { AgentToolCall } from '../types';
@@ -45,7 +55,7 @@ function fake(answer: (n: number) => Promise<Map<string, Kind> | null>) {
     return { binding, listeners, applyEdit, asks: () => asks };
 }
 
-/** Let time pass on the fake clock, and the real one's I/O (the hash) run between. */
+/** Let time pass on the fake clock, a step at a time. */
 async function pass(ms: number) {
     for (let at = 0; at < ms; at += 50) {
         await vi.advanceTimersByTimeAsync(50);
