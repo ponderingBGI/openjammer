@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -40,6 +40,34 @@ function parentOf(pid: number): number {
     return Number(stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/)[1]);
 }
 
+/** The processes `pid` started that still run. Linux only. */
+function childrenOf(pid: number): number[] {
+    const children: number[] = [];
+    for (const entry of readdirSync('/proc')) {
+        const child = Number(entry);
+        if (!Number.isInteger(child)) continue;
+        try {
+            if (parentOf(child) === pid && alive(child)) children.push(child);
+        } catch { /* it ended while being read */ }
+    }
+    return children;
+}
+
+/**
+ * End the session and then tauri-driver. WebKitWebDriver ends the app only after it has
+ * answered the delete, and tauri-driver kills WebKitWebDriver outright: killed before
+ * the app is gone, it leaves the app running, orphaned, with its engine.
+ */
+async function endDriver(browser: TauriWebDriver, driver: ReturnType<typeof Bun.spawn> | null) {
+    const apps = driver ? childrenOf(driver.pid).flatMap(childrenOf) : [];
+    await browser.quit();
+    await until('the app to close with its session', () => (apps.some(alive) ? undefined : true), 10_000);
+    if (driver) {
+        driver.kill();
+        await driver.exited;
+    }
+}
+
 async function until<T>(what: string, read: () => Promise<T | undefined> | T | undefined, ms = 60_000): Promise<T> {
     const end = Date.now() + ms;
     for (;;) {
@@ -55,8 +83,7 @@ let driver: ReturnType<typeof Bun.spawn> | null = null;
 const browser = new TauriWebDriver();
 
 afterAll(async () => {
-    await browser.quit();
-    driver?.kill();
+    await endDriver(browser, driver);
     if (dir) await rm(dir, { recursive: true, force: true });
 });
 
@@ -130,11 +157,7 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
         // The runner's own choice of engine is not the default this test is about.
         const { OPENJAMMER_CORE: _runnerChoice, ...base } = process.env;
         const launch = async (env: Record<string, string>, args: string[] = []) => {
-            await browser.quit();
-            if (driver) {
-                driver.kill();
-                await driver.exited;
-            }
+            await endDriver(browser, driver);
             driver = Bun.spawn(['tauri-driver'], {
                 cwd: root,
                 env: {
