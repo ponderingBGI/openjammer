@@ -1292,8 +1292,14 @@ impl Sandbox {
                     // the program it runs, as for any kind that does not
                     // build, unless that runs a version of this kind that
                     // is no longer allowed: it stops, as a revoke says.
-                    let why = match written.wasm(id) {
-                        Ok(_) => format!(
+                    // One the compiler here builds only once it is allowed
+                    // waits for that, as one that builds does.
+                    let built = match written.built_only_once_allowed(id) {
+                        true => Ok(()),
+                        false => written.wasm(id).map(drop),
+                    };
+                    let why = match built {
+                        Ok(()) => format!(
                             "kind '{id}' was written (its {}) and runs only once this version \
                              of it is allowed. If you trust it, allow it with: oj grant {id}",
                             found.body()

@@ -15,6 +15,10 @@ use std::process::Command;
 
 /// The first argument that makes `oj` act as the helper.
 pub const HELPER_WORD: &str = "__compile";
+/// The word after [`HELPER_WORD`] that asks only whether the compiler would
+/// be confined on this system: `oj __compile --can-confine` puts the same
+/// limits on itself, says `yes` or `no` and ends. It builds nothing.
+pub const CAN_CONFINE: &str = "--can-confine";
 /// Printed on the helper's first line of stderr when it could not confine itself.
 pub const UNCONFINED: &str = "oj: the compiler is not confined on this system";
 /// Set to make a build fail instead of running a compiler that is not confined.
@@ -261,9 +265,17 @@ pub fn rustc_in(toolchain: &Path) -> PathBuf {
 
 /// The helper: `oj __compile <toolchain> <build> <rustc arguments...>`.
 /// Confines this process, then runs the toolchain's `rustc` in it and returns
-/// its exit code.
+/// its exit code. `oj __compile --can-confine` only says whether it can
+/// ([`CAN_CONFINE`]).
 pub fn helper(mut args: impl Iterator<Item = OsString>) -> i32 {
-    let (Some(toolchain), Some(build)) = (args.next(), args.next()) else {
+    let first = args.next();
+    if first.as_deref() == Some(std::ffi::OsStr::new(CAN_CONFINE)) {
+        let here = std::env::temp_dir();
+        let confined = confine(&here, &here).unwrap_or(false);
+        println!("{}", if confined { "yes" } else { "no" });
+        return 0;
+    }
+    let (Some(toolchain), Some(build)) = (first, args.next()) else {
         eprintln!("oj {HELPER_WORD} is run by oj itself");
         return 2;
     };

@@ -7,7 +7,7 @@
 //! the first one with a given id wins, so a patch's own `kinds/` folder
 //! overrides the user's, which overrides the shipped ones.
 
-use crate::confine::{COMPILE_MEBIBYTES, HELPER_WORD, REQUIRE, UNCONFINED};
+use crate::confine::{CAN_CONFINE, COMPILE_MEBIBYTES, HELPER_WORD, REQUIRE, UNCONFINED};
 use oj_core::json::quote;
 use oj_core::{parse_kind, KindSpec, Kinds};
 use std::collections::{BTreeMap, BTreeSet};
@@ -338,6 +338,29 @@ pub(crate) fn key_now(found: &Found) -> Result<Option<[u8; 32]>, String> {
     }
     let source = found.source(dir)?;
     Ok(Some(build_key(&found.manifest, &source, &found.wrapper())))
+}
+
+/// Whether a kind is built here by a confined compiler: there is a helper
+/// ([`confine_builds_with`]) and a toolchain for it, and the helper, asked
+/// once ([`can_confine`]), says it confines the compiler on this system.
+pub fn builds_confined() -> bool {
+    static ASKED: OnceLock<bool> = OnceLock::new();
+    let (Some(helper), Some(_)) = (HELPER.get(), toolchain()) else {
+        return false;
+    };
+    *ASKED.get_or_init(|| can_confine(helper))
+}
+
+/// Whether `oj`, the program at this path, confines the compiler on this
+/// system: it is asked (`oj __compile --can-confine`), and tries the same
+/// limits a build gets. An `oj` that does not know the question says no.
+pub fn can_confine(oj: &Path) -> bool {
+    let mut command = Command::new(oj);
+    command.arg(HELPER_WORD).arg(CAN_CONFINE).env_clear();
+    matches!(
+        output_within(&mut command, Duration::from_secs(10)),
+        Ok(Some(out)) if out.status.success() && out.stdout.trim_ascii() == b"yes"
+    )
 }
 
 /// Whether any kind was built by a compiler that was not confined.
@@ -674,7 +697,9 @@ pub struct WrittenVersion {
     /// `kind.sig` or `kind.rs` (neither may hold a NUL). Whoever wrote them can tell this version
     /// from another without the prelude the grant's hash also holds.
     pub texts: [u8; 32],
-    /// Why this version does not build, as [`Library::wasm`] says it.
+    /// Why this version does not build, as [`Library::wasm`] says it; none
+    /// while it is not built until it is allowed
+    /// ([`Library::built_only_once_allowed`]).
     pub problem: Option<String>,
 }
 
@@ -1033,9 +1058,12 @@ impl Library {
                     .update(found.manifest.as_bytes())
                     .update(b"\0")
                     .update(source);
+                // One that waits for its grant to be built at all has no
+                // build problem to say yet.
+                let built = !held.built_only_once_allowed(id);
                 let version = WrittenVersion {
                     texts: texts.finish(),
-                    problem: held.wasm(id).err(),
+                    problem: built.then(|| held.wasm(id).err()).flatten(),
                 };
                 (id.clone(), version)
             })
@@ -1108,6 +1136,22 @@ impl Library {
     /// its worker with what its manifest needs.
     pub fn allowed(&self, id: &str) -> Result<bool, String> {
         Ok(granted(id, &self.identity(id)?))
+    }
+
+    /// Whether a written `kind.rs` is not built at all until its version on
+    /// disk is allowed: the compiler here is not confined
+    /// ([`builds_confined`]), and its source is never handed to it before
+    /// the person allowed it. A confined compiler builds it before, so that
+    /// what does not build says why first.
+    pub fn built_only_once_allowed(&self, id: &str) -> bool {
+        let Some(found) = self.kinds.get(id) else {
+            return false;
+        };
+        if !found.written() || found.sig {
+            return false;
+        }
+        let allowed = self.identity(id).is_ok_and(|version| granted(id, &version));
+        !allowed && !builds_confined()
     }
 
     /// The worker kinds and written kinds whose version on disk the person
@@ -1290,6 +1334,16 @@ impl Library {
                 "kind '{id}' cannot run here: {ahead}, and there is no Rust compiler to build it \
                  (rustc was not found). Install Rust with the wasm32-unknown-unknown target \
                  (rustup target add wasm32-unknown-unknown) to build kinds on this computer."
+            ));
+        }
+        // A written kind.rs reaches a compiler that is not confined only
+        // once this version of it is allowed.
+        if found.written() && !granted(id, &version) && !builds_confined() {
+            return Err(format!(
+                "kind '{id}' was written (its {}) and is built only once this version of it is \
+                 allowed: the compiler is not confined on this computer. If you trust it, allow \
+                 it with: oj grant {id}",
+                found.body()
             ));
         }
         // Build in a folder only this call uses, made new and outside the
@@ -2016,6 +2070,39 @@ mod tests {
         let build = build_folder(Some(home.join("built")), &turn).unwrap();
         assert_eq!(build.parent().unwrap(), home.join("builds"));
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// A written kind.rs whose version is not allowed never reaches a
+    /// compiler that is not confined: not to run, and not to say whether it
+    /// builds. No helper is set in these tests, so none is confined.
+    #[test]
+    fn a_written_kind_rs_not_allowed_is_never_given_to_a_compiler_that_is_not_confined() {
+        let root =
+            std::env::temp_dir().join(format!("oj-written-unconfined-{}", std::process::id()));
+        let dir = root.join("made.wait");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("kind.oj"), "kind made.wait\nout v value\n").unwrap();
+        std::fs::write(dir.join("README.md"), "A kind for the tests.\n").unwrap();
+        std::fs::write(dir.join("kind.rs"), "pub struct State;\n").unwrap();
+        let library = Library::discover(std::slice::from_ref(&root));
+        let found = &library.kinds["made.wait"];
+        assert!(found.written() && !found.sig);
+        assert!(!builds_confined());
+        assert!(library.built_only_once_allowed("made.wait"));
+        // There is a compiler, and it is not asked.
+        let refused = library.wasm_with("made.wait", || true).unwrap_err();
+        assert!(
+            refused.contains("is built only once this version of it is allowed")
+                && refused.contains("oj grant made.wait"),
+            "{refused}"
+        );
+        assert!(!root.join(".cache").exists(), "a build was started");
+        // Its build has nothing to say before it is allowed.
+        let versions = library.written_versions();
+        assert_eq!(versions["made.wait"].problem, None);
+        // Kinds that are not written kind.rs are not held back.
+        assert!(!library.built_only_once_allowed("no.such.kind"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

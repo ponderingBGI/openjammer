@@ -211,7 +211,7 @@ describe('what the other page may send', () => {
 
     it('never reaches the desktop app: the link\'s modules import nothing that leads to its bridge', () => {
         const dir = join(__dirname, '..');
-        const BRIDGE = /desktopBridge|desktopEngine|__TAURI__|core_write_kind|core_allow_written|core_read_kind|writeKindFromApp|allowWrittenFromApp|readKindFromApp|tauriBridge|coreWritten/;
+        const BRIDGE = /desktopBridge|desktopEngine|__TAURI__|core_write_kind|core_allow_written|core_read_kind|writeKindFromApp|allowWrittenFromApp|readKindFromApp|tauriBridge|coreWritten|core_rust_|installRust|removeRust|cancelRust/;
         // Every module the link loads, through all its relative imports.
         const seen = new Set<string>();
         const visit = (file: string) => {

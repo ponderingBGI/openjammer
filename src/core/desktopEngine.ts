@@ -20,6 +20,7 @@ import type { CoreGraphBinding } from './coreGraph';
 import { tauriBridge, type DesktopBridge } from './desktopBridge';
 import { useCoreRuntime } from './coreRuntime';
 import { setAllowWorker, type AllowSaid } from './corePictures';
+import { useCoreRemote } from './coreRemoteStore';
 import type { CoreTarget } from './coreSwitch';
 
 /** What the app's engine process is doing (`EngineStatus` in the shell). */
@@ -124,6 +125,90 @@ export type ReadKind = (kind: string) => Promise<KindText>;
 export function readKindFromApp(bridge: DesktopBridge | null = tauriBridge()): ReadKind | null {
     if (!bridge) return null;
     return (kind) => bridge.invoke<KindText>('core_read_kind', { kind });
+}
+
+/**
+ * The Rust compiler the app installs in its own folder, for nodes the
+ * assistant writes in Rust (`RustState` in `src-tauri/src/core_engine/rust.rs`).
+ * `failed` says the last install's sentence; nothing of it is left on disk.
+ * `confined`: whether the engine fences in the compiler on this system, as the
+ * engine itself says (a Linux kernel that can enforce its limits); elsewhere
+ * it does not yet, and the install dialog says so.
+ */
+export type RustState = (
+    | { state: 'absent' }
+    | { state: 'installing'; fraction: number }
+    | { state: 'installed'; version: string; bytes: number }
+    | { state: 'failed'; sentence: string }
+) & { confined: boolean };
+
+/**
+ * What came of asking to install or remove: `yes` (the person said yes in the
+ * system's dialog; the install runs, and says how it goes as `core-rust-progress`
+ * events), `already` (installed already, or nothing to remove: no dialog), `no`,
+ * or `declined` (the person said no before; no dialog until they start it from
+ * Settings).
+ */
+export type RustSaid = 'yes' | 'already' | 'no' | 'declined';
+
+/** The event the app sends each `RustState` on. */
+export const RUST_EVENT = 'core-rust-progress';
+
+/** What the assistant's install says while the patch is linked with another person's. */
+export const RUST_OVER_LINK = 'Rust is not installed while this patch is linked with another person\'s.';
+
+/** The app's Rust as it is now. Null outside the desktop app. */
+export function rustStateFromApp(bridge: DesktopBridge | null = tauriBridge()): Promise<RustState> | null {
+    return bridge ? bridge.invoke<RustState>('core_rust_state') : null;
+}
+
+/** Follow every change of the app's Rust; resolves to the way to stop. Null outside the desktop app. */
+export function followRust(handler: (state: RustState) => void, bridge: DesktopBridge | null = tauriBridge()): Promise<() => void> | null {
+    return bridge ? bridge.listen<RustState>(RUST_EVENT, handler) : null;
+}
+
+/**
+ * The install the assistant asks for (`core_rust_install`): the app asks the
+ * person in the system's own dialog, with its own words. After a no it answers
+ * `declined` with no dialog. Refused while the patch is linked with another
+ * person's, as writing a node is. The only install an assistant tool may be
+ * given: Settings uses `installRustFromSettings`, which the assistant's tools
+ * never reach. Null outside the desktop app.
+ */
+export function installRustFromApp(
+    bridge: DesktopBridge | null = tauriBridge(),
+    linked: () => boolean = () => useCoreRemote.getState().status !== 'off',
+): (() => Promise<RustSaid>) | null {
+    if (!bridge) return null;
+    return () => (linked() ? Promise.reject(new Error(RUST_OVER_LINK)) : bridge.invoke<RustSaid>('core_rust_install'));
+}
+
+/**
+ * The install the person starts in Settings (`core_rust_install_from_settings`):
+ * the dialog is shown even after an earlier no. For the Settings row only.
+ */
+export function installRustFromSettings(bridge: DesktopBridge | null = tauriBridge()): Promise<RustSaid> {
+    if (!bridge) return Promise.reject(new Error('Rust is installed this way in the desktop app only'));
+    return bridge.invoke<RustSaid>('core_rust_install_from_settings');
+}
+
+/**
+ * What came of a cancel: `cancelled` (it is never put in place, and what it
+ * made is removed), `too-late` (it is being put in place already and ends
+ * installed; Remove takes it away) or `nothing` (no install runs).
+ */
+export type RustCancel = 'cancelled' | 'too-late' | 'nothing';
+
+/** Stop the install under way; the app removes what it made, unless it is too late. */
+export function cancelRustInstall(bridge: DesktopBridge | null = tauriBridge()): Promise<RustCancel> {
+    if (!bridge) return Promise.reject(new Error('Rust is installed this way in the desktop app only'));
+    return bridge.invoke<RustCancel>('core_rust_cancel');
+}
+
+/** Remove the app's Rust, once the person confirmed it in the system's dialog. For Settings. */
+export function removeRustFromApp(bridge: DesktopBridge | null = tauriBridge()): Promise<RustSaid> {
+    if (!bridge) return Promise.reject(new Error('Rust is installed this way in the desktop app only'));
+    return bridge.invoke<RustSaid>('core_rust_remove');
 }
 
 const sameDoor = (a: CoreTarget, b: CoreTarget) => a.url === b.url && a.word === b.word;

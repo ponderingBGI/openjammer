@@ -1588,3 +1588,24 @@ fn a_once_block_runs_again_whenever_its_program_comes_back() {
         "{heard:?}"
     );
 }
+
+/// `oj __compile --can-confine` says only whether the compiler would be
+/// confined here, the way a build is: `yes` or `no`, and builds nothing.
+#[test]
+fn the_engine_says_whether_it_can_confine_the_compiler() {
+    let out = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["__compile", "--can-confine"])
+        .env_clear()
+        .output()
+        .expect("oj runs");
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(matches!(said.trim(), "yes" | "no"), "{said}");
+    if !cfg!(target_os = "linux") {
+        assert_eq!(said.trim(), "no", "only Linux confines the compiler");
+    }
+    assert_eq!(
+        oj::kinds::can_confine(Path::new(env!("CARGO_BIN_EXE_oj"))),
+        said.trim() == "yes"
+    );
+}

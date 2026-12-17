@@ -17,7 +17,25 @@ import { useCoreRuntime } from '../coreRuntime';
 import { desktopEngineView, patchName, statusView } from '../coreStatusView';
 import { isDesktopCore, type CoreTarget } from '../coreSwitch';
 import { askDesktopProject, tauriBridge, type DesktopBridge } from '../desktopBridge';
-import { allowWorkersThroughApp, allowWrittenFromApp, followDesktopEngine, writeKindFromApp, type DesktopEngineStatus, type StampedEngineStatus } from '../desktopEngine';
+import {
+    allowWorkersThroughApp,
+    allowWrittenFromApp,
+    cancelRustInstall,
+    followDesktopEngine,
+    followRust,
+    installRustFromApp,
+    installRustFromSettings,
+    removeRustFromApp,
+    RUST_OVER_LINK,
+    rustStateFromApp,
+    writeKindFromApp,
+    type DesktopEngineStatus,
+    type RustState,
+    type StampedEngineStatus,
+} from '../desktopEngine';
+import { useCoreRemote } from '../coreRemoteStore';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { allowWorkerFromApp, setAllowWorker } from '../corePictures';
 
 afterEach(() => {
@@ -252,5 +270,71 @@ describe('what the screen says about the app’s engine', () => {
         render(<CoreStatusHost />);
         expect(screen.getByText('Reconnecting to the engine')).toBeTruthy();
         expect(screen.queryByLabelText('New engine door')).toBeNull();
+    });
+
+    it('installs, follows, cancels and removes Rust only through the app, naming nothing', async () => {
+        expect(installRustFromApp(null)).toBeNull();
+        expect(rustStateFromApp(null)).toBeNull();
+        expect(followRust(() => {}, null)).toBeNull();
+        await expect(installRustFromSettings(null)).rejects.toThrow(/desktop app/);
+        await expect(removeRustFromApp(null)).rejects.toThrow(/desktop app/);
+        await expect(cancelRustInstall(null)).rejects.toThrow(/desktop app/);
+        const answers: Record<string, unknown> = {
+            core_rust_state: { state: 'absent', confined: false },
+            core_rust_install: 'declined',
+            core_rust_install_from_settings: 'yes',
+            core_rust_remove: 'no',
+            core_rust_cancel: 'too-late',
+        };
+        const invoke = vi.fn(async (command: string, _args?: Record<string, unknown>) => answers[command]);
+        let heard: ((state: RustState) => void) | null = null;
+        const listen = vi.fn(async (_event: string, h: (state: RustState) => void) => {
+            heard = h;
+            return () => {};
+        });
+        const bridge = { invoke: invoke as DesktopBridge['invoke'], listen: listen as unknown as DesktopBridge['listen'] };
+        expect(await rustStateFromApp(bridge)).toEqual({ state: 'absent', confined: false });
+        const seen: RustState[] = [];
+        await followRust((state) => seen.push(state), bridge);
+        expect(listen).toHaveBeenCalledWith('core-rust-progress', expect.any(Function));
+        heard!({ state: 'installing', fraction: 0.25, confined: true });
+        expect(seen).toEqual([{ state: 'installing', fraction: 0.25, confined: true }]);
+        expect(await installRustFromApp(bridge, () => false)!()).toBe('declined');
+        expect(invoke).toHaveBeenLastCalledWith('core_rust_install');
+        expect(await installRustFromSettings(bridge)).toBe('yes');
+        expect(invoke).toHaveBeenLastCalledWith('core_rust_install_from_settings');
+        expect(await cancelRustInstall(bridge)).toBe('too-late');
+        expect(invoke).toHaveBeenLastCalledWith('core_rust_cancel');
+        expect(await removeRustFromApp(bridge)).toBe('no');
+        expect(invoke).toHaveBeenLastCalledWith('core_rust_remove');
+        for (const [, args] of invoke.mock.calls) expect(args).toBeUndefined();
+        // While the patch is linked with another person's, the assistant's install asks nothing of the app.
+        invoke.mockClear();
+        await expect(installRustFromApp(bridge, () => true)!()).rejects.toThrow(RUST_OVER_LINK);
+        useCoreRemote.setState({ status: 'linked' } as Partial<ReturnType<typeof useCoreRemote.getState>>);
+        try {
+            await expect(installRustFromApp(bridge)!()).rejects.toThrow(RUST_OVER_LINK);
+        } finally {
+            useCoreRemote.setState({ status: 'off' } as Partial<ReturnType<typeof useCoreRemote.getState>>);
+        }
+        expect(invoke).not.toHaveBeenCalled();
+        expect(await installRustFromApp(bridge)!()).toBe('declined');
+    });
+
+    it('gives the assistant no way to the Settings install or to removing Rust', () => {
+        const ai = join(__dirname, '..', '..', 'ai');
+        const files: string[] = [];
+        const walk = (dir: string) => {
+            for (const name of readdirSync(dir)) {
+                const path = join(dir, name);
+                if (statSync(path).isDirectory()) walk(path);
+                else if (/\.tsx?$/.test(name)) files.push(path);
+            }
+        };
+        walk(ai);
+        expect(files.length).toBeGreaterThan(5);
+        for (const file of files) {
+            expect(readFileSync(file, 'utf8'), file).not.toMatch(/core_rust_install_from_settings|installRustFromSettings|core_rust_remove|removeRustFromApp/);
+        }
     });
 });
