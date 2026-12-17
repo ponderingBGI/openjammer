@@ -21,6 +21,14 @@
 //!
 //! The served engine watches the grants file and says `allowed <kind>`; the
 //! page learns it from the kinds listing, as after `oj grant` in a terminal.
+//!
+//! A written kind (`made.<name>`, a `kind.sig` the app wrote with
+//! [`super::write::write_kind`]) is allowed the same way ([`allow_written`]):
+//! the page names only the kind, `oj grant --show --json` says it is written
+//! (`"written":true`), and the dialog says so in words of its own
+//! ([`written_dialog`]). The worker path refuses a written kind and the
+//! written path refuses anything else, so neither dialog speaks for the
+//! other sort.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -76,8 +84,12 @@ pub enum Said {
 #[serde(default)]
 pub struct Shown {
     pub kind: String,
-    /// `false` for a kind that runs in the sandbox: there is nothing to allow.
+    /// `false` for a kind that runs in the sandbox: there is nothing to allow
+    /// unless it is [`Shown::written`].
     pub worker: Option<bool>,
+    /// A written kind (`made.<name>`, a `kind.sig`): it runs in the sandbox,
+    /// and only once this version of it is allowed.
+    pub written: bool,
     pub version: String,
     pub dir: String,
     pub program: String,
@@ -275,6 +287,32 @@ pub fn dialog(shown: &Shown) -> Dialog {
     }
 }
 
+/// The name a person knows a written kind by: its id without `made.`, the
+/// first letter a capital.
+pub fn written_name(kind: &str) -> String {
+    let name = kind
+        .strip_prefix(super::write::WRITTEN_PREFIX)
+        .unwrap_or(kind);
+    let mut letters = name.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => kind.to_string(),
+    }
+}
+
+/// The dialog's words for a written kind: the same for every one, since
+/// what it may reach is fixed (the sandbox, no network, no files) and `oj`
+/// refuses a `kind.sig` kind whose manifest asks for more.
+pub fn written_dialog(shown: &Shown) -> Dialog {
+    Dialog {
+        title: format!("Allow \"{}\"?", written_name(&shown.kind)),
+        lines: vec![
+            "Written by the assistant for this project. It runs in the sandbox, with no network and no files.".to_string(),
+            "Remembered for this version only: a changed one asks again.".to_string(),
+        ],
+    }
+}
+
 /// How `oj` is run for a grant: the program the app found and the
 /// environment it starts the engine with, so `oj` finds the same kinds and
 /// the same grants file as the engine does.
@@ -332,17 +370,68 @@ pub fn allow(
     if shown.kind != kind {
         return Err(format!("oj grant answered for {}, not {kind}", shown.kind));
     }
+    // A written kind is asked about in words of its own ([`allow_written`]).
+    if shown.written {
+        return Err(format!("{kind} is a written kind, not a generator"));
+    }
     if shown.worker == Some(false) || shown.allowed {
         return Ok(Said::Already);
     }
+    asked(oj, kind, &patch, &shown, dialog(&shown), ask, quickest)
+}
+
+/// Ask the person to allow the written kind `kind` beside the patch the
+/// engine serves, and allow the version shown on a yes. The page names only
+/// the kind: the patch is the served one ([`super::write::write_kind`] takes
+/// none from the page either).
+pub fn allow_written(
+    oj: &Oj<'_>,
+    served: Option<&Path>,
+    kind: &str,
+    ask: &dyn Ask,
+    quickest: Duration,
+) -> Result<Said, String> {
+    super::write::written_ok(kind)?;
+    let patch = served.ok_or("no project is served")?.to_path_buf();
+    let shown = oj.grant(kind, &patch, &["--show", "--json"])?;
+    if shown.kind != kind {
+        return Err(format!("oj grant answered for {}, not {kind}", shown.kind));
+    }
+    if !shown.written {
+        return Err(format!("{kind} is not a written kind"));
+    }
+    if shown.allowed {
+        return Ok(Said::Already);
+    }
+    asked(
+        oj,
+        kind,
+        &patch,
+        &shown,
+        written_dialog(&shown),
+        ask,
+        quickest,
+    )
+}
+
+/// Show `words` (one dialog at a time), and on a yes given after `quickest`
+/// grant the version `shown` and no other.
+fn asked(
+    oj: &Oj<'_>,
+    kind: &str,
+    patch: &Path,
+    shown: &Shown,
+    words: Dialog,
+    ask: &dyn Ask,
+    quickest: Duration,
+) -> Result<Said, String> {
     let hashed = shown.version.len() == 64 && shown.version.bytes().all(|b| b.is_ascii_hexdigit());
     if !hashed {
         return Err(format!("oj grant showed no version of {kind}"));
     }
     if ASKING.swap(true, Ordering::SeqCst) {
-        return Err("another generator is being asked about".into());
+        return Err("another kind is being asked about".into());
     }
-    let words = dialog(&shown);
     let began = Instant::now();
     let yes = ask.ask(&words);
     let read = began.elapsed() >= quickest;
@@ -352,7 +441,7 @@ pub fn allow(
     }
     // The version shown is the one allowed, or none: `oj` refuses when the
     // kind's folder changed while the dialog was open.
-    let granted = oj.grant(kind, &patch, &["--json", "--version", &shown.version])?;
+    let granted = oj.grant(kind, patch, &["--json", "--version", &shown.version])?;
     match granted.allowed && granted.version == shown.version {
         true => Ok(Said::Yes),
         false => Err(format!("{kind} was not allowed")),
@@ -360,7 +449,7 @@ pub fn allow(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::Mutex;
 
@@ -395,12 +484,13 @@ mod tests {
     }
 
     /// Tests that ask share the one-dialog guard: they take turns.
-    static TURN: Mutex<()> = Mutex::new(());
+    pub(crate) static TURN: Mutex<()> = Mutex::new(());
 
     fn codex() -> Shown {
         Shown {
             kind: "picture.codex".into(),
             worker: None,
+            written: false,
             version: "a".repeat(64),
             dir: "/home/sam/.local/share/openjammer/core/kinds/picture.codex".into(),
             program: "python3 -B -E -s worker.py".into(),
@@ -534,6 +624,54 @@ mod tests {
         let words = dialog(&env_only);
         assert_eq!(words.lines.len(), 3, "{words:?}");
         assert_eq!(words.lines[1], "Gets the value of OJ_X.");
+    }
+
+    #[test]
+    fn a_written_kinds_dialog_says_it_runs_in_the_sandbox_and_is_kept_for_this_version() {
+        let wobble = Shown {
+            kind: "made.wobble".into(),
+            worker: Some(false),
+            written: true,
+            program: String::new(),
+            needs: vec![],
+            sends: vec![],
+            costs: None,
+            ..codex()
+        };
+        let words = written_dialog(&wobble);
+        assert_eq!(words.title, "Allow \"Wobble\"?");
+        assert_eq!(
+            words.lines,
+            vec![
+                "Written by the assistant for this project. It runs in the sandbox, with no network and no files.",
+                "Remembered for this version only: a changed one asks again.",
+            ]
+        );
+        // The name is the id without `made.`, its first letter a capital,
+        // the rest as written.
+        for (id, name) in [
+            ("made.tone", "Tone"),
+            ("made.my-lp_2", "My-lp_2"),
+            ("made.a.b", "A.b"),
+            ("made.X", "X"),
+            ("made.9th", "9th"),
+        ] {
+            assert_eq!(written_name(id), name, "{id}");
+            let shown = Shown {
+                kind: id.into(),
+                ..wobble.clone()
+            };
+            assert_eq!(written_dialog(&shown).title, format!("Allow \"{name}\"?"));
+        }
+        // Nothing a manifest says reaches these words: a `kind.sig` kind
+        // asks for nothing, and `oj` refuses one whose manifest does.
+        let asking = Shown {
+            needs: vec![need("net", ""), need("env", "OJ_X")],
+            sends: vec!["openai".into()],
+            program: "sh run.sh".into(),
+            ..wobble.clone()
+        };
+        assert_eq!(written_dialog(&asking), words);
     }
 
     #[test]
@@ -841,6 +979,168 @@ mod tests {
             Duration::ZERO
         )
         .is_err());
+        assert_eq!(yes.asked(), 0, "no dialog was shown");
+        assert_eq!(scene.grants(), "");
+    }
+
+    const TONE: &str =
+        "kind made.tone\nin  freq value default=440 min=20 max=2000 unit=Hz\nout audio stream\n";
+    const TONE_SIG: &str = "audio = sine(freq) * 0.5\n";
+
+    /// The scene, with the written kind `made.tone` the app wrote beside its patch.
+    fn written_scene(name: &str) -> Option<Scene> {
+        let scene = Scene::new(name)?;
+        super::super::write::write_kind(scene.served(), "made.tone", TONE, TONE_SIG).unwrap();
+        Some(scene)
+    }
+
+    fn allow_tone(scene: &Scene, answer: &Answer, quickest: Duration) -> Result<Said, String> {
+        allow_written(&scene.oj(), scene.served(), "made.tone", answer, quickest)
+    }
+
+    #[test]
+    fn a_written_kind_is_allowed_in_its_own_words_for_the_version_shown() {
+        let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(scene) = written_scene("allow-written") else {
+            return;
+        };
+        // A no, or a yes given before the words could be read: nothing.
+        let no = Answer::new(false);
+        assert_eq!(allow_tone(&scene, &no, Duration::ZERO), Ok(Said::No));
+        let hurried = Answer::new(true);
+        assert_eq!(allow_tone(&scene, &hurried, QUICKEST_YES), Ok(Said::No));
+        assert_eq!(scene.grants(), "");
+        assert_eq!(no.seen.lock().unwrap()[0].title, "Allow \"Tone\"?");
+        assert_eq!(
+            no.seen.lock().unwrap()[0],
+            written_dialog(&Shown {
+                kind: "made.tone".into(),
+                ..Shown::default()
+            })
+        );
+
+        // A yes: the version shown, as `oj grant` writes it.
+        let yes = Answer::new(true);
+        assert_eq!(allow_tone(&scene, &yes, Duration::ZERO), Ok(Said::Yes));
+        let ours = scene.grants();
+        assert!(ours.starts_with("allow made.tone "), "{ours}");
+        let theirs = scene.dir.join("grants-terminal");
+        let out = Command::new(&scene.oj)
+            .args(["grant", "made.tone"])
+            .arg(&scene.patch)
+            .env("OJ_GRANTS", &theirs)
+            .env("OJ_TRUST", "open")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), ours);
+
+        // Allowed now: no dialog.
+        let again = Answer::new(true);
+        assert_eq!(
+            allow_tone(&scene, &again, Duration::ZERO),
+            Ok(Said::Already)
+        );
+        assert_eq!(again.asked(), 0);
+
+        // Written again: a changed one asks again.
+        super::super::write::write_kind(
+            scene.served(),
+            "made.tone",
+            TONE,
+            "audio = sine(freq) * 0.25\n",
+        )
+        .unwrap();
+        let changed = Answer::new(false);
+        assert_eq!(allow_tone(&scene, &changed, Duration::ZERO), Ok(Said::No));
+        assert_eq!(changed.asked(), 1);
+    }
+
+    #[test]
+    fn a_written_kind_changed_while_its_dialog_was_open_is_not_allowed() {
+        let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(scene) = written_scene("allow-written-changed") else {
+            return;
+        };
+        let patch = scene.patch.clone();
+        let changing = Answer::doing(true, move || {
+            super::super::write::write_kind(
+                Some(&patch),
+                "made.tone",
+                TONE,
+                "audio = sine(freq) * 0.9\n",
+            )
+            .unwrap();
+        });
+        let refused = allow_tone(&scene, &changing, Duration::ZERO).unwrap_err();
+        assert!(
+            refused.contains("no longer the version that was shown"),
+            "{refused}"
+        );
+        assert_eq!(scene.grants(), "", "nothing was allowed");
+    }
+
+    #[test]
+    fn each_dialog_speaks_for_its_own_sort_of_kind_and_locked_mode_allows_none() {
+        let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(mut scene) = written_scene("allow-written-sorts") else {
+            return;
+        };
+        let yes = Answer::new(true);
+        // The generator's dialog never asks about a written kind ...
+        let refused = allow(
+            &scene.oj(),
+            scene.served(),
+            &scene.asked(),
+            "made.tone",
+            &yes,
+            Duration::ZERO,
+        )
+        .unwrap_err();
+        assert_eq!(refused, "made.tone is a written kind, not a generator");
+        // ... and the written kind's never about a worker, or a kind that is
+        // neither (built from Rust, nothing to allow).
+        assert!(allow_written(
+            &scene.oj(),
+            scene.served(),
+            "test.work",
+            &yes,
+            Duration::ZERO
+        )
+        .is_err());
+        let plain = scene.dir.join("set/kinds/made.plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        std::fs::write(plain.join("kind.oj"), "kind made.plain\nout v value\n").unwrap();
+        std::fs::write(plain.join("kind.rs"), "pub struct State;\n").unwrap();
+        std::fs::write(plain.join("README.md"), "Plain.\n").unwrap();
+        let refused = allow_written(
+            &scene.oj(),
+            scene.served(),
+            "made.plain",
+            &yes,
+            Duration::ZERO,
+        )
+        .unwrap_err();
+        assert_eq!(refused, "made.plain is not a written kind");
+        // No project served, or not a written kind's id: refused before `oj`.
+        assert!(allow_written(&scene.oj(), None, "made.tone", &yes, Duration::ZERO).is_err());
+        for bad in ["--json", "../x", "made.", "audio.gain", "made.nothing"] {
+            assert!(
+                allow_written(&scene.oj(), scene.served(), bad, &yes, Duration::ZERO).is_err(),
+                "{bad}"
+            );
+        }
+        // Locked trust mode: `oj` allows nothing, and no dialog is shown.
+        scene.env[1].1 = OsString::from("locked");
+        let refused = allow_written(
+            &scene.oj(),
+            scene.served(),
+            "made.tone",
+            &yes,
+            Duration::ZERO,
+        )
+        .unwrap_err();
+        assert!(refused.contains("locked"), "{refused}");
         assert_eq!(yes.asked(), 0, "no dialog was shown");
         assert_eq!(scene.grants(), "");
     }

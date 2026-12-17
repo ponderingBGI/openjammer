@@ -7,7 +7,7 @@
  * here (a generator) is the host's alone to add or change.
  */
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -70,6 +70,21 @@ const ENGINE_REQUESTS = [
 /** The only lines the link ever says to the engine for something the other page sent. */
 const ENGINE_SHAPES = /^(merge \S|layout merge \S|here name="|blob [0-9a-f]{64} \d+ \d+ )/;
 
+/**
+ * The relative modules `source` loads, in order: `import … from`, `export … from`,
+ * a side-effect `import './x'` and a dynamic `import('./x')`. Bare package names
+ * are left out.
+ */
+function relativeImports(source: string): string[] {
+    const found: Array<[number, string]> = [];
+    const forms = [
+        /\bfrom\s*(['"])(\.{1,2}\/[^'"]+)\1/g,
+        /\bimport\s*(['"])(\.{1,2}\/[^'"]+)\1/g,
+        /\bimport\s*\(\s*(['"])(\.{1,2}\/[^'"]+)\1\s*\)/g,
+    ];
+    for (const form of forms) for (const match of source.matchAll(form)) found.push([match.index, match[2]]);
+    return found.sort((a, b) => a[0] - b[0]).map(([, spec]) => spec);
+}
 describe('what the other page may send', () => {
     it('drops every request the engine knows, or passes it only in the link\'s own shape, written anew', () => {
         for (const line of ENGINE_REQUESTS) {
@@ -133,6 +148,80 @@ describe('what the other page may send', () => {
             const source = readFileSync(join(__dirname, '..', file), 'utf8');
             expect(source, file).not.toMatch(/allowWorkerFromApp|setAllowWorker|core_allow_worker|allowWorkersThroughApp/);
         }
+    });
+
+    it('never passes on a written kind\'s write or its allow: a remote person never writes, authors or grants here', () => {
+        const ports = 'kind made.tone\nout audio stream\n';
+        const source = 'audio = sine(440) * 0.5';
+        for (const line of [
+            'kind write made.tone',
+            `kind write made.tone ${source}`,
+            ' kind write made.tone',
+            'kind\twrite made.tone',
+            'write made.tone',
+            `core_write_kind made.tone`,
+            JSON.stringify({ cmd: 'core_write_kind', kind: 'made.tone', ports, source }),
+            'core_allow_written made.tone',
+            JSON.stringify({ cmd: 'core_allow_written', kind: 'made.tone' }),
+            'grant made.tone',
+            'oj grant made.tone',
+            'oj grant --revoke made.tone',
+            'allow made.tone',
+        ]) {
+            expect(readPeerMessage(line).ok, line).toBe(false);
+        }
+        expect(readPeerMessage('kind write made.tone')).toEqual({ ok: false, reason: 'not-allowed' });
+        // Inside an edit those words are the op that sets node `write`'s kind:
+        // it writes no file, and a written kind is neither shipped nor pinned
+        // until this side's person pins it, so the trust rule holds it back.
+        const stamped = readPeerMessage('stamped 1.0@b - kind write made.tone');
+        if (!stamped.ok || stamped.message.type !== 'edit') throw new Error('not read as an edit');
+        const written = new Map<string, Kind>([['made.tone', { id: 'made.tone', dir: '/song/kinds/made.tone', in: [], out: [] }]]);
+        expect(heldKind(stamped.message, written, { hold: true, allowed: new Set() })).toBe('made.tone');
+        expect(heldKind(stamped.message, new Map(), { hold: true, allowed: new Set() })).toBe('made.tone');
+        expect(readPeerMessage({ cmd: 'core_write_kind', kind: 'made.tone', ports, source }).ok).toBe(false);
+        expect(readPeerMessage({ kind: 'made.tone', ports, source }).ok).toBe(false);
+    });
+
+    it('finds every relative module a source loads: from, side effect, re-export and dynamic import', () => {
+        const sample = [
+            "import { a } from './a';",
+            'import b, {',
+            '    c,',
+            "} from \"./b\";",
+            "import type { T } from './types';",
+            "import './sideEffect';",
+            "import\t'./tabbed'",
+            "export * from './star';",
+            "export { d as e } from '../up';",
+            "const late = await import('./late');",
+            "void import ( \"./spaced\" );",
+            "import { x } from 'react';",
+            "const lib = await import('vitest');",
+            "const text = 'nothing from here';",
+        ].join('\n');
+        expect(relativeImports(sample)).toEqual(['./a', './b', './types', './sideEffect', './tabbed', './star', '../up', './late', './spaced']);
+    });
+
+    it('never reaches the desktop app: the link\'s modules import nothing that leads to its bridge', () => {
+        const dir = join(__dirname, '..');
+        const BRIDGE = /desktopBridge|desktopEngine|__TAURI__|core_write_kind|core_allow_written|writeKindFromApp|allowWrittenFromApp|tauriBridge/;
+        // Every module the link loads, through all its relative imports.
+        const seen = new Set<string>();
+        const visit = (file: string) => {
+            if (seen.has(file)) return;
+            seen.add(file);
+            const source = readFileSync(file, 'utf8');
+            expect(source, file).not.toMatch(BRIDGE);
+            for (const spec of relativeImports(source)) {
+                const base = join(file, '..', spec);
+                const found = [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')].find((f) => existsSync(f) && statSync(f).isFile());
+                expect(found, `${file} imports ${spec}`).toBeDefined();
+                if (found) visit(found);
+            }
+        };
+        for (const file of ['coreRemote.ts', 'coreRemoteRelay.ts']) visit(join(dir, file));
+        expect(seen.size).toBeGreaterThan(2);
     });
 
     it('never passes on a workflow import: only this side\'s person adds a kind beside the patch', () => {

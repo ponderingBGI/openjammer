@@ -1423,11 +1423,14 @@ fn read(dir: &Path) -> Result<Found, String> {
             None => "README.md".to_string(),
         },
     };
-    for needed in [body.as_str(), "README.md"] {
+    // A written kind is its two files: the desktop app writes only those
+    // (`core_write_kind`), so its README is welcome but not needed.
+    let readme = (!sig).then_some("README.md");
+    for needed in std::iter::once(body.as_str()).chain(readme) {
         if !dir.join(needed).is_file() {
             return Err(format!(
                 "{needed} is missing (a kind is kind.oj, README.md, and kind.rs, kind.sig, a \
-                 patch.oj or its worker)"
+                 patch.oj or its worker; a kind.sig kind may leave out README.md)"
             ));
         }
     }

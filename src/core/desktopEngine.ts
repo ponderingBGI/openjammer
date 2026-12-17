@@ -65,6 +65,48 @@ export function allowWorkersThroughApp(bridge: DesktopBridge): void {
     setAllowWorker((kind, patch) => bridge.invoke<AllowSaid>('core_allow_worker', { kind, patch }));
 }
 
+/**
+ * Ask the app to allow a written kind (`made.<name>`) beside the patch its
+ * engine serves, in the system's own dialog (`core_allow_written`): the page
+ * names only the kind. Resolves as allowing a worker does: `'yes'`, `'already'`
+ * (no dialog) or `'no'`; rejects with the app's sentence (not a written kind,
+ * a changed version, the locked trust mode). Null outside the desktop app.
+ */
+export type AllowWritten = (kind: string) => Promise<AllowSaid>;
+
+export function allowWrittenFromApp(bridge: DesktopBridge | null = tauriBridge()): AllowWritten | null {
+    if (!bridge) return null;
+    return (kind) => bridge.invoke<AllowSaid>('core_allow_written', { kind });
+}
+
+/**
+ * Ask the app to write a written kind beside the patch its engine serves
+ * (`core_write_kind`): `ports` is its `kind.oj`, `source` its `kind.sig`. The
+ * app chooses the folder (`<patch folder>/kinds/<kind>/`); the page names no
+ * path. Resolves once both files are written, and allows nothing: the engine
+ * reads the kind by itself, says a compile error as its `problem` line, and
+ * runs it only once this version is allowed. One write at a time: a second
+ * waits for the first. Null outside the desktop app.
+ *
+ * Rejects with one plain sentence. What is then on disk:
+ * - `kind.oj could not be written: …`: the new `kind.sig` beside the old
+ *   `kind.oj` (in a new folder, the new `kind.sig` alone, not yet a kind to
+ *   the engine). That pair runs only if the person allowed that exact
+ *   version before; writing both again puts it right.
+ * - any other sentence: nothing changed. Old files are as they were, and a
+ *   `kinds` or `kinds/<kind>` folder this write made is taken away again
+ *   (only while empty, so never with another's file in it).
+ * - either way, when taking something away fails too: a leftover
+ *   `.kind.*.part` file in the kind's folder (the next write ignores it), or
+ *   the empty folder this write made.
+ */
+export type WriteKind = (kind: string, ports: string, source: string) => Promise<void>;
+
+export function writeKindFromApp(bridge: DesktopBridge | null = tauriBridge()): WriteKind | null {
+    if (!bridge) return null;
+    return (kind, ports, source) => bridge.invoke<void>('core_write_kind', { kind, ports, source });
+}
+
 const sameDoor = (a: CoreTarget, b: CoreTarget) => a.url === b.url && a.word === b.word;
 
 /**
