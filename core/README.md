@@ -154,7 +154,7 @@ audio = sum * level * 0.5
 ```
 # kinds/made.taps/kind.sig (kind.oj: in audio stream, in spacing value default=0.1 min=0.001 max=0.25 unit=s, in decay value default=0.6 min=0 max=0.95, out audio stream fail=bypass)
 # four echoes, spacing seconds apart, each decay times the one before;
-# the ring holds the longest (4 x 0.25 s) at rates up to 262144 Hz
+# the ring holds the longest (4 x 0.25 s) at rates below 262144 Hz
 const N = 262144
 const TAPS = 4
 let ring = table(N)
