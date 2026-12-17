@@ -113,15 +113,100 @@ In place of `kind.rs`, a folder may hold `kind.sig`: a program in a small signal
 audio = onepole(audio, cutoff)
 ```
 
-The program runs once for every sample. Each line is `let <name> = <expression>` or `<output> = <expression>` (`;` also ends a line, `#` starts a comment, and inside brackets an expression may go on over lines). An expression reads:
+The program runs once for every sample. Each line is `let <name> = <expression>` or `<output> = <expression>`, or one of the lines of [loops and tables](#loops-and-tables) (`;` also ends a line, `#` starts a comment, and inside brackets an expression may go on over lines). An expression reads:
 
 - the ports of `kind.oj`: a mono `stream` or a `number` input is its value now; a `trigger` input is 1 on the frame of a trigger and 0 otherwise; a `note` input is read with `key(n)`, `gate(n)` and `vel(n)`, the last note played and whether it is held (one voice: the gate closes when that key stops on the channel it was played on). An input and an output of the same name (`in audio`, `out audio`) is the input when read and the output when set;
-- the names bound above it, numbers, `sr` (the sample rate), `pi` and `tau`;
+- the names bound above it, numbers, `sr` (the sample rate), `pi` and `tau`, and a table's place `t[i]`;
 - `+ - * /`, `%` (the remainder, with the sign of `a`: exact while `a / b` is below 2^29; past that, and for `a % 0`, it is 0), `< > <= >= == !=` (1 or 0) and `-x`;
 - maths: `min(a, b)`, `max(a, b)`, `clamp(x, lo, hi)`, `abs`, `floor`, `sqrt`, `select(c, a, b)` (`a` where `c > 0`, else `b`; both are worked out), `tanh`, `exp` (within about 3e-7 of the true value from -87 to 88.72; below that it is `exp(-87)`, about 1.6e-38, and above it the largest number, about 3.4e38), `sin` and `cos` (radians, within about 0.1%), `mtof(key)` (440 Hz at key 69);
 - stateful calls, each with a state of its own: `phasor(hz)` (0 to 1), `sine(hz)` (as `audio.sine`), `noise()` or `noise(seed)` (-1 to 1), `onepole(x, hz)` (as `audio.lowpass`), `smooth(x, seconds)`, `biquad(x, b0, b1, b2, a1, a2)`, `lowpass(x, hz, q)`, `highpass(x, hz, q)`, `bandpass(x, hz, q)`, `delay(x, seconds)` or `delay(x, seconds, longest)` (`seconds` is held to 0 to `longest`, 1 second unless `longest`, a number, says otherwise), `env(gate, attack, release)` (straight up while `gate > 0`, straight down after, 0 to 1), and `prev(name)`, the value `name` had at the sample before, 0 at first: a name may be read with `prev` above its line, and in its own line, for feedback.
 
-Every output is set once. A number output gives what it was at the block's last sample; before time starts, when the engine runs every node once for no frames, it gives what it would be at a first sample, and nothing moves on. There are no loops, no recursion, no functions of your own, no event, text, picture, colour or bytes ports, one channel per stream, and no `limit`, `clock`, `needs`, `sends`, `costs` or `converts` line. A program holds at most 64 KiB of text, does at most 6000 steps for each sample (a count made when it is compiled, about the WebAssembly instructions it runs; on a shared 4-core cloud machine, programs at that cap took a median of 0.03 to 0.09 ms for a block of 128 frames at 48 kHz, 1 to 3% of the block's 2.67 ms, and a test holds them under half of it), nests at most 200 deep (the height of each expression's tree, brackets, chains of `+` or `*` and unary minus together) and holds at most 10 seconds of delay line in all, sized for 192 kHz. Each refusal names its line and column: `kind.sig line 3, column 12: there is no 'cutof': it is not a port of kind.oj, nor bound above`. The module is cached, pinned, frozen and built for a page as a `kind.rs` module is, and runs in the same sandbox: it imports nothing, and its block reads and writes its ports and its state and nothing else.
+Every output is set once. A number output gives what it was at the block's last sample; before time starts, when the engine runs every node once for no frames, it gives what it would be at a first sample, and nothing moves on (a table is read as it is: what a `once` block writes is not kept from that run). There is no recursion, no loop whose count is decided as it plays, no functions of your own, no event, text, picture, colour or bytes ports, one channel per stream, and no `limit`, `clock`, `needs`, `sends`, `costs` or `converts` line. A program holds at most 64 KiB of text, does at most 6000 steps for each sample (a count made when it is compiled, about the WebAssembly instructions it runs, each pass of a loop counted; on a shared 4-core cloud machine, programs at that cap took a median of 0.03 to 0.09 ms for a block of 128 frames at 48 kHz, 1 to 3% of the block's 2.67 ms, and a test holds them under half of it), nests at most 200 deep (the height of each expression's tree, brackets, chains of `+` or `*` and unary minus together), holds at most 10 seconds of delay line in all, sized for 192 kHz, and keeps to the caps of [loops and tables](#loops-and-tables). Each refusal names its line and column: `kind.sig line 3, column 12: there is no 'cutof': it is not a port of kind.oj, nor bound above`. The module is cached, pinned, frozen and built for a page as a `kind.rs` module is, and runs in the same sandbox: it imports nothing, and its block reads and writes its ports and its state and nothing else.
+
+#### Loops and tables
+
+Beside `let` and the outputs, a program has these lines:
+
+- `const N = 64`: a number known when the program is compiled, from numbers, other consts, `pi`, `tau`, `+ - * / %`, comparisons and `min max floor abs`. It reads as its number anywhere, and it is what sizes a table and bounds a loop (and may give `delay` its `longest` and `noise` its seed).
+- `var s = 0`: a name that is set again below its line with `s = ...`, or added to with `s += ...`, inside loops too. It starts again from its line at every sample: what lasts from one sample to the next goes in a table, or through `prev`.
+- `let t = table(N)`: `N` numbers the node keeps, all 0 at first; `N` is a number or a const from 1, and the tables of a kind hold at most 262,144 numbers together (1 MiB). `t[i]` reads the place `i`, `t[i] = x` sets it and `t[i] += x` adds to it. The index is rounded down and wrapped into the table: `t[-1]` is the last place, `t[N]` the first again, an index that is not a number is the first place, and one beyond ±2^31 is held at ±2^31 before it is wrapped, so no read or write ever leaves the table. A value that is not a number is kept as 0, as one smaller than 1e-20.
+- `for i in A..B { ... }`: runs the lines inside for `i` = A, A + 1, up to B - 1 (none when B is A). A and B are whole numbers known when the program is compiled (numbers or consts, as `0..N + 1`), B not below A. `i` is read, as a number, and never set. The `{` is on the line of the `for`; the lines inside are `let`, `var`, setting a var, setting a table's place and other loops, and what they bind is gone after the `}`.
+- `once { ... }`: runs at the node's first sample only, where it stands in the program, to fill a table (a wavetable, a filter's taps); the same lines as a loop. It runs again when the program is edited.
+
+Inside a loop or a `once` block there are no stateful calls (each keeps one state for the place it is written, so `sine` inside a loop is refused: keep what a loop remembers in a table) and no output is set (add up in a var and set the output after the loop). Tables, consts and `once` blocks stand at the top of the program; loops and `once` blocks nest at most 8 deep.
+
+Every sample still takes a time known when the program is compiled. The 6000 steps of a sample count each pass of each loop: a loop costs its body's steps times its passes. The loops of a sample run at most 4096 passes together, a loop inside another running all its passes for each pass of the outer one: a check on the bounds alone, made at the `for` before its body is looked at, so that a loop far too long is refused with its count (a pass costs about ten steps of its own, so the steps end any program before 600 passes of an empty loop; 4096, 64 by 64, is the bound a reader checks by hand). The `once` blocks take at most 500,000 steps and 65,536 passes together, run once. Measured on a shared 4-core cloud machine, programs at these caps (a convolution of 151 taps, 126 partials, a loop of `tanh` over a table) took 0.07 to 0.16 ms for a block of 64 frames at 48 kHz, 5 to 12% of the block's 1.33 ms and at most 3% of the 5 ms one run of a written kind may take; the first block of a node whose `once` block is at its cap took 0.28 ms (a test holds a block under half its time and a first block under half the 5 ms). Refusals name the line and column as any other: `kind.sig line 2, column 13: a loop's bound is known when the program is compiled, from numbers and consts, and 'n' is not`, `... the loops of a kind.sig run at most 4096 passes for a sample, ... and with this one they run 4224`, `... 'x' is not a table, so it has no places to read or set with [ ]: make one with let x = table(N)`.
+
+Four programs that loops and tables make possible (each compiled, allowed and rendered by `oj/tests/written.rs`):
+
+```
+# kinds/made.partials/kind.sig (kind.oj: in freq value, in level value, out audio stream)
+# a saw from 32 partials of one phase, none above 0.45 of the sample rate
+const PARTIALS = 32
+let p = phasor(freq)
+var sum = 0
+for k in 1..PARTIALS + 1 {
+  sum += select(k * freq < 0.45 * sr, sin(tau * p * k) / k, 0)
+}
+audio = sum * level * 0.5
+```
+
+```
+# kinds/made.taps/kind.sig (kind.oj: in audio stream, in spacing value, in decay value, out audio stream fail=bypass)
+# four echoes, spacing seconds apart, each decay times the one before
+const N = 65536
+const TAPS = 4
+let ring = table(N)
+let w = (prev(w) + 1) % N
+ring[w] = audio
+var wet = 0
+var gain = 1
+for k in 1..TAPS + 1 {
+  gain = gain * decay
+  wet += ring[w - floor(k * spacing * sr)] * gain
+}
+audio = audio + wet
+```
+
+```
+# kinds/made.wavetable/kind.sig (kind.oj: in freq value, in level value, out audio stream)
+# one cycle of three partials, put in a table once and read at freq
+const N = 512
+let wave = table(N)
+once {
+  for i in 0..N {
+    let t = tau * i / N
+    wave[i] = sin(t) + 0.5 * sin(2 * t) + 0.25 * sin(3 * t)
+  }
+}
+let at = phasor(freq) * N
+let k = floor(at)
+let a = wave[k]
+audio = (a + (at - k) * (wave[k + 1] - a)) * level * 0.5
+```
+
+```
+# kinds/made.fir/kind.sig (kind.oj: in audio stream, out audio stream fail=bypass)
+# a 64-tap lowpass at 0.05 of the sample rate: a windowed sinc, made once
+const TAPS = 64
+const CUT = 0.05
+let h = table(TAPS)
+let x = table(TAPS)
+once {
+  for i in 0..TAPS {
+    let n = i - (TAPS - 1) / 2
+    let window = 0.5 - 0.5 * cos(tau * (i + 0.5) / TAPS)
+    h[i] = window * sin(tau * CUT * n) / (pi * n)
+  }
+}
+let w = (prev(w) + 1) % TAPS
+x[w] = audio
+var y = 0
+for k in 0..TAPS {
+  y += h[k] * x[w - k]
+}
+audio = y
+```
 
 ### Ports: flow and type
 

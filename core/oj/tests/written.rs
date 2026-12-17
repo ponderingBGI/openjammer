@@ -1146,3 +1146,143 @@ fn a_build_for_a_page_leaves_no_module_of_a_written_kind_that_did_not_compile() 
     assert!(!ok && said.contains("did not compile"), "{said}");
     assert!(!Path::new(&module).exists(), "{said}");
 }
+
+/// The program under `# kinds/<id>/kind.sig` in the README's "Loops and
+/// tables", as the reader sees it.
+fn readme_program(id: &str) -> String {
+    let readme = include_str!("../../README.md");
+    let start = readme
+        .find(&format!("# kinds/{id}/kind.sig"))
+        .unwrap_or_else(|| panic!("the README has no {id}"));
+    let block = &readme[start..];
+    block[..block.find("```").unwrap()].to_string()
+}
+
+/// The largest sample, in magnitude.
+fn peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0, |most, s| most.max(s.abs()))
+}
+
+#[test]
+fn loops_and_tables_make_partials_echoes_a_wavetable_and_a_convolution() {
+    let place = Place::new("loops");
+    let tone = |id: &str| {
+        format!("kind {id}\nin  freq  value default=220 min=20 max=2000 unit=Hz\nin  level value default=0.5 min=0 max=1\nout audio stream\n")
+    };
+    place.kind(
+        "made.partials",
+        &tone("made.partials"),
+        "kind.sig",
+        &readme_program("made.partials"),
+    );
+    place.kind(
+        "made.taps",
+        "kind made.taps\nin  audio   stream\nin  spacing value default=0.1 min=0.001 max=0.25 unit=s\nin  decay   value default=0.6 min=0 max=0.95\nout audio   stream fail=bypass\n",
+        "kind.sig",
+        &readme_program("made.taps"),
+    );
+    place.kind(
+        "made.wavetable",
+        &tone("made.wavetable"),
+        "kind.sig",
+        &readme_program("made.wavetable"),
+    );
+    // The same three partials, worked out at every sample.
+    place.kind(
+        "made.direct",
+        &tone("made.direct"),
+        "kind.sig",
+        "let t = tau * phasor(freq)\naudio = (sin(t) + 0.5 * sin(2 * t) + 0.25 * sin(3 * t)) * level * 0.5\n",
+    );
+    place.kind(
+        "made.fir",
+        "kind made.fir\nin  audio stream\nout audio stream fail=bypass\n",
+        "kind.sig",
+        &readme_program("made.fir"),
+    );
+    place.kind(
+        "made.click",
+        CLICK,
+        "kind.sig",
+        "let n = prev(n) + 1\naudio = select(n < 1.5, 1, 0)\n",
+    );
+    place.write("patch.oj", "");
+    for kind in [
+        "made.partials",
+        "made.taps",
+        "made.wavetable",
+        "made.direct",
+        "made.fir",
+        "made.click",
+    ] {
+        place.grant(kind);
+    }
+    let alone =
+        |node: &str| format!("node a {node}\nnode out audio.out\nwire a.audio -> out.audio\n");
+    let through = |source: &str, fx: &str| {
+        format!("node src {source}\nnode fx {fx}\nnode out audio.out\nwire src.audio -> fx.audio\nwire fx.audio -> out.audio\n")
+    };
+
+    // Partials: a saw of 120 Hz, which repeats every 400 samples, close
+    // to the sum of its 32 sines worked out here.
+    let saw = place.render(&alone("made.partials freq=120 level=0.5"), "0.2");
+    let mut far = 0.0f32;
+    for (n, got) in saw.iter().enumerate() {
+        let p = (n as f64 * 120.0 / 48_000.0).fract();
+        let want: f64 = (1..=32)
+            .map(|k| (std::f64::consts::TAU * p * k as f64).sin() / k as f64)
+            .sum::<f64>()
+            * 0.25;
+        far = far.max((want as f32 - got).abs());
+    }
+    assert!(far < 0.005, "the partials are {far} from their sum");
+    assert!((0.3..0.6).contains(&peak(&saw)), "{}", peak(&saw));
+    let repeats = worst(&saw[400..4_400], &saw[800..4_800]);
+    assert!(repeats < 0.01, "{repeats}");
+
+    // Taps: a click comes back four times, 750 samples apart (1/64 s),
+    // each half the one before, and nothing else.
+    let taps = place.render(
+        &through("made.click", "made.taps spacing=0.015625 decay=0.5"),
+        "0.1",
+    );
+    let heard: Vec<(usize, f32)> = taps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| **s != 0.0)
+        .map(|(i, s)| (i, *s))
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            (0, 1.0),
+            (750, 0.5),
+            (1_500, 0.25),
+            (2_250, 0.125),
+            (3_000, 0.0625)
+        ]
+    );
+
+    // A wavetable: as the partials worked out at every sample, within
+    // what reading a table of 512 between its places loses.
+    let table = place.render(&alone("made.wavetable freq=220 level=0.5"), "0.2");
+    let direct = place.render(&alone("made.direct freq=220 level=0.5"), "0.2");
+    let apart = worst(&table, &direct);
+    assert!(apart < 2e-4, "the wavetable is {apart} from its partials");
+    assert!(peak(&table) > 0.3, "{}", peak(&table));
+
+    // A convolution of 64 taps, a lowpass at 2.4 kHz: a sine of 200 Hz
+    // passes, one of 12 kHz does not.
+    let low = place.render(&through("audio.sine freq=200 level=0.5", "made.fir"), "0.2");
+    let high = place.render(
+        &through("audio.sine freq=12000 level=0.5", "made.fir"),
+        "0.2",
+    );
+    let (low, high) = (peak(&low[2_000..]), peak(&high[2_000..]));
+    assert!((0.45..0.55).contains(&low), "200 Hz comes out at {low}");
+    assert!(high < 0.01, "12 kHz comes out at {high}");
+    eprintln!(
+        "partials {far:e} from their sum, wavetable {apart:e} from its partials, \
+         lowpass passes 200 Hz at {low}, 12 kHz at {high}"
+    );
+}
