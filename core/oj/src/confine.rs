@@ -19,6 +19,11 @@ pub const HELPER_WORD: &str = "__compile";
 pub const UNCONFINED: &str = "oj: the compiler is not confined on this system";
 /// Set to make a build fail instead of running a compiler that is not confined.
 pub const REQUIRE: &str = "OJ_REQUIRE_SANDBOX";
+/// The address space, in MiB, the compiler of one kind may take on Linux,
+/// with the linker it starts: a hundred times what a small kind takes (the
+/// largest shipped kind builds in 512 MiB). A source that asks for more is
+/// stopped there, not when the computer runs out.
+pub const COMPILE_MEBIBYTES: u64 = 4096;
 
 /// System folders a dynamically linked compiler needs to start.
 #[cfg(target_os = "linux")]
@@ -273,6 +278,10 @@ pub fn helper(mut args: impl Iterator<Item = OsString>) -> i32 {
     }
     // The limits pass to every process this one starts, so the compiler and
     // its linker run inside them.
+    if let Err(e) = limit_memory() {
+        eprintln!("oj {HELPER_WORD}: cannot limit the compiler's memory: {e}");
+        return 1;
+    }
     let status = Command::new(rustc_in(&toolchain))
         .args(args)
         .env_clear()
@@ -285,4 +294,27 @@ pub fn helper(mut args: impl Iterator<Item = OsString>) -> i32 {
             1
         }
     }
+}
+
+/// Limit this process, and every one it starts, to [`COMPILE_MEBIBYTES`] of
+/// address space. On other systems there is no such limit that the
+/// compiler keeps (macOS does not enforce it), so the compiler runs with
+/// the build's time limit alone.
+#[cfg(target_os = "linux")]
+fn limit_memory() -> Result<(), String> {
+    use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+    let wanted = COMPILE_MEBIBYTES << 20;
+    // A lower limit already set is kept: a limit is never raised here.
+    let now = getrlimit(Resource::As);
+    let take = |limit: Option<u64>| Some(limit.map_or(wanted, |l| l.min(wanted)));
+    let limit = Rlimit {
+        current: take(now.current),
+        maximum: take(now.maximum),
+    };
+    setrlimit(Resource::As, limit).map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn limit_memory() -> Result<(), String> {
+    Ok(())
 }

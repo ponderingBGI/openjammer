@@ -141,6 +141,8 @@ let level = env(gate(notes), 0.005, 0.3) * vel(notes)
 audio = tanh(2 * sine(mtof(key(notes)))) * level * 0.5
 ```
 
+A written kind may be Rust too: `kinds/made.<name>/` with `kind.oj` and `kind.rs`, written as above (a `README.md` is welcome, not needed). It needs the Rust compiler with the wasm32 target, has no crates (one file with the prelude, built with `rustc` alone, no cargo), and gets the same Allow and limits as a `kind.sig`: one run may take 5 ms, and that deadline stops a loop that does not end. Building it may take 30 s. A folder holds `kind.sig` or `kind.rs`, never both.
+
 ```
 # kinds/made.organ/kind.sig (kind.oj: in notes event note, out audio stream)
 const N = 8

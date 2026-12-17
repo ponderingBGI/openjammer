@@ -1,4 +1,4 @@
-//! Kinds written in `kind.sig`, which `oj` compiles itself: they sound as
+//! Kinds written in `kind.sig`, which `oj` compiles itself, or in `kind.rs`: they sound as
 //! the shipped kinds they copy, every refusal says why, and a written kind
 //! (`made.*`) plays only once this version of it is allowed, stops when its
 //! grant is taken back, and asks again when it is edited.
@@ -1159,6 +1159,231 @@ fn a_build_for_a_page_leaves_no_module_of_a_written_kind_that_did_not_compile() 
     let (ok, said) = place.oj(&["build", &patch, "--out", &place.path("page")]);
     assert!(!ok && said.contains("did not compile"), "{said}");
     assert!(!Path::new(&module).exists(), "{said}");
+}
+
+/// A written kind in Rust: a `kind.rs` whose id starts with `made.`, as the
+/// desktop app writes one (`kind.oj` and `kind.rs`, no README).
+const DC: &str = "kind made.dc\nin  level value default=0.5 min=0 max=1\nout audio stream\n";
+const DC_RS: &str = "pub struct State;\n\npub fn process(_: &mut State, p: &Ports) {\n    let level = p.value(IN_LEVEL);\n    for sample in p.output(OUT_AUDIO) {\n        *sample = level;\n    }\n}\n";
+const DC_PATCH: &str = "node a made.dc\nnode out audio.out\nwire a.audio -> out.audio\n";
+
+/// A written `kind.rs` is asked about, refused, withheld from a page,
+/// allowed and asked again after an edit exactly as a written `kind.sig`.
+#[test]
+fn a_written_kind_rs_runs_only_once_this_version_of_it_is_allowed() {
+    let place = Place::new("rs-grant");
+    place.write("kinds/made.dc/kind.oj", DC);
+    place.write("kinds/made.dc/kind.rs", DC_RS);
+    let patch = place.write("patch.oj", DC_PATCH);
+    let (ok, said) = place.oj(&["grant", "made.dc", &patch, "--show", "--json"]);
+    assert!(ok, "{said}");
+    for part in [
+        r#""worker":false"#,
+        r#""written":true"#,
+        r#""allowed":false"#,
+    ] {
+        assert!(said.contains(part), "{part} is not in {said}");
+    }
+    let (ok, said) = place.oj(&["grant", "made.dc", &patch, "--show"]);
+    assert!(
+        ok && said.contains("made.dc was written in kind.rs"),
+        "{said}"
+    );
+
+    let said = place.refused(DC_PATCH);
+    assert!(
+        said.contains("kind 'made.dc' was written (its kind.rs)")
+            && said.contains("oj grant made.dc"),
+        "{said}"
+    );
+    let page = place.path("page");
+    let module = place.path("page/made.dc.wasm");
+    let (ok, said) = place.oj(&["build", &patch, "--out", &page]);
+    assert!(ok && said.contains("not written to --out"), "{said}");
+    assert!(!Path::new(&module).exists(), "{said}");
+
+    place.grant("made.dc");
+    let heard = place.render(DC_PATCH, "0.05");
+    assert!(
+        heard.iter().all(|s| (s - 0.5).abs() < 1e-6),
+        "not the kind's sound"
+    );
+    let (ok, said) = place.oj(&["build", &patch, "--out", &page]);
+    assert!(ok && Path::new(&module).is_file(), "{said}");
+
+    // Taken back, the module an earlier build left for the page goes.
+    let (ok, said) = place.oj(&["grant", "--revoke", "made.dc"]);
+    assert!(ok, "{said}");
+    let (ok, said) = place.oj(&["build", &patch, "--out", &page]);
+    assert!(ok && said.contains("not written to --out"), "{said}");
+    assert!(!Path::new(&module).exists(), "{said}");
+
+    // An edit is another version.
+    place.grant("made.dc");
+    place.write(
+        "kinds/made.dc/kind.rs",
+        &DC_RS.replace("= level;", "= level * 0.5;"),
+    );
+    let said = place.refused(DC_PATCH);
+    assert!(said.contains("oj grant made.dc"), "{said}");
+
+    // A kind.rs whose id does not start with made. is no written kind: it
+    // has nothing to allow, and needs its README.
+    place.write("kinds/test.dc/kind.oj", &DC.replace("made.dc", "test.dc"));
+    place.write("kinds/test.dc/kind.rs", DC_RS);
+    let (_, listed) = place.oj(&["kinds", &patch]);
+    assert!(listed.contains("README.md is missing"), "{listed}");
+    place.write("kinds/test.dc/README.md", "A kind for the tests.\n");
+    let (_, said) = place.oj(&["grant", "test.dc", &patch, "--show", "--json"]);
+    assert!(said.contains(r#""written":false,"allowed":true"#), "{said}");
+}
+
+/// A written kind has one source: a folder with both is refused, and says so.
+#[test]
+fn a_written_kind_with_both_a_kind_sig_and_a_kind_rs_is_refused() {
+    let place = Place::new("rs-both");
+    place.write("kinds/made.dc/kind.oj", DC);
+    place.write("kinds/made.dc/kind.rs", DC_RS);
+    place.write("kinds/made.dc/kind.sig", "audio = level\n");
+    let said = place.refused(DC_PATCH);
+    assert!(
+        said.contains("kind.rs and kind.sig are both here: a written kind has one source"),
+        "{said}"
+    );
+}
+
+/// What `oj` builds from `source` as `made.dc`, in a folder of its own: the
+/// name of its file in the cache and its bytes.
+fn compiled_dc(name: &str, source: &str) -> (String, Vec<u8>) {
+    let place = Place::new(name);
+    place.write("kinds/made.dc/kind.oj", DC);
+    place.write("kinds/made.dc/kind.rs", source);
+    let patch = place.write("patch.oj", DC_PATCH);
+    let (ok, said) = place.oj(&["build", &patch]);
+    assert!(ok, "{said}");
+    let mut cached = std::fs::read_dir(place.path("kinds/.cache")).unwrap();
+    let file = cached.next().unwrap().unwrap();
+    assert!(cached.next().is_none());
+    let name = file.file_name().to_string_lossy().into_owned();
+    (name, std::fs::read(file.path()).unwrap())
+}
+
+/// A module planted in the cache under the name of the allowed version's
+/// build never runs for a written `kind.rs`: only one this computer's
+/// record says it built from that version.
+#[test]
+fn a_written_kind_rs_runs_what_oj_built_not_a_module_planted_in_its_cache() {
+    let (name, own) = compiled_dc("rs-plant-own", DC_RS);
+    let (_, planted) = compiled_dc("rs-plant-other", &DC_RS.replace("= level;", "= -level;"));
+    assert_ne!(own, planted);
+    let place = Place::new("rs-planted");
+    place.write("kinds/made.dc/kind.oj", DC);
+    place.write("kinds/made.dc/kind.rs", DC_RS);
+    let cached = place.write(&format!("kinds/.cache/{name}"), "");
+    std::fs::write(&cached, &planted).unwrap();
+    place.grant("made.dc");
+    let heard = place.render(DC_PATCH, "0.05");
+    assert!(
+        heard.iter().all(|s| (s - 0.5).abs() < 1e-6),
+        "the planted module ran"
+    );
+    // Built here, its own module took the planted one's place.
+    assert_ne!(std::fs::read(&cached).unwrap(), planted);
+    let (ok, said) = place.oj(&["build", &place.path("patch.oj")]);
+    assert!(ok && said.contains("up to date"), "{said}");
+}
+
+/// A frozen written `kind.rs` is compiled again, never run from the module
+/// beside it, so its source is checked as any other first: one that would
+/// read a file while it is built is refused before a compiler runs, even
+/// with a module beside it and before anyone allowed it.
+#[cfg(unix)]
+#[test]
+fn a_frozen_written_kind_rs_that_reaches_outside_is_refused_before_it_is_compiled() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new("rs-frozen-reach");
+    place.write("kinds/made.dc/kind.oj", DC);
+    place.write("kinds/made.dc/kind.rs", DC_RS);
+    let patch = place.write("patch.oj", DC_PATCH);
+    let (ok, said) = place.oj(&["freeze", &patch]);
+    assert!(ok, "{said}");
+    let module = place.path("patch.oj.frozen/made.dc/kind.wasm");
+    assert!(Path::new(&module).is_file(), "{said}");
+    let secret = place.write("secret.txt", "not the kind's\n");
+    place.write(
+        "patch.oj.frozen/made.dc/kind.rs",
+        &format!(
+            "const SECRET: &str = include_str!(\"{secret}\");\n\n{}",
+            DC_RS.replace("= level;", "= level + SECRET.len() as f32;")
+        ),
+    );
+    let (ok, said) = place.oj(&["pin", &patch]);
+    assert!(ok, "{said}");
+    // A toolchain whose compiler writes down each time it is asked to
+    // compile, run confined or not.
+    let asked = place.path("asked");
+    let toolchain = place.path("toolchain");
+    let rustc = place.write(
+        "toolchain/bin/rustc",
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\n  --print) echo '{toolchain}' ;;\n  \
+             -V) echo 'rustc 1.0.0 (a test)' ;;\n  *) echo \"$*\" >> '{asked}'; exit 1 ;;\nesac\n"
+        ),
+    );
+    std::fs::set_permissions(&rustc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (ok, said) = place.oj_with(&["build", &patch], &[("OJ_RUSTC", &rustc)]);
+    assert!(
+        !ok && said.contains("kind 'made.dc': kind.rs uses `include_str`"),
+        "{said}"
+    );
+    assert!(!Path::new(&asked).exists(), "a compiler ran");
+    // Nor does a render compile it.
+    let wav = place.path("out.wav");
+    let (ok, said) = place.oj_with(
+        &["render", &patch, "--seconds", "0.05", "--out", &wav],
+        &[("OJ_RUSTC", &rustc)],
+    );
+    assert!(!ok && said.contains("uses `include_str`"), "{said}");
+    assert!(!Path::new(&asked).exists(), "a compiler ran");
+}
+
+const SPIN_RS: &str = "pub struct State;\n\npub fn process(_: &mut State, p: &Ports) {\n    let mut n = 0u32;\n    loop {\n        n = core::hint::black_box(n.wrapping_add(1));\n        if n == 0 && p.value(IN_LEVEL) > 2.0 {\n            break;\n        }\n    }\n}\n";
+
+/// A written `kind.rs` has the written kinds' patience: its language may
+/// loop for ever, and the deadline stops it after 5 ms, where a kind.rs
+/// that is not written gets 0.1 s.
+#[test]
+fn a_written_kind_rs_is_stopped_after_the_written_kinds_patience() {
+    let place = Place::new("rs-patience");
+    let spin = |id: &str| {
+        place.write(&format!("kinds/{id}/kind.oj"), &DC.replace("made.dc", id));
+        place.write(&format!("kinds/{id}/kind.rs"), SPIN_RS);
+        place.write(&format!("kinds/{id}/README.md"), "Spins.\n");
+        let patch = place.write(
+            "patch.oj",
+            &format!("node a {id}\nnode out audio.out\nwire a.audio -> out.audio\n"),
+        );
+        let wav = place.path("out.wav");
+        place
+            .oj(&["render", &patch, "--seconds", "0.05", "--out", &wav])
+            .1
+    };
+    let said = spin("test.spin");
+    assert!(
+        said.contains("longer than the 0.1 s one run may take"),
+        "{said}"
+    );
+    place.write(
+        "kinds/made.spin/kind.oj",
+        &DC.replace("made.dc", "made.spin"),
+    );
+    place.write("kinds/made.spin/kind.rs", SPIN_RS);
+    place.grant("made.spin");
+    let said = spin("made.spin");
+    assert!(
+        said.contains("longer than the 0.005 s one run may take"),
+        "{said}"
+    );
 }
 
 /// The program under `# kinds/<id>/kind.sig` in the README's "Loops and

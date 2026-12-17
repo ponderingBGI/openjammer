@@ -64,7 +64,8 @@ oj: run Openjammer patches
   oj grant <kind> [<patch>] [--show] [--json] [--version HASH]
                                        allow this version of a kind to run its worker
                                          program with what its manifest needs, or
-                                         a written kind (made.*, kind.sig) to run;
+                                         a written kind (made.*, kind.sig or
+                                         kind.rs) to run;
                                          --show only says what it would allow,
                                          --json says it as JSON (for an app's
                                          dialog), --version allows it only when
@@ -1364,7 +1365,8 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
     }
     if found.written() {
         println!(
-            "{kind} was written in kind.sig, in {}: it runs in the sandbox, with no network and no files",
+            "{kind} was written in {}, in {}: it runs in the sandbox, with no network and no files",
+            found.body(),
             found
                 .dir
                 .as_ref()
