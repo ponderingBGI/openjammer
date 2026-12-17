@@ -1017,7 +1017,14 @@ pub(crate) mod tests {
     /// The scene, with the written kind `made.tone` the app wrote beside its patch.
     fn written_scene(name: &str) -> Option<Scene> {
         let scene = Scene::new(name)?;
-        super::super::write::write_kind(scene.served(), "made.tone", TONE, TONE_SIG).unwrap();
+        super::super::write::write_kind(
+            scene.served(),
+            "made.tone",
+            super::super::write::Language::Sig,
+            TONE,
+            TONE_SIG,
+        )
+        .unwrap();
         Some(scene)
     }
 
@@ -1074,6 +1081,7 @@ pub(crate) mod tests {
         super::super::write::write_kind(
             scene.served(),
             "made.tone",
+            super::super::write::Language::Sig,
             TONE,
             "audio = sine(freq) * 0.25\n",
         )
@@ -1094,6 +1102,7 @@ pub(crate) mod tests {
             super::super::write::write_kind(
                 Some(&patch),
                 "made.tone",
+                super::super::write::Language::Sig,
                 TONE,
                 "audio = sine(freq) * 0.9\n",
             )

@@ -1039,34 +1039,43 @@ pub async fn core_allow_written(
 }
 
 /// Write a written kind beside the served patch: `ports` as its `kind.oj`
-/// and `source` as its `kind.sig`, in `<the patch's folder>/kinds/<kind>/`,
+/// and `source` as its `kind.sig`, or its `kind.rs` when `language` is
+/// `"rust"` (`"sig"` when not said), in `<the patch's folder>/kinds/<kind>/`,
 /// and nothing else ([`write::write_kind`]). The page names no path. It
 /// starts no process and allows nothing: the engine sees the folder change by
 /// itself, and the kind runs once the person allowed this version
 /// ([`core_allow_written`]). The answer is nothing, or why the write stopped:
-/// before `kind.sig` was renamed nothing changed; after it, the new `kind.sig`
-/// may stand beside the old `kind.oj` (or alone, in a new folder). One write at
-/// a time ([`write::write_kind`]).
+/// before the source was renamed nothing changed; after it, the new source
+/// may stand beside the old `kind.oj` (or alone, in a new folder). A kind's
+/// language is never changed: a `kind.sig` kind written as Rust (or the other
+/// way round) is refused whole. One write at a time ([`write::write_kind`]).
 #[tauri::command]
 pub async fn core_write_kind(
     app: tauri::AppHandle,
     kind: String,
     ports: String,
     source: String,
+    language: Option<write::Language>,
 ) -> Result<(), String> {
     let state = app
         .try_state::<CoreState>()
         .ok_or("the app is not in core mode")?;
     let served = state.served();
     tauri::async_runtime::spawn_blocking(move || {
-        write::write_kind(served.as_deref(), &kind, &ports, &source)
+        write::write_kind(
+            served.as_deref(),
+            &kind,
+            language.unwrap_or_default(),
+            &ports,
+            &source,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 /// Read a written kind beside the served patch, for its source view: its
-/// `kind.oj` and `kind.sig` ([`write::read_kind`]). The page names only the
+/// `kind.oj`, its source and which language that is ([`write::read_kind`]). The page names only the
 /// kind (a `made.` id); the folder is the served patch's, never a path the
 /// page named. It reads nothing else, starts nothing and allows nothing.
 #[tauri::command]
