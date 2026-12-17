@@ -891,7 +891,10 @@ pub async fn core_allow_written(
 /// and nothing else ([`write::write_kind`]). The page names no path. It
 /// starts no process and allows nothing: the engine sees the folder change by
 /// itself, and the kind runs once the person allowed this version
-/// ([`core_allow_written`]). The answer is nothing, or why nothing was written.
+/// ([`core_allow_written`]). The answer is nothing, or why the write stopped:
+/// before `kind.sig` was renamed nothing changed; after it, the new `kind.sig`
+/// may stand beside the old `kind.oj` (or alone, in a new folder). One write at
+/// a time ([`write::write_kind`]).
 #[tauri::command]
 pub async fn core_write_kind(
     app: tauri::AppHandle,

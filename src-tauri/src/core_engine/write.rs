@@ -23,9 +23,24 @@
 //! 5. An existing folder is written into only when it is a `kind.sig` kind
 //!    already: it holds a `kind.sig` and nothing beyond `kind.oj`,
 //!    `kind.sig` and `README.md` (a `kind.rs`, a `patch.oj`, a worker, a
-//!    plugin or a frozen module make it another sort of kind). A `kinds` or
-//!    `kinds/<kind>` that is a symbolic link is refused, and the folder must
-//!    resolve to a place under the patch's folder.
+//!    plugin or a frozen module make it another sort of kind). A folder is
+//!    "existing" whenever `create_dir` finds it there, even one another made
+//!    a moment before; a folder this write made must still be empty when it
+//!    is looked into. A `kinds` or `kinds/<kind>` that is a symbolic link is
+//!    refused, and the folder must resolve to a place under the patch's
+//!    folder.
+//! 6. One write at a time in this app ([`WRITING`]), from the first look to
+//!    the last rename, so two writes never mix their pairs. A folder this
+//!    write made and could not fill is taken away again when it is still
+//!    empty (`remove_dir`, which takes no file of anyone's and follows no
+//!    link); a folder that was there always stays.
+//!
+//! The lock holds only this app. Another program of the same person can
+//! still change the folder between the look and the rename (add a file, or
+//! put a link where the folder was); the two texts may then land beside its
+//! files or where its link leads. That program could write those files
+//! itself already, and the two files are only ever text that `oj` reads: it
+//! decides what runs, and runs a written kind only in the version allowed.
 //!
 //! It starts no process and allows nothing: the served engine sees the
 //! folder change by itself, and a written kind runs only once the person
@@ -34,6 +49,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 /// How the id of a written kind starts (`WRITTEN_PREFIX` in
 /// `core/oj/src/kinds.rs`).
@@ -96,19 +112,47 @@ fn folder_at(path: &Path, said: &str) -> Result<bool, String> {
     }
 }
 
-/// Make the folder at `path` unless it is there (made meanwhile counts as
-/// there), then look again: still a folder of its own, not a link.
-fn make_folder(path: &Path, said: &str) -> Result<bool, String> {
-    if folder_at(path, said)? {
-        return Ok(true);
+/// Whether this write made a folder, or found it there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Folder {
+    /// This write made it, empty.
+    Made,
+    /// It was there: someone else's, made before or just now by another.
+    There,
+}
+
+/// Make the folder at `path`, or find it there: `create_dir` is the one
+/// look, so a folder another made just before counts as one that was there
+/// ([`Folder::There`]). Then look again: a folder of its own, not a link.
+fn make_folder(path: &Path, said: &str) -> Result<Folder, String> {
+    meanwhile("make", path).map_err(|e| format!("{said} could not be made: {}", e.kind()))?;
+    let made = match std::fs::create_dir(path) {
+        Ok(()) => Folder::Made,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Folder::There,
+        Err(e) => {
+            folder_at(path, said)?;
+            return Err(format!("{said} could not be made: {}", e.kind()));
+        }
+    };
+    match folder_at(path, said)? {
+        true => Ok(made),
+        false => Err(format!(
+            "{said} was taken away meanwhile: nothing was written"
+        )),
     }
-    match std::fs::create_dir(path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(format!("{said} could not be made: {}", e.kind())),
+}
+
+/// Whether the folder this write made is still empty: nothing another put
+/// there meanwhile is written beside.
+fn empty_folder(folder: &Path, said: &str) -> Result<(), String> {
+    let mut entries =
+        std::fs::read_dir(folder).map_err(|e| format!("{said} cannot be read: {}", e.kind()))?;
+    match entries.next() {
+        None => Ok(()),
+        Some(_) => Err(format!(
+            "{said} was filled by another meanwhile: nothing was written"
+        )),
     }
-    folder_at(path, said)?;
-    Ok(false)
 }
 
 /// Whether a folder that is there already is a `kind.sig` kind's, the only
@@ -153,6 +197,7 @@ fn put(folder: &Path, name: &str, text: &str) -> Result<(), String> {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let written = (|| {
+        meanwhile("put", &folder.join(name))?;
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -168,6 +213,9 @@ fn put(folder: &Path, name: &str, text: &str) -> Result<(), String> {
     })
 }
 
+/// Held by every write, from its first look to its last file ([`write_kind`]).
+static WRITING: Mutex<()> = Mutex::new(());
+
 /// Write the written kind `kind` beside the patch the engine serves: its
 /// ports `kind.oj` and its program `kind.sig`, and nothing else. `served`
 /// is the patch the app's engine serves, never a path the page named.
@@ -180,6 +228,10 @@ pub fn write_kind(
     written_ok(kind)?;
     text_ok("kind.oj", ports)?;
     text_ok("kind.sig", source)?;
+    // One write at a time in this app, from the first look at the folders to
+    // the last rename: two writes never mix their pairs, and none writes
+    // into a folder in the time between another's look and its files.
+    let _one = WRITING.lock().unwrap_or_else(|p| p.into_inner());
     let served = served
         .filter(|p| p.is_file())
         .ok_or("no project is served, so there is nowhere to write a kind")?;
@@ -190,28 +242,92 @@ pub fn write_kind(
     let home: PathBuf = std::fs::canonicalize(parent)
         .map_err(|e| format!("the project's folder cannot be read: {}", e.kind()))?;
     let kinds = home.join("kinds");
-    make_folder(&kinds, "kinds")?;
+    let kinds_made = make_folder(&kinds, "kinds")?;
+    let written = write_into(&home, &kinds, kind, ports, source);
+    if written.is_err() && kinds_made == Folder::Made {
+        // Only when still empty: `remove_dir` takes away no file of anyone's.
+        let _ = std::fs::remove_dir(&kinds);
+    }
+    written
+}
+
+/// Write the two files into `kinds/<kind>`, a folder this write makes, or
+/// one that was there and is a written kind's. A folder it made and could
+/// not fill goes again, when still empty.
+fn write_into(
+    home: &Path,
+    kinds: &Path,
+    kind: &str,
+    ports: &str,
+    source: &str,
+) -> Result<(), String> {
     let said = format!("kinds/{kind}");
     let folder = kinds.join(kind);
-    let there = make_folder(&folder, &said)?;
-    // Where it leads, after every link: still under the patch's folder.
-    let real = std::fs::canonicalize(&folder)
-        .map_err(|e| format!("{said} cannot be read: {}", e.kind()))?;
-    if !real.starts_with(&home) {
-        return Err(format!(
-            "{said} leads out of the project's folder: nothing was written"
-        ));
+    let made = make_folder(&folder, &said)?;
+    let filled = (|| {
+        // Where it leads, after every link: still under the patch's folder.
+        let real = std::fs::canonicalize(&folder)
+            .map_err(|e| format!("{said} cannot be read: {}", e.kind()))?;
+        if !real.starts_with(home) {
+            return Err(format!(
+                "{said} leads out of the project's folder: nothing was written"
+            ));
+        }
+        meanwhile("check", &real).map_err(|e| format!("{said} cannot be read: {}", e.kind()))?;
+        match made {
+            Folder::Made => empty_folder(&real, &said)?,
+            Folder::There => written_folder(&real, &said)?,
+        }
+        put(&real, "kind.sig", source)?;
+        meanwhile("between", &real)
+            .map_err(|e| format!("kind.oj could not be written: {}", e.kind()))?;
+        put(&real, "kind.oj", ports)
+    })();
+    if filled.is_err() && made == Folder::Made {
+        // Only when still empty, and never through a link put in its place.
+        let _ = std::fs::remove_dir(&folder);
     }
-    if there {
-        written_folder(&real, &said)?;
-    }
-    put(&real, "kind.sig", source)?;
-    put(&real, "kind.oj", ports)
+    filled
+}
+
+/// Where a test plays another writer: at `"make"` just before a folder is
+/// made, `"check"` just before a folder is looked into, `"put"` just before a
+/// file is written, `"between"` between the two files. Nothing happens there outside the tests.
+#[cfg(test)]
+fn meanwhile(at: &str, path: &Path) -> std::io::Result<()> {
+    tests::MEANWHILE.with(|hook| match hook.borrow_mut().as_mut() {
+        Some(hook) => hook(at, path),
+        None => Ok(()),
+    })
+}
+
+#[cfg(not(test))]
+fn meanwhile(_: &str, _: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    type Hook = Box<dyn FnMut(&str, &Path) -> std::io::Result<()>>;
+
+    thread_local! {
+        /// Another writer, played on this thread only ([`meanwhile`]).
+        pub(crate) static MEANWHILE: RefCell<Option<Hook>> = RefCell::new(None);
+    }
+
+    /// Run `f` while `hook` plays another writer on this thread.
+    fn with_meanwhile<T>(
+        hook: impl FnMut(&str, &Path) -> std::io::Result<()> + 'static,
+        f: impl FnOnce() -> T,
+    ) -> T {
+        MEANWHILE.with(|m| *m.borrow_mut() = Some(Box::new(hook)));
+        let out = f();
+        MEANWHILE.with(|m| *m.borrow_mut() = None);
+        out
+    }
 
     const PORTS: &str =
         "kind made.tone\nin  freq  value default=440 min=20 max=2000 unit=Hz\nout audio stream\n";
@@ -529,6 +645,182 @@ mod tests {
             .unwrap()
             .file_type()
             .is_symlink());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_another_makes_just_before_this_does_is_checked_as_one_that_was_there() {
+        let (dir, patch) = project("write-meanwhile");
+        let kinds = dir.join("set/kinds");
+        std::fs::create_dir(&kinds).unwrap();
+        // Another program makes a kind of another sort where this one would
+        // make its folder, between the look and the making.
+        let other = |files: &'static [(&'static str, &'static str)]| {
+            move |at: &str, path: &Path| {
+                if at == "make" && path.ends_with("made.tone") && !path.exists() {
+                    std::fs::create_dir(path)?;
+                    for (name, text) in files {
+                        std::fs::write(path.join(name), text)?;
+                    }
+                }
+                Ok(())
+            }
+        };
+        let rust: &[(&str, &str)] = &[("kind.oj", "kind made.tone\n"), ("kind.rs", "x\n")];
+        let refused = with_meanwhile(other(rust), || {
+            write_kind(Some(&patch), "made.tone", PORTS, SOURCE)
+        })
+        .unwrap_err();
+        assert!(refused.contains("another sort of kind"), "{refused}");
+        let folder = kinds.join("made.tone");
+        assert_eq!(
+            files(&folder),
+            ["kind.oj", "kind.rs"],
+            "nothing added, nothing removed"
+        );
+        assert_eq!(
+            std::fs::read_to_string(folder.join("kind.oj")).unwrap(),
+            "kind made.tone\n"
+        );
+        // An empty folder made meanwhile is someone's too: refused, and kept.
+        std::fs::remove_dir_all(&folder).unwrap();
+        let refused = with_meanwhile(other(&[]), || {
+            write_kind(Some(&patch), "made.tone", PORTS, SOURCE)
+        })
+        .unwrap_err();
+        assert!(refused.contains("has no kind.sig"), "{refused}");
+        assert!(folder.is_dir());
+        // A written kind made meanwhile is written over, as one that was there.
+        std::fs::remove_dir_all(&folder).unwrap();
+        with_meanwhile(other(&[("kind.sig", "old\n")]), || {
+            write_kind(Some(&patch), "made.tone", PORTS, SOURCE)
+        })
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(folder.join("kind.sig")).unwrap(),
+            SOURCE
+        );
+        // A file another puts into the folder this write just made: nothing
+        // is written beside it, and the folder and the file stay.
+        std::fs::remove_dir_all(&folder).unwrap();
+        let fills = |at: &str, path: &Path| {
+            if at == "check" && path.ends_with("made.tone") {
+                std::fs::write(path.join("kind.rs"), "x\n")?;
+            }
+            Ok(())
+        };
+        let refused = with_meanwhile(fills, || {
+            write_kind(Some(&patch), "made.tone", PORTS, SOURCE)
+        })
+        .unwrap_err();
+        assert_eq!(
+            refused,
+            "kinds/made.tone was filled by another meanwhile: nothing was written"
+        );
+        assert_eq!(files(&folder), ["kind.rs"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_this_write_made_and_could_not_fill_is_taken_away_and_no_other() {
+        let (dir, patch) = project("write-unmade");
+        let kinds = dir.join("set/kinds");
+        let fail_at = |file: &'static str| {
+            move |at: &str, path: &Path| match at == "put" && path.ends_with(file) {
+                true => Err(std::io::Error::other("full")),
+                false => Ok(()),
+            }
+        };
+        let write = || write_kind(Some(&patch), "made.tone", PORTS, SOURCE);
+        // The first file cannot be written: the folders this call made go.
+        let refused = with_meanwhile(fail_at("kind.sig"), write).unwrap_err();
+        assert_eq!(refused, "kind.sig could not be written: other error");
+        assert_eq!(files(&dir), ["set", "set/set.oj"]);
+        // So the next try, once the disk has room, is not barred.
+        write().unwrap();
+        // A folder that was there stays, with all it held.
+        let folder = kinds.join("made.tone");
+        let before = files(&dir);
+        assert!(with_meanwhile(fail_at("kind.sig"), write).is_err());
+        assert_eq!(files(&dir), before);
+        assert_eq!(
+            std::fs::read_to_string(folder.join("kind.sig")).unwrap(),
+            SOURCE
+        );
+        // A `kinds` that was there stays, though empty.
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(with_meanwhile(fail_at("kind.sig"), write).is_err());
+        assert_eq!(files(&dir), ["set", "set/kinds", "set/set.oj"]);
+        // Another writer's file in the folder this call made: never taken away.
+        let theirs = move |at: &str, path: &Path| match at == "put" && path.ends_with("kind.sig") {
+            true => {
+                std::fs::write(path.with_file_name("README.md"), "theirs\n")?;
+                Err(std::io::Error::other("full"))
+            }
+            false => Ok(()),
+        };
+        assert!(with_meanwhile(theirs, write).is_err());
+        assert_eq!(
+            std::fs::read_to_string(folder.join("README.md")).unwrap(),
+            "theirs\n"
+        );
+        // The second file cannot be written: the new kind.sig stays alone,
+        // which `oj` does not take for a kind until its kind.oj lands.
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(with_meanwhile(fail_at("kind.oj"), write).is_err());
+        assert_eq!(files(&folder), ["kind.sig"]);
+        write().unwrap();
+        assert_eq!(files(&folder), ["kind.oj", "kind.sig"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn two_writes_of_one_kind_at_once_never_leave_a_mixed_pair() {
+        use std::rc::Rc;
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let (dir, patch) = project("write-twice");
+        let (ports_b, source_b) = (
+            PORTS.replace("440", "220"),
+            "audio = sine(freq) * 0.25\n".to_string(),
+        );
+        let (tx, rx) = mpsc::channel();
+        let rx = Rc::new(rx);
+        let early = Rc::new(RefCell::new(None));
+        let (hook_rx, hook_early, hook_patch) = (rx.clone(), early.clone(), patch.clone());
+        // The second write starts while the first is between its two files,
+        // and is given time to finish there if nothing holds it back.
+        let second = move |at: &str, _: &Path| {
+            if at == "between" {
+                let (patch, tx) = (hook_patch.clone(), tx.clone());
+                let (ports, source) = (ports_b.clone(), source_b.clone());
+                std::thread::spawn(move || {
+                    tx.send(write_kind(Some(&patch), "made.tone", &ports, &source))
+                        .unwrap()
+                });
+                *hook_early.borrow_mut() = hook_rx.recv_timeout(Duration::from_secs(2)).ok();
+            }
+            Ok(())
+        };
+        with_meanwhile(second, || {
+            write_kind(Some(&patch), "made.tone", PORTS, SOURCE)
+        })
+        .unwrap();
+        let waited = early.borrow_mut().take();
+        let b = waited.unwrap_or_else(|| rx.recv().unwrap());
+        b.unwrap();
+        let folder = dir.join("set/kinds/made.tone");
+        let pair = (
+            std::fs::read_to_string(folder.join("kind.oj")).unwrap(),
+            std::fs::read_to_string(folder.join("kind.sig")).unwrap(),
+        );
+        let first = (PORTS.to_string(), SOURCE.to_string());
+        let then = (
+            PORTS.replace("440", "220"),
+            "audio = sine(freq) * 0.25\n".to_string(),
+        );
+        assert!(pair == first || pair == then, "a mixed pair: {pair:?}");
+        assert_eq!(pair, then, "the second write, held back, came last");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
