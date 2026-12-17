@@ -95,7 +95,7 @@ export interface Kind {
     /** `attempt` when each run of a worker kind is worth counting: it uses a plan's limit or costs money. */
     costs?: 'attempt';
     allowed?: boolean;
-    /** A written kind (`made.<name>`, a `kind.sig` beside the patch): it runs only once `allowed` (`coreWritten.ts`). */
+    /** A written kind (`made.<name>`, a `kind.sig` beside the patch): it runs only once `allowed`. */
     written?: boolean;
     /** A `limit time` in seconds, when the manifest says one. */
     time?: number;

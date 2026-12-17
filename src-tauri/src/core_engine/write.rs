@@ -156,9 +156,10 @@ fn empty_folder(folder: &Path, said: &str) -> Result<(), String> {
 }
 
 /// Whether a folder that is there already is a `kind.sig` kind's, the only
-/// sort written over: it holds a `kind.sig` and nothing but the files a
-/// written kind has (and a temporary file of a write cut short).
-fn written_folder(folder: &Path, said: &str) -> Result<(), String> {
+/// sort written over (or read, `done` says which): it holds a `kind.sig` and
+/// nothing but the files a written kind has (and a temporary file of a write
+/// cut short).
+fn written_folder(folder: &Path, said: &str, done: &str) -> Result<(), String> {
     let entries =
         std::fs::read_dir(folder).map_err(|e| format!("{said} cannot be read: {}", e.kind()))?;
     let mut sig = false;
@@ -173,7 +174,7 @@ fn written_folder(folder: &Path, said: &str) -> Result<(), String> {
             .unwrap_or(false);
         if !(kind_file || part) || !plain {
             return Err(format!(
-                "{said} is another sort of kind (it holds {}): only a kind written in kind.sig is written over",
+                "{said} is another sort of kind (it holds {}): only a kind written in kind.sig is {done}",
                 name.chars().take(60).collect::<String>()
             ));
         }
@@ -182,7 +183,7 @@ fn written_folder(folder: &Path, said: &str) -> Result<(), String> {
     match sig {
         true => Ok(()),
         false => Err(format!(
-            "{said} is another sort of kind (it has no kind.sig): only a kind written in kind.sig is written over"
+            "{said} is another sort of kind (it has no kind.sig): only a kind written in kind.sig is {done}"
         )),
     }
 }
@@ -276,7 +277,7 @@ fn write_into(
         meanwhile("check", &real).map_err(|e| format!("{said} cannot be read: {}", e.kind()))?;
         match made {
             Folder::Made => empty_folder(&real, &said)?,
-            Folder::There => written_folder(&real, &said)?,
+            Folder::There => written_folder(&real, &said, "written over")?,
         }
         put(&real, "kind.sig", source)?;
         meanwhile("between", &real)
@@ -288,6 +289,91 @@ fn write_into(
         let _ = std::fs::remove_dir(&folder);
     }
     filled
+}
+
+/// A written kind's two texts, as the source view shows them.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct KindText {
+    /// Its `kind.oj`.
+    pub ports: String,
+    /// Its `kind.sig`.
+    pub source: String,
+}
+
+/// Read the written kind `kind` beside the patch the engine serves: its
+/// `kind.oj` and `kind.sig`, and nothing else. The same rules as a write:
+/// the folder is always `<the served patch's folder>/kinds/<kind>/` (never a
+/// path the page named), the id starts with `made.`, the folder is a
+/// `kind.sig` kind's, under the patch's folder and no link, each file a plain
+/// file (no link) of at most [`MOST_TEXT`] bytes of UTF-8. It waits for a
+/// write under way ([`WRITING`]), so the two texts are of one version.
+pub fn read_kind(served: Option<&Path>, kind: &str) -> Result<KindText, String> {
+    written_ok(kind)?;
+    let _one = WRITING.lock().unwrap_or_else(|p| p.into_inner());
+    let served = served
+        .filter(|p| p.is_file())
+        .ok_or("no project is served, so there is no kind to read")?;
+    let parent = served
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let home: PathBuf = std::fs::canonicalize(parent)
+        .map_err(|e| format!("the project's folder cannot be read: {}", e.kind()))?;
+    let said = format!("kinds/{kind}");
+    for (path, said) in [
+        (home.join("kinds"), "kinds".to_string()),
+        (home.join("kinds").join(kind), said.clone()),
+    ] {
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(format!(
+                    "{said} is a link to another place: nothing was read"
+                ))
+            }
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(format!("{said} is not a folder: nothing was read")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(format!("there is no {said} beside the patch"))
+            }
+            Err(e) => return Err(format!("{said} cannot be read: {}", e.kind())),
+        }
+    }
+    let real = std::fs::canonicalize(home.join("kinds").join(kind))
+        .map_err(|e| format!("{said} cannot be read: {}", e.kind()))?;
+    if !real.starts_with(&home) {
+        return Err(format!(
+            "{said} leads out of the project's folder: nothing was read"
+        ));
+    }
+    written_folder(&real, &said, "read")?;
+    Ok(KindText {
+        ports: read_text(&real, "kind.oj")?,
+        source: read_text(&real, "kind.sig")?,
+    })
+}
+
+/// One text of a written kind: a plain file, at most [`MOST_TEXT`] bytes of UTF-8.
+fn read_text(folder: &Path, name: &str) -> Result<String, String> {
+    use std::io::Read;
+    let path = folder.join(name);
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
+            return Err(format!("{name} is not a plain file: nothing was read"))
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!("there is no {name} in this kind"))
+        }
+        Err(e) => return Err(format!("{name} cannot be read: {}", e.kind())),
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)
+        .and_then(|file| file.take(MOST_TEXT as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("{name} cannot be read: {}", e.kind()))?;
+    if bytes.len() > MOST_TEXT {
+        return Err(format!("{name} is longer than 64 KiB"));
+    }
+    String::from_utf8(bytes).map_err(|_| format!("{name} is not text"))
 }
 
 /// Where a test plays another writer: at `"make"` just before a folder is
@@ -945,6 +1031,100 @@ pub(crate) mod tests {
             !ok || loud(&samples) == 0.0,
             "a changed one played unasked: {said}"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_written_kind_is_read_from_beside_the_served_patch_and_only_one() {
+        let (dir, patch) = project("read-kind");
+        write_kind(Some(&patch), "made.tone", PORTS, SOURCE).unwrap();
+        assert_eq!(
+            read_kind(Some(&patch), "made.tone"),
+            Ok(KindText {
+                ports: PORTS.into(),
+                source: SOURCE.into()
+            })
+        );
+        // A README a person added stays theirs, and is not read.
+        let folder = dir.join("set/kinds/made.tone");
+        std::fs::write(folder.join("README.md"), "Mine.\n").unwrap();
+        assert!(read_kind(Some(&patch), "made.tone").is_ok());
+        // Never a path, an option or a shipped kind; never without a served patch.
+        for bad in [
+            "../set",
+            "made./x",
+            "audio.gain",
+            "-made.x",
+            "/tmp/made.x",
+            "made.",
+        ] {
+            assert!(read_kind(Some(&patch), bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            read_kind(None, "made.tone").unwrap_err(),
+            "no project is served, so there is no kind to read"
+        );
+        assert_eq!(
+            read_kind(Some(&patch), "made.none").unwrap_err(),
+            "there is no kinds/made.none beside the patch"
+        );
+        // Another sort of kind is not read.
+        let other = dir.join("set/kinds/made.rust");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("kind.oj"), "kind made.rust\n").unwrap();
+        std::fs::write(other.join("kind.rs"), "pub struct State;\n").unwrap();
+        let refused = read_kind(Some(&patch), "made.rust").unwrap_err();
+        assert!(
+            refused.ends_with("only a kind written in kind.sig is read"),
+            "{refused}"
+        );
+        // A text over 64 KiB, or not UTF-8, is not read.
+        std::fs::write(folder.join("kind.sig"), "a".repeat(MOST_TEXT + 1)).unwrap();
+        assert_eq!(
+            read_kind(Some(&patch), "made.tone").unwrap_err(),
+            "kind.sig is longer than 64 KiB"
+        );
+        std::fs::write(folder.join("kind.sig"), [0xff, 0xfe]).unwrap();
+        assert_eq!(
+            read_kind(Some(&patch), "made.tone").unwrap_err(),
+            "kind.sig is not text"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_follows_no_link_out_of_the_project() {
+        use std::os::unix::fs::symlink;
+        let (dir, patch) = project("read-links");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(outside.join("made.tone")).unwrap();
+        std::fs::write(outside.join("made.tone/kind.oj"), PORTS).unwrap();
+        std::fs::write(outside.join("made.tone/kind.sig"), SOURCE).unwrap();
+        // `kinds` a link.
+        symlink(&outside, dir.join("set/kinds")).unwrap();
+        assert_eq!(
+            read_kind(Some(&patch), "made.tone").unwrap_err(),
+            "kinds is a link to another place: nothing was read"
+        );
+        std::fs::remove_file(dir.join("set/kinds")).unwrap();
+        // `kinds/<kind>` a link.
+        std::fs::create_dir_all(dir.join("set/kinds")).unwrap();
+        symlink(outside.join("made.tone"), dir.join("set/kinds/made.tone")).unwrap();
+        assert_eq!(
+            read_kind(Some(&patch), "made.tone").unwrap_err(),
+            "kinds/made.tone is a link to another place: nothing was read"
+        );
+        std::fs::remove_file(dir.join("set/kinds/made.tone")).unwrap();
+        // A file of it a link: not a plain file.
+        std::fs::create_dir_all(dir.join("set/kinds/made.tone")).unwrap();
+        std::fs::write(dir.join("set/kinds/made.tone/kind.oj"), PORTS).unwrap();
+        symlink(
+            outside.join("made.tone/kind.sig"),
+            dir.join("set/kinds/made.tone/kind.sig"),
+        )
+        .unwrap();
+        assert!(read_kind(Some(&patch), "made.tone").is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

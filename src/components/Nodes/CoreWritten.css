@@ -1,0 +1,110 @@
+/*
+ * A written node's pill in its header, and its source in place of its face.
+ * The pill is the StatusPill's tint (no dot, no new colour); pressed, it is a
+ * button with the same look. The source is the oj-ui Textarea in mono, over a
+ * copy of its lines that underlines the one the compiler named.
+ */
+.core-written__pill.oj-status-pill {
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
+    padding: 1px 8px;
+    margin-left: auto;
+}
+
+.core-written__pill--button {
+    border: none;
+    cursor: pointer;
+}
+
+.core-written__pill--button[aria-disabled='true'] {
+    cursor: progress;
+}
+
+.core-written__pill:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+/* As wide as the card already is: a long line scrolls in the field, and the
+   compiler's sentence ends in an ellipsis, instead of widening the card over
+   its neighbours. */
+.core-written {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    min-width: 0;
+    width: 100%;
+    contain: inline-size;
+}
+
+.core-written__ports {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+}
+
+.core-written__port.oj-chip {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+}
+
+.core-written__editor {
+    position: relative;
+    min-width: 0;
+}
+
+/* The field and the copy under it are one box: same font, same padding, same lines. */
+.core-written__editor .oj-textarea,
+.core-written__under {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    font-weight: 400;
+    line-height: 1.6;
+    padding: 6px 8px;
+    border-width: 1px;
+    tab-size: 4;
+    white-space: pre;
+}
+
+.core-written__editor .oj-textarea {
+    position: relative;
+    display: block;
+    resize: none;
+    overflow: auto;
+    background: transparent;
+    max-height: calc(var(--written-rows, 12) * 1.6em + 14px);
+}
+
+.core-written__under {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    overflow: hidden;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background: var(--bg-node);
+    color: transparent;
+    pointer-events: none;
+}
+
+.core-written__bad {
+    text-decoration: underline wavy var(--danger-ink);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+}
+
+.core-written__said {
+    margin: 0;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--danger-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.core-written__where {
+    margin-right: 0.6em;
+    font-weight: 600;
+}

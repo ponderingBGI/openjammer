@@ -913,6 +913,24 @@ pub async fn core_write_kind(
     .map_err(|e| e.to_string())?
 }
 
+/// Read a written kind beside the served patch, for its source view: its
+/// `kind.oj` and `kind.sig` ([`write::read_kind`]). The page names only the
+/// kind (a `made.` id); the folder is the served patch's, never a path the
+/// page named. It reads nothing else, starts nothing and allows nothing.
+#[tauri::command]
+pub async fn core_read_kind(
+    app: tauri::AppHandle,
+    kind: String,
+) -> Result<write::KindText, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let served = state.served();
+    tauri::async_runtime::spawn_blocking(move || write::read_kind(served.as_deref(), &kind))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Which project to serve next, as the page asks for it.
 #[derive(Debug, Clone, Copy, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

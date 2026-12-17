@@ -104,6 +104,33 @@ export function claimBuild(kind: string): () => void {
     };
 }
 
+/** Nodes on screen that say their own stop at run time (the Stopped pill). */
+const SAYS_ITS_STOP = new Map<string, number>();
+
+/** Say a node's stop at run time here: call the returned function when it leaves. */
+export function claimStop(node: string): () => void {
+    SAYS_ITS_STOP.set(node, (SAYS_ITS_STOP.get(node) ?? 0) + 1);
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        const left = (SAYS_ITS_STOP.get(node) ?? 1) - 1;
+        if (left > 0) SAYS_ITS_STOP.set(node, left);
+        else SAYS_ITS_STOP.delete(node);
+    };
+}
+
+/**
+ * Whether a `failed` line is one a node on screen says itself: its written
+ * kind waits or does not build (the node shows Allow, or "Doesn't build", or
+ * nothing outside the app), or it was stopped at run time (Stopped).
+ */
+export function failureClaimed(failed: string): boolean {
+    const found = failureOf(failed);
+    if (!found) return false;
+    return found.what === 'stopped' ? SAYS_ITS_STOP.has(found.node) : SAYS_ITS_BUILD.has(found.kind);
+}
+
 /** Whether a `problem` line is a build failure something on screen says itself (`CoreStatusHost` then shows no toast). */
 export function buildClaimed(problem: string): boolean {
     const found = problemOf(problem);
@@ -133,10 +160,12 @@ function without<T>(map: Readonly<Record<string, T>>, key: string): Record<strin
     return rest;
 }
 
-/** A version of `kind` was written from this page: what was said of the one before no longer holds. */
-export function forgetBuild(kind: string): void {
+/** A version of `kind` was written from this page: what was said of the one before (and of its `nodes`) no longer holds. */
+export function forgetBuild(kind: string, nodes: readonly string[] = []): void {
     const state = useCoreWritten.getState();
-    useCoreWritten.setState({ broken: without(state.broken, kind), waiting: without(state.waiting, kind) });
+    let stopped = state.stopped;
+    for (const node of nodes) stopped = without(stopped, node);
+    useCoreWritten.setState({ broken: without(state.broken, kind), waiting: without(state.waiting, kind), stopped });
 }
 
 /** Take one `problem` line's rest. */

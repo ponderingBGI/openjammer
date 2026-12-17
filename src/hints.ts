@@ -134,6 +134,11 @@ export const HINTS = {
     pictureLiveUnkept: { hint: 'Not saved', explain: 'This change of Live holds until the patch closes: it could not be saved on this computer. Click twice to try again.' },
     // A node that feeds a generator waiting for a press: one small Make on it.
     makeDownstream: { hint: 'Make', keys: 'Enter', explain: 'Makes what this feeds, with the changes made here.' },
+    // A node written in kind.sig (`CoreWritten.tsx`): its one pill, and its source shown in place of its face.
+    writtenAllow: { hint: 'Allow this node', keys: 'Enter', explain: 'The assistant wrote it. It runs once you allow it.' },
+    writtenSource: { hint: 'Its source', keys: 'E', explain: 'What this node is written in. Ctrl+Enter saves; it plays once allowed again. Q leaves.' },
+    writtenBuildError: { hint: 'Doesn’t build', explain: 'Its source has an error. Press to see the line.' },
+    writtenStopped: { hint: 'Stopped', explain: 'It took too long or too much memory while playing, so the engine stopped it.' },
     // The generator mark's hover, for a kind that sends what it is given away or uses a plan: `{service}` is filled in.
     pictureSends: { hint: 'Sends to {service}.' },
     pictureCosts: { hint: 'Uses your plan.' },
