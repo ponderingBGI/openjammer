@@ -49,7 +49,9 @@ pub const MAX_COST: u32 = 6000;
 /// that a loop far too long is refused at its `for` with its count. A pass
 /// costs at least its count and test, about ten steps, so [`MAX_COST`] ends
 /// a program near 600 passes of an empty loop: this cap is the plain bound
-/// a reader can check by hand (64 x 64), and the steps the true one.
+/// a reader can check by hand, and the steps the true one. The outer loop's
+/// passes count too: 64 passes of a loop of 63 are 4096, and 64 by 64 is
+/// 4160, refused.
 pub const MAX_PASSES: u64 = 4096;
 
 /// The most steps the `once` blocks of a program may take together: the
@@ -3634,6 +3636,18 @@ mod tests {
                 "for i in 0..5000 { }\naudio = 0\n",
                 "line 1, column 5",
                 "at most 4096 passes for a sample",
+            ),
+            (
+                // 64 + 64 x 64: a nest of 64 by 64 is past the cap.
+                "for i in 0..64 {\n  for j in 0..64 { }\n}\naudio = 0\n",
+                "line 2, column 7",
+                "and with this one they run 4160",
+            ),
+            (
+                // 64 + 64 x 63 passes are let through, and the steps end it.
+                "for i in 0..64 {\n  for j in 0..63 { }\n}\naudio = 0\n",
+                "line 1, column 5",
+                "does more for each sample",
             ),
             (
                 "const N = 64\nfor i in 0..N {\n  for j in 0..N + 1 { }\n}\naudio = 0\n",
