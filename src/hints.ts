@@ -146,6 +146,8 @@ export const HINTS = {
     setRustInstall: { hint: 'Install Rust', explain: 'About 700 MB, from rust-lang.org.' },
     setRustCancel: { hint: 'Cancel', explain: 'Stops the install and removes what it fetched.' },
     setRustRemove: { hint: 'Remove Rust', explain: 'Nodes written in Rust no longer build until it is installed again.' },
+    // A refused Install, Cancel or Remove: the app's sentence is its explain.
+    setRustRefused: { hint: 'Not done' },
     // The generator mark's hover, for a kind that sends what it is given away or uses a plan: `{service}` is filled in.
     pictureSends: { hint: 'Sends to {service}.' },
     pictureCosts: { hint: 'Uses your plan.' },

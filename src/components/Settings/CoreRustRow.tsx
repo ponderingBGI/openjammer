@@ -8,7 +8,9 @@
  * - installed: its size and Remove (the app asks first).
  *
  * Where the compiler is not fenced in (`confined` false), one more warn pill
- * says so, its words in its hint. Show, don't tell: no sentence on the row.
+ * says so, its words in its hint. An action the app refused is one bad pill
+ * beside the state's, its sentence in its hint. Show, don't tell: no sentence
+ * on the row.
  */
 
 import { useState, type CSSProperties } from 'react';
@@ -53,26 +55,29 @@ function Pill({ state }: { state: RustState }) {
 export function CoreRustRow({ bridge }: { bridge: DesktopBridge }) {
     const state = useRustState(bridge);
     const [busy, setBusy] = useState(false);
-    const [refused, setRefused] = useState<string | null>(null);
+    // A refused action (another window installs, the dialog is open): its sentence, and the state it was refused in.
+    const [refused, setRefused] = useState<{ sentence: string; in: RustState['state'] } | null>(null);
     if (!state) return null;
 
     const act = (run: () => Promise<unknown>) => {
         if (busy) return;
         setBusy(true);
         setRefused(null);
-        run().catch((error: unknown) => setRefused(said(error))).finally(() => setBusy(false));
+        const was = state.state;
+        run().catch((error: unknown) => setRefused({ sentence: said(error), in: was })).finally(() => setBusy(false));
     };
-    // A refusal (another copy of the app installs, the dialog is open) is the failed pill until the next try.
-    const shown: RustState = refused ? { state: 'failed', sentence: refused, confined: state.confined } : state;
+    // The state keeps its own pill; a refusal is one more, until the next try or until the state changes.
+    const refusal = refused && refused.in === state.state ? refused.sentence : null;
 
     return (
-        <div className="oj-set-row" data-rust-row={shown.state}>
+        <div className="oj-set-row" data-rust-row={state.state}>
             <div className="oj-set-row__text oj-set-rust__text">
                 <RowLabel words={HINTS.setRust}>Rust</RowLabel>
                 {!state.confined && <StatusPill status="warn" className="oj-set-rust__unfenced" hint={HINTS.setRustUnfenced} data-rust-unfenced="">Unfenced</StatusPill>}
             </div>
             <div className="oj-set-row__control">
-                <Pill state={shown} />
+                <Pill state={state} />
+                {refusal !== null && <StatusPill status="bad" data-rust-refused="" hint={{ ...HINTS.setRustRefused, explain: refusal }}>Refused</StatusPill>}
                 {state.state === 'installing' ? (
                     <Button hint={HINTS.setRustCancel} disabled={busy} onClick={() => act(() => cancelRustInstall(bridge))}>Cancel</Button>
                 ) : state.state === 'installed' ? (

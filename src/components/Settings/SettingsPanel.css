@@ -258,13 +258,15 @@
     font-size: var(--text-sm);
 }
 
-/* The install as it goes: the info tint fills left to right. */
+/* The install as it goes: the info tint fills left to right. The fill is the
+   info pill's own 12% (its ink stays at 4.5:1 or more on every surface, both
+   themes); the part still to go is 4%. */
 .oj-set-rust__progress.oj-status-pill {
     min-width: 5ch;
     justify-content: center;
     font-variant-numeric: tabular-nums;
     background:
         linear-gradient(to right,
-            color-mix(in oklab, var(--audio-ink) 26%, transparent) var(--rust-done, 0%),
-            color-mix(in oklab, var(--audio-ink) 10%, transparent) var(--rust-done, 0%));
+            color-mix(in oklab, var(--audio-ink) 12%, transparent) var(--rust-done, 0%),
+            color-mix(in oklab, var(--audio-ink) 4%, transparent) var(--rust-done, 0%));
 }

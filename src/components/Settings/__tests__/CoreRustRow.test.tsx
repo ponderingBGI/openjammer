@@ -113,13 +113,44 @@ describe('the Rust row', () => {
         expect(holders.length).toBeGreaterThan(0);
     });
 
-    it('a refused action shows as the failed pill until the next try', async () => {
-        const fake = app({ state: 'absent', confined: true }, { core_rust_install_from_settings: new Error('another copy of OpenJammer is installing Rust') });
+    it('a refused action is one bad pill beside the state\'s own, until the next try or the state changes', async () => {
+        const fake = app({ state: 'installed', version: '1.95.0', bytes: 712_400_000, confined: true }, { core_rust_remove: new Error('Rust is being installed or removed in another window of the app') });
         render(<CoreRustRow bridge={fake.bridge} />);
-        await waitFor(() => expect(row()).toBeTruthy());
-        fireEvent.click(screen.getByRole('button', { name: 'Install' }));
-        await waitFor(() => expect(row()!.dataset.rustRow).toBe('failed'));
-        expect(screen.getByRole('button', { name: 'Install' })).toBeTruthy();
+        await waitFor(() => expect(row()?.dataset.rustRow).toBe('installed'));
+        fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+        const refused = () => document.querySelector('[data-rust-refused]') as HTMLElement | null;
+        await waitFor(() => expect(refused()).toBeTruthy());
+        expect(refused()!.textContent).toBe('Refused');
+        expect(refused()!.className).toContain('oj-status-pill--bad');
+        // Still installed, as it is: its pill, its size and Remove.
+        expect(row()!.dataset.rustRow).toBe('installed');
+        expect(pill()!.textContent).toBe('Installed');
+        expect(document.querySelector('[data-rust-size]')).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy();
+        // The other window removed it: the refusal is of a state gone.
+        fake.tell({ state: 'absent', confined: true });
+        expect(refused()).toBeNull();
+        expect(pill()!.textContent).toBe('None');
+    });
+
+    it('reads the state only once it listens, so an end said meanwhile is not lost', async () => {
+        const fake = app({ state: 'installing', fraction: 0.9, confined: true });
+        let listened: () => void = () => {};
+        const registered = new Promise<void>((resolve) => {
+            listened = resolve;
+        });
+        const listen = fake.bridge.listen;
+        const bridge: DesktopBridge = { ...fake.bridge, listen: async (event, handler) => {
+            await registered;
+            return listen(event, handler);
+        } };
+        render(<CoreRustRow bridge={bridge} />);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(fake.asked).not.toContain('core_rust_state');
+        // It ended before the listening began; the read after it says so.
+        fake.tell({ state: 'installed', version: '1.95.0', bytes: 712_400_000, confined: true });
+        await act(async () => listened());
+        await waitFor(() => expect(row()?.dataset.rustRow).toBe('installed'));
     });
 
     it('says the compiler is not fenced in with one warn pill, and only then', async () => {

@@ -27,16 +27,17 @@ export function useRustState(bridge: DesktopBridge | null = tauriBridge()): Rust
         // An event newer than the first answer wins: the answer only fills in.
         let heard = false;
         let stop: (() => void) | null = null;
-        void followRust((next) => {
+        // The state is read once the listening began, so an end said meanwhile is not lost.
+        const listening = followRust((next) => {
             heard = true;
             if (live) setState(next);
         }, bridge)?.then((off) => {
             if (live) stop = off;
             else off();
         }, () => {});
-        void rustStateFromApp(bridge)?.then((now) => {
+        void (listening ?? Promise.resolve()).then(() => rustStateFromApp(bridge)?.then((now) => {
             if (live && !heard) setState(now);
-        }, () => {});
+        }, () => {}));
         return () => {
             live = false;
             stop?.();
@@ -98,6 +99,9 @@ export async function ensureRust(bridge: DesktopBridge | null = tauriBridge(), w
     return waitForInstall(bridge, waitMs);
 }
 
+/** How many `write_node` calls wait for the install now: the pill goes once the last stops waiting. */
+let waiters = 0;
+
 /** Follow the install to its end, by `waitMs`; the message's pill shows it meanwhile. */
 async function waitForInstall(bridge: DesktopBridge, waitMs: number): Promise<RustReady> {
     const end = Date.now() + waitMs;
@@ -109,7 +113,8 @@ async function waitForInstall(bridge: DesktopBridge, waitMs: number): Promise<Ru
         if (state.state === 'installing') useRustWait.setState({ fraction: state.fraction });
         else finish(state);
     };
-    useRustWait.setState({ fraction: 0 });
+    waiters += 1;
+    if (useRustWait.getState().fraction === null) useRustWait.setState({ fraction: 0 });
     let stop: (() => void) | null = null;
     let done = false;
     const listening = followRust(heard, bridge)?.then((off) => {
@@ -137,7 +142,8 @@ async function waitForInstall(bridge: DesktopBridge, waitMs: number): Promise<Ru
         done = true;
         (stop as (() => void) | null)?.();
         void listening;
-        useRustWait.setState({ fraction: null });
+        waiters -= 1;
+        if (waiters === 0) useRustWait.setState({ fraction: null });
     }
     if (!state) return { ok: false, summary: rustStillInstalling(Math.round(waitMs / 60_000)) };
     if (state.state === 'installed') return { ok: true, confined: state.confined };
