@@ -3548,3 +3548,188 @@ fn picture_same_separates_exact_copies_from_similar_or_missing_photos() {
         [1.0, 0.0, 0.0]
     );
 }
+
+fn make_picture(place: &Place, kind: &str, inputs: &[&str]) -> (u32, u32, Vec<u8>) {
+    let mut args = vec!["make", kind, "picture=@in.png", "--out", "out"];
+    args.extend(inputs);
+    let made = place.oj(&args);
+    assert!(made.ok, "{}{}", made.out, made.err);
+    let file = if kind == "picture.mask" {
+        "out/mask.png"
+    } else {
+        "out/picture.png"
+    };
+    let png = std::fs::read(place.dir.join(file)).unwrap_or_else(|_| panic!("{}", made.out));
+    oj::png::read(&png).unwrap()
+}
+
+#[test]
+fn picture_crop_copies_rows_clips_edges_and_clears_an_empty_result() {
+    let place = Place::new("crop");
+    let pixels: Vec<u8> = (0..64).collect();
+    oj::png::write(&place.dir.join("in.png"), 4, 4, &pixels).unwrap();
+    let crop = |args: &[&str]| make_picture(&place, "picture.crop", args);
+    assert_eq!(crop(&[]), (4, 4, pixels.clone()));
+    assert_eq!(
+        crop(&["x=0.25", "y=0.25", "w=0.5", "h=0.5"]),
+        (2, 2, [&pixels[20..28], &pixels[36..44]].concat())
+    );
+    assert_eq!(
+        crop(&["x=0.5", "y=0.75", "w=0.75", "h=0.5"]),
+        (2, 1, pixels[56..].to_vec())
+    );
+
+    for empty in ["x=1", "h=0", "w=0.01"] {
+        let made = place.oj(&[
+            "make",
+            "picture.crop",
+            "picture=@in.png",
+            empty,
+            "--out",
+            "out",
+        ]);
+        assert!(made.ok && made.out.contains("empty crop"), "{}", made.out);
+        assert!(!place.dir.join("out/picture.png").exists());
+    }
+}
+
+#[test]
+fn picture_resize_keeps_proportions_pads_or_crops_and_limits_the_inferred_side() {
+    let place = Place::new("resize-fit");
+    let row = [
+        [10, 20, 30, 0],
+        [40, 50, 60, 255],
+        [70, 80, 90, 255],
+        [100, 110, 120, 255],
+    ]
+    .concat();
+    oj::png::write(&place.dir.join("in.png"), 4, 2, &row.repeat(2)).unwrap();
+    let resize = |args: &[&str]| make_picture(&place, "picture.resize", args);
+    assert_eq!(resize(&[]), (4, 2, row.repeat(2)));
+    let clear = [0u8; 16];
+    assert_eq!(
+        resize(&["width=4", "height=4", "fit=contain"]),
+        (4, 4, [&clear[..], &row, &row, &clear].concat())
+    );
+    assert_eq!(
+        resize(&["width=2", "height=2", "fit=cover"]),
+        (2, 2, row[4..12].repeat(2))
+    );
+    let (w, h, _) = resize(&["width=6", "height=0"]);
+    assert_eq!((w, h), (6, 3));
+    let (w, h, _) = resize(&["width=0", "height=4", "fit=stretch"]);
+    assert_eq!((w, h), (8, 4));
+    oj::png::write(&place.dir.join("in.png"), 1024, 1, &row.repeat(256)).unwrap();
+    let (w, h, _) = resize(&["height=5"]);
+    assert_eq!((w, h), (4096, 4));
+}
+
+#[test]
+fn picture_resize_weights_partial_pixels_and_interpolates_in_linear_light() {
+    let place = Place::new("resize-pixels");
+    let input = place.dir.join("in.png");
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let clear = [0, 255, 0, 0];
+    oj::png::write(&input, 3, 1, &[red, clear, blue].concat()).unwrap();
+    // Each pixel spans one opaque pixel and half the transparent one.
+    let resize = |args: &[&str]| make_picture(&place, "picture.resize", args);
+    assert_eq!(
+        resize(&["width=2", "height=1", "fit=stretch"]),
+        (2, 1, vec![255, 0, 0, 170, 0, 0, 255, 170])
+    );
+    oj::png::write(&input, 2, 2, &[red, blue, blue, red].concat()).unwrap();
+    let purple = [188, 0, 188, 255];
+    assert_eq!(resize(&["width=1"]), (1, 1, purple.to_vec()));
+    assert_eq!(
+        resize(&["width=3", "height=3"]),
+        (
+            3,
+            3,
+            [red, purple, blue, purple, purple, purple, blue, purple, red].concat()
+        )
+    );
+    assert_eq!(
+        resize(&["width=1", "height=3", "fit=stretch"]),
+        (1, 3, purple.repeat(3))
+    );
+}
+
+#[test]
+fn picture_mask_keeps_the_size_and_draws_opaque_boxes_and_ellipses() {
+    let place = Place::new("mask");
+    oj::png::write(&place.dir.join("in.png"), 4, 4, &[0; 64]).unwrap();
+    let mask = |args: &[&str]| make_picture(&place, "picture.mask", args);
+    let b = [0, 0, 0, 255];
+    let w = [255; 4];
+    assert_eq!(
+        mask(&["shape=box", "x=0.5", "y=0.25", "w=1", "h=0.5"]),
+        (
+            4,
+            4,
+            [b, b, b, b, b, b, w, w, b, b, w, w, b, b, b, b].concat()
+        )
+    );
+    assert_eq!(mask(&["w=0"]), (4, 4, b.repeat(16)));
+    assert_eq!(
+        mask(&["shape=ellipse"]),
+        (
+            4,
+            4,
+            [b, w, w, b, w, w, w, w, w, w, w, w, b, w, w, b].concat()
+        )
+    );
+}
+
+#[test]
+fn picture_mask_fades_to_black_over_a_fraction_of_the_shorter_side() {
+    let place = Place::new("feather");
+    oj::png::write(&place.dir.join("in.png"), 16, 8, &[0; 512]).unwrap();
+    for shape in ["shape=box", "shape=ellipse"] {
+        let (w, h, pixels) = make_picture(
+            &place,
+            "picture.mask",
+            &[shape, "x=0.25", "w=0.5", "feather=0.25"],
+        );
+        assert_eq!((w, h), (16, 8));
+        for p in pixels.chunks_exact(4) {
+            assert_eq!(p, [p[0], p[0], p[0], 255]);
+        }
+        let grey = |x: usize| pixels[(4 * 16 + x) * 4];
+        assert_eq!((grey(9), grey(12)), (255, 0));
+        assert!(grey(9) > grey(10) && grey(10) > grey(11) && grey(11) > grey(12));
+        if shape == "shape=box" {
+            assert_eq!((grey(10), grey(11)), (191, 64));
+        }
+    }
+}
+
+#[test]
+fn picture_jobs_explain_missing_inputs_and_unknown_choices() {
+    let place = Place::new("picture-inputs");
+    oj::png::write(&place.dir.join("in.png"), 1, 1, &[255; 4]).unwrap();
+    for (kind, args, hint) in [
+        ("picture.crop", &[][..], "connect a picture"),
+        ("picture.resize", &[], "connect a picture"),
+        ("picture.mask", &[], "connect a picture"),
+        (
+            "picture.resize",
+            &["picture=@in.png", "fit=fill"],
+            "stretch, contain or cover",
+        ),
+        (
+            "picture.mask",
+            &["picture=@in.png", "shape=circle"],
+            "box or ellipse",
+        ),
+    ] {
+        let mut command = vec!["make", kind, "--out", "out"];
+        command.extend(args);
+        let made = place.oj(&command);
+        assert!(made.ok, "{}{}", made.out, made.err);
+        let said = std::fs::read_to_string(place.dir.join("out/said.txt")).unwrap();
+        assert!(said.contains(hint) && said.lines().count() == 1, "{said}");
+        assert!(!place.dir.join("out/picture.png").exists());
+        assert!(!place.dir.join("out/mask.png").exists());
+    }
+}

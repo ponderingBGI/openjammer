@@ -239,6 +239,8 @@ A `picture` is one frame of pixels: 8-bit sRGB with straight alpha, four bytes a
 
 Two sandbox jobs help when working with references. [`picture.sheet`](kinds/picture.sheet/README.md) places up to four views in one row, keeping their proportions and never enlarging a photo. [`picture.same`](kinds/picture.same/README.md) compares decoded pixels. Check `valid` first, then `same` for an exact copy. Its separate `similarity` score is a hint for reviewing near copies. Neither job contacts a service.
 
+[`picture.crop`](kinds/picture.crop/README.md) and [`picture.mask`](kinds/picture.mask/README.md) take the same rectangle in parts of the picture, measured from the top left. [`picture.resize`](kinds/picture.resize/README.md) takes a size in pixels. Leave one side at zero to keep the proportions. [`examples/sheet.oj`](examples/sheet.oj) puts two crops side by side and shows a soft mask for the first one.
+
 `bytes` is anything else, read with `p.bytes(port)` and made with `p.new_bytes(port, len)`. A patch sets a `bytes` input to stored bytes with a `blob:` constant. A type name with a dot in it, such as `model.weights`, is a type of your own: the core hands it on untouched and a wire joins it only to a port of the same name. That is how a handle from another system passes through a patch.
 
 Text, pictures and bytes are **blobs**: they never change once made, a wire hands on a pointer, and the same bytes written again do not count as a change. A kind that makes a blob has value ports only, because blobs are made off the audio clock (see below). A kind with a stream or an event port may take blobs in: `audio.sample` reads a sample where it lies.
@@ -343,6 +345,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `text.join`, `text.number` | texts, described above |
 | `picture.fill`, `picture.plasma`, `picture.average`, `picture.blend` | pictures, described above |
 | `picture.sheet`, `picture.same` | put references side by side, check a picture for a pixel copy |
+| `picture.crop`, `picture.resize`, `picture.mask` | keep a rectangle, change the size, draw a box or ellipse as a greyscale mask |
 | `picture.file` | the picture a PNG or JPEG file kept beside the patch holds, upright, at most 4096 a side; a host kind (`oj/host/picture.file/README.md`) |
 | `picture.codex`, `picture.banana`, `picture.comfyui`, `picture.openai` | make a picture from a text with a model (see [Making pictures with a model](#making-pictures-with-a-model)) |
 | `audio.out`, `audio.in`, `ctl.probe`, `ctl.print`, `picture.out`, `picture.file`, `keys.in`, `midi.in`, `ctl.transport` | host kinds, run by `oj` itself: hear, take a sound card's input, read numbers, print a text, show a picture, read a picture file, take notes played live, keep time |
@@ -400,7 +403,7 @@ A kind whose manifest says `clock job` is a job: work that may take long and tha
   - `oj render` and `oj make` are themselves the press: every job they need runs, and `oj make --plan` says which would run and which a kept result answers. Loading a patch in `oj serve` presses nothing but the nodes this computer made live.
 - **Off the engine's thread.** In a served patch a job's key (a hash of every input, a picture of 64 MiB too) is made, and its kept result looked for, on a thread of its own: the job is asked a moment after its inputs change, never by holding up the sound. Results are written there too.
 
-`picture.plasma` is the shipped job and `examples/still.oj` uses it.
+`examples/still.oj` runs the sandbox job `picture.plasma`. `examples/sheet.oj` chains several sandbox jobs together.
 
 ### Workers
 
