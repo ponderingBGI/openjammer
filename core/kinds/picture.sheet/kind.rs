@@ -20,7 +20,7 @@ fn tile(pic: Picture, width: usize, height: usize, stride: usize, out: &mut [u8]
             continue;
         }
         for (x, pixel) in dst.chunks_exact_mut(4).enumerate() {
-            let mut light = [0.0; 3];
+            let mut light = [0.0f64; 3];
             let mut alpha = 0u64;
             let (left, right) = (col(x), col(x + 1));
             for line in row(y)..row(y + 1) {
@@ -28,13 +28,13 @@ fn tile(pic: Picture, width: usize, height: usize, stride: usize, out: &mut [u8]
                 for src in pic.pixels[4 * (at + left)..4 * (at + right)].chunks_exact(4) {
                     alpha += src[3] as u64;
                     for c in 0..3 {
-                        light[c] += linear_light(src[c]) * src[3] as f32;
+                        light[c] += (linear_light(src[c]) * src[3] as f32) as f64;
                     }
                 }
             }
             let area = ((right - left) * (row(y + 1) - row(y))) as u64;
             for c in 0..3 {
-                pixel[c] = srgb_byte(light[c] / alpha.max(1) as f32);
+                pixel[c] = srgb_byte((light[c] / alpha.max(1) as f64) as f32);
             }
             pixel[3] = ((alpha + area / 2) / area) as u8;
         }

@@ -3495,6 +3495,20 @@ fn picture_sheet_keeps_reference_order_and_fits_without_enlarging() {
     assert_eq!((w, h), (1, 1));
     assert_eq!(pixels, [255, 0, 0, 128]);
 
+    // A flat picture reduced to one pixel keeps its colour: the sums of a
+    // million samples are kept in f64, where f32 drifts brighter.
+    let grey = [128, 128, 128, 255];
+    oj::png::write(
+        &place.dir.join("grey.png"),
+        1024,
+        1024,
+        &grey.repeat(1024 * 1024),
+    )
+    .unwrap();
+    let (_, w, h, pixels) = make(&["image=@grey.png", "height=1"]);
+    assert_eq!((w, h), (1, 1));
+    assert_eq!(pixels, grey);
+
     oj::png::write(&place.dir.join("wide.png"), 4096, 1, &red.repeat(4096)).unwrap();
     let (count, w, h, _) = make(&[
         "image=@wide.png",
