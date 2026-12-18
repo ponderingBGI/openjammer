@@ -3692,8 +3692,8 @@ fn picture_mask_fades_to_black_over_a_fraction_of_the_shorter_side() {
             &[shape, "x=0.25", "w=0.5", "feather=0.25"],
         );
         assert_eq!((w, h), (16, 8));
-        for p in pixels.chunks_exact(4) {
-            assert_eq!(p, [p[0], p[0], p[0], 255]);
+        for p in pixels.as_chunks::<4>().0 {
+            assert_eq!(*p, [p[0], p[0], p[0], 255]);
         }
         let grey = |x: usize| pixels[(4 * 16 + x) * 4];
         assert_eq!((grey(9), grey(12)), (255, 0));
