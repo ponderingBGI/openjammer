@@ -2,6 +2,16 @@
 
 Compare two decoded pictures locally, without a service or a trained model.
 
+```
+node source picture.fill width=8 height=8 colour=1,0,0
+node take   picture.fill width=8 height=8 colour=1,0,0
+node check  picture.same
+wire source.picture -> check.a
+wire take.picture   -> check.b
+```
+
+The same from a terminal, with your own files:
+
 ```sh
 oj make picture.same a=@source.png b=@take.png --out comparison
 ```

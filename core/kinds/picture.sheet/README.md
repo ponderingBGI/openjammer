@@ -3,6 +3,16 @@
 Place up to four photos in a row, left to right in port order. Use genuine
 photos of one subject, then wire `picture` to a generator's reference port.
 
+```
+node front   picture.fill width=64 height=96 colour=0.8,0.6,0.5
+node profile picture.fill width=48 height=96 colour=0.5,0.4,0.3
+node views   picture.sheet height=96 gap=8
+wire front.picture   -> views.image
+wire profile.picture -> views.image2
+```
+
+The same from a terminal, with your own files:
+
 ```sh
 oj make picture.sheet image=@front.png image2=@profile.jpg height=512 gap=16 --out views
 ```

@@ -2,6 +2,14 @@
 
 Make a picture at a new size. Set `width` and `height` in pixels.
 
+```
+node photo  picture.fill width=96 height=64 colour=0.2,0.5,0.8
+node square picture.resize width=32 height=32 fit="cover"
+wire photo.picture -> square.picture
+```
+
+The same from a terminal, with your own files:
+
 ```sh
 oj make picture.resize picture=@portrait.jpg width=512 height=512 fit=cover --out square
 ```

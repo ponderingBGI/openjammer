@@ -1,10 +1,10 @@
 # Two crops side by side and a soft mask for the first crop.
 # Render both with oj render examples/sheet.oj --seconds 1 --pictures views
-# Try your own photos with oj blob add examples/sheet.oj front.jpg first.file
-# and oj blob add examples/sheet.oj side.jpg second.file
+# For your own photos, put picture.file nodes in place of the two plasmas
+# (oj blob add sheet.oj front.jpg first.file).
 
-node first  picture.file file=blob:6ca837732e7da006d33444cabee96c9f654c4f781935402a3c4e2b4f0cd159c5:amber.png
-node second picture.file file=blob:a308ce222688d488dae302bc0528f6257d95118d1f9d38208278aaab9a97ee57:green.png
+node first  picture.plasma seed=3 width=72 height=72
+node second picture.plasma seed=7 width=72 height=72 low=0,0.1,0 high=0.3,0.9,0.4
 node left   picture.crop x=0.125 w=0.75
 node right  picture.crop x=0.25 w=0.75
 node row    picture.sheet gap=4
