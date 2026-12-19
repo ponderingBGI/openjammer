@@ -235,7 +235,11 @@ A `text` can be any length. A kind reads one with `p.text(port)` and writes one 
 
 A `picture` is one frame of pixels: 8-bit sRGB with straight alpha, four bytes a pixel, rows from the top. A video is a picture that changes. A kind reads one with `p.picture(port)`, which gives `width`, `height` and `pixels`, and makes one with `p.new_picture(port, width, height)`, which returns the pixels to fill. `srgb_byte(linear)` and `linear_light(byte)` convert between a pixel's bytes and the linear light a `colour` uses. The engine refuses a picture whose size does not match its pixels.
 
-`picture.fill`, `picture.blend` and `picture.average` are the shipped kinds. The host kind `picture.file` gives the picture a PNG or JPEG file holds: the file is a blob kept beside the patch, as a sample is, turned upright as its EXIF data says, and made smaller to fit 4096 a side when it is larger (`oj/host/picture.file/README.md`). `picture.average` is the bridge to everything else: its `brightness` and `colour` outputs let a picture drive a sound or a lamp with one wire. The host kind `picture.out` shows a picture, and `oj render --pictures DIR` writes the last one each such node read as `DIR/<node>.png`. `examples/wash.oj` fades between two pictures and lets a tone follow the brightness.
+`picture.fill`, `picture.blend` and `picture.average` make, combine and read a frame. The host kind `picture.file` gives the picture a PNG or JPEG file holds: the file is a blob kept beside the patch, as a sample is, turned upright as its EXIF data says, and made smaller to fit 4096 a side when it is larger (`oj/host/picture.file/README.md`). `picture.average` is the bridge to everything else: its `brightness` and `colour` outputs let a picture drive a sound or a lamp with one wire. The host kind `picture.out` shows a picture, and `oj render --pictures DIR` writes the last one each such node read as `DIR/<node>.png`. `examples/wash.oj` fades between two pictures and lets a tone follow the brightness.
+
+Two sandbox jobs help when working with references. [`picture.sheet`](kinds/picture.sheet/README.md) places up to four views in one row, keeping their proportions and never enlarging a photo. [`picture.same`](kinds/picture.same/README.md) compares decoded pixels. Check `valid` first, then `same` for an exact copy. Its separate `similarity` score is a hint for reviewing near copies. Neither job contacts a service.
+
+[`picture.crop`](kinds/picture.crop/README.md) and [`picture.mask`](kinds/picture.mask/README.md) take the same rectangle in parts of the picture, measured from the top left. [`picture.resize`](kinds/picture.resize/README.md) takes a size in pixels. Leave one side at zero to keep the proportions. [`examples/sheet.oj`](examples/sheet.oj) puts two crops side by side and shows a soft mask for the first one.
 
 `bytes` is anything else, read with `p.bytes(port)` and made with `p.new_bytes(port, len)`. A patch sets a `bytes` input to stored bytes with a `blob:` constant. A type name with a dot in it, such as `model.weights`, is a type of your own: the core hands it on untouched and a wire joins it only to a port of the same name. That is how a handle from another system passes through a patch.
 
@@ -340,6 +344,8 @@ out audio  stream formats=as:audio   # gives what it was given
 | `colour.hsv`, `colour.mix`, `colour.split` | colours, described above |
 | `text.join`, `text.number` | texts, described above |
 | `picture.fill`, `picture.plasma`, `picture.average`, `picture.blend` | pictures, described above |
+| `picture.sheet`, `picture.same` | put references side by side, check a picture for a pixel copy |
+| `picture.crop`, `picture.resize`, `picture.mask` | keep a rectangle, change the size, draw a box or ellipse as a greyscale mask |
 | `picture.file` | the picture a PNG or JPEG file kept beside the patch holds, upright, at most 4096 a side; a host kind (`oj/host/picture.file/README.md`) |
 | `picture.codex`, `picture.banana`, `picture.comfyui`, `picture.openai` | make a picture from a text with a model (see [Making pictures with a model](#making-pictures-with-a-model)) |
 | `audio.out`, `audio.in`, `ctl.probe`, `ctl.print`, `picture.out`, `picture.file`, `keys.in`, `midi.in`, `ctl.transport` | host kinds, run by `oj` itself: hear, take a sound card's input, read numbers, print a text, show a picture, read a picture file, take notes played live, keep time |
@@ -397,7 +403,7 @@ A kind whose manifest says `clock job` is a job: work that may take long and tha
   - `oj render` and `oj make` are themselves the press: every job they need runs, and `oj make --plan` says which would run and which a kept result answers. Loading a patch in `oj serve` presses nothing but the nodes this computer made live.
 - **Off the engine's thread.** In a served patch a job's key (a hash of every input, a picture of 64 MiB too) is made, and its kept result looked for, on a thread of its own: the job is asked a moment after its inputs change, never by holding up the sound. Results are written there too.
 
-`picture.plasma` is the shipped job and `examples/still.oj` uses it.
+`examples/still.oj` runs the sandbox job `picture.plasma`. `examples/sheet.oj` chains several sandbox jobs together.
 
 ### Workers
 
