@@ -2892,6 +2892,10 @@ fn caption_codex_keeps_the_labels_as_data_and_returns_one_plain_line() {
     let ran = make("training", &[&photo, "trigger=_nqzr", "subject=horse"]);
     assert!(ran.ok, "{}{}", ran.err, ran.out);
     assert!(read().starts_with("_nqzr horse trots"), "{}", read());
+    // Even a trigger with no letters stays: it is what the LoRA learns.
+    let ran = make("partial", &[&photo, "trigger=___", "subject=horse"]);
+    assert!(ran.ok, "{}{}", ran.err, ran.out);
+    assert_eq!(read(), "___ horse trots past a gate.");
 
     let ran = make("quoted", &[&photo, "trigger=nqzr_7", "subject=horse"]);
     assert!(ran.ok, "{}{}", ran.err, ran.out);

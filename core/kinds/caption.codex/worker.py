@@ -226,13 +226,14 @@ def labelled(caption, labels):
     for key in ("trigger", "subject"):
         given = one_line(labels.get(key, ""))
         word = plain_text(given)
-        if not word:
+        kept = given if key == "trigger" else word
+        if not kept:
             continue
-        prefix.append(given if key == "trigger" else word)
+        prefix.append(kept)
         # "A horse trots" and "nqzr, a horse trots" already give the class.
         before = r"(?:[,.:]\s*)?(?:(?:a|an|the) )?" if key == "subject" else ""
         # The reply went through plain_text too, so "_nqzr" reads "nqzr" there.
-        for form in dict.fromkeys((given, word)):
+        for form in dict.fromkeys(f for f in (given, word) if f):
             start = re.match(before + re.escape(form) + r"(?=$|[\s,.:])", caption, re.I)
             if start:
                 caption = caption[start.end():].lstrip()
