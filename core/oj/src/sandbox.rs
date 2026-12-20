@@ -847,19 +847,26 @@ fn look(
 /// name and moved into place, so a reader never finds half a result. A
 /// result that cannot be written is only not kept.
 fn write(dir: &std::path::Path, key: &[u8; 32], kept: &[Kept], resume: bool) {
-    let mut bytes = Vec::new();
-    for item in kept {
-        let body: Vec<u8> = match item {
-            Kept::Number(v) => v.to_le_bytes().to_vec(),
-            Kept::Colour(c) => c.iter().flat_map(|v| v.to_le_bytes()).collect(),
-            Kept::Blob(blob) => blob.to_vec(),
-        };
-        bytes.extend_from_slice(&(body.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(&body);
-    }
+    use std::io::Write;
     let file = dir.join(hash::hex(key));
+    // A single output can be hundreds of MiB. Write it from the blob
+    // the job already holds, keeping the same length-prefixed format.
+    let write = |file: &mut std::fs::File| {
+        let mut part = |body: &[u8]| {
+            file.write_all(&(body.len() as u64).to_le_bytes())?;
+            file.write_all(body)
+        };
+        for item in kept {
+            match item {
+                Kept::Number(v) => part(&v.to_le_bytes())?,
+                Kept::Colour(c) => part(c.map(f32::to_le_bytes).as_flattened())?,
+                Kept::Blob(blob) => part(blob)?,
+            }
+        }
+        Ok(())
+    };
     let written =
-        std::fs::create_dir_all(dir).and_then(|()| crate::blobs::write_beside(dir, &file, &bytes));
+        std::fs::create_dir_all(dir).and_then(|()| crate::blobs::write_with(dir, &file, write));
     // A failed write must not cost the worker its last checkpoint.
     if resume && written.is_ok() {
         crate::worker::work::finished(dir, key);

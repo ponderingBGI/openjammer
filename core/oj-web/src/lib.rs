@@ -156,7 +156,7 @@ impl Session {
         let Some(hash) = hash else {
             return refused(format!("'{hex}' is not a hash: 64 small hex digits"));
         };
-        if bytes.len() > oj_core::abi::MAX_BLOB {
+        if bytes.len() > oj_core::abi::MAX_FILE {
             return refused(format!(
                 "{} bytes is more than a blob may hold",
                 bytes.len()
