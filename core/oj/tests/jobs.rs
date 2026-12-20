@@ -3452,6 +3452,412 @@ fn a_live_node_taken_away_is_no_longer_live_and_a_new_one_of_its_name_is_not() {
     assert_eq!(takes_of(&serving, &place, "gen"), 0);
 }
 
+// A typed source for imported and deliberately malformed sets. A patch
+// stores a file on a bytes port. The jobs under test always receive the
+// archive over a dataset.images wire, just as in examples/dataset.oj.
+fn dataset_place(name: &str) -> Place {
+    let place = Place::new(name);
+    place.write(
+        "kinds/test.source/kind.oj",
+        "kind test.source\nin file value bytes\nout dataset value dataset.images\n",
+    );
+    place.write(
+        "kinds/test.source/kind.rs",
+        "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n\
+         let data = p.bytes(IN_FILE);\n\
+         p.new_bytes(OUT_DATASET, data.len()).copy_from_slice(data);\n}\n",
+    );
+    place.write("kinds/test.source/README.md", "The bytes under test.\n");
+    for (kind, ports) in [
+        (
+            "add",
+            "in image value picture -> job.image\n\
+                 in caption value text default=\"\" -> job.caption\n\
+                 in size value default=1024 min=256 max=2048 -> job.size\n\
+                 out dataset value dataset.images <- job.dataset\nout count value <- job.count",
+        ),
+        (
+            "sheet",
+            "in columns value default=6 min=1 max=12 -> job.columns\n\
+                   in side value default=192 min=64 max=512 -> job.side\n\
+                   out picture value picture <- job.picture",
+        ),
+    ] {
+        let dir = format!("kinds/test.{kind}");
+        place.write(&format!("{dir}/README.md"), "One job with a typed input.\n");
+        place.write(
+            &format!("{dir}/kind.oj"),
+            &format!("kind test.{kind}\nin file value bytes -> src.file\n{ports}\nout said value text <- job.said\n"),
+        );
+        place.write(
+            &format!("{dir}/patch.oj"),
+            &format!(
+                "node src test.source\nnode job dataset.{kind}\nwire src.dataset -> job.dataset\n"
+            ),
+        );
+    }
+    place
+}
+
+fn dataset_job(place: &Place, kind: &str, inputs: &[&str]) -> String {
+    let mut args = vec!["make", kind, "--out", "out", "--json"];
+    args.extend(inputs);
+    let ran = place.oj(&args);
+    assert!(ran.ok, "{kind}: {}{}", ran.out, ran.err);
+    std::fs::read_to_string(place.dir.join("out/said.txt")).unwrap()
+}
+
+// Use independent ustar, deflate and checksum implementations.
+fn dataset_python(place: &Place, script: &str) {
+    const HELPERS: &str = r#"
+import io, pathlib, struct, tarfile, zlib
+
+def chunk(tag, data):
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+def pack(name, files):
+    with tarfile.open(name+".tar", "w", format=tarfile.USTAR_FORMAT) as archive:
+        for path, data in files:
+            item = tarfile.TarInfo(path)
+            item.size = len(data)
+            archive.addfile(item, io.BytesIO(data))
+
+def training_set(pairs):
+    files = []
+    for i, (photo, text) in enumerate(pairs, 1):
+        files.append((f"{i:04}.png", photo))
+        files.append((f"{i:04}.txt", (text+"\n").encode()))
+    pack("set", files)
+"#;
+    let ran = Command::new("python3")
+        .current_dir(&place.dir)
+        .args(["-I", "-c", &format!("{HELPERS}\n{script}")])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+#[test]
+fn make_recognises_ustar_at_its_offset_and_clears_only_its_own_endings() {
+    let place = dataset_place("ustar");
+    let file = place.dir.join("given");
+    let tar = place.dir.join("out/dataset.tar");
+    let bin = place.dir.join("out/dataset.bin");
+    place.write("out/other.tar", "keep me");
+    let make = |bytes: &[u8]| {
+        std::fs::write(&file, bytes).unwrap();
+        let ran = place.oj(&[
+            "make",
+            "test.source",
+            "file=@given",
+            "--out",
+            "out",
+            "--json",
+        ]);
+        assert!(ran.ok, "{}{}", ran.out, ran.err);
+        assert!(ran.out.contains(r#""type":"dataset.images""#));
+    };
+    make(b"ustar");
+    assert!(bin.exists() && !tar.exists());
+    let mut header = [0u8; 512];
+    header[257..262].copy_from_slice(b"ustar");
+    // The magic alone is not enough: the header checksum must add up.
+    make(&header);
+    assert!(bin.exists() && !tar.exists());
+    let sum: u32 = header.iter().map(|b| u32::from(*b)).sum::<u32>() + 8 * 32;
+    header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    make(&header);
+    assert!(!bin.exists());
+    assert_eq!(std::fs::read(&tar).unwrap(), header);
+    make(&header[..261]);
+    assert!(bin.exists() && !tar.exists());
+    assert_eq!(
+        std::fs::read(place.dir.join("out/other.tar")).unwrap(),
+        b"keep me"
+    );
+}
+
+#[test]
+fn dataset_add_appends_pairs_and_compares_the_pixels_after_resizing() {
+    let place = dataset_place("dataset-pairs");
+    let tar = place.dir.join("out/dataset.tar");
+    let count = || std::fs::read_to_string(place.dir.join("out/count.txt")).unwrap();
+    let said = dataset_job(&place, "dataset.add", &[]);
+    assert_eq!(said, "wire a picture into 'image'");
+    assert!(!tar.exists());
+    assert_eq!(count(), "0\n");
+
+    // Fractional coverage and transparent green, checked against picture.resize.
+    let row = [[255, 0, 0, 255], [0, 255, 0, 0], [0, 0, 255, 255]].concat();
+    oj::png::write(&place.dir.join("in.png"), 384, 9, &row.repeat(128 * 9)).unwrap();
+    let expected = make_picture(&place, "picture.resize", &["width=256"]);
+    assert_eq!((expected.0, expected.1), (256, 6));
+    dataset_job(
+        &place,
+        "dataset.add",
+        &["image=@in.png", "size=256", "caption=nqzr horse at a café."],
+    );
+    assert_eq!(count(), "1\n");
+    let first = std::fs::read(&tar).unwrap();
+    std::fs::write(place.dir.join("first.tar"), &first).unwrap();
+    let said = dataset_job(
+        &place,
+        "test.add",
+        &["file=@first.tar", "image=@out/picture.png", "caption=other"],
+    );
+    assert!(said.contains("0001"), "{said}");
+    assert_eq!(std::fs::read(&tar).unwrap(), first);
+    assert_eq!(count(), "1\n");
+    let said = dataset_job(&place, "test.add", &["file=@first.tar"]);
+    assert_eq!(said, "wire a picture into 'image'");
+    assert_eq!(std::fs::read(&tar).unwrap(), first);
+    assert_eq!(count(), "1\n");
+    oj::png::write(&place.dir.join("tiny.png"), 1, 1, &[2, 3, 4, 0]).unwrap();
+    let said = dataset_job(&place, "test.add", &["file=@first.tar", "image=@tiny.png"]);
+    assert!(said.contains("empty caption"), "{said}");
+    assert_eq!(count(), "2\n");
+    dataset_python(
+        &place,
+        r#"
+with tarfile.open("out/dataset.tar", "r:") as archive:
+    assert archive.getnames() == ["0001.png", "0001.txt", "0002.png", "0002.txt"]
+    for item in archive:
+        assert item.isfile() and not item.pax_headers
+        pathlib.Path(item.name).write_bytes(archive.extractfile(item).read())
+assert pathlib.Path("0001.txt").read_bytes() == "nqzr horse at a café.\n".encode()
+assert pathlib.Path("0002.txt").read_bytes() == b"\n"
+"#,
+    );
+    let read = |name: &str| oj::png::read(&std::fs::read(place.dir.join(name)).unwrap()).unwrap();
+    assert_eq!(read("0001.png"), expected);
+    assert_eq!(read("0002.png"), (1, 1, vec![2, 3, 4, 0]));
+}
+
+#[test]
+fn dataset_kinds_share_one_reader_and_the_blob_limit() {
+    let shared = |code: &'static str| code.split_once("// Shared by dataset.add").unwrap().1;
+    let add = shared(include_str!("../../kinds/dataset.add/kind.rs"));
+    assert_eq!(
+        add,
+        shared(include_str!("../../kinds/dataset.sheet/kind.rs"))
+    );
+    assert_eq!(oj_core::abi::MAX_BLOB, 1 << 28);
+    assert!(add.contains("const MAX_BLOB: usize = 1 << 28;"));
+}
+
+#[test]
+fn dataset_sheet_reads_stored_fixed_and_dynamic_pngs_and_lists_the_tiles() {
+    let place = dataset_place("dataset-sheet");
+    assert_eq!(dataset_job(&place, "dataset.sheet", &[]), "0 pictures");
+    let picture = place.dir.join("out/picture.png");
+    assert!(!picture.exists());
+    dataset_python(
+        &place,
+        r#"
+def png(w, h, pixel, block):
+    raw = bytearray()
+    prior = bytes(4*w)
+    for y in range(h):
+        row = bytes(v for x in range(w) for v in pixel(x, y))
+        raw.append(y % 5)
+        for i, v in enumerate(row):
+            a, b, c = row[i-4] if i >= 4 else 0, prior[i], prior[i-4] if i >= 4 else 0
+            p = a + b - c
+            paeth = min((a,b,c), key=lambda k: abs(p-k))
+            raw.append((v - [0,a,b,(a+b)//2,paeth][y % 5]) & 255)
+        prior = row
+    z = zlib.compressobj(0 if block == 0 else 9, strategy=zlib.Z_FIXED if block == 1 else 0)
+    data = z.compress(bytes(raw)) + z.flush()
+    assert (data[2] >> 1) & 3 == block
+    # Every byte in a separate chunk, including the zlib header and Adler.
+    header = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
+            b"".join(chunk(b"IDAT", bytes([v])) for v in data) + chunk(b"IEND", b""))
+training_set([
+    (png(1, 1, lambda x,y: [1,2,3,255], 0), "first\nline"),
+    (png(4, 8, lambda x,y: [x,y,x+y,255], 1), "é" * 81),
+    (png(128, 64, lambda x,y: [255,0,0,255] if x % 2 else [0,0,255,0], 2), "last"),
+])
+"#,
+    );
+    let said = dataset_job(
+        &place,
+        "test.sheet",
+        &["file=@set.tar", "columns=2", "side=64"],
+    );
+    assert_eq!(
+        said,
+        format!(
+            "3 pictures\n0001 first line\n0002 {}\n0003 last",
+            "é".repeat(80)
+        )
+    );
+    let (w, h, pixels) = oj::png::read(&std::fs::read(picture).unwrap()).unwrap();
+    assert_eq!((w, h), (128, 128));
+    let mut expected = vec![0u8; 128 * 128 * 4];
+    let mut set = |x, y, rgba: [u8; 4]| {
+        let i: usize = 4 * (y * 128usize + x);
+        expected[i..i + 4].copy_from_slice(&rgba);
+    };
+    set(31, 31, [1, 2, 3, 255]);
+    let mut small = Vec::new();
+    for y in 0..8 {
+        for x in 0..4 {
+            let rgba = [x, y, x + y, 255];
+            set(94 + x as usize, 28 + y as usize, rgba);
+            small.extend_from_slice(&rgba);
+        }
+    }
+    for y in 80..112 {
+        for x in 0..64 {
+            set(x, y, [255, 0, 0, 128]);
+        }
+    }
+    assert_eq!(pixels, expected);
+    // Different PNG encoding, same decoded pixels in the second file.
+    oj::png::write(&place.dir.join("same.png"), 4, 8, &small).unwrap();
+    let said = dataset_job(&place, "test.add", &["file=@set.tar", "image=@same.png"]);
+    assert!(said.contains("0002"), "{said}");
+    assert_eq!(
+        std::fs::read(place.dir.join("set.tar")).unwrap(),
+        std::fs::read(place.dir.join("out/dataset.tar")).unwrap()
+    );
+}
+
+#[test]
+fn dataset_sheet_reads_other_eight_bit_pngs_but_add_requires_rgba_pairs() {
+    let place = dataset_place("dataset-colours");
+    dataset_python(
+        &place,
+        r#"
+rows = [
+    (0, bytes([1,2]), chunk(b"tRNS", bytes([0,1]))),
+    (2, bytes([3,4,5,6,7,8]), chunk(b"tRNS", bytes([0,6,0,7,0,8]))),
+    (3, bytes([1,0]), chunk(b"PLTE", bytes([9,10,11,12,13,14])) + chunk(b"tRNS", bytes([99]))),
+    (4, bytes([15,16,17,18]), b""),
+]
+def png(colour, row, other):
+    header = struct.pack(">IIBBBBB", 2, 1, 8, colour, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + other +
+            chunk(b"IDAT", zlib.compress(b"\0"+row)) + chunk(b"IEND", b""))
+training_set((png(*row), "pair") for row in rows)
+"#,
+    );
+    let said = dataset_job(&place, "test.sheet", &["file=@set.tar", "side=64"]);
+    assert!(said.starts_with("4 pictures\n"), "{said}");
+    let (w, h, rgba) =
+        oj::png::read(&std::fs::read(place.dir.join("out/picture.png")).unwrap()).unwrap();
+    assert_eq!((w, h), (256, 64));
+    for (i, pair) in [
+        [1, 1, 1, 0, 2, 2, 2, 255],
+        [3, 4, 5, 255, 6, 7, 8, 0],
+        [12, 13, 14, 255, 9, 10, 11, 99],
+        [15, 15, 15, 16, 17, 17, 17, 18],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let start = 4 * (31 * 256 + i * 64 + 31);
+        assert_eq!(&rgba[start..start + 8], pair);
+    }
+    let said = dataset_job(&place, "test.add", &["file=@set.tar"]);
+    assert!(said.contains("0001.png: expected an RGBA PNG"), "{said}");
+    assert!(!place.dir.join("out/dataset.tar").exists());
+}
+
+#[test]
+fn dataset_jobs_explain_bad_archives_and_bad_pngs_without_giving_partial_results() {
+    let place = dataset_place("dataset-damage");
+    oj::png::write(&place.dir.join("in.png"), 1, 1, &[0; 4]).unwrap();
+    dataset_python(
+        &place,
+        r#"
+good = pathlib.Path("in.png").read_bytes()
+first = [("0001.png", good), ("0001.txt", b"one\n")]
+pack("traversal", [("../x.png", good)])
+pack("unpaired", first[:1])
+pack("order", first + [("0003.png", good)])
+pack("text", first[:1] + [("0001.txt", b"\xff\n")])
+pack("newline", first[:1] + [("0001.txt", b"missing")])
+pack("crc", [("0001.png", good[:-1]+b"x"), first[1]])
+pack("good", first)
+original = pathlib.Path("good.tar").read_bytes()
+pathlib.Path("cut.tar").write_bytes(original[:2048])
+pathlib.Path("magic.tar").write_bytes(original[:257]+b"X"+original[258:])
+pathlib.Path("padding.tar").write_bytes(original[:1023]+b"X"+original[1024:])
+link = tarfile.TarInfo("0001.png")
+link.type, link.linkname = tarfile.SYMTYPE, "outside"
+pathlib.Path("link.tar").write_bytes(link.tobuf(format=tarfile.USTAR_FORMAT)+original[512:])
+pathlib.Path("checksum.tar").write_bytes(b"1"+original[1:])
+pathlib.Path("after.tar").write_bytes(original+original)
+def replace_data(name, data):
+    photo = good[:33] + chunk(b"IDAT", data) + good[-12:]
+    pack(name, first+[("0002.png", photo), ("0002.txt", b"two\n")])
+raw = zlib.compress(bytes(5))
+replace_data("adler", raw[:-1]+bytes([raw[-1]^1]))
+replace_data("over", zlib.compress(bytes(1000000)))
+replace_data("under", zlib.compress(bytes(4)))
+replace_data("filter", zlib.compress(b"\x05"+bytes(4)))
+replace_data("reserved", b"\x78\x01\x07")
+replace_data("trees", b"\x78\x01\x05\x00\x92\x04")
+"#,
+    );
+    for (file, why) in [
+        ("traversal", "0001.png: wrong name"),
+        ("unpaired", "0001.txt: missing"),
+        ("order", "0002.png: wrong name"),
+        ("text", "0001.txt: caption is not UTF-8"),
+        ("newline", "0001.txt: caption has no final newline"),
+        ("magic", "POSIX ustar"),
+        ("padding", "nonzero file padding"),
+        ("link", "regular file"),
+        ("cut", "zero blocks"),
+        ("checksum", "checksum"),
+        ("after", "after the end"),
+        ("crc", "CRC"),
+    ] {
+        let file = format!("file=@{file}.tar");
+        let said = dataset_job(&place, "test.add", &[&file, "image=@in.png"]);
+        assert!(
+            said.contains(why) && said.lines().count() == 1,
+            "{file}: {said}"
+        );
+        assert!(!place.dir.join("out/dataset.tar").exists());
+        assert_eq!(
+            std::fs::read(place.dir.join("out/count.txt")).unwrap(),
+            b"0\n"
+        );
+    }
+    for (file, why) in [
+        ("adler", "Adler-32"),
+        ("over", "more pixels"),
+        ("under", "fewer pixels"),
+        ("filter", "row filter"),
+        ("reserved", "reserved deflate"),
+        ("trees", "Huffman"),
+    ] {
+        let file = format!("file=@{file}.tar");
+        let said = dataset_job(&place, "test.sheet", &[&file]);
+        assert!(
+            said.contains("0002.png") && said.contains(why),
+            "{file}: {said}"
+        );
+        assert!(!place.dir.join("out/picture.png").exists());
+    }
+    // The first photo matches. The last one is corrupt, so even the
+    // duplicate path must report an error and publish no archive.
+    let said = dataset_job(&place, "test.add", &["file=@adler.tar", "image=@in.png"]);
+    assert!(
+        said.contains("0002.png") && said.contains("Adler-32"),
+        "{said}"
+    );
+    assert!(!place.dir.join("out/dataset.tar").exists());
+}
+
 #[test]
 fn picture_sheet_keeps_reference_order_and_fits_without_enlarging() {
     let place = Place::new("reference-sheet");

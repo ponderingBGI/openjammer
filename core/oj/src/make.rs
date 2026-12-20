@@ -680,9 +680,9 @@ fn write_picture(file: &Path, width: u32, height: u32, picture: &[u8]) -> Result
 }
 
 /// Write what an output holds into `folder`: a picture as `<port>.png`, a
-/// text, a number or a colour as `<port>.txt`, a WAV, FLAC or safetensors
-/// file by its format, other bytes as `<port>.bin`. An empty picture or
-/// bytes is not written. Returns the file.
+/// text, a number or a colour as `<port>.txt`, a WAV, FLAC, safetensors or
+/// ustar archive file by its format, other bytes as `<port>.bin`. An empty
+/// picture or bytes is not written. Returns the file.
 fn write_output(
     engine: &oj_core::Engine,
     slot: Slot,
@@ -729,6 +729,7 @@ fn write_output(
                         (Some(b"RIFF"), Some(b"WAVE")) => "wav",
                         (Some(b"fLaC"), _) => "flac",
                         _ if is_safetensors(blob) => "safetensors",
+                        _ if is_ustar(blob) => "tar",
                         _ => "bin",
                     };
                     (
@@ -763,6 +764,40 @@ fn write_output(
 /// bytes: an 8-byte little-endian length, a JSON header of that length,
 /// and tensors that end where the file ends. Whether it holds a LoRA is
 /// for the kind that made it to say.
+/// A ustar header: the magic at 257 and a header checksum that adds up,
+/// so a binary that only happens to hold "ustar" there stays `.bin`.
+fn is_ustar(bytes: &[u8]) -> bool {
+    let Some(header) = bytes.get(..512) else {
+        return false;
+    };
+    if &header[257..262] != b"ustar" {
+        return false;
+    }
+    let field = &header[148..156];
+    let digits = field
+        .iter()
+        .skip_while(|b| **b == b' ')
+        .take_while(|b| (b'0'..=b'7').contains(*b));
+    let mut stored = 0u32;
+    let mut count = 0;
+    for digit in digits {
+        stored = stored * 8 + u32::from(digit - b'0');
+        count += 1;
+    }
+    let sum: u32 = header
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            if (148..156).contains(&i) {
+                32
+            } else {
+                u32::from(*b)
+            }
+        })
+        .sum();
+    count > 0 && stored == sum
+}
+
 fn is_safetensors(bytes: &[u8]) -> bool {
     let Some((length, rest)) = bytes.split_first_chunk::<8>() else {
         return false;
@@ -797,7 +832,7 @@ fn fresh_beside(folder: &Path) -> PathBuf {
 
 /// Remove the preview and the files `oj make` writes for these outputs, as
 /// an earlier run left them, and no other: `<port>.png` for a picture,
-/// `.txt` for a number, a colour or a text, `.wav`, `.flac`, `.safetensors` or `.bin` for
+/// `.txt` for a number, a colour or a text, `.wav`, `.flac`, `.safetensors`, `.tar` or `.bin` for
 /// bytes (as [`write_output`] names them). A link there is removed, not
 /// what it leads to.
 fn clear_outputs(folder: &Path, outs: &[oj_core::PortSpec]) {
@@ -806,7 +841,7 @@ fn clear_outputs(folder: &Path, outs: &[oj_core::PortSpec]) {
         let endings: &[&str] = match port.ty.as_str() {
             "picture" => &["png"],
             "number" | "colour" | "text" => &["txt"],
-            _ => &["wav", "flac", "safetensors", "bin"],
+            _ => &["wav", "flac", "safetensors", "tar", "bin"],
         };
         for ending in endings {
             let file = folder.join(format!("{}.{ending}", port.name));
