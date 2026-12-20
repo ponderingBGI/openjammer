@@ -130,6 +130,9 @@ pub fn traits(spec: &KindSpec) -> String {
     if let Some(costs) = &spec.costs {
         let _ = write!(more, ",\"costs\":{}", quote(costs));
     }
+    if spec.resume {
+        more.push_str(",\"resume\":true");
+    }
     more
 }
 

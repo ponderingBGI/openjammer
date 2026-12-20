@@ -149,6 +149,8 @@ pub struct KindSpec {
     /// says that each run is worth counting (a subscription's limit, or
     /// money). It changes nothing in how the kind runs.
     pub costs: Option<String>,
+    /// A worker gets a folder for each job key, to resume unfinished work.
+    pub resume: bool,
     /// The longest one run of a node may take, in seconds, from a
     /// `limit time` line. `None` leaves it to the host.
     pub time_limit: Option<f32>,
@@ -210,6 +212,7 @@ impl KindSpec {
             && self.needs.is_empty()
             && self.sends.is_empty()
             && self.costs.is_none()
+            && !self.resume
             && self.converts.is_none()
             && !self.latency_said
             && self.time_limit.is_none()
@@ -250,12 +253,14 @@ fn is_service(word: &str) -> bool {
 /// `clock own` makes every node a clock of its own, `clock job` makes the
 /// kind a job, `needs <capability> [detail]` asks for something outside the
 /// kind, `worker <program> [argument ...]` names the program that runs it,
-/// `limit time <seconds>` and `limit memory <mebibytes>` bound it, and
+/// `limit time <seconds>` (or minutes with `m`, hours with `h`) and
+/// `limit memory <mebibytes>` bound it, and
 /// `latency <frames>` says how late its sound comes out, and `host` says
 /// that the program running the patch runs the kind itself. A kind run by a
 /// worker may also say `sends <service>` (it sends its inputs to that
 /// outside service) and `costs attempt` (each run is worth counting); both
 /// are for people and for admission, and change nothing in how it runs.
+/// With `resume` the worker gets its earlier work for the same inputs.
 ///
 /// A port line is `in|out <name> <flow> [<type>] [key=value ...]`. The type
 /// may be left out for a stream (`audio`) and a value (`number`); a value
@@ -275,6 +280,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     let mut worker: Vec<String> = Vec::new();
     let mut sends: Vec<String> = Vec::new();
     let mut costs: Option<String> = None;
+    let mut resume = false;
     let (mut time_limit, mut memory_limit) = (None, None);
     let mut converts = None;
     let mut latency = 0;
@@ -321,13 +327,22 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 }
                 _ => Err(Error::new("expected once: costs attempt")),
             },
+            "resume" => match w.as_slice() {
+                [_] if !resume => {
+                    resume = true;
+                    Ok(())
+                }
+                _ => Err(Error::new("expected once: resume (no arguments)")),
+            },
             "limit" => match w.as_slice() {
-                [_, "time", seconds] => match number(seconds).filter(|s| *s > 0.0) {
+                [_, "time", length] => match seconds(length) {
                     Some(seconds) => {
                         time_limit = Some(seconds);
                         Ok(())
                     }
-                    None => Err(Error::new("'limit time' needs seconds above 0")),
+                    None => Err(Error::new(
+                        "'limit time' needs seconds above 0, or a number with m for minutes or h for hours",
+                    )),
                 },
                 [_, "memory", size] => match size.parse::<u32>().ok().filter(|m| *m > 0) {
                     Some(size) => {
@@ -424,7 +439,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 Ok(())
             }),
             other => Err(Error::new(format!(
-                "unknown statement '{other}' (expected kind, clock, converts, costs, host, latency, limit, needs, sends, worker, in or out)"
+                "unknown statement '{other}' (expected kind, clock, converts, costs, host, latency, limit, needs, resume, sends, worker, in or out)"
             ))),
         };
         if let Err(e) = result {
@@ -449,7 +464,11 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             "a job has value ports only (streams and events run on the audio clock, which never waits)",
         ));
     }
-    if !worker.is_empty() && !job {
+    if resume && (worker.is_empty() || !job) {
+        errors.push(Error::new(
+            "only a kind with 'worker' and 'clock job' may say 'resume'",
+        ));
+    } else if !worker.is_empty() && !job {
         errors.push(Error::new(
             "a kind run by a worker is a job: add the line 'clock job'",
         ));
@@ -581,6 +600,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             worker,
             sends,
             costs,
+            resume,
             time_limit,
             memory_limit,
             patch: None,
@@ -591,6 +611,18 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
         }),
         _ => Err(errors),
     }
+}
+
+/// A time limit is kept in seconds, whichever unit it was written in.
+fn seconds(length: &str) -> Option<f32> {
+    let seconds = if let Some(minutes) = length.strip_suffix('m') {
+        number(minutes)? * 60.0
+    } else if let Some(hours) = length.strip_suffix('h') {
+        number(hours)? * 3600.0
+    } else {
+        number(length)?
+    };
+    (seconds.is_finite() && seconds > 0.0).then_some(seconds)
 }
 
 /// The most frames late a kind may say it is: four seconds at 48 kHz. The

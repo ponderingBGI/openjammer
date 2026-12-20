@@ -61,6 +61,7 @@ struct Job {
     needs: Vec<String>,
     sends: Vec<String>,
     costs: Option<String>,
+    resume: bool,
     allowed: bool,
 }
 
@@ -250,6 +251,7 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
             needs,
             sends: found.spec.sends.clone(),
             costs: found.spec.costs.clone(),
+            resume: found.spec.resume,
             allowed: !worker || library.allowed(kind).unwrap_or(false),
         });
     }
@@ -284,6 +286,8 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     // would not be what was asked, and it may cost an attempt.
     let upstream = upstream(&program, &jobs);
     sandbox.upstream = upstream.clone();
+    // Keep the first file error for the report, however long the job runs.
+    let (unwritten_preview, preview_errors) = std::sync::mpsc::sync_channel(1);
     if !ask.plan {
         // Ctrl-C and SIGTERM stop the job under way and start no more.
         sandbox.halt = crate::catch_stop_signals();
@@ -300,18 +304,43 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
             false => crate::last_words(hurried.to_string(), false),
         }
         let json = ask.json;
-        sandbox.on_job = Some(Box::new(move |news: &JobNews| say_news(news, json)));
+        let out = out.clone();
+        let mut preview = None;
+        sandbox.on_job = Some(Box::new(move |news: &JobNews| {
+            if let Err(why) = keep_preview(news, &out, &mut preview) {
+                let _ = unwritten_preview.try_send(why);
+                // Never advertise a file that could not be written.
+                if matches!(news, JobNews::Preview { .. }) {
+                    return;
+                }
+            }
+            say_news(news, json, preview.as_deref());
+        }));
     }
     let started = std::time::Instant::now();
     let mut player = crate::play::Player::with_sandbox(program, &library, ask.rate, sandbox)
         .map_err(|e| vec![e])?;
-    player.sandbox.results.dir = crate::results_dir();
+    player.sandbox.results.open(ask.plan);
     let lacking = player.stock(&mut store);
     if let Some((hash, _)) = lacking.first() {
         return Err(vec![format!(
             "the bytes of blob:{} are not here (not in the shared folder of stored bytes)",
             crate::hash::hex(hash)
         )]);
+    }
+    // Clear earlier files only once the inputs are in hand and the run
+    // can begin. A plan leaves them alone. A job's busy and progress
+    // ports are never written.
+    let declared = if spec.job {
+        spec.outs.len().saturating_sub(2)
+    } else {
+        spec.outs.len()
+    };
+    let made = &spec.outs[..declared];
+    if !ask.plan {
+        for (node, _) in &nodes {
+            clear_outputs(&output_folder(&out, node), made);
+        }
     }
     player.prime();
     // Two more ticks of the main clock, for what follows a job there.
@@ -326,8 +355,7 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     // much memory) fails the make: what follows it is not what was asked.
     let silenced = std::mem::take(&mut player.sandbox.silenced);
     if ask.plan {
-        let program = player.engine().program();
-        return say_plan(ask, version, &jobs, &news, program, &silenced, &upstream);
+        return say_plan(ask, version, &jobs, &news, &player, &silenced, &upstream);
     }
     let mut outcomes: BTreeMap<String, Outcome> = BTreeMap::new();
     for item in news {
@@ -390,13 +418,10 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
     let mut written = Vec::new();
     let mut problems: Vec<String> = silenced.iter().map(|(_, said)| said.clone()).collect();
     let mut unwritten = false;
-    // The outputs `oj make` writes: those the kind declares (a job's `busy`
-    // and `progress` are not), and only values.
-    let declared = match spec.job {
-        true => spec.outs.len().saturating_sub(2),
-        false => spec.outs.len(),
-    };
-    let made = &spec.outs[..declared];
+    if let Ok(why) = preview_errors.try_recv() {
+        unwritten = true;
+        problems.push(why);
+    }
     for (node, take) in &nodes {
         // What a node gave is kept only when every job in it ran or was
         // answered: a job that failed or was stopped made nothing.
@@ -404,13 +429,7 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
         let unfinished = (outcomes.iter())
             .filter(|(n, _)| *n == node || n.starts_with(&inside))
             .find(|(_, o)| !matches!(o.status, "ran" | "kept"));
-        let folder = match take {
-            Some(take) => out.join(format!("take-{take}")),
-            None => out.clone(),
-        };
-        // What an earlier run left there under these names is not taken
-        // for what this run made.
-        clear_outputs(&folder, made);
+        let folder = output_folder(&out, node);
         if !silenced.is_empty() {
             problems.push(format!("nothing of {node} was written: a node failed"));
             continue;
@@ -628,6 +647,29 @@ enum Given {
     Blob(oj_core::Blob),
 }
 
+/// A job inside a kind made of a patch (`take2/paint`) belongs to the
+/// same folder as the node that holds it (`take2`).
+fn output_folder(out: &Path, node: &str) -> PathBuf {
+    match node.split('/').next().and_then(|n| n.strip_prefix("take")) {
+        Some(take) => out.join(format!("take-{take}")),
+        None => out.to_path_buf(),
+    }
+}
+
+/// A preview is replaced the same way as a finished picture. A reader
+/// can open either file at any time and always get a whole PNG.
+fn write_picture(file: &Path, width: u32, height: u32, picture: &[u8]) -> Result<(), String> {
+    let folder = file.parent().expect("a picture has an output folder");
+    let beside = fresh_beside(folder);
+    let rgba = &picture[crate::sandbox::PICTURE_HEAD..];
+    crate::png::write(&beside, width, height, rgba)
+        .and_then(|()| std::fs::rename(&beside, file))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&beside);
+            format!("{}: {e}", file.display())
+        })
+}
+
 /// Write what an output holds into `folder`: a picture as `<port>.png`, a
 /// text, a number or a colour as `<port>.txt`, a WAV or FLAC sound as
 /// `.wav` or `.flac`, other bytes as `<port>.bin`. An empty picture or
@@ -665,14 +707,7 @@ fn write_output(
                         return Ok(None);
                     }
                     let file = folder.join(format!("{port}.png"));
-                    let rgba = &blob[crate::sandbox::PICTURE_HEAD..];
-                    let beside = fresh_beside(folder);
-                    crate::png::write(&beside, width, height, rgba)
-                        .and_then(|()| std::fs::rename(&beside, &file))
-                        .map_err(|e| {
-                            let _ = std::fs::remove_file(&beside);
-                            format!("{}: {e}", file.display())
-                        })?;
+                    write_picture(&file, width, height, &blob)?;
                     (file, None)
                 }
                 _ => {
@@ -716,12 +751,13 @@ fn fresh_beside(folder: &Path) -> PathBuf {
     folder.join(format!(".oj-make-{}.tmp", &crate::hash::hex(&id)[..16]))
 }
 
-/// Remove the files `oj make` writes for these outputs from `folder`, as
+/// Remove the preview and the files `oj make` writes for these outputs, as
 /// an earlier run left them, and no other: `<port>.png` for a picture,
 /// `.txt` for a number, a colour or a text, `.wav`, `.flac` or `.bin` for
 /// bytes (as [`write_output`] names them). A link there is removed, not
 /// what it leads to.
 fn clear_outputs(folder: &Path, outs: &[oj_core::PortSpec]) {
+    let _ = std::fs::remove_file(folder.join("preview.png"));
     for port in outs.iter().filter(|p| p.flow == oj_core::Flow::Value) {
         let endings: &[&str] = match port.ty.as_str() {
             "picture" => &["png"],
@@ -737,9 +773,36 @@ fn clear_outputs(folder: &Path, outs: &[oj_core::PortSpec]) {
     }
 }
 
+/// One worker's job at a time. Only its own successful end removes
+/// what it showed, before the finished line reaches a reader.
+fn keep_preview(news: &JobNews, out: &Path, preview: &mut Option<PathBuf>) -> Result<(), String> {
+    match news {
+        JobNews::Preview { node, picture } => {
+            let folder =
+                std::path::absolute(output_folder(out, node)).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            let file = folder.join("preview.png");
+            write_picture(&file, picture.width, picture.height, &picture.bytes)?;
+            *preview = Some(file);
+        }
+        JobNews::Finished(_) => {
+            if let Some(file) = preview.take() {
+                if let Err(e) = std::fs::remove_file(&file) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        return Err(format!("{}: {e}", file.display()));
+                    }
+                }
+            }
+        }
+        JobNews::Failed { .. } | JobNews::Stopped { .. } => *preview = None,
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Say what happened to a job as it happens: a JSON line on the output, or
 /// a line for people on the error output.
-fn say_news(news: &JobNews, json: bool) {
+fn say_news(news: &JobNews, json: bool, preview: Option<&Path>) {
     if json {
         let line = match news {
             JobNews::Started { node, kind } => format!(
@@ -753,6 +816,16 @@ fn say_news(news: &JobNews, json: bool) {
                 word.as_ref()
                     .map_or(String::new(), |w| format!(",\"word\":{}", quote(w)))
             ),
+            JobNews::Preview { node, picture } => {
+                let file = preview.expect("the preview was written");
+                format!(
+                    "{{\"event\":\"preview\",\"node\":{},\"file\":{},\"width\":{},\"height\":{}}}",
+                    quote(node),
+                    quote(&file.display().to_string()),
+                    picture.width,
+                    picture.height,
+                )
+            }
             JobNews::Finished(record) => format!(
                 "{{\"event\":\"finished\",\"node\":{},\"kind\":{},\"version\":{},\"seconds\":{:.3},\"kept\":{}}}",
                 quote(&record.node),
@@ -802,7 +875,7 @@ fn say_news(news: &JobNews, json: bool) {
         JobNews::Finished(record) => eprintln!("{}: done in {:.1} s", record.node, record.seconds),
         JobNews::Failed { node, reason, .. } => eprintln!("{node}: failed: {reason}"),
         JobNews::Stopped { node, .. } => eprintln!("{node}: stopped"),
-        JobNews::Would { .. } | JobNews::Waiting { .. } => {}
+        JobNews::Preview { .. } | JobNews::Would { .. } | JobNews::Waiting { .. } => {}
     }
 }
 
@@ -835,15 +908,22 @@ fn say_plan(
     version: [u8; 32],
     jobs: &[Job],
     news: &[JobNews],
-    program: &oj_core::Program,
+    player: &crate::play::Player,
     silenced: &[(String, String)],
     upstream: &std::collections::HashMap<String, Vec<String>>,
 ) -> Result<Ended, Vec<String>> {
+    let program = player.engine().program();
     let mut kept: BTreeMap<&str, bool> = BTreeMap::new();
+    let mut keys = BTreeMap::new();
     for item in news {
         match item {
             JobNews::Finished(record) => drop(kept.insert(&record.node, record.kept)),
-            JobNews::Would { node, .. } => drop(kept.insert(node, false)),
+            JobNews::Would { node, key, .. } => {
+                kept.insert(node, false);
+                if let Some(key) = key {
+                    keys.insert(node, *key);
+                }
+            }
             _ => {}
         }
     }
@@ -882,6 +962,7 @@ fn say_plan(
         }
         found
     };
+    let store = player.sandbox.results.dir.as_deref();
     let mut lines = Vec::new();
     let (mut runs, mut attempts) = (0, 0);
     let mut problems: Vec<String> = silenced.iter().map(|(_, said)| said.clone()).collect();
@@ -891,7 +972,7 @@ fn say_plan(
             .find(|n| silenced.iter().any(|(s, _)| s == *n));
         if let Some(failed) = after_failed {
             problems.push(format!("{} would not run: {failed} failed first", job.node));
-            lines.push((job, None, Vec::new()));
+            lines.push((job, None, Vec::new(), false));
             continue;
         }
         let waits: Vec<String> = index(&job.node)
@@ -908,15 +989,30 @@ fn say_plan(
             runs += 1;
             attempts += (job.costs.as_deref() == Some("attempt")) as usize;
         }
-        lines.push((job, known, waits));
+        // A job after one that would run has no known inputs yet.
+        let resumes = job.resume
+            && known == Some(false)
+            && store.is_some_and(|dir| {
+                keys.get(&job.node)
+                    .copied()
+                    .or_else(|| {
+                        player
+                            .sandbox
+                            .planned_key(&job.node, &job.version, ask.rate)
+                    })
+                    .is_some_and(|key| crate::worker::work::exists(dir, &key))
+            });
+        lines.push((job, known, waits, resumes));
     }
     if ask.json {
         let listed: Vec<String> = lines
             .iter()
-            .map(|(job, known, waits)| {
+            .map(|(job, known, waits, resumes)| {
                 format!(
-                    "{{{},\"allowed\":{},\"kept\":{},\"after\":{}}}",
+                    "{{{}{}{},\"allowed\":{},\"kept\":{},\"after\":{}}}",
                     job_fields(job),
+                    if job.resume { ",\"resume\":true" } else { "" },
+                    if *resumes { ",\"resumes\":true" } else { "" },
                     job.allowed,
                     known.map_or("null".to_string(), |k| k.to_string()),
                     texts(waits)
@@ -932,9 +1028,10 @@ fn say_plan(
         );
     } else {
         println!("oj make {} would run these jobs, in this order:", ask.kind);
-        for (job, known, waits) in &lines {
+        for (job, known, waits, resumes) in &lines {
             let answer = match known {
                 Some(true) => "answered from kept results".to_string(),
+                Some(false) if *resumes => "resumes from earlier work".to_string(),
                 Some(false) => "runs".to_string(),
                 None => format!(
                     "runs unless kept results answer it once {} ran",

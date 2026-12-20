@@ -42,15 +42,19 @@ const MEMORY: u32 = 256;
 /// How long one run of a node of this kind may take, in seconds: its
 /// `limit time`, else the host's. `OJ_JOB_SECONDS` overrides both for a job.
 fn time_limit(spec: &KindSpec) -> f32 {
-    let said = std::env::var("OJ_JOB_SECONDS").ok();
-    let said = said
-        .and_then(|s| s.parse::<f32>().ok())
-        .filter(|s| *s > 0.0);
-    match (spec.job, said) {
-        (true, Some(seconds)) => seconds,
-        (true, None) => spec.time_limit.unwrap_or(JOB_PATIENCE),
-        (false, _) => spec.time_limit.unwrap_or(PATIENCE),
+    if spec.job {
+        job_seconds(spec, std::env::var("OJ_JOB_SECONDS").ok().as_deref())
+    } else {
+        spec.time_limit.unwrap_or(PATIENCE)
     }
+}
+
+fn job_seconds(spec: &KindSpec, override_seconds: Option<&str>) -> f32 {
+    override_seconds
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .or(spec.time_limit)
+        .unwrap_or(JOB_PATIENCE)
 }
 
 /// What the sandbox holds its kinds to. Every growth of a kind's memory,
@@ -337,6 +341,13 @@ pub enum JobNews {
         /// What it is doing, in a word of letters.
         word: Option<String>,
     },
+    /// A sample of the work so far. Never a port or part of a result.
+    Preview {
+        /// The node.
+        node: String,
+        /// The worker's picture.
+        picture: crate::worker::Preview,
+    },
     /// It ran, or was answered from kept results.
     Finished(Box<JobRecord>),
     /// It failed, with the reason.
@@ -371,6 +382,8 @@ pub enum JobNews {
         kind: String,
         /// The kind's version.
         version: [u8; 32],
+        /// The key looked up, unless the kind is not allowed yet.
+        key: Option<[u8; 32]>,
     },
 }
 
@@ -517,6 +530,14 @@ pub struct Results {
 }
 
 impl Results {
+    /// Open the shared results before the first tick. A plan only looks.
+    pub(crate) fn open(&mut self, plan: bool) {
+        self.dir = crate::results_dir();
+        if !plan {
+            crate::worker::sweep_stale(self.dir.as_deref());
+        }
+    }
+
     /// The result kept under `key`, of these output types. In memory, it is
     /// given at once. Otherwise the folders are read: at once for a render
     /// or `oj make` (`live` false, they wait for jobs anyway), and beside
@@ -650,20 +671,20 @@ impl Results {
     /// Keep a result that was just made: in memory, and in
     /// [`Results::dir`] so that it outlives the run, written beside the
     /// engine when `live`.
-    fn put(&mut self, key: [u8; 32], kept: Vec<Kept>, live: bool) {
+    fn put(&mut self, key: [u8; 32], kept: Vec<Kept>, live: bool, resume: bool) {
         self.absent.remove(&key);
         if let Some(dir) = self.dir.clone() {
             if live {
                 self.start_keeper();
             }
-            let task = Task::Write(dir.clone(), key, kept.clone());
+            let task = Task::Write(dir.clone(), key, kept.clone(), resume);
             let handed = live
                 && self
                     .keeper
                     .as_ref()
                     .is_some_and(|k| k.ask.send(task).is_ok());
             if !handed {
-                write(&dir, &key, &kept);
+                write(&dir, &key, &kept, resume);
             }
         }
         self.keep(key, kept);
@@ -720,7 +741,7 @@ struct KeyAsk {
 enum Task {
     Key(Box<KeyAsk>, Option<PathBuf>, Option<PathBuf>),
     Look([u8; 32], Vec<String>, Option<PathBuf>, Option<PathBuf>),
-    Write(PathBuf, [u8; 32], Vec<Kept>),
+    Write(PathBuf, [u8; 32], Vec<Kept>, bool),
 }
 
 /// What [`Keeper`] answers: a job's key for its node and the number of its
@@ -766,8 +787,8 @@ impl Keeper {
                             let found = look(dir.as_deref(), history.as_deref(), &key, &types);
                             answer.send(Answer::Found(key, found))
                         }
-                        Task::Write(dir, key, kept) => {
-                            write(&dir, &key, &kept);
+                        Task::Write(dir, key, kept, resume) => {
+                            write(&dir, &key, &kept, resume);
                             Ok(())
                         }
                     };
@@ -825,7 +846,7 @@ fn look(
 /// Write a result into the folder `dir` under its key. Written beside its
 /// name and moved into place, so a reader never finds half a result. A
 /// result that cannot be written is only not kept.
-fn write(dir: &std::path::Path, key: &[u8; 32], kept: &[Kept]) {
+fn write(dir: &std::path::Path, key: &[u8; 32], kept: &[Kept], resume: bool) {
     let mut bytes = Vec::new();
     for item in kept {
         let body: Vec<u8> = match item {
@@ -837,8 +858,12 @@ fn write(dir: &std::path::Path, key: &[u8; 32], kept: &[Kept]) {
         bytes.extend_from_slice(&body);
     }
     let file = dir.join(hash::hex(key));
-    let _ =
+    let written =
         std::fs::create_dir_all(dir).and_then(|()| crate::blobs::write_beside(dir, &file, &bytes));
+    // A failed write must not cost the worker its last checkpoint.
+    if resume && written.is_ok() {
+        crate::worker::work::finished(dir, key);
+    }
 }
 
 /// The sandbox: a [`Runner`] for the core's engine.
@@ -944,6 +969,9 @@ pub struct Sandbox {
     pub keep_news: bool,
     /// What happened to jobs since whoever reads it last emptied it.
     pub job_news: Vec<JobNews>,
+    /// In a served patch only, the latest preview until the node starts
+    /// another job or goes away. Independent of queued notifications.
+    pub(crate) previews: HashMap<String, crate::worker::Preview>,
     /// Told everything that happens to a job as it happens, also while the
     /// engine waits for one.
     pub on_job: Option<TellJobs>,
@@ -1104,6 +1132,7 @@ impl Sandbox {
             halt: crate::stop_flag(),
             keep_news: false,
             job_news: Vec::new(),
+            previews: HashMap::new(),
             on_job: None,
             refusals: Vec::new(),
             kind_of: Vec::new(),
@@ -1379,6 +1408,7 @@ impl Sandbox {
             stays
         });
         self.seen.retain(|node, _| here.contains(node.as_str()));
+        self.previews.retain(|node, _| here.contains(node.as_str()));
         self.files.retain(|node, _| here.contains(node.as_str()));
         self.lacking.retain(|node| here.contains(node.as_str()));
         self.keying.retain(|node, _| here.contains(node.as_str()));
@@ -2061,7 +2091,10 @@ impl Sandbox {
         if let Some(tell) = &mut self.on_job {
             tell(&news);
         }
-        if self.keep_news {
+        // `oj make` reports these as they come. Keeping hours of updates
+        // here would keep every preview alive until its final report.
+        let update = matches!(news, JobNews::Progress { .. } | JobNews::Preview { .. });
+        if self.keep_news && !(self.once && update) {
             self.job_news.push(news);
         }
     }
@@ -2637,6 +2670,19 @@ impl Sandbox {
         self.news(news);
     }
 
+    /// A plan looks up no results for a kind still waiting for its grant.
+    /// It can still name the work folder from the version and inputs it saw.
+    pub(crate) fn planned_key(
+        &self,
+        node: &str,
+        version: &[u8; 32],
+        rate: u32,
+    ) -> Option<[u8; 32]> {
+        self.seen
+            .get(node)
+            .map(|seen| job_key(version, rate as f32, seen))
+    }
+
     /// The inputs of one job for its worker, as each type travels.
     fn worker_items(&self, w: usize, step: &Step, io: &Io<'_>) -> Vec<crate::worker::Item> {
         let join = |parts: [f32; 4]| parts.map(|v| v.to_string()).join(",");
@@ -2665,7 +2711,7 @@ impl Sandbox {
         key: [u8; 32],
         seen: Seen,
     ) -> bool {
-        use crate::worker::Worker;
+        use crate::worker::{Launch, Previews, Worker};
         let node = self.node_ids[step.node as usize].clone();
         let kind = self.worked[w].spec.id.clone();
         let identity = self.worked[w].identity;
@@ -2713,8 +2759,15 @@ impl Sandbox {
             false => Vec::new(),
         };
         let via = self.via(&inputs);
+        let previews = match (self.heard(), self.live) {
+            (false, _) => Previews::Ignore,
+            (true, false) => Previews::Show,
+            (true, true) => Previews::Serve,
+        };
         let worked = &mut self.worked[w];
-        let patience = Duration::from_secs_f32(time_limit(&worked.spec));
+        let Ok(patience) = Duration::try_from_secs_f32(time_limit(&worked.spec)) else {
+            return fail(self, io, "the worker's time limit is too large".to_string());
+        };
         // A worker that ended while it waited (it failed, or was killed)
         // is not this job's fault: it gets one fresh program.
         let mut begun = Err(String::new());
@@ -2726,20 +2779,19 @@ impl Sandbox {
                 // looked up, so the folder is looked at again just before.
                 none => crate::kinds::folder_now(&worked.dir)
                     .and_then(|now| {
-                        match now == worked.folder {
-                    true => Ok(()),
-                    false => Err(
-                        "the files of its kind changed after they were allowed: run the patch again"
-                            .to_string(),
-                    ),
-                }
-                    })
-                    .and_then(|()| {
-                        Worker::start(
+                        if now != worked.folder {
+                            return Err("the files of its kind changed after they were allowed: run the patch again".to_string());
+                        }
+                        Worker::start_for(
                             Library::helper().map(PathBuf::as_path),
                             &worked.dir,
                             &worked.spec.worker,
                             &worked.allowed,
+                            Launch {
+                                store: self.results.dir.as_deref(),
+                                resume: worked.spec.resume.then_some(&key),
+                                previews,
+                            },
                         )
                     })
                     .map(|worker| none.insert(worker)),
@@ -2766,6 +2818,7 @@ impl Sandbox {
             word: None,
         });
         Sandbox::own(step, io, true, 0.0);
+        self.previews.remove(&node);
         self.news(JobNews::Started { node, kind });
         true
     }
@@ -2817,6 +2870,13 @@ impl Sandbox {
                         let node = job.node.clone();
                         self.news(JobNews::Progress { node, amount, word });
                     }
+                }
+                Heard::Preview(picture) => {
+                    let node = self.node_ids[step.node as usize].clone();
+                    if self.live {
+                        self.previews.insert(node.clone(), picture.clone());
+                    }
+                    self.news(JobNews::Preview { node, picture });
                 }
                 Heard::Done(outs) => {
                     let checked = self.check_outputs(w, step, outs);
@@ -2872,7 +2932,12 @@ impl Sandbox {
             .iter()
             .map(|slot| kept_of(*slot, io))
             .collect();
-        self.results.put(job.key, kept, self.live);
+        let resume = self.worked[w].spec.resume;
+        if resume {
+            // The next key needs a different confinement rule.
+            self.worked[w].running = None;
+        }
+        self.results.put(job.key, kept, self.live, resume);
         self.results.ran += 1;
         Sandbox::own(step, io, false, 1.0);
         if self.heard() {
@@ -3302,6 +3367,7 @@ impl Sandbox {
                     node: node.clone(),
                     kind,
                     version: identity,
+                    key: None,
                 });
             }
             self.pressed_to(&node, Pressed::Failed, false);
@@ -3426,6 +3492,7 @@ impl Sandbox {
                 node: node.clone(),
                 kind,
                 version: identity,
+                key: Some(key),
             });
             self.seen.insert(node, seen);
             return;
@@ -3507,7 +3574,7 @@ impl Sandbox {
                     return;
                 }
                 let kept = outs.iter().map(|slot| kept_of(*slot, io)).collect();
-                self.results.put(key, kept, self.live);
+                self.results.put(key, kept, self.live, false);
                 self.results.ran += 1;
                 Sandbox::own(step, io, false, 1.0);
                 if self.heard() {
@@ -3862,6 +3929,20 @@ fn kept_of(slot: Slot, io: &Io<'_>) -> Kept {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workers_time_limit_overrides_the_ten_minute_default() {
+        let manifest = "kind test.long\nclock job\nworker ./work\n";
+        let job = oj_core::parse_kind(manifest).unwrap();
+        let default = Duration::from_secs_f32(job_seconds(&job, None));
+        assert_eq!(default, Duration::from_secs(600));
+        for limit in ["6h", "360m", "21600"] {
+            let spec = oj_core::parse_kind(&format!("{manifest}limit time {limit}")).unwrap();
+            let patience = Duration::from_secs_f32(job_seconds(&spec, None));
+            assert_eq!(patience, Duration::from_secs(21_600));
+            assert_eq!(job_seconds(&spec, Some("0.25")), 0.25);
+        }
+    }
 
     #[test]
     fn a_picture_cut_short_in_its_header_is_refused() {
