@@ -5042,6 +5042,13 @@ impl Service {
                 (Fetched::File(file), cost)
             }
         };
+        // A local file may be larger than a transfer, even when the
+        // running patch already holds its bytes.
+        if cost > FETCH_BYTES {
+            return Err(vec![format!(
+                "blob {hex} is {cost} bytes, more than is fetched ({FETCH_BYTES} bytes): copy the file locally"
+            )]);
+        }
         self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Bytes)
     }
 

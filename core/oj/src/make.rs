@@ -12,6 +12,7 @@ use crate::kinds::{self, Library};
 use crate::sandbox::{JobNews, JobRecord, Kept, Sandbox};
 use oj_core::json::quote;
 use oj_core::{compile, Const, Slot};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -483,6 +484,10 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
         (false, false) => Ended::Done,
     };
     let seconds = started.elapsed().as_secs_f64();
+    // Release the sandbox's copies of large files before the report
+    // reads back what was written to hash it.
+    drop(player);
+    drop(store);
     say_report(
         ask, version, &jobs, &outcomes, &written, &problems, ended, seconds,
     );
@@ -544,8 +549,15 @@ fn constant(
         ));
     }
     if let Some(file) = given.strip_prefix('@') {
+        // Stored bytes may be as large as a stored file; the kind's own
+        // memory decides whether it can read them.
+        let limit = match port.ty.as_str() {
+            "bytes" => oj_core::abi::MAX_FILE,
+            "picture" => crate::picture_file::MOST_BYTES,
+            _ => crate::sandbox::MAX_BLOB,
+        };
+        let bytes = read_capped(file, limit)?;
         if !port.is_blob() || port.ty == "text" {
-            let bytes = read_capped(file, crate::sandbox::MAX_BLOB as u64)?;
             let text = String::from_utf8(bytes)
                 .map_err(|_| format!("{file}: '{name}' takes a text, and the file is not UTF-8"))?;
             return match port.ty.as_str() {
@@ -553,28 +565,25 @@ fn constant(
                 ty => one_word(ty, name, text.trim()).map(Given::Constant),
             };
         }
+        if port.ty == "bytes" {
+            return Ok(Given::Constant(format!(
+                "blob:{}",
+                crate::hash::hex(&store.hold(&bytes))
+            )));
+        }
+        // A PNG or JPEG file, read as a `picture.file` node reads one.
         let bytes = match port.ty.as_str() {
-            // A PNG or JPEG file, read as a `picture.file` node reads one:
-            // upright, at most 4096 a side.
             "picture" => {
-                let bytes = read_capped(file, crate::picture_file::MOST_BYTES as u64)?;
                 crate::picture_file::read(&bytes)
                     .map_err(|e| format!("{file}: {e}"))?
                     .picture
             }
-            _ => read_capped(file, crate::sandbox::MAX_BLOB as u64)?,
+            _ => bytes,
         };
         if bytes.len() > crate::sandbox::MAX_BLOB {
             return Err(format!("{file}: more bytes than an input may hold"));
         }
-        // Stored bytes a patch names; anything else a patch cannot hold.
-        return match port.ty.as_str() {
-            "bytes" => Ok(Given::Constant(format!(
-                "blob:{}",
-                crate::hash::hex(&store.hold(&bytes))
-            ))),
-            _ => Ok(Given::Blob(oj_core::Blob::from(bytes))),
-        };
+        return Ok(Given::Blob(oj_core::Blob::from(bytes)));
     }
     let constant = match port.ty.as_str() {
         "text" => Ok(Const::Text(given.to_string()).to_string()),
@@ -592,15 +601,15 @@ fn constant(
     constant.map(Given::Constant)
 }
 
-/// Read a file given as `@file`: a regular file (a link to one is taken)
-/// of at most `most` bytes, checked before it is read.
-fn read_capped(file: &str, most: u64) -> Result<Vec<u8>, String> {
+/// Read a regular file given as `@file` (a link to one is taken).
+fn read_capped(file: &str, most: usize) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let fail = |e: &dyn std::fmt::Display| format!("{file}: {e}");
     let meta = std::fs::metadata(file).map_err(|e| fail(&e))?;
     if !meta.is_file() {
         return Err(fail(&"not a file"));
     }
+    let most = most as u64;
     if meta.len() > most {
         return Err(fail(&format!(
             "{} MiB, more than the {} MiB an input may be given",
@@ -608,7 +617,7 @@ fn read_capped(file: &str, most: u64) -> Result<Vec<u8>, String> {
             most >> 20
         )));
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    let mut bytes = Vec::with_capacity(meta.len().min(most + 1) as usize);
     std::fs::File::open(file)
         .and_then(|f| f.take(most + 1).read_to_end(&mut bytes))
         .map_err(|e| fail(&e))?;
@@ -671,8 +680,8 @@ fn write_picture(file: &Path, width: u32, height: u32, picture: &[u8]) -> Result
 }
 
 /// Write what an output holds into `folder`: a picture as `<port>.png`, a
-/// text, a number or a colour as `<port>.txt`, a WAV or FLAC sound as
-/// `.wav` or `.flac`, other bytes as `<port>.bin`. An empty picture or
+/// text, a number or a colour as `<port>.txt`, a WAV, FLAC or safetensors
+/// file by its format, other bytes as `<port>.bin`. An empty picture or
 /// bytes is not written. Returns the file.
 fn write_output(
     engine: &oj_core::Engine,
@@ -682,41 +691,50 @@ fn write_output(
     port: &str,
 ) -> Result<Option<PathBuf>, String> {
     std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let (file, bytes): (PathBuf, Option<Vec<u8>>) = match slot {
+    let (file, bytes): (PathBuf, Option<Cow<'_, [u8]>>) = match slot {
         Slot::Value(_) => (
             folder.join(format!("{port}.txt")),
-            Some(format!("{}\n", engine.value(slot).unwrap_or(0.0)).into_bytes()),
+            Some(Cow::Owned(
+                format!("{}\n", engine.value(slot).unwrap_or(0.0)).into_bytes(),
+            )),
         ),
         Slot::Colour(_) => {
             let [r, g, b, a] = engine.colour(slot).unwrap_or_default();
             (
                 folder.join(format!("{port}.txt")),
-                Some(format!("{r},{g},{b},{a}\n").into_bytes()),
+                Some(Cow::Owned(format!("{r},{g},{b},{a}\n").into_bytes())),
             )
         }
         Slot::Blob(_) => {
-            let blob = engine.blob(slot).map(|b| b.to_vec()).unwrap_or_default();
+            let blob = engine.blob(slot).map(|b| b.as_ref()).unwrap_or_default();
             match ty {
-                "text" => (folder.join(format!("{port}.txt")), Some(blob)),
+                "text" => (
+                    folder.join(format!("{port}.txt")),
+                    Some(Cow::Borrowed(blob)),
+                ),
                 _ if blob.is_empty() => return Ok(None),
                 "picture" => {
-                    let (width, height) = crate::sandbox::picture_size(&blob)
+                    let (width, height) = crate::sandbox::picture_size(blob)
                         .filter(|(w, h)| *w > 0 && *h > 0)
                         .unwrap_or((0, 0));
                     if width == 0 {
                         return Ok(None);
                     }
                     let file = folder.join(format!("{port}.png"));
-                    write_picture(&file, width, height, &blob)?;
+                    write_picture(&file, width, height, blob)?;
                     (file, None)
                 }
                 _ => {
                     let ending = match (blob.get(..4), blob.get(8..12)) {
                         (Some(b"RIFF"), Some(b"WAVE")) => "wav",
                         (Some(b"fLaC"), _) => "flac",
+                        _ if is_safetensors(blob) => "safetensors",
                         _ => "bin",
                     };
-                    (folder.join(format!("{port}.{ending}")), Some(blob))
+                    (
+                        folder.join(format!("{port}.{ending}")),
+                        Some(Cow::Borrowed(blob)),
+                    )
                 }
             }
         }
@@ -741,6 +759,32 @@ fn write_output(
 }
 
 /// A name in `folder` for a file being written, made only for it.
+/// A safetensors file by its shape, as a WAV file is told by its first
+/// bytes: an 8-byte little-endian length, a JSON header of that length,
+/// and tensors that end where the file ends. Whether it holds a LoRA is
+/// for the kind that made it to say.
+fn is_safetensors(bytes: &[u8]) -> bool {
+    let Some((length, rest)) = bytes.split_first_chunk::<8>() else {
+        return false;
+    };
+    let Some((header, data)) = usize::try_from(u64::from_le_bytes(*length))
+        .ok()
+        .filter(|n| *n <= 100_000_000)
+        .and_then(|n| rest.split_at_checked(n))
+    else {
+        return false;
+    };
+    let Ok(serde_json::Value::Object(header)) = serde_json::from_slice(header) else {
+        return false;
+    };
+    let ends = header
+        .iter()
+        .filter(|(name, _)| *name != "__metadata__")
+        .map(|(_, tensor)| tensor.get("data_offsets")?.get(1)?.as_u64())
+        .collect::<Option<Vec<u64>>>();
+    ends.is_some_and(|ends| ends.into_iter().max().unwrap_or(0) == data.len() as u64)
+}
+
 fn fresh_beside(folder: &Path) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -753,7 +797,7 @@ fn fresh_beside(folder: &Path) -> PathBuf {
 
 /// Remove the preview and the files `oj make` writes for these outputs, as
 /// an earlier run left them, and no other: `<port>.png` for a picture,
-/// `.txt` for a number, a colour or a text, `.wav`, `.flac` or `.bin` for
+/// `.txt` for a number, a colour or a text, `.wav`, `.flac`, `.safetensors` or `.bin` for
 /// bytes (as [`write_output`] names them). A link there is removed, not
 /// what it leads to.
 fn clear_outputs(folder: &Path, outs: &[oj_core::PortSpec]) {
@@ -762,7 +806,7 @@ fn clear_outputs(folder: &Path, outs: &[oj_core::PortSpec]) {
         let endings: &[&str] = match port.ty.as_str() {
             "picture" => &["png"],
             "number" | "colour" | "text" => &["txt"],
-            _ => &["wav", "flac", "bin"],
+            _ => &["wav", "flac", "safetensors", "bin"],
         };
         for ending in endings {
             let file = folder.join(format!("{}.{ending}", port.name));

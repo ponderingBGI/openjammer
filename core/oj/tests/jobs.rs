@@ -4636,3 +4636,339 @@ fn limits_take_minutes_and_hours_and_the_worker_waits_for_its_own_deadline() {
         .unwrap()
         .contains("made"));
 }
+
+// All the fixtures have real tensor extents and a recognisable payload.
+// JSON order is independent of data order.
+fn safetensors(header: &str, size: usize) -> Vec<u8> {
+    let n = header.len().next_multiple_of(8);
+    let mut bytes = (n as u64).to_le_bytes().to_vec();
+    bytes.extend_from_slice(header.as_bytes());
+    bytes.resize(8 + n, b' ');
+    bytes.extend((0..size).map(|i| i as u8));
+    bytes
+}
+
+fn lora_file(down: &str, up: &str, metadata: Option<serde_json::Value>) -> Vec<u8> {
+    let mut header = serde_json::json!({
+        (format!("block.{down}")): {"dtype":"BF16","shape":[2,6],"data_offsets":[12,36]},
+        (format!("block.{up}")): {"dtype":"BF16","shape":[3,2],"data_offsets":[0,12]},
+        "block.alpha": {"dtype":"F32","shape":[],"data_offsets":[36,40]}
+    });
+    if let Some(metadata) = metadata {
+        header["__metadata__"] = metadata;
+    }
+    safetensors(&header.to_string(), 40)
+}
+
+fn read_lora(place: &Place, bytes: &[u8], valid: bool) -> [String; 5] {
+    std::fs::write(place.dir.join("x.safetensors"), bytes).unwrap();
+    let made = place.oj(&[
+        "make",
+        "lora.read",
+        "file=@x.safetensors",
+        "--out",
+        "d",
+        "--json",
+    ]);
+    assert!(made.ok, "{}{}", made.out, made.err);
+    let report: serde_json::Value = serde_json::from_str(made.out.lines().last().unwrap()).unwrap();
+    assert_eq!(report["status"], "done", "{report}");
+    assert_eq!(report["jobs"][0]["worker"], false);
+    let text = ["base", "trigger", "rank", "licence", "said"]
+        .map(|key| std::fs::read_to_string(place.dir.join(format!("d/{key}.txt"))).unwrap());
+    assert_eq!(report["jobs"][0]["said"], text[4]);
+    let out = place.dir.join("d/lora.safetensors");
+    assert!(!place.dir.join("d/lora.bin").exists());
+    if valid {
+        assert_eq!(report["outputs"][0]["port"], "lora", "{report}");
+        assert_eq!(report["outputs"][0]["type"], "model.lora");
+        assert_eq!(std::fs::read(out).unwrap(), bytes);
+    } else {
+        assert!(!out.exists(), "{report}");
+        assert_eq!(report["outputs"].as_array().unwrap().len(), 5);
+        assert_eq!(text[4].lines().count(), 1, "{report}");
+        assert_eq!(text[2], "0\n");
+    }
+    text
+}
+
+#[test]
+fn lora_read_keeps_the_file_and_prefers_modelspec_to_training_metadata() {
+    let place = Place::new("model-spec");
+    let bytes = lora_file(
+        "lora_A.weight",
+        "lora_B.weight",
+        Some(serde_json::json!({
+            "modelspec.architecture": "flux-1-dev/lora",
+            "modelspec.title": "Waves",
+            "modelspec.trigger_phrase": "sea \"glass\" 🌊",
+            "modelspec.license": "Example licence",
+            "ss_base_model_version": "sdxl_base_v1-0",
+            "ss_trigger_word": "other",
+            "license": "another"
+        })),
+    );
+    let [base, trigger, rank, licence, said] = read_lora(&place, &bytes, true);
+    assert_eq!(base, "flux-1-dev");
+    assert_eq!(trigger, "sea \"glass\" 🌊");
+    assert_eq!(rank, "2\n");
+    assert_eq!(licence, "Example licence");
+    assert!(
+        said.starts_with("LoRA for flux-1-dev, rank 2, 1 layer, "),
+        "{said}"
+    );
+    assert!(
+        said.contains(" MB\n") && said.contains(&trigger) && said.contains(&licence),
+        "{said}"
+    );
+}
+
+#[test]
+fn lora_read_uses_kohya_names_and_the_largest_down_rank_including_convolutions() {
+    let place = Place::new("kohya");
+    let file = safetensors(
+        r#"{
+        "__metadata__":{"ss_base_model_version":"flux1","ss_sd_model_name":"flux1-schnell.safetensors",
+            "ss_network_dim":"64","ss_tag_frequency":"{\"set\":{\"cloud\":42}}"},
+        "lora_unet_a.lora_down.weight":{"dtype":"F16","shape":[1,4],"data_offsets":[0,8]},
+        "lora_unet_a.lora_up.weight":{"dtype":"F16","shape":[4,1],"data_offsets":[8,16]},
+        "lora_unet_b.lora_down.weight":{"shape":[3,4,1,1],"dtype":"F16","data_offsets":[16,40]},
+        "lora_unet_b.lora_up.weight":{"dtype":"F16","shape":[5,3,1,1],"data_offsets":[40,70]}
+    }"#,
+        70,
+    );
+    let [base, trigger, rank, licence, said] = read_lora(&place, &file, true);
+    assert_eq!(base, "flux-1-schnell");
+    assert!(trigger.is_empty() && licence.is_empty());
+    assert_eq!(rank, "3\n");
+    assert!(
+        said.contains("2 layers") && said.contains("rank varies"),
+        "{said}"
+    );
+}
+
+#[test]
+fn lora_read_does_not_invent_a_base_trigger_or_licence() {
+    let place = Place::new("lora-unknown");
+    for metadata in [
+        None,
+        Some(serde_json::json!({
+            "modelspec.title":"flux-1-dev", "ss_base_model_version":"flux.1",
+            "ss_sd_model_name":"my-flux1-dev-mix.safetensors", "ss_output_name":"cat"
+        })),
+    ] {
+        let file = lora_file("lora.down.weight", "lora.up.weight", metadata);
+        let [base, trigger, rank, licence, said] = read_lora(&place, &file, true);
+        assert_eq!(base, "unknown");
+        assert_eq!(rank, "2\n");
+        assert!(trigger.is_empty() && licence.is_empty());
+        assert!(said.contains("licence of the base not stated"), "{said}");
+    }
+}
+
+#[test]
+fn lora_read_understands_toolkit_diffusers_and_lycoris() {
+    let place = Place::new("toolkit");
+    let toolkit = lora_file(
+        "lora_A.default.weight",
+        "lora_B.default.weight",
+        Some(serde_json::json!({
+            "ss_base_model_version":"flux2_klein_4b",
+            "ss_tag_frequency": r#"{"1_pear":{"pear":1}}"#,
+            "software": r#"{"name":"ai-toolkit"}"#
+        })),
+    );
+    let [base, trigger, ..] = read_lora(&place, &toolkit, true);
+    assert_eq!(base, "flux-2-klein-4b");
+    assert_eq!(trigger, "pear");
+    let peft = lora_file(
+        "lora_A",
+        "lora_B",
+        Some(serde_json::json!({
+            "format":"pt",
+            "lora_adapter_metadata": r#"{"unet.r":2,"target_modules":["a","b"],"transformer.base_model_name_or_path":"Qwen/Qwen-Image"}"#
+        })),
+    );
+    assert_eq!(read_lora(&place, &peft, true)[0], "qwen-image");
+    let lokr = lora_file("lokr_w1", "lokr_w2", None);
+    let [_, _, rank, _, said] = read_lora(&place, &lokr, true);
+    assert_eq!(rank, "0\n");
+    assert!(said.contains("LoKr"), "{said}");
+}
+
+#[test]
+fn lora_read_handles_split_factors_and_preserves_metadata_text() {
+    let place = Place::new("split");
+    let file = safetensors(
+        r#"{
+        "__metadata__":{"modelspec.trigger_phrase":"wave \uD83C\uDF0A",
+          "modelspec.license":"one\ntwo","ss_base_model_version":"sdxl_base_v1-0"},
+        "one.lokr_w1":{"dtype":"F32","shape":[3,3],"data_offsets":[0,36]},
+        "one.lokr_w2_a":{"dtype":"F32","shape":[5,2],"data_offsets":[36,76]},
+        "one.lokr_w2_b":{"dtype":"F32","shape":[2,4],"data_offsets":[76,108]},
+        "two.hada_w1_a":{"dtype":"F16","shape":[5,2],"data_offsets":[108,128]},
+        "two.hada_w1_b":{"dtype":"F16","shape":[2,4],"data_offsets":[128,144]},
+        "two.hada_w2_a":{"dtype":"F16","shape":[5,2],"data_offsets":[144,164]},
+        "two.hada_w2_b":{"dtype":"F16","shape":[2,4],"data_offsets":[164,180]},
+        "three.to_q_lora.down.weight":{"dtype":"F16","shape":[6,2],"data_offsets":[180,204]},
+        "three.to_q_lora.up.weight":{"dtype":"F16","shape":[8,6],"data_offsets":[204,300]}
+    }"#,
+        300,
+    );
+    let [base, trigger, rank, licence, said] = read_lora(&place, &file, true);
+    assert_eq!(base, "sdxl");
+    assert_eq!(trigger, "wave 🌊");
+    assert_eq!(licence, "one\ntwo");
+    assert_eq!(rank, "2\n");
+    assert!(
+        said.contains("3 layers") && !said.contains("varies"),
+        "{said}"
+    );
+    assert_eq!(said.lines().last(), Some("licence one"));
+}
+
+#[test]
+fn lora_read_rejects_bad_files_with_a_reason_and_clears_earlier_weights() {
+    let place = Place::new("bad-lora");
+    place.write("d/lora.safetensors", "earlier");
+    let layer = lora_file("lora_A.weight", "lora_B.weight", None);
+    let bad = |bytes: &[u8], reason: &str| {
+        let said = &read_lora(&place, bytes, false)[4];
+        assert!(said.contains(reason), "expected {reason:?} in {said:?}");
+    };
+    bad(&layer[..7], "8 bytes");
+    bad(&[], "give file");
+    bad(&[0; 8], "JSON object");
+    bad(&layer[..20], "header length runs past");
+    bad(&100_000_001u64.to_le_bytes(), "100 MB");
+    bad(&layer[..layer.len() - 1], "past the end");
+    bad(&safetensors("{invalid}", 0), "invalid JSON");
+    bad(&safetensors("{} other", 0), "extra bytes");
+    let mut non_utf8 = layer.clone();
+    non_utf8[10] = 0xff;
+    bad(&non_utf8, "UTF-8");
+    bad(
+        &safetensors(r#"{"__metadata__":{"x":3}}"#, 0),
+        "__metadata__",
+    );
+    bad(
+        &safetensors(r#"{"__metadata__":{"x":"\uD800"}}"#, 0),
+        "__metadata__",
+    );
+    bad(
+        &safetensors(r#"{"__metadata__":{"x":"a","\u0078":"b"}}"#, 0),
+        "duplicate key",
+    );
+    let model = lora_file("to_q.weight", "to_v.weight", None);
+    bad(&model, "not a LoRA");
+    bad(&lora_file("notlora.down", "notlora.up", None), "not a LoRA");
+    let header = std::str::from_utf8(&layer[8..layer.len() - 40]).unwrap();
+    for (was, now, reason) in [
+        ("[12,36]", "[11,35]", "overlap"),
+        ("[12,36]", "[13,37]", "gap"),
+        ("[12,36]", "[36,12]", "end before"),
+        ("[12,36]", "[12,35]", "dtype and shape"),
+        ("[36,40]", "[36,44]", "past the end"),
+        ("F32", "not-a-type", "dtype"),
+        ("F32", "F4", "whole number of bytes"),
+        ("[2,6]", "[-2,6]", "shape"),
+        ("[2,6]", "[12]", "two non-empty dimensions"),
+        ("[2,6]", "[18446744073709551615,2]", "overflows"),
+        ("[2,6]", "[18446744073709551615,0]", "overflows"),
+        ("block.lora_B", "another.lora_B", "incomplete"),
+        ("block.lora_B", "block.lora_up", "incomplete"),
+        ("lora_B.weight", "lora_B.default.weight", "incomplete"),
+        ("block.lora_B", r#"block.lora_\u0041"#, "duplicate tensor"),
+    ] {
+        assert!(header.contains(was));
+        bad(&safetensors(&header.replace(was, now), 40), reason);
+    }
+    bad(&safetensors(header, 41), "unused bytes");
+}
+
+#[test]
+fn make_sniffs_safetensors_on_plain_bytes_and_clears_the_previous_ending() {
+    let place = Place::new("sniff");
+    place.write(
+        "kinds/test.copy/kind.oj",
+        "kind test.copy\nin data value bytes\nout data value bytes\n",
+    );
+    place.write(
+        "kinds/test.copy/kind.rs",
+        "pub struct State;\npub fn process(_: &mut State, p: &Ports) {
+        let bytes = p.bytes(IN_DATA);
+        p.new_bytes(OUT_DATA, bytes.len()).copy_from_slice(bytes);
+    }",
+    );
+    place.write("kinds/test.copy/README.md", "Just the bytes.");
+    let model = lora_file("to_q.weight", "to_v.weight", None);
+    for (bytes, ext) in [
+        (model.as_slice(), "safetensors"),
+        (&model[..model.len() - 1], "bin"),
+        (b"RIFF1234WAVE", "wav"),
+        (b"fLaC", "flac"),
+    ] {
+        std::fs::write(place.dir.join("anything"), bytes).unwrap();
+        let made = place.oj(&["make", "test.copy", "data=@anything", "--out", "d"]);
+        assert!(made.ok, "{}{}", made.out, made.err);
+        assert_eq!(
+            std::fs::read(place.dir.join(format!("d/data.{ext}"))).unwrap(),
+            bytes
+        );
+        assert_eq!(std::fs::read_dir(place.dir.join("d")).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn only_a_model_lora_input_takes_the_wire_and_only_file_takes_a_blob() {
+    let place = Place::new("lora-wire");
+    place.write(
+        "kinds/test.use/kind.oj",
+        "kind test.use\nin weights value model.lora\nout said value text\n",
+    );
+    place.write(
+        "kinds/test.use/kind.rs",
+        r#"pub struct State;
+        pub fn process(_: &mut State, p: &Ports) {
+            p.write(OUT_SAID, format_args!("{} bytes", p.bytes(IN_WEIGHTS).len()));
+        }"#,
+    );
+    place.write("kinds/test.use/README.md", "Read a LoRA.");
+    let patch = place.write(
+        "song.oj",
+        "node r lora.read\nnode use test.use\nnode say ctl.print\n\
+        wire r.lora -> use.weights\nwire use.said -> say.text\n",
+    );
+    let checked = place.oj(&["check", &patch]);
+    assert!(checked.ok, "{}", checked.err);
+    let bytes = lora_file("lora_A.weight", "lora_B.weight", None);
+    std::fs::write(place.dir.join("x.safetensors"), &bytes).unwrap();
+    let added = place.oj(&["blob", "add", &patch, "x.safetensors", "r.file"]);
+    assert!(added.ok, "{}", added.err);
+    let rendered = place.oj(&["render", &patch, "--seconds", "0.1"]);
+    assert!(
+        rendered.ok
+            && rendered
+                .out
+                .contains(&format!("say: {} bytes", bytes.len())),
+        "{}{}",
+        rendered.out,
+        rendered.err
+    );
+    let wrong = place.write(
+        "wrong.oj",
+        "node a lora.read\nnode b lora.read\nwire a.lora -> b.file\n",
+    );
+    let refused = place.oj(&["check", &wrong]);
+    assert!(!refused.ok && refused.err.contains("the output carries 'model.lora' and the input takes 'bytes' (put a converter node between them)"), "{}", refused.err);
+    let direct = place.write(
+        "direct.oj",
+        &format!("node use test.use weights=blob:{}\n", "0".repeat(64)),
+    );
+    let refused = place.oj(&["check", &direct]);
+    assert!(
+        !refused.ok && refused.err.contains("model.lora"),
+        "{}",
+        refused.err
+    );
+}
