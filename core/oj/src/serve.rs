@@ -1160,12 +1160,18 @@ struct Service {
 
 /// What clients were last told of a running job's progress.
 struct JobTold {
-    at: Instant,
-    amount: f32,
+    progress: crate::worker::Updates<f32>,
     word: Option<String>,
-    /// A change not told yet, because the last was told less than
-    /// [`JOB_PROGRESS`] ago.
-    due: bool,
+}
+
+/// How a preview is named in a job's news and in the answer to `jobs`.
+fn preview_name(picture: &crate::worker::Preview) -> String {
+    format!(
+        "{}x{} {}",
+        picture.width,
+        picture.height,
+        crate::hash::hex(picture.hash())
+    )
 }
 
 /// How often clients are told how far a job is, at most, for each job.
@@ -1363,7 +1369,7 @@ pub fn serve(
     sandbox.keep_news = true;
     let mut player = Player::with_sandbox(program, &loaded.library, sample_rate, sandbox)
         .map_err(|e| vec![e])?;
-    player.sandbox.results.dir = crate::results_dir();
+    player.sandbox.results.open(false);
     // A node's earlier results lie beside the patch: going back to one is
     // answered from there when the shared folder does not hold it.
     player.sandbox.results.history = Some(crate::history::dir(path));
@@ -5750,13 +5756,20 @@ impl Service {
             },
             ["jobs"] => {
                 let sandbox = &self.player.sandbox;
-                let mut lines: Vec<String> = (sandbox.jobs_running().into_iter())
-                    .map(|(node, running)| match running {
-                        Some((amount, Some(word))) => format!("running {node} {amount:.3} {word}"),
-                        Some((amount, None)) => format!("running {node} {amount:.3}"),
-                        None => format!("waiting {node}"),
-                    })
-                    .collect();
+                let mut lines = Vec::new();
+                for (node, running) in sandbox.jobs_running() {
+                    let Some((amount, word)) = running else {
+                        lines.push(format!("waiting {node}"));
+                        continue;
+                    };
+                    lines.push(match word {
+                        Some(word) => format!("running {node} {amount:.3} {word}"),
+                        None => format!("running {node} {amount:.3}"),
+                    });
+                    if let Some(picture) = sandbox.previews.get(&node) {
+                        lines.push(format!("preview {node} {}", preview_name(picture)));
+                    }
+                }
                 let lacking = sandbox.jobs_lacking().into_iter();
                 lines.extend(lacking.map(|node| format!("waiting {node} missing")));
                 let held = sandbox.jobs_held().into_iter();
@@ -7307,28 +7320,30 @@ impl Service {
                     self.job_told.insert(
                         node.clone(),
                         JobTold {
-                            at: now,
-                            amount: 0.0,
+                            progress: crate::worker::Updates::new(now + JOB_PROGRESS),
                             word: None,
-                            due: false,
                         },
                     );
                     self.tell_all(&format!("job {node} started"));
                 }
                 JobNews::Progress { node, amount, word } => {
                     let told = self.job_told.entry(node.clone()).or_insert(JobTold {
-                        at: now - JOB_PROGRESS,
-                        amount: 0.0,
+                        progress: crate::worker::Updates::new(now),
                         word: None,
-                        due: false,
                     });
-                    let new_word = told.word != word;
-                    told.amount = amount;
-                    told.word = word;
-                    told.due = true;
+                    told.progress.pending = Some(amount);
                     // A new word is told at once; a number alone waits its turn.
-                    if new_word {
-                        told.at = now - JOB_PROGRESS;
+                    if told.word != word {
+                        told.word = word;
+                        told.progress.next = now;
+                    }
+                }
+                JobNews::Preview { node, picture } => {
+                    // An edit can remove the node between blocks, before
+                    // its queued news reaches the clients.
+                    let latest = self.player.sandbox.previews.get(&node);
+                    if latest.is_some_and(|p| oj_core::Blob::ptr_eq(&p.bytes, &picture.bytes)) {
+                        self.tell_all(&format!("job {node} preview {}", preview_name(&picture)));
                     }
                 }
                 JobNews::Finished(record) => {
@@ -7366,14 +7381,12 @@ impl Service {
             }
         }
         let due: Vec<String> = (self.job_told.iter_mut())
-            .filter(|(_, told)| told.due && now.duration_since(told.at) >= JOB_PROGRESS)
-            .map(|(node, told)| {
-                told.due = false;
-                told.at = now;
-                match &told.word {
-                    Some(word) => format!("job {node} progress {:.3} {word}", told.amount),
-                    None => format!("job {node} progress {:.3}", told.amount),
-                }
+            .filter_map(|(node, told)| {
+                let amount = told.progress.take(now, JOB_PROGRESS)?;
+                Some(match &told.word {
+                    Some(word) => format!("job {node} progress {amount:.3} {word}"),
+                    None => format!("job {node} progress {amount:.3}"),
+                })
             })
             .collect();
         for line in due {
@@ -7601,32 +7614,29 @@ impl Service {
             Some(Ok(most)) if (1..=1024).contains(&most) => most,
             Some(_) => return Err(vec!["the longest side is a number from 1 to 1024".into()]),
         };
-        // A picture a result of this patch holds, by its hash (`results`).
+        // A picture a job showed or a result of this patch holds, by hash.
         let hash = crate::hash::parse_hex(port);
-        if let Some(hash) = hash {
+        let previews = &self.player.sandbox.previews;
+        let preview = hash.and_then(|hash| previews.values().find(|p| p.hash() == &hash));
+        let result = hash.filter(|_| preview.is_none());
+        let picture = if let Some(hash) = result {
             if let Some(said) = self.thumbs.borrow().get(&(hash, most)) {
                 // Only while a result still names it.
                 if self.history.names(&hash) {
                     return Ok(said.clone());
                 }
             }
-        }
-        let earlier = match hash {
-            Some(hash) => Some(self.history.file(&hash).map_err(|e| vec![e])?),
-            None => None,
-        };
-        let now = match &earlier {
-            Some(_) => None,
-            None => {
-                let (slot, ty) = self.output(port)?;
-                if ty != "picture" {
-                    return Err(vec![format!("{port} has the type '{ty}', not picture")]);
-                }
-                self.player.engine().blob(slot).cloned()
+            Some(self.history.file(&hash).map_err(|e| vec![e])?)
+        } else if let Some(preview) = preview {
+            Some(preview.bytes.clone())
+        } else {
+            let (slot, ty) = self.output(port)?;
+            if ty != "picture" {
+                return Err(vec![format!("{port} has the type '{ty}', not picture")]);
             }
+            self.player.engine().blob(slot).cloned()
         };
-        let blob = earlier.as_ref().or(now.as_ref());
-        let blob = blob.map(|b| &b[..]).unwrap_or_default();
+        let blob = picture.as_deref().unwrap_or_default();
         let (width, height) = crate::sandbox::picture_size(blob)
             .ok_or_else(|| vec![format!("{port} does not hold a picture that can be shown")])?;
         if width == 0 || height == 0 {
@@ -7643,7 +7653,7 @@ impl Service {
             }
         }
         let said = format!("pixels {port} {wide}x{high} {}", crate::ws::base64(&small));
-        if let Some(hash) = hash.filter(|_| most <= THUMB_SIDE) {
+        if let Some(hash) = result.filter(|_| most <= THUMB_SIDE) {
             let mut thumbs = self.thumbs.borrow_mut();
             if thumbs.len() >= THUMBS {
                 thumbs.clear();

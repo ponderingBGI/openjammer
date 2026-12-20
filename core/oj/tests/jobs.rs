@@ -3747,3 +3747,892 @@ fn picture_jobs_explain_missing_inputs_and_unknown_choices() {
         assert!(!place.dir.join("out/mask.png").exists());
     }
 }
+
+/// Four steps. Each is saved before the worker says how far it got. A
+/// failure at step k can happen only once for the same inputs. A test can
+/// hold the first step until it puts a file called "go" beside the counter.
+const STEPS: &str = "kind test.steps\nclock job\nworker python3 -B -E -s steps.py\n\
+resume\nlimit time 6h\n\
+in fail value default=0\nin take value default=1\nin mode value text\n\
+out start value\nout made value\n";
+
+const STEP_WORKER: &str = r#"import os, pathlib, struct, sys, time
+src, dst = sys.stdin.buffer, sys.stdout.buffer
+def say(line):
+    dst.write(line + b"\n")
+    dst.flush()
+def preview(red, w=2, h=1):
+    pic = struct.pack("<IIII", w, h, 1, 0) + bytes([red, 0, 0, 255]) * (w * h)
+    say(b"preview picture %d\n" % len(pic) + pic)
+def number(port, n):
+    body = str(n).encode()
+    say(b"out %s number %d\n" % (port, len(body)) + body)
+
+assert src.readline() == b"run\n"
+name, size = src.readline().split()
+assert name == b"work"
+work = pathlib.Path(src.read(int(size)).decode("utf-8"))
+assert src.read(1) == b"\n" and work.is_absolute() and work.is_dir()
+assert len(work.name) == 64 and work.name == ("%064x" % int(work.name, 16))
+inputs = {}
+while True:
+    line = src.readline()
+    if line == b"end\n":
+        break
+    name, port, ty, size = line.split()
+    assert name == b"in"
+    inputs[port.decode()] = src.read(int(size)).decode()
+    assert src.read(1) == b"\n"
+take, fail, mode = int(inputs["take"]), int(inputs["fail"]), inputs["mode"]
+counter = work / "step"
+start = int(counter.read_text()) if counter.exists() else 0
+if mode == "scratch":
+    assert pathlib.Path(os.environ["TMPDIR"]) in work.parents
+if mode.startswith("sibling-"):
+    assert os.environ["OJ_CONFINED"] == "yes"
+    try:
+        (work.parent / mode[8:] / "step").write_text("changed")
+    except PermissionError:
+        pass
+    else:
+        say(b"fail the worker could write another key")
+        sys.exit()
+for step in range(start + 1, 5):
+    counter.write_text(str(step))
+    say(b"progress %.2f working" % (step / 4))
+    if step == start + 1:
+        if mode == "burst":
+            for red in range(1, 21):
+                preview(red)
+                time.sleep(.01)
+        elif mode == "wide":
+            preview(1, 1025)
+        elif mode != "quiet":
+            preview(take)
+        if mode in ("hold", "burst") and not start:
+            while not (work / "go").exists():
+                time.sleep(.01)
+    if step == fail:
+        say(b"fail stopped at step %d" % step)
+        sys.exit()
+number(b"start", start)
+number(b"made", take)
+say(b"done")
+"#;
+
+fn steps(name: &str) -> Place {
+    let place = Place::new(name);
+    place.write("kinds/test.steps/kind.oj", STEPS);
+    place.write("kinds/test.steps/steps.py", STEP_WORKER);
+    place.write(
+        "kinds/test.steps/README.md",
+        "A worker that saves each step.\n",
+    );
+    let grant = place.oj(&["grant", "test.steps"]);
+    assert!(
+        grant.ok && grant.out.contains("resume"),
+        "{} {}",
+        grant.out,
+        grant.err
+    );
+    place
+}
+
+/// The folders alone: each lies beside the lock that keeps one program in it.
+fn work_folders(place: &Place) -> Vec<PathBuf> {
+    std::fs::read_dir(place.dir.join("store/work"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_none())
+        .collect()
+}
+
+#[test]
+fn a_job_resumes_in_another_run_and_keeps_only_its_result_once_done() {
+    use std::os::unix::fs::MetadataExt;
+    let place = steps("resume");
+    let shown = place.oj(&["grant", "test.steps", "--show", "--json"]);
+    assert_eq!(field(&shown.out, "resume"), "true");
+    let kinds = place.oj(&["kinds", "--json"]);
+    assert!(kinds.ok, "{}", kinds.err);
+    let facts = kinds
+        .out
+        .lines()
+        .find(|line| line.contains(r#""id":"test.steps""#))
+        .unwrap();
+    assert_eq!(field(facts, "resume"), "true");
+    assert_eq!(field(facts, "time"), "21600");
+
+    let plan = || place.oj(&["make", "test.steps", "fail=2", "--plan", "--json"]);
+    let before = plan();
+    assert_eq!(field(&before.out, "resume"), "true");
+    assert!(!before.out.contains(r#""resumes":true"#));
+    assert!(!place.dir.join("store/work").exists());
+
+    let make = || place.oj(&["make", "test.steps", "fail=2", "--out", "out", "--json"]);
+    let failed = make();
+    assert_eq!(failed.code, Some(1), "{} {}", failed.out, failed.err);
+    assert!(failed.out.contains("stopped at step 2"), "{}", failed.out);
+    let folders = work_folders(&place);
+    assert_eq!(folders.len(), 1);
+    let work = &folders[0];
+    let meta = std::fs::symlink_metadata(work).unwrap();
+    assert_eq!(meta.uid(), rustix::process::getuid().as_raw());
+    assert_eq!(meta.mode() & 0o777, 0o700);
+    assert_eq!(std::fs::read_to_string(work.join("step")).unwrap(), "2");
+    let key = work.file_name().unwrap();
+    let result = place.dir.join("store").join(key);
+    assert!(!result.exists());
+    assert!(plan().out.contains(r#""resumes":true"#));
+    let human = place.oj(&["make", "test.steps", "fail=2", "--plan"]);
+    assert!(
+        human.out.contains("resumes from earlier work"),
+        "{}",
+        human.out
+    );
+    // The take and sample rate are both part of the key.
+    for change in [&["take=2"][..], &["--rate", "44100"][..]] {
+        let mut args = vec!["make", "test.steps", "fail=2", "--plan", "--json"];
+        args.extend(change);
+        let other = place.oj(&args);
+        assert!(
+            other.ok && !other.out.contains(r#""resumes":true"#),
+            "{} {}",
+            other.out,
+            other.err
+        );
+    }
+    let preview = place.dir.join("out/preview.png");
+    let event = failed
+        .out
+        .lines()
+        .find(|l| l.contains(r#""event":"preview""#))
+        .unwrap();
+    assert_eq!(field(event, "node"), "make");
+    assert_eq!(Path::new(field(event, "file")), preview);
+    assert_eq!((field(event, "width"), field(event, "height")), ("2", "1"));
+    assert_eq!(
+        oj::png::read(&std::fs::read(&preview).unwrap()).unwrap().2[0],
+        1
+    );
+    std::fs::create_dir(work.join("checkpoints")).unwrap();
+    std::fs::write(work.join("checkpoints/part"), "saved").unwrap();
+    let again = make();
+    assert!(again.ok, "{} {}", again.out, again.err);
+    assert_eq!(
+        std::fs::read_to_string(place.dir.join("out/start.txt")).unwrap(),
+        "2\n"
+    );
+    assert!(result.is_file() && !work.exists());
+    assert!(!preview.exists());
+    assert_eq!(field(&plan().out, "kept"), "true");
+
+    // A hit clears an earlier preview too. It has no work folder to open.
+    place.write("out/preview.png", "old");
+    std::fs::remove_dir_all(place.dir.join("store/work")).unwrap();
+    let kept = make();
+    assert!(
+        kept.ok && kept.out.contains(r#""status":"kept""#),
+        "{}",
+        kept.out
+    );
+    assert!(!kept.out.contains(r#""event":"preview""#));
+    assert!(!place.dir.join("store/work").exists() && !preview.exists());
+}
+
+#[test]
+fn the_last_checkpoint_survives_a_result_that_cannot_be_kept() {
+    let place = steps("resume-unwritten");
+    let make = || place.oj(&["make", "test.steps", "fail=1", "--out", "out", "--json"]);
+    let failed = make();
+    assert!(failed.out.contains("stopped at step 1"), "{}", failed.out);
+    let work = work_folders(&place).pop().unwrap();
+    // A plan knows the key even before the kind is allowed to run again.
+    assert!(place.oj(&["grant", "--revoke", "test.steps"]).ok);
+    let plan = place.oj(&["make", "test.steps", "fail=1", "--plan", "--json"]);
+    assert_eq!(field(&plan.out, "resumes"), "true");
+    assert!(place.oj(&["grant", "test.steps"]).ok);
+
+    // The result cannot be moved into place over a directory. The job
+    // still succeeds, but a later engine must be able to finish from 4.
+    let result = place.dir.join("store").join(work.file_name().unwrap());
+    std::fs::create_dir(&result).unwrap();
+    let done = make();
+    assert!(done.ok, "{} {}", done.out, done.err);
+    assert_eq!(std::fs::read_to_string(work.join("step")).unwrap(), "4");
+    assert!(!place.dir.join("out/preview.png").exists());
+    std::fs::remove_dir(&result).unwrap();
+    let again = make();
+    assert!(again.ok, "{} {}", again.out, again.err);
+    assert_eq!(
+        std::fs::read_to_string(place.dir.join("out/start.txt")).unwrap(),
+        "4\n"
+    );
+    assert!(result.is_file() && !work.exists());
+}
+
+fn step_news(patch: &str, commands: &[&str], last: &str) -> String {
+    let (said, got) = say_within(patch, commands, last, 12);
+    assert!(got, "waiting for {last} after {commands:?}: {said}");
+    said
+}
+
+/// The hash names all the worker's bytes, while pixels gives just RGBA.
+fn sample(red: u8) -> String {
+    let mut bytes: Vec<_> = [2u32, 1, 1, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    bytes.extend([red, 0, 0, 255].repeat(2));
+    sha256_hex(&bytes)
+}
+
+#[test]
+fn served_previews_follow_the_job_without_becoming_outputs_or_results() {
+    let place = steps("previews");
+    let patch = place.write("s.oj", "node gen test.steps mode=\"quiet\" take=7\n");
+    let serving = Serving::start(&place, &patch);
+    let tell = |line: &str| serving.tell(&place, line);
+    step_news(&patch, &["make gen"], "job gen done ran");
+    until("the earlier result", || {
+        takes_of(&serving, &place, "gen") == 1
+    });
+    let hash = sample(20);
+    let preview = format!("job gen preview 2x1 {hash}");
+    let started = Instant::now();
+    let said = step_news(
+        &patch,
+        &["set gen.mode \"burst\"", "set gen.take 8", "make gen"],
+        &preview,
+    );
+    // All twenty were sent within 0.2 s, then nothing. The newest is
+    // passed on a second after the first, without another line to wake it.
+    assert!(started.elapsed() >= Duration::from_secs(1), "{said}");
+    assert_eq!(count(&said, "job gen preview "), 2, "{said}");
+    assert!(
+        said.contains(&format!("job gen preview 2x1 {}", sample(1))),
+        "{said}"
+    );
+    assert!(said.contains("job gen progress 0.250 working"), "{said}");
+    let jobs = tell("jobs").out;
+    assert!(
+        jobs.contains(&format!(
+            "running gen 0.250 working\npreview gen 2x1 {hash}\n"
+        )),
+        "{jobs}"
+    );
+    let pixels = format!("pixels {hash}");
+    let rgba = [20, 0, 0, 255];
+    assert!(tell(&pixels)
+        .out
+        .contains(&format!("{pixels} 2x1 {}", oj::ws::base64(&rgba.repeat(2)))));
+    assert!(tell(&format!("{pixels} 1"))
+        .out
+        .contains(&format!("{pixels} 1x1 {}", oj::ws::base64(&rgba))));
+    assert!(!tell(&format!("pixels {}", sample(1))).ok);
+    assert!(!tell(&format!("results keep {hash}")).ok);
+    let values = say_all(
+        &patch,
+        &["watch gen.made", "watch gen.busy", "watch gen.progress"],
+    );
+    for line in [
+        "value gen.made 7",
+        "value gen.busy 1",
+        "value gen.progress 0.25",
+    ] {
+        assert!(
+            values.lines().any(|l| l == line),
+            "{line} missing: {values}"
+        );
+    }
+    assert_eq!(takes_of(&serving, &place, "gen"), 1);
+    let work = work_folders(&place).pop().unwrap();
+    std::fs::write(work.join("go"), "").unwrap();
+    until("the new result", || {
+        takes_of(&serving, &place, "gen") == 2 && !work.exists()
+    });
+    assert!(tell("watch gen.made").out.contains("value gen.made 8"));
+    assert!(!tell("jobs").out.contains("preview"));
+    assert!(tell(&pixels).ok);
+    assert!(!tell("results gen").out.contains(&hash));
+    for dir in ["store", "s.oj.results", "s.oj.blobs"] {
+        assert!(!place.dir.join(dir).join(&hash).exists());
+    }
+    // Replacing the job clears the old hash. Stopping it leaves the new
+    // preview available, even if a client asked for it before the stop.
+    step_news(
+        &patch,
+        &["set gen.mode \"hold\"", "set gen.take 9", "make gen"],
+        "job gen preview",
+    );
+    assert!(!tell(&pixels).ok);
+    let other = format!("pixels {}", sample(9));
+    assert!(tell(&other).ok && tell("cancel gen").ok);
+    assert!(tell(&other).ok);
+    assert!(tell("del gen").ok);
+    assert!(!tell(&other).ok);
+}
+
+#[test]
+fn the_next_press_resumes_after_failure_cancel_a_newer_press_or_the_node_going() {
+    let place = steps("press-resume");
+    let patch = place.write("s.oj", "node gen test.steps fail=3\n");
+    let serving = Serving::start(&place, &patch);
+    let tell = |line: &str| serving.tell(&place, line);
+    let why = step_news(&patch, &["make gen"], "job gen failed");
+    assert!(why.contains("stopped at step 3"), "{why}");
+    let first = work_folders(&place).pop().unwrap();
+    assert!(tell(&format!("pixels {}", sample(1))).ok);
+    step_news(&patch, &["make gen"], "job gen done ran");
+    assert!(tell("watch gen.start").out.contains("value gen.start 3"));
+    until("finished work removed", || !first.exists());
+
+    step_news(
+        &patch,
+        &["set gen.mode \"hold\"", "set gen.fail 0", "make gen"],
+        "job gen preview",
+    );
+    let cancelled = work_folders(&place).pop().unwrap();
+    assert!(tell("cancel gen").ok);
+    let saved = |dir: &Path| assert_eq!(std::fs::read_to_string(dir.join("step")).unwrap(), "1");
+    saved(&cancelled);
+    step_news(&patch, &["set gen.take 2", "make gen"], "job gen preview");
+    let second = work_folders(&place)
+        .into_iter()
+        .find(|p| *p != cancelled)
+        .unwrap();
+    let said = step_news(&patch, &["set gen.take 3", "make gen"], "job gen preview");
+    assert!(said.contains("job gen stopped"), "{said}");
+    assert_eq!(work_folders(&place).len(), 3);
+    assert!(tell("del gen").ok);
+    for work in work_folders(&place) {
+        saved(&work);
+    }
+    step_news(
+        &patch,
+        &["node gen test.steps mode=\"hold\" take=2", "make gen"],
+        "job gen done ran",
+    );
+    assert!(tell("watch gen.start").out.contains("value gen.start 1"));
+    until("only the finished key went", || !second.exists());
+    saved(&cancelled);
+    step_news(&patch, &["set gen.take 1", "make gen"], "job gen done ran");
+    assert!(tell("watch gen.start").out.contains("value gen.start 1"));
+    until("cancelled work finished", || !cancelled.exists());
+    assert_eq!(work_folders(&place).len(), 1);
+
+    // The engine itself goes away with a job in flight. Another engine
+    // finds the same checkpoint.
+    step_news(&patch, &["set gen.take 4", "make gen"], "job gen preview");
+    drop(serving);
+    assert_eq!(work_folders(&place).len(), 2);
+    let again = Serving::start(&place, &patch);
+    step_news(&patch, &["make gen"], "job gen done ran");
+    assert!(again
+        .tell(&place, "watch gen.start")
+        .out
+        .contains("value gen.start 1"));
+    until("work found by the next engine finished", || {
+        work_folders(&place).len() == 1
+    });
+}
+
+#[test]
+fn only_a_worker_job_can_resume_and_only_once_without_arguments() {
+    for manifest in [
+        "kind t\nresume\n",
+        "kind t\nclock job\nresume\n",
+        "kind t\nworker test\nresume\n",
+        "kind t\nclock job\nworker test\nresume yes\n",
+        "kind t\nclock job\nworker test\nresume\nresume\n",
+    ] {
+        let errors = oj_core::parse_kind(manifest).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].to_string().contains("resume"));
+    }
+}
+
+#[test]
+fn old_work_is_swept_at_start_only_when_every_entry_is_old() {
+    let place = Place::new("sweep-work");
+    let root = place.dir.join("store/work");
+    let now = std::time::SystemTime::now();
+    let age = |path: &Path, days: u64| {
+        let old = now - Duration::from_secs(days * 86400);
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    };
+    let folder = |name: &str, days| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        age(&dir, days);
+        dir
+    };
+    let stale = folder(&"1".repeat(64), 15);
+    std::fs::write(stale.join("step"), "old").unwrap();
+    age(&stale.join("step"), 15);
+    age(&stale, 15);
+    let young = folder(&"2".repeat(64), 13);
+    let updated = folder(&"3".repeat(64), 15);
+    let nested = updated.join("checkpoints");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::write(nested.join("step"), "fresh").unwrap();
+    age(&nested, 15);
+    age(&updated, 15);
+    let other = folder("unrelated", 15);
+    let link = root.join("4".repeat(64));
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+    // A lock goes with its folder: alone and old it is removed, beside
+    // work that is kept it stays.
+    let lock = |name: &str, days| {
+        let file = root.join(format!("{name}.lock"));
+        std::fs::write(&file, "").unwrap();
+        age(&file, days);
+        file
+    };
+    let orphan = lock(&"5".repeat(64), 15);
+    let held = lock(&"2".repeat(64), 15);
+
+    // No press or even a worker is needed to collect old work.
+    let patch = place.write("empty.oj", "");
+    let _serving = Serving::start(&place, &patch);
+    until("the old work is gone", || {
+        !stale.exists() && !orphan.exists()
+    });
+    assert!(young.is_dir() && nested.join("step").is_file());
+    assert!(other.is_dir() && link.is_symlink());
+    assert!(held.is_file());
+}
+
+#[test]
+fn a_work_folder_is_never_opened_through_a_link() {
+    let place = steps("work-links");
+    let run = || place.oj(&["make", "test.steps", "fail=1", "--out", "out", "--json"]);
+    assert!(run().out.contains("stopped at step 1"));
+    let work = work_folders(&place).pop().unwrap();
+    let saved = place.dir.join("elsewhere");
+    std::fs::rename(&work, &saved).unwrap();
+    std::os::unix::fs::symlink(&saved, &work).unwrap();
+    let plan = place.oj(&["make", "test.steps", "fail=1", "--plan", "--json"]);
+    assert!(!plan.out.contains(r#""resumes":true"#));
+    let refused = || {
+        let ran = run();
+        assert!(
+            !ran.ok && ran.out.contains("work folder") && ran.out.contains("link"),
+            "{} {}",
+            ran.out,
+            ran.err
+        );
+        assert_eq!(std::fs::read_to_string(saved.join("step")).unwrap(), "1");
+    };
+    refused();
+    std::fs::remove_file(&work).unwrap();
+    let root = place.dir.join("store/work");
+    std::fs::remove_dir_all(&root).unwrap();
+    std::os::unix::fs::symlink(&saved, &root).unwrap();
+    refused();
+    // The store itself is the person's folder: a link on the way to it is
+    // theirs (a home folder on another disk, /tmp on macOS) and is followed.
+    let real = place.dir.join("real-store");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, place.dir.join("via")).unwrap();
+    let through_store = place
+        .command(&["make", "test.steps", "fail=1", "--out", "out", "--json"])
+        .env("OJ_STORE", "via/")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&through_store.stdout).contains("stopped at step 1"),
+        "{through_store:?}"
+    );
+    let kept: Vec<_> = std::fs::read_dir(real.join("work"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_none())
+        .collect();
+    assert_eq!(kept.len(), 1);
+    let kept = &kept[0];
+    assert!(!kept.is_symlink());
+    assert_eq!(std::fs::read_to_string(kept.join("step")).unwrap(), "1");
+}
+
+#[test]
+fn one_program_at_a_time_works_in_a_jobs_folder() {
+    let place = steps("work-lock");
+    let mut first = place
+        .command(&["make", "test.steps", "mode=hold", "--out", "a", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let work = loop {
+        let found = std::fs::read_dir(place.dir.join("store/work"))
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.join("step").is_file());
+        if let Some(work) = found {
+            break work;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the first run never began"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let second = place.oj(&["make", "test.steps", "mode=hold", "--out", "b", "--json"]);
+    assert!(
+        !second.ok
+            && second
+                .out
+                .contains("an earlier run of this job is still ending"),
+        "{} {}",
+        second.out,
+        second.err
+    );
+    assert_eq!(std::fs::read_to_string(work.join("step")).unwrap(), "1");
+    std::fs::write(work.join("go"), "").unwrap();
+    assert!(first.wait().unwrap().success());
+    // Once the first has ended and its result is kept, the folder and the
+    // hold on it are gone, and the same job is answered from that result.
+    assert!(!work.exists());
+    let again = place.oj(&["make", "test.steps", "mode=hold", "--out", "b", "--json"]);
+    assert!(
+        again.ok && again.out.contains(r#""kept":true"#),
+        "{}",
+        again.out
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_confined_worker_can_write_only_its_own_key() {
+    let place = steps("work-confined");
+    let stopped = place.oj(&["make", "test.steps", "fail=1", "--out", "out"]);
+    assert_eq!(stopped.code, Some(1));
+    let other = work_folders(&place).pop().unwrap();
+    let mode = format!(
+        "mode=sibling-{}",
+        other.file_name().unwrap().to_str().unwrap()
+    );
+    let own = place
+        .command(&["make", "test.steps", &mode, "--out", "out", "--json"])
+        .env("OJ_REQUIRE_SANDBOX", "1")
+        .output()
+        .unwrap();
+    assert!(
+        own.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&own.stdout),
+        String::from_utf8_lossy(&own.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(other.join("step")).unwrap(), "1");
+    assert_eq!(work_folders(&place), [other]);
+}
+
+#[test]
+fn an_empty_store_gives_only_scratch_and_a_relative_store_gives_an_absolute_utf8_path() {
+    let place = steps("work-store");
+    let run = |store: &str| {
+        place
+            .command(&[
+                "make",
+                "test.steps",
+                "fail=1",
+                if store.is_empty() {
+                    "mode=scratch"
+                } else {
+                    "mode=save"
+                },
+                "--out",
+                "out",
+                "--json",
+            ])
+            .env("OJ_STORE", store)
+            .output()
+            .unwrap()
+    };
+    for _ in 0..2 {
+        let tmp = run("");
+        assert!(
+            String::from_utf8_lossy(&tmp.stdout).contains("stopped at step 1"),
+            "{tmp:?}"
+        );
+        assert!(!std::fs::read_dir(&place.dir).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("oj-worker-")));
+    }
+    assert!(!place.dir.join("store").exists());
+    let relative = "earlier études";
+    let failed = run(relative);
+    assert!(
+        String::from_utf8_lossy(&failed.stdout).contains("stopped at step 1"),
+        "{failed:?}"
+    );
+    assert!(place.dir.join(relative).join("work").is_dir());
+    assert!(run(relative).status.success());
+}
+
+#[test]
+fn a_worker_without_resume_gets_the_same_bytes_and_can_send_a_preview_even_to_render() {
+    let place = Place::new("plain-protocol");
+    place.write(
+        "kinds/test.raw/kind.oj",
+        "kind test.raw\nclock job\nworker python3 -B -E -s raw.py\n\
+        in words value text default=\"tea\"\nin gain value default=2.5\n\
+        in take value default=1\nout n value\n",
+    );
+    place.write(
+        "kinds/test.raw/README.md",
+        "The worker checks every byte.\n",
+    );
+    place.write(
+        "kinds/test.raw/raw.py",
+        r#"import struct, sys
+src, dst = sys.stdin.buffer, sys.stdout.buffer
+for take in (1, 2):
+    expected = b"run\nin words text 3\ntea\nin gain number 3\n2.5\nin take number 1\n%d\nend\n" % take
+    got = src.read(len(expected))
+    if not got:
+        break
+    assert got == expected, got
+    pic = struct.pack("<IIII", 1, 1, 1, 0) + b"\x12\x34\x56\xff"
+    dst.write(b"preview picture 20\n" + pic + b"\nout n number 1\n1\ndone\n")
+    dst.flush()
+"#,
+    );
+    assert!(place.oj(&["grant", "test.raw"]).ok);
+    let patch = place.write("r.oj", "node gen test.raw\n");
+    let rendered = place.oj(&["render", &patch, "--seconds", "0.1"]);
+    assert!(
+        rendered.ok && !rendered.out.contains("preview"),
+        "{} {}",
+        rendered.out,
+        rendered.err
+    );
+    assert!(!place.dir.join("preview.png").exists());
+    assert!(!place.dir.join("store/work").exists());
+    // Reusing the same program, each job shows its first preview at once.
+    let made = place
+        .command(&["make", "test.raw", "--out", "out", "--takes", "2", "--json"])
+        .env("OJ_STORE", "")
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let lines = String::from_utf8_lossy(&made.stdout);
+    assert_eq!(count(&lines, r#"{"event":"preview""#), 2, "{lines}");
+    for take in [1, 2] {
+        assert!(!place
+            .dir
+            .join(format!("out/take-{take}/preview.png"))
+            .exists());
+    }
+}
+
+#[test]
+fn a_preview_too_wide_fails_the_job_with_the_limit() {
+    let place = steps("preview-limit");
+    let made = place.oj(&["make", "test.steps", "mode=wide", "--out", "out", "--json"]);
+    assert_eq!(made.code, Some(1), "{} {}", made.out, made.err);
+    let failed = made
+        .out
+        .lines()
+        .find(|l| l.contains(r#""event":"failed""#))
+        .unwrap();
+    for word in ["preview", "1025", "1024"] {
+        assert!(failed.contains(word), "{failed}");
+    }
+    assert!(!place.dir.join("out/preview.png").exists());
+    assert!(!place.dir.join("out/made.txt").exists());
+    assert_eq!(work_folders(&place).len(), 1);
+}
+
+#[test]
+fn make_writes_each_preview_before_saying_so_and_keeps_it_on_stop() {
+    let place = steps("preview-during");
+    let file = place.dir.join("o/preview.png");
+    let other = place.write("other", "theirs");
+    std::fs::create_dir(place.dir.join("o")).unwrap();
+    std::os::unix::fs::symlink(&other, &file).unwrap();
+    let mut child = place
+        .command(&["make", "test.steps", "mode=burst", "--out", "o", "--json"])
+        .env("OJ_JOB_SECONDS", "15")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+    for red in [1, 20] {
+        let event = output
+            .by_ref()
+            .map(Result::unwrap)
+            .find(|l| l.contains(r#""event":"preview""#))
+            .expect("preview while the job runs");
+        assert_eq!(Path::new(field(&event, "file")), file);
+        assert!(!file.is_symlink());
+        let (w, h, rgba) = oj::png::read(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!((w, h, rgba), (2, 1, [red, 0, 0, 255].repeat(2)));
+    }
+    assert_eq!(std::fs::read_to_string(other).unwrap(), "theirs");
+    assert!(Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap()
+        .success());
+    assert_eq!(child.wait().unwrap().code(), Some(130));
+    assert!(output
+        .map(Result::unwrap)
+        .any(|l| l.contains(r#""event":"stopped""#)));
+    assert!(file.is_file() && !place.dir.join("o/start.txt").exists());
+    assert_eq!(work_folders(&place).len(), 1);
+}
+
+#[test]
+fn make_keeps_a_failed_preview_in_each_take_and_removes_it_when_that_job_finishes() {
+    let place = steps("preview-takes");
+    let make = || {
+        place.oj(&[
+            "make",
+            "test.steps",
+            "fail=1",
+            "--takes",
+            "2",
+            "--out",
+            "o",
+            "--json",
+        ])
+    };
+    let failed = make();
+    assert_eq!(failed.code, Some(1), "{}", failed.out);
+    assert!(!place.dir.join("o/preview.png").exists());
+    for take in [1, 2] {
+        let file = place.dir.join(format!("o/take-{take}/preview.png"));
+        let event = failed
+            .out
+            .lines()
+            .find(|l| l.contains(&format!(r#""event":"preview","node":"take{take}""#)))
+            .unwrap();
+        assert_eq!(Path::new(field(event, "file")), file);
+        assert_eq!(
+            oj::png::read(&std::fs::read(&file).unwrap()).unwrap().2[0],
+            take
+        );
+    }
+    let done = make();
+    assert!(done.ok, "{} {}", done.out, done.err);
+    assert_eq!(done.out.matches(r#""event":"preview""#).count(), 2);
+    for take in [1, 2] {
+        let folder = place.dir.join(format!("o/take-{take}"));
+        assert!(!folder.join("preview.png").exists());
+        assert_eq!(
+            std::fs::read_to_string(folder.join("start.txt")).unwrap(),
+            "1\n"
+        );
+    }
+}
+
+#[test]
+fn a_job_inside_a_take_previews_there_and_plans_only_for_known_inputs() {
+    let place = steps("preview-inside");
+    place.write(
+        "kinds/test.flow/kind.oj",
+        "kind test.flow\nin take value default=1 -> first.take\nout made value <- next.made\n",
+    );
+    place.write(
+        "kinds/test.flow/patch.oj",
+        "node first test.steps mode=\"quiet\"\nnode next test.steps fail=1\n\
+         wire first.made -> next.take\n",
+    );
+    place.write("kinds/test.flow/README.md", "A chain.\n");
+    // Until first has run, its output holds 0. Even an exact match for
+    // those temporary inputs must not make the plan promise a resume.
+    let other = place.oj(&["make", "test.steps", "take=0", "fail=1", "--out", "other"]);
+    assert_eq!(other.code, Some(1), "{}", other.out);
+    let plan = || {
+        place.oj(&[
+            "make",
+            "test.flow",
+            "--takes",
+            "1",
+            "--out",
+            "o",
+            "--plan",
+            "--json",
+        ])
+    };
+    let before = plan();
+    assert!(before.ok, "{}", before.err);
+    assert!(before
+        .out
+        .contains(r#""kept":null,"after":["take1/first"]"#));
+    assert!(!before.out.contains(r#""resumes":true"#));
+
+    let make = || place.oj(&["make", "test.flow", "--takes", "1", "--out", "o", "--json"]);
+    let failed = make();
+    let file = place.dir.join("o/take-1/preview.png");
+    assert!(
+        failed
+            .out
+            .contains(r#""event":"preview","node":"take1/next""#),
+        "{} {}",
+        failed.out,
+        failed.err
+    );
+    assert!(file.is_file() && !place.dir.join("o/preview.png").exists());
+    let known = plan();
+    assert_eq!(field(&known.out, "resumes"), "true");
+    assert!(file.is_file());
+    let done = make();
+    assert!(done.ok && !file.exists(), "{} {}", done.out, done.err);
+}
+
+#[test]
+fn limits_take_minutes_and_hours_and_the_worker_waits_for_its_own_deadline() {
+    for (length, seconds) in [
+        ("90m", 5400.0),
+        ("6h", 21600.0),
+        ("21600", 21600.0),
+        ("0.5m", 30.0),
+    ] {
+        for clock in ["", "clock job\n", "clock job\nworker ./w\n"] {
+            let kind = oj_core::parse_kind(&format!("kind t\n{clock}limit time {length}")).unwrap();
+            assert_eq!(kind.time_limit, Some(seconds));
+        }
+    }
+    for wrong in ["1s", "6hr", "90min", "3d", "0h", "-1m", "NaNh", "1e38h"] {
+        let errors = oj_core::parse_kind(&format!("kind t\nlimit time {wrong}")).unwrap_err();
+        let why = errors[0].to_string();
+        assert!(
+            why.contains("limit time") && why.contains("minutes") && why.contains("hours"),
+            "{why}"
+        );
+    }
+
+    // Scale time down by 6,000. Ten minutes is 0.1 s and six hours is
+    // 3.6 s. The worker takes 0.4 s and says progress along the way.
+    let place = Place::new("long");
+    place.write("kinds/test.free/kind.oj", &format!("{FREE}limit time 6h\n"));
+    assert!(place.oj(&["grant", "test.free"]).ok);
+    let run = |limit: &str| {
+        place
+            .command(&["make", "test.free", "pause=0.4", "--out", "out", "--json"])
+            .env("OJ_JOB_SECONDS", limit)
+            .output()
+            .unwrap()
+    };
+    let short = run("0.1");
+    assert!(
+        !short.status.success()
+            && String::from_utf8_lossy(&short.stdout)
+                .contains("the worker did not finish in 0.1 s"),
+        "{short:?}"
+    );
+    let long = run("3.6");
+    assert!(long.status.success(), "{long:?}");
+    assert!(std::fs::read_to_string(place.dir.join("out/said.txt"))
+        .unwrap()
+        .contains("made"));
+}

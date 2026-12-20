@@ -1249,7 +1249,7 @@ fn grant_json(kind: &str, found: &kinds::Found, library: &Library, version: &str
         fields + "}"
     });
     format!(
-        "{{\"kind\":{},\"worker\":{},\"written\":{},\"version\":{},\"dir\":{},\"program\":{},\"needs\":{},\"sends\":{},\"costs\":{},\"allowed\":{},\"grants\":{}}}",
+        "{{\"kind\":{},\"worker\":{},\"written\":{},\"version\":{},\"dir\":{},\"program\":{},\"needs\":{},\"sends\":{},\"costs\":{}{},\"allowed\":{},\"grants\":{}}}",
         quote(kind),
         !found.spec.worker.is_empty(),
         found.written(),
@@ -1259,6 +1259,7 @@ fn grant_json(kind: &str, found: &kinds::Found, library: &Library, version: &str
         list(needs.collect()),
         list(found.spec.sends.iter().map(|s| quote(s)).collect()),
         found.spec.costs.as_deref().map_or("null".to_string(), quote),
+        if found.spec.resume { ",\"resume\":true" } else { "" },
         library.allowed(kind).unwrap_or(false),
         quote(&kinds::grants_file().display().to_string())
     )
@@ -1437,6 +1438,9 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
     }
     if let Some(costs) = &found.spec.costs {
         println!("  costs an {costs} each time it runs");
+    }
+    if found.spec.resume {
+        println!("  can resume with a work folder it may read and write for each set of inputs");
     }
     println!("  version {version}");
     if args.show {

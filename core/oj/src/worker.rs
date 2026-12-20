@@ -2,19 +2,23 @@
 //! need what a sandboxed kind cannot have, such as the network, a GPU or a
 //! large library.
 //!
-//! The engine starts the program once, in the kind's folder, and keeps it
-//! for every job of that kind. They talk over the program's standard input
+//! The engine starts the program in the kind's folder and keeps it for
+//! every job of that kind, unless each job has a work folder of its own.
+//! They talk over the program's standard input
 //! and output. A request is
 //!
 //! ```text
 //! run
+//! work <bytes>                 (only for a kind that says resume)
+//! <absolute path, then a new line>
 //! in <port> <type> <bytes>
 //! <that many bytes, then a new line>
 //! end
 //! ```
 //!
 //! and the answer is any number of `progress <0 to 1> [<word>]` lines (the
-//! word, letters only and at most 16 of them, says what it is doing), then
+//! word, letters only and at most 16 of them, says what it is doing) and
+//! `preview picture <bytes>` lines (picture bytes and a new line), then
 //!
 //! ```text
 //! out <port> <type> <bytes>
@@ -33,6 +37,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
+
+mod preview;
+pub(crate) mod work;
+
+pub use preview::Preview;
+pub(crate) use preview::Previews;
 
 /// The first argument that makes `oj` confine itself and become a worker.
 pub const WORKER_WORD: &str = "__worker";
@@ -303,7 +313,7 @@ fn worker_path(_: &Path, _: &[Program]) -> Result<std::ffi::OsString, String> {
 
 /// The name of a worker's scratch folder: `oj-worker-<process>-<16 hex>`.
 /// The process id lets a later engine tell whose it was
-/// (`sweep_stale_scratch`); the rest cannot be guessed, so no one prepares a
+/// (`sweep_stale`); the rest cannot be guessed, so no one prepares a
 /// folder under it, and a stale folder of an earlier engine that had the
 /// same process id is not taken for this one's.
 fn scratch_name() -> String {
@@ -320,19 +330,24 @@ fn scratch_name() -> String {
 /// How many names `create_scratch` tries before it gives up.
 const SCRATCH_TRIES: usize = 16;
 
-/// Create a worker's scratch folder in `temp` under a name `name` gives, as a
-/// new folder only this user can open: a folder already there under that
-/// name (anyone's) is never used, the next name is tried instead.
-fn create_scratch(temp: &Path, mut name: impl FnMut() -> String) -> Result<PathBuf, String> {
+/// Scratch and work folders are private from the moment they are made.
+fn private_folder() -> std::fs::DirBuilder {
     #[cfg(unix)]
-    let builder = {
+    {
         use std::os::unix::fs::DirBuilderExt;
         let mut builder = std::fs::DirBuilder::new();
         builder.mode(0o700);
         builder
-    };
+    }
     #[cfg(not(unix))]
-    let builder = std::fs::DirBuilder::new();
+    std::fs::DirBuilder::new()
+}
+
+/// Create a worker's scratch folder in `temp` under a name `name` gives, as a
+/// new folder only this user can open: a folder already there under that
+/// name (anyone's) is never used, the next name is tried instead.
+fn create_scratch(temp: &Path, mut name: impl FnMut() -> String) -> Result<PathBuf, String> {
+    let builder = private_folder();
     let mut last = None;
     for _ in 0..SCRATCH_TRIES {
         let scratch = temp.join(name());
@@ -355,14 +370,16 @@ fn create_scratch(temp: &Path, mut name: impl FnMut() -> String) -> Result<PathB
 #[cfg(unix)]
 const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
 
-/// Remove, once an engine, the scratch folders an engine left behind when it
-/// was killed before it could (`oj-worker-<process>-…`): only this user's,
-/// only of a process that no longer runs, and only when not changed for an
-/// hour. On a thread of its own, so that no worker waits for it.
-fn sweep_stale_scratch(temp: &Path) {
+/// Check old work once before any job can resume. Scratch folders left
+/// behind by an engine that was killed can be swept beside the engine:
+/// only this user's, of a process that is gone, unchanged for an hour.
+pub(crate) fn sweep_stale(store: Option<&Path>) {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    let temp = temp.to_path_buf();
     ONCE.call_once(|| {
+        if let Some(store) = store {
+            work::sweep(store);
+        }
+        let temp = std::env::temp_dir();
         let _ = std::thread::Builder::new()
             .name("oj-worker-sweep".to_string())
             .spawn(move || {
@@ -373,7 +390,7 @@ fn sweep_stale_scratch(temp: &Path) {
     });
 }
 
-/// The scratch folders in `temp` that `sweep_stale_scratch` removes.
+/// The scratch folders in `temp` that `sweep_stale` removes.
 #[cfg(unix)]
 fn stale_scratch(temp: &Path, now: std::time::SystemTime) -> Vec<PathBuf> {
     use std::os::unix::fs::MetadataExt;
@@ -493,17 +510,52 @@ const LINE: usize = 4096;
 /// The most letters a word beside a `progress` line may have.
 pub const PROGRESS_WORD: usize = 16;
 
+/// Progress and preview each keep the latest change until its turn.
+pub(crate) struct Updates<T> {
+    pub next: Instant,
+    pub pending: Option<T>,
+}
+
+impl<T> Updates<T> {
+    pub(crate) fn new(next: Instant) -> Self {
+        Self {
+            next,
+            pending: None,
+        }
+    }
+
+    pub(crate) fn take(&mut self, now: Instant, interval: Duration) -> Option<T> {
+        if now < self.next {
+            return None;
+        }
+        let value = self.pending.take()?;
+        self.next = now + interval;
+        Some(value)
+    }
+}
+
 enum Reply {
     Progress(f32, Option<String>),
+    Preview(Preview),
     Out(Item),
     Done,
     Fail(String),
+}
+
+/// What the host needs from a worker at startup.
+#[derive(Default)]
+pub(crate) struct Launch<'a> {
+    pub store: Option<&'a Path>,
+    pub resume: Option<&'a [u8; 32]>,
+    pub previews: Previews,
 }
 
 /// What a worker said while a job runs.
 pub enum Heard {
     /// How far it is, from 0 to 1, and a word for what it is doing.
     Progress(f32, Option<String>),
+    /// A sample of the work so far, separate from the outputs.
+    Preview(Preview),
     /// The job is done: every output it sent.
     Done(Vec<Item>),
     /// The job failed, with the reason. The next job needs a fresh program.
@@ -518,25 +570,58 @@ pub struct Worker {
     requests: std::sync::mpsc::Sender<Vec<Item>>,
     replies: Receiver<Reply>,
     scratch: PathBuf,
-    /// The job under way: the outputs sent so far, when its time is up, and
-    /// how long it was given.
-    job: Option<(Vec<Item>, Instant, Duration)>,
+    job: Option<Run>,
+    /// For a worker that resumes: its key's lock, let go once it has ended.
+    work_lock: Option<std::fs::File>,
+}
+
+/// Only the outputs belong to the result. News of a job never changes
+/// its deadline.
+struct Run {
+    outs: Vec<Item>,
+    until: Instant,
+    patience: Duration,
 }
 
 impl Worker {
     /// Start `command` in the kind's folder `dir`. With `helper` (the `oj`
     /// program) the worker is confined to what `allowed` gives it where the
-    /// system can do that; the second answer says whether it is.
+    /// system can do that.
     pub fn start(
         helper: Option<&Path>,
         dir: &Path,
         command: &[String],
         allowed: &Allowed,
     ) -> Result<Worker, String> {
-        let temp = std::env::temp_dir();
-        sweep_stale_scratch(&temp);
-        let scratch = create_scratch(&temp, scratch_name)?;
+        Self::start_for(helper, dir, command, allowed, Launch::default())
+    }
+
+    /// Landlock gives a program its folders at startup. A worker that
+    /// resumes gets only this key's folder and lasts for this job alone.
+    pub(crate) fn start_for(
+        helper: Option<&Path>,
+        dir: &Path,
+        command: &[String],
+        allowed: &Allowed,
+        launch: Launch<'_>,
+    ) -> Result<Worker, String> {
         let (program, arguments) = command.split_first().ok_or("the worker has no program")?;
+        let temp = std::path::absolute(std::env::temp_dir()).map_err(|e| e.to_string())?;
+        let scratch = create_scratch(&temp, scratch_name)?;
+        let work_lock = launch
+            .resume
+            .map(|key| work::lock(launch.store.unwrap_or(&scratch), key))
+            .transpose()
+            .inspect_err(|_| {
+                let _ = std::fs::remove_dir_all(&scratch);
+            })?;
+        let work = launch
+            .resume
+            .map(|key| work::prepare(launch.store.unwrap_or(&scratch), key))
+            .transpose()
+            .inspect_err(|_| {
+                let _ = std::fs::remove_dir_all(&scratch);
+            })?;
         // A kind that names the programs it starts gets a path of its own,
         // with those programs on it, and may read the folders they were
         // installed in. Its own program is found on the person's path first.
@@ -594,6 +679,9 @@ impl Worker {
                         run.arg(flag).arg(path);
                     }
                 }
+                if let Some(path) = &work {
+                    run.arg("--write").arg(path);
+                }
                 run.arg("--").arg(&program);
                 run
             }
@@ -647,6 +735,11 @@ impl Worker {
                 // copies nor joins the inputs.
                 let mut write = || -> std::io::Result<()> {
                     stdin.write_all(b"run\n")?;
+                    if let Some(path) = &work {
+                        writeln!(stdin, "work {}", path.len())?;
+                        stdin.write_all(path.as_bytes())?;
+                        stdin.write_all(b"\n")?;
+                    }
                     for item in &request {
                         let head = format!("in {} {} {}\n", item.port, item.ty, item.bytes.len());
                         stdin.write_all(head.as_bytes())?;
@@ -663,12 +756,30 @@ impl Worker {
                 }
             }
         });
+        let previews = launch.previews;
         std::thread::spawn(move || {
             let mut from = BufReader::new(stdout);
+            let mut forward = None;
             loop {
                 let reply = read_reply(&mut from).unwrap_or_else(Reply::Fail);
+                if matches!(reply, Reply::Preview(_)) {
+                    if matches!(previews, Previews::Ignore) {
+                        continue;
+                    }
+                    // Only a worker that shows previews needs a timer.
+                    if forward.is_none() {
+                        match preview::timer(send.clone(), previews) {
+                            Ok(feed) => forward = Some(feed),
+                            Err(e) => {
+                                let _ =
+                                    send.send(Reply::Fail(format!("cannot show previews: {e}")));
+                                return;
+                            }
+                        }
+                    }
+                }
                 let last = matches!(reply, Reply::Fail(_));
-                if send.send(reply).is_err() || last {
+                if forward.as_ref().unwrap_or(&send).send(reply).is_err() || last {
                     return;
                 }
             }
@@ -679,6 +790,7 @@ impl Worker {
             replies,
             scratch,
             job: None,
+            work_lock,
         })
     }
 
@@ -690,7 +802,7 @@ impl Worker {
             match self.hear(patience) {
                 Heard::Done(outs) => return Ok(outs),
                 Heard::Failed(reason) => return Err(reason),
-                Heard::Progress(..) | Heard::Nothing => {}
+                Heard::Progress(..) | Heard::Preview(_) | Heard::Nothing => {}
             }
         }
     }
@@ -704,10 +816,18 @@ impl Worker {
             Ok(_) => return Err("the worker spoke when no job was running".to_string()),
             Err(_) => {}
         }
+        let now = Instant::now();
+        let until = now
+            .checked_add(patience)
+            .ok_or("the worker's time limit is too large")?;
         self.requests
             .send(inputs.to_vec())
             .map_err(|_| "the worker stopped reading".to_string())?;
-        self.job = Some((Vec::new(), Instant::now() + patience, patience));
+        self.job = Some(Run {
+            outs: Vec::new(),
+            until,
+            patience,
+        });
         Ok(())
     }
 
@@ -716,12 +836,21 @@ impl Worker {
     /// Outputs are gathered until it is done; a job whose time is up has
     /// failed.
     pub fn hear(&mut self, wait: Duration) -> Heard {
-        let Some((outs, until, patience)) = &mut self.job else {
+        let Some(job) = &mut self.job else {
             return Heard::Nothing;
         };
-        let end = (Instant::now() + wait).min(*until);
+        let now = Instant::now();
+        let end = now + wait.min(job.until.saturating_duration_since(now));
         loop {
-            let left = end.saturating_duration_since(Instant::now());
+            let now = Instant::now();
+            // Even a worker that always has another update ready must
+            // finish within the time it was given.
+            if now >= job.until {
+                let seconds = job.patience.as_secs_f32();
+                self.job = None;
+                return Heard::Failed(format!("the worker did not finish in {seconds} s"));
+            }
+            let left = end.saturating_duration_since(now);
             let reply = match left.is_zero() {
                 true => self.replies.try_recv().map_err(|e| match e {
                     std::sync::mpsc::TryRecvError::Empty => RecvTimeoutError::Timeout,
@@ -731,15 +860,14 @@ impl Worker {
             };
             let heard = match reply {
                 Ok(Reply::Progress(amount, word)) => Heard::Progress(amount, word),
+                Ok(Reply::Preview(picture)) => Heard::Preview(picture),
                 Ok(Reply::Out(item)) => {
-                    outs.push(item);
+                    job.outs.push(item);
                     continue;
                 }
-                Ok(Reply::Done) => Heard::Done(std::mem::take(outs)),
+                Ok(Reply::Done) => Heard::Done(std::mem::take(&mut job.outs)),
                 Ok(Reply::Fail(reason)) => Heard::Failed(reason),
-                Err(RecvTimeoutError::Timeout) if Instant::now() >= *until => Heard::Failed(
-                    format!("the worker did not finish in {} s", patience.as_secs()),
-                ),
+                Err(RecvTimeoutError::Timeout) if end == job.until => continue,
                 Err(RecvTimeoutError::Timeout) => Heard::Nothing,
                 Err(RecvTimeoutError::Disconnected) => {
                     Heard::Failed("the worker stopped".to_string())
@@ -778,6 +906,7 @@ impl Worker {
         let ending = Ending {
             child,
             scratch,
+            work_lock: self.work_lock.take(),
             until: Instant::now() + GRACE,
         };
         // Seen to by the thread that ends workers, so that the engine never
@@ -798,6 +927,8 @@ impl Worker {
 struct Ending {
     child: Child,
     scratch: PathBuf,
+    /// Let go only once the group is killed and the worker reaped.
+    work_lock: Option<std::fs::File>,
     until: Instant,
 }
 
@@ -836,6 +967,7 @@ impl Ending {
         if !self.scratch.as_os_str().is_empty() {
             let _ = std::fs::remove_dir_all(&self.scratch);
         }
+        drop(self.work_lock.take());
         ENDING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
@@ -911,7 +1043,7 @@ pub fn is_progress_word(word: &str) -> bool {
 }
 
 /// Read one line of the worker's answer, with the bytes that follow an
-/// `out` line. Anything unexpected ends the conversation.
+/// `out` or `preview` line. Anything unexpected ends the conversation.
 fn read_reply(from: &mut impl BufRead) -> Result<Reply, String> {
     let mut line = String::new();
     match from.by_ref().take(LINE as u64).read_line(&mut line) {
@@ -944,6 +1076,7 @@ fn read_reply(from: &mut impl BufRead) -> Result<Reply, String> {
             "the worker sent '{}': a progress line is a number from 0 to 1 and at most one word of letters only, at most {PROGRESS_WORD} of them",
             line.trim()
         )),
+        ["preview", rest @ ..] => preview::read(from, rest).map(Reply::Preview),
         ["done"] => Ok(Reply::Done),
         ["fail", ..] => {
             let reason = line.trim().strip_prefix("fail").unwrap_or("").trim();
@@ -980,6 +1113,73 @@ fn read_reply(from: &mut impl BufRead) -> Result<Reply, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_six_hour_job_still_takes_replies_after_ten_minutes() {
+        let (requests, _reader) = channel();
+        let (writer, replies) = sync_channel(1);
+        let mut worker = Worker {
+            child: None,
+            requests,
+            replies,
+            scratch: PathBuf::new(),
+            job: None,
+            work_lock: None,
+        };
+        let before = Instant::now();
+        let six_hours = Duration::from_secs(21_600);
+        worker.begin(&[], six_hours).unwrap();
+        let job = worker.job.as_mut().unwrap();
+        assert!(job.until >= before + six_hours);
+        // Move the actual deadline nearer, as if 601 seconds had passed.
+        job.until -= Duration::from_secs(601);
+        assert!(matches!(worker.hear(Duration::ZERO), Heard::Nothing));
+        writer.send(Reply::Done).unwrap();
+        assert!(matches!(worker.hear(Duration::ZERO), Heard::Done(_)));
+    }
+
+    #[test]
+    fn a_preview_is_one_complete_nonempty_rgba_picture() {
+        let frame = |width: u32, height: u32, format: u32, pixels: usize| {
+            let mut msg = format!("preview picture {}\n", 16 + pixels * 4).into_bytes();
+            msg.extend(
+                [width, height, format, 0]
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes),
+            );
+            msg.extend([1, 2, 3, 255].repeat(pixels));
+            msg.push(b'\n');
+            msg
+        };
+        let read = |msg: Vec<u8>| read_reply(&mut std::io::Cursor::new(msg));
+        assert!(matches!(
+            read(frame(1, 1024, 1, 1024)),
+            Ok(Reply::Preview(_))
+        ));
+        let mut short = frame(1, 1, 1, 1);
+        short.pop();
+        let mut extra = frame(1, 1, 1, 1);
+        extra.insert(extra.len() - 1, 0);
+        for wrong in [
+            b"preview\n".to_vec(),
+            b"preview text 4\ntext\n".to_vec(),
+            b"preview picture 20 more\n".to_vec(),
+            b"preview picture nope\n".to_vec(),
+            b"preview picture 4194321\n".to_vec(),
+            b"preview picture 20\nx".to_vec(),
+            frame(1, 1025, 1, 1025),
+            frame(1, 0, 1, 0),
+            frame(1, 1, 2, 1),
+            frame(2, 1, 1, 1),
+            short,
+            extra,
+        ] {
+            let Err(why) = read(wrong) else {
+                panic!("accepted a malformed preview")
+            };
+            assert!(why.contains("preview") && why.contains("1024"), "{why}");
+        }
+    }
 
     #[test]
     fn a_program_is_read_from_the_folder_it_was_installed_in() {
