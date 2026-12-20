@@ -680,9 +680,9 @@ fn write_picture(file: &Path, width: u32, height: u32, picture: &[u8]) -> Result
 }
 
 /// Write what an output holds into `folder`: a picture as `<port>.png`, a
-/// text, a number or a colour as `<port>.txt`, a WAV, FLAC or safetensors
-/// file by its format, other bytes as `<port>.bin`. An empty picture or
-/// bytes is not written. Returns the file.
+/// text, a number or a colour as `<port>.txt`, a WAV, FLAC, safetensors or
+/// ustar archive file by its format, other bytes as `<port>.bin`. An empty
+/// picture or bytes is not written. Returns the file.
 fn write_output(
     engine: &oj_core::Engine,
     slot: Slot,
@@ -729,6 +729,7 @@ fn write_output(
                         (Some(b"RIFF"), Some(b"WAVE")) => "wav",
                         (Some(b"fLaC"), _) => "flac",
                         _ if is_safetensors(blob) => "safetensors",
+                        _ if blob.get(257..262) == Some(b"ustar") => "tar",
                         _ => "bin",
                     };
                     (
@@ -797,7 +798,7 @@ fn fresh_beside(folder: &Path) -> PathBuf {
 
 /// Remove the preview and the files `oj make` writes for these outputs, as
 /// an earlier run left them, and no other: `<port>.png` for a picture,
-/// `.txt` for a number, a colour or a text, `.wav`, `.flac`, `.safetensors` or `.bin` for
+/// `.txt` for a number, a colour or a text, `.wav`, `.flac`, `.safetensors`, `.tar` or `.bin` for
 /// bytes (as [`write_output`] names them). A link there is removed, not
 /// what it leads to.
 fn clear_outputs(folder: &Path, outs: &[oj_core::PortSpec]) {
@@ -806,7 +807,7 @@ fn clear_outputs(folder: &Path, outs: &[oj_core::PortSpec]) {
         let endings: &[&str] = match port.ty.as_str() {
             "picture" => &["png"],
             "number" | "colour" | "text" => &["txt"],
-            _ => &["wav", "flac", "safetensors", "bin"],
+            _ => &["wav", "flac", "safetensors", "tar", "bin"],
         };
         for ending in endings {
             let file = folder.join(format!("{}.{ending}", port.name));
