@@ -3565,6 +3565,11 @@ fn make_recognises_ustar_at_its_offset_and_clears_only_its_own_endings() {
     assert!(bin.exists() && !tar.exists());
     let mut header = [0u8; 512];
     header[257..262].copy_from_slice(b"ustar");
+    // The magic alone is not enough: the header checksum must add up.
+    make(&header);
+    assert!(bin.exists() && !tar.exists());
+    let sum: u32 = header.iter().map(|b| u32::from(*b)).sum::<u32>() + 8 * 32;
+    header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
     make(&header);
     assert!(!bin.exists());
     assert_eq!(std::fs::read(&tar).unwrap(), header);

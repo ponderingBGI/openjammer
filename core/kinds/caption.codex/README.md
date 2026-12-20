@@ -77,3 +77,5 @@ and `needs net` opens the network. Elsewhere those OS limits may be absent.
 are split as a shell would split them and run without a shell. Use a command
 you trust. Stopping the worker ends Codex and removes the scratch folder.
 On systems with process groups a keeper does that even if the worker is killed.
+On Windows there is no keeper: if the worker itself is killed, Codex may run
+until it finishes its turn, and the scratch folder stays in the temp folder.

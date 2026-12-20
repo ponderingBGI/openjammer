@@ -729,7 +729,7 @@ fn write_output(
                         (Some(b"RIFF"), Some(b"WAVE")) => "wav",
                         (Some(b"fLaC"), _) => "flac",
                         _ if is_safetensors(blob) => "safetensors",
-                        _ if blob.get(257..262) == Some(b"ustar") => "tar",
+                        _ if is_ustar(blob) => "tar",
                         _ => "bin",
                     };
                     (
@@ -764,6 +764,40 @@ fn write_output(
 /// bytes: an 8-byte little-endian length, a JSON header of that length,
 /// and tensors that end where the file ends. Whether it holds a LoRA is
 /// for the kind that made it to say.
+/// A ustar header: the magic at 257 and a header checksum that adds up,
+/// so a binary that only happens to hold "ustar" there stays `.bin`.
+fn is_ustar(bytes: &[u8]) -> bool {
+    let Some(header) = bytes.get(..512) else {
+        return false;
+    };
+    if &header[257..262] != b"ustar" {
+        return false;
+    }
+    let field = &header[148..156];
+    let digits = field
+        .iter()
+        .skip_while(|b| **b == b' ')
+        .take_while(|b| (b'0'..=b'7').contains(*b));
+    let mut stored = 0u32;
+    let mut count = 0;
+    for digit in digits {
+        stored = stored * 8 + u32::from(digit - b'0');
+        count += 1;
+    }
+    let sum: u32 = header
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            if (148..156).contains(&i) {
+                32
+            } else {
+                u32::from(*b)
+            }
+        })
+        .sum();
+    count > 0 && stored == sum
+}
+
 fn is_safetensors(bytes: &[u8]) -> bool {
     let Some((length, rest)) = bytes.split_first_chunk::<8>() else {
         return false;

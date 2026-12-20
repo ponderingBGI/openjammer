@@ -220,18 +220,23 @@ def plain_text(message):
 
 def labelled(caption, labels):
     """Restore a missing label or its spelling without doubling the other
-    one. Keep the output plain even if a supplied label contains markup."""
+    one. The trigger is a token a LoRA learns, so it comes back exactly as
+    supplied; the class is kept plain even if it contains markup."""
     prefix = []
     for key in ("trigger", "subject"):
-        word = plain_text(labels.get(key, ""))
+        given = one_line(labels.get(key, ""))
+        word = plain_text(given)
         if not word:
             continue
-        prefix.append(word)
+        prefix.append(given if key == "trigger" else word)
         # "A horse trots" and "nqzr, a horse trots" already give the class.
         before = r"(?:[,.:]\s*)?(?:(?:a|an|the) )?" if key == "subject" else ""
-        start = re.match(before + re.escape(word) + r"(?=$|[\s,.:])", caption, re.I)
-        if start:
-            caption = caption[start.end():].lstrip()
+        # The reply went through plain_text too, so "_nqzr" reads "nqzr" there.
+        for form in dict.fromkeys((given, word)):
+            start = re.match(before + re.escape(form) + r"(?=$|[\s,.:])", caption, re.I)
+            if start:
+                caption = caption[start.end():].lstrip()
+                break
     if not prefix:
         return caption
     space = " " if caption and caption[0] not in ",.:" else ""
