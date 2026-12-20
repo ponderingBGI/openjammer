@@ -143,10 +143,29 @@ pub(crate) fn exists(store: &Path, key: &[u8; 32]) -> bool {
 }
 
 /// Called only once the result has been written.
+/// Takes the key's lock first, so work another engine has taken up since
+/// is never removed. The program that made the result may still be
+/// ending and hold it: this runs beside the engine, so it waits for that,
+/// a little longer than an ending worker is given. Work it cannot claim is
+/// left for the age sweep.
 pub(crate) fn finished(store: &Path, key: &[u8; 32]) {
+    if path(store, key, false).is_err() {
+        return;
+    }
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let held = loop {
+        match lock(store, key) {
+            Ok(held) => break held,
+            Err(_) if std::time::Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(_) => return,
+        }
+    };
     if let Ok(dir) = path(store, key, false) {
         let _ = fs::remove_dir_all(dir);
     }
+    drop(held);
 }
 
 /// Writing a checkpoint in place leaves its folder's date alone. Look at
@@ -192,7 +211,7 @@ pub(super) fn sweep(store: &Path) {
             continue;
         };
         let dir = entry.path().with_file_name(hex);
-        let old = match is_lock {
+        let old = || match is_lock {
             false => folder(&dir, false, true).is_ok() && stale(&dir, now).unwrap_or(false),
             true => {
                 fs::symlink_metadata(&dir).is_err()
@@ -202,18 +221,22 @@ pub(super) fn sweep(store: &Path) {
                         .is_ok_and(|date| now.duration_since(date).unwrap_or_default() > KEEP)
             }
         };
-        if !old {
+        // Looked at once to leave young work alone without taking its lock,
+        // and again under the lock: another engine may have taken it up.
+        if !old() {
             continue;
         }
         let Ok(held) = lock(store, &key) else {
             continue;
         };
-        match is_lock {
-            false => {
-                let _ = fs::remove_dir_all(dir);
-            }
-            true => {
-                let _ = fs::remove_file(entry.path());
+        if old() {
+            match is_lock {
+                false => {
+                    let _ = fs::remove_dir_all(&dir);
+                }
+                true => {
+                    let _ = fs::remove_file(entry.path());
+                }
             }
         }
         drop(held);
@@ -240,5 +263,27 @@ mod tests {
         assert!(!still_at(&early, &at));
         assert!(still_at(&fresh, &at));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The program that made a result can still be ending when the result
+    /// is kept: its work is removed once that program lets go, not before.
+    #[test]
+    fn finished_work_waits_for_its_owner_to_let_go() {
+        let store = std::env::temp_dir().join(format!("oj-work-done-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&store);
+        let key = [7; 32];
+        let dir = PathBuf::from(prepare(&store, &key).unwrap());
+        fs::write(dir.join("step"), "4").unwrap();
+        let owner = lock(&store, &key).unwrap();
+        let cleaning = {
+            let store = store.clone();
+            std::thread::spawn(move || finished(&store, &key))
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(dir.join("step").is_file());
+        drop(owner);
+        cleaning.join().unwrap();
+        assert!(!dir.exists());
+        let _ = fs::remove_dir_all(&store);
     }
 }
