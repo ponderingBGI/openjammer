@@ -83,6 +83,30 @@ pub(super) fn lock(store: &Path, key: &[u8; 32]) -> Result<fs::File, String> {
     let at = root(store, true)
         .map_err(|e| format!("cannot open the work folder in {}: {e}", store.display()))?
         .join(format!("{}.lock", hash::hex(key)));
+    // The sweep may remove an old lock between our open and our lock: the
+    // file we hold must still be the one at its name, or another engine
+    // could lock a new file there at the same time. Then open it again.
+    for _ in 0..3 {
+        let file = open_lock(&at)?;
+        match file.try_lock() {
+            Ok(()) if still_at(&file, &at) => return Ok(file),
+            Ok(()) => continue,
+            Err(fs::TryLockError::WouldBlock) => return Err(
+                "an earlier run of this job is still ending, or another engine runs it: press again in a moment"
+                    .to_string(),
+            ),
+            Err(fs::TryLockError::Error(e)) => {
+                return Err(format!("cannot lock the work folder {}: {e}", at.display()))
+            }
+        }
+    }
+    Err(format!(
+        "cannot lock the work folder {}: its lock keeps being replaced",
+        at.display()
+    ))
+}
+
+fn open_lock(at: &Path) -> Result<fs::File, String> {
     let mut open = fs::OpenOptions::new();
     open.create(true).truncate(false).write(true);
     #[cfg(unix)]
@@ -91,19 +115,25 @@ pub(super) fn lock(store: &Path, key: &[u8; 32]) -> Result<fs::File, String> {
         open.mode(0o600)
             .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
     }
-    let file = open
-        .open(&at)
-        .map_err(|e| format!("cannot open the work folder's lock {}: {e}", at.display()))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(fs::TryLockError::WouldBlock) => Err(
-            "an earlier run of this job is still ending, or another engine runs it: press again in a moment"
-                .to_string(),
-        ),
-        Err(fs::TryLockError::Error(e)) => Err(format!(
-            "cannot lock the work folder {}: {e}",
-            at.display()
-        )),
+    open.open(at)
+        .map_err(|e| format!("cannot open the work folder's lock {}: {e}", at.display()))
+}
+
+/// Whether the open `file` is still the file named `at`. Elsewhere than
+/// Unix an open file cannot be removed, so it always is.
+fn still_at(file: &fs::File, at: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (file.metadata(), fs::symlink_metadata(at)) {
+            (Ok(held), Ok(named)) => held.dev() == named.dev() && held.ino() == named.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, at);
+        true
     }
 }
 
@@ -187,5 +217,28 @@ pub(super) fn sweep(store: &Path) {
             }
         }
         drop(held);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// An engine that opened a lock just before the sweep removed it, and
+    /// locks it after, holds a file no one else can see: it must not count.
+    #[test]
+    fn a_lock_removed_between_open_and_lock_is_not_held() {
+        let dir = std::env::temp_dir().join(format!("oj-work-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let at = dir.join("a.lock");
+        let early = open_lock(&at).unwrap();
+        fs::remove_file(&at).unwrap();
+        let fresh = open_lock(&at).unwrap();
+        fresh.try_lock().unwrap();
+        early.try_lock().unwrap();
+        assert!(!still_at(&early, &at));
+        assert!(still_at(&fresh, &at));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
