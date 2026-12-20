@@ -599,7 +599,7 @@ fn read_line(dir: &Path, line: &str) -> Option<Entry> {
 pub fn file_in(dir: &Path, hash: &[u8; 32]) -> Result<Blob, String> {
     let file = dir.join(hash::hex(hash));
     let bytes = folder(dir)
-        .and_then(|_| read_regular(&file, crate::sandbox::MAX_BLOB as u64))
+        .and_then(|_| read_regular(&file, oj_core::abi::MAX_FILE as u64))
         .map_err(|e| format!("{}: {e}", file.display()))?;
     if hash::of(&bytes) != *hash {
         return Err(format!("{} is damaged", file.display()));
@@ -637,7 +637,7 @@ pub fn recall(dir: &Path, key: &[u8; 32], types: &[&str]) -> Option<Vec<Kept>> {
     let file = |hash: &str| -> Option<Blob> {
         let hash = hash::parse_hex(hash)?;
         let bytes =
-            read_regular(&dir.join(hash::hex(&hash)), crate::sandbox::MAX_BLOB as u64).ok()?;
+            read_regular(&dir.join(hash::hex(&hash)), oj_core::abi::MAX_FILE as u64).ok()?;
         (hash::of(&bytes) == hash).then(|| Blob::from(bytes))
     };
     let mut kept = Vec::with_capacity(types.len());
@@ -733,6 +733,21 @@ fn values(line: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A typed output may be larger than a picture or a text (a LoRA of a
+    /// few hundred MiB): the history must read back what it kept.
+    #[test]
+    fn a_kept_file_larger_than_a_picture_is_read_back() {
+        let scratch = std::env::temp_dir().join(format!("oj-history-large-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        let bytes = vec![7u8; crate::sandbox::MAX_BLOB + 1];
+        let hash = hash::of(&bytes);
+        std::fs::write(scratch.join(hash::hex(&hash)), &bytes).unwrap();
+        let read = file_in(&scratch, &hash).unwrap();
+        assert_eq!(read.len(), bytes.len());
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
 
     fn picture(width: u32, height: u32, shade: u8) -> Blob {
         let mut bytes = Vec::new();
