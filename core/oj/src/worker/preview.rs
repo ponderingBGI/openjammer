@@ -102,13 +102,13 @@ fn pass_previews(from: Receiver<Reply>, send: SyncSender<Reply>, previews: Previ
         if let Some(picture) = pictures.take(now, INTERVAL) {
             if matches!(previews, Previews::Serve) {
                 picture.hash();
-                // A large picture can take longer to name than the next
-                // one. Count from when it is ready to be shown.
-                pictures.next = Instant::now() + INTERVAL;
             }
             if send.send(Reply::Preview(picture)).is_err() {
                 return;
             }
+            // Naming a large picture, or a full line of replies, can take
+            // longer than a second. Count from when it was passed on.
+            pictures.next = Instant::now() + INTERVAL;
         }
         let next = match pictures.pending {
             None => from.recv().ok(),

@@ -571,6 +571,8 @@ pub struct Worker {
     replies: Receiver<Reply>,
     scratch: PathBuf,
     job: Option<Run>,
+    /// For a worker that resumes: its key's lock, let go once it has ended.
+    work_lock: Option<std::fs::File>,
 }
 
 /// Only the outputs belong to the result. News of a job never changes
@@ -606,6 +608,13 @@ impl Worker {
         let (program, arguments) = command.split_first().ok_or("the worker has no program")?;
         let temp = std::path::absolute(std::env::temp_dir()).map_err(|e| e.to_string())?;
         let scratch = create_scratch(&temp, scratch_name)?;
+        let work_lock = launch
+            .resume
+            .map(|key| work::lock(launch.store.unwrap_or(&scratch), key))
+            .transpose()
+            .inspect_err(|_| {
+                let _ = std::fs::remove_dir_all(&scratch);
+            })?;
         let work = launch
             .resume
             .map(|key| work::prepare(launch.store.unwrap_or(&scratch), key))
@@ -781,6 +790,7 @@ impl Worker {
             replies,
             scratch,
             job: None,
+            work_lock,
         })
     }
 
@@ -896,6 +906,7 @@ impl Worker {
         let ending = Ending {
             child,
             scratch,
+            work_lock: self.work_lock.take(),
             until: Instant::now() + GRACE,
         };
         // Seen to by the thread that ends workers, so that the engine never
@@ -916,6 +927,8 @@ impl Worker {
 struct Ending {
     child: Child,
     scratch: PathBuf,
+    /// Let go only once the group is killed and the worker reaped.
+    work_lock: Option<std::fs::File>,
     until: Instant,
 }
 
@@ -954,6 +967,7 @@ impl Ending {
         if !self.scratch.as_os_str().is_empty() {
             let _ = std::fs::remove_dir_all(&self.scratch);
         }
+        drop(self.work_lock.take());
         ENDING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
@@ -1110,6 +1124,7 @@ mod tests {
             replies,
             scratch: PathBuf::new(),
             job: None,
+            work_lock: None,
         };
         let before = Instant::now();
         let six_hours = Duration::from_secs(21_600);

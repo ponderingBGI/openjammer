@@ -74,6 +74,39 @@ pub(super) fn prepare(store: &Path, key: &[u8; 32]) -> Result<String, String> {
         .map_err(|_| "the work folder's path is not UTF-8".to_string())
 }
 
+/// One program at a time works in a key's folder. The lock lies beside the
+/// folder, where the worker cannot reach it, and is held until the program
+/// that had it, and everything it started, has ended: a worker that saves
+/// on its way out never writes over the next one's checkpoint. Another
+/// engine with the same store is held off the same way.
+pub(super) fn lock(store: &Path, key: &[u8; 32]) -> Result<fs::File, String> {
+    let at = root(store, true)
+        .map_err(|e| format!("cannot open the work folder in {}: {e}", store.display()))?
+        .join(format!("{}.lock", hash::hex(key)));
+    let mut open = fs::OpenOptions::new();
+    open.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
+    }
+    let file = open
+        .open(&at)
+        .map_err(|e| format!("cannot open the work folder's lock {}: {e}", at.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(fs::TryLockError::WouldBlock) => Err(
+            "an earlier run of this job is still ending, or another engine runs it: press again in a moment"
+                .to_string(),
+        ),
+        Err(fs::TryLockError::Error(e)) => Err(format!(
+            "cannot lock the work folder {}: {e}",
+            at.display()
+        )),
+    }
+}
+
 /// A plan only looks. It never makes a folder.
 pub(crate) fn exists(store: &Path, key: &[u8; 32]) -> bool {
     path(store, key, false).is_ok()
@@ -110,23 +143,49 @@ fn stale(dir: &Path, now: SystemTime) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Once at engine start, before any worker can pick up old work.
+/// Once at engine start, before any worker can pick up old work. Work
+/// another engine holds is left alone, and so is its lock. A lock whose
+/// folder is gone is removed with the same age rule.
 pub(super) fn sweep(store: &Path) {
     let Ok(entries) = root(store, false).and_then(fs::read_dir) else {
         return;
     };
     let now = SystemTime::now();
     for entry in entries.flatten() {
-        let dir = entry.path();
-        if entry
-            .file_name()
-            .to_str()
-            .and_then(hash::parse_hex)
-            .is_some()
-            && folder(&dir, false, true).is_ok()
-            && stale(&dir, now).unwrap_or(false)
-        {
-            let _ = fs::remove_dir_all(dir);
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let (hex, is_lock) = match name.strip_suffix(".lock") {
+            Some(hex) => (hex, true),
+            None => (name, false),
+        };
+        let Some(key) = hash::parse_hex(hex) else {
+            continue;
+        };
+        let dir = entry.path().with_file_name(hex);
+        let old = match is_lock {
+            false => folder(&dir, false, true).is_ok() && stale(&dir, now).unwrap_or(false),
+            true => {
+                fs::symlink_metadata(&dir).is_err()
+                    && entry
+                        .metadata()
+                        .and_then(|m| m.modified())
+                        .is_ok_and(|date| now.duration_since(date).unwrap_or_default() > KEEP)
+            }
+        };
+        if !old {
+            continue;
         }
+        let Ok(held) = lock(store, &key) else {
+            continue;
+        };
+        match is_lock {
+            false => {
+                let _ = fs::remove_dir_all(dir);
+            }
+            true => {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        drop(held);
     }
 }

@@ -3838,10 +3838,12 @@ fn steps(name: &str) -> Place {
     place
 }
 
+/// The folders alone: each lies beside the lock that keeps one program in it.
 fn work_folders(place: &Place) -> Vec<PathBuf> {
     std::fs::read_dir(place.dir.join("store/work"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_none())
         .collect()
 }
 
@@ -3927,7 +3929,7 @@ fn a_job_resumes_in_another_run_and_keeps_only_its_result_once_done() {
 
     // A hit clears an earlier preview too. It has no work folder to open.
     place.write("out/preview.png", "old");
-    std::fs::remove_dir(place.dir.join("store/work")).unwrap();
+    std::fs::remove_dir_all(place.dir.join("store/work")).unwrap();
     let kept = make();
     assert!(
         kept.ok && kept.out.contains(r#""status":"kept""#),
@@ -4182,13 +4184,26 @@ fn old_work_is_swept_at_start_only_when_every_entry_is_old() {
     let other = folder("unrelated", 15);
     let link = root.join("4".repeat(64));
     std::os::unix::fs::symlink(&other, &link).unwrap();
+    // A lock goes with its folder: alone and old it is removed, beside
+    // work that is kept it stays.
+    let lock = |name: &str, days| {
+        let file = root.join(format!("{name}.lock"));
+        std::fs::write(&file, "").unwrap();
+        age(&file, days);
+        file
+    };
+    let orphan = lock(&"5".repeat(64), 15);
+    let held = lock(&"2".repeat(64), 15);
 
     // No press or even a worker is needed to collect old work.
     let patch = place.write("empty.oj", "");
     let _serving = Serving::start(&place, &patch);
-    until("the old work is gone", || !stale.exists());
+    until("the old work is gone", || {
+        !stale.exists() && !orphan.exists()
+    });
     assert!(young.is_dir() && nested.join("step").is_file());
     assert!(other.is_dir() && link.is_symlink());
+    assert!(held.is_file());
 }
 
 #[test]
@@ -4215,7 +4230,7 @@ fn a_work_folder_is_never_opened_through_a_link() {
     refused();
     std::fs::remove_file(&work).unwrap();
     let root = place.dir.join("store/work");
-    std::fs::remove_dir(&root).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
     std::os::unix::fs::symlink(&saved, &root).unwrap();
     refused();
     // The store itself is the person's folder: a link on the way to it is
@@ -4232,11 +4247,63 @@ fn a_work_folder_is_never_opened_through_a_link() {
         String::from_utf8_lossy(&through_store.stdout).contains("stopped at step 1"),
         "{through_store:?}"
     );
-    let kept: Vec<_> = std::fs::read_dir(real.join("work")).unwrap().collect();
+    let kept: Vec<_> = std::fs::read_dir(real.join("work"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_none())
+        .collect();
     assert_eq!(kept.len(), 1);
-    let kept = kept[0].as_ref().unwrap().path();
+    let kept = &kept[0];
     assert!(!kept.is_symlink());
     assert_eq!(std::fs::read_to_string(kept.join("step")).unwrap(), "1");
+}
+
+#[test]
+fn one_program_at_a_time_works_in_a_jobs_folder() {
+    let place = steps("work-lock");
+    let mut first = place
+        .command(&["make", "test.steps", "mode=hold", "--out", "a", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let work = loop {
+        let found = std::fs::read_dir(place.dir.join("store/work"))
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.join("step").is_file());
+        if let Some(work) = found {
+            break work;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the first run never began"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let second = place.oj(&["make", "test.steps", "mode=hold", "--out", "b", "--json"]);
+    assert!(
+        !second.ok
+            && second
+                .out
+                .contains("an earlier run of this job is still ending"),
+        "{} {}",
+        second.out,
+        second.err
+    );
+    assert_eq!(std::fs::read_to_string(work.join("step")).unwrap(), "1");
+    std::fs::write(work.join("go"), "").unwrap();
+    assert!(first.wait().unwrap().success());
+    // Once the first has ended and its result is kept, the folder and the
+    // hold on it are gone, and the same job is answered from that result.
+    assert!(!work.exists());
+    let again = place.oj(&["make", "test.steps", "mode=hold", "--out", "b", "--json"]);
+    assert!(
+        again.ok && again.out.contains(r#""kept":true"#),
+        "{}",
+        again.out
+    );
 }
 
 #[cfg(target_os = "linux")]
