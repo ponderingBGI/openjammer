@@ -40,6 +40,8 @@ pub(crate) struct Unkept {
 /// is kept.
 #[derive(Debug)]
 struct Changing {
+    /// The instance it runs as: one started anew holds what the patch names.
+    instance: u32,
     /// Its editor is open.
     open: bool,
     /// When it first and last changed since its state was last asked for.
@@ -61,14 +63,20 @@ impl Changing {
 
 impl Unkept {
     /// A node's editor was opened: from now on its changes are kept.
-    pub fn opened(&mut self, node: &str) {
-        let fresh = Changing {
-            open: true,
-            changed: None,
-            now: false,
-            asked: None,
-        };
-        (self.nodes.entry(node.to_string()).or_insert(fresh)).open = true;
+    pub fn opened(&mut self, node: &str, instance: u32) {
+        match self.nodes.get_mut(node) {
+            Some(n) if n.instance == instance => n.open = true,
+            _ => {
+                let fresh = Changing {
+                    instance,
+                    open: true,
+                    changed: None,
+                    now: false,
+                    asked: None,
+                };
+                self.nodes.insert(node.to_string(), fresh);
+            }
+        }
     }
 
     /// A plugin changed. One whose editor was not opened here is passed over:
@@ -85,9 +93,10 @@ impl Unkept {
 
     /// The patch took a value back that the state it names has: the state is
     /// kept again, whether or not the editor was opened.
-    pub fn owed(&mut self, node: &str, at: Instant) {
+    pub fn owed(&mut self, node: &str, instance: u32, at: Instant) {
         if !self.changed(node, at) {
             let owed = Changing {
+                instance,
                 open: false,
                 changed: Some((at, at)),
                 now: false,
@@ -110,9 +119,8 @@ impl Unkept {
         self.nodes.values_mut().for_each(|n| n.now = true);
     }
 
-    /// Let go of the nodes whose plugin does not run any more, of asks that
-    /// a plugin started anew will never answer, and of changes that a state
-    /// given since has undone. `running` gives the instance of a node, and
+    /// Let go of the nodes whose plugin does not run any more or was started
+    /// anew, and of changes that a state given since has undone. `running` gives the instance of a node, and
     /// when it was last given a state.
     pub fn follow(&mut self, running: impl Fn(&str) -> Option<(u32, Option<Instant>)>) {
         self.nodes.retain(|node, n| {
@@ -122,10 +130,7 @@ impl Unkept {
                     n.changed = None;
                 }
             }
-            if n.asked.is_some() && n.asked.map(|(i, _)| i) != instance {
-                n.asked = None;
-            }
-            instance.is_some() && !n.done()
+            instance == Some(n.instance) && !n.done()
         });
     }
 
@@ -148,6 +153,15 @@ impl Unkept {
     pub fn asked(&mut self, node: &str, instance: u32, given: Given) {
         if let Some(n) = self.nodes.get_mut(node) {
             n.asked = Some((instance, given));
+            n.changed = None;
+            n.now = false;
+        }
+    }
+
+    /// A node's plugin has not been given what the patch has for it yet: what
+    /// it holds until then is nobody's.
+    pub fn holds_nothing(&mut self, node: &str) {
+        if let Some(n) = self.nodes.get_mut(node) {
             n.changed = None;
             n.now = false;
         }
@@ -251,7 +265,7 @@ mod tests {
         unkept.changed("synth", at(0));
         assert!(unkept.due(at(60_000)).is_empty());
 
-        unkept.opened("synth");
+        unkept.opened("synth", 3);
         assert!(unkept.due(at(60_000)).is_empty(), "nothing changed");
         unkept.changed("synth", at(0));
         unkept.changed("synth", at(500));
@@ -278,7 +292,7 @@ mod tests {
     fn a_closed_editor_is_asked_at_once_and_then_let_go_of() {
         let mut unkept = Unkept::default();
         let now = Instant::now();
-        unkept.opened("synth");
+        unkept.opened("synth", 3);
         unkept.closed("synth");
         assert_eq!(unkept.due(now), ["synth"]);
         unkept.asked("synth", 3, Given::default());
@@ -291,12 +305,20 @@ mod tests {
     #[test]
     fn a_plugin_started_anew_is_not_waited_for() {
         let mut unkept = Unkept::default();
-        unkept.opened("synth");
+        unkept.opened("synth", 3);
         unkept.closed("synth");
         unkept.asked("synth", 3, Given::default());
         unkept.follow(|_| Some((4, None)));
         assert!(unkept.nodes.is_empty());
-        unkept.opened("synth");
+        // Nor is it asked for what the one before it held.
+        unkept.opened("synth", 3);
+        unkept.follow(|_| Some((4, None)));
+        unkept.all();
+        assert!(unkept.waiting().is_empty());
+        unkept.opened("synth", 4);
+        unkept.all();
+        unkept.holds_nothing("synth");
+        assert!(unkept.waiting().is_empty());
         // A state given after a change took its place; one given before it
         // did not.
         let now = Instant::now();

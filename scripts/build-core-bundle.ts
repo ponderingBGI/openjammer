@@ -3,17 +3,18 @@
  * Stage the new core for the desktop installers (parity item D4).
  *
  * Builds `oj` (with sound cards and MIDI: the `cpal` and `midir` features) and
- * `oj-plughost` in `core/`, builds every shipped kind ahead of time so that an
+ * `oj-plughost` and `oj-video` in `core/`, builds every shipped kind ahead of time so that an
  * installed app needs no compiler, and lays it all out in `src-tauri/core-bundle/`:
  *
  *   core-bundle/bin/openjammer-oj-<target triple>[.exe]          Tauri sidecar
  *   core-bundle/bin/openjammer-oj-plughost-<target triple>[.exe] Tauri sidecar
+ *   core-bundle/bin/openjammer-oj-video-<target triple>[.exe]    Tauri sidecar
  *   core-bundle/share/kinds/<kind>/...                            resources: core/kinds
  *   core-bundle/share/addons/<id>/addon.oj                       resources: core/addons
  *   core-bundle/share/prebuilt/{index,<kind>.wasm}                resources: core/prebuilt
  *   core-bundle/share/licenses/...                                resources: core/licenses
  *
- * `src-tauri/tauri.core.conf.json` adds the two programs as sidecars (Tauri puts
+ * `src-tauri/tauri.core.conf.json` adds the three programs as sidecars (Tauri puts
  * them beside the app's own program and signs them with it on macOS) and the
  * `share/` folder as the resources' `core/`. `src-tauri/src/core_engine/locate.rs`
  * finds them there:
@@ -21,7 +22,7 @@
  *   bun run build:core-bundle [--target <triple>] [--debug]
  *   bun tauri build --config src-tauri/tauri.core.conf.json [--target <triple>]
  *
- * `--target` cross-builds the two programs (the macOS x86_64 installer is built
+ * `--target` cross-builds the programs (the macOS x86_64 installer is built
  * on an arm64 runner); the kinds are WebAssembly and are built by an `oj` for
  * this computer. `--debug` builds the debug profile (faster, for trying the
  * wiring). `OPENJAMMER_CORE_JUCE=1` builds `oj-plughost` with its JUCE backend
@@ -34,7 +35,7 @@
  * if one of them cannot be found.
  *
  * `--headless` builds the download for a server instead (`scripts/core-bundle-headless.ts`):
- * `oj` alone, without the sound card and MIDI features and without `oj-plughost`,
+ * `oj` alone, without the sound card and MIDI features and without `oj-plughost` and `oj-video`,
  * staged in `dist-headless/oj-<version>/` (`bin/oj` and the same `share/`) and
  * packed as `dist-headless/oj-<version>-<target>.tar.xz` with its `.sha256`:
  *
@@ -128,17 +129,18 @@ const triple = target ?? host;
 const exe = triple.includes('windows') ? '.exe' : '';
 
 // Headless: `oj` alone, with its default features (no sound card, no MIDI).
-const features = ['oj/cpal', 'oj/midir', ...(juce ? ['oj-plughost/juce'] : [])];
+// Live video is PipeWire's on Linux; `oj-video` says that it has none elsewhere.
+const features = ['oj/cpal', 'oj/midir', ...(triple.includes('linux') ? ['oj-video/pipewire'] : []), ...(juce ? ['oj-plughost/juce'] : [])];
 const args = headless
   ? ['build', '-p', 'oj']
-  : ['build', '-p', 'oj', '-p', 'oj-plughost', '--features', features.join(',')];
+  : ['build', '-p', 'oj', '-p', 'oj-plughost', '-p', 'oj-video', '--features', features.join(',')];
 if (!debug) args.push('--release');
 if (target) args.push('--target', target);
 const messages = cargoBuild(
   args,
   headless
     ? `oj did not build for ${triple} (rustup target add ${triple}; a musl target also needs musl-tools for any C a dependency compiles)`
-    : 'the core did not build (on Linux the cpal and midir features need libasound2-dev; the juce feature needs CMake and a C++ compiler)',
+    : 'the core did not build (on Linux the cpal and midir features need libasound2-dev, and live video libpipewire-0.3-dev and libclang-dev; the juce feature needs CMake and a C++ compiler)',
 );
 
 // The JUCE tree that was compiled, whose licence texts the bundle carries.
@@ -167,6 +169,7 @@ if (headless) {
   for (const [from, to] of [
     ['oj', 'openjammer-oj'],
     ['oj-plughost', 'openjammer-oj-plughost'],
+    ['oj-video', 'openjammer-oj-video'],
   ] as const) {
     copyFileSync(builtProgram(messages, from), join(out, 'bin', `${to}-${triple}${exe}`));
   }
@@ -228,7 +231,7 @@ if (headless) {
   console.log(`[core-bundle] packed ${packed.archive} and ${basename(packed.sha256)}`);
 } else {
   console.log(
-    `[core-bundle] staged ${profile} openjammer-oj and openjammer-oj-plughost for ${triple}` +
+    `[core-bundle] staged ${profile} openjammer-oj, openjammer-oj-plughost and openjammer-oj-video for ${triple}` +
       `${juce ? ' (plugin host with JUCE)' : ''}, the shipped kinds, their prebuilt modules and the licences in ${out}`,
   );
 }

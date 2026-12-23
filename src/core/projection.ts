@@ -27,9 +27,8 @@ import { pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import { KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE } from '../components/params/paramModel';
 import type { ParamDecl } from '../engine/manifest';
-import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
-import { faceData, faceForKind, faceValues, facesForType, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
+import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, portWords, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { backstage, isSoundTrack, stripsAfter, throughCables, TRACK_KIND } from './backstage';
 import { jointsOf, tidyLines, wireLines } from './joins';
@@ -252,8 +251,8 @@ export function kindParams(kind: Kind): ParamDecl[] {
 /** A category for a kind, by what it does with sound. */
 export function categoryOf(kind: Kind | undefined): NodeCategory {
     if (!kind) return 'utility';
-    if (kind.id === 'audio.out' || kind.id === 'audio.recorder') return 'output';
-    if (kind.id === 'audio.in' || kind.id === 'keys.in' || kind.id === 'midi.in') return 'input';
+    if (kind.id === 'audio.out' || kind.id === 'audio.recorder' || kind.id === 'video.out') return 'output';
+    if (kind.id === 'audio.in' || kind.id === 'keys.in' || kind.id === 'midi.in' || kind.id === 'video.in') return 'input';
     // A control kind gives numbers and triggers: the transport's `phase` is a
     // stream, but it is a clock to follow, not a sound to hear.
     if (kind.id.startsWith('ctl.')) return 'utility';
@@ -278,6 +277,8 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'midi.in': 'MIDI in',
     'picture.out': 'Picture out',
     'picture.file': 'Photo',
+    'video.in': 'Video in',
+    'video.out': 'Video out',
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
@@ -336,16 +337,13 @@ export function givenName(layout: CoreDoc, id: string): string | undefined {
 
 /** The definition a generic face is registered with: `AutoParamPanel` over the kind's number inputs. */
 export function genericDefinition(kind: Kind): NodeDefinition {
-    const params = kindParams(kind);
     return {
         type: 'effect',
         category: categoryOf(kind),
         // On the canvas the card is a Picture; its mark says which generator. A workflow has a name of its own.
         name: generatorOf(kind) && !kind.comfyui ? 'Picture' : kindTitle(kind),
-        description: kind.plugin ? `${kind.plugin.name} by ${kind.plugin.vendor} (${kind.id}, a plugin)` : `${kind.id} (a core kind)`,
         ui: 'auto',
-        defaultPorts: [],
-        defaultData: { [AI_MANIFEST_PARAMS_KEY]: params },
+        params: kindParams(kind),
         dimensions: { width: 200, height: genericHeight(kind) },
         // A kind made of a patch is gone into like a container (`coreGroups.ts`).
         canEnter: Boolean(kind.patch),
@@ -469,8 +467,9 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
         return groupCard(dials.length, Math.max([...shown.in].filter((name) => !dials.includes(name)).length, shown.out.size));
     }
     if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
-    // Up to six dials of a card at rest stand in one row, those it keeps folded left out.
-    const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter(isNumberInput);
+    // Up to six dials of a card at rest stand in one row, those it keeps folded left out; a plugin's are those its face shows.
+    const face = kind?.plugin && pluginFaceParams(kind, shown?.in ?? [], {});
+    const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter((port) => (face ? face.has(port.name) : isNumberInput(port)));
     const out = numbers.filter((port) => !folded(kindId, port.name)).length;
     const dials = out + numbers.filter((port) => folded(kindId, port.name) && shown?.in.has(port.name)).length;
     const drawn = kind && shown ? faceInputs(kind) : new Set<string>();
@@ -867,15 +866,6 @@ export function addNodeLines(
             ...(position ? [`layout node ${id} place x=${round(position.x)} y=${round(position.y)}${kind === KEYS_KIND ? ` key=${newKeysMode(model)}` : ''}`] : []),
         ],
     };
-}
-
-/** The kind an old node type makes when it is added from the menu. */
-export function kindForNewNode(type: NodeType): FaceEntry | Refusal {
-    const rows = facesForType(type);
-    const live = OLD_TYPES_AS_LIVE_KIND[type];
-    if (!rows.length && live) return { kind: live.kind, type, bind: [], unbound: live.lacks, ...(live.sets ? { start: live.sets } : {}), ...(live.texts ? { startTexts: live.texts } : {}) };
-    if (!rows.length) return { refused: `${getNodeDefinition(type).name} has no core kind yet` };
-    return rows[0]!;
 }
 
 /**

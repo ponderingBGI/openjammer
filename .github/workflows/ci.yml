@@ -287,6 +287,12 @@ jobs:
             run: cargo build -p oj
           - name: Build the desktop app
             run: cargo build -p oj-tauri --features custom-protocol
+      # Here and not under "Core": it needs PipeWire's headers, which this job has.
+      - name: Live video through PipeWire (oj-video)
+        working-directory: core
+        run: |
+          cargo clippy -p oj-video --features pipewire --all-targets -- -D warnings
+          cargo test -p oj-video --features pipewire
       - name: The desktop app and its engine (none may skip)
         shell: bash
         env:

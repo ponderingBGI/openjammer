@@ -1,0 +1,454 @@
+//! Install the plugins the person dropped on the canvas: each a `.clap`,
+//! `.vst3` or `.component`, once they said yes in the system's own dialog.
+//!
+//! A page is given the bytes of what was dropped, never where it lies, so it
+//! hands over the files and their names ([`read`]); it names no place to put
+//! them. They are written into a folder only this person can open
+//! ([`Unpacked`]), and `oj plugins install` does the rest: where a plugin
+//! goes, whether one is there already, and that it loads before it is put
+//! there. A plugin is a program, so no "always" of the page's answers for the
+//! person here: every new one is asked about, by the name it will have, and
+//! those dropped together in one question.
+
+use super::allow::{show, Ask, Dialog, Heard, Oj};
+use std::ffi::OsStr;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// The most that is taken at once, all files together.
+const MOST: usize = 1 << 30;
+
+/// The most files that may have.
+const MOST_FILES: usize = 20_000;
+
+/// One file of a plugin: its path, the plugin's own name first
+/// (`Surge XT.vst3/Contents/...`), and its bytes.
+type Part<'a> = (&'a str, &'a [u8]);
+
+/// One way a plugin came: its own name, and its files.
+#[derive(Debug, PartialEq, Eq)]
+struct Way<'a> {
+    name: &'a str,
+    parts: Vec<Part<'a>>,
+}
+
+/// What came of it.
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Installed {
+    /// The kinds the plugins make; none when the person said no.
+    pub kinds: Vec<String>,
+    /// The plugins that are not installed though nobody said no: the name, and why.
+    pub refused: Vec<(String, String)>,
+}
+
+/// What `oj plugins install --json` says.
+#[derive(Debug, serde::Deserialize)]
+struct Told {
+    there: String,
+    #[serde(default)]
+    kinds: Vec<String>,
+}
+
+/// A name that is one step down from its folder on every system, and reads
+/// in a dialog as what it is.
+fn name_ok(name: &str) -> bool {
+    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}');
+    !name.is_empty()
+        && !name.ends_with(['.', ' '])
+        && name.len() <= 255
+        && !name
+            .chars()
+            .any(|c| c.is_control() || turns(c) || r#"/\:<>"|?*"#.contains(c))
+}
+
+/// Read what the page sent: the length of a list (four bytes, the lowest
+/// first), the list, then the files' bytes one after the other. The list has
+/// each plugin, of it each way it came (another format, another system), the
+/// one to take first before the others, and of that its files:
+/// `[[[["<path>", <size>], ...], ...], ...]`.
+fn read<'a>(sent: &'a [u8]) -> Result<Vec<Vec<Way<'a>>>, String> {
+    let torn = || "the plugin did not arrive whole".to_string();
+    if sent.len() > MOST {
+        return Err("larger than 1 GiB".to_string());
+    }
+    let (length, rest) = sent.split_first_chunk::<4>().ok_or_else(torn)?;
+    let (list, mut bytes) = rest
+        .split_at_checked(u32::from_le_bytes(*length) as usize)
+        .ok_or_else(torn)?;
+    let list: Vec<Vec<Vec<(&str, usize)>>> = serde_json::from_slice(list).map_err(|_| torn())?;
+    if list.iter().flatten().map(Vec::len).sum::<usize>() > MOST_FILES {
+        return Err(format!("more than {MOST_FILES} files"));
+    }
+    let mut way = |files: Vec<(&'a str, usize)>| {
+        let name = files
+            .first()
+            .and_then(|(path, _)| path.split('/').next())
+            .ok_or_else(torn)?;
+        let mut parts = Vec::with_capacity(files.len());
+        for (path, size) in &files {
+            if path.split('/').next() != Some(name) || !path.split('/').all(name_ok) {
+                return Err(format!("{path:?} is no name for a plugin's file"));
+            }
+            let (own, more) = bytes.split_at_checked(*size).ok_or_else(torn)?;
+            parts.push((*path, own));
+            bytes = more;
+        }
+        Ok(Way { name, parts })
+    };
+    let mut plugins = Vec::with_capacity(list.len());
+    for ways in list {
+        let ways = ways.into_iter().map(&mut way);
+        plugins.push(ways.collect::<Result<Vec<_>, String>>()?);
+    }
+    match bytes.is_empty() && !plugins.is_empty() && plugins.iter().all(|ways| !ways.is_empty()) {
+        true => Ok(plugins),
+        false => Err(torn()),
+    }
+}
+
+/// A plugin written into a folder of its own, gone when this is.
+struct Unpacked {
+    home: PathBuf,
+    plugin: PathBuf,
+}
+
+impl Unpacked {
+    fn write(name: &str, parts: &[Part<'_>]) -> std::io::Result<Self> {
+        let home = std::env::temp_dir().join(format!("oj-plugin-{}", uuid::Uuid::new_v4()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut folder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(&home)?;
+        let made = Unpacked {
+            plugin: home.join(name),
+            home,
+        };
+        for (path, bytes) in parts {
+            let file = made.home.join(path);
+            if let Some(folder) = file.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&file)
+                .and_then(|mut file| std::io::Write::write_all(&mut file, bytes))?;
+        }
+        made.mark()?;
+        Ok(made)
+    }
+
+    /// macOS marks what came from outside and looks at it before it runs;
+    /// bytes a page was given have lost that mark, so they get it again.
+    #[cfg(target_os = "macos")]
+    fn mark(&self) -> std::io::Result<()> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let marked = std::process::Command::new("/usr/bin/xattr")
+            .args(["-r", "-w", "com.apple.quarantine"])
+            .arg(format!("0081;{now:x};OpenJammer;"))
+            .arg(&self.plugin)
+            .status()?;
+        match marked.success() {
+            true => Ok(()),
+            false => Err(std::io::Error::other("macOS did not mark it")),
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn mark(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for Unpacked {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+/// How many names the dialog says before it counts the rest.
+const NAMED: usize = 12;
+
+/// The dialog's words: one question for all of them, by name. `replaced` are
+/// those another version of is there.
+fn dialog(names: &[&str], replaced: &[&str]) -> Dialog {
+    let all = |names: &[&str]| match names.len().saturating_sub(NAMED) {
+        0 => names.join(", "),
+        more => format!("{} and {more} more", names[..NAMED].join(", ")),
+    };
+    let trust = "is a program and can do what you can on this computer. Install it only when you trust who made it.";
+    let (title, mut lines) = match names {
+        [name] => (
+            format!("Install {name}?"),
+            vec![format!("A plugin {trust}")],
+        ),
+        _ => (
+            format!("Install {} plugins?", names.len()),
+            vec![all(names), format!("Each {trust}")],
+        ),
+    };
+    match (names.len(), replaced) {
+        (_, []) => {}
+        (1, _) => lines.push("It takes the place of the version you have.".to_string()),
+        _ => lines.push(format!(
+            "These take the place of the versions you have: {}.",
+            all(replaced)
+        )),
+    }
+    Dialog { title, lines }
+}
+
+/// Install what the page sent, after one yes for all of it. The same plugin
+/// again is no change, so nothing is asked for it. Of the ways a plugin came,
+/// the first that can run here is taken, before the person is asked.
+pub fn install(
+    oj: &Oj<'_>,
+    sent: &[u8],
+    ask: &dyn Ask,
+    quickest: Duration,
+) -> Result<Installed, String> {
+    let tell = |made: &Unpacked, option: &str| -> Result<Told, String> {
+        let words = ["plugins", "install"].map(OsStr::new);
+        let options = [option, "--json"].map(OsStr::new);
+        oj.tell(
+            words
+                .into_iter()
+                .chain([made.plugin.as_os_str()])
+                .chain(options),
+            None,
+        )
+    };
+    let mut done = Installed::default();
+    let mut ready = Vec::new();
+    for ways in read(sent)? {
+        let mut why = None;
+        let found = ways.iter().find_map(|way| {
+            let made = Unpacked::write(way.name, &way.parts)
+                .map_err(|e| format!("it could not be written: {e}"));
+            match made.and_then(|made| tell(&made, "--show").map(|told| (made, told.there))) {
+                Ok((made, there)) => Some((way.name, made, there)),
+                Err(e) => {
+                    why.get_or_insert((way.name.to_string(), e));
+                    None
+                }
+            }
+        });
+        match found {
+            Some(one) => ready.push(one),
+            None => done.refused.extend(why),
+        }
+    }
+    let named = |wanted: &dyn Fn(&str) -> bool| -> Vec<&str> {
+        let these = ready.iter().filter(|(_, _, there)| wanted(there));
+        these.map(|(name, _, _)| *name).collect()
+    };
+    let new = named(&|there| there != "same");
+    if !new.is_empty() {
+        let words = dialog(&new, &named(&|there| there == "other"));
+        match show(&words, ask, quickest, "another question is open")? {
+            Heard::Yes => {}
+            Heard::Quick | Heard::No => return Ok(done),
+        }
+    }
+    for (name, made, _) in &ready {
+        match tell(made, "--replace") {
+            Ok(told) => done.kinds.extend(told.kinds),
+            Err(why) => done.refused.push((name.to_string(), why)),
+        }
+    }
+    Ok(done)
+}
+
+/// How a page sends plugins ([`read`]), each as the ways it came.
+#[cfg(test)]
+fn packed(plugins: &[&[&[Part<'_>]]]) -> Vec<u8> {
+    let sizes: Vec<Vec<Vec<(&str, usize)>>> = plugins
+        .iter()
+        .map(|ways| {
+            let ways = ways.iter();
+            ways.map(|parts| parts.iter().map(|(p, b)| (*p, b.len())).collect())
+                .collect()
+        })
+        .collect();
+    let list = serde_json::to_vec(&sizes).unwrap();
+    let mut sent = (list.len() as u32).to_le_bytes().to_vec();
+    sent.extend(list);
+    for (_, bytes) in plugins.iter().copied().flatten().copied().flatten() {
+        sent.extend(*bytes);
+    }
+    sent
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    use super::super::allow::tests::{Answer, TURN};
+    use super::*;
+
+    #[test]
+    fn what_a_page_sent_is_read_whole_or_not_at_all() {
+        let vst3: [Part<'_>; 2] = [("A.vst3/Contents/a.so", b"one"), ("A.vst3/b", b"")];
+        let clap: [Part<'_>; 1] = [("A.clap", b"two")];
+        let other: [Part<'_>; 1] = [("B.clap", b"three")];
+        let sent = packed(&[&[&clap, &vst3], &[&other]]);
+        let way = |name, parts: &[Part<'static>]| Way {
+            name,
+            parts: parts.to_vec(),
+        };
+        assert_eq!(
+            read(&sent).unwrap(),
+            [
+                vec![way("A.clap", &clap), way("A.vst3", &vst3)],
+                vec![way("B.clap", &other)]
+            ]
+        );
+        for cut in 0..sent.len() {
+            assert!(read(&sent[..cut]).is_err(), "cut at {cut}");
+        }
+        assert!(read(&[sent, vec![0]].concat()).is_err());
+        let none: [&[&[&[Part<'_>]]]; 3] = [&[], &[&[]], &[&[&[]]]];
+        for nothing in none {
+            assert!(read(&packed(nothing)).is_err());
+        }
+    }
+
+    #[test]
+    fn a_path_that_leaves_its_folder_or_reads_as_another_is_refused() {
+        for path in [
+            "",
+            "..",
+            "../A.clap",
+            "A.clap/../../b",
+            "/A.clap",
+            "A.clap/",
+            "A\\..\\b.clap",
+            "C:A.clap",
+            "A.clap\n",
+            "A\u{202e}palc.clap",
+            "A.clap/.",
+            "A.clap. ",
+        ] {
+            let own: [Part<'_>; 1] = [("Good.clap", b"x")];
+            let sent = packed(&[&[&own], &[&[(path, b"x")]]]);
+            assert!(read(&sent).is_err(), "{path:?}");
+        }
+        // Files of two names are no one plugin.
+        let two: [Part<'_>; 2] = [("A.clap", b"x"), ("B.clap", b"x")];
+        assert!(read(&packed(&[&[&two]])).is_err());
+    }
+
+    /// A stand-in for `oj`: what is there is what the plugin's file says, one
+    /// for `windows` is refused and a `broken` one does not load. It notes
+    /// what it was asked.
+    #[cfg(unix)]
+    fn stand_in(name: &str) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("oj-plugin-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (oj, log) = (dir.join("oj"), dir.join("log"));
+        let script = format!(
+            r#"#!/bin/sh
+name=$(basename "$3") is=$(cat "$3")
+echo "$4 $name" >> '{}'
+[ $is = windows ] && {{ echo "it is made for Windows" >&2; exit 1; }}
+[ $4 = --show ] && {{ [ $is = broken ] && is=none; echo "{{\"there\":\"$is\"}}"; exit; }}
+[ $is = broken ] && {{ echo "it does not load" >&2; exit 1; }}
+echo "{{\"there\":\"$is\",\"kinds\":[\"clap.$name\"]}}"
+"#,
+            log.display()
+        );
+        std::fs::write(&oj, script).unwrap();
+        std::fs::set_permissions(&oj, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (oj, log)
+    }
+
+    /// Install these with that answer: what came of it, what the person was
+    /// shown, and what `oj` was asked to put in place.
+    #[cfg(unix)]
+    fn run(name: &str, plugins: &[&[&[Part<'_>]]], yes: bool) -> (Installed, Vec<String>, String) {
+        let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+        let (program, log) = stand_in(name);
+        let oj = Oj {
+            program: &program,
+            env: &[],
+        };
+        let answer = Answer::new(yes);
+        let done = install(&oj, &packed(plugins), &answer, Duration::ZERO).unwrap();
+        let shown = answer.seen.lock().unwrap();
+        let shown = shown
+            .iter()
+            .map(|words| {
+                [std::slice::from_ref(&words.title), &words.lines[..]]
+                    .concat()
+                    .join("|")
+            })
+            .collect();
+        let told = std::fs::read_to_string(&log).unwrap();
+        let put = told
+            .lines()
+            .filter_map(|line| line.strip_prefix("--replace "));
+        let put = put.collect::<Vec<_>>().join(" ");
+        std::fs::remove_dir_all(program.parent().unwrap()).unwrap();
+        (done, shown, put)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn it_is_installed_after_a_yes_and_only_then() {
+        for (name, there, yes, asked) in [
+            ("yes", "none", true, 1),
+            ("no", "none", false, 1),
+            ("newer", "other", true, 1),
+            ("same", "same", false, 0),
+        ] {
+            let (done, shown, put) = run(name, &[&[&[("Synth.clap", there.as_bytes())]]], yes);
+            let kept = yes || there == "same";
+            assert_eq!(done.kinds.len(), usize::from(kept), "{name}");
+            assert_eq!(put, if kept { "Synth.clap" } else { "" }, "{name}");
+            assert_eq!(done.refused, []);
+            assert_eq!(shown.len(), asked, "{name}");
+            for words in shown {
+                assert!(words.starts_with("Install Synth.clap?|"), "{words}");
+                assert_eq!(words.contains("the version you have"), there == "other");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn those_dropped_together_are_one_question_and_one_that_fails_holds_up_no_other() {
+        let plugins: [&[&[Part<'_>]]; 5] = [
+            &[&[("Hall.clap", b"windows")], &[("Hall.vst3", b"none")]],
+            &[&[("Room.clap", b"other")]],
+            &[&[("Plate.clap", b"same")]],
+            &[&[("Win.clap", b"windows")]],
+            &[&[("Torn.clap", b"broken")]],
+        ];
+        let (done, shown, put) = run("many", &plugins, true);
+        assert_eq!(
+            done.kinds,
+            ["clap.Hall.vst3", "clap.Room.clap", "clap.Plate.clap"]
+        );
+        let refused: Vec<&str> = done.refused.iter().map(|(name, _)| &**name).collect();
+        assert_eq!(refused, ["Win.clap", "Torn.clap"]);
+        assert!(done.refused[0].1.contains("made for Windows"));
+        assert_eq!(put, "Hall.vst3 Room.clap Plate.clap Torn.clap");
+        // One question, that names each new one and nothing it cannot install.
+        let [words] = &shown[..] else {
+            panic!("{shown:?}")
+        };
+        assert!(words.starts_with("Install 3 plugins?|Hall.vst3, Room.clap, Torn.clap|"));
+        assert!(
+            words.ends_with("the versions you have: Room.clap."),
+            "{words}"
+        );
+        // A no is a no to all of them.
+        let (done, _, put) = run("none", &plugins, false);
+        assert_eq!((done.kinds.len(), &*put), (0, ""));
+    }
+}

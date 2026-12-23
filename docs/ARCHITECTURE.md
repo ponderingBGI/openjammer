@@ -10,7 +10,7 @@ OpenJammer is an engine and an interface.
 | Desktop app | `oj serve`, a process beside the app | a WebSocket on this computer |
 | Browser | `core/oj-web`, a WebAssembly module in an AudioWorklet, and once more in a worker that makes the pictures | a message channel with the same lines |
 
-Plugins (CLAP, VST3, AU) run in a third process, `oj-plughost`, in the desktop app only.
+Plugins (CLAP, VST3, AU) run in a third process, `oj-plughost`, in the desktop app only. Live video runs in a process a node, `oj-video`, also there only.
 
 ## Where things are
 

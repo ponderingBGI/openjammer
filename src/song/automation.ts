@@ -1,6 +1,5 @@
-import { effectLoweringFor, manifestFor, type ParamDecl } from '../engine/manifest';
-import type { NodeType } from '../engine/types';
-import { HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../engine/dynamicRegistry';
+import type { ParamDecl } from '../engine/manifest';
+import { HOSTED_PLUGIN_DESCRIPTOR_KEY, oldNodeParams, type HostedPluginDescriptor } from '../engine/oldNodeTypes';
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from './types';
 
 const TRACK_GAIN_PARAM = 0;
@@ -117,15 +116,8 @@ export function addressableTrackParams(arrangement: Arrangement, track: Arrangem
     const params: AddressableParam[] = [...trackOutputParams(track)];
     for (const spec of arrangement.graph.nodes) {
         if (!reachable.has(spec.ref) || spec.type === 'speaker' || spec.type === 'recorder') continue;
-        let decls: ParamDecl[];
         const hosted = spec.data?.[HOSTED_PLUGIN_DESCRIPTOR_KEY] as HostedPluginDescriptor | undefined;
-        try {
-            decls = hosted?.params?.map((param, index) => ({ ...param, id: index })) ?? (spec.type === 'effect'
-                ? effectLoweringFor(spec.data).params
-                : manifestFor(spec.type as NodeType).params);
-        } catch {
-            continue;
-        }
+        const decls: readonly ParamDecl[] = hosted?.params?.map((param, index) => ({ ...param, id: index })) ?? oldNodeParams(spec.type, spec.data);
         const group = hosted?.name ?? nodes.get(spec.ref)?.ref ?? spec.ref;
         for (const decl of decls) {
             if (decl.hidden || decl.automatable === false) continue;
