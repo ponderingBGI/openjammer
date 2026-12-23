@@ -32,7 +32,7 @@ import {
     PortRow,
     type MeterHandle,
 } from '@openjammer/oj-ui';
-import { useGestureBracket } from './nodeControls';
+import { useGestureBracket, useNodeRefusal } from './nodeControls';
 import { CardTitle } from './CardTitle';
 import { PortDial } from './PortDial';
 import { drivenFacePaths } from '../../core/faces';
@@ -75,6 +75,7 @@ export const SpeakerNode = memo(function SpeakerNode({
 }: SpeakerNodeProps) {
     const data = node.data as SpeakerNodeData;
     const isAgentPending = useIsAgentPending(node.id);
+    const isRefusing = useNodeRefusal(node.id);
     const updateNodeData = useGraphStore((s) => s.updateNodeData);
     const beginGesture = useGraphStore((s) => s.beginGesture);
     const endGesture = useGraphStore((s) => s.endGesture);
@@ -128,7 +129,7 @@ export const SpeakerNode = memo(function SpeakerNode({
 
     return (
         <NodeShell
-            className={`schematic-node speaker-node${isHoveredWithConnections ? ' hover-connecting' : ''}`}
+            className={`schematic-node speaker-node${isRefusing ? ' deletion-attempted' : ''}${isHoveredWithConnections ? ' hover-connecting' : ''}`}
             style={style}
             title={<CardTitle nodeId={node.id} name={(node.named && node.name) || 'Speaker'} />}
             selected={!!isSelected}

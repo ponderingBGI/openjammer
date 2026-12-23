@@ -26,7 +26,7 @@ const JOINTS: Readonly<Record<string, { kind: string; out: string }>> = {
     'event note': { kind: 'note.mix', out: 'notes' },
 };
 /** Whether a number chooses among a few (a picture, a shape, a sound), and is not one of how much. */
-function chooses({ unit, min, max, default: set }: KindPort): boolean {
+export function chooses({ unit, min, max, default: set }: KindPort): boolean {
     if (unit !== undefined || min === undefined || max === undefined || ![min, max, set].every(Number.isInteger)) return false;
     return max - min >= 3 && max - min <= 16;
 }
@@ -63,6 +63,8 @@ const TURNS: Readonly<Record<string, { kind: string; into: string; out: string; 
     'event note > event trigger': { kind: 'note.trigger', into: 'notes', out: 'press', sets: () => '' },
     'value number > event trigger': { kind: 'ctl.trigger', into: 'value', out: 'press', sets: () => '' },
 };
+/** Whether an output of one sort is turned into what an input of another needs. */
+export const turns = (from: KindPort, to: KindPort): boolean => `${from.flow} ${from.type} > ${to.flow} ${to.type}` in TURNS;
 /** The inputs of each kind of joint that cables go into. */
 const ENDS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
     ...Object.values(JOINTS).map(({ kind }) => [kind, ['a', 'b']] as const),

@@ -21,6 +21,13 @@ describe('the sockets of a card at rest', () => {
         expect([...restSockets('out', KEYS.slice(0, 1), new Map()).shown]).toEqual(['bend']);
     });
 
+    it('are always the notes of an instrument, also where a sound input comes first or only a dial is wired', () => {
+        const plugin = [{ id: 'audio', value: false }, { id: 'notes', value: false, notes: true }, { id: 'tone', value: true }];
+        expect([...restSockets('in', plugin, new Map()).shown]).toEqual(['notes']);
+        expect([...restSockets('in', plugin, ends({ tone: ['lfo'] })).shown]).toEqual(['notes', 'tone']);
+        expect([...restSockets('in', plugin, ends({ audio: ['mic'] })).shown]).toEqual(['notes', 'audio']);
+    });
+
     it('are the picture of a card that takes one, which no dial sets', () => {
         const ports = [{ id: 'name', value: true }, { id: 'picture', value: true, picture: true }];
         expect([...restSockets('in', ports, new Map()).shown]).toEqual(['picture']);

@@ -26,8 +26,10 @@ the computer play its `keys.in` whichever card is chosen, and of several the one
 `packages/oj-ui/src/components/NodeShell/`, `NodeWrapper.tsx`, `src/components/Canvas/cardRoom.ts`.
 
 A card shows its name, its face and the sockets in use. One click opens it in place: every socket,
-the rarely turned dials, the numbers. A cable coming near opens the sockets it could land in, and so
-does keyboard focus. One card is open at a time; the canvas slides along so that it stays clear of
+the rarely turned dials, the numbers. The socket a cable would most likely go to is always there: the
+notes of an instrument, first of all, else the sound or the picture (`restSockets.ts`). A cable held
+over a card brings out the sockets that speak what it carries, each where it stays; one that has a
+choice of dials opens the card, and so does keyboard focus. One card is open at a time; the canvas slides along so that it stays clear of
 the transport and the dock, steps back for one that is taller than the window, and goes back to
 where it was as it closes.
 
@@ -170,13 +172,21 @@ cardinality, so grabbing a connected output starts a **new** cable and every cab
 leaving it stays — one voice can feed the speaker and the looper at once. An **input** is
 where a cable is taken in hand, so grabbing a connected input **picks its cable up** (of several,
 the one under the pointer; by keyboard, the last one plugged in): drop it on another
-input and the cable's destination moves (announced "Moved cable from X to Y", one `Ctrl+Z`);
+input, or anywhere on another card, and the cable's destination moves (announced "Moved cable from X to Y", one `Ctrl+Z`);
 drop it on an output and the cable's *source* changes instead. Dropping onto an occupied
 input adds up where it takes sound or notes, and replaces what was there where it takes a value
 or a picture ([bundled-cables.md](bundled-cables.md)) — a settled cable's 14px hit path goes inert for the duration of a drag,
 so the drop always lands on the port underneath rather than on the wire drawn over it. A card
 cannot be wired to itself, on either route: the executor compiles an acyclic schedule, so the
 rule lives in `addConnection` where both the pointer and the keyboard read it.
+
+**A cable can be let go anywhere on a card.** It goes into the socket that fits what it carries, and
+that is seen before: the end of the cable jumps into it and its ring is drawn strong. A socket under
+the pointer that takes it comes first. Else it is a free one before one that is taken, then the one of
+the same name, one the card shows, a dial for how much before one that chooses, and the first
+(`fitIn` in `src/core/cables.ts`). Pulled from an input, it finds the output in the same way. Notes set
+a dial only when they are let go on its very socket. Where nothing fits, the card's edge flashes and
+the cable springs back. The hover, the pointer and the keyboard all ask `Nodes/landing.ts`.
 
 A cable that is picked up hangs from its output in the hand. Let go on open paper, away from its
 socket, it is out: its loose end runs back into the output, and one `Ctrl+Z` plugs it in again. A
