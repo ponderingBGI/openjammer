@@ -123,6 +123,39 @@ export function matchBundle(
     return pairs.sort((a, b) => at.get(a[0])! - at.get(b[0])!);
 }
 
+/** What two cards are joined by without being asked which: sound, notes, pictures. Never a number, which is somebody's dial. */
+const SPEAKS = [
+    (port: KindPort) => port.flow === 'stream',
+    (port: KindPort) => port.flow === 'event' && port.type === 'note',
+    (port: KindPort) => port.flow === 'value' && port.type === 'picture',
+];
+
+/** Whether a cable here says what the card is for, not how one of its dials stands. */
+export const speaks = (port: KindPort): boolean => SPEAKS.some((is) => is(port));
+
+/**
+ * The cables that join one node to another when nobody says which, as
+ * `[output, input]` pairs: one each for sound, notes and pictures, by the same
+ * name where there is one and else the first output into the first input that
+ * is free. Notes take with them what is played along with them under the same
+ * name (`bend`, `sustain`). Two nodes that share only a trigger are joined by
+ * that. Empty when nothing of one goes into the other.
+ */
+export function joinOf(from: Kind | undefined, to: Kind | undefined, free: (input: string) => boolean): Array<[string, string]> {
+    if (!from || !to) return [];
+    const inputs = to.in.filter((port) => free(port.name));
+    const pair = (is: (port: KindPort) => boolean): Array<[string, string]> => {
+        const [outs, ins] = [from.out.filter(is), inputs.filter(is)];
+        const out = outs.find((o) => ins.some((i) => i.name === o.name)) ?? outs[0];
+        const into = ins.find((i) => i.name === out?.name) ?? ins[0];
+        return out && into ? [[out.name, into.name]] : [];
+    };
+    const [sound, notes, pictures] = SPEAKS.map(pair);
+    const along = notes!.length ? from.out.filter((o) => o.flow === 'value' && !speaks(o) && inputs.some((i) => i.name === o.name && carries(o, i))) : [];
+    const pairs = [...sound!, ...notes!, ...along.map((o): [string, string] => [o.name, o.name]), ...pictures!];
+    return pairs.length ? pairs : pair((port) => port.flow === 'event' && port.type === 'trigger');
+}
+
 /** A node's kind at a level. */
 const kindOf = (model: CoreModel, node: string): Kind | undefined => model.kinds.get(model.patch.nodes.get(node)?.kind ?? '');
 

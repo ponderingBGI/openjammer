@@ -32,7 +32,7 @@ A component may rely on exactly these five things, and nothing else:
 | **Motion** | `--motion-fast` for colour/background/border, `--motion-spring` for `transform` only. The app's blanket `prefers-reduced-motion` rule (`src/styles/global.css`) collapses both — the only exemptions are `.oj-cable` and `.oj-meter`, which are *meters*, not decoration. |
 
 Two components additionally publish a **live-signal custom property** that is
-written straight onto the DOM from a shared animation frame, never through React
+written straight onto the DOM through its handle, from an animation frame, never through React
 state: `--oj-cable-signal` (Cable) and `--oj-meter-signal` (Meter). A rolling
 transport costs zero renders.
 

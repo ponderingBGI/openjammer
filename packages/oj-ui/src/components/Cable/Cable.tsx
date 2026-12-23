@@ -1,13 +1,15 @@
-import { memo } from 'react';
-import type { CSSProperties, SVGProps } from 'react';
+import { forwardRef, memo, useImperativeHandle, useRef } from 'react';
+import type { MouseEvent as ReactMouseEvent, SVGProps } from 'react';
 import { cablePath } from './cablePath';
 import type { CablePoint } from './cablePath';
+import { drawCable } from './cableLook';
+import type { CableHandle } from './cableLook';
 import './Cable.css';
 
 export type CableKind = 'audio' | 'control' | 'universal';
 
 export interface CableProps
-    extends Omit<SVGProps<SVGPathElement>, 'd' | 'onSelect' | 'start' | 'end'> {
+    extends Omit<SVGProps<SVGPathElement>, 'd' | 'onSelect' | 'start' | 'end' | 'ref'> {
     /** Where the cable leaves the source socket (canvas coords). */
     start: CablePoint;
     /** Where the cable enters the target socket (canvas coords). */
@@ -21,11 +23,7 @@ export interface CableProps
     bundled?: boolean;
     /** How many connections the bundle represents (for the hover `<title>`). */
     bundleCount?: number;
-    /** Live signal RMS, 0..1 — raises stroke-width, opacity and the glow. This
-     *  is the canvas's meter: a cable is one of the only two things here allowed
-     *  to light up, and only while it is actually carrying sound. */
-    signalLevel?: number;
-    /** In-progress drag from a socket to the cursor — drawn dashed. */
+    /** Held in a hand, or reaching for a socket: nothing to click. */
     temp?: boolean;
     /** Click the stroke to select the connection. */
     onSelect?: () => void;
@@ -33,73 +31,59 @@ export interface CableProps
 
 /**
  * A connection cable between two sockets: an SVG `<g>` holding a fat invisible
- * hit path and, over it, the visible wire. The wire is `pointer-events: none`
+ * hit path, the glow, and the visible wire. The wire is `pointer-events: none`
  * and the hit path is 14px wide, so a 2.5px quiet cable is still clickable at
  * any zoom without either path stealing the canvas underneath.
  *
- * Theme-agnostic: stroke AND `color` come from the kind's wiring token, so the
- * signal glow (which draws with `currentColor`) matches the wire instead of
- * inheriting the surrounding text ink. Wrapped in `React.memo` with a
- * comparator that treats sub-1% `signalLevel` changes as equal — the
- * live-canvas perf guard for 60fps meter updates.
+ * It renders at rest. What it carries and how it swings are drawn through its
+ * {@link CableHandle}.
  */
-function CableBase({
+const CableBase = forwardRef<CableHandle, CableProps>(function Cable({
     start,
     end,
     kind,
     selected = false,
     bundled = false,
     bundleCount = 0,
-    signalLevel = 0,
     temp = false,
     onSelect,
     className,
-    style,
     ...rest
-}: CableProps) {
-    const signal = Math.max(0, Math.min(1, signalLevel));
+}, ref) {
+    const group = useRef<SVGGElement>(null);
+    const hit = useRef<SVGPathElement>(null);
+    const glow = useRef<SVGPathElement>(null);
+    const wire = useRef<SVGPathElement>(null);
+    useImperativeHandle(ref, () => ({ draw: (look) => drawCable(look, group.current, hit.current, glow.current, wire.current) }), []);
+
     const states = [
         selected && 'is-selected',
         bundled && 'is-bundled',
         temp && 'is-temp',
-        signal === 0 && 'is-quiet',
     ].filter(Boolean) as string[];
-
-    const classes = ['oj-cable', `oj-cable--${kind}`, ...states, className]
-        .filter(Boolean)
-        .join(' ');
-
-    const signalStyle = {
-        ...style,
-        // Clamp + fixed precision so the variable is stable and CSS calc-friendly.
-        '--oj-cable-signal': signal.toFixed(3),
-    } as CSSProperties;
 
     const d = cablePath(start, end);
     const handleSelect = onSelect
-        ? (e: React.MouseEvent<SVGPathElement>) => {
+        ? (e: ReactMouseEvent<SVGPathElement>) => {
               e.stopPropagation();
               onSelect();
           }
         : undefined;
 
     return (
-        <g className={['oj-cable-group', ...states].join(' ')}>
+        <g ref={group} className={['oj-cable-group', ...states].join(' ')}>
             {/* The click target, under the wire and invisible (UI-022). */}
-            <path d={d} className="oj-cable__hit" onClick={handleSelect} />
-            <path d={d} className={classes} style={signalStyle} {...rest} />
+            <path ref={hit} d={d} className="oj-cable__hit" onClick={handleSelect} />
+            <path ref={glow} d={d} className={`oj-cable__glow oj-cable--${kind}`} />
+            <path ref={wire} d={d} className={['oj-cable', `oj-cable--${kind}`, ...states, className].filter(Boolean).join(' ')} {...rest} />
             {bundled && bundleCount > 1 && (
                 <title>{`Bundle (${bundleCount} connections)`}</title>
             )}
         </g>
     );
-}
+});
 
-/**
- * Skip the re-render when nothing visible changed. Signal level drifts every
- * audio frame; a change under 1% is below what the eye reads as motion, so we
- * treat it as equal and let the canvas stay still.
- */
+/** Skip the render when nothing drawn changed: the canvas makes new points on every pass. */
 function areEqual(prev: CableProps, next: CableProps): boolean {
     return (
         prev.start.x === next.start.x &&
@@ -112,8 +96,7 @@ function areEqual(prev: CableProps, next: CableProps): boolean {
         prev.bundleCount === next.bundleCount &&
         prev.temp === next.temp &&
         prev.onSelect === next.onSelect &&
-        prev.className === next.className &&
-        Math.abs((prev.signalLevel ?? 0) - (next.signalLevel ?? 0)) < 0.01
+        prev.className === next.className
     );
 }
 

@@ -18,8 +18,11 @@ import { ContextMenu, type CanvasVerbs, type ContextMenuTarget } from './Context
 import { announce } from '../../a11y/announce';
 import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
-import { Cable, CableBundle, Hint, type CableBundleWire } from '@openjammer/oj-ui';
+import { Hint, type CableBundleWire } from '@openjammer/oj-ui';
 import { dropTargetAt, useBundleDrag } from './bundleDrag';
+import { LiveBundle, LiveCable } from './LiveCable';
+import type { CableFeed } from './cableSignal';
+import { leanWhileCarried, tilt, useLean } from './leanIn';
 import { useMIDIStore } from '../../store/midiStore';
 import { useAudioClipStore } from '../../store/audioClipStore';
 import { useLibraryStore, getSampleFile } from '../../store/libraryStore';
@@ -231,7 +234,8 @@ export function NodeCanvas() {
     const publishViewNode = useCorePresence((s) => s.setViewNode);
 
     // Mouse position state is updated only while connecting for the temporary cable.
-    const [mousePos, setMousePos] = useState<Position>({ x: 0, y: 0 });
+    // For the cables it was moved with: until it moves, a new one has not left its socket.
+    const [mousePos, setMousePos] = useState<{ at: Position; moving: unknown } | null>(null);
     const lastPanPos = useRef<Position>({ x: 0, y: 0 });
 
     // Get port position in canvas coordinates for a given node and port
@@ -438,7 +442,7 @@ export function NodeCanvas() {
 
         // Only update state when connecting (for temp connection line)
         if (isConnecting) {
-            setMousePos({ x: e.clientX, y: e.clientY });
+            setMousePos({ at: { x: e.clientX, y: e.clientY }, moving: connectingFrom });
         }
 
         // Update clip drag position if dragging a clip
@@ -489,7 +493,7 @@ export function NodeCanvas() {
                 });
             }
         }
-    }, [isPanning, panBy, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, clipDragState.isDragging, updateClipDrag, isConnecting, collabActive, publishCursor, zoom]);
+    }, [isPanning, panBy, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, clipDragState.isDragging, updateClipDrag, isConnecting, connectingFrom, collabActive, publishCursor, zoom]);
 
     // Handle mouse up
     const handleMouseUp = useCallback(() => {
@@ -1286,8 +1290,25 @@ export function NodeCanvas() {
         return calculatePortPosition(node, portId);
     }, [allNodes, zoom, findPortElement]);
 
-    // Render connection path using memoized component
+    /*
+     * What a cable carries is asked of the engine only while the cable is in
+     * sight, and none of it renders: `LiveCable` draws it.
+     */
+    const engineRuns = useCoreRuntime((s) => s.hub !== null);
+    const feedsOf = useCallback((wires: readonly Pick<Connection, 'sourceNodeId' | 'sourcePortId'>[], start: Position, end: Position): CableFeed[] => {
+        const parts = engineRuns ? coreParts()?.cables : null;
+        const margin = 80;
+        const [left, right] = [Math.min(start.x, end.x), Math.max(start.x, end.x)].map((x) => x * zoom + pan.x);
+        const [top, bottom] = [Math.min(start.y, end.y), Math.max(start.y, end.y)].map((y) => y * zoom + pan.y);
+        if (!parts || right! < -margin || bottom! < -margin || left! > canvasRect.width + margin || top! > canvasRect.height + margin) return [];
+        return [...new Set(wires.flatMap((wire) => parts.cableFeed(allNodes, allConnections, wire) ?? []))];
+    }, [engineRuns, allNodes, allConnections, zoom, pan, canvasRect]);
+
+    // The cable a hand has taken out of its input: the hand draws it.
+    const unplugged = useCanvasStore((s) => s.pendingDisconnect);
+
     const renderConnection = useCallback((conn: Connection) => {
+        if (conn.id === unplugged) return null;
         const startPos = getPortPosition(conn.sourceNodeId, conn.sourcePortId);
         const endPos = getPortPosition(conn.targetNodeId, conn.targetPortId);
 
@@ -1300,10 +1321,11 @@ export function NodeCanvas() {
         const isBundled = bundleCount > 1;
 
         return (
-            <Cable
+            <LiveCable
                 key={conn.id}
                 start={startPos}
                 end={endPos}
+                feeds={feedsOf([conn], startPos, endPos)}
                 kind={conn.type}
                 selected={isSelected}
                 bundled={isBundled}
@@ -1312,7 +1334,7 @@ export function NodeCanvas() {
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is a deliberate cache-bust: getPortPosition reads the portPositionCache ref (untracked), so this callback must change identity when the cache is invalidated after DOM paint, or cables render with stale anchor positions
-    }, [getPortPosition, selectedConnectionIds, selectConnection, allNodes, allConnections, portLayoutVersion]);
+    }, [getPortPosition, feedsOf, unplugged, selectedConnectionIds, selectConnection, allNodes, allConnections, portLayoutVersion]);
 
     /*
      * Bundled cables (`docs/bundled-cables.md`): the wires of this
@@ -1407,10 +1429,11 @@ export function NodeCanvas() {
         const ids = wires.map((wire) => wire.id);
         const chosen = ids.filter((id) => selectedConnectionIds.has(id));
         return (
-            <CableBundle
+            <LiveBundle
                 key={rope.key}
                 ropeKey={rope.key}
                 wires={wires}
+                feeds={feedsOf(rope.wires, wires[0]!.start, wires[0]!.end)}
                 kind={rope.type}
                 selectedIds={chosen}
                 onSelectAll={() => selectWires(ids)}
@@ -1420,7 +1443,7 @@ export function NodeCanvas() {
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: getPortPosition reads an untracked cache
-    }, [getPortPosition, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, portLayoutVersion, bundleInHand]);
+    }, [getPortPosition, feedsOf, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, portLayoutVersion, bundleInHand]);
 
     // The bundle in hand: from its sockets (a cable being moved) or its handle, to the pointer.
     const bundlePointer = useBundleDrag((s) => s.pointer);
@@ -1441,7 +1464,7 @@ export function NodeCanvas() {
         }
         if (!starts.length) return null;
         return (
-            <CableBundle
+            <LiveBundle
                 key=":in-hand"
                 temp
                 kind={bundleKind}
@@ -1450,36 +1473,64 @@ export function NodeCanvas() {
         );
     };
 
-    // Render temporary connection while dragging
+    // The cables in hand, each from its socket to the pointer.
     const renderTempConnection = useCallback(() => {
         if (!isConnecting || !connectingFrom) return null;
 
-        const sources = Array.isArray(connectingFrom) ? connectingFrom : [connectingFrom];
-        const endPos = screenToCanvas(mousePos);
+        const pointer = mousePos?.moving === connectingFrom ? screenToCanvas(mousePos.at) : null;
+        // Taken out of an input, a cable still hangs from the output it comes from.
+        const taken = unplugged ? connections.get(unplugged) : undefined;
 
         return (
             <>
-                {sources.map((source, index) => {
-                    const startPos = getPortPosition(source.nodeId, source.portId);
-                    if (!startPos) return null;
+                {connectingFrom.map((source, index) => {
+                    const from = taken && index === 0 ? { nodeId: taken.sourceNodeId, portId: taken.sourcePortId } : source;
+                    const startPos = getPortPosition(from.nodeId, from.portId);
+                    const endPos = pointer ?? getPortPosition(source.nodeId, source.portId);
+                    if (!startPos || !endPos) return null;
 
-                    // Fan multiple sources out vertically toward the cursor.
-                    const targetY = endPos.y + (index * 10);
+                    const port = allNodes.get(from.nodeId)?.ports.find((p) => p.id === from.portId);
+                    // Several fan out below the pointer.
+                    const end = { x: endPos.x, y: endPos.y + index * 10 };
 
                     return (
-                        <Cable
-                            key={`${source.nodeId}-${source.portId}`}
+                        <LiveCable
+                            key={`${from.nodeId}-${from.portId}`}
                             temp
-                            kind={allNodes.get(source.nodeId)?.ports.find(port => port.id === source.portId)?.type ?? 'control'}
+                            kind={port?.type ?? 'control'}
                             start={startPos}
-                            end={{ x: endPos.x, y: targetY }}
+                            end={end}
+                            feeds={port?.direction === 'output' ? feedsOf([{ sourceNodeId: from.nodeId, sourcePortId: from.portId }], startPos, end) : undefined}
                         />
                     );
                 })}
             </>
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is a deliberate cache-bust: getPortPosition reads the portPositionCache ref (untracked), so this callback must change identity when the cache is invalidated after DOM paint, or the temp cable renders from a stale anchor position
-    }, [isConnecting, connectingFrom, getPortPosition, screenToCanvas, mousePos, portLayoutVersion]);
+    }, [isConnecting, connectingFrom, unplugged, connections, allNodes, feedsOf, getPortPosition, screenToCanvas, mousePos, portLayoutVersion]);
+
+    // Two cards near each other lean in, and a cable reaches from one to the other (`leanIn.ts`).
+    const lean = useLean((s) => s.lean);
+    useEffect(() => leanWhileCarried(), []);
+    useLayoutEffect(() => {
+        if (!lean) return;
+        const back = tilt(lean);
+        const moved = () => {
+            portPositionCache.current.clear();
+            setPortLayoutVersion((version) => version + 1);
+        };
+        moved();
+        return () => { back(); moved(); };
+    }, [lean]);
+    const renderReach = () => {
+        const [output, input] = lean?.pairs[0] ?? [];
+        const start = lean && output ? getPortPosition(lean.source, output) : null;
+        const end = lean && input ? getPortPosition(lean.target, input) : null;
+        if (!lean || !start || !end || lean.near <= 0) return null;
+        const tip = { x: start.x + (end.x - start.x) * lean.near, y: start.y + (end.y - start.y) * lean.near };
+        const kind = allNodes.get(lean.source)?.ports.find((port) => port.id === output)?.type ?? 'control';
+        return <LiveCable temp start={start} end={tip} kind={kind} feeds={feedsOf([{ sourceNodeId: lean.source, sourcePortId: output! }], start, tip)} />;
+    };
 
     // Calculate bounds for current level's nodes (not root)
     const getCurrentLevelBounds = useCallback((): NodeBounds | null => {
@@ -1809,6 +1860,7 @@ export function NodeCanvas() {
                                 : Array.from(connections.values()).map(renderConnection)}
                             {renderTempConnection()}
                             {renderBundleInHand()}
+                            {renderReach()}
                         </svg>
                     </div>
 
