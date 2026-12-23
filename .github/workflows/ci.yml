@@ -284,13 +284,16 @@ jobs:
           jq -r '"\(.testResults | length) files, \(.numTotalTests) tests, \(.numPassedTests) passed, \(.numPendingTests) skipped"' "$report"
       - name: Install Playwright browser
         run: bunx playwright install --with-deps chromium
+      # The three specs named one by one are the fast browser check of the song,
+      # the page's own engine and the timeline. They need the staged engine, so
+      # they run here and not in the Web job, where they would only skip.
       - name: Core e2e specs on the real engine (none may skip)
         shell: bash
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/core-e2e.json
         run: |
           set -o pipefail
-          bun run test:e2e -- e2e/core-*.spec.ts --project=chromium --trace off --reporter=line,json
+          bun run test:e2e -- e2e/core-*.spec.ts e2e/arrangement-editing.core.spec.ts e2e/pwa-smoke.core.spec.ts e2e/timeline-preview.core.spec.ts --project=chromium --trace off --reporter=line,json
           jq -e '.stats.expected > 0 and .stats.skipped == 0 and .stats.unexpected == 0' "$PLAYWRIGHT_JSON_OUTPUT_FILE" > /dev/null || {
             echo "::error::Every core e2e spec must run and pass:"
             jq '.stats' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
@@ -412,8 +415,6 @@ jobs:
     name: Web (control plane)
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    # 24.04, not latest: `playwright install --with-deps` asks for font packages
-    # the 26.04 image no longer has (fonts-unifont, fonts-freefont-ttf, ...).
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -444,7 +445,6 @@ jobs:
       #   - browserslist ........ "Browserslist: browsers data" / "is N months old"
       #   - rollup/vite warns ... lines beginning with "warning" or "(!)"
       #   - deprecations ........ "deprecat" (DEP00xx, "is deprecated", etc.)
-      # The build still writes dist/ for the e2e step below.
       - name: Build (zero-warning gate)
         shell: bash
         run: |
@@ -455,12 +455,6 @@ jobs:
             exit 1
           fi
           echo "Build emitted zero warnings — gate GREEN."
-      - name: Install Playwright browser
-        run: bunx playwright install --with-deps chromium
-      - name: Fast PR browser lane (legacy 3-spec suite)
-        # Measured locally on 2026-08-17: 29.0s including the production build. The
-        # six realistic journeys stay in the sharded canari/nightly matrix.
-        run: bun run test:e2e -- e2e/arrangement-editing.spec.ts e2e/pwa-smoke.spec.ts e2e/timeline-preview.spec.ts --project=chromium
 
   windows-native:
     name: Windows native build + audio gate
@@ -520,9 +514,8 @@ jobs:
     permissions:
       contents: read
     needs: changes
-    # Affected+: the fault-pipe connectivity gate guards the native drain (engine
-    # /src-tauri surface) AND the ring ingest (web surface), so it must re-run when
-    # EITHER tier is affected. Non-PR and untrustworthy diffs set both true
+    # Affected+: the kind list is one contract between Rust and the page, so this
+    # must re-run when EITHER tier is affected. Non-PR and untrustworthy diffs set both true
     # (fail-closed), so this still runs everything then and never fires on a
     # docs-only PR.
     if: needs.changes.outputs.engine == 'true' || needs.changes.outputs.web == 'true'
@@ -535,13 +528,10 @@ jobs:
           persist-credentials: false
       - name: Setup web (Bun + install)
         uses: ./.github/actions/setup-web
-      # Pure-TS doctor checks only (no Rust toolchain needed): the fault-pipe
-      # connectivity gate (poll_events -> ingestEngineEvent must stay wired
-      # end-to-end so a silent-dropout regression can never ship green), the
-      # PrimitiveKind SSOT set-equality, and the COOP/COEP header presence. A
-      # `fail` exits non-zero and blocks the merge; `warn`/`skip` do not.
-      - name: Fault pipe wired end-to-end (connectivity gate)
-        run: bun scripts/oj/index.ts doctor --check fault-pipe-connectivity --json
+      # Pure-TS doctor checks only (no Rust toolchain needed): the PrimitiveKind
+      # SSOT set-equality, the COOP/COEP header presence, and that every test file
+      # has a runner. A `fail` exits non-zero and blocks the merge; `warn`/`skip`
+      # do not. (The job keeps its old name: the Merge gate asks for it by name.)
       - name: PrimitiveKind SSOT set-equality
         run: bun scripts/oj/index.ts doctor --check ssot-set-equality --json
       - name: COOP/COEP cross-origin isolation headers

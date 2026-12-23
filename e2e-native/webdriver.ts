@@ -71,55 +71,8 @@ export class TauriWebDriver {
         throw last ?? new Error(`Timed out waiting for ${value}`);
     }
 
-    async click(element: string): Promise<void> {
-        try {
-            await this.request('POST', this.path(`/element/${element}/click`), {});
-        } catch (nativeClickError) {
-            // Ubuntu 24.04's WebKitWebDriver can resolve a visible button and then
-            // reject its element-click command with an empty `unknown error` after
-            // the xvfb webview finishes booting. PR #72 run 32039122597 reproduced
-            // that exact sequence in N1, N2, and N5; script execution remained the
-            // working automation channel. Dispatch the element's standard DOM click
-            // as the narrow fallback, preserving the native pointer path everywhere
-            // WebKit implements it. Passing the WebDriver element reference avoids a
-            // selector re-query or stale-node ambiguity.
-            if (!(nativeClickError instanceof Error) || !nativeClickError.message.includes('unknown error')) {
-                throw nativeClickError;
-            }
-            try {
-                await this.execute('arguments[0].click()', [{ [ELEMENT_KEY]: element }]);
-            } catch (domClickError) {
-                throw new AggregateError(
-                    [nativeClickError, domClickError],
-                    'WebDriver native and DOM click paths both failed',
-                );
-            }
-        }
-    }
-
-    async clear(element: string): Promise<void> {
-        await this.request('POST', this.path(`/element/${element}/clear`), {});
-    }
-
-    async type(element: string, value: string): Promise<void> {
-        await this.request('POST', this.path(`/element/${element}/value`), { text: value, value: [...value] });
-    }
-
-    async keys(value: string[]): Promise<void> {
-        await this.request('POST', this.path('/actions'), {
-            actions: [{ type: 'key', id: 'keyboard', actions: value.flatMap((key) => [
-                { type: 'keyDown', value: key }, { type: 'keyUp', value: key },
-            ]) }],
-        });
-        await this.request('DELETE', this.path('/actions'));
-    }
-
     async execute<T>(script: string, args: unknown[] = []): Promise<T> {
         return this.request<T>('POST', this.path('/execute/sync'), { script, args });
-    }
-
-    async executeAsync<T>(script: string, args: unknown[] = []): Promise<T> {
-        return this.request<T>('POST', this.path('/execute/async'), { script, args });
     }
 
     async invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {

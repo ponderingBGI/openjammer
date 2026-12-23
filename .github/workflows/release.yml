@@ -107,7 +107,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git add Cargo.toml package.json packages/oj-protocol-ts/package.json src-tauri/tauri.conf.json
+          git add Cargo.toml package.json src-tauri/tauri.conf.json
           if ! git diff --cached --quiet; then
             echo "mode=prepare-pr" >> "$GITHUB_OUTPUT"
             exit 0
