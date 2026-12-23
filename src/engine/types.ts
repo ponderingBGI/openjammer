@@ -300,6 +300,8 @@ export interface GraphNode {
 
     /** What somebody called it, where that says more than its kind does ("Bass", not "Voice"). */
     name?: string;
+    /** Somebody gave it that name on the card itself: it goes before what its device is called. */
+    named?: true;
 
     position: Position;  // Position relative to parent's coordinate space
     data: NodeData;

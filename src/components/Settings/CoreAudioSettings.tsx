@@ -72,6 +72,10 @@ function latencyStatus(c: LatencyClassification): StatusPillStatus {
     return 'bad';
 }
 
+/** What follows the computer's own choice. On Linux that is a device by itself, listed under this very name. */
+const SYSTEM = 'System Default';
+const systemItem = (device: string | undefined) => ({ id: 'default', label: device && device !== SYSTEM ? `${SYSTEM} (${device})` : SYSTEM });
+
 const BUFFER_OPTIONS: { value: BufferChoice; label: string }[] = [
     { value: 'interactive', label: 'Interactive' },
     { value: 'balanced', label: 'Balanced' },
@@ -195,13 +199,13 @@ export function CoreAudioSettings() {
     const defaultOutput = outputs.find((d) => d.isDefault)?.name;
     const outputValue = !audio
         ? 'default'
-        : remembered && remembered.device === undefined && audio.device === defaultOutput
+        : audio.device === SYSTEM || (remembered && remembered.device === undefined && audio.device === defaultOutput)
             ? 'default'
             : audio.device;
     const outputItems = [
-        { id: 'default', label: defaultOutput ? `System Default (${defaultOutput})` : 'System Default' },
+        systemItem(defaultOutput),
         ...outputs
-            .filter((d) => d.name !== NULL)
+            .filter((d) => d.name !== NULL && d.name !== SYSTEM)
             .map((d) => ({ id: d.name, label: d.name, lowLatency: detectLowLatencyDevice(d.name) })),
         { id: NULL, label: deviceLabel(NULL) },
     ];
@@ -212,14 +216,14 @@ export function CoreAudioSettings() {
     const defaultInput = inputs.find((d) => d.isDefault)?.name;
     const inputValue = !input
         ? 'off'
-        : remembered && remembered.input === 'default' && input.device === defaultInput
+        : input.device === SYSTEM || (remembered && remembered.input === 'default' && input.device === defaultInput)
             ? 'default'
             : input.device;
     const inputItems = [
         { id: 'off', label: 'No input' },
-        { id: 'default', label: defaultInput ? `System Default (${defaultInput})` : 'System Default' },
+        systemItem(defaultInput),
         ...inputs
-            .filter((d) => d.name !== NULL)
+            .filter((d) => d.name !== NULL && d.name !== SYSTEM)
             .map((d) => ({ id: d.name, label: d.name, lowLatency: detectLowLatencyDevice(d.name) })),
         { id: NULL, label: 'Silence (null)' },
     ];

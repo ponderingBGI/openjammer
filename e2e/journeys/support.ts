@@ -92,10 +92,8 @@ async function downloadBytes(download: Download): Promise<ArrayBuffer> {
 }
 
 export async function exportSong(page: Page, timeout = 150_000): Promise<ArrayBuffer> {
-    await page.getByRole('button', { name: 'Export song', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Export song' });
     const pending = page.waitForEvent('download', { timeout });
-    await dialog.getByRole('button', { name: 'Export song' }).click();
+    await page.getByRole('button', { name: 'Export song', exact: true }).click();
     return downloadBytes(await pending);
 }
 

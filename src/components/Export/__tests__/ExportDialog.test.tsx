@@ -86,7 +86,7 @@ describe('ExportDialog form', () => {
         fireEvent.click(within(tail).getByRole('tab', { name: 'Fixed' }));
         expect(screen.getByText('2.0 s')).toBeInTheDocument();
 
-        fireEvent.click(within(tail).getByRole('tab', { name: /Auto/ }));
+        fireEvent.click(within(tail).getByRole('tab', { name: /rings out/ }));
         expect(screen.queryByText('2.0 s')).toBeNull();
     });
 
@@ -104,7 +104,7 @@ describe('ExportDialog form', () => {
         open();
 
         const preflight = screen.getByLabelText('Estimated export size');
-        expect(preflight.textContent).toMatch(/bars ·/);
+        expect(preflight.textContent).toMatch(/1 bar ·/);
         expect(preflight.textContent).toMatch(/MB/);
     });
 });

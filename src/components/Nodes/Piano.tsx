@@ -3,6 +3,7 @@
 import { memo, useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { KeyTile } from '@openjammer/oj-ui';
 import { labelForKey, pressKey, releaseKey, useCoreKeys } from '../../core/coreKeys';
+import { useKeyCaps } from '../../core/keyCaps';
 import { useHeld } from '../../core/useHeldKeys';
 import { noteName } from '../controls/noteNames';
 import { pointerVelocity } from './pointerVelocity';
@@ -18,6 +19,7 @@ const BLACK = new Set([1, 3, 6, 8, 10]);
 export const Piano = memo(function Piano({ node, live, range, pads }: { node: string; live: boolean; range?: readonly [low: number, high: number]; pads?: ReadonlySet<number> }) {
     const octave = useCoreKeys((state) => state.octave);
     const doors = useCoreKeys((state) => state.doors);
+    useKeyCaps();
     const held = useHeld(node);
     const pointerKeys = useRef(new Map<number, number>());
     const [low, high] = range ?? [48 + 12 * octave, 72 + 12 * octave];

@@ -66,7 +66,17 @@ export function Modal({
             const first = panel.querySelector<HTMLElement>('[data-autofocus="true"]') ?? panel.querySelector<HTMLElement>(FOCUSABLE);
             (first ?? panel).focus();
         }
+        // What lies behind the dialog does not take the focus from it: a toast
+        // that leaves hands it back to where it was before.
+        const keep = (event: FocusEvent) => {
+            const scrim = scrimRef.current;
+            if (!scrim || !(event.target instanceof Node) || !(scrim.compareDocumentPosition(event.target) & Node.DOCUMENT_POSITION_PRECEDING)) return;
+            const panel = getPanel();
+            (panel?.querySelector<HTMLElement>(FOCUSABLE) ?? panel)?.focus();
+        };
+        document.addEventListener('focusin', keep);
         return () => {
+            document.removeEventListener('focusin', keep);
             const toRestore = restoreRef.current;
             if (toRestore instanceof HTMLElement) toRestore.focus();
         };

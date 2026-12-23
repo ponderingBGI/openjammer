@@ -330,6 +330,30 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track__header.is-blank { cursor: default; }
 .arrangement-track.is-selected .arrangement-track__header { background: color-mix(in oklab, var(--accent-primary) 7%, var(--timeline-chrome-bg)); }
 
+/* Under held sounds the lanes part, and close again when they are taken away. */
+.arrangement-lanes.is-parting .arrangement-track { transition: margin-bottom var(--motion-fast); }
+.arrangement-sound-ghost {
+    position: absolute;
+    z-index: 5;
+    top: 0;
+    left: var(--arrangement-header-width);
+    box-sizing: border-box;
+    border-left: 2px solid var(--timeline-selection);
+    border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+    background: color-mix(in oklab, var(--timeline-selection) 12%, transparent);
+    mask-image: linear-gradient(to right, black 45%, transparent);
+    animation: arrangement-sound-ghost-in var(--motion-fast);
+    transition: transform var(--motion-fast);
+    pointer-events: none;
+}
+.arrangement-sound-ghost svg { position: absolute; inset: 8px 0; width: 100%; height: calc(100% - 16px); }
+.arrangement-sound-ghost path { fill: color-mix(in oklab, var(--timeline-selection) 46%, transparent); }
+.arrangement-sound-ghost span { position: absolute; top: 5px; left: 8px; color: var(--text-primary); font: 600 var(--text-sm)/18px var(--font-sans); white-space: nowrap; }
+.arrangement-sound-ghost.is-coming svg { top: 20px; height: calc(100% - 24px); animation: arrangement-sound-coming 1.4s ease-in-out infinite alternate; }
+@keyframes arrangement-sound-ghost-in { from { opacity: 0; } }
+@keyframes arrangement-sound-coming { to { opacity: .4; } }
+@media (prefers-reduced-motion: reduce) { .arrangement-sound-ghost, .arrangement-sound-ghost.is-coming svg { animation: none; } }
+
 /* Carried up or down, it is off the page; the others make room. */
 .arrangement-lanes.is-sorting .arrangement-track { transition: transform var(--motion-fast); }
 .arrangement-lanes .arrangement-track.is-carried { z-index: 6; transition: none; box-shadow: var(--shadow-overlay); }
@@ -361,11 +385,9 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track__stripe input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 
 /* At rest a name in the middle; it steps up when what it carries shows below it. */
-.arrangement-track__name,
-.arrangement-track__rename { position: absolute; top: calc(min(100%, 72px) / 2 - 12px); right: 8px; left: 18px; height: 24px; transition: transform var(--motion-fast); }
-.arrangement-track__name { overflow: hidden; color: var(--text-primary); font: 600 var(--text-md)/24px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
-.arrangement-track__rename { width: auto; min-width: 0; padding: 0 6px; border: 1px solid var(--accent-primary); border-radius: var(--radius-sm); background: var(--bg-node); color: var(--text-primary); font: 600 var(--text-md)/1 var(--font-sans); }
-.arrangement-track__rename:focus { outline: none; box-shadow: var(--focus-ring); }
+.arrangement-track__name { position: absolute; top: calc(min(100%, 72px) / 2 - 12px); right: 8px; left: 18px; height: 24px; overflow: hidden; transition: transform var(--motion-fast); color: var(--text-primary); font: 600 var(--text-md)/24px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+.arrangement-track__name > .name-field { max-width: 100%; }
+.arrangement-track__name > .name-field::after { margin-bottom: 1px; }
 .arrangement-track__controls { position: absolute; top: calc(min(100%, 72px) / 2 + 2px); left: 16px; display: flex; align-items: center; gap: 3px; }
 .arrangement-track__controls > * { opacity: 0; transition: opacity var(--motion-fast); }
 .arrangement-track__controls > [aria-pressed="true"],
@@ -373,7 +395,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track.is-selected .arrangement-track__controls > * { opacity: 1; }
 .arrangement-track__header:is(:hover, :focus-within) .arrangement-track__name,
 .arrangement-track.is-selected .arrangement-track__name,
-.arrangement-track__header:has(.arrangement-track__controls > [aria-pressed="true"]) :is(.arrangement-track__name, .arrangement-track__rename) { transform: translateY(-13px); }
+.arrangement-track__header:has(.arrangement-track__controls > [aria-pressed="true"]) .arrangement-track__name { transform: translateY(-13px); }
 .arrangement-track__header.is-blank .arrangement-track__name { transform: none; }
 /* A low lane has one line: the controls take the place of the name's end. */
 .arrangement-track__header.is-short .arrangement-track__name { transform: none; top: calc(50% - 12px); }
@@ -385,9 +407,9 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track__unbound:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* A clip is open: its keys stand at the end of the header, and the controls keep to what is left. */
-.arrangement-track.is-open :is(.arrangement-track__name, .arrangement-track__rename) { right: 42px; }
+.arrangement-track.is-open .arrangement-track__name { right: 42px; }
 .arrangement-track.is-open .arrangement-track__controls { right: 40px; flex-wrap: wrap; }
-.arrangement-track.is-open:has(.piano-keys.is-drums) :is(.arrangement-track__name, .arrangement-track__rename) { right: 70px; }
+.arrangement-track.is-open:has(.piano-keys.is-drums) .arrangement-track__name { right: 70px; }
 .arrangement-track.is-open:has(.piano-keys.is-drums) .arrangement-track__controls { right: 68px; }
 
 .arrangement-arm[aria-pressed="true"] { color: var(--accent-danger); box-shadow: inset 0 0 0 1.5px var(--accent-danger); }
@@ -506,7 +528,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip__edge::after { position: absolute; top: 50%; width: 4px; height: 16px; border-radius: 2px; background: var(--timeline-selection); opacity: 0; transform: translateY(-50%) scaleY(.5); transition: opacity var(--motion-fast), transform var(--motion-spring); content: ''; }
 .arrangement-clip__edge.is-left::after { left: 1px; }
 .arrangement-clip__edge.is-right::after { right: 1px; }
-.arrangement-clip.is-selected > .arrangement-clip__edge::after,
+.arrangement-surface:not([data-several]) .arrangement-clip.is-selected > .arrangement-clip__edge::after,
 .arrangement-clip.is-trimming > .arrangement-clip__edge::after,
 .arrangement-clip__edge:hover::after { opacity: 1; transform: translateY(-50%); }
 .arrangement-surface[data-tool="erase"] .arrangement-clip__edge,
@@ -515,8 +537,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 
 /*
  * A clip of sound's gain and fades (on the core). The overlay lies over the
- * clip and lets the pointer through but for its handles, which show on a
- * hovered or chosen clip. A fade is drawn as what it takes away: the sound
+ * clip and lets the pointer through but for its handles, which show on the clip
+ * under the hand, and on the chosen one while it is the only one. A fade is drawn as what it takes away: the sound
  * above its curve is veiled in the clip's own ground, and the curve is a
  * hairline. The gain line crosses the sound at its level; its grips are the
  * same squares as the trim grips.
@@ -532,8 +554,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip:hover + .arrangement-clip-shape:not(.is-locked) > .arrangement-clip-shape__gain,
 .arrangement-clip-shape:not(.is-locked):hover > .arrangement-clip-shape__fade,
 .arrangement-clip-shape:not(.is-locked):hover > .arrangement-clip-shape__gain,
-.arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__fade,
-.arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__gain,
+.arrangement-surface:not([data-several]) .arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__fade,
+.arrangement-surface:not([data-several]) .arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__gain,
 .arrangement-clip-shape__fade:focus-visible,
 .arrangement-clip-shape__gain:focus-visible { opacity: 1; pointer-events: auto; }
 /* A fade grip: a 7px square on the top of the sound, centred on where the fade ends. */
@@ -640,13 +662,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-range-selection > span:first-child { left: 3px; }
 .arrangement-range-selection > span:last-child { right: 3px; }
 
-/*
- * A marquee is a PROPOSAL, not a result — neutral dashed (spec D19). Colouring
- * it accent would pre-announce a selection that may turn out to be empty. The
- * range variant keeps the accent because it paints exactly the range it makes.
- */
+/* A frame around clips is neutral: what it chooses is seen on the clips themselves, while it is drawn. */
 .arrangement-marquee { position: absolute; z-index: 8; border: 1px dashed var(--border-control); background: color-mix(in oklab, var(--text-primary) 5%, transparent); pointer-events: none; }
-.arrangement-marquee.is-range { top: var(--arrangement-ruler-height) !important; border-style: solid; border-color: var(--timeline-selection); border-top: 0; border-bottom: 0; background: color-mix(in oklab, var(--timeline-selection) 10%, transparent); }
 
 .arrangement-track:has(.arrangement-clip:focus-visible) .arrangement-lane { outline: 1.5px solid var(--accent-primary); outline-offset: -2px; }
 

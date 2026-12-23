@@ -8,7 +8,7 @@
  * from the LIVE keymap, so a rebound key is never advertised wrong.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { toast } from 'sonner';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
@@ -20,7 +20,7 @@ import { newCanvas } from '../../core/newCanvas';
 import { oneAtATime } from '../../core/oneAtATime';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useDesktopOldSong } from '../../core/desktopOldSongStore';
-import { desktopProjects, exportDesktopProject, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
+import { exportDesktopProject } from '../../core/desktopBridge';
 import { useImportReport } from '../Dialogs/importReportStore';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { LazyDialog } from '../Dialogs/LazyDialog';
@@ -29,6 +29,7 @@ import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { toggleLoopers, useLoopers } from '../../core/coreLoopers';
 import { askDesktopProjectOrSay, requestNewProject } from './newProjectDialog';
+import { useDesktopProjects, useExamples, useOtherProjects } from './otherProjects';
 
 // The import report is read only after an import, the relink sheet only on the
 // core: both load when first needed, not with the page (the entry chunk stays
@@ -63,11 +64,11 @@ export function AppMenuBar() {
     // The engine in the page (`?core=web`): its projects are the page's own, saved as they are edited.
     const webCore = inWebCore();
     const webActions = useWebProject((s) => s.actions);
-    const webRecent = useWebProject((s) => s.recent);
     const webOldSong = useWebProject((s) => s.oldSong);
     // The old desktop app's last canvas, not brought onto the core yet (`desktopOldSong.ts`).
     const desktopOldSong = useDesktopOldSong((s) => s.waiting);
-    const webExamples = useWebProject((s) => s.examples);
+    const examples = useExamples();
+    const others = useOtherProjects();
     const askProject = askDesktopProjectOrSay;
     // The File menu imports old projects into the served patch and exports the
     // patch as a core project folder.
@@ -76,19 +77,9 @@ export function AppMenuBar() {
     const relinkOpen = useCoreRelink((s) => s.open);
     const closeRelink = useCoreRelink((s) => s.close);
     const servedPatch = useCoreRuntime((s) => s.engine?.patch);
-    // The app records a project as recent when it runs (before it says so), so the list is read again then.
-    const engineState = useCoreRuntime((s) => s.engine?.state);
     const missingSamples = useCoreLive((s) => s.missing.size);
     // What the desktop app remembers of the projects it served (Recent, Close).
-    const [desktopList, setDesktopList] = useState<DesktopProjects | null>(null);
-    useEffect(() => {
-        if (!desktopCore) return;
-        let live = true;
-        desktopProjects()
-            .then((list) => { if (live) setDesktopList(list); })
-            .catch(() => { if (live) setDesktopList(null); });
-        return () => { live = false; };
-    }, [desktopCore, servedPatch, engineState]);
+    const desktopList = useDesktopProjects();
     // The browser export opens a folder picker, which must come within the
     // click's gesture: have its module in hand before the click. A head start
     // that fails is no error yet: the export imports it again, and says so.
@@ -233,30 +224,11 @@ export function AppMenuBar() {
     const isMac = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().indexOf('MAC') >= 0;
     const cmdKey = isMac ? '⌘' : 'Ctrl';
 
-    // The desktop app's recent projects on the core: those it served, not the one it serves now.
-    const desktopRecentItems: MenuItemOrSeparator[] = (() => {
-        const others = (desktopList?.recent ?? []).filter((project) => project.patch !== servedPatch);
-        if (others.length === 0) return [{ id: 'no-recent', label: '(No recent projects)', disabled: true, onClick: () => {} }];
-        return others.map((project) => ({
-            id: `recent-${project.patch}`,
-            label: project.name,
-            onClick: () => {
-                openRecentDesktopProject(project.patch).catch((err: unknown) => {
-                    toast.error('The project could not be opened', { description: err instanceof Error ? err.message : String(err) });
-                });
-            },
-        }));
-    })();
+    const recentItems: MenuItemOrSeparator[] = others.length
+        ? others.map(({ id, name, open }) => ({ id: `recent-${id}`, label: name, onClick: open }))
+        : [{ id: 'no-recent', label: '(No recent projects)', disabled: true, onClick: () => {} }];
     // Close is offered while the app serves anything but the default project.
     const desktopCanClose = desktopCore && !!servedPatch && !!desktopList && servedPatch !== desktopList.default;
-
-    const webRecentItems: MenuItemOrSeparator[] = webRecent.length > 0
-        ? webRecent.map((project) => ({
-            id: `recent-${project.id}`,
-            label: project.name,
-            onClick: () => { void webActions?.open(project.id).catch((err: unknown) => console.warn(`[core] ${project.name} did not open:`, err)); },
-        }))
-        : [{ id: 'no-recent', label: '(No recent projects)', disabled: true, onClick: () => {} }];
 
     // Menu definitions
     const fileMenuItems: MenuItemOrSeparator[] = webCore ? [
@@ -268,20 +240,16 @@ export function AppMenuBar() {
                 shortcut: `${cmdKey}+Shift+N`,
                 onClick: handleNewProject,
             },
-            ...(webExamples.length ? [{
+            ...(examples.length ? [{
                 id: 'new-from-example',
                 label: 'New from Example',
-                submenu: webExamples.map((name) => ({
-                    id: `example-${name}`,
-                    label: name[0]!.toUpperCase() + name.slice(1),
-                    onClick: () => { void webActions.createFrom(name).catch((err: unknown) => console.warn(`[core] the example ${name} did not open:`, err)); },
-                })),
+                submenu: examples.map(({ id, name, open }) => ({ id: `example-${id}`, label: name, onClick: open })),
             }] : []),
             { type: 'separator' as const },
             {
                 id: 'recent-projects',
                 label: 'Recent Projects',
-                submenu: webRecentItems,
+                submenu: recentItems,
             },
             ...(webOldSong ? [{
                 id: 'import-old-song',
@@ -325,7 +293,7 @@ export function AppMenuBar() {
             {
                 id: 'recent-projects',
                 label: 'Recent Projects',
-                submenu: desktopRecentItems,
+                submenu: recentItems,
             },
             ...(desktopOldSong ? [{
                 id: 'import-old-song',

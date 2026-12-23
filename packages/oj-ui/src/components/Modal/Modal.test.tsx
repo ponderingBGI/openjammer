@@ -42,6 +42,25 @@ describe('Modal', () => {
         expect(scrim.className).toContain('oj-modal__scrim--align-center');
     });
 
+    it('keeps the focus from what lies behind it, and gives it back once closed', () => {
+        const ui = (open: boolean) => (
+            <>
+                <button>behind</button>
+                <Modal open={open} onClose={() => {}} ariaLabel="x">
+                    <button>inner</button>
+                </Modal>
+            </>
+        );
+        const { rerender, getByText } = render(ui(false));
+        getByText('behind').focus();
+        rerender(ui(true));
+        // As a toast does that leaves while the dialog is up.
+        getByText('behind').focus();
+        expect(document.activeElement).toBe(getByText('inner'));
+        rerender(ui(false));
+        expect(document.activeElement).toBe(getByText('behind'));
+    });
+
     it('honors explicit size and align props', () => {
         render(
             <Modal open onClose={() => {}} ariaLabel="x" size="lg" align="top">

@@ -4,6 +4,7 @@ import { addressableTrackParams, descriptorForLane, evaluateAutomation, subscrib
 import { moveAutomationPoints, setAutomationRange } from '../../song/ops';
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { scrollAtEdge } from './edgeScroll';
 import { ownPointerGesture } from './pointerGestureLifetime';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { timebase } from '../../song/time';
@@ -32,9 +33,9 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
     if (!descriptor || !lane.id) return null;
     const span = descriptor.max - descriptor.min || 1;
     const yFor = (value: number) => 8 + (1 - (value - descriptor.min) / span) * (LANE_HEIGHT - 16);
+    const xOf = (event: Pick<PointerEvent, 'clientX'>) => event.clientX - fieldRef.current!.getBoundingClientRect().left;
     const tickAt = (event: Pick<PointerEvent, 'clientX'>) => {
-        const rect = fieldRef.current!.getBoundingClientRect();
-        const rawTick = Math.max(0, (event.clientX - rect.left) / pxPerTick);
+        const rawTick = Math.max(0, xOf(event) / pxPerTick);
         const context = useEditingContextStore.getState();
         const tb = timebase(arrangement);
         const result = snapTimeline({ rawTick, gridUnitTicks: gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, pxPerTick), anchorTicks: arrangement.tracks.flatMap((item) => item.clips.flatMap((clip) => [clip.startTick, clip.startTick + clip.lengthTick])).concat((arrangement.locations ?? []).flatMap((location) => [location.startTick, ...(location.endTick == null ? [] : [location.endTick])])), pxPerTick, mode: context.snapMode, target: context.snapTarget });
@@ -97,7 +98,7 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
                         move: (nativeEvent) => setRange({ from: tick, to: tickAt(nativeEvent) }),
                         commit: () => finish(true),
                         abort: () => finish(false),
-                    }) };
+                    }, 'arrangement', scrollAtEdge(event, 'x')) };
                     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
                 }}
             >
@@ -122,7 +123,7 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
                         const move = (nativeEvent: globalThis.PointerEvent) => {
                             const start = drag.current;
                             if (!start) return;
-                            const rawDelta = Math.round((nativeEvent.clientX - start.startX) / pxPerTick * start.scale);
+                            const rawDelta = Math.round((xOf(nativeEvent) - start.startX) / pxPerTick * start.scale);
                             const snappedTick = tickAt({ clientX: fieldRef.current!.getBoundingClientRect().left + (start.point.tick + rawDelta) * pxPerTick });
                             const result = moveAutomationPoints(start.arrangement, lane.id!, [start.point.tick], snappedTick - start.point.tick, (start.startY - nativeEvent.clientY) / (LANE_HEIGHT - 16) * span * start.scale, start.push);
                             useArrangementStore.getState().previewGesture(result.verbs);
@@ -136,7 +137,7 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
                             if (commit) useArrangementStore.getState().commitGesture();
                             else useArrangementStore.getState().abortGesture();
                         };
-                        drag.current = { arrangement, startX: event.clientX, startY: event.clientY, point, push: primary && event.shiftKey, scale: primary ? event.shiftKey ? 0.01 : 0.1 : 1, cleanup: ownPointerGesture(pointerId, { move, commit: () => finish(true), abort: () => finish(false) }) };
+                        drag.current = { arrangement, startX: xOf(event), startY: event.clientY, point, push: primary && event.shiftKey, scale: primary ? event.shiftKey ? 0.01 : 0.1 : 1, cleanup: ownPointerGesture(pointerId, { move, commit: () => finish(true), abort: () => finish(false) }, 'arrangement', scrollAtEdge(event, 'x')) };
                         try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
                         useArrangementStore.getState().beginGesture('Move automation point');
                     }}

@@ -179,6 +179,8 @@ test('an old song that comes in late never stops what plays: the Old song chip o
     await expect(page.getByTestId('web-project-name')).toHaveText('Untitled', { timeout: 30_000 });
     await expect.poll(() => onPageEngine(page), { timeout: 30_000 }).toBe(true);
     await expect.poll(() => nodesOf(page), { timeout: 30_000 }).toBeGreaterThan(0);
+    // The patch is known a moment before its keyboard is on screen, and a key plays only from then on.
+    await expect(page.locator('[data-core-key]').first()).toBeVisible();
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await page.evaluate(() => ((window as unknown as { e2eSameDocument?: boolean }).e2eSameDocument = true));

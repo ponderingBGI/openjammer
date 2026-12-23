@@ -830,7 +830,10 @@ mod card {
                     .ok_or("this computer has no sound input (oj devices lists them)")?;
                 // Named as `devices` lists it, among others of its name.
                 let id = device.id().ok();
-                let all = host.input_devices().map(named).unwrap_or_default();
+                let all = host
+                    .input_devices()
+                    .map(|all| named(all, true))
+                    .unwrap_or_default();
                 let name = all
                     .into_iter()
                     .find(|(_, d)| id.is_some() && d.id().ok() == id)
@@ -841,7 +844,7 @@ mod card {
                 let all = host
                     .input_devices()
                     .map_err(|e| format!("the sound system: {e}"))?;
-                find(named(all), wanted).ok_or_else(|| {
+                find(named(all, true), wanted).ok_or_else(|| {
                     format!("there is no sound input '{wanted}' (oj devices lists them)")
                 })?
             }

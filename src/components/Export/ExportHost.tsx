@@ -2,6 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react
 import { toast } from 'sonner';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { useArrangementStore } from '../../store/arrangementStore';
+import type { Arrangement } from '../../song/types';
+import { exportNow } from './exportNow';
 
 // The dialog (its renders, encoders and styles) is opened on demand, never
 // part of first paint: it is its own chunk, kept out of the entry. It is
@@ -27,23 +29,29 @@ export function ExportHost() {
         return () => window.cancelIdleCallback(idle);
     }, []);
     const arrangement = useArrangementStore((state) => state.arrangement);
-    const requestOpen = useCallback(() => {
-        if (!arrangement) {
-            toast('There isn’t a song on the page yet.');
-            return;
-        }
+    const openDialog = useCallback(() => {
         setWanted(true);
         setOpen(true);
+    }, []);
+    const withSong = useCallback((run: (song: Arrangement) => void) => {
+        if (arrangement) run(arrangement);
+        else toast('There isn’t a song on the page yet.');
     }, [arrangement]);
+    const now = useCallback(() => withSong((song) => void exportNow(song, openDialog)), [withSong, openDialog]);
     useBindingSet(useMemo(() => ({
         id: 'export-song',
         scope: 'global' as const,
-        entries: [{ actionId: 'file.export', run: () => { requestOpen(); return true; } }],
-    }), [requestOpen]));
+        entries: [{ actionId: 'file.export', run: () => { now(); return true; } }],
+    }), [now]));
     useEffect(() => {
-        window.addEventListener('openjammer:export-song', requestOpen);
-        return () => window.removeEventListener('openjammer:export-song', requestOpen);
-    }, [requestOpen]);
+        const as = () => withSong(openDialog);
+        window.addEventListener('openjammer:export-song', now);
+        window.addEventListener('openjammer:export-as', as);
+        return () => {
+            window.removeEventListener('openjammer:export-song', now);
+            window.removeEventListener('openjammer:export-as', as);
+        };
+    }, [now, withSong, openDialog]);
     if (!arrangement || !wanted) return null;
     return (
         <Suspense fallback={null}>

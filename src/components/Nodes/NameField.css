@@ -1,0 +1,61 @@
+/* The words of the field lie exactly where the name stood, and give it its width. */
+.name-field {
+    display: inline-block;
+    max-width: 24ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: pre;
+    vertical-align: bottom;
+}
+
+.name-field.is-naming {
+    display: inline-grid;
+    max-width: none;
+    overflow: visible;
+    cursor: text;
+}
+
+.name-field.is-naming > * {
+    grid-area: 1 / 1;
+}
+
+.name-field.is-naming > span {
+    visibility: hidden;
+    padding-right: 1px;
+}
+
+.name-field.is-naming > input {
+    /* The words behind it say how wide it is, not the field itself. */
+    width: 0;
+    min-width: 100%;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    caret-color: var(--accent-primary);
+}
+
+/* A line under the words says that they are in the hand. */
+.name-field.is-naming::after {
+    content: '';
+    grid-area: 1 / 1;
+    align-self: end;
+    height: 2px;
+    margin-bottom: -4px;
+    border-radius: 1px;
+    background: var(--accent-primary);
+    transform-origin: left;
+    animation: name-field-line var(--motion-fast) both;
+    pointer-events: none;
+}
+
+@keyframes name-field-line {
+    from { transform: scaleX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .name-field.is-naming::after { animation: none; }
+}
