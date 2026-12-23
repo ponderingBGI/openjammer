@@ -5180,3 +5180,58 @@ fn picture_banana_reads_a_saved_png_only_as_its_one_header_says() {
     let peak: u64 = said("peak").trim_end_matches(" MiB").parse().unwrap();
     assert!(peak < 128, "{out}");
 }
+
+#[test]
+fn picture_shape_draws_over_a_colour_or_a_picture_and_grows_with_its_size() {
+    let scratch = Scratch::new("shape");
+    let draw = |shape: &str, more: &str| {
+        let patch = scratch.write(
+            "shape.oj",
+            &format!("node dot picture.shape {shape}\nnode show picture.out\nwire dot.picture -> show.picture\n{more}"),
+        );
+        let out = scratch.path("shape");
+        let ran = oj_with(
+            &[],
+            &["render", &patch, "--seconds", "0.1", "--pictures", &out],
+        );
+        assert!(ran.ok, "{}", ran.err);
+        read_written(&scratch.path("shape/show.png"))
+    };
+    let on = "colour=1,0,0 back=0,0,1 width=60 height=40";
+    let red = |picture: &[u8]| {
+        let pixels = picture.as_chunks::<4>().0.iter();
+        pixels.filter(|p| **p == [255, 0, 0, 255]).count() as f32
+    };
+    let at = |picture: &(u32, u32, Vec<u8>), x: usize, y: usize| {
+        let at = (y * picture.0 as usize + x) * 4;
+        <[u8; 4]>::try_from(&picture.2[at..at + 4]).unwrap()
+    };
+
+    // A circle as wide as half the shorter side, in the middle.
+    let circle = draw(&format!("{on} size=0.5"), "");
+    assert_eq!((circle.0, circle.1), (60, 40));
+    assert_eq!(at(&circle, 30, 20), [255, 0, 0, 255]);
+    assert_eq!(at(&circle, 30, 8), [0, 0, 255, 255]);
+    // Its rim fades over a pixel, so the whole ones lie within that.
+    let whole = red(&circle.2);
+    assert!(
+        (std::f32::consts::PI * 81.0 * 0.95..=std::f32::consts::PI * 100.0).contains(&whole),
+        "{whole}"
+    );
+    assert!(red(&draw(&format!("{on} size=1"), "").2) > 3.5 * whole);
+    assert_eq!(red(&draw(&format!("{on} size=0"), "").2), 0.0);
+
+    // A triangle points up: narrow above, wide below.
+    let triangle = draw(&format!("{on} size=1 sides=3"), "");
+    assert_eq!(at(&triangle, 18, 8), [0, 0, 255, 255]);
+    assert_eq!(at(&triangle, 18, 28), [255, 0, 0, 255]);
+
+    // Over a picture it has the size of that picture, and leaves the rest of it.
+    let over = draw(
+        &format!("{on} x=0 y=0 size=0.5"),
+        "node behind picture.fill colour=0,1,0 width=32 height=24\nwire behind.picture -> dot.behind\n",
+    );
+    assert_eq!((over.0, over.1), (32, 24));
+    assert_eq!(at(&over, 0, 0), [255, 0, 0, 255]);
+    assert_eq!(at(&over, 31, 23), [0, 255, 0, 255]);
+}

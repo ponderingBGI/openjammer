@@ -106,3 +106,45 @@ describe('two cables in one socket', () => {
         expect(cards(patch)).toContain('mix');
     });
 });
+
+describe('a cable between two sorts of signal', () => {
+    const PATCH = docFromLines(['node bass audio.voice', 'node keys keys.in', 'node lfo ctl.lfo', 'node dot picture.shape size=0.3', 'node full picture.shape size=1', 'wire keys.notes -> bass.notes']);
+    const loud = connect(PATCH, 'bass.audio', 'dot.size');
+
+    it('a sound moves a number from where it was set up to its most, with no card between', () => {
+        expect(seen(loud)).toEqual(['bass -> dot.size', 'keys -> bass.notes']);
+        expect(cards(loud)).toEqual(cards(PATCH));
+        const [level] = jointsOf(loud).keys();
+        expect(loud.nodes.get(level!)).toMatchObject({ kind: 'audio.level', sets: new Map([['low', '0.3'], ['high', '1']]) });
+        // One at its most already is moved from its least.
+        const full = connect(PATCH, 'bass.audio', 'full.size');
+        expect(full.nodes.get([...jointsOf(full).keys()][0]!)!.sets.get('low')).toBe('0');
+        // Put in again, nothing changes.
+        expect(connectLines(model(loud), 'bass.audio', 'dot.size')).toEqual([]);
+    });
+
+    it('notes give a colour for each chord', () => {
+        const tinted = connect(PATCH, 'keys.notes', 'dot.colour');
+        expect(seen(tinted)).toEqual(['keys -> bass.notes', 'keys -> dot.colour']);
+        expect([...jointsOf(tinted).keys()].map((id) => tinted.nodes.get(id)!.kind)).toEqual(['note.colour']);
+    });
+
+    it('leaves nothing behind when it is pulled out, replaced, or loses an end', () => {
+        const pulled = edited(loud, [`unwire ${cables(loud).find((wire) => wire.sourceNodeId === 'bass')!.id}`]);
+        expect(wires(pulled)).toEqual(wires(PATCH));
+        expect(pulled.nodes.size).toBe(PATCH.nodes.size);
+        const replaced = edited(loud, connectLines(model(loud), 'lfo.value', 'dot.size'));
+        expect(seen(replaced)).toEqual(['keys -> bass.notes', 'lfo -> dot.size']);
+        expect(replaced.nodes.size).toBe(PATCH.nodes.size);
+        for (const id of ['bass', 'dot']) expect(jointsOf(edited(loud, deleteLines(model(loud), [id]))).size).toBe(0);
+        // And the other way round: a sound in the place of a number.
+        expect(seen(connect(connect(PATCH, 'lfo.value', 'dot.size'), 'bass.audio', 'dot.size'))).toEqual(['bass -> dot.size', 'keys -> bass.notes']);
+    });
+
+    it('goes into a group and into a copy with what it joins', () => {
+        const [level] = jointsOf(loud).keys();
+        expect(withJoints(loud, ['bass', 'dot'])).toContain(level);
+        const copy = takeCopy(model(loud), emptyOverlay(), ['bass', 'dot'])!;
+        expect(copy.nodes.map((node) => node.kind)).toContain('audio.level');
+    });
+});

@@ -58,7 +58,7 @@ const REMARKS: Record<string, string> = {
 
 /** How to read a line of {@link printKinds}. */
 export const KINDS_LEGEND =
-    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input.';
+    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input. A sound wired into a number moves it by how loud the sound is, from what it is set to up to its most, and notes wired into a colour give it another for each chord.';
 
 /** The first of a long list: a choice of models can have hundreds. */
 const few = (words: readonly string[]) => words.slice(0, 8).join(', ') + (words.length > 8 ? `, and ${words.length - 8} more` : '');
@@ -87,7 +87,7 @@ function printPort({ id: kind, comfyui }: Kind, port: KindPort): string {
 /** Every kind the engine knows, one a line: its id, its inputs, its outputs. */
 export function printKinds(kinds: ReadonlyMap<string, Kind>): string {
     return [...kinds.values()]
-        // Wires into one input add up by themselves.
+        // What stands on a cable is put there with it.
         .filter((kind) => !kind.converts && !JOINT_KINDS.has(kind.id))
         .sort((a, b) => a.id.localeCompare(b.id))
         .map((kind) => {
