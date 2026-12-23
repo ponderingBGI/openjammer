@@ -50,6 +50,15 @@ test('inside a clip a flick removes a note, and the keys are the notes’ again'
     await expect(page.locator('.piano-roll-note.is-selected')).toHaveCount(all - 1);
 });
 
+test('up asks about the clip, over the timeline and ready to type', async ({ page }) => {
+    await flick(page, clips(page).first(), 0, -60);
+    const field = page.getByRole('dialog', { name: 'Ask' });
+    await expect(field.getByRole('combobox')).toBeFocused();
+    const [asked, dock] = [(await field.boundingBox())!, (await page.locator('.arrangement-scroll').boundingBox())!];
+    expect(asked.y + asked.height).toBeLessThanOrEqual(dock.y);
+    await expect(clips(page)).toHaveCount(3);
+});
+
 test('on open ground the view goes with the hand', async ({ page }) => {
     const view = page.locator('.arrangement-scroll');
     const box = (await view.boundingBox())!;
