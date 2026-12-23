@@ -30,6 +30,7 @@ import {
     docFromLines,
     emptyDoc,
     isOpLine,
+    parseAddon,
     parseKind,
     parseOp,
     parseServerLine,
@@ -37,6 +38,7 @@ import {
     printOp,
     songOpsRequest,
     unquoteText,
+    type Addon,
     type CoreDoc,
     type CoreOp,
     type Kind,
@@ -150,6 +152,8 @@ export interface CoreSessionEvents {
      * asked for it, or a device was lost and opened again. Ask `audio` anew.
      */
     audioChanged: () => void;
+    /** An add-on was added or removed, here or by anyone (`addons changed`): ask {@link CoreSession.addons} anew. */
+    addonsChanged: () => void;
     /** The card was given silence because the engine was late (at most once a second). */
     underrun: (times: number, ms: number) => void;
     /** Another client, or a MIDI input of the computer (`midi:<n>`), played a note. */
@@ -303,6 +307,7 @@ const OPEN = 1;
 
 /** Answer lines: what belongs to the request being answered, never an event. */
 const ANSWER_HEADS = new Set([
+    'addon', 'always',
     'undo', 'is', 'kind', 'at', 'why', 'pixels', 'time', 'notes', 'blob',
     // `audio` answers a second line for the sound input; `plugins`, `params` and `learn` their own.
     'input', 'plugin', 'latency', 'param', 'learning', 'scanning',
@@ -359,7 +364,7 @@ export class CoreSession {
     private readonly listeners: Listeners = {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
-        stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), underrun: new Set(),
+        stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), underrun: new Set(),
         played: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
@@ -723,6 +728,9 @@ export class CoreSession {
                 if (rest === 'muted' || rest === 'unmuted') this.emit('muted', rest === 'muted');
                 else if (rest === 'changed') this.emit('audioChanged');
                 else this.waiting[0]?.lines.push(said);
+                return;
+            case 'addons':
+                if (rest === 'changed') this.emit('addonsChanged');
                 return;
             case 'underrun': {
                 const [times, ms] = rest.split(/\s+/).map(Number);
@@ -1444,6 +1452,17 @@ export class CoreSession {
      */
     scan(retry?: string): Promise<CoreAnswer> {
         return this.request(retry ? `scan retry ${retry}` : 'scan');
+    }
+
+    /** The add-ons and which are on, and whether one a file needs is added without asking (`addons`). Throws why when the engine refused. */
+    async addons(): Promise<{ addons: Addon[]; always: boolean }> {
+        const answer = await this.request('addons');
+        if (!answer.ok) throw new Error(answer.reasons.join('; '));
+        const addons = answer.lines
+            .filter((l) => l.head === 'addon')
+            .map((l) => parseAddon(l.rest))
+            .filter((a): a is Addon => a !== null);
+        return { addons, always: answer.lines.some((l) => l.head === 'always' && l.rest === 'yes') };
     }
 
     /** Every parameter of a plugin node (`params`), or `null` when the engine refused. */
