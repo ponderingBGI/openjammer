@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { openCard } from './helpers/openCard';
 
 /** Pictures on the engine in the page: a Screen shows what is wired into it, and moves with it. */
 
@@ -106,4 +107,52 @@ test('a photo dropped on the canvas is there, and goes behind a picture on a Scr
     await expect(page.locator('[data-picture-out="screen"] canvas')).toBeVisible();
     // Green, as well as a JPEG keeps it.
     await expect.poll(async () => (await middle(page, 'screen')).map((byte) => Math.round(byte / 16))).toEqual([0, 16, 0, 16]);
+});
+
+test('a sound put into the size of a circle makes it pulse, and notes put into its colour give each chord one', async ({ page }) => {
+    await open(page);
+    const made = await edit(page, ['node dot picture.shape size=0.2 width=160 height=90', 'node screen picture.out', 'wire dot.picture -> screen.picture']);
+    expect(made.ok, made.text).toBe(true);
+    const cards = page.locator('[data-canvas-node-root]');
+    const before = await cards.count();
+    /** How much of the Screen the shape fills. */
+    const filled = () => page.locator('[data-picture-out="screen"] canvas').evaluate((canvas: HTMLCanvasElement) => {
+        const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+        let there = 0;
+        for (let i = 0; i < data.length; i += 4) if (Math.max(data[i]!, data[i + 1]!, data[i + 2]!) > 60) there++;
+        return there / (data.length / 4);
+    });
+    await expect.poll(filled).toBeGreaterThan(0.01);
+    const still = await filled();
+
+    // The cable by hand: from the synth's sound into the circle's size.
+    await openCard(page, 'dot');
+    const at = async (node: string, port: string) => {
+        const box = (await page.locator(`[data-node-id="${node}"][data-port-id="${port}"]`).boundingBox())!;
+        return [box.x + box.width / 2, box.y + box.height / 2] as const;
+    };
+    await page.mouse.move(...(await at('synth', 'audio')));
+    await page.mouse.down();
+    await page.mouse.move(...(await at('dot', 'size')), { steps: 12 });
+    await page.mouse.up();
+    const wires = () => page.evaluate(() => [...(window as unknown as { __ojCore: { session: { patch: { wires: Map<string, string> } } } }).__ojCore.session.patch.wires].map(([to, from]) => `${from} -> ${to}`));
+    await expect.poll(wires).toContain('synth-level.level -> dot.size');
+    // What turns the sound into a number is on the cable, and no card.
+    expect(await cards.count()).toBe(before);
+
+    await page.keyboard.down('KeyZ');
+    await expect.poll(filled, { intervals: [50] }).toBeGreaterThan(still * 1.5);
+    await page.keyboard.up('KeyZ');
+    await expect.poll(filled, { timeout: 10_000 }).toBeLessThan(still * 1.1);
+
+    const tinted = await edit(page, ['wire keys.notes -> dot.colour']);
+    expect(tinted.ok, tinted.text).toBe(true);
+    const first = await middle(page, 'screen');
+    await page.keyboard.press('KeyZ');
+    await expect.poll(() => middle(page, 'screen')).not.toEqual(first);
+    await page.waitForTimeout(500);
+    const one = await middle(page, 'screen');
+    await page.keyboard.press('KeyB');
+    await expect.poll(async () => (await middle(page, 'screen')).reduce((far, byte, at) => far + Math.abs(byte - one[at]!), 0)).toBeGreaterThan(80);
+    expect(await cards.count()).toBe(before);
 });
