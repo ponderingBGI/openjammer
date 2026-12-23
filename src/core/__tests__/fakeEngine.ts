@@ -190,7 +190,9 @@ function undoOf(doc: CoreDoc, op: CoreOp): string[] | string {
             const was = doc.wires.get(op.to);
             return was ? [`wire ${was} -> ${op.to}`] : `input '${op.to}' is not wired`;
         }
-        case 'kind':
-            return 'not in the fake engine';
+        case 'kind': {
+            const node = doc.nodes.get(op.id);
+            return node ? [`kind ${op.id} ${node.kind}`] : `there is no node '${op.id}'`;
+        }
     }
 }

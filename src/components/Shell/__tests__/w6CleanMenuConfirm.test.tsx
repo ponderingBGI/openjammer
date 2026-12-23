@@ -14,28 +14,16 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { closePatch, showPatch } from '../../../core/__tests__/corePatch';
 import { useGraphStore } from '../../../store/graphStore';
 
 
 const { AppMenuBar } = await import('../AppMenuBar');
 
-function resetGraph() {
-    useGraphStore.setState({
-        nodes: new Map(),
-        connections: new Map(),
-        connectionsByNode: new Map(),
-        rootNodeIds: [],
-        selectedNodeIds: new Set(),
-        selectedConnectionIds: new Set(),
-        clipboard: null,
-        version: 0,
-    });
-}
-
-beforeEach(resetGraph);
+beforeEach(closePatch);
 afterEach(() => {
     cleanup();
-    resetGraph();
+    closePatch();
 });
 
 /** Open File → New Canvas. */
@@ -48,7 +36,7 @@ describe('W6-CLEAN — the menu bar never raises a native dialog', () => {
     it('asks in the UI before clearing a canvas that has nodes on it', () => {
         const nativeConfirm = vi.fn(() => true);
         vi.stubGlobal('confirm', nativeConfirm);
-        useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
+        showPatch(['node out audio.out']);
         const placed = useGraphStore.getState().nodes.size;
         expect(placed).toBeGreaterThan(0);
 
@@ -64,20 +52,23 @@ describe('W6-CLEAN — the menu bar never raises a native dialog', () => {
         vi.unstubAllGlobals();
     });
 
-    it('clears on confirm and keeps the patch on cancel', () => {
-        useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
-        const placed = useGraphStore.getState().nodes.size;
+    it('asks the store to clear on confirm, and not on cancel', () => {
+        showPatch(['node out audio.out']);
+        const { clearGraph } = useGraphStore.getState();
+        const cleared = vi.fn();
+        useGraphStore.setState({ clearGraph: cleared });
         render(<AppMenuBar />);
 
         chooseNewCanvas();
         fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
         expect(screen.queryByRole('alertdialog')).toBeNull();
-        expect(useGraphStore.getState().nodes.size).toBe(placed);
+        expect(cleared).not.toHaveBeenCalled();
 
         chooseNewCanvas();
         fireEvent.click(screen.getByRole('button', { name: 'Clear canvas' }));
         expect(screen.queryByRole('alertdialog')).toBeNull();
-        expect(useGraphStore.getState().nodes.size).toBe(0);
+        expect(cleared).toHaveBeenCalledTimes(1);
+        useGraphStore.setState({ clearGraph });
     });
 
     it('does not ask at all when there is nothing to lose', () => {
@@ -88,7 +79,7 @@ describe('W6-CLEAN — the menu bar never raises a native dialog', () => {
     });
 
     it('gives the destructive word the danger variant, never the inviting accent fill', () => {
-        useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
+        showPatch(['node out audio.out']);
         render(<AppMenuBar />);
         chooseNewCanvas();
 
@@ -100,7 +91,7 @@ describe('W6-CLEAN — the menu bar never raises a native dialog', () => {
 
 describe('W6-CLEAN #3 — the alertdialog takes focus and gives it back', () => {
     it('lands focus on the safe action and restores it to the menu trigger on close', () => {
-        useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
+        showPatch(['node out audio.out']);
         render(<AppMenuBar />);
 
         chooseNewCanvas();
@@ -112,7 +103,7 @@ describe('W6-CLEAN #3 — the alertdialog takes focus and gives it back', () => 
     });
 
     it('Escape dismisses it the way every other surface is dismissed', () => {
-        useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
+        showPatch(['node out audio.out']);
         const placed = useGraphStore.getState().nodes.size;
         render(<AppMenuBar />);
         chooseNewCanvas();

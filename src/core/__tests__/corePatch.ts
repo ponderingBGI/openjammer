@@ -19,7 +19,6 @@ import { useHistoryStore } from '../../store/historyStore';
 import type { GraphNode } from '../../engine/types';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { projectAll } from '../coreGroups';
-import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
 import { emptyOverlay } from '../projection';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
@@ -71,7 +70,6 @@ function clearStore(): void {
     });
     useHistoryStore.getState().clear();
     useCanvasNavigationStore.setState({ currentViewNodeId: null });
-    useCoreRuntime.setState({ binding: null, hub: null, status: 'idle' });
 }
 
 /** What is inside a kind made of a patch, for {@link showPatch}. */
@@ -79,6 +77,16 @@ export interface Inside {
     kind: Kind;
     lines: readonly string[];
 }
+
+/** A group to show: a filter inside, its sound handed in and out, and its cutoff as a port. Its node is of the kind `group.1`. */
+export const GROUP: Inside = {
+    kind: {
+        id: 'group.1', dir: null, patch: true,
+        in: [{ name: 'audio', flow: 'stream', type: 'audio', inside: ['lp.audio'] }, { name: 'tone', flow: 'value', type: 'number', inside: ['lp.cutoff'] }],
+        out: [{ name: 'audio', flow: 'stream', type: 'audio', inside: ['lp.audio'] }],
+    },
+    lines: ['node lp audio.filter', 'layout node lp place x=100 y=100'],
+};
 
 /** Show these lines in the store, with no engine: nothing can be edited. */
 export function showPatch(lines: readonly string[], groups: readonly Inside[] = []): void {
