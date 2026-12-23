@@ -20,7 +20,6 @@ import {
 } from '../utils/fileSystemAccess';
 import { useLibraryStore } from './libraryStore';
 import { useGraphStore } from './graphStore';
-import { useAudioClipStore, clearClipBufferCache } from './audioClipStore';
 import { useArrangementStore } from './arrangementStore';
 import { arrangementForExport } from '../song/project';
 import type { Arrangement } from '../song/types';
@@ -797,14 +796,8 @@ export const useProjectStore = create<ProjectState>()(
         graphStore.clearGraph();
         graphStore.clearSelection();
 
-        // Clear audio clip state
-        useAudioClipStore.getState().clearAllClips();
-
         // Clear the timeline so a closed project never leaks its song into the next.
         useArrangementStore.getState().setArrangement(null);
-
-        // Clear clip buffer cache to free memory
-        clearClipBufferCache();
 
         set({
           name: null,
