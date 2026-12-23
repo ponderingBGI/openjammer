@@ -2,6 +2,8 @@
 //! at the rate a card would and plays nothing, so that none of this needs a
 //! sound card.
 
+mod quiet;
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -11,10 +13,6 @@ use std::time::{Duration, Instant};
 /// compiles its module on the engine thread, which in a test build (wasmtime
 /// not optimised) holds the engine for up to about 80 ms; this covers it.
 const EDIT_LATENCY_MS: &str = "250";
-/// Held to read by the tests that time the sound, and to write by those
-/// that load the computer or count underruns, so that no test makes another
-/// miss a deadline (as in `notes.rs`).
-static QUIET: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 fn oj(args: &[&str]) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_oj"))
@@ -189,7 +187,7 @@ fn wav(path: &str) -> (u16, Vec<f32>) {
 fn a_played_patch_is_heard_as_it_renders_in_time_and_stops_when_told() {
     // It counts underruns: it waits for the other served patches, and they
     // for it.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("heard");
     let example =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/wide.oj"))
@@ -257,7 +255,7 @@ fn a_played_patch_is_heard_as_it_renders_in_time_and_stops_when_told() {
 fn an_edit_while_playing_leaves_no_gap_in_the_sound() {
     // It counts the silence an edit leaves: it waits for the other served
     // patches, and they for it.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("edit");
     let patch = scratch.write(
         "tone.oj",
@@ -342,7 +340,7 @@ fn tone(samples: &[f32], hz: f64) -> f64 {
 fn an_engine_that_is_too_slow_plays_silence_and_says_so_once_a_second() {
     // It loads a core on purpose: no test that times the sound runs
     // meanwhile.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("slow");
     // A few milliseconds of work in every block of 1.3 ms: the engine makes
     // sound at well under the rate the card takes it.
@@ -401,7 +399,7 @@ fn transport_field(said: &str, key: &str) -> f64 {
 
 #[test]
 fn a_muted_transport_keeps_its_beat_and_takes_requests_and_unmuting_hears_its_clicks() {
-    let _quiet = QUIET.read().unwrap();
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("muted-transport");
     let patch = scratch.write(
         "p.oj",
@@ -777,7 +775,7 @@ fn a_served_patch_slow_to_start_loses_nothing_of_its_input() {
 fn hear_served(name: &str, testing: &str) -> usize {
     // It counts what the input lost: it waits for the other served
     // patches, and they for it.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new(name);
     let input = noise(48_000, 1);
     let file = scratch.path("in.wav");
@@ -1094,7 +1092,7 @@ fn a_take_in_a_render_lines_up_with_the_patch_when_a_path_is_late() {
 
 #[test]
 fn a_served_recorder_keeps_each_take_beside_the_patch_and_says_its_name() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("record-serve");
     let input = noise(96_000, 1);
     let file = scratch.path("in.wav");
@@ -1164,7 +1162,7 @@ fn heard_frame(patch: &str) -> u64 {
 
 #[test]
 fn a_running_engine_lists_its_devices_and_moves_to_another_latency_and_rate_keeping_the_patch() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("change");
     let patch = scratch.write(
         "p.oj",
@@ -1274,7 +1272,7 @@ fn a_running_engine_lists_its_devices_and_moves_to_another_latency_and_rate_keep
 
 #[test]
 fn a_device_that_cannot_be_opened_or_started_leaves_the_old_one_playing() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("fallback");
     let patch = scratch.write(
         "p.oj",
@@ -1322,7 +1320,7 @@ fn a_device_that_cannot_be_opened_or_started_leaves_the_old_one_playing() {
 
 #[test]
 fn the_rate_is_kept_while_a_take_records_or_a_transport_rolls() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("busy");
     let patch = scratch.write(
         "p.oj",
@@ -1380,7 +1378,7 @@ fn the_rate_is_kept_while_a_take_records_or_a_transport_rolls() {
 
 #[test]
 fn a_running_engine_takes_another_input_or_none() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("change-input");
     let patch = scratch.write(
         "p.oj",
@@ -1489,7 +1487,7 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 
 #[test]
 fn an_input_turned_off_is_silence_not_its_last_block_again() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("input-off");
     let (patch, capture, serving) = hearing(&scratch, &vec![0.5; 4 * 48_000], &[]);
     until("the input is heard", || input_taken(&patch) > 9_600);
@@ -1512,7 +1510,7 @@ fn an_input_turned_off_is_silence_not_its_last_block_again() {
 
 #[test]
 fn an_input_file_goes_on_from_where_it_was_when_the_output_changes_at_one_rate() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("input-kept");
     let (patch, _, serving) = hearing(&scratch, &noise(4 * 48_000, 1), &[]);
     until("the input is heard", || input_taken(&patch) > 9_600);
@@ -1531,7 +1529,7 @@ fn an_input_file_goes_on_from_where_it_was_when_the_output_changes_at_one_rate()
 #[test]
 fn a_take_started_just_before_the_rate_changes_is_whole_at_one_rate() {
     use std::io::Write;
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("start-then-rate");
     let patch = scratch.write(
         "p.oj",
@@ -1586,7 +1584,7 @@ fn a_take_started_just_before_the_rate_changes_is_whole_at_one_rate() {
 
 #[test]
 fn a_capture_goes_on_when_a_card_that_does_not_start_is_refused() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("capture-kept");
     let patch = scratch.write(
         "p.oj",
@@ -1613,7 +1611,7 @@ fn a_capture_goes_on_when_a_card_that_does_not_start_is_refused() {
 
 #[test]
 fn a_capture_that_cannot_be_written_as_the_card_changes_is_said() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("capture-lost");
     let patch = scratch.write(
         "p.oj",
@@ -1665,7 +1663,7 @@ fn an_input_only_service_gives_way_to_no_input_with_or_default() {
 
 #[test]
 fn a_device_lost_and_back_tells_every_client_the_audio_changed() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("losing");
     let patch = scratch.write(
         "p.oj",
@@ -1728,7 +1726,7 @@ fn answer(heard: &std::sync::mpsc::Receiver<String>) -> String {
 #[test]
 fn a_slow_listing_holds_up_no_request_and_is_given_up_in_time() {
     use std::io::Write;
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("slow-listing");
     let patch = scratch.write(
         "p.oj",
@@ -1827,7 +1825,7 @@ fn a_slow_listing_holds_up_no_request_and_is_given_up_in_time() {
 #[test]
 fn a_stop_while_a_listing_waits_is_answered_before_the_service_ends() {
     use std::io::Write;
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("stop-listing");
     let patch = scratch.write(
         "p.oj",
@@ -1857,7 +1855,7 @@ fn a_stop_while_a_listing_waits_is_answered_before_the_service_ends() {
 
 #[test]
 fn moving_between_cards_loses_no_block_of_the_patch() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("no-block-lost");
     let patch = scratch.write(
         "p.oj",
@@ -2082,7 +2080,7 @@ const TWO_OUTS: &str = "node mix audio.sine freq=250 level=0.5\nnode main audio.
 
 #[test]
 fn a_node_routed_to_a_device_of_its_own_leaves_the_main_output_as_it_was() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("route");
     let patch = scratch.write("p.oj", TWO_OUTS);
     let capture = scratch.path("main.wav");
@@ -2179,7 +2177,7 @@ fn a_node_routed_to_a_device_of_its_own_leaves_the_main_output_as_it_was() {
 
 #[test]
 fn a_side_device_on_another_clock_is_followed_and_one_unplugged_comes_back() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("drift");
     let patch = scratch.write("p.oj", TWO_OUTS);
     let routes = scratch.path("routes");
@@ -2258,7 +2256,7 @@ fn a_side_device_on_another_clock_is_followed_and_one_unplugged_comes_back() {
 
 #[test]
 fn a_node_routed_to_the_main_device_is_never_heard_on_the_next_one() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("route-main");
     let patch = scratch.write("p.oj", TWO_OUTS);
     let folder = scratch.path("");
@@ -2300,7 +2298,7 @@ fn a_node_routed_to_the_main_device_is_never_heard_on_the_next_one() {
 
 #[test]
 fn a_route_kept_on_this_computer_is_taken_up_before_the_first_ring_is_filled() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("route-start");
     let patch = scratch.write("p.oj", TWO_OUTS);
     let capture = scratch.path("main.wav");

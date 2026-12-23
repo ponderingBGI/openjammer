@@ -43,6 +43,11 @@ updates:
       engine:
         patterns:
           - "*"
+    ignore:
+      # Both refuse a photo that only lacks its end marker (core/oj/Cargo.toml).
+      # A later one is offered again, and the tests of `picture_file.rs` judge it.
+      - dependency-name: "zune-jpeg"
+        versions: ["0.5.16", "0.5.17"]
 
   # Frontend / control-plane deps installed via Bun from the npm registry.
   - package-ecosystem: "bun"

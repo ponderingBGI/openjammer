@@ -4,8 +4,9 @@
  * Studio itself is `components/Studio/StudioSurface.tsx`.
  *
  * - **Which kind a new one is.** The first generator kind this engine allows:
- *   ChatGPT (`picture.codex`) before Gemini (`picture.banana`), then the
- *   others in the order the generator mark lists them. A kind with no worker
+ *   a workflow of the person's own ComfyUI, then ChatGPT (`picture.codex`)
+ *   before Gemini (`picture.banana`), then the others in the order the
+ *   generator mark lists them. A kind with no worker
  *   needs no allowing.
  * - **Where it goes.** Right of everything on the paper, at the top, so the
  *   canvas shows it beside what was there and nothing moves.
@@ -19,7 +20,7 @@ import type { Kind } from './protocol';
 import { takeWords, type Take } from './pictureRefs';
 
 /** The generators Studio offers first, in this order; the rest follow as the generator mark lists them. */
-const FIRST: readonly RegExp[] = [/^picture\.codex$/, /^picture\.banana$/];
+const FIRST: readonly RegExp[] = [/^comfy\./, /^picture\.codex$/, /^picture\.banana$/];
 
 /** Every generator kind, in the order Studio offers them. */
 export function studioKinds(kinds: Iterable<Kind>): Kind[] {
