@@ -11,23 +11,22 @@
  * (`CorePluginFace.tsx`) and its header.
  *
  * They sit above the generic face's dials. A
- * `keys.in` shows its number key (modes 1 to 9, `keysModes.ts`). Notes go out as `note` requests (`coreKeys`), not
+ * `keys.in` shows the number that switches it on (2 to 9, `keysModes.ts`). Notes go out as `note` requests (`coreKeys`), not
  * as edits; a sample goes to the engine as a blob and the input names it.
  */
 
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { EmptyCue } from './EmptyCue';
 import { HINTS } from '../../hints';
-import { Button, Callout, Chip, DeviceSelect, IconCheck, IconChevronRight, Kbd, KeyTile, List, ListRow, Meter, NodeFold, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, DeviceSelect, IconCheck, IconChevronRight, KeyTile, List, ListRow, Meter, NodeFold, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
 import { nodeName } from '../../engine/registry';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { VOICE_FAMILIES } from '../../core/liveFaces';
 import { playVoice } from '../../core/names';
 import type { GraphNode } from '../../engine/types';
-import { pressKey, releaseKey, togglePlaying, useCoreKeys, ROW_CODES, ROW_BASES, pressPedal, releasePedal } from '../../core/coreKeys';
+import { pressKey, releaseKey, toggleKeys, useCoreKeys, ROW_CODES, ROW_BASES, pressPedal, releasePedal } from '../../core/coreKeys';
 import { capOf, useKeyCaps } from '../../core/keyCaps';
-import { ROW_OUTPUTS } from '../../core/keysModes';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inWebCore } from '../../core/coreSwitch';
@@ -37,7 +36,6 @@ import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, type SampleLoad } fro
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
-import { useAudioStore } from '../../store/audioStore';
 import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
 import { changeAudio, listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { formatDb, meterScale } from '../../utils/meterScale';
@@ -66,12 +64,12 @@ import './CoreLiveFaces.css';
 
 /**
  * The old keyboard's three rows, drawn as they lie on the computer: what a
- * `keys.in` whose row output is wired plays. Each key is the letter that
+ * `keys.in` played as rows plays, those that are not chosen faint. Each key is the letter that
  * plays it, lit while it sounds; its note is its name for a screen reader.
  * Under them Space, the pedal, held while it is down. A pointer plays them
  * as the keys of the computer do.
  */
-const RowKeys = memo(function RowKeys({ node }: { node: string }) {
+const RowKeys = memo(function RowKeys({ node, rows }: { node: string; rows: string }) {
     const octave = useCoreKeys((state) => state.octave);
     const { caps } = useKeyCaps();
     const pedal = useCoreKeys((state) => state.pedal === node);
@@ -117,7 +115,7 @@ const RowKeys = memo(function RowKeys({ node }: { node: string }) {
         releasePedal('pointer');
     };
     return <div className="core-rows" role="group" aria-label={`${node} rows`} onMouseDown={(event) => event.stopPropagation()}>
-        {ROW_CODES.map((codes, i) => <div key={i} className={`core-rows__row core-rows__row--${i + 1}`} data-core-row={i + 1}>
+        {ROW_CODES.map((codes, i) => <div key={i} className={`core-rows__row core-rows__row--${i + 1}${rows.includes(String(i + 1)) ? '' : ' is-off'}`} data-core-row={i + 1}>
             {codes.map((code, at) => {
                 const key = ROW_BASES[i]! + at + 12 * octave;
                 return <KeyTile
@@ -158,61 +156,59 @@ const RowKeys = memo(function RowKeys({ node }: { node: string }) {
     </div>;
 });
 
-/** Whether a wire reads one of a node's row outputs: then its keys are played as rows (`coreKeys.ts`). */
-function useRowsWired(node: string): boolean {
-    return useGraphStore((state) => {
-        for (const conn of state.connections.values()) {
-            if (conn.sourceNodeId === node && ROW_OUTPUTS.includes(conn.sourcePortId)) return true;
-        }
-        return false;
-    });
+/** The rows of the computer's keyboard, each a press away from sounding on this node or staying silent; with none chosen it is a piano. */
+function RowChoice({ node, rows }: { node: string; rows: string }) {
+    const { caps } = useKeyCaps();
+    return <>{ROW_CODES.map((codes, i) => {
+        const on = rows.includes(String(i + 1));
+        const name = `${capOf(codes[0]!, caps)} ${capOf(codes.at(-1)!, caps)}`;
+        return <Button
+            key={i}
+            variant={on ? 'primary' : 'secondary'}
+            aria-pressed={on}
+            aria-label={`Row ${i + 1}, ${name}`}
+            onClick={() => void useCoreRuntime.getState().binding?.turnRow(node, i + 1)}
+            {...HINTS.keysRow}
+            data-core-row-choice={i + 1}
+        >{name}</Button>;
+    })}</>;
 }
 
 /**
  * `keys.in` and `midi.in`: a piano, or the device it hears as it is. Where a
  * device takes the keyboard's seat its card grows into the device: the keys
- * stay under the hands and the knobs come up above them.
+ * stay under the hands and the knobs come up above them. A `keys.in` is
+ * switched on for the keys of the computer by its number.
  */
 export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: string; socket?: Socket }) {
-    const playing = useCoreKeys((state) => state.playing === node.id);
     const live = useCoreKeys((state) => state.played === node.id);
-    const keyboards = useCoreKeys((state) => state.modes.size);
     const octave = useCoreKeys((state) => state.octave);
     const access = useDevices((state) => state.access);
-    // Its number key (`keysModes.ts`), and whether that mode is the one on.
     const number = useCoreKeys((state) => state.modes.get(node.id));
-    const mode = useAudioStore((state) => state.currentMode);
-    const moded = number !== undefined && mode === number;
-    const rows = useRowsWired(node.id) && kind === 'keys.in';
+    const rows = useCoreKeys((state) => state.rows.get(node.id)) ?? '';
     const device = useDeviceFace(node);
-    // Which number plays it is asked in the middle of playing, so it is on the face; with one keyboard there is nothing to ask.
-    // A device is played by its own keys: it needs no number.
-    const numbered = number !== undefined && keyboards > 1 && !device;
+    const keyboard = kind === 'keys.in';
     // A page has to ask for the devices once; where that was allowed, or on the desktop, there is nothing to press.
     const ask = (access === 'unasked' || access === 'refused') && <Button variant="secondary" onClick={() => void openWebMidi()} {...HINTS.allowMidi}>MIDI</Button>;
     const none = access === 'none' && <StatusPill status="idle" hint={HINTS.noMidi.hint} data-testid="core-midi-pill">No MIDI</StatusPill>;
     // Said, not shown: the letters on the keys show it.
     const state = live ? `The keys of the computer play it, octave ${octave}` : '';
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
-        {(numbered || (kind === 'midi.in' && (ask || none))) && <div className="core-play__bar">
-            {numbered && <Hint {...HINTS.keysMode} keys={String(number)}>
-                <Kbd custom={moded} className={`core-play__mode${moded ? ' is-on' : ''}`} aria-label={`${node.id} number key ${number}`} data-core-keys-mode={number}>{number}</Kbd>
-            </Hint>}
-            {kind === 'midi.in' && (ask || none)}
-        </div>}
-        <NodeFold><div className="core-play__bar">
+        {keyboard && <div className="core-play__bar">
             <Button
-                variant={playing ? 'primary' : 'secondary'}
-                aria-pressed={playing}
-                title={playing ? 'Stop playing with the keys of the computer (Esc)' : 'Play this node with the keys of the computer'}
-                onClick={() => togglePlaying(node.id)}
-            >
-                Play
-            </Button>
-            {kind !== 'midi.in' && ask}
+                variant={live ? 'primary' : 'secondary'}
+                aria-pressed={live}
+                aria-label={`Play ${node.id} with the keys of the computer`}
+                onClick={() => toggleKeys(node.id)}
+                hint={{ ...HINTS.keysMode, keys: String(number ?? '') }}
+                data-core-keys-on
+            >{number}</Button>
+            <NodeFold>{ask}</NodeFold>
             <output className="sr-only" aria-live="polite">{state}</output>
-        </div></NodeFold>
-        {device ? <DeviceFace node={node} device={device} socket={socket} /> : rows ? <RowKeys node={node.id} /> : <Piano node={node.id} live={live} />}
+        </div>}
+        {keyboard && <NodeFold><div className="core-play__bar"><RowChoice node={node.id} rows={rows} /></div></NodeFold>}
+        {!keyboard && (ask || none) && <div className="core-play__bar">{ask || none}</div>}
+        {device ? <DeviceFace node={node} device={device} socket={socket} /> : rows ? <RowKeys node={node.id} rows={rows} /> : <Piano node={node.id} live={live} />}
     </div>;
 }
 
