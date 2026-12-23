@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CoreSession } from '../CoreSession';
 import type { CoreGraphBinding } from '../coreGraph';
 import { attachCoreLive, useCoreLive } from '../coreLiveStore';
-import { attachCorePlugins, exposeParam, focusEditor, hideParam, learnControl, readParams, restartPlugin, savePluginStates, scanPlugins, stopLearning, toggleEditor, useCorePlugins } from '../corePlugins';
+import { attachCorePlugins, exposeParam, focusEditor, hideParam, learnControl, readParams, restartPlugin, savePluginStates, findPlugins, scanPlugins, stopLearning, toggleEditor, useCorePlugins } from '../corePlugins';
 import { useCoreRuntime } from '../coreRuntime';
 import { coreBrowserItems } from '../../components/Plugins/coreBrowser';
 import { coreBenchCards } from '../../components/Bench/coreBench';
@@ -91,9 +91,8 @@ describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
         // The format is an add-on: nothing is looked for until it is on.
         expect(await scanPlugins()).toBe(false);
         expect((await session.request('addon add clap')).ok).toBe(true);
-        expect(await scanPlugins()).toBe(true);
-        const result = await until('the scan', () => !useCorePlugins.getState().scan.running && useCorePlugins.getState().scan.result, 60_000);
-        expect(result).toMatchObject({ ok: true, kinds: 8, probed: 1, known: 0, leftOut: [] });
+        await findPlugins();
+        expect(useCorePlugins.getState().scan.result).toMatchObject({ ok: true, kinds: 8, probed: 1, known: 0, leftOut: [] });
         // The kinds were read again before the page heard the scan was done.
         const items = coreBrowserItems(session.kinds.values(), 'browse');
         const tone = items.find((item) => item.coreKind === 'clap.org.openjammer.test.tone');

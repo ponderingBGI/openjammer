@@ -25,7 +25,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { asWav, WAV_KINDS } from './coreSamples';
 import { inWebCore } from './coreSwitch';
 import { importWorkflow, WORKFLOW_KIND } from './coreWorkflows';
-import { scanPlugins } from './corePlugins';
+import { findPlugins, scanPlugins } from './corePlugins';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { addNodeLines } from './projection';
 import { quoteText, splitRef, type Addon } from './protocol';
@@ -149,7 +149,7 @@ interface Together {
 
 function patchTogether(dropped: DroppedPatch, addons: readonly Addon[], binding: CoreGraphBinding): Together {
     const { file, layout, patch } = dropped;
-    const { addons: needs, missing } = needsOf(dropped, addons, binding.session.kinds);
+    const { addons: needs, plugins, missing } = needsOf(dropped, addons, binding.session.kinds);
     const tall = [...layout.nodes].filter(([id]) => patch.nodes.has(id)).map(([, { sets }]) => Number(sets.get('y') ?? 0));
     return {
         files: [file],
@@ -157,6 +157,10 @@ function patchTogether(dropped: DroppedPatch, addons: readonly Addon[], binding:
         needs,
         not: missing.length ? { state: 'failed', why: `it needs ${missing.join(', ')}` } : inWebCore() && needs.some((addon) => addon.desktop) ? { state: 'desktop' } : undefined,
         place: async (bound, at, holder) => {
+            // Their format may have come in only now, or they were installed since the last look.
+            if (plugins.length) await findPlugins();
+            const lacks = plugins.filter((id) => !bound.session.kinds.has(id));
+            if (lacks.length) return [{ file, why: `it needs ${lacks.join(', ')}` }];
             const placed = await placePatch(bound, dropped, at, holder);
             if ('why' in placed) return [{ file, why: placed.why }];
             choose(placed.ids, holder);

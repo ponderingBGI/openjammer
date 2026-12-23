@@ -350,6 +350,19 @@ export async function scanPlugins(retry?: string): Promise<boolean> {
     return true;
 }
 
+/** Look for plugins, and wait until the engine has: the kinds it found are there then. */
+export async function findPlugins(): Promise<void> {
+    await scanPlugins();
+    if (!useCorePlugins.getState().scan.running) return;
+    await new Promise<void>((done) => {
+        const stop = useCorePlugins.subscribe(({ scan }) => {
+            if (scan.running) return;
+            stop();
+            done();
+        });
+    });
+}
+
 /** A parameter's name as a person reads it: `cutoff_freq` -> `Cutoff freq`. */
 export function paramLabel(name: string): string {
     const spaced = name.replace(/_/g, ' ').trim();

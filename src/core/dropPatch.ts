@@ -91,19 +91,22 @@ export async function patchesIn(dropped: readonly Dropped[]): Promise<{ patches:
     return { patches, rest: dropped.filter(({ path }) => !taken.has(path) && !homes.some((home) => path.startsWith(home))).map(({ file }) => file) };
 }
 
-/** What a patch needs that is not on: its add-ons, or the kinds nothing here has. */
-export function needsOf({ patch, groups }: DroppedPatch, addons: readonly Addon[], kinds: ReadonlyMap<string, Kind>): { addons: Addon[]; missing: string[] } {
+/** What a patch needs that is not here: add-ons that are not on, plugins not found yet, and kinds nothing here has. */
+export function needsOf({ patch, groups }: DroppedPatch, addons: readonly Addon[], kinds: ReadonlyMap<string, Kind>): { addons: Addon[]; plugins: string[]; missing: string[] } {
     const needs = new Set<Addon>();
+    const plugins = new Set<string>();
     const missing = new Set<string>();
     for (const { kind: id } of [patch, ...[...groups.values()].map((group) => group.patch)].flatMap((doc) => [...doc.nodes.values()])) {
         if (groups.has(id)) continue;
         const format = kinds.get(id)?.plugin?.format ?? /^(clap|vst3|au)\./.exec(id)?.[1];
         const addon = addons.find((one) => one.kinds.includes(id) || (format !== undefined && one.plugins.includes(format)));
         if (addon && !addon.on) needs.add(addon);
-        // One of an add-on that is not on may be a kind this engine has all the same.
-        if (!kinds.has(id) && !(addon && !addon.on)) missing.add(id);
+        if (kinds.has(id)) continue;
+        if (addon?.plugins.length) plugins.add(id);
+        // One of an add-on that is not on may come with it.
+        else if (!addon || addon.on) missing.add(id);
     }
-    return { addons: [...needs], missing: [...missing] };
+    return { addons: [...needs], plugins: [...plugins], missing: [...missing] };
 }
 
 const renamed = (doc: CoreDoc, names: ReadonlyMap<string, string>): CoreDoc => ({ nodes: new Map([...doc.nodes].map(([id, node]) => [id, { ...node, kind: names.get(node.kind) ?? node.kind }])), wires: doc.wires });
