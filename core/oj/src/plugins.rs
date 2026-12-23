@@ -2711,6 +2711,8 @@ impl Hosts {
                     n.kind,
                     match n.status {
                         Status::Fresh | Status::Opening => "starting",
+                        // It still gets what the patch has for it.
+                        Status::Running if n.state.is_none() => "starting",
                         Status::Running => "running",
                         Status::Stopped(_) => "stopped",
                         Status::Missing => "missing",
