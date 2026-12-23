@@ -233,4 +233,10 @@ test('short sounds dropped together are pads to hit, and the keyboard goes on pl
     await card.locator('.core-sampler__add + input, .core-sampler__zones input[data-core-blob-input$="zone6"]').first().setInputFiles({ name: 'cowbell.wav', mimeType: 'audio/wav', buffer: Buffer.from(hit(0.2, 560, 0.1), 'base64') });
     await expect(pads).toHaveCount(6);
     await expect(pads.nth(5)).toHaveAttribute('aria-label', 'cowbell');
+
+    // Several let go on the card fill it, and what finds no room is a card of its own.
+    const more = { 'tom.wav': hit(0.3, 110, 0.05), 'rim.wav': hit(0.1, 1700, 0.4), 'zap.wav': hit(0.2, 3000, 0) };
+    await dropAll(page, more, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, '.pads');
+    await expect(pads).toHaveCount(8);
+    expect(await page.evaluate(() => [...window.__ojCore!.session.patch.nodes.values()].filter(({ kind }) => kind === 'audio.sample').length)).toBe(1);
 });

@@ -128,6 +128,15 @@ describe('a file whose add-on is on', () => {
         ]);
     });
 
+    it('is one more pad on a card of pads, at the level that shows', async () => {
+        const { edits } = engine();
+        applyOp(useCoreRuntime.getState().binding!.model().patch, parseOp('node hits audio.sampler pedal=1 zone1=blob:a root1=60')!);
+        await dropFiles([wav(), wav()], AT, 'g', { card: 'g/hits' });
+        expect(edits).toEqual([{ holder: 'g', lines: [
+            expect.stringMatching(/^set hits\.zone2 blob:[0-9a-f]{64}:kick\.wav$/), 'set hits.root2 62', expect.stringMatching(/^set hits\.zone3 blob:/), 'set hits.root3 64',
+        ] }]);
+    });
+
     it('is played by the keyboard when that plays nothing yet, and still heard to its end', async () => {
         const { edits } = engine();
         const { binding } = useCoreRuntime.getState();

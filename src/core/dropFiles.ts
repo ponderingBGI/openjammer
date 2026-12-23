@@ -41,13 +41,13 @@ import { findPlugins } from './corePlugins';
 import { tauriBridge } from './desktopBridge';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { dropInSong, OPENS_SONG } from './dropSong';
-import { nodesOfSounds, type KeptSound } from './dropSounds';
+import { intoPads, nodesOfSounds, type KeptSound } from './dropSounds';
 import { cameIn, installPlugins, pluginsIn, wordsFor, type DroppedPlugin } from './dropPlugin';
 import { patchAfter } from './joins';
 import { PHOTO_KIND } from './pictureRefs';
 import { joinLines } from './playsAtOnce';
 import { addNodeLines } from './projection';
-import { splitRef, type Addon } from './protocol';
+import { splitRef, type Addon, type CoreDoc } from './protocol';
 
 /** A file that was not taken, with why. */
 interface NotTaken {
@@ -90,6 +90,7 @@ export const dismissAsk = (id: string) => useAddonAsks.setState(({ asks }) => ({
 const STEP = 280;
 
 const SAMPLE = 'audio.sample';
+const SAMPLER = 'audio.sampler';
 
 /** A page's engine runs nothing of the computer. */
 const opensOnDesktop = ({ addon }: Opener) => inWebCore() && addon.desktop;
@@ -135,14 +136,24 @@ function choose(ids: readonly string[], holder: string | null) {
     useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
 }
 
+interface Wanted {
+    kind: string;
+    set?: string;
+    byHand?: boolean;
+}
+
+/** What to make at a level, once it is read: nodes, and what is set on one that is there. */
+type Making = (patch: CoreDoc) => { wanted: readonly Wanted[]; set?: { id: string; lines: string[] } };
+
 /** Put nodes under one another on the canvas, joined to what plays there ({@link joinLines}), as one step of undo, and choose them. */
-async function nodes(binding: CoreGraphBinding, wanted: ReadonlyArray<{ kind: string; set?: string; byHand?: boolean }>, label: string, at: Position, holder: string | null): Promise<{ ids: string[] } | { why: string }> {
+async function nodes(binding: CoreGraphBinding, making: Making, label: string, at: Position, holder: string | null): Promise<{ ids: string[] } | { why: string }> {
     let ids: string[] = [];
     const result = await binding.applyEdit((model, claimed) => {
         const reserved = new Set(claimed);
-        ids = [];
+        const { wanted, set: there } = making(model.patch);
+        ids = there ? [holder ? `${holder}/${there.id}` : there.id] : [];
         let patch = model.patch;
-        return wanted.flatMap(({ kind, set, byHand }, n) => {
+        return [...there?.lines ?? [], ...wanted.flatMap(({ kind, set, byHand }, n) => {
             const { id, lines } = addNodeLines({ ...model, patch }, kind, { x: at.x, y: at.y + n * STEP }, new Map(), reserved);
             if (set) lines[0] += ` ${set}`;
             reserved.add(id);
@@ -151,7 +162,7 @@ async function nodes(binding: CoreGraphBinding, wanted: ReadonlyArray<{ kind: st
             const joined = joinLines({ ...model, patch }, reserved, id, byHand);
             patch = patchAfter(patch, joined);
             return [...lines, ...joined];
-        });
+        })];
     }, label, { holder });
     if (!result.ok) return { why: result.reasons[0] ?? 'the engine refused it' };
     choose(ids, holder);
@@ -160,8 +171,17 @@ async function nodes(binding: CoreGraphBinding, wanted: ReadonlyArray<{ kind: st
     return { ids };
 }
 
+/** Sounds as what they are together: more pads of the card they were let go on, when that has pads and room, and nodes of their own. */
+const soundsOn = (card: string | undefined, holder: string | null, sounds: readonly KeptSound[]): Making => (patch) => {
+    const id = holder && card?.startsWith(`${holder}/`) ? card.slice(holder.length + 1) : card;
+    const sets = id === undefined ? undefined : patch.nodes.get(id);
+    if (sets?.kind !== SAMPLER) return { wanted: nodesOfSounds(sounds) };
+    const { set, rest } = intoPads(sets.sets, (port) => patch.wires.has(`${id}.${port}`), sounds);
+    return { wanted: nodesOfSounds(rest), set: set.length ? { id: id!, lines: set.map(([port, value]) => `set ${id}.${port} ${value}`) } : undefined };
+};
+
 /** Make a node for each file, or of sounds what they are together, as one step of undo, and choose them. `kinds` has the files taken in already. Returns the files not taken, with why. */
-async function place(binding: CoreGraphBinding, files: readonly File[], opener: Opener, at: Position, holder: string | null, kinds: ReadonlyMap<File, string>): Promise<NotTaken[]> {
+async function place(binding: CoreGraphBinding, files: readonly File[], opener: Opener, at: Position, holder: string | null, kinds: ReadonlyMap<File, string>, card?: string): Promise<NotTaken[]> {
     const failed: NotTaken[] = [];
     const taken: Array<Becomes & { file: File }> = [];
     for (const file of files) {
@@ -172,7 +192,7 @@ async function place(binding: CoreGraphBinding, files: readonly File[], opener: 
     }
     if (!taken.length) return failed;
     const sounds = taken.flatMap(({ sound }) => sound ?? []);
-    const made = await nodes(binding, sounds.length === taken.length ? nodesOfSounds(sounds) : taken, taken.length === 1 ? `Add ${taken[0]!.file.name}` : `Add ${taken.length} files`, at, holder);
+    const made = await nodes(binding, sounds.length === taken.length ? soundsOn(card, holder, sounds) : () => ({ wanted: taken }), taken.length === 1 ? `Add ${taken[0]!.file.name}` : `Add ${taken.length} files`, at, holder);
     if ('why' in made) return [...failed, ...taken.map(({ file }) => ({ file, why: made.why }))];
     if (opener.opens.into === OPENS_WORKFLOW) askPromptFocus(made.ids[0]!);
     return failed;
@@ -261,7 +281,7 @@ function pluginsTogether(plugins: DroppedPlugin[][], on: string | undefined): To
                 if (id) choose([id], holder);
                 if (id && here()) stepBackForCards([id, into]);
             } else {
-                const made = await nodes(binding, [{ kind: kind.id }], `Add ${files[0]!.name}`, at, holder);
+                const made = await nodes(binding, () => ({ wanted: [{ kind: kind.id }] }), `Add ${files[0]!.name}`, at, holder);
                 if ('why' in made) failed.push({ file: files[0]!, why: made.why });
             }
             return failed;
@@ -301,7 +321,7 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
                 rows: 0,
                 needs: opener && !opener.addon.on ? [opener.addon] : [],
                 not: !opener ? { state: 'unknown' } : opensOnDesktop(opener) ? { state: 'desktop' } : undefined,
-                place: key === OPENS_SONG ? () => dropInSong(files, onto.card) : opener ? (bound, here, level) => place(bound, files, opener, here, level, kinds) : nothing,
+                place: key === OPENS_SONG ? () => dropInSong(files, onto.card) : opener ? (bound, here, level) => place(bound, files, opener, here, level, kinds, onto.card) : nothing,
             };
             byInput.set(key, group);
             groups.push(group);

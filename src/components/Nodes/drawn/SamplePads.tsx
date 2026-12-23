@@ -131,7 +131,8 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
         onClick={keep}
         onDoubleClick={keep}
         onDragOver={(event) => {
-            const on = carries(event) ? under(event) : null;
+            const several = [...event.dataTransfer.items].filter(({ kind }) => kind === 'file').length > 1;
+            const on = carries(event) && !several ? under(event) : null;
             setOver(on?.pad ?? null);
             if (!on) return;
             event.preventDefault();
@@ -141,7 +142,8 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
         onDrop={(event) => {
             const on = under(event);
             setOver(null);
-            if (!on) return;
+            // Several are more pads, which the canvas makes (`dropFiles.ts`).
+            if (!on || event.dataTransfer.files.length > 1) return;
             event.preventDefault();
             event.stopPropagation();
             onSound(zones[on.pad]!.n, event);

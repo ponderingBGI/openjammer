@@ -4,7 +4,7 @@
  * sounds are pads to hit, a kick first; long ones each stay a card of their own.
  */
 
-import { PAD_ROOTS, rootPort, zonePort } from './coreSampler';
+import { freePad, PAD_ROOTS, padsOf, rootPort, zonePort, zonesOf } from './coreSampler';
 
 /** A sound that is kept beside the patch. */
 export interface KeptSound {
@@ -36,6 +36,8 @@ const drumOf = (name: string) => {
     const at = DRUMS.findIndex((drum) => drum.test(words(name)));
     return at < 0 ? DRUMS.length : at;
 };
+/** A kick first, and sounds of one kind by their names. */
+const byDrum = (a: KeptSound, b: KeptSound) => drumOf(a.name) - drumOf(b.name) || a.name.localeCompare(b.name, undefined, { numeric: true });
 
 const SEMITONES: Readonly<Record<string, number>> = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
 
@@ -74,7 +76,7 @@ export function nodesOfSounds(sounds: readonly KeptSound[]): SoundNode[] {
         return [{ kind: 'audio.sampler', set: sampler(spread(zones), '') }];
     }
     const hits = sounds.filter(({ seconds }) => seconds <= SHORT)
-        .sort((a, b) => drumOf(a.name) - drumOf(b.name) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+        .sort(byDrum);
     const rest = sounds.filter(({ seconds }) => seconds > SHORT);
     const pads: SoundNode[] = [];
     for (let i = 0; i < hits.length; i += MOST) {
@@ -83,4 +85,29 @@ export function nodesOfSounds(sounds: readonly KeptSound[]): SoundNode[] {
         pads.push(some.length === 1 ? alone(some[0]!) : { kind: 'audio.sampler', set: sampler(some.map(({ constant }, n) => [constant, PAD_ROOTS[n]!]), 'attack=0 sustain=1 pedal=1'), byHand: true });
     }
     return [...pads, ...rest.map(alone)];
+}
+
+/**
+ * What short sounds let go on a card of pads set there: each is one more pad,
+ * as long as there is room. `sets` is what is written on the card. The sounds
+ * that found no room, or are no hits, are the `rest`; all are when it has no pads.
+ */
+export function intoPads(sets: ReadonlyMap<string, string>, wired: (port: string) => boolean, sounds: readonly KeptSound[]): { set: Array<readonly [port: string, value: string]>; rest: KeptSound[] } {
+    const zones = zonesOf(Object.fromEntries([...sets].map(([port, value]) => [port, value.startsWith('blob:') ? value : Number(value)])));
+    const pads = padsOf(zones, Number(sets.get('pedal')));
+    if (!pads.length) return { set: [], rest: [...sounds] };
+    const free = zones.filter(({ n, constant }) => !constant && !wired(zonePort(n)) && !wired(rootPort(n)));
+    const set: Array<readonly [string, string]> = [];
+    const rest = sounds.filter(({ seconds }) => seconds > SHORT);
+    for (const sound of sounds.filter(({ seconds }) => seconds <= SHORT).sort(byDrum)) {
+        const root = freePad(pads);
+        const zone = root === undefined ? undefined : free.shift();
+        if (root === undefined || !zone) {
+            rest.push(sound);
+            continue;
+        }
+        pads.push({ ...zone, root });
+        set.push([zonePort(zone.n), sound.constant], [rootPort(zone.n), String(root)]);
+    }
+    return { set, rest };
 }

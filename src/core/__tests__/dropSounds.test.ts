@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nodesOfSounds, noteIn, type KeptSound } from '../dropSounds';
+import { intoPads, nodesOfSounds, noteIn, type KeptSound } from '../dropSounds';
 import { freePad, padsOf, zonesOf } from '../coreSampler';
 
 const sound = (name: string, seconds = 0.4, root: number | null = null): KeptSound => ({ name, constant: `blob:${name.replaceAll(' ', '-')}`, seconds, root });
@@ -56,4 +56,21 @@ it('a pad that is taken out leaves its key to the next one', () => {
     expect(freePad(pads)).toBe(62);
     // Without the pedal they are keys to hold, and so an instrument.
     expect(padsOf(zonesOf({ zone1: 'blob:a', root1: 60, zone3: 'blob:c', root3: 64 }), 0)).toEqual([]);
+});
+
+describe('sounds let go on a card of pads', () => {
+    const sets = new Map([['pedal', '1'], ['zone1', 'blob:a'], ['root1', '60'], ['zone3', 'blob:c'], ['root3', '64']]);
+    const free = () => false;
+
+    it('are more pads, the kick first, on the keys and inputs that are free', () => {
+        const { set, rest } = intoPads(sets, (port) => port === 'zone4', [sound('snare.wav'), sound('kick.wav'), sound('song.wav', 60)]);
+        expect(set).toEqual([['zone2', 'blob:kick.wav'], ['root2', '62'], ['zone5', 'blob:snare.wav'], ['root5', '65']]);
+        expect(rest.map(({ name }) => name)).toEqual(['song.wav']);
+    });
+
+    it('go beside it once it is full, and all of them when it has no pads', () => {
+        const many = Array.from({ length: 8 }, (_, i) => sound(`hit ${i}.wav`));
+        expect(intoPads(sets, free, many)).toMatchObject({ set: { length: 12 }, rest: [{ name: 'hit 6.wav' }, { name: 'hit 7.wav' }] });
+        expect(intoPads(new Map([['zone1', 'blob:a']]), free, many)).toMatchObject({ set: [], rest: many });
+    });
 });
