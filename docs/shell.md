@@ -65,7 +65,7 @@ cable until one of them is open.
 - **The empty timeline** is already the timeline, a low strip with the instrument's lane that grows
   once there is a song ([timeline.md](timeline.md)).
 - **A shut dock is `hidden` and `inert`**, so it never holds the tab order.
-- Opening a clip's piano roll raises the dock and closing it gives the height back.
+- Going inside a clip raises a low dock, and going out gives the height back.
 - Reduced motion: it arrives at once.
 
 ## The hand on the canvas
@@ -124,7 +124,7 @@ The topbar and the pill release focus after a pointer activation and keep it aft
   socket: what a port *may* carry is stamped on the connector, and it is exactly what the
   player needs while deciding where to drag.
 - **One roving tab stop per card, not one per port.** `Tab` walks cards; `Arrow` keys walk
-  that card's sockets. The piano roll already learned this — its notes used to be 128 stops
+  that card's sockets. The notes of a clip already learned this — its notes used to be 128 stops
   and are now one — and that is the failure mode a naive "make it all tabbable" fix would
   have reproduced on the canvas. The stop is written straight to the DOM by `NodeCanvas`
   (one `MutationObserver`), because twenty-three faceplates render their own ports and the

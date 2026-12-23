@@ -81,7 +81,7 @@
 .piano-roll__velocity { position: absolute; right: 0; bottom: 0; left: 0; border-top: 1px solid var(--border-subtle); opacity: var(--open); cursor: ns-resize; touch-action: none; }
 .piano-roll__velocity > i { position: absolute; bottom: 0; width: 2px; background: color-mix(in oklab, var(--piano-roll-note-ink) 55%, transparent); }
 /* The head is what a hand takes; the space round it belongs to it too. */
-.piano-roll__velocity > i::before { position: absolute; top: 0; left: -2.5px; width: 7px; height: 7px; border-radius: 50%; background: var(--piano-roll-note-ink); content: ''; }
+.piano-roll__velocity > i::before { position: absolute; top: 0; left: -3px; width: 8px; height: 3px; border-radius: 1px; background: var(--piano-roll-note-ink); content: ''; }
 .piano-roll__velocity > i::after { position: absolute; inset: -6px -5px 0; content: ''; }
 .piano-roll__velocity > i.is-selected,
 .piano-roll__velocity > i.is-selected::before { background: var(--accent-primary); }

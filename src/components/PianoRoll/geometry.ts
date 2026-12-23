@@ -57,9 +57,9 @@ export function scalePitches(pitches: PitchRange, by: number, about: number, hei
     return { lo, hi: lo + rows - 1 };
 }
 
-/** Moved just far enough that `lo` to `hi` can be seen. */
+/** Moved just far enough that `lo` to `hi` can be seen, with a row to spare. */
 export function showPitches(pitches: PitchRange, lo: number, hi: number): PitchRange {
-    const by = hi > pitches.hi ? hi - pitches.hi : lo < pitches.lo ? lo - pitches.lo : 0;
+    const by = hi > pitches.hi ? hi + 1 - pitches.hi : lo < pitches.lo ? lo - 1 - pitches.lo : 0;
     return by ? movePitches(pitches, by) : pitches;
 }
 
@@ -87,11 +87,11 @@ export function noteForce(velocity = 96): number {
  * predicate that put it in drum mode had never looked at this map at all.
  */
 export const GM_DRUM_NAMES: Readonly<Record<number, string>> = {
-    35: 'Kick', 36: 'Kick', 37: 'Side stick', 38: 'Snare', 39: 'Clap', 40: 'Snare',
-    41: 'Low tom', 42: 'Closed HH', 43: 'Low tom', 44: 'Pedal HH', 45: 'Mid tom',
-    46: 'Open HH', 47: 'Mid tom', 48: 'High tom', 49: 'Crash', 50: 'High tom',
+    35: 'Kick 2', 36: 'Kick', 37: 'Side stick', 38: 'Snare', 39: 'Clap', 40: 'Snare 2',
+    41: 'Floor tom 2', 42: 'Closed HH', 43: 'Floor tom', 44: 'Pedal HH', 45: 'Low tom',
+    46: 'Open HH', 47: 'Mid tom 2', 48: 'Mid tom', 49: 'Crash', 50: 'High tom',
     51: 'Ride', 52: 'China', 53: 'Ride bell', 54: 'Tambourine', 55: 'Splash',
-    56: 'Cowbell', 57: 'Crash', 59: 'Ride', 60: 'High bongo', 61: 'Low bongo',
+    56: 'Cowbell', 57: 'Crash 2', 59: 'Ride 2', 60: 'High bongo', 61: 'Low bongo',
 };
 
 /** Quarter-note ticks, as the engine's song counts them (`PPQ` in

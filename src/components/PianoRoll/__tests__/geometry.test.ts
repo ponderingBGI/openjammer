@@ -173,8 +173,8 @@ describe('the pitches one looks at', () => {
     it('follows a note out of sight just as far as it takes', () => {
         const pitches = { lo: 40, hi: 59 };
         expect(showPitches(pitches, 45, 50)).toBe(pitches);
-        expect(showPitches(pitches, 62, 62)).toEqual({ lo: 43, hi: 62 });
-        expect(showPitches(pitches, 36, 38)).toEqual({ lo: 36, hi: 55 });
+        expect(showPitches(pitches, 62, 62)).toEqual({ lo: 44, hi: 63 });
+        expect(showPitches(pitches, 36, 38)).toEqual({ lo: 35, hi: 54 });
     });
 
     it('goes from the clip\'s picture to its inside without a jump at either end', () => {

@@ -405,7 +405,7 @@ token — a component that names a literal colour is a bug, and that is now enfo
 source as well as the stylesheets (`Arrangement/__tests__/tokenLiteralGate.test.ts`).
 
 The count is 53 again after passing through 54: `accentTwoInk` was added (the readable ink
-of the second accent, minted so the piano-roll note could clear 3:1 at its velocity floor),
+of the second accent, for marks that must be read on a tinted ground),
 and `universalPort` was removed — it was declared in both themes and read by **nothing**,
 while `AGENTS.md`'s port law pointed readers at it instead of at `--universal-connection`,
 the token that actually paints the socket and the cable. A dormant token is a lie about
@@ -883,8 +883,8 @@ chrome.
 
 ### The Timeline
 
-The arrangement and piano roll are one document surface with a sticky ruler and sticky
-track headers inside a single scroller. The visual grammar:
+One surface with a sticky ruler and sticky track headers inside a single scroller. Going inside a
+clip stays on it: the clip grows into its notes where it is, and goes back. The visual grammar:
 
 - **Chrome** (`--timeline-chrome-bg`) for the ruler and the header column; alternating
   lanes (`--timeline-lane-bg` / `--timeline-lane-alt-bg`) so the eye can track a row across
@@ -894,8 +894,8 @@ track headers inside a single scroller. The visual grammar:
 - **Clips** are cards: `--timeline-clip-bg`, a `--timeline-clip-border` edge, with the
   **track's colour identity** as a left edge. This is the *only* sanctioned side stripe in
   the system, and it exists because a track colour is data.
-- **Notes** in `--timeline-note-fill` (teal — the same "this is sound" as a cable),
-  waveforms in `--timeline-waveform-fill`, automation in violet
+- **Notes** in `--timeline-note-fill` in a clip's picture and in their track's colour inside it,
+  the fuller the harder they were played; waveforms in `--timeline-waveform-fill`, automation in violet
   (`--timeline-automation-line`), the playhead and selection in accent.
 - **`Meter`, `TimeRuler` and `LaneButton`** are oj-ui components, so a track header's
   M / S / ● reads exactly like the rest of the instrument.
