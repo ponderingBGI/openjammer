@@ -9,6 +9,7 @@ import { setSongTransportDriver, useArrangementStore, type SoundDrop } from '../
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
 import { ArrangementSurface } from '../ArrangementSurface';
+import { midiBytes, track } from '../../../song/__tests__/midiBytes';
 import { rulerHeight } from '../rulerHeight';
 
 const HEX = 'ab'.repeat(32);
@@ -131,5 +132,37 @@ describe('sounds let go on the timeline', () => {
         await drop(files('kick.wav'), 0, 0.5);
         expect(useArrangementStore.getState().transportError).toBe('kick.wav could not go into the song: not a sound');
         expect(tracks()).toHaveLength(3);
+    });
+});
+
+describe('a MIDI file', () => {
+    const note = (channel: number, pitch: number) => track([0, 0x90 | channel, pitch, 100], [96, 0x80 | channel, pitch, 0]);
+    const midi = (...parts: number[][]) => {
+        const file = new File([midiBytes(parts) as BlobPart], 'Tune.mid', { type: 'audio/midi' });
+        return { types: ['Files'], files: [file], items: [{ kind: 'file', type: file.type }], getData: () => '', dropEffect: 'none' };
+    };
+
+    it('goes on the instrument it is held over, and under a track of sound', () => {
+        const { over, ghosts, gaps } = hold();
+        over(midi(), 1_000, 0.5);
+        expect(gaps()).toEqual([0, 0, 0]);
+        expect(ghosts()).toEqual(['translate(96px, 4px)']);
+        over(midi(), 1_000, 1.5);
+        expect(gaps()).toEqual([0, LANE, 0]);
+    });
+
+    it('is played by that instrument when it has one part, and gets a track for each of more', async () => {
+        const { drop } = hold();
+        const landed = () => vi.waitFor(() => expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds.length).toBeGreaterThan(0));
+        await drop(midi(note(0, 60)), 1_920, 0.5);
+        await landed();
+        expect(tracks().map((track) => track.name)).toEqual(['Keys', 'Loops', 'Bass']);
+        expect(tracks()[0]!.clips.map((clip) => clip.startTick)).toEqual([0, 1_920]);
+        useEditingContextStore.getState().setSelection('arrangement', { clipIds: [] });
+        await drop(midi(note(0, 60), note(9, 38)), 0, 0.5);
+        await landed();
+        expect(tracks()).toHaveLength(5);
+        expect(tracks().filter((track) => track.voice)).toHaveLength(2);
+        expect(useArrangementStore.getState().transportError ?? null).toBeNull();
     });
 });
