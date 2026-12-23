@@ -316,10 +316,7 @@ fn the_kinds_are_the_workflows_that_are_there_now() {
         manifest.contains("in prompt value text default=\"a fox\"\n"),
         "{manifest}"
     );
-    assert!(
-        manifest.contains("in picture value picture\n"),
-        "{manifest}"
-    );
+    assert!(manifest.contains("in image value picture\n"), "{manifest}");
     assert!(
         manifest.contains("out picture value picture\n"),
         "{manifest}"
@@ -376,7 +373,7 @@ fn a_run_puts_the_inputs_in_and_brings_the_picture_back() {
         "comfy.fox",
         "prompt=a blue hen",
         "kind=euler",
-        "picture=@in.png",
+        "image=@in.png",
         "--out",
         "out",
     ];

@@ -196,7 +196,7 @@ fn a_blueprint_gets_places_for_its_files() {
 #[test]
 fn a_workflow_nobody_set_up_shows_its_prompts_its_files_and_its_numbers() {
     let face = face_of(&plain());
-    assert_eq!(ports(&face), ["prompt", "negative", "picture", "steps"]);
+    assert_eq!(ports(&face), ["prompt", "negative", "image", "steps"]);
     assert_eq!(face.ins[0].start, "a {red|blue} fox");
     assert_eq!(
         face.seeds,

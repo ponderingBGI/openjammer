@@ -622,7 +622,13 @@ impl<'a> Picker<'a> {
             }),
             _ if data.is_file() => match lifted {
                 true => own,
-                false => Some(own.unwrap_or_else(|| data.word().into())),
+                false => Some(own.unwrap_or_else(|| {
+                    // The generator contract calls a picture to start from so.
+                    match data {
+                        Data::Picture => "image".into(),
+                        _ => data.word().into(),
+                    }
+                })),
             },
             // A node that is one value is known by its title.
             _ if lifted || place.1 == "value" => own,
