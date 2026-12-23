@@ -6,3 +6,6 @@ out bend    value
 out wheel   value
 out sustain value
 out control value
+out row1    event note
+out row2    event note
+out row3    event note

@@ -12,7 +12,7 @@
 //! missing. That is how a patch arrives before its samples.
 
 use crate::hash;
-use oj_core::abi::MAX_BLOB;
+use oj_core::abi::MAX_FILE;
 use oj_core::{Blob, Const, Patch};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -186,15 +186,15 @@ impl Store {
 
 /// The bytes of the file `file`, checked against `hash`: what
 /// [`Store::get`] does once it has found the file. A served patch does it on
-/// a thread of its own: a blob may be 256 MiB.
+/// a thread of its own: a stored file may be 1 GiB.
 pub fn read_checked(file: &Path, hash: &[u8; 32]) -> Result<Blob, Lack> {
     let damaged = || Lack::Damaged(file.to_path_buf());
     let size = std::fs::metadata(file).map_err(|_| damaged())?.len();
-    if size > MAX_BLOB as u64 {
+    if size > MAX_FILE as u64 {
         return Err(damaged());
     }
     let bytes = std::fs::read(file).map_err(|_| damaged())?;
-    if hash::of(&bytes) != *hash {
+    if bytes.len() > MAX_FILE || hash::of(&bytes) != *hash {
         return Err(damaged());
     }
     Ok(Blob::from(bytes))
@@ -203,9 +203,9 @@ pub fn read_checked(file: &Path, hash: &[u8; 32]) -> Result<Blob, Lack> {
 /// Keep `bytes` in `dir` under their hash. Bytes that are there already are
 /// not written again. Returns their hash.
 pub fn put_in(dir: &Path, bytes: &[u8]) -> Result<[u8; 32], String> {
-    if bytes.len() > MAX_BLOB {
+    if bytes.len() > MAX_FILE {
         return Err(format!(
-            "{} bytes is more than a blob may hold ({MAX_BLOB} bytes)",
+            "{} bytes is more than a stored file may hold ({MAX_FILE} bytes)",
             bytes.len()
         ));
     }
@@ -239,6 +239,15 @@ fn write_in(dir: &Path, bytes: &[u8]) -> Result<[u8; 32], String> {
 /// of it and two writers never write into one file.
 pub(crate) fn write_beside(dir: &Path, file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
+    write_with(dir, file, |f| f.write_all(bytes))
+}
+
+/// Write a file in pieces with the same guarantees as [`write_beside`].
+pub(crate) fn write_with(
+    dir: &Path,
+    file: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let nanos = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
@@ -250,7 +259,7 @@ pub(crate) fn write_beside(dir: &Path, file: &Path, bytes: &[u8]) -> std::io::Re
         .write(true)
         .create_new(true)
         .open(&beside)
-        .and_then(|mut f| f.write_all(bytes))
+        .and_then(|mut f| write(&mut f))
         .and_then(|()| std::fs::rename(&beside, file));
     if written.is_err() {
         let _ = std::fs::remove_file(&beside);

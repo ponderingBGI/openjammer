@@ -267,6 +267,25 @@ describe('agentSessionStore chat', () => {
         expect(blob).toContain('remember me');
     });
 
+    it('never saves a chip as pending: a reload cannot answer it, so it is saved as not answered', async () => {
+        const waits = { name: 'write_node', summary: 'asking the engine…', ok: true, pending: true };
+        useAgentSessionStore.setState({
+            messages: [
+                { id: 'u', role: 'user', text: 'a lowpass in Rust' },
+                { id: 'a', role: 'assistant', markdown: '', actions: [waits, { name: 'add_node', summary: 'added lp', ok: true }], streaming: true },
+            ] as never,
+        });
+        const saved = JSON.parse(localStorage.getItem(CHAT_KEY)!).state.messages[1];
+        expect(saved.streaming).toBe(false);
+        expect(saved.actions).toEqual([{ name: 'write_node', summary: 'not answered', ok: false }, { name: 'add_node', summary: 'added lp', ok: true }]);
+        // The live chip keeps its flag until its call answers.
+        expect((useAgentSessionStore.getState().messages[1] as { actions: unknown[] }).actions[0]).toBe(waits);
+        // A save that still holds one (an older build's) is settled as it is read.
+        localStorage.setItem(CHAT_KEY, JSON.stringify({ state: { sessionId: null, messages: [{ id: 'a', role: 'assistant', markdown: '', actions: [waits], streaming: false }] }, version: 1 }));
+        await useAgentSessionStore.persist.rehydrate();
+        expect((useAgentSessionStore.getState().messages[0] as { actions: unknown[] }).actions).toEqual([{ name: 'write_node', summary: 'not answered', ok: false }]);
+    });
+
     it('a tool-result / ui-request event is tolerated (no crash, no chip)', async () => {
         const script: AgentEvent[] = [
             { kind: 'tool-result', toolCallId: 'read-1', data: { nodes: [], connections: [] } },

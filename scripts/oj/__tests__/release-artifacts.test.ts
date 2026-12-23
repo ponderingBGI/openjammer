@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -44,6 +45,9 @@ async function fixture(version: string): Promise<{ input: string; output: string
       'nsis',
     [`canari-x86_64-pc-windows-msvc/target/release/bundle/nsis/OpenJammer_${version}_x64-setup.exe.sig`]:
       'nsis signature',
+    [`canari-headless-x86_64-unknown-linux-musl/oj-${version}-x86_64-unknown-linux-musl.tar.xz`]: 'headless',
+    [`canari-headless-x86_64-unknown-linux-musl/oj-${version}-x86_64-unknown-linux-musl.tar.xz.sha256`]:
+      `${createHash('sha256').update('headless').digest('hex')}  oj-${version}-x86_64-unknown-linux-musl.tar.xz\n`,
   };
   for (const [relative, contents] of Object.entries(files)) {
     const path = join(input, relative);
@@ -88,6 +92,12 @@ describe('canari release artifact assembly', () => {
       url: `https://github.com/ponderingBGI/openjammer/releases/download/v${version}/OpenJammer_${version}_amd64.AppImage`,
     });
     expect(manifest.platforms['darwin-aarch64']?.signature).toBe('arm signature');
+    // The headless core is published with its hash, and has no updater entry.
+    const headless = `oj-${version}-x86_64-unknown-linux-musl.tar.xz`;
+    expect(await readFile(join(dirs.output, headless), 'utf8')).toBe('headless');
+    expect(await readFile(join(dirs.output, `${headless}.sha256`), 'utf8')).toBe(
+      `${createHash('sha256').update('headless').digest('hex')}  ${headless}\n`,
+    );
     expect(manifest.platforms['windows-x86_64']?.signature).toBe('nsis signature');
 
     const written = JSON.parse(await readFile(join(dirs.output, 'latest.json'), 'utf8'));
@@ -137,5 +147,42 @@ describe('canari release artifact assembly', () => {
         notes: 'Canari fixture.',
       }),
     ).rejects.toThrow(`OpenJammer_${version}_x64-setup.exe.sig is empty`);
+  });
+
+  test('fails closed when the headless core or its hash is absent', async () => {
+    const version = '0.0.4-canari.3';
+    const dirs = await fixture(version);
+    await unlink(
+      join(dirs.input, `canari-headless-x86_64-unknown-linux-musl/oj-${version}-x86_64-unknown-linux-musl.tar.xz.sha256`),
+    );
+
+    await expect(
+      assembleCanariRelease({
+        inputDir: dirs.input,
+        outputDir: dirs.output,
+        version,
+        repo: 'ponderingBGI/openjammer',
+        tag: `v${version}`,
+        notes: 'Canari fixture.',
+      }),
+    ).rejects.toThrow(/expected exactly one headless core hash for x86_64-unknown-linux-musl; found 0/);
+  });
+
+  test('refuses a headless hash that is not the hash of the archive', async () => {
+    const version = '0.0.4-canari.3';
+    const dirs = await fixture(version);
+    const archive = `oj-${version}-x86_64-unknown-linux-musl.tar.xz`;
+    await writeFile(join(dirs.input, `canari-headless-x86_64-unknown-linux-musl/${archive}`), 'other bytes');
+
+    await expect(
+      assembleCanariRelease({
+        inputDir: dirs.input,
+        outputDir: dirs.output,
+        version,
+        repo: 'ponderingBGI/openjammer',
+        tag: `v${version}`,
+        notes: 'Canari fixture.',
+      }),
+    ).rejects.toThrow(`${archive}.sha256 does not hold the hash of ${archive}`);
   });
 });

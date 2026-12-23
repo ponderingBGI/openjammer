@@ -104,20 +104,25 @@ fn fill(
         let one = || -> Result<(), String> {
             std::fs::create_dir(&to).map_err(|e| format!("{}: {e}", to.display()))?;
             put(to.join("kind.oj"), found.manifest().as_bytes())?;
-            put(to.join("README.md"), &read(dir.join("README.md"))?)?;
+            // A written kind may have no README (`kinds::read`).
+            let readme = dir.join("README.md");
+            if !(found.written() && !readme.exists()) {
+                put(to.join("README.md"), &read(readme)?)?;
+            }
             if let Some(inner) = found.inner() {
                 return put(to.join("patch.oj"), inner.as_bytes());
             }
             // The source kept is the source that was built: one that
             // changed while it was built is not frozen.
-            let source = read(dir.join("kind.rs"))?;
+            let body = found.body();
+            let source = read(dir.join(body))?;
             let (module, _) = library.wasm(&id)?;
-            if read(dir.join("kind.rs"))? != source {
+            if read(dir.join(body))? != source {
                 return Err(format!(
                     "kind '{id}' changed while it was frozen: freeze again"
                 ));
             }
-            put(to.join("kind.rs"), &source)?;
+            put(to.join(body), &source)?;
             put(to.join("kind.wasm"), &module)
         };
         match one() {

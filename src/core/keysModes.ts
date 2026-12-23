@@ -94,3 +94,81 @@ export function unkeptMode(model: KeysModel, id: string, modes: ReadonlyMap<stri
     const n = modes.get(id);
     return n !== undefined && keptMode(model, id) !== n ? n : undefined;
 }
+
+/** The outputs of a `keys.in` that give one row of the computer's keyboard each. */
+export const ROW_OUTPUTS: readonly string[] = ['row1', 'row2', 'row3'];
+
+/**
+ * A key held on a row of the computer's keyboard (1 to 3) or on none (0), as
+ * one number, `row * 128 + key`: a pitch two rows hold is two holds, as the
+ * engine keeps them (`oj-notes`).
+ */
+export function holdOf(key: number, row = 0): number {
+    return row * 128 + key;
+}
+
+/** The key of a hold. */
+export function keyOfHold(hold: number): number {
+    return hold % 128;
+}
+
+/** The row of a hold, 0 for none. */
+export function rowOfHold(hold: number): number {
+    return Math.floor(hold / 128);
+}
+
+/**
+ * The holds of a node after a note, as the engine lets keys go: a key-up for
+ * a row lets go of that row's hold alone, one for none of the key on every
+ * row, and letting go of all of everything.
+ */
+export function nextHolds(holds: readonly number[], what: 'on' | 'off' | 'all', key?: number, row = 0): readonly number[] {
+    if (what === 'all') return holds.length ? [] : holds;
+    if (key === undefined) return holds;
+    const hold = holdOf(key, row);
+    if (what === 'on') return holds.includes(hold) ? holds : [...holds, hold];
+    const kept = holds.filter((h) => (row ? h !== hold : keyOfHold(h) !== key));
+    return kept.length === holds.length ? holds : kept;
+}
+
+/** The keys of some holds, each once, in the order they were first held. */
+export function keysOfHolds(holds: readonly number[]): number[] {
+    return [...new Set(holds.map(keyOfHold))];
+}
+
+/** The wires of a patch, by the input they reach: what {@link playsRows} reads. */
+export interface RowsModel {
+    patch: { wires: ReadonlyMap<string, string> };
+}
+
+/**
+ * Whether the computer's keys play a `keys.in` as the old keyboard's three
+ * rows: when a wire reads one of its row outputs (`coreKeys.ts`).
+ */
+export function playsRows(model: RowsModel, id: string): boolean {
+    return readsRow(model.patch.wires.values(), id);
+}
+
+/** A level of the patch for {@link playsRowsAt}: its wires, and the kind made of a patch it is inside (null at the root). */
+export interface RowsLevel {
+    kind: string | null;
+    model: RowsModel & { kinds: ReadonlyMap<string, { out: readonly { inside?: readonly string[] }[] }> };
+}
+
+/**
+ * {@link playsRows} for a `keys.in` at a level: inside a group, a row that
+ * leads out to one of the group's outputs is wired too, as its face shows it.
+ */
+export function playsRowsAt(level: RowsLevel, id: string): boolean {
+    const outs = level.kind === null ? [] : level.model.kinds.get(level.kind)?.out ?? [];
+    return playsRows(level.model, id) || readsRow(outs.flatMap((port) => port.inside ?? []), id);
+}
+
+/** Whether one of these outputs (`node.output`) is a row output of the node `id`. */
+function readsRow(outputs: Iterable<string>, id: string): boolean {
+    for (const from of outputs) {
+        const dot = from.lastIndexOf('.');
+        if (from.slice(0, dot) === id && ROW_OUTPUTS.includes(from.slice(dot + 1))) return true;
+    }
+    return false;
+}

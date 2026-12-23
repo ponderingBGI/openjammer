@@ -42,15 +42,19 @@ const MEMORY: u32 = 256;
 /// How long one run of a node of this kind may take, in seconds: its
 /// `limit time`, else the host's. `OJ_JOB_SECONDS` overrides both for a job.
 fn time_limit(spec: &KindSpec) -> f32 {
-    let said = std::env::var("OJ_JOB_SECONDS").ok();
-    let said = said
-        .and_then(|s| s.parse::<f32>().ok())
-        .filter(|s| *s > 0.0);
-    match (spec.job, said) {
-        (true, Some(seconds)) => seconds,
-        (true, None) => spec.time_limit.unwrap_or(JOB_PATIENCE),
-        (false, _) => spec.time_limit.unwrap_or(PATIENCE),
+    if spec.job {
+        job_seconds(spec, std::env::var("OJ_JOB_SECONDS").ok().as_deref())
+    } else {
+        spec.time_limit.unwrap_or(PATIENCE)
     }
+}
+
+fn job_seconds(spec: &KindSpec, override_seconds: Option<&str>) -> f32 {
+    override_seconds
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .or(spec.time_limit)
+        .unwrap_or(JOB_PATIENCE)
 }
 
 /// What the sandbox holds its kinds to. Every growth of a kind's memory,
@@ -83,8 +87,27 @@ impl wasmtime::ResourceLimiter for Limits {
     }
 }
 
-/// How often the watchdog ticks. A kind stuck for two ticks is stopped.
+/// How often a waiting job is looked at.
 const TICK: Duration = Duration::from_millis(50);
+
+/// How often the watchdog ticks: a run is stopped within one tick of its
+/// time running out. Fine enough for [`WRITTEN_PATIENCE`].
+const WATCH: Duration = Duration::from_millis(5);
+
+/// Seconds one run of a node of a written kind may take: a `kind.sig` or a
+/// `kind.rs` whose id starts with `made.`. This deadline, not the language,
+/// is what stops a slow one: a `kind.rs` may loop for ever, and the
+/// watchdog stops it here. A `kind.sig`'s loops are bounded when it is
+/// compiled, so an honest one takes well under a millisecond (see the test
+/// `a_program_at_the_loop_caps_runs_well_inside_a_written_kinds_time`).
+pub const WRITTEN_PATIENCE: f32 = 0.005;
+
+/// The watchdog's ticks a run of `seconds` may take. The first tick may be
+/// nearly over when the run starts, so one more makes sure a run is never
+/// stopped early.
+fn ticks(seconds: f32) -> u64 {
+    (seconds / WATCH.as_secs_f32()).ceil() as u64 + 1
+}
 
 /// How long the inputs of a live node (`live <node> on`) must stay as they
 /// are before the engine presses it by itself. Longer than the gap between
@@ -96,6 +119,9 @@ pub const LIVE_PAUSE: Duration = Duration::from_millis(600);
 struct Loaded {
     memory: Memory,
     process: TypedFunc<(i32, i32, i32, f32), ()>,
+    /// `oj_kept(state)`, which a module may export: called on a node's
+    /// state when it is the state the module this one replaced left.
+    kept: Option<TypedFunc<i32, ()>>,
     /// Where its ports lie in its memory.
     layout: Layout,
     /// The hash of everything the kind is built from. A job's results are
@@ -118,6 +144,11 @@ struct Loaded {
     mebibytes: u32,
     /// Seconds one run of a node may take.
     seconds: f32,
+    /// Its kind.
+    kind: String,
+    /// Whether its kind is written (see [`crate::kinds::Found::written`]):
+    /// this version runs only while it is allowed here.
+    written: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -149,6 +180,11 @@ enum Target {
     /// job fails with the reason that has this index, which says how to
     /// allow it. Only where the sandbox is told to run such a patch.
     NotAllowed(usize),
+    /// A node of a written kind (see [`crate::kinds::Found::written`]) whose
+    /// version this computer has not allowed: it plays nothing, or lets its
+    /// sound through with `fail=bypass`, until it is allowed. The reason has
+    /// this index. Only where the sandbox is told to run such a patch.
+    Unallowed(usize),
     /// A node of a plugin kind, run by a plugin host process.
     Plugin,
     /// `oj make`'s [`GIVEN_KIND`]: gives the picture it was handed.
@@ -305,6 +341,13 @@ pub enum JobNews {
         /// What it is doing, in a word of letters.
         word: Option<String>,
     },
+    /// A sample of the work so far. Never a port or part of a result.
+    Preview {
+        /// The node.
+        node: String,
+        /// The worker's picture.
+        picture: crate::worker::Preview,
+    },
     /// It ran, or was answered from kept results.
     Finished(Box<JobRecord>),
     /// It failed, with the reason.
@@ -339,6 +382,8 @@ pub enum JobNews {
         kind: String,
         /// The kind's version.
         version: [u8; 32],
+        /// The key looked up, unless the kind is not allowed yet.
+        key: Option<[u8; 32]>,
     },
 }
 
@@ -485,6 +530,14 @@ pub struct Results {
 }
 
 impl Results {
+    /// Open the shared results before the first tick. A plan only looks.
+    pub(crate) fn open(&mut self, plan: bool) {
+        self.dir = crate::results_dir();
+        if !plan {
+            crate::worker::sweep_stale(self.dir.as_deref());
+        }
+    }
+
     /// The result kept under `key`, of these output types. In memory, it is
     /// given at once. Otherwise the folders are read: at once for a render
     /// or `oj make` (`live` false, they wait for jobs anyway), and beside
@@ -618,20 +671,20 @@ impl Results {
     /// Keep a result that was just made: in memory, and in
     /// [`Results::dir`] so that it outlives the run, written beside the
     /// engine when `live`.
-    fn put(&mut self, key: [u8; 32], kept: Vec<Kept>, live: bool) {
+    fn put(&mut self, key: [u8; 32], kept: Vec<Kept>, live: bool, resume: bool) {
         self.absent.remove(&key);
         if let Some(dir) = self.dir.clone() {
             if live {
                 self.start_keeper();
             }
-            let task = Task::Write(dir.clone(), key, kept.clone());
+            let task = Task::Write(dir.clone(), key, kept.clone(), resume);
             let handed = live
                 && self
                     .keeper
                     .as_ref()
                     .is_some_and(|k| k.ask.send(task).is_ok());
             if !handed {
-                write(&dir, &key, &kept);
+                write(&dir, &key, &kept, resume);
             }
         }
         self.keep(key, kept);
@@ -688,7 +741,7 @@ struct KeyAsk {
 enum Task {
     Key(Box<KeyAsk>, Option<PathBuf>, Option<PathBuf>),
     Look([u8; 32], Vec<String>, Option<PathBuf>, Option<PathBuf>),
-    Write(PathBuf, [u8; 32], Vec<Kept>),
+    Write(PathBuf, [u8; 32], Vec<Kept>, bool),
 }
 
 /// What [`Keeper`] answers: a job's key for its node and the number of its
@@ -734,8 +787,8 @@ impl Keeper {
                             let found = look(dir.as_deref(), history.as_deref(), &key, &types);
                             answer.send(Answer::Found(key, found))
                         }
-                        Task::Write(dir, key, kept) => {
-                            write(&dir, &key, &kept);
+                        Task::Write(dir, key, kept, resume) => {
+                            write(&dir, &key, &kept, resume);
                             Ok(())
                         }
                     };
@@ -793,20 +846,31 @@ fn look(
 /// Write a result into the folder `dir` under its key. Written beside its
 /// name and moved into place, so a reader never finds half a result. A
 /// result that cannot be written is only not kept.
-fn write(dir: &std::path::Path, key: &[u8; 32], kept: &[Kept]) {
-    let mut bytes = Vec::new();
-    for item in kept {
-        let body: Vec<u8> = match item {
-            Kept::Number(v) => v.to_le_bytes().to_vec(),
-            Kept::Colour(c) => c.iter().flat_map(|v| v.to_le_bytes()).collect(),
-            Kept::Blob(blob) => blob.to_vec(),
-        };
-        bytes.extend_from_slice(&(body.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(&body);
-    }
+fn write(dir: &std::path::Path, key: &[u8; 32], kept: &[Kept], resume: bool) {
+    use std::io::Write;
     let file = dir.join(hash::hex(key));
-    let _ =
-        std::fs::create_dir_all(dir).and_then(|()| crate::blobs::write_beside(dir, &file, &bytes));
+    // A single output can be hundreds of MiB. Write it from the blob
+    // the job already holds, keeping the same length-prefixed format.
+    let write = |file: &mut std::fs::File| {
+        let mut part = |body: &[u8]| {
+            file.write_all(&(body.len() as u64).to_le_bytes())?;
+            file.write_all(body)
+        };
+        for item in kept {
+            match item {
+                Kept::Number(v) => part(&v.to_le_bytes())?,
+                Kept::Colour(c) => part(c.map(f32::to_le_bytes).as_flattened())?,
+                Kept::Blob(blob) => part(blob)?,
+            }
+        }
+        Ok(())
+    };
+    let written =
+        std::fs::create_dir_all(dir).and_then(|()| crate::blobs::write_with(dir, &file, write));
+    // A failed write must not cost the worker its last checkpoint.
+    if resume && written.is_ok() {
+        crate::worker::work::finished(dir, key);
+    }
 }
 
 /// The sandbox: a [`Runner`] for the core's engine.
@@ -834,9 +898,24 @@ pub struct Sandbox {
     in_meters: HashMap<String, oj_core::level::Meter>,
     /// The `audio.recorder` nodes and the takes they made.
     pub recorders: crate::recorder::Recorders,
-    /// The `audio.out` node that runs first in a block. It starts the block's
-    /// samples and every other one adds to them.
+    /// The `audio.out` node that runs first in a block among those heard
+    /// on the main output. It starts the block's samples and every other
+    /// one adds to them.
     first_out: Option<u32>,
+    /// The `audio.out` nodes of the prepared program, by node index, in the
+    /// order they run.
+    out_nodes: Vec<u32>,
+    /// Which `audio.out` nodes play on a device of their own, by node id:
+    /// the index of their bus in [`Sandbox::buses`]. Whoever serves the
+    /// patch says so ([`Sandbox::route`]); a render routes nothing.
+    routes: HashMap<String, usize>,
+    /// What the routed `audio.out` nodes received, one bus a device, laid
+    /// out as [`Sandbox::output`] is, [`Sandbox::channels`] wide.
+    pub buses: Vec<Vec<f32>>,
+    /// The bus of each routed `audio.out` node, by node index, and the node
+    /// of each bus that runs first in a block.
+    out_bus: HashMap<u32, usize>,
+    bus_first: Vec<Option<u32>>,
     /// What `ctl.probe` nodes read: the node and its four inputs, one entry
     /// per tick, in order.
     pub probed: Vec<(u32, [f32; 4])>,
@@ -897,6 +976,9 @@ pub struct Sandbox {
     pub keep_news: bool,
     /// What happened to jobs since whoever reads it last emptied it.
     pub job_news: Vec<JobNews>,
+    /// In a served patch only, the latest preview until the node starts
+    /// another job or goes away. Independent of queued notifications.
+    pub(crate) previews: HashMap<String, crate::worker::Preview>,
     /// Told everything that happens to a job as it happens, also while the
     /// engine waits for one.
     pub on_job: Option<TellJobs>,
@@ -998,7 +1080,7 @@ impl Sandbox {
         let (ticker, flag) = (engine.clone(), stop.clone());
         std::thread::spawn(move || {
             while !flag.load(Ordering::Relaxed) {
-                std::thread::sleep(TICK);
+                std::thread::sleep(WATCH);
                 ticker.increment_epoch();
             }
         });
@@ -1021,6 +1103,11 @@ impl Sandbox {
             node_ids: Vec::new(),
             output: Vec::new(),
             first_out: None,
+            out_nodes: Vec::new(),
+            routes: HashMap::new(),
+            buses: Vec::new(),
+            out_bus: HashMap::new(),
+            bus_first: Vec::new(),
             outlets: HashMap::new(),
             input: crate::input::Block::default(),
             in_meters: HashMap::new(),
@@ -1052,6 +1139,7 @@ impl Sandbox {
             halt: crate::stop_flag(),
             keep_news: false,
             job_news: Vec::new(),
+            previews: HashMap::new(),
             on_job: None,
             refusals: Vec::new(),
             kind_of: Vec::new(),
@@ -1113,7 +1201,17 @@ impl Sandbox {
         settle: bool,
     ) -> Result<(), String> {
         let mut targets = Vec::with_capacity(program.kinds.len());
-        self.refusals.clear();
+        // The reasons of the nodes that may not run, taken only with the
+        // plan they belong to: a prepare that stops half way leaves those of
+        // the plan that runs.
+        let mut refusals: Vec<String> = Vec::new();
+        // The source of each written kind is read once, here: the version
+        // whose grant is looked up is the text that is built and run.
+        let written = library.held_written(&program.kinds);
+        let lib_of = |id: &str| match written.kinds.contains_key(id) {
+            true => &written,
+            false => library,
+        };
         for id in &program.kinds {
             let found = library
                 .kinds
@@ -1183,8 +1281,8 @@ impl Sandbox {
                         if self.refuse_unallowed {
                             return Err(why);
                         }
-                        self.refusals.push(why);
-                        targets.push(Target::NotAllowed(self.refusals.len() - 1));
+                        refusals.push(why);
+                        targets.push(Target::NotAllowed(refusals.len() - 1));
                         continue;
                     }
                     let worked = Worked {
@@ -1221,17 +1319,56 @@ impl Sandbox {
                     };
                     Target::Worker(at)
                 }
-                (Some(_), Some(k)) if self.loaded[k].identity == library.identity(id)? => {
+                // A written kind runs only once this version of it is
+                // allowed, as a worker does; a grant taken back stops it at
+                // the next block.
+                (Some(_), old) if found.written() && !self.allowed_written(&written, id)? => {
+                    // A program that does not build says so first: there
+                    // is nothing to allow in it yet. The patch then keeps
+                    // the program it runs, as for any kind that does not
+                    // build, unless that runs a version of this kind that
+                    // is no longer allowed: it stops, as a revoke says.
+                    // One the compiler here builds only once it is allowed
+                    // waits for that, as one that builds does.
+                    let built = match written.built_only_once_allowed(id) {
+                        true => Ok(()),
+                        false => written.wasm(id).map(drop),
+                    };
+                    let why = match built {
+                        Ok(()) => format!(
+                            "kind '{id}' was written (its {}) and runs only once this version \
+                             of it is allowed. If you trust it, allow it with: oj grant {id}",
+                            found.body()
+                        ),
+                        Err(why) if self.refuse_unallowed => return Err(why),
+                        Err(why) => match old.map(|k| self.loaded[k].identity) {
+                            Some(running) if !self.written_granted(id, &running) => why,
+                            _ => return Err(why),
+                        },
+                    };
+                    if self.refuse_unallowed {
+                        return Err(why);
+                    }
+                    refusals.push(why);
+                    Target::Unallowed(refusals.len() - 1)
+                }
+                (Some(_), Some(k)) if self.loaded[k].identity == lib_of(id).identity(id)? => {
                     Target::Wasm(k)
                 }
                 // A kind that is new, or whose files changed since it was
                 // loaded. The changed one takes the place of the old between
                 // two blocks, and its nodes keep their state when the new
-                // source lays it out in as many bytes.
+                // source lays it out in as many bytes. A written kind is
+                // built from the text whose grant was looked up.
                 (Some(_), old) => {
-                    let (wasm, _) = library.wasm(id)?;
+                    let from = lib_of(id);
+                    let (wasm, _) = from.wasm(id)?;
                     let mut loaded = self.load(id, &wasm, &found.spec)?;
-                    loaded.identity = library.identity(id)?;
+                    loaded.identity = from.identity(id)?;
+                    if found.written() {
+                        loaded.written = true;
+                        loaded.seconds = loaded.seconds.min(WRITTEN_PATIENCE);
+                    }
                     loaded.replaces = old;
                     self.loaded.push(loaded);
                     self.by_kind.insert(id.clone(), self.loaded.len() - 1);
@@ -1240,6 +1377,7 @@ impl Sandbox {
             });
         }
         self.node_ids = program.nodes.clone();
+        self.refusals = refusals;
         self.plan = vec![
             Plan {
                 target: Target::Faulted,
@@ -1256,6 +1394,13 @@ impl Sandbox {
             };
             let job = library.kinds[&program.kinds[step.kind as usize]].spec.job;
             self.plan[step.node as usize] = Plan { target, state, job };
+            // Said each time the patch is prepared while it waits, so that
+            // whoever shows the node knows why it is quiet.
+            if let Target::Unallowed(r) = target {
+                let node = &program.nodes[step.node as usize];
+                self.faults
+                    .push(format!("node '{node}' waits: {}", self.refusals[r]));
+            }
         }
         // A node that is gone gives its state back, so that a node added
         // later under its id starts new and a long session does not grow.
@@ -1270,6 +1415,7 @@ impl Sandbox {
             stays
         });
         self.seen.retain(|node, _| here.contains(node.as_str()));
+        self.previews.retain(|node, _| here.contains(node.as_str()));
         self.files.retain(|node, _| here.contains(node.as_str()));
         self.lacking.retain(|node| here.contains(node.as_str()));
         self.keying.retain(|node, _| here.contains(node.as_str()));
@@ -1423,12 +1569,118 @@ impl Sandbox {
         for node in ins {
             self.in_meters.entry(node.to_string()).or_default();
         }
-        self.first_out = program
+        self.out_nodes = program
             .steps
             .iter()
-            .find(|step| matches!(targets[step.kind as usize], Target::Out))
-            .map(|step| step.node);
+            .filter(|step| matches!(targets[step.kind as usize], Target::Out))
+            .map(|step| step.node)
+            .collect();
+        self.place_outs();
         Ok(())
+    }
+
+    /// Whether this version of a written kind is allowed here.
+    fn allowed_written(&self, library: &Library, id: &str) -> Result<bool, String> {
+        #[cfg(test)]
+        if self.allow_workers {
+            return Ok(true);
+        }
+        library.allowed(id)
+    }
+
+    /// Whether `version` of a written kind is allowed here, whatever
+    /// version its files hold now.
+    fn written_granted(&self, id: &str, version: &[u8; 32]) -> bool {
+        #[cfg(test)]
+        if self.allow_workers {
+            return true;
+        }
+        crate::kinds::granted(id, version)
+    }
+
+    /// Stop every node that runs a version of a written kind that is no
+    /// longer allowed here, in the plan that runs now: from the next block
+    /// it plays nothing, or lets its sound through with `fail=bypass`, as a
+    /// node that waits for its grant. This looks at the grants only, so it
+    /// holds whatever else keeps a new plan from being prepared (another
+    /// kind that does not build, a pin, a patch that does not compile).
+    /// Each node it stops is said in [`Sandbox::faults`]. Returns how many.
+    pub fn withhold_revoked(&mut self) -> usize {
+        // Each loaded version is looked up once.
+        let mut revoked: Vec<(usize, Option<usize>)> = Vec::new();
+        let mut stopped = 0;
+        for node in 0..self.plan.len() {
+            let Target::Wasm(k) = self.plan[node].target else {
+                continue;
+            };
+            if !self.loaded[k].written {
+                continue;
+            }
+            let reason = match revoked.iter().find(|(at, _)| *at == k) {
+                Some(&(_, reason)) => reason,
+                None => {
+                    let loaded = &self.loaded[k];
+                    let reason =
+                        (!self.written_granted(&loaded.kind, &loaded.identity)).then(|| {
+                            self.refusals.push(format!(
+                                "kind '{id}' was written and the version that ran is \
+                             no longer allowed. If you trust it, allow it with: oj grant {id}",
+                                id = loaded.kind
+                            ));
+                            self.refusals.len() - 1
+                        });
+                    revoked.push((k, reason));
+                    reason
+                }
+            };
+            if let Some(r) = reason {
+                self.plan[node].target = Target::Unallowed(r);
+                let id = self.node_ids.get(node).map_or("", String::as_str);
+                self.faults
+                    .push(format!("node '{id}' waits: {}", self.refusals[r]));
+                stopped += 1;
+            }
+        }
+        stopped
+    }
+
+    /// Play the `audio.out` nodes `routes` names on buses of their own,
+    /// from the next block on: each node's bus by its id, `buses` of them.
+    /// Every other `audio.out` node is heard on [`Sandbox::output`] as
+    /// before. A node that is not in the patch is kept, for when it is.
+    pub fn route(&mut self, routes: HashMap<String, usize>, buses: usize) {
+        self.routes = routes;
+        self.buses.resize_with(buses, Vec::new);
+        self.buses.truncate(buses);
+        for bus in &mut self.buses {
+            bus.clear();
+        }
+        self.place_outs();
+    }
+
+    /// Which output each `audio.out` node adds to, and which node starts
+    /// each output's samples in a block.
+    fn place_outs(&mut self) {
+        self.out_bus.clear();
+        self.first_out = None;
+        self.bus_first = vec![None; self.buses.len()];
+        // A block of each bus is made on the engine's thread: room for it
+        // is made here, between blocks, never while one is made.
+        for bus in &mut self.buses {
+            bus.reserve(crate::BLOCK * self.channels);
+        }
+        for &node in &self.out_nodes {
+            let id = self.node_ids[node as usize].as_str();
+            match self.routes.get(id).filter(|bus| **bus < self.buses.len()) {
+                Some(&bus) => {
+                    self.out_bus.insert(node, bus);
+                    self.bus_first[bus].get_or_insert(node);
+                }
+                None => {
+                    self.first_out.get_or_insert(node);
+                }
+            }
+        }
     }
 
     fn load(&mut self, id: &str, wasm: &[u8], spec: &KindSpec) -> Result<Loaded, String> {
@@ -1440,7 +1692,7 @@ impl Sandbox {
                 import.name()
             ));
         }
-        self.store.set_epoch_deadline(2);
+        self.store.set_epoch_deadline(ticks(TICK.as_secs_f32()));
         let mebibytes = spec.memory_limit.unwrap_or(MEMORY);
         let room = mebibytes as usize * (1 << 20);
         self.store.data_mut().memory = room;
@@ -1467,6 +1719,12 @@ impl Sandbox {
         let process = instance
             .get_typed_func(&mut self.store, "oj_process")
             .map_err(|_| missing("oj_process"))?;
+        let kept = match instance.get_func(&mut self.store, "oj_kept") {
+            Some(kept) => Some(kept.typed(&self.store).map_err(|_| {
+                format!("kind '{id}' exports oj_kept, which must take a state and give nothing")
+            })?),
+            None => None,
+        };
         // Layout, placed after everything the module brought with it.
         let table = memory.data_size(&self.store);
         let layout = Layout::new(spec, table, self.max_block);
@@ -1479,6 +1737,7 @@ impl Sandbox {
         Ok(Loaded {
             memory,
             process,
+            kept,
             layout,
             identity: [0; 32],
             replaces: None,
@@ -1490,6 +1749,8 @@ impl Sandbox {
             room,
             mebibytes,
             seconds: time_limit(spec),
+            kind: id.to_string(),
+            written: false,
         })
     }
 
@@ -1527,12 +1788,26 @@ impl Sandbox {
         // Every node starts with a zeroed state. The memory past the last
         // state may have held the texts of an earlier run.
         let state = &mut loaded.memory.data_mut(&mut self.store)[at..end];
-        match kept {
-            Some(bytes) => state.copy_from_slice(&bytes),
-            None => state.fill(0),
-        }
+        let told = match kept {
+            Some(bytes) => {
+                state.copy_from_slice(&bytes);
+                loaded.kept.clone()
+            }
+            None => {
+                state.fill(0);
+                None
+            }
+        };
         loaded.next_state = loaded.next_state.max(end);
         self.states.insert(node.to_string(), (kind, at));
+        // The module is told that the state is another's, so that what it
+        // does once for a node it does again.
+        if let Some(kept) = told {
+            let seconds = self.loaded[kind].seconds;
+            self.store.set_epoch_deadline(ticks(seconds));
+            kept.call(&mut self.store, at as i32)
+                .map_err(|e| format!("node '{node}': its kind's oj_kept failed: {e}"))?;
+        }
         Ok(at)
     }
 }
@@ -1555,16 +1830,22 @@ impl Runner for Sandbox {
                 // The frames of all channels lie side by side. A patch with
                 // several outputs hears their sum, and an output with fewer
                 // channels than the patch has fills the rest with its last.
+                // A node routed to a device of its own adds to its bus
+                // instead of to what the main output plays.
                 let wide = self.channels;
-                if self.first_out == Some(step.node) {
-                    let more = self.output.len() + io.frames * wide;
-                    self.output.resize(more, 0.0);
+                let (output, first) = match self.out_bus.get(&step.node) {
+                    Some(&bus) => (&mut self.buses[bus], self.bus_first[bus]),
+                    None => (&mut self.output, self.first_out),
+                };
+                if first == Some(step.node) {
+                    let more = output.len() + io.frames * wide;
+                    output.resize(more, 0.0);
                 }
-                let start = self.output.len().saturating_sub(io.frames * wide);
+                let start = output.len().saturating_sub(io.frames * wide);
                 // At its volume, muted or not, and metered.
                 let node = self.node_ids[step.node as usize].as_str();
                 if let Some(outlet) = self.outlets.get_mut(node) {
-                    outlet.hear(step, io, &mut self.output[start..], wide);
+                    outlet.hear(step, io, &mut output[start..], wide);
                 }
                 return;
             }
@@ -1637,7 +1918,7 @@ impl Runner for Sandbox {
                 return;
             }
             Target::File => return self.run_file(step, io),
-            Target::Faulted => return silence(step, io),
+            Target::Faulted | Target::Unallowed(_) => return silence(step, io),
         };
         if plan.job {
             return self.run_job(plan, step, io);
@@ -1756,11 +2037,8 @@ impl Sandbox {
         loaded
             .layout
             .write_inputs(step, io, data, 0, &loaded.placed);
-        // The watchdog counts whole ticks and the first may be nearly over,
-        // so one more makes sure a kind is never stopped early.
-        let ticks = (loaded.seconds / TICK.as_secs_f32()).ceil() as u64 + 1;
         self.store.data_mut().refused = false;
-        self.store.set_epoch_deadline(ticks);
+        self.store.set_epoch_deadline(ticks(loaded.seconds));
         let call = (
             plan.state as i32,
             loaded.layout.table as i32,
@@ -1820,7 +2098,10 @@ impl Sandbox {
         if let Some(tell) = &mut self.on_job {
             tell(&news);
         }
-        if self.keep_news {
+        // `oj make` reports these as they come. Keeping hours of updates
+        // here would keep every preview alive until its final report.
+        let update = matches!(news, JobNews::Progress { .. } | JobNews::Preview { .. });
+        if self.keep_news && !(self.once && update) {
             self.job_news.push(news);
         }
     }
@@ -2396,6 +2677,19 @@ impl Sandbox {
         self.news(news);
     }
 
+    /// A plan looks up no results for a kind still waiting for its grant.
+    /// It can still name the work folder from the version and inputs it saw.
+    pub(crate) fn planned_key(
+        &self,
+        node: &str,
+        version: &[u8; 32],
+        rate: u32,
+    ) -> Option<[u8; 32]> {
+        self.seen
+            .get(node)
+            .map(|seen| job_key(version, rate as f32, seen))
+    }
+
     /// The inputs of one job for its worker, as each type travels.
     fn worker_items(&self, w: usize, step: &Step, io: &Io<'_>) -> Vec<crate::worker::Item> {
         let join = |parts: [f32; 4]| parts.map(|v| v.to_string()).join(",");
@@ -2424,7 +2718,7 @@ impl Sandbox {
         key: [u8; 32],
         seen: Seen,
     ) -> bool {
-        use crate::worker::Worker;
+        use crate::worker::{Launch, Previews, Worker};
         let node = self.node_ids[step.node as usize].clone();
         let kind = self.worked[w].spec.id.clone();
         let identity = self.worked[w].identity;
@@ -2472,8 +2766,15 @@ impl Sandbox {
             false => Vec::new(),
         };
         let via = self.via(&inputs);
+        let previews = match (self.heard(), self.live) {
+            (false, _) => Previews::Ignore,
+            (true, false) => Previews::Show,
+            (true, true) => Previews::Serve,
+        };
         let worked = &mut self.worked[w];
-        let patience = Duration::from_secs_f32(time_limit(&worked.spec));
+        let Ok(patience) = Duration::try_from_secs_f32(time_limit(&worked.spec)) else {
+            return fail(self, io, "the worker's time limit is too large".to_string());
+        };
         // A worker that ended while it waited (it failed, or was killed)
         // is not this job's fault: it gets one fresh program.
         let mut begun = Err(String::new());
@@ -2485,20 +2786,19 @@ impl Sandbox {
                 // looked up, so the folder is looked at again just before.
                 none => crate::kinds::folder_now(&worked.dir)
                     .and_then(|now| {
-                        match now == worked.folder {
-                    true => Ok(()),
-                    false => Err(
-                        "the files of its kind changed after they were allowed: run the patch again"
-                            .to_string(),
-                    ),
-                }
-                    })
-                    .and_then(|()| {
-                        Worker::start(
+                        if now != worked.folder {
+                            return Err("the files of its kind changed after they were allowed: run the patch again".to_string());
+                        }
+                        Worker::start_for(
                             Library::helper().map(PathBuf::as_path),
                             &worked.dir,
                             &worked.spec.worker,
                             &worked.allowed,
+                            Launch {
+                                store: self.results.dir.as_deref(),
+                                resume: worked.spec.resume.then_some(&key),
+                                previews,
+                            },
                         )
                     })
                     .map(|worker| none.insert(worker)),
@@ -2525,6 +2825,7 @@ impl Sandbox {
             word: None,
         });
         Sandbox::own(step, io, true, 0.0);
+        self.previews.remove(&node);
         self.news(JobNews::Started { node, kind });
         true
     }
@@ -2576,6 +2877,13 @@ impl Sandbox {
                         let node = job.node.clone();
                         self.news(JobNews::Progress { node, amount, word });
                     }
+                }
+                Heard::Preview(picture) => {
+                    let node = self.node_ids[step.node as usize].clone();
+                    if self.live {
+                        self.previews.insert(node.clone(), picture.clone());
+                    }
+                    self.news(JobNews::Preview { node, picture });
                 }
                 Heard::Done(outs) => {
                     let checked = self.check_outputs(w, step, outs);
@@ -2631,7 +2939,12 @@ impl Sandbox {
             .iter()
             .map(|slot| kept_of(*slot, io))
             .collect();
-        self.results.put(job.key, kept, self.live);
+        let resume = self.worked[w].spec.resume;
+        if resume {
+            // The next key needs a different confinement rule.
+            self.worked[w].running = None;
+        }
+        self.results.put(job.key, kept, self.live, resume);
         self.results.ran += 1;
         Sandbox::own(step, io, false, 1.0);
         if self.heard() {
@@ -3061,6 +3374,7 @@ impl Sandbox {
                     node: node.clone(),
                     kind,
                     version: identity,
+                    key: None,
                 });
             }
             self.pressed_to(&node, Pressed::Failed, false);
@@ -3185,6 +3499,7 @@ impl Sandbox {
                 node: node.clone(),
                 kind,
                 version: identity,
+                key: Some(key),
             });
             self.seen.insert(node, seen);
             return;
@@ -3266,7 +3581,7 @@ impl Sandbox {
                     return;
                 }
                 let kept = outs.iter().map(|slot| kept_of(*slot, io)).collect();
-                self.results.put(key, kept, self.live);
+                self.results.put(key, kept, self.live, false);
                 self.results.ran += 1;
                 Sandbox::own(step, io, false, 1.0);
                 if self.heard() {
@@ -3621,6 +3936,20 @@ fn kept_of(slot: Slot, io: &Io<'_>) -> Kept {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workers_time_limit_overrides_the_ten_minute_default() {
+        let manifest = "kind test.long\nclock job\nworker ./work\n";
+        let job = oj_core::parse_kind(manifest).unwrap();
+        let default = Duration::from_secs_f32(job_seconds(&job, None));
+        assert_eq!(default, Duration::from_secs(600));
+        for limit in ["6h", "360m", "21600"] {
+            let spec = oj_core::parse_kind(&format!("{manifest}limit time {limit}")).unwrap();
+            let patience = Duration::from_secs_f32(job_seconds(&spec, None));
+            assert_eq!(patience, Duration::from_secs(21_600));
+            assert_eq!(job_seconds(&spec, Some("0.25")), 0.25);
+        }
+    }
 
     #[test]
     fn a_picture_cut_short_in_its_header_is_refused() {

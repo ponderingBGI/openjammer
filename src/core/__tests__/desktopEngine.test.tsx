@@ -17,7 +17,27 @@ import { useCoreRuntime } from '../coreRuntime';
 import { desktopEngineView, patchName, statusView } from '../coreStatusView';
 import { isDesktopCore, type CoreTarget } from '../coreSwitch';
 import { askDesktopProject, tauriBridge, type DesktopBridge } from '../desktopBridge';
-import { followDesktopEngine, NO_ENGINE_STARTED, type DesktopEngineStatus, type StampedEngineStatus } from '../desktopEngine';
+import {
+    allowWorkersThroughApp,
+    allowWrittenFromApp,
+    cancelRustInstall,
+    followDesktopEngine,
+    followRust,
+    installRustFromApp,
+    installRustFromSettings,
+    NO_ENGINE_STARTED,
+    removeRustFromApp,
+    RUST_OVER_LINK,
+    rustStateFromApp,
+    writeKindFromApp,
+    type DesktopEngineStatus,
+    type RustState,
+    type StampedEngineStatus,
+} from '../desktopEngine';
+import { useCoreRemote } from '../coreRemoteStore';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { allowWorkerFromApp, setAllowWorker } from '../corePictures';
 
 afterEach(() => {
     cleanup();
@@ -171,6 +191,44 @@ describe('the desktop switch and bridge', () => {
         expect(await askDesktopProject('open')).toBe('/music/set/set.oj');
         expect(invoke).toHaveBeenCalledWith('core_project', { choice: 'open' });
     });
+
+    it('lets the cards allow a generator through the app, naming only the kind and the patch', async () => {
+        expect(allowWorkerFromApp()).toBeNull();
+        // What the app answers: `allow::Said` as JSON, `"yes"`, `"already"` or `"no"`.
+        const invoke = vi.fn(async (_command: string, _args?: Record<string, unknown>) => 'yes' as unknown);
+        allowWorkersThroughApp({ invoke: invoke as DesktopBridge['invoke'], listen: vi.fn() });
+        try {
+            expect(await allowWorkerFromApp()!('picture.codex', '/music/set/set.oj')).toBe('yes');
+            expect(invoke).toHaveBeenCalledWith('core_allow_worker', { kind: 'picture.codex', patch: '/music/set/set.oj' });
+        } finally {
+            setAllowWorker(null);
+        }
+    });
+
+    it('writes and allows a written kind only through the app, naming the kind and the texts, never a path', async () => {
+        // Outside the desktop app there is no way to either.
+        expect(allowWrittenFromApp()).toBeNull();
+        expect(writeKindFromApp()).toBeNull();
+        expect(allowWrittenFromApp(null)).toBeNull();
+        expect(writeKindFromApp(null)).toBeNull();
+        const invoke = vi.fn(async (command: string, _args?: Record<string, unknown>) => (command === 'core_allow_written' ? 'no' : null) as unknown);
+        const bridge = { invoke: invoke as DesktopBridge['invoke'], listen: vi.fn() };
+        const ports = 'kind made.tone\nout audio stream\n';
+        const source = 'audio = sine(440) * 0.5\n';
+        await expect(writeKindFromApp(bridge)!('made.tone', ports, source)).resolves.toBeNull();
+        expect(invoke).toHaveBeenLastCalledWith('core_write_kind', { kind: 'made.tone', ports, source, language: 'sig' });
+        expect(await allowWrittenFromApp(bridge)!('made.tone')).toBe('no');
+        expect(invoke).toHaveBeenLastCalledWith('core_allow_written', { kind: 'made.tone' });
+        // The app's refusal reaches the page as its sentence.
+        invoke.mockRejectedValueOnce('kinds/made.x is another sort of kind (it has no kind.sig): only a kind written in kind.sig is written over');
+        await expect(writeKindFromApp(bridge)!('made.x', ports, source)).rejects.toMatch(/another sort of kind/);
+        // Found from the app's own bridge in the desktop app.
+        (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen: vi.fn(async () => () => {}) } };
+        expect(await allowWrittenFromApp()!('made.tone')).toBe('no');
+        for (const [, args] of invoke.mock.calls) {
+            expect(JSON.stringify(args ?? {})).not.toMatch(/patch|path|dir|\//);
+        }
+    });
 });
 
 describe('what the screen says about the app’s engine', () => {
@@ -223,5 +281,71 @@ describe('what the screen says about the app’s engine', () => {
         render(<CoreStatusHost />);
         expect(screen.getByText('Reconnecting to the engine')).toBeTruthy();
         expect(screen.queryByLabelText('New engine door')).toBeNull();
+    });
+
+    it('installs, follows, cancels and removes Rust only through the app, naming nothing', async () => {
+        expect(installRustFromApp(null)).toBeNull();
+        expect(rustStateFromApp(null)).toBeNull();
+        expect(followRust(() => {}, null)).toBeNull();
+        await expect(installRustFromSettings(null)).rejects.toThrow(/desktop app/);
+        await expect(removeRustFromApp(null)).rejects.toThrow(/desktop app/);
+        await expect(cancelRustInstall(null)).rejects.toThrow(/desktop app/);
+        const answers: Record<string, unknown> = {
+            core_rust_state: { state: 'absent', confined: false },
+            core_rust_install: 'declined',
+            core_rust_install_from_settings: 'yes',
+            core_rust_remove: 'no',
+            core_rust_cancel: 'too-late',
+        };
+        const invoke = vi.fn(async (command: string, _args?: Record<string, unknown>) => answers[command]);
+        let heard: ((state: RustState) => void) | null = null;
+        const listen = vi.fn(async (_event: string, h: (state: RustState) => void) => {
+            heard = h;
+            return () => {};
+        });
+        const bridge = { invoke: invoke as DesktopBridge['invoke'], listen: listen as unknown as DesktopBridge['listen'] };
+        expect(await rustStateFromApp(bridge)).toEqual({ state: 'absent', confined: false });
+        const seen: RustState[] = [];
+        await followRust((state) => seen.push(state), bridge);
+        expect(listen).toHaveBeenCalledWith('core-rust-progress', expect.any(Function));
+        heard!({ state: 'installing', fraction: 0.25, confined: true });
+        expect(seen).toEqual([{ state: 'installing', fraction: 0.25, confined: true }]);
+        expect(await installRustFromApp(bridge, () => false)!()).toBe('declined');
+        expect(invoke).toHaveBeenLastCalledWith('core_rust_install');
+        expect(await installRustFromSettings(bridge)).toBe('yes');
+        expect(invoke).toHaveBeenLastCalledWith('core_rust_install_from_settings');
+        expect(await cancelRustInstall(bridge)).toBe('too-late');
+        expect(invoke).toHaveBeenLastCalledWith('core_rust_cancel');
+        expect(await removeRustFromApp(bridge)).toBe('no');
+        expect(invoke).toHaveBeenLastCalledWith('core_rust_remove');
+        for (const [, args] of invoke.mock.calls) expect(args).toBeUndefined();
+        // While the patch is linked with another person's, the assistant's install asks nothing of the app.
+        invoke.mockClear();
+        await expect(installRustFromApp(bridge, () => true)!()).rejects.toThrow(RUST_OVER_LINK);
+        useCoreRemote.setState({ status: 'linked' } as Partial<ReturnType<typeof useCoreRemote.getState>>);
+        try {
+            await expect(installRustFromApp(bridge)!()).rejects.toThrow(RUST_OVER_LINK);
+        } finally {
+            useCoreRemote.setState({ status: 'off' } as Partial<ReturnType<typeof useCoreRemote.getState>>);
+        }
+        expect(invoke).not.toHaveBeenCalled();
+        expect(await installRustFromApp(bridge)!()).toBe('declined');
+    });
+
+    it('gives the assistant no way to the Settings install or to removing Rust', () => {
+        const ai = join(__dirname, '..', '..', 'ai');
+        const files: string[] = [];
+        const walk = (dir: string) => {
+            for (const name of readdirSync(dir)) {
+                const path = join(dir, name);
+                if (statSync(path).isDirectory()) walk(path);
+                else if (/\.tsx?$/.test(name)) files.push(path);
+            }
+        };
+        walk(ai);
+        expect(files.length).toBeGreaterThan(5);
+        for (const file of files) {
+            expect(readFileSync(file, 'utf8'), file).not.toMatch(/core_rust_install_from_settings|installRustFromSettings|core_rust_remove|removeRustFromApp/);
+        }
     });
 });

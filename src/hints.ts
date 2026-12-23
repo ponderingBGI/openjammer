@@ -49,6 +49,7 @@ export const HINTS = {
     clipCropped: { hint: 'Cropped' },
 
     // ── Nodes and library ───────────────────────────────────────────────────
+    bundleHandle: { hint: 'Wire them all', explain: 'Drag onto a node: each goes to the input of its name, or to the next free one that takes it.' },
     pluginWindow: { hint: 'Plugin window', explain: 'Opens or closes the plugin’s own window. Double-clicking the node does the same.' },
     pluginLatency: { hint: 'Latency aligned', explain: 'The engine delays the paths beside it to match.' },
     pluginUnconfined: { hint: 'Unconfined', explain: 'This plugin’s host runs without confinement.' },
@@ -59,6 +60,7 @@ export const HINTS = {
     samplerRoot: { hint: 'Root note', explain: 'The key that plays the sample at its own pitch. Scroll a semitone, click to type a MIDI number; -1 leaves it to the file.' },
     samplerClip: { hint: 'Drag to copy', explain: 'Drag onto the canvas, a track or another sampler. Drop another file here to replace it.' },
     samplerDrop: { hint: 'Drop to replace', explain: 'Drop another file here to play it instead.' },
+    keysPedal: { hint: 'Pedal', keys: 'Space', explain: 'Holds the notes while it is down: the sustain output. Space is the pedal in modes 2 to 9.' },
     keysMode: { hint: 'Its number key', explain: 'Press it to play this keyboard from anywhere; 1 or Esc lets go. While playing, Shift and a number changes keyboard.' },
     cropStart: { hint: 'Start', explain: 'Drag to where the sample starts playing.' },
     cropEnd: { hint: 'End', explain: 'Drag to where the sample stops.' },
@@ -68,6 +70,9 @@ export const HINTS = {
     samplerNoSamples: { hint: 'No samples yet', explain: 'Add samples in View > Library, or drop a file on the sampler.' },
     inputRoute: { hint: 'Engine input', explain: 'The one input the engine hears, for the whole patch.' },
     inputLatency: { hint: 'Input delay' },
+    speakerRoute: { hint: 'Plays on', explain: 'Main follows the Audio settings. Another output plays this node alone, on this computer only.' },
+    speakerAway: { hint: 'Its output is unplugged', explain: 'This node is silent until the device is back. The rest plays on.' },
+    speakerLatency: { hint: 'Output delay', explain: 'How much later this output is heard than the patch is made.' },
     aboutKinds: { hint: 'Kinds', explain: 'The building blocks you can add to the canvas.' },
     recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
     libraryLinkFolder: { hint: 'Link a folder', explain: 'Its sounds become searchable and draggable. Nothing is copied or moved.' },
@@ -125,6 +130,20 @@ export const HINTS = {
     pictureLiveUnkept: { hint: 'Not saved', explain: 'This change of Live holds until the patch closes: it could not be saved on this computer. Click twice to try again.' },
     // A node that feeds a generator waiting for a press: one small Make on it.
     makeDownstream: { hint: 'Make', keys: 'Enter', explain: 'Makes what this feeds, with the changes made here.' },
+    // A node written in kind.sig (`CoreWritten.tsx`): its one pill, and its source shown in place of its face.
+    writtenAllow: { hint: 'Allow this node', keys: 'Enter', explain: 'The assistant wrote it. It runs once you allow it.' },
+    writtenSource: { hint: 'Its source', keys: 'E', explain: 'What this node is written in. Ctrl+Enter saves; it plays once allowed again. Q leaves.' },
+    writtenBuildError: { hint: 'Doesn’t build', explain: 'Its source has an error. Press to see the line.' },
+    writtenStopped: { hint: 'Stopped', explain: 'It took too long or too much memory while playing, so the engine stopped it.' },
+    // Rust for nodes the assistant writes in Rust: the assistant's message while it waits, and the Settings row (`CoreRustRow.tsx`).
+    rustInstalling: { hint: 'Installing Rust', explain: 'The assistant waits for it, then writes its node.' },
+    setRust: { hint: 'Rust compiler', explain: 'For nodes the assistant writes in Rust. It lives in the app’s own folder.' },
+    setRustUnfenced: { hint: 'Not fenced in', explain: 'On this computer the Rust compiler runs with your rights. Allow only nodes you trust.' },
+    setRustInstall: { hint: 'Install Rust', explain: 'About 700 MB, from rust-lang.org.' },
+    setRustCancel: { hint: 'Cancel', explain: 'Stops the install and removes what it fetched.' },
+    setRustRemove: { hint: 'Remove Rust', explain: 'Nodes written in Rust no longer build until it is installed again.' },
+    // A refused Install, Cancel or Remove: the app's sentence is its explain.
+    setRustRefused: { hint: 'Not done' },
     // The generator mark's hover, for a kind that sends what it is given away or uses a plan: `{service}` is filled in.
     pictureSends: { hint: 'Sends to {service}.' },
     pictureCosts: { hint: 'Uses your plan.' },
@@ -137,6 +156,8 @@ export const HINTS = {
     pictureGenerator: { hint: 'Generator', explain: 'Choose another generator. The words and wires stay.' },
     pictureGrant: { hint: 'Not allowed yet', explain: 'This generator runs a program on this computer. Allow it once with the command, then press Make.' },
     pictureCopy: { hint: 'Copy the command' },
+    pictureAllow: { hint: 'Runs {program} on this computer.' },
+    pictureCopyGrant: { hint: 'Copy the command that allows it', explain: 'This generator runs a program on this computer. Paste the command in a terminal once, then press Enter here.' },
     pictureOut: { hint: 'No picture', explain: 'Wire a picture into it.' },
     // Reference slots, above the words: each is the input socket of one reference.
     pictureRefAdd: { hint: 'Add a reference', keys: 'Enter', explain: 'Drop or paste a photo on the card, or press to choose one. It becomes a Photo node, wired in here.' },

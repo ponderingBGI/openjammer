@@ -225,3 +225,56 @@
 .core-sample__relink {
   margin-top: var(--space-xs);
 }
+
+/* The old keyboard's three rows (a keys.in with a row wired): small keycaps in
+   the stagger of a real keyboard, Space under them. As high as the piano and a
+   little more, so the card keeps its size. */
+.core-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    touch-action: none;
+}
+
+.core-rows__row {
+    display: flex;
+    gap: 3px;
+}
+
+.core-rows__row--2 {
+    margin-left: 11px;
+}
+
+.core-rows__row--3 {
+    margin-left: 22px;
+}
+
+/* A keycap, not a pad: square corners, the letter in the middle at the
+   piano's legend size. */
+.core-rows .core-rows__key {
+    width: 22px;
+    height: 24px;
+    min-width: 0;
+    padding: 0;
+    align-items: center;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+}
+
+.core-rows .core-rows__key:not(.is-active) {
+    color: var(--text-primary);
+}
+
+.core-rows .core-rows__space {
+    width: 150px;
+    margin-left: 55px;
+    font-family: var(--font-mono);
+    font-size: var(--text-micro);
+    letter-spacing: 0.04em;
+}
+
+/* The rows play; they patch through the card's Row sockets. */
+.core-rows .oj-key-tile__port {
+    display: none;
+}

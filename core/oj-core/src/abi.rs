@@ -33,8 +33,21 @@ pub const EVENT_HEAD: usize = 16;
 pub const EVENT_BYTES: usize = 16;
 /// Bytes of a blob port's buffer: the address and the length of the blob.
 pub const BLOB_HEAD: usize = 16;
-/// The largest blob one output may publish.
+/// The largest text, picture or untyped byte string one output may publish.
 pub const MAX_BLOB: usize = 1 << 28;
+/// Local files and typed values can carry larger data. This does not
+/// change a kind's memory allowance or the limits on media and transfers.
+pub const MAX_FILE: usize = 1 << 30;
+
+/// The most bytes one output of this type may publish.
+fn blob_limit(ty: &str) -> usize {
+    if ty.contains('.') {
+        MAX_FILE
+    } else {
+        MAX_BLOB
+    }
+}
+
 /// Bytes before a picture's pixels: width, height, format and a spare word.
 pub const PICTURE_HEAD: usize = 16;
 /// The one pixel format so far: 8-bit sRGB with straight alpha.
@@ -251,17 +264,21 @@ impl Layout {
         }
     }
 
-    /// The address and length of every blob the run published, in the order
-    /// of the outputs. A page asks for these bytes before it reads the run.
-    pub fn published(&self, step: &Step, data: &[u8], base: usize) -> Vec<(usize, usize)> {
+    /// Address, length and limit of every blob the run published, in output
+    /// order. A page checks the limit before allocating space for the bytes.
+    pub fn published(&self, step: &Step, data: &[u8], base: usize) -> Vec<(usize, usize, usize)> {
         let first_out = step.ins.len();
         let outs = step.outs.iter().enumerate();
         outs.filter(|(_, slot)| matches!(slot, Slot::Blob(_)))
             .map(|(port, _)| {
                 let at = self.ports[first_out + port] - base;
-                (word(data, at) as usize, word(data, at + 4) as usize)
+                (
+                    word(data, at) as usize,
+                    word(data, at + 4) as usize,
+                    blob_limit(&self.types[first_out + port]),
+                )
             })
-            .filter(|(start, _)| *start != 0)
+            .filter(|(start, _, _)| *start != 0)
             .collect()
     }
 
@@ -284,10 +301,9 @@ impl Layout {
                 return true;
             }
             let (start, len) = (word(data, at) as usize, word(data, at + 4) as usize);
-            match bytes(start, len).filter(|_| len <= MAX_BLOB) {
-                Some(found) if self.types[first_out + port] == "picture" => {
-                    picture_size(found).is_some()
-                }
+            let ty = self.types[first_out + port].as_str();
+            match bytes(start, len).filter(|_| len <= blob_limit(ty)) {
+                Some(found) if ty == "picture" => picture_size(found).is_some(),
                 found => found.is_some(),
             }
         })
@@ -338,13 +354,14 @@ impl Layout {
                         }
                         continue;
                     }
-                    let Some(found) = bytes(start, len).filter(|_| len <= MAX_BLOB) else {
+                    let ty = self.types[first_out + port].as_str();
+                    let Some(found) = bytes(start, len).filter(|_| len <= blob_limit(ty)) else {
                         outside = true;
                         continue;
                     };
                     // What a kind produces is checked like its numbers: a text
                     // is repaired, and a picture must be as large as it says.
-                    let checked = match self.types[first_out + port].as_str() {
+                    let checked = match ty {
                         "text" => String::from_utf8_lossy(found),
                         "picture" if picture_size(found).is_none() => {
                             outside = true;

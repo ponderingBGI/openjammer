@@ -39,10 +39,11 @@ import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, typ
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreLive } from './coreLiveStore';
 import { attachCorePlugins } from './corePlugins';
+import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
 import { attachCoreSong } from './coreSong';
 import { installCoreKeys, playedNode, setKeysModes } from './coreKeys';
-import { KEYS_KIND, keysModes, newKeysMode } from './keysModes';
+import { KEYS_KIND, keysModes, newKeysMode, playsRowsAt } from './keysModes';
 import { CoreValueHub } from './coreValues';
 import { inDesktopCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
@@ -543,6 +544,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const offs = [
         attachCoreLive(session),
         attachCorePlugins(session),
+        attachCoreWritten(session),
         attachCoreTransport(session),
         attachCoreSong(session),
         installCoreKeys(
@@ -556,6 +558,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 if (state.selectedNodeIds !== before.selectedNodeIds) listener();
             }),
             () => useAudioStore.getState().defaultVelocity,
+            // Played as the old keyboard's three rows once a row output is wired, or leads out of its group.
+            (id) => {
+                const { holder, local } = splitStoreId(id);
+                const level = scope(holder);
+                return level ? playsRowsAt(level, local) : false;
+            },
         ),
         session.on('loaded', (snapshot) => {
             settleNoted();

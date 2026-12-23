@@ -13,6 +13,14 @@
  * - **Which keys.** Found by where they lie (`event.code`), as a tracker does:
  *   `Z S X D C ...` from C3 and `Q 2 W 3 E ...` an octave up; `-` and `=` move
  *   the octave. Only those keys are taken; everything else keeps its meaning.
+ * - **Rows.** A `keys.in` whose row output is wired (`row1` to `row3`) is
+ *   played as the old app's keyboard: `Q` to `P` row 1 from C5, `A` to `L`
+ *   row 2 from C4, `Z` to `/` row 3 from C3, a semitone a key, each note sent
+ *   with its row so the engine gives it on that row's output too. The
+ *   numbers are not notes there, so they change the mode, as they did.
+ * - **The pedal.** In modes 2 to 9 Space is the sustain pedal (controller 64,
+ *   the node's `sustain` output), as in the old app; in mode 1 it is the
+ *   transport's.
  * - **Nothing is left sounding.** Every key this page holds is let go when the
  *   page loses the keyboard, is hidden or closed, or stops playing that node.
  *   (The engine lets a closed page's keys go too.)
@@ -24,7 +32,7 @@ import type { CoreSession } from './CoreSession';
 import { midiLine, noteLine } from './coreLive';
 import { getBindingSets } from '../keymap/registry';
 import { useAudioStore } from '../store/audioStore';
-import { FIRST_KEYS_MODE, LAST_KEYS_MODE, nodeOfMode } from './keysModes';
+import { FIRST_KEYS_MODE, holdOf, keyOfHold, keysOfHolds, LAST_KEYS_MODE, nextHolds, nodeOfMode } from './keysModes';
 
 /** Kinds a person plays into. */
 export const PLAYABLE_KINDS: ReadonlySet<string> = new Set(['keys.in', 'midi.in']);
@@ -50,13 +58,37 @@ export function keyForCode(code: string): number | undefined {
     return undefined;
 }
 
+/** The old keyboard's rows, by physical key: `Q` to `P`, `A` to `L`, `Z` to `/`. */
+export const ROW_CODES: readonly (readonly string[])[] = [
+    ['KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyT', 'KeyY', 'KeyU', 'KeyI', 'KeyO', 'KeyP'],
+    ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL'],
+    ['KeyZ', 'KeyX', 'KeyC', 'KeyV', 'KeyB', 'KeyN', 'KeyM', 'Comma', 'Period', 'Slash'],
+];
+
+/** The key each row starts on at octave shift 0: C5, C4 and C3, the old On-Screen Keys' octaves. */
+export const ROW_BASES: readonly number[] = [72, 60, 48];
+
+/** The row (1 to 3) and key a physical key plays as a row at octave shift 0, or `undefined`. */
+export function rowKeyForCode(code: string): { row: number; key: number } | undefined {
+    for (const [i, codes] of ROW_CODES.entries()) {
+        const at = codes.indexOf(code);
+        if (at >= 0) return { row: i + 1, key: ROW_BASES[i]! + at };
+    }
+    return undefined;
+}
+
+/** The letter on a physical key, as its cap shows it. */
+export function capOf(code: string): string {
+    const names: Record<string, string> = { Comma: ',', Period: '.', Semicolon: ';', Slash: '/', BracketLeft: '[' };
+    return names[code] ?? code.replace(/^Key|^Digit/, '');
+}
+
 /** The letter a physical key shows, for the hint on a piano key. */
 export function labelForKey(key: number, octave: number): string | undefined {
     const at = key - 12 * octave;
     const code = at >= 60 && at - 60 < UPPER.length ? UPPER[at - 60] : at >= 48 && at - 48 < LOWER.length ? LOWER[at - 48] : undefined;
     if (!code) return undefined;
-    const names: Record<string, string> = { Comma: ',', Period: '.', Semicolon: ';', Slash: '/', BracketLeft: '[' };
-    return names[code] ?? code.replace(/^Key|^Digit/, '');
+    return capOf(code);
 }
 
 export interface CoreKeysState {
@@ -64,19 +96,23 @@ export interface CoreKeysState {
     playing: string | null;
     /** Octave shift, -3 to 3. */
     octave: number;
-    /** Keys this page holds down, by node. */
+    /** Keys this page holds down, by node, each once. */
     down: Readonly<Record<string, readonly number[]>>;
+    /** The same with their rows (`keysModes.holdOf`): one key may be down on two rows. */
+    holds: Readonly<Record<string, readonly number[]>>;
     /** The MIDI devices passed on, by node. */
     midi: Readonly<Record<string, readonly string[]>>;
     /** Why Web MIDI could not be used, by node. */
     midiProblem: Readonly<Record<string, string>>;
     /** The number key of each `keys.in` of the top level (`keysModes.ts`). */
     modes: ReadonlyMap<string, number>;
+    /** The node whose sustain pedal this page holds down (Space, or the face's Space key), or `null`. */
+    pedal: string | null;
 }
 
 const NO_MODES: ReadonlyMap<string, number> = new Map();
 
-export const useCoreKeys = create<CoreKeysState>(() => ({ playing: null, octave: 0, down: {}, midi: {}, midiProblem: {}, modes: NO_MODES }));
+export const useCoreKeys = create<CoreKeysState>(() => ({ playing: null, octave: 0, down: {}, holds: {}, midi: {}, midiProblem: {}, modes: NO_MODES, pedal: null }));
 
 /** The mode the number keys chose: 1, or 2 to 9 (`audioStore.currentMode`, shared with the help panel). */
 export function currentKeysMode(): number {
@@ -121,34 +157,76 @@ export const KEY_VELOCITY = 0.8;
 /** The session notes go to; set by `installCoreKeys`. */
 let target: CoreSession | null = null;
 
-function setDown(node: string, keys: readonly number[]): void {
-    const down = { ...useCoreKeys.getState().down };
-    if (keys.length) down[node] = keys;
-    else delete down[node];
-    useCoreKeys.setState({ down });
+function setHolds(node: string, now: readonly number[]): void {
+    const { down, holds } = useCoreKeys.getState();
+    const nextDown = { ...down };
+    const nextHeld = { ...holds };
+    if (now.length) {
+        nextDown[node] = keysOfHolds(now);
+        nextHeld[node] = now;
+    } else {
+        delete nextDown[node];
+        delete nextHeld[node];
+    }
+    useCoreKeys.setState({ down: nextDown, holds: nextHeld });
 }
 
-/** Press a key on a node. A key already down is not pressed again. */
-export function pressKey(node: string, key: number, velocity = KEY_VELOCITY): void {
+/**
+ * Press a key on a node, on a row of the computer's keyboard (1 to 3) or on
+ * none (0). A key already down on that row is not pressed again; on none, a
+ * key already down at all. Two rows may hold one key: each is let go on its
+ * own (`releaseKey` with its row).
+ */
+export function pressKey(node: string, key: number, velocity = KEY_VELOCITY, row = 0): void {
     if (!target || key < 0 || key > 127) return;
-    const keys = useCoreKeys.getState().down[node] ?? [];
-    if (keys.includes(key)) return;
-    setDown(node, [...keys, key]);
-    void target.note(noteLine(node, { what: 'on', key, velocity }));
+    const holds = useCoreKeys.getState().holds[node] ?? [];
+    if (row ? holds.includes(holdOf(key, row)) : holds.some((h) => keyOfHold(h) === key)) return;
+    setHolds(node, nextHolds(holds, 'on', key, row));
+    void target.note(noteLine(node, { what: 'on', key, velocity, ...(row ? { row } : {}) }));
 }
 
-/** Let a key go. */
-export function releaseKey(node: string, key: number): void {
-    const keys = useCoreKeys.getState().down[node] ?? [];
-    if (!keys.includes(key)) return;
-    setDown(node, keys.filter((k) => k !== key));
-    void target?.note(noteLine(node, { what: 'off', key }));
+/** What holds the pedal down: Space on the computer, or a pointer on the face's Space key. */
+export type PedalHolder = 'keys' | 'pointer';
+
+/** Who holds the pedal of `useCoreKeys.pedal` now: it comes up when the last lets go. */
+const pedalHeldBy = new Set<PedalHolder>();
+
+/** The sustain pedal of a node goes down: controller 64, its `sustain` output. One node at a time. */
+export function pressPedal(node: string, by: PedalHolder = 'keys'): void {
+    const had = useCoreKeys.getState().pedal;
+    if (!target) return;
+    if (had !== node && had) releasePedal();
+    pedalHeldBy.add(by);
+    if (had === node) return;
+    useCoreKeys.setState({ pedal: node });
+    void target.note(noteLine(node, { what: 'cc', controller: 64, amount: 1 }));
+}
+
+/** The pedal this page holds comes up: once `by` lets go, if nothing else holds it; at once with no `by`. */
+export function releasePedal(by?: PedalHolder): void {
+    const node = useCoreKeys.getState().pedal;
+    if (!node) return;
+    if (by) pedalHeldBy.delete(by);
+    else pedalHeldBy.clear();
+    if (pedalHeldBy.size) return;
+    useCoreKeys.setState({ pedal: null });
+    void target?.note(noteLine(node, { what: 'cc', controller: 64, amount: 0 }));
+}
+
+/** Let a key go: on its row alone, or with no row (0) on every row. */
+export function releaseKey(node: string, key: number, row = 0): void {
+    const holds = useCoreKeys.getState().holds[node] ?? [];
+    const now = nextHolds(holds, 'off', key, row);
+    if (now === holds) return;
+    setHolds(node, now);
+    void target?.note(noteLine(node, { what: 'off', key, ...(row ? { row } : {}) }));
 }
 
 /** Let every key this page holds go: on blur, hide, close, and when playing stops. */
 export function releaseAll(): void {
+    releasePedal();
     const down = useCoreKeys.getState().down;
-    useCoreKeys.setState({ down: {} });
+    useCoreKeys.setState({ down: {}, holds: {} });
     for (const [node, keys] of Object.entries(down)) {
         for (const key of keys) void target?.note(noteLine(node, { what: 'off', key }));
     }
@@ -248,16 +326,19 @@ export async function toggleWebMidi(node: string): Promise<void> {
 /**
  * Take the keys of the computer for one session. `chosen` says which node
  * they play now (see {@link playedNode}); `velocity` how hard a key is
- * pressed (Settings, Audio: Key velocity). Returns the function that lets go.
+ * pressed (Settings, Audio: Key velocity); `rows` whether a node is played
+ * as three rows (a row output of it is wired, `keysModes.playsRows`).
+ * Returns the function that lets go.
  */
 export function installCoreKeys(
     session: CoreSession,
     chosen: () => string | null,
     onChoiceChange: (listener: () => void) => () => void,
     velocity: () => number = () => KEY_VELOCITY,
+    rows: (node: string) => boolean = () => false,
 ): () => void {
     target = session;
-    const held = new Map<string, { node: string; key: number }>();
+    const held = new Map<string, { node: string; key: number; row: number }>();
 
     const down = (event: KeyboardEvent) => {
         // A key let go is always heard (`up`), so a note held before is never stuck.
@@ -281,11 +362,19 @@ export function installCoreKeys(
         }
         const node = chosen();
         if (!node) return;
-        // The numbers that are not notes: 1 is mode 1 again; 4 and 8 lie
-        // between black keys, so a slip there changes nothing.
-        if (number && keyForCode(event.code) === undefined) {
+        // In a keyboard mode Space is the pedal, as in the old app; in mode 1 the transport's.
+        if (event.code === 'Space' && !event.shiftKey && currentKeysMode() !== 1) {
             take();
-            if (number[1] === '1' && !event.repeat) setKeysMode(1);
+            if (!event.repeat) pressPedal(node);
+            return;
+        }
+        const asRows = rows(node);
+        // The numbers that are not notes: 1 is mode 1 again; 4 and 8 lie
+        // between black keys, so a slip there changes nothing. Played as
+        // rows, no number is a note, and each picks its mode, as it did.
+        if (number && (asRows || keyForCode(event.code) === undefined)) {
+            take();
+            if ((asRows || number[1] === '1') && !event.repeat) setKeysMode(Number(number[1]));
             return;
         }
         if (event.code === 'Minus' || event.code === 'Equal') {
@@ -295,23 +384,30 @@ export function installCoreKeys(
             event.stopImmediatePropagation();
             return;
         }
-        const base = keyForCode(event.code);
-        if (base === undefined || event.shiftKey) return;
+        const tracked = keyForCode(event.code);
+        const played = asRows ? rowKeyForCode(event.code) : tracked === undefined ? undefined : { row: 0, key: tracked };
+        if (played === undefined || event.shiftKey) return;
         // Taken from everything else on the page: a played Z is not a shortcut.
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.repeat || held.has(event.code)) return;
-        const key = base + 12 * useCoreKeys.getState().octave;
-        held.set(event.code, { node, key });
-        pressKey(node, key, velocity());
+        const key = played.key + 12 * useCoreKeys.getState().octave;
+        held.set(event.code, { node, key, row: played.row });
+        pressKey(node, key, velocity(), played.row);
     };
     const up = (event: KeyboardEvent) => {
+        if (event.code === 'Space' && useCoreKeys.getState().pedal) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            releasePedal('keys');
+            return;
+        }
         const was = held.get(event.code);
         if (!was) return;
         held.delete(event.code);
         event.preventDefault();
         event.stopImmediatePropagation();
-        releaseKey(was.node, was.key);
+        releaseKey(was.node, was.key, was.row);
     };
     const letGo = () => {
         held.clear();
@@ -354,6 +450,6 @@ export function installCoreKeys(
         window.removeEventListener('pagehide', letGo);
         document.removeEventListener('visibilitychange', hidden);
         if (target === session) target = null;
-        useCoreKeys.setState({ playing: null, octave: 0, down: {}, midi: {}, midiProblem: {}, modes: NO_MODES });
+        useCoreKeys.setState({ playing: null, octave: 0, down: {}, holds: {}, midi: {}, midiProblem: {}, modes: NO_MODES, pedal: null });
     };
 }

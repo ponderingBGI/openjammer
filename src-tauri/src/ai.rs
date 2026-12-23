@@ -2322,6 +2322,7 @@ const OPENJAMMER_TOOL_NAMES: &[&str] = &[
     "remove_connection",
     "author_dsp_node",
     "author_code_node",
+    "write_node",
     "get_graph",
     "list_node_types",
     "find_nodes",

@@ -311,6 +311,32 @@ fn a_page_runs_every_example_to_the_samples_the_host_renders() {
 }
 
 #[test]
+fn a_page_reads_a_stored_lora_in_the_sandbox() {
+    let library = oj::kinds::Library::discover(&oj::kinds::roots(None, &[]));
+    let mut page = Page::new();
+    for kind in ["lora.read", "ctl.print"] {
+        let manifest = library.kinds[kind].manifest();
+        assert_eq!(page.say(&format!("kind\n{manifest}")), "ok");
+    }
+    page.load("lora.read", &library.wasm("lora.read").unwrap().0);
+    let header = br#"{"__metadata__":{"modelspec.architecture":"qwen-image/lora"},
+        "layer.lora_A.weight":{"shape":[1,2],"dtype":"F16","data_offsets":[0,4]},
+        "layer.lora_B.weight":{"shape":[2,1],"dtype":"F16","data_offsets":[4,8]}}"#;
+    let mut file = (header.len() as u64).to_le_bytes().to_vec();
+    file.extend_from_slice(header);
+    file.extend_from_slice(&[0; 8]);
+    let hex = oj::hash::hex(&oj::hash::of(&file));
+    let patch = format!(
+        "node read lora.read file=blob:{hex}\nnode show ctl.print\nwire read.base -> show.text"
+    );
+    assert_eq!(page.say(&format!("load\n{patch}")), "ok");
+    assert_eq!(page.give(&hex, &file), "ok");
+    assert_eq!(page.say("run 48000"), "ok");
+    page.run(oj::BLOCK);
+    assert_eq!(page.say("told"), "print show \"qwen-image\"\nok");
+}
+
+#[test]
 fn a_page_keeps_running_through_a_kind_that_fails_and_through_edits() {
     let library = oj::kinds::Library::discover(&oj::kinds::roots(None, &[]));
     let mut page = Page::new();

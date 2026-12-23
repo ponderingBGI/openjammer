@@ -14,7 +14,7 @@
  */
 
 import { listen, getInvoke } from './tauri';
-import { applyToolCall, applyGetSignal, type DspNodeRegistrar } from './tools';
+import { applyToolCall, applyGetSignal, WRITE_NOT_HERE, type DspNodeRegistrar } from './tools';
 import { createGraphStoreApi } from './graphAdapter';
 import { createPlanEnv } from './planAdapter';
 import { createEnvPort } from './envAdapter';
@@ -110,6 +110,9 @@ export async function startBridgeListener(): Promise<(() => void) | null> {
                 // the engine said; the streamed call shares the one run.
                 const call = { name: payload.name, args: payload.args ?? {} } as AgentToolCall;
                 result = bridgeAnswer(await runCoreTool(call, 'bridge', coreBinding()!, Date.now(), callId));
+            } else if (payload.name === 'write_node') {
+                // Off the core it is not applied by the streamed path either: say so, never "done".
+                result = { ok: false, error: WRITE_NOT_HERE };
             } else if (payload.name === 'get_signal') {
                 // The one ASYNC read: a transient meter probe needs a poll tick to
                 // settle, so it is handled outside the synchronous applyToolCall.

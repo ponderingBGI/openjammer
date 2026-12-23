@@ -12,7 +12,7 @@
 //! memory as far as the browser lets it. A page that runs kinds it does not
 //! trust runs this in a worker thread, which it can end.
 
-use oj_core::abi::{self, Layout, Placed, Shelf, MAX_BLOB};
+use oj_core::abi::{self, Layout, Placed, Shelf};
 use oj_core::{Beat, Blob, Const, Engine, Io, Kinds, Program, Slot, Step, AUDIO};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -1020,9 +1020,9 @@ impl Stage {
         let module = &self.modules[k];
         let table = module.layout.table;
         let published = module.layout.published(step, &module.mirror, table);
-        for (start, len) in published {
+        for (start, len, limit) in published {
             let mut bytes = Vec::new();
-            if len > MAX_BLOB || bytes.try_reserve_exact(len).is_err() {
+            if len > limit || bytes.try_reserve_exact(len).is_err() {
                 self.queue.clear();
                 self.got.clear();
                 let reason = "it published a text, picture or bytes that do not fit what it said";
@@ -1128,14 +1128,15 @@ impl Stage {
         node: &str,
         play: oj_notes::Play,
         when: oj_notes::When,
+        row: u8,
     ) -> Result<(), String> {
         let Some(going) = &self.going else {
             return Err("the patch does not play yet: say `run` first".to_string());
         };
         let to = oj_notes::To::Node(node.to_string());
         match when {
-            oj_notes::When::Now => self.notes.put_arrived(going.beat.done(), to, play),
-            oj_notes::When::At(frame) => self.notes.put(frame, to, play),
+            oj_notes::When::Now => self.notes.put_row(going.beat.done(), to, play, row, true),
+            oj_notes::When::At(frame) => self.notes.put_row(frame, to, play, row, false),
         }
     }
 

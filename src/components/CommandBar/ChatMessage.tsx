@@ -12,6 +12,8 @@
 import type { ConversationEntry } from '../../store/agentSessionStore';
 import { Markdown } from './Markdown';
 import { ActionChip } from './ActionChip';
+import { RustInstallPill } from './RustInstallPill';
+import { useRustWait } from '../../core/rustWait';
 
 /** The streaming indicator — three dots, mono-scale, calm during a live set. */
 export function StreamingDots({ label }: { label?: string }) {
@@ -25,6 +27,7 @@ export function StreamingDots({ label }: { label?: string }) {
 }
 
 export function ChatMessage({ entry }: { entry: ConversationEntry }) {
+    const waiting = useRustWait((state) => state.fraction !== null);
     if (entry.role === 'user') {
         return (
             <div className="command-bar-msg command-bar-msg-user">
@@ -33,7 +36,10 @@ export function ChatMessage({ entry }: { entry: ConversationEntry }) {
         );
     }
 
-    const showThinking = entry.streaming && !entry.markdown && entry.actions.length === 0;
+    // While its write_node waits for the Rust install, the pill is the message's one sign: no dots beside it.
+    // Only the message that holds that pending call shows it, streaming or not.
+    const installing = waiting && entry.actions.some((chip) => chip.pending && chip.name === 'write_node');
+    const showThinking = entry.streaming && !installing && !entry.markdown && entry.actions.length === 0;
 
     return (
         <div
@@ -49,7 +55,7 @@ export function ChatMessage({ entry }: { entry: ConversationEntry }) {
                 </p>
             ) : null}
 
-            {entry.streaming && entry.markdown && <StreamingDots label="Still writing" />}
+            {entry.streaming && !installing && entry.markdown && <StreamingDots label="Still writing" />}
 
             {entry.actions.length > 0 && (
                 <div className="command-bar-actions">
@@ -58,6 +64,8 @@ export function ChatMessage({ entry }: { entry: ConversationEntry }) {
                     ))}
                 </div>
             )}
+
+            {installing && <RustInstallPill />}
         </div>
     );
 }

@@ -16,6 +16,8 @@ import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useUIFeedbackStore } from '../../../store/uiFeedbackStore';
+import { useCoreRuntime } from '../../../core/coreRuntime';
+import { useCoreLive } from '../../../core/coreLiveStore';
 
 /** The shared frame writer, captured so a level can be pushed synchronously. */
 let levelWriter: ((levels: ReadonlyMap<string, number>) => void) | null = null;
@@ -71,6 +73,8 @@ beforeEach(() => {
 
 afterEach(() => {
     cleanup();
+    useCoreRuntime.setState({ binding: null });
+    useCoreLive.setState({ audio: null });
     vi.clearAllMocks();
 });
 
@@ -98,6 +102,9 @@ describe('Speaker faceplate', () => {
     });
 
     it('exposes the LEVEL knob as a keyboard slider and the output route as a listbox', async () => {
+        // The route is the engine's: it is offered while an engine plays.
+        useCoreRuntime.setState({ binding: { session: { devices: async () => ({ outputs: [], inputs: [] }) } } as never });
+        useCoreLive.setState({ audio: {} as never });
         const id = useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
         render(<SpeakerNode node={useGraphStore.getState().nodes.get(id)!} />);
 
@@ -106,11 +113,11 @@ describe('Speaker faceplate', () => {
         act(() => { fireEvent.keyDown(knob, { key: 'ArrowDown' }); });
         expect((useGraphStore.getState().nodes.get(id)!.data as { volume: number }).volume).toBeLessThan(1);
 
-        const trigger = await screen.findByRole('combobox', { name: 'Speaker output device' });
+        const trigger = await screen.findByRole('combobox', { name: `${id} output device` });
         expect(trigger.getAttribute('aria-expanded')).toBe('false');
         act(() => { fireEvent.keyDown(trigger, { key: 'ArrowDown' }); });
         expect(trigger.getAttribute('aria-expanded')).toBe('true');
-        expect(await screen.findByRole('listbox', { name: 'Speaker output device' })).not.toBeNull();
+        expect(await screen.findByRole('listbox', { name: `${id} output device` })).not.toBeNull();
     });
 
     it('mute is one reversible step and silences the meter', () => {

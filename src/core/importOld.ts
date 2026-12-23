@@ -22,7 +22,7 @@ import { INSTRUMENT_DEFINITIONS } from '../audio/instrumentCatalog';
 import { resolveVoiceFamily, type VoiceFamily } from '../audio/voiceSynth';
 import { getNodeDefinition } from '../engine/registry';
 import type { NodeType, Position } from '../engine/types';
-import { blobName, printBlobRef, sha256Hex } from './coreLive';
+import { blobName, printBlobRef, quoteDevice, sha256Hex } from './coreLive';
 import { faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { freeGroupKind, freePortName, portLine } from './coreGroups';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
@@ -136,6 +136,13 @@ export interface CoreImport {
      * The patch and layout alone are the same sound with nothing grouped.
      */
     groups: string[];
+    /**
+     * `audio route <node> <device>` for each old Speaker whose output device
+     * this computer's engine lists by the same name: asked for after the
+     * patch, on a served patch. Not edits: where a node plays is this
+     * computer's, and is not in the patch.
+     */
+    routes: string[];
     blobs: ImportBlob[];
     report: ImportReport;
 }
@@ -155,6 +162,8 @@ export interface ImportOptions {
     song?: CoreDoc;
     /** The patch's transport, if it has one: the old song plays on it. */
     transport?: PatchTransport | null;
+    /** The outputs the engine lists (`devices`): an old Speaker's device is carried when it is one of them. */
+    outputs?: readonly string[];
 }
 
 // ============================================================================
@@ -369,6 +378,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
 
     // ---- nodes -----------------------------------------------------------------
     const made = new Map<string, NewNode>();
+    const routes: string[] = [];
     const drop = (node: OldNode, why: string) => report.dropped.push({ old: node.id, type: node.type, name: oldName(node), why });
     /** The container a node stands in directly, if any. */
     const containerOf = (node: OldNode): OldNode | undefined => (node.parentId && parentType(node) === 'container' ? byOldId.get(node.parentId) : undefined);
@@ -397,6 +407,9 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
         const id = claim(idBase(planned.kind, planned.sets));
         made.set(node.id, { id, kind: planned.kind, old: node, sets: planned.sets, at: { ...node.position }, ...(planned.family ? { family: planned.family } : {}) });
         report.carried.push({ old: node.id, type: node.type, id, kind: planned.kind });
+        // The engine routes the patch's own speakers: one that goes into a group plays on the main output.
+        if (planned.route && containerOf(node)) report.lost.push({ where: id, what: `it played on ${quoteDevice(planned.route)}; inside a group it plays on the main output` });
+        else if (planned.route) routes.push(`audio route ${id} ${quoteDevice(planned.route)}`);
         for (const what of planned.lost) report.lost.push({ where: id, what });
     }
     // What goes inside each group: the nodes carried that stood in its container, and the containers in it.
@@ -412,6 +425,8 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
 
     // ---- wires -----------------------------------------------------------------
     const wires = new Map<string, string>();
+    /** Inputs that rows of one keyboard met in, and which rows: they take its notes. */
+    const rowsMet = new Map<string, Set<number>>();
     const extra: NewNode[] = [];
     const describeWire = (wire: OldWire) => {
         const end = (id: string) => made.get(id)?.id ?? (byOldId.get(id) ? oldName(byOldId.get(id)!) : id);
@@ -454,6 +469,18 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
             report.merged++;
             continue;
         }
+        // Two rows of one keyboard into one input: one input takes one wire, so it hears the keyboard's notes, all its rows.
+        const rowOf = (ref: string | undefined) => (ref && ref.startsWith(`${from.id}.`) ? /\.(row([1-3])|notes)$/.exec(ref) : null);
+        const had = rowOf(there);
+        const now = rowOf(source);
+        if (from.kind === KEYS_KIND && had && now) {
+            const rows = rowsMet.get(target) ?? new Set(had[2] ? [Number(had[2])] : []);
+            if (now[2]) rows.add(Number(now[2]));
+            rowsMet.set(target, rows);
+            wires.set(target, `${from.id}.notes`);
+            report.merged++;
+            continue;
+        }
         if (there === undefined) {
             wires.set(target, source);
             continue;
@@ -473,6 +500,46 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
             continue;
         }
         report.lost.push({ where: describeWire(wire), what: `${target} already takes ${there}; an input takes one wire on the core` });
+    }
+
+    // Rows met in one input hear every row of their keyboard: said when some row did not go there.
+    for (const [target, rows] of rowsMet) {
+        if (rows.size < 3) {
+            const named = [...rows].sort().join(' and ');
+            report.lost.push({ where: target, what: `rows ${named} met in one input, which takes one wire: it hears every row of the keyboard` });
+        }
+        // A row wired elsewhere makes the keys play rows (`keysModes.playsRows`): from the core's octaves, not the old ones.
+        const keys = wires.get(target)!.slice(0, -'.notes'.length);
+        const old = nodeById.get(keys)?.old;
+        const playsRows = [...wires.values()].some((source) => /\.row[1-3]$/.test(source) && source.startsWith(`${keys}.`));
+        const octaves = old ? oldRowOctaves(old) : ROW_OCTAVES;
+        if (playsRows && octaves.some((octave, i) => octave !== ROW_OCTAVES[i])) {
+            report.lost.push({ where: target, what: `its rows started on octaves ${octaves.slice(0, 2).join(', ')} and ${octaves[2]}; met in one input, they play from octaves ${ROW_OCTAVES.slice(0, 2).join(', ')} and ${ROW_OCTAVES[2]}` });
+        }
+    }
+    // A row on an instrument of its own: the octave the old row started on is that instrument's transpose,
+    // where the old instrument did not set the row's octave itself.
+    for (const [target, source] of wires) {
+        const row = /\.row([1-3])$/.exec(source);
+        const from = row ? nodeById.get(source.slice(0, source.lastIndexOf('.'))) : undefined;
+        const to = nodeById.get(target.slice(0, target.lastIndexOf('.')));
+        if (!row || !from || !to || from.kind !== KEYS_KIND) continue;
+        const r = Number(row[1]);
+        const shift = 12 * (oldRowOctaves(from.old)[r - 1]! - ROW_OCTAVES[r - 1]!);
+        const ownRows = Array.isArray(to.old.data.rows) && to.old.data.rows.length > 0;
+        if (shift === 0 || ownRows) continue;
+        const port = kinds.get(to.kind)?.in.find((p) => p.name === 'transpose');
+        if (port) {
+            // Within the input's bounds: what is past them is said, as the engine would clamp it.
+            const wanted = Number(to.sets.get('transpose') ?? 0) + shift;
+            const transpose = Math.min(port.max ?? Infinity, Math.max(port.min ?? -Infinity, wanted));
+            to.sets.set('transpose', formatNumber(transpose));
+            if (transpose !== wanted) {
+                report.lost.push({ where: target, what: `row ${r} started on octave ${oldRowOctaves(from.old)[r - 1]}; its instrument's transpose stops at ${formatNumber(transpose)}, ${Math.abs(wanted - transpose)} semitones short` });
+            }
+        } else {
+            report.lost.push({ where: target, what: `row ${r} started on octave ${oldRowOctaves(from.old)[r - 1]}; it plays from octave ${ROW_OCTAVES[r - 1]}` });
+        }
     }
 
     // ---- the song ----------------------------------------------------------------
@@ -562,7 +629,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
         }
     };
     for (const old of groups.keys()) make(old, new Set());
-    return { patch, layout, groups: lines, song: songLines, blobs: [...blobs.values()], report };
+    return { patch, layout, groups: lines, routes, song: songLines, blobs: [...blobs.values()], report };
 }
 
 /** The panels of an old container whose ports a group's patch inside leads from. */
@@ -781,7 +848,7 @@ function portName(name: string): string {
 }
 
 /** What a node becomes: a kind and its constants, or the reason it cannot be one. */
-type Planned = { kind: string; sets: Map<string, string>; lost: string[]; family?: 'audio' | 'control' } | { why: string };
+type Planned = { kind: string; sets: Map<string, string>; lost: string[]; family?: 'audio' | 'control'; route?: string } | { why: string };
 
 /** What planning a node needs besides the node. */
 interface PlanContext {
@@ -868,7 +935,7 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
     switch (type) {
         case 'keyboard':
         case 'keyboard-visual': {
-            lost.push('the three rows and their octaves are one output of notes; the computer\'s keys play from C3');
+            // Its rows are row1 to row3 and its pedal sustain, by the wires (`outputFor`).
             return plan('keys.in');
         }
         case 'midi':
@@ -951,8 +1018,12 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
         case 'speaker': {
             const entry = facesForType('speaker')[0]!;
             for (const [port, value] of faceValues(entry, data)) set(entry.kind, port, value);
-            if (typeof data.deviceId === 'string' && data.deviceId && data.deviceId !== 'default') lost.push('the output device; the whole patch plays on the device it is served on');
-            return plan(entry.kind);
+            // Its own output device comes over when the engine lists the very
+            // same one; a device that is not here is left out, and not said.
+            const device = data.deviceId;
+            const planned = plan(entry.kind);
+            if (typeof device === 'string' && device !== 'default' && 'kind' in planned && options.outputs?.includes(device)) return { ...planned, route: device };
+            return planned;
         }
         case 'effect': {
             const merged = { ...data, effectType: typeof data.effectType === 'string' ? data.effectType : 'distortion' };
@@ -1035,6 +1106,26 @@ function signalOf(wire: OldWire, from: NewNode, to: NewNode, fromOld: OldNode | 
     return from.family ?? to.family ?? 'audio';
 }
 
+/** The row (1 to 3) an old keyboard's port carried, by its id or name (`row-2`, `Row 2`), or 0. */
+function rowOfPort(words: string): number {
+    const match = /\brow[- ]?([1-3])\b/.exec(words);
+    return match ? Number(match[1]) : 0;
+}
+
+/**
+ * The octave each row of an old keyboard started on: its own, else what the
+ * old engine played a keyboard saved without them from (`noteRouting.ts`:
+ * 4, 3 and 2), since a restored node was not given its type's defaults.
+ */
+function oldRowOctaves(node: OldNode): readonly number[] {
+    const own = node.data.rowOctaves;
+    if (Array.isArray(own) && own.length === 3 && own.every((n) => typeof n === 'number' && Number.isFinite(n))) return own as number[];
+    return [4, 3, 2];
+}
+
+/** The octave each row of a keys.in plays from, as the page plays it (`coreKeys.ROW_BASES`: C5, C4, C3). */
+const ROW_OCTAVES = [5, 4, 3] as const;
+
 /** Hints in an old port's id for the value outputs of `keys.in` and `midi.in`. */
 const OUTPUT_HINTS: ReadonlyArray<[RegExp, string]> = [
     [/pedal|sustain/, 'sustain'],
@@ -1058,6 +1149,12 @@ function portWords(node: OldNode | undefined, portId: string): string {
 function outputFor(kind: Kind | undefined, oldPort: string, signal: Signal, mapped = false): KindPort | undefined {
     if (!kind) return undefined;
     if (signal === 'audio') return kind.out.find((p) => p.flow === 'stream');
+    // A keyboard's Row 1 to Row 3 are a keys.in's row1 to row3.
+    const row = rowOfPort(oldPort);
+    if (row) {
+        const port = kind.out.find((p) => p.name === `row${row}`);
+        if (port) return port;
+    }
     // A MiniLab's knob, fader or pad is the output its map gives (`knob-3` -> `k3`).
     const control = mapped ? /\b(knob|fader|pad)-(\d)\b/.exec(oldPort) : null;
     if (control) {
