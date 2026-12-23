@@ -3,6 +3,7 @@
 //! tests where they say the same thing: a take plays back as it was
 //! played, a layer is not heard twice while it records, layers sum in
 //! step, and undo and clear take away what they say.
+#![allow(clippy::disallowed_methods)] // The held note put in is std's sine.
 
 use std::path::PathBuf;
 
