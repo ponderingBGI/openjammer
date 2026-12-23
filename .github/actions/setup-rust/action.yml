@@ -49,8 +49,9 @@ runs:
       env:
         DEBS: ${{ steps.debs.outputs.dir }}
       run: |
+        echo "Dir::Cache::archives \"$DEBS\";" | sudo tee /etc/apt/apt.conf.d/99-kept-packages
         sudo apt-get update
-        sudo apt-get install -y -o Dir::Cache::archives="$DEBS" \
+        sudo apt-get install -y \
           build-essential \
           cmake \
           pkg-config \
