@@ -11,7 +11,8 @@ import { beginWrite, buildError, claimBuild, problemOf, textsHash, wroteKind, WR
 import { writeKindFromApp, type KindLanguage } from '../../core/desktopEngine';
 import type { Position } from '../../engine/types';
 import { planEdit } from './patchText';
-import { onCanvas, type Found } from './runTool';
+import type { Found } from './runTool';
+import { placesOnCanvas } from '../../utils/canvasInSight';
 
 /** What `write_node` says outside the desktop app: a page never writes a kind. */
 export const WRITE_OFF_DESKTOP = 'write_node: writing a node is offered in the desktop app only; build it from the kinds `look` lists.';
@@ -150,7 +151,7 @@ async function placeNode(binding: CoreGraphBinding, kind: string, at: Position |
     let id = '';
     let refused = 'the edit was not asked for';
     const answer = await binding.applyEdit((model, claimed) => {
-        const planned = planEdit(model, claimed, `node ${kind.slice(WRITTEN_PREFIX.length)} ${kind}`, onCanvas(at));
+        const planned = planEdit(model, claimed, `node ${kind.slice(WRITTEN_PREFIX.length)} ${kind}`, placesOnCanvas(at));
         if ('refused' in planned) {
             refused = planned.refused;
             return null;

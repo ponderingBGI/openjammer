@@ -341,14 +341,15 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.convolution` | plays a sound through an impulse response kept as a blob (a room, a cabinet): uniformly partitioned FFT convolution, 256 frames late (`kinds/audio.convolution/README.md`, `examples/room.oj`) |
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
-| `audio.envelope`, `audio.sweep` | follow a level as a value; a filter swept by an LFO (a kind made of a patch) |
+| `audio.envelope`, `audio.level`, `audio.sweep` | follow a level as a value; a number between two ends by how loud a sound is, as an ear hears it; a filter swept by an LFO (a kind made of a patch) |
 | `ctl.lfo`, `ctl.cycle`, `ctl.pulse`, `note.steps`, `note.range`, `note.arp`, `note.sing`, `note.mix` | a slow wave, a wave of so many beats in time with the song (from the patch's `ctl.transport` with no wire), a steady beat of triggers, a step sequence of notes, the notes between two keys (a split keyboard), a held chord played one key after the other in time with the song, the notes of a melody that is hummed, the notes of two sources together |
 | `ctl.transport` | the patch's clock of beats: play, pause, stop, seek, tempo with glides, meter, loop, count-in and tempo maps; beats and bars as triggers on their exact frames (a host kind; see [The transport](#the-transport)) |
 | `audio.click` | a metronome: a click on each beat of the transport, louder and higher on the first of a bar, with no wire needed |
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |
-| `colour.hsv`, `colour.mix`, `colour.split` | colours, described above |
+| `colour.hsv`, `colour.mix`, `colour.split`, `note.colour` | colours, described above; a colour for each chord |
 | `text.join`, `text.number` | texts, described above |
 | `picture.fill`, `picture.plasma`, `picture.average`, `picture.blend` | pictures, described above |
+| `picture.shape` | a circle, or a shape of 3 to 12 sides, over a picture or a colour, with a size a sound can move |
 | `picture.sheet`, `picture.same` | put references side by side, check a picture for a pixel copy |
 | `picture.crop`, `picture.resize`, `picture.mask` | keep a rectangle, change the size, draw a box or ellipse as a greyscale mask |
 | `lora.read` | check a safetensors file, give its LoRA and say what it was trained for |
@@ -818,7 +819,7 @@ oj serve song.oj --play                 # on the default sound card
 oj serve song.oj --device "USB Audio" --latency 20
 ```
 
-- **Sound is asked for.** `oj serve` alone plays nothing, as before: agents, tests and the canvas start engines that nobody should hear. `--play` plays on the default output, and `--device <name>` on the one `oj devices` lists under that name (a part of the name is enough). A device that cannot be opened stops `oj serve` with the reason; it does not fall back to silence.
+- **Sound is asked for.** `oj serve` alone plays nothing, as before: agents, tests and the canvas start engines that nobody should hear. `--play` plays on the default output, and `--device <name>` on the one `oj devices` lists under that name (a part of the name is enough). On Linux the list has one entry per thing that sounds, by a name a person would know (`Built-in speakers or headphones`, `M4 (USB)`, the name of the screen), instead of ALSA's many per card; ALSA's own names work too. A device that cannot be opened stops `oj serve` with the reason; it does not fall back to silence.
 - **The engine runs ahead of the card.** It makes blocks of 64 frames and puts them on a ring that the card's callback reads. `--latency` says how far ahead, in milliseconds (40 when not said, 3 to 2000). The card asks for about a quarter of that at a time. The callback only copies what is ready: it takes no lock, makes no memory and never waits for the engine.
 - **Late is silence, not a stall.** When the ring is empty the card plays silence. The engine counts it and says `underrun <times> <milliseconds>` to every client, at most once a second. A request that holds the engine longer than the latency is heard as a gap: a job, or an op that adds a kind the patch did not use yet (its module is compiled then, about 10 ms in a release build). Setting values, wiring and adding nodes of kinds in use take a few milliseconds.
 - **The rate is the card's.** A patch has no rate of its own: it runs at the rate it is served at. With `--play` that is the device's own rate, or `--rate` if you say one; a device that cannot play at that rate is refused with the rates it can. Nothing is resampled.

@@ -194,11 +194,11 @@ describe('the mixer on the core', () => {
         expect(sharedOut(BUS, 'lead', 'out', kinds)).toBe(true);
         const edit = stripLines(BUS, 'lead', new Set(), kinds);
         expect(edit).toEqual({ lines: [
-            'node lead-pan audio.pan', 'node lead-gain audio.gain glide=0.01',
             'unwire bus.a',
+            'node lead-pan audio.pan', 'node lead-gain audio.gain glide=0.01',
             'wire lead-voice.audio -> lead-pan.audio', 'wire lead-pan.audio -> lead-gain.audio',
-            'wire lead-gain.audio -> bus.a',
             'wire lead.pan -> lead-pan.pan', 'wire lead.level -> lead-gain.gain',
+            'wire lead-gain.audio -> bus.a',
         ] });
         let patch = apply(BUS, edit.lines);
         // The bus is the other track's too: its output keeps its own volume, mute and input.
@@ -216,9 +216,9 @@ describe('the mixer on the core', () => {
         patch = apply(patch, stripLines(patch, 'bass', new Set(), kinds).lines);
         expect(patch.wires.get('bus.b')).toBe('bass-gain.audio');
         expect(patch.wires.get('bass-gain.gain')).toBe('bass.level');
-        // Neither meters the bus as its own.
+        // Neither meters the bus as its own: each is as loud as the end of its strip.
         const both: Arrangement = { ...ARR, tracks: [{ id: 'lead', ref: 'lead-voice', clips: [] }, { id: 'bass', ref: 'bass-voice', clips: [] }] };
-        expect(meterOutputs(patch, both)).toEqual(new Map());
+        expect(meterOutputs(patch, both)).toEqual(new Map([['lead-voice', ['lead-gain.audio']], ['lead', ['lead-gain.audio']], ['bass-voice', ['bass-gain.audio']], ['bass', ['bass-gain.audio']]]));
         // A source that is no track's (an oscillator into the mix) makes a bus too; a value wire does not.
         const alone = docFromLines([
             'node lead timeline.track', 'node lead-voice audio.poly', 'node lfo ctl.lfo', 'node osc audio.sine',

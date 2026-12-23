@@ -19,11 +19,12 @@ import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/edi
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useTrackLaneViewStore, type PitchRange } from '../../store/trackLaneViewStore';
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
+import { scrollAtEdge } from '../Arrangement/edgeScroll';
 import { abortOwnedPointerGestures, ownPointerGesture } from '../Arrangement/pointerGestureLifetime';
 import { CLIP_NAME_HEIGHT } from '../Arrangement/geometry';
 import { auditionPianoRollNote, cancelPianoRollAuditions, duplicateNotes, quantizeChosenNotes, removeNotes, toggleStepEntry } from './actions';
 import { capture, dragEdit } from './dragEdit';
-import { isBlackPitch, noteForce, noteInSong, pitchesShown, pitchName, resizeEdge, showPitches } from './geometry';
+import { boxBetween, isBlackPitch, noteForce, noteInSong, pitchesShown, pitchName, resizeEdge, showPitches, type Box } from './geometry';
 import { useNoteKeys, type NoteEdits } from './useNoteKeys';
 import { useWheel, wheelPitches } from './useWheel';
 import { VelocityStrip } from './VelocityStrip';
@@ -38,9 +39,7 @@ interface Drawn {
     width: number;
 }
 
-interface Box { x: number; y: number; width: number; height: number }
 
-const boxBetween = (a: { x: number; y: number }, b: { x: number; y: number }): Box => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) });
 
 interface PianoRollProps {
     arrangement: Arrangement;
@@ -247,7 +246,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
             },
             commit: () => { finish(); draw(note); },
             abort: () => finish(),
-        }, 'pianoroll');
+        }, 'pianoroll', scrollAtEdge(event, 'x'));
         const finish = () => { release(); quiet(); setGhost(null); useEditingContextStore.getState().setSnapIndicatorTick(null); };
         capture(event);
         setGhost(note);
@@ -272,7 +271,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
             },
             commit: () => { release(); setMarquee(null); context.commitSelectionOp('arrangement'); },
             abort: () => { release(); setMarquee(null); context.abortSelectionOp('arrangement'); },
-        }, 'pianoroll');
+        }, 'pianoroll', scrollAtEdge(event, 'x'));
         capture(event);
     };
 

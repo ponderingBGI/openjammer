@@ -17,9 +17,9 @@ way. The rules, in the order they win:
 ## The first patch
 
 `core/examples/start.oj`, opened by the page (`FIRST_EXAMPLE` in `src/core/web/webCore.ts`) and
-by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". With one `keys.in`
-in the patch, the keys of the computer play it whichever card the hand is on (`playedNode`,
-`src/core/coreKeys.ts`). A browser starts sound on a person's first touch, and that key is one.
+by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The keys of
+the computer play its `keys.in` whichever card is chosen, and of several the one played last
+(`playedNode`, `src/core/coreKeys.ts`). A browser starts sound on a person's first touch, and that key is one.
 
 ## A card at rest
 
@@ -39,6 +39,12 @@ is given (`src/components/Nodes/sockets.ts`).
 grey. No hand can turn it: pulled at, it gives a little and springs back (`PortDial.tsx`, `Knob`'s
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
+
+**Its name is changed where it stands** (`CardTitle.tsx`): a double click on it, or `F2` for the card
+that is chosen. The words do not move and the field has no frame, only a line under them. Enter or a
+press elsewhere gives the name, Escape leaves it, and an empty one gives the card back the name of
+what it is. An instrument and the one track that plays it are renamed together while they are called
+the same (`src/core/names.ts`).
 
 ## Going inside
 
@@ -99,6 +105,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - **On the paper, the right button asks there**: the field opens under the hand with all that can
   be added, what was copied first.
 - The same verbs are found by name in that field, and by voice.
+- The projects opened lately and the examples are found there by their names too. In the page there is
+  nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
 
 ## The top corners
@@ -177,9 +185,16 @@ that side leans, so moving a wired patch around joins nothing. What goes where i
 (`src/core/cables.ts`): sound, notes and pictures, and with notes the bend and the pedal of the
 same name. Never another number, because that is somebody's dial.
 
+**What is added plays.** An effect goes behind the card that is chosen, else before the speaker;
+an instrument hears the keyboard and goes to the speaker beside what is there
+(`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
+possible it stays loose, and so does a tone, because it would sound by itself.
+
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
-side by side in its socket (`sharedSocket.ts`), so each can be seen and taken on its own.
+side by side in its socket (`sharedSocket.ts`), so each can be seen and taken on its own. Where
+cables lie over each other, the one whose line is nearest to the pointer lights up and is taken
+(`nearestCable.ts`).
 
 ---
 

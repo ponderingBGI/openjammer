@@ -137,6 +137,8 @@ export interface CoreSessionEvents {
     song: (op: CoreOp, line: string) => void;
     /** The song file was changed by something else and taken over (`song reloaded`): read it again. */
     songReloaded: () => void;
+    /** The song was read ({@link CoreSession.loadSong}). */
+    songRead: () => void;
     value: (ref: string, value: string) => void;
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
@@ -367,7 +369,7 @@ export class CoreSession {
     private closedByUs = false;
     private everLive = false;
     private readonly listeners: Listeners = {
-        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), value: new Set(),
+        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
@@ -405,6 +407,8 @@ export class CoreSession {
     kinds = new Map<string, Kind>();
     /** The insides of kinds made of a patch this session read (`inside <kind>`), kept current by `inside` events. */
     readonly insides = new Map<string, CoreInside>();
+    /** The patches of insides being read, their layout not heard yet. */
+    private readonly arriving = new Map<string, CoreDoc>();
     /**
      * How many times something was told of a kind: `inside <kind>` for its
      * patch inside (an op told inside it), `ports <kind>` for its ports
@@ -571,6 +575,7 @@ export class CoreSession {
         for (const ref of this.watched) void this.request(`watch ${ref}`);
         // What was read inside kinds may have changed while the engine was away.
         this.insides.clear();
+        this.arriving.clear();
         if (this.autoLoad) await this.load();
     }
 
@@ -701,10 +706,11 @@ export class CoreSession {
                 const held = this.insides.get(kind);
                 // A port is told inside too, and as `kinds changed`: it is counted there.
                 if (!/^(layout|in|out|remove) /.test(line)) this.tell(`inside ${kind}`, line);
-                if (held) {
-                    const layout = line.startsWith('layout ');
-                    const op = safeOp(layout ? line.slice('layout '.length) : line);
-                    if (op) applyOp(layout ? held.layout : held.patch, op);
+                const layout = line.startsWith('layout ');
+                // Of one being read, the layout is still to be heard, with this in it.
+                for (const doc of layout ? [held?.layout] : [held?.patch, this.arriving.get(kind)]) {
+                    const op = doc && safeOp(layout ? line.slice('layout '.length) : line);
+                    if (op) applyOp(doc, op);
                 }
                 this.emit('inside', kind, line);
                 return;
@@ -1122,6 +1128,7 @@ export class CoreSession {
             read = docFromLines(heard.lines.filter((l) => l.head === 'at').map((l) => l.rest));
             this.song = read;
             this.songCurrent = true;
+            this.emit('songRead');
         });
         return answer.ok ? read : null;
     }
@@ -1223,20 +1230,16 @@ export class CoreSession {
      * then on. Null when the engine refused (no such kind).
      */
     async readInside(kind: string): Promise<CoreInside | null> {
-        let patch: CoreDoc | null = null;
-        let layout: CoreDoc = emptyDoc();
         const [a, b] = await Promise.all([
             this.ask(`inside ${kind}`, (answer) => {
-                if (!answer.ok) return;
-                patch = docFromLines(answer.lines.filter((l) => l.head === 'is').map((l) => l.rest));
-                // Installed now, so an `inside` event said after this answer lands on it.
-                this.insides.set(kind, { patch, layout });
+                // Kept from now on, so an `inside` event said after this answer lands on it.
+                if (answer.ok) this.arriving.set(kind, docFromLines(answer.lines.filter((l) => l.head === 'is').map((l) => l.rest)));
             }),
             this.ask(`inside ${kind} layout`, (answer) => {
-                if (!answer.ok) return;
-                layout = docFromLines(answer.lines.filter((l) => l.head === 'at').map((l) => l.rest));
-                const held = this.insides.get(kind);
-                if (held) held.layout = layout;
+                const patch = this.arriving.get(kind);
+                this.arriving.delete(kind);
+                // Shown once both are heard: with no places yet, an edit would write them all anew.
+                if (answer.ok && patch) this.insides.set(kind, { patch, layout: docFromLines(answer.lines.filter((l) => l.head === 'at').map((l) => l.rest)) });
             }),
         ]);
         if (!a.ok || !b.ok) return null;

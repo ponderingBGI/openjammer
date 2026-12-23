@@ -1,0 +1,4 @@
+kind note.colour
+in  notes  event note
+in  first  value colour default=1,0.25,0.08
+out colour value colour

@@ -1,0 +1,5 @@
+kind audio.level
+in  audio stream
+in  low   value default=0
+in  high  value default=1
+out level value

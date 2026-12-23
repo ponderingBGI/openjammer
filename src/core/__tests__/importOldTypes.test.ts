@@ -100,3 +100,10 @@ describe('the five old instrument types', () => {
         expect(docFromLines(made.patch).nodes.get(made.report.song!.tracks[0]!.plays!)?.sets.get('transpose')).toBe('-12');
     });
 });
+
+it("reads the first week's `technical` ports and wires as control", async () => {
+    const early = FIVE.replaceAll('"type":"control"', '"type":"technical"');
+    expect(early).not.toBe(FIVE);
+    const read = (text: string) => importOldProject(JSON.parse(text), KINDS);
+    expect(await read(early)).toEqual(await read(FIVE));
+});

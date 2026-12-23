@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react';
+import { useEffect, useMemo, type CSSProperties } from 'react';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
-import { dropSoundOnTrack, songTakesSounds, useArrangementStore } from '../../store/arrangementStore';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { growPitchRange, initialPitchRange, LANE_HEIGHT, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { shownPhrase, useInk } from '../../song/ink';
 import type { OpenLane } from '../../song/beginSong';
@@ -8,7 +8,7 @@ import { ClipView } from './ClipView';
 import { EmptyTimeline } from './EmptyTimeline';
 import { InkView } from './InkView';
 import { TrackHeader } from './TrackHeader';
-import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { useEditingContextStore } from '../../store/editingContextStore';
 import { betweenPitches, fitPitches, KeyBed, openingPitches, PianoRoll, playsDrums, VELOCITY_HEIGHT } from '../PianoRoll';
 import { AutomationLaneView, AUTOMATION_LANE_HEIGHT } from './AutomationLaneView';
 import { RecordGhost } from './RecordGhost';
@@ -17,9 +17,8 @@ import { ownPointerGesture } from './pointerGestureLifetime';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { trackTint } from './trackTint';
 import { CLIP_NAME_HEIGHT, pitchRows } from './geometry';
-import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 
-export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, index = 0, blank = false, lane, keys }: {
+export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, index = 0, blank = false, lane, keys, soundOver = false, gap = 0 }: {
     track: ArrangementTrack;
     arrangement: Arrangement;
     pxPerTick: number;
@@ -40,6 +39,10 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     lane?: OpenLane;
     /** The keyboard whose playing is kept in this lane. */
     keys?: string;
+    /** Sounds are held over it, to go on this track. */
+    soundOver?: boolean;
+    /** The room under it for the tracks sounds are about to make. */
+    gap?: number;
 }) {
     const trackId = track.id ?? track.ref;
     const rememberedRange = useTrackLaneViewStore((state) => state.pitchRanges[trackId]);
@@ -102,48 +105,15 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const settled = isInside && at === 1 && !open?.pitches;
     useEffect(() => { if (settled) useTrackLaneViewStore.getState().lookInside({ pitches: look }); }, [settled, look]);
     const held = phrase?.notes.filter((note) => note.down).map((note) => note.pitch) ?? [];
-    /*
-     * A sound dropped on the lane (a row of the library, or files from the
-     * computer) goes into the song as a clip where it lands, on
-     * the grid; several files one after the other. Each is one step of undo.
-     */
-    const [soundOver, setSoundOver] = useState(false);
-    const takesSound = (event: DragEvent) => songTakesSounds() && (event.dataTransfer.types.includes(BLOB_DRAG_TYPE) || event.dataTransfer.types.includes('Files'));
-    const dropSound = (event: DragEvent<HTMLDivElement>) => {
-        if (!takesSound(event)) return;
-        event.preventDefault();
-        setSoundOver(false);
-        const raw = (event.clientX - event.currentTarget.getBoundingClientRect().left) / pxPerTick;
-        const context = useEditingContextStore.getState();
-        const tb = timebase(arrangement);
-        const at = Math.max(0, Math.round(snapTimeline({ rawTick: raw, gridUnitTicks: gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, pxPerTick), anchorTicks: [], pxPerTick, mode: context.snapMode, invert: event.ctrlKey || event.metaKey, target: 'grid' }).tick));
-        const blob = event.dataTransfer.getData(BLOB_DRAG_TYPE);
-        const drops: Array<{ blob: string } | { file: File }> = blob ? [{ blob }] : [...event.dataTransfer.files].map((file) => ({ file }));
-        void (async () => {
-            let tick = at;
-            const made: string[] = [];
-            for (const what of drops) {
-                const result = await dropSoundOnTrack(trackId, tick, what);
-                if (result === null) continue;
-                if (typeof result === 'string') {
-                    useArrangementStore.setState({ transportError: result });
-                    continue;
-                }
-                made.push(result.clipId);
-                tick = result.endTick;
-            }
-            if (made.length) useEditingContextStore.getState().setSelection('arrangement', { clipIds: made });
-        })();
-    };
     const punch = arrangement.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
     const ghostStart = Math.max(recordStartTick ?? 0, punch?.startTick ?? 0);
     const ghostEnd = punch?.endTick ?? Number.POSITIVE_INFINITY;
     return (
-        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${at ? ' is-open' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: laneHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0), gridTemplateRows: visibleAutomation ? `${laneHeight}px ${AUTOMATION_LANE_HEIGHT}px` : `${laneHeight}px`, '--track-tint': tint, '--open': at } as CSSProperties}>
+        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${at ? ' is-open' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: laneHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0), marginBottom: gap, gridTemplateRows: visibleAutomation ? `${laneHeight}px ${AUTOMATION_LANE_HEIGHT}px` : `${laneHeight}px`, '--track-tint': tint, '--open': at } as CSSProperties}>
             <TrackHeader track={track} arrangement={arrangement} laneHeight={laneHeight} automationLaneId={visibleAutomation?.id} blank={blank}>
                 {at > 0 && <KeyBed trackRef={track.ref} pitches={pitches} top={4 + top} row={row} height={height - top - below} drums={drums} at={at} held={held} />}
             </TrackHeader>
-            <div className={`arrangement-lane${track.mute ? ' is-muted' : ''}`} style={{ height: laneHeight }} role="list" onPointerEnter={() => useEditingContextStore.setState({ enteredTrackId: trackId })} onDragOver={(event) => { if (!takesSound(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; if (!soundOver) setSoundOver(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSoundOver(false); }} onDrop={dropSound}>
+            <div className={`arrangement-lane${track.mute ? ' is-muted' : ''}`} style={{ height: laneHeight }} role="list" onPointerEnter={() => useEditingContextStore.setState({ enteredTrackId: trackId })}>
                 {openSource?.kind === 'midi' && <div role="listitem" className="arrangement-lane__open">
                     <PianoRoll
                         key={openClip!.id} arrangement={arrangement} track={track} clip={openClip as typeof openClip & { id: string }} source={openSource} pxPerTick={pxPerTick}

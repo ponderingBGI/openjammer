@@ -15,6 +15,7 @@ import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { generatorKinds, generatorOf } from '../corePictures';
+import { newGeneratorKind } from '../studio';
 import { _forgetJobsForTests, parseJobNews } from '../coreJobs';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
@@ -84,6 +85,9 @@ describe('a workflow as a generator', () => {
         const swaps = generatorKinds(KINDS.values()).map((kind) => kind.id);
         expect(swaps).toEqual(expect.arrayContaining(['comfy.snow-fox', 'comfy.portrait', 'picture.codex']));
         for (const id of ['comfy.louder', 'comfy.video-stitch', 'comfy.sharpen']) expect(swaps).not.toContain(id);
+        // The person's own ComfyUI is offered before any other service, and is what a new picture is made with.
+        expect(swaps.slice(swaps.findIndex((id) => id.startsWith('picture.'))).filter((id) => id.startsWith('comfy.'))).toEqual([]);
+        expect(newGeneratorKind(KINDS.values())?.kind.id).toMatch(/^comfy\./);
     });
 
     it('is found by its own name, and "comfy" finds what the person saved, not what came with ComfyUI', () => {

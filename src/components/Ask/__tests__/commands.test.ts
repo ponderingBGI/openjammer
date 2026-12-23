@@ -2,13 +2,14 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildMenuCtx, buildPaletteCtx } from '../../../store/actionContext';
-import { _resetForTests, register } from '../../../store/commandRegistry';
+import { _resetForTests, register, registerAll } from '../../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
+import { projectCommands } from '../useCommandSources';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
-const add = (id: string, title: string, more: { keywords?: string[]; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
+const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
 const fitting = (words: string) => fittingCommands(words, buildPaletteCtx()).map(({ action, named }) => [action.title, named]);
 
 beforeEach(() => {
@@ -30,6 +31,25 @@ describe('the commands that fit', () => {
 
     it('are found by another word for them, but that does not name them', () => {
         expect(fitting('room')).toEqual([['Add Reverb', false]]);
+    });
+
+    it('are named by what people call them too, after what is called so itself', () => {
+        add('room', 'Add Room');
+        add('delay', 'Add Delay', { aka: ['echo', 'room echo'] });
+        expect(fitting('echo')).toEqual([['Add Delay', true]]);
+        expect(fitting('room').map(([title]) => title)).toEqual(['Add Room', 'Add Delay', 'Add Reverb']);
+        // One letter is no name yet, or most of them would be what Enter adds.
+        expect(fitting('e')).toEqual([]);
+    });
+
+    it('are the other projects and the examples too, by name', () => {
+        const open = vi.fn();
+        registerAll(projectCommands([{ id: '1', name: 'Late Train', open }], [{ id: 'wobble', name: 'Wobble', open: run }]));
+        expect(fitting('late')).toEqual([['Open Late Train', true]]);
+        expect(fitting('open')).toEqual([['Open Late Train', true]]);
+        expect(fitting('example')).toEqual([['New from Wobble', false]]);
+        commandNamed('Open Late Train.', buildPaletteCtx())!.run(buildPaletteCtx());
+        expect(open).toHaveBeenCalledOnce();
     });
 
     it('are not named by an add-on that would be taken out', () => {

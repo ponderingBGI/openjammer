@@ -11,7 +11,7 @@ accessibility floors — is [`DESIGN.md`](../../DESIGN.md).
 
 ## Two themes, no more
 
-`light` (default) and `dark`. That is the whole list, and it is deliberate: the
+`light` and `dark` (the computer's own until one is chosen). That is the whole list, and it is deliberate: the
 three sketchbook themes (`cream`, `cyberpunk`, `midnight`) were retired with the
 New DNA rather than left as a parallel path. Both themes declare **exactly the
 same 53 keys** — a test asserts key-set parity — so a theme is a pure value swap

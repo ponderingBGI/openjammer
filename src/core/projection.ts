@@ -31,7 +31,7 @@ import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, portWords, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
-import { backstage, stripsAfter, throughCables } from './backstage';
+import { backstage, isSoundTrack, stripsAfter, throughCables, TRACK_KIND } from './backstage';
 import { jointsOf, tidyLines, wireLines } from './joins';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
 
@@ -88,6 +88,8 @@ export interface CoreModel {
     kinds: ReadonlyMap<string, Kind>;
     patch: CoreDoc;
     layout: CoreDoc;
+    /** The song beside the patch, for what its tracks are called. */
+    song?: CoreDoc;
 }
 
 /** What this screen holds that the files do not. */
@@ -178,6 +180,11 @@ function portsOf(model: CoreModel, id: string): PortDefinition[] {
     const kind = node ? model.kinds.get(node.kind) : undefined;
     if (kind) {
         const inputs = new Set(kind.in.map((port) => port.name));
+        // The timeline keeps a track's time, and its header arms it and sets its mix.
+        if (kind.id === TRACK_KIND && isSoundTrack(model.patch, id)) {
+            return kind.out.filter(({ name }) => name === 'audio' || (name === 'start' || name === 'stop' || name === 'recording') && readsOutput(model, `${id}.${name}`))
+                .map((port): PortDefinition => ({ id: port.name, name: outputTitle(port.name), type: connectionTypeOf(port), direction: 'output' }));
+        }
         const outputs = kind.out
             // The Picture card shows a job's busy and progress as its wash and pill: their sockets only once read.
             .filter((port) => !JOB_OUTPUTS.has(port.name) || !generatorOf(kind) || readsOutput(model, `${id}.${port.name}`));
@@ -263,7 +270,7 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
 /** Names for kinds whose last word alone says too little (`in`, `out`). */
 const KIND_NAMES: Readonly<Record<string, string>> = {
     'audio.in': 'Sound in',
-    'audio.out': 'Sound out',
+    'audio.out': 'Speaker',
     'keys.in': 'Keys',
     'audio.poly': 'Synth',
     'colour.hsv': 'HSV',
@@ -308,6 +315,13 @@ export function chosenName(kinds: ReadonlyMap<string, Kind>, kind: Kind | undefi
     return `${said.charAt(0).toUpperCase()}${said.slice(1)}${number ? ` ${number}` : ''}`;
 }
 
+/** What the song calls the track `id`. */
+function trackName(song: CoreDoc | undefined, id: string): string | undefined {
+    const track = song?.nodes.get(id);
+    const name = track?.kind === 'track' ? parseConst(track.sets.get('name') ?? '') : undefined;
+    return name?.type === 'text' ? name.value : undefined;
+}
+
 /** The name a person gave a node: the text of its place. */
 export function givenName(layout: CoreDoc, id: string): string | undefined {
     const text = layout.nodes.get(id)?.sets.get('text');
@@ -338,6 +352,10 @@ export function genericDefinition(kind: Kind): NodeDefinition {
     };
 }
 
+/** What one more socket adds to the height of a card. */
+const SOCKET_ROW = 32;
+/** What the socket under a dial adds to it. */
+const DIAL_SOCKET = 10;
 /** How tall a row of knobs is, three to a row of a 200 px card. */
 const KNOB_ROW = 95;
 /** How tall one row of the parameter table is (`ParamRow`: label and value over a slider). */
@@ -433,15 +451,38 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 /** The cards that are taller than the others until they are opened. */
 const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'note.steps': 545, 'ctl.transport': 552 };
 
-/** About how big a card is until it is opened ({@link nodeSize} is what it takes then). */
-export function restingSize(model: CoreModel, kindId: string, id?: string): { width: number; height: number } {
+/** The card of a track of sound: its wave, and one socket. */
+export const SOUND_TRACK_CARD = { width: 260, height: 86 } as const;
+
+/**
+ * About how big a card is until it is opened ({@link nodeSize} is what it
+ * takes then). `shown` are the sockets its cables have there (`restSockets`):
+ * each past the first is a row more, and one of a dial that is kept folded
+ * brings the dial out.
+ */
+export function restingSize(model: CoreModel, kindId: string, id?: string, shown?: { in: ReadonlySet<string>; out: ReadonlySet<string> }): { width: number; height: number } {
     const { width, height } = nodeSize(model, kindId, id);
     const kind = model.kinds.get(kindId);
+    if (kind?.patch && kindId.startsWith('group.') && shown) {
+        const wired = id ? (drivenByNode(model).get(id) ?? {}) : {};
+        const dials = kind.in.filter((port) => isNumberInput(port) && !(port.name in wired)).map(({ name }) => name);
+        return groupCard(dials.length, Math.max([...shown.in].filter((name) => !dials.includes(name)).length, shown.out.size));
+    }
     if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
-    // The dials of a card at rest stand in one row, those it keeps folded left out.
-    const dials = faceForKind(kindId) ? 0 : (kind?.in ?? []).filter((port) => isNumberInput(port) && !folded(kindId, port.name)).length;
-    return { width: dials > 3 && dials <= KNOB_LIMIT ? Math.max(width, 32 + 78 * dials) : width, height: Math.min(height, TALL_AT_REST[kindId] ?? 240) };
+    // The dials of a card at rest stand in one row.
+    const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter(isNumberInput);
+    const out = numbers.filter((port) => !folded(kindId, port.name)).length;
+    const dials = out + numbers.filter((port) => folded(kindId, port.name) && shown?.in.has(port.name)).length;
+    const drawn = kind && shown ? faceInputs(kind) : new Set<string>();
+    const rows = Math.max(1, [...shown?.in ?? []].filter((port) => !drawn.has(port)).length, shown?.out.size ?? 0);
+    return {
+        width: dials > 3 && dials <= KNOB_LIMIT ? Math.max(width, 32 + 78 * dials) : width,
+        height: Math.min(height, TALL_AT_REST[kindId] ?? 240) + SOCKET_ROW * (rows - 1) + (dials && !out ? KNOB_ROW : 0) + (numbers.some((port) => shown?.in.has(port.name)) ? DIAL_SOCKET : 0),
+    };
 }
+
+/** A group's card (`ContainerNode.css`), as drawn: its window, a row for each socket past the first and one for every two dials. */
+const groupCard = (dials: number, sockets: number) => ({ width: 220, height: 215 + SOCKET_ROW * Math.max(0, sockets - 1) + 88 * Math.ceil(dials / 2) });
 
 /** How wide the generic face is with four dials in one row. */
 const FOUR_DIALS = 366;
@@ -457,8 +498,10 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
     const kind = model.kinds.get(kindId);
     // A group is drawn as a container card.
     if (kind?.patch && kind.id.startsWith('group.')) {
-        const dims = getNodeDefinition('container').dimensions;
-        return { width: dims?.width ?? 160, height: (dims?.height ?? 100) + 24 * Math.max(kind.in.length, kind.out.length) };
+        // The numbers nothing is wired to are dials, the others sockets.
+        const wired = id ? ((driven ?? drivenByNode(model)).get(id) ?? {}) : {};
+        const dials = kind.in.filter((port) => isNumberInput(port) && !(port.name in wired)).length;
+        return groupCard(dials, Math.max(kind.in.length - dials, kind.out.length));
     }
     if (face) {
         const drawn = DRAWN_FACES[face.type];
@@ -466,6 +509,7 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
         const dims = getNodeDefinition(face.type).dimensions;
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
+    if (kindId === TRACK_KIND && id && isSoundTrack(model.patch, id)) return { ...SOUND_TRACK_CARD };
     const wired = id ? Object.keys((driven ?? drivenByNode(model)).get(id) ?? {}) : [];
     if (generatorOf(kind)) return pictureCardSize(kind!, wired);
     if (kindId === 'picture.file') return { ...PHOTO_CARD };
@@ -496,12 +540,11 @@ export function hasPlace(model: CoreModel, id: string): boolean {
 /**
  * A place for every node the layout has none for: in columns along the wires
  * the first time, and under everything for a node that comes later, so nothing
- * on the paper moves by itself (`settle` in `canvas.js`). A node that gets a
- * place keeps this one too: the undo of its first move puts it back there.
- * Mutates `auto`.
+ * on the paper moves by itself (`settle` in `canvas.js`). Mutates `auto`, and
+ * forgets nothing in it: a node whose deletion or first move is undone is back
+ * where it was seen.
  */
 export function settle(model: CoreModel, auto: Map<string, Position>, hidden: ReadonlySet<string> = new Set()): void {
-    for (const id of [...auto.keys()]) if (!model.patch.nodes.has(id) || hidden.has(id)) auto.delete(id);
     const ids = [...model.patch.nodes.keys()].filter((id) => !hidden.has(id));
     const loose = ids.filter((id) => !hasPlace(model, id) && !auto.has(id));
     if (!loose.length) return;
@@ -596,8 +639,10 @@ function projectNode(
         specialNodes: [],
     };
     if (pluginId) projected.pluginId = pluginId;
-    const name = givenName(model.layout, id) ?? chosenName(model.kinds, kind, id);
+    const given = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id);
+    const name = given || chosenName(model.kinds, kind, id);
     if (name) projected.name = name;
+    if (given) projected.named = true;
     return projected;
 }
 

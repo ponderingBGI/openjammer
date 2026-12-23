@@ -36,6 +36,7 @@ import { OutputPanelNode } from './OutputPanelNode';
 import { InputPanelNode } from './InputPanelNode';
 import { ContainerNode } from './ContainerNode';
 import { MathNode } from './MathNode';
+import { CardTitle } from './CardTitle';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
@@ -47,6 +48,7 @@ import { outputShownAtRest } from '../../core/shownOutputs';
 import { isMappedOutput, outputsOf } from '../../midi/controls';
 import { useFace } from '../../midi/deviceStore';
 import { panelShows } from '../../core/liveFaces';
+import { restSockets } from '../../core/restSockets';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { useCoreWritten } from '../../core/coreWritten';
@@ -56,7 +58,8 @@ import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
 
 /** The host kind that reads a photo kept beside the patch (`core/pictureRefs.ts`): its card is the picture alone. */
 const PHOTO_KIND = 'picture.file';
-import { faceInputs } from '../../core/faceInputs';
+const TRACK_KIND = 'timeline.track';
+import { faceInputs, groupDials } from '../../core/faceInputs';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { focusEditor, isPluginParam, PLUGIN_OWN, pluginFaceParams, toggleEditor, useCorePlugins } from '../../core/corePlugins';
 
@@ -188,42 +191,23 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         return connectedPorts.has(portId);
     }, [connectedPorts]);
 
-    /*
-     * At rest a card shows one socket for each place a cable goes: the first of
-     * the wires that go there together, and of those that go to some of it (the
-     * wheel of one of two keyboards goes with the notes of both). With no wire on a side it shows the one
-     * a cable would most likely start from or go to, which is never one a dial sets.
-     */
+    // At rest a card shows one socket for each place a cable goes; a cable of several wires ends in one of them.
     const { tucked, goesIn } = useMemo(() => {
-        const shown = new Set<string>();
-        // Where each other wire of a cable goes in: a cable of several wires ends in one place.
-        const first = new Map<string, string>();
-        for (const side of ['input', 'output'] as const) {
-            const isValue = (id: string) => coreKind?.[side === 'input' ? 'in' : 'out'].find((port) => port.name === id)?.flow === 'value';
-            // Sound and notes speak for the wires beside them, never a pedal or a dial for them.
-            const all = node.ports.filter((port) => port.direction === side);
-            const ports = [...all.filter((port) => !isValue(port.id)), ...all.filter((port) => isValue(port.id))];
-            const places = new Map<string, ReadonlySet<string>>();
-            for (const port of ports) {
-                const ends = new Set<string>();
-                connections.forEach((conn) => {
-                    if (side === 'output' && conn.sourceNodeId === node.id && conn.sourcePortId === port.id) ends.add(conn.targetNodeId);
-                    if (side === 'input' && conn.targetNodeId === node.id && conn.targetPortId === port.id) ends.add(conn.sourceNodeId);
-                });
-                if (!ends.size) continue;
-                const main = [...places].find(([, place]) => [...ends].every((end) => place.has(end)));
-                if (main) {
-                    first.set(port.id, main[0]);
-                    continue;
-                }
-                places.set(port.id, ends);
-                shown.add(port.id);
-            }
-            if (places.size > 0) continue;
-            const main = ports.find((port) => side === 'output' || !isValue(port.id));
-            if (main) shown.add(main.id);
-        }
-        return { tucked: (portId: string) => !shown.has(portId), goesIn: (portId: string) => first.get(portId) };
+        const ends = { in: new Map<string, Set<string>>(), out: new Map<string, Set<string>>() };
+        const note = (side: 'in' | 'out', port: string, other: string) => ends[side].set(port, (ends[side].get(port) ?? new Set()).add(other));
+        connections.forEach((conn) => {
+            if (conn.sourceNodeId === node.id) note('out', conn.sourcePortId, conn.targetNodeId);
+            if (conn.targetNodeId === node.id) note('in', conn.targetPortId, conn.sourceNodeId);
+        });
+        const [ins, outs] = (['in', 'out'] as const).map((side) => {
+            const values = new Set(coreKind?.[side].filter((port) => port.flow === 'value').map((port) => port.name));
+            const ports = node.ports.filter((port) => port.direction === (side === 'in' ? 'input' : 'output'));
+            return restSockets(side, ports.map(({ id }) => ({ id, value: values.has(id) })), ends[side]);
+        }) as [ReturnType<typeof restSockets>, ReturnType<typeof restSockets>];
+        return {
+            tucked: (portId: string) => !ins.shown.has(portId) && !outs.shown.has(portId),
+            goesIn: (portId: string) => ins.goesIn.get(portId) ?? outs.goesIn.get(portId),
+        };
     }, [connections, coreKind, node.id, node.ports]);
     const rest = useMemo(() => ({ open: isOpen, tucked, goesIn }), [isOpen, tucked, goesIn]);
 
@@ -439,8 +423,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const faceParams = hosted && coreKind
         ? pluginFaceParams(coreKind, coreBinding?.session.patch.nodes.get(node.id)?.sets.keys() ?? [], ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>, pinnedOnFace, droppedOffFace)
         : null;
+    const groupFace = useMemo(
+        () => (node.type === 'container' && coreKind && coreBinding ? groupDials(coreKind, coreBinding.session, ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>) : null),
+        [node, coreKind, coreBinding],
+    );
     // What the face draws a control for has its socket there, not in the list above it.
-    const drawn = coreKind && !sourceShown && !generatorOf(coreKind) && coreKind.id !== PHOTO_KIND ? faceInputs(coreKind, faceParams) : NONE;
+    const drawn = coreKind && !sourceShown && !generatorOf(coreKind) && coreKind.id !== PHOTO_KIND ? groupFace ?? faceInputs(coreKind, faceParams) : NONE;
     /** The socket of an input its control draws beside itself (`sockets.ts`). */
     const socketAt = (portId: string): ReactNode => {
         const port = drawn.has(portId) && node.ports.find((one) => one.direction === 'input' && one.id === portId);
@@ -462,7 +450,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             case 'input-panel':
                 return nodeRoot(<InputPanelNode {...schematicProps} />);
             case 'container':
-                return nodeRoot(<ContainerNode {...schematicProps} />);
+                return nodeRoot(<ContainerNode {...schematicProps} dials={groupFace ?? NONE} />);
             case 'add':
             case 'subtract':
                 return nodeRoot(<MathNode {...schematicProps} />);
@@ -500,11 +488,13 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const onCoreCard = coreKind && node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) && getDynamicPlugin(node.pluginId) && coreParts();
     const pictureGenerator = onCoreCard ? generatorOf(coreKind) : null;
     const photo = onCoreCard && coreKind.id === PHOTO_KIND;
+    // A track of sound: the timeline keeps its time, so its card has no clock to wire.
+    const soundTrack = onCoreCard && coreKind.id === TRACK_KIND && !node.ports.some((port) => port.id === 'clock');
     const isSlot = (portId: string) => pictureGenerator !== null && pictureGenerator.images.some((port) => port.name === portId);
     // The words' socket sits at the field's left edge: the field says the input, wired or typed, once.
     const onField = (portId: string) => pictureGenerator !== null && (portId === pictureGenerator.prompt?.name || pictureGenerator.files.some((port) => port.name === portId));
     const inputPorts = node.ports.filter(p => p.direction === 'input' && !drawn.has(p.id) && onFace(p.id) && !isSlot(p.id) && !onField(p.id));
-    const onPictureRow = (portId: string) => (pictureGenerator !== null && [pictureGenerator.made.name, pictureGenerator.said?.name].includes(corePortName(portId))) || Boolean(photo);
+    const onPictureRow = (portId: string) => (pictureGenerator !== null && [pictureGenerator.made.name, pictureGenerator.said?.name].includes(corePortName(portId))) || Boolean(photo) || (Boolean(soundTrack) && portId === 'audio');
     // An output a kind shows only once wired (a `keys.in`'s rows) shows too while a wire from an input is in
     // hand, since it could end there; a wire from an output could not, so it does not grow the card.
     const wireFromInput = isConnecting && Boolean(connectingFrom?.length) && connectingFrom!.every((from) =>
@@ -524,12 +514,13 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // node.pluginId) so an AI-authored node shows its own name; falls back to the
     // closed `type` for ordinary built-ins. Title-cased type is the last resort.
     const displayDefinition = resolveNodeDefinition(node);
-    const headerTitle =
-        deviceName ??
-        node.name ??
+    const headerTitle = <CardTitle nodeId={node.id} name={
+        (!node.named && deviceName) ||
+        (node.name ??
         (node.pluginId !== undefined
             ? displayDefinition.name
-            : node.type.charAt(0).toUpperCase() + node.type.slice(1));
+            : node.type.charAt(0).toUpperCase() + node.type.slice(1)))
+    } />;
 
     // Invariant #4a: a non-modal "(missing plugin)" badge when this node degraded
     // to a passthrough stub — a hosted plugin missing/incompatible on load, or one
@@ -608,6 +599,10 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 return <span key={port.id} className="core-photo-card__more-socket" data-socket-at-rest={hasConnection(port.id) ? 'shown' : 'hidden'}>{socket}</span>;
             });
             return <><core.CorePhotoCard node={node} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /></>;
+        }
+        if (dynamic && soundTrack) {
+            const sockets = node.ports.filter((port) => onPictureRow(port.id)).map((port) => renderPort({ ...port, hideExternalLabel: true }, 'output'));
+            return <core.TrackFace id={node.id} sockets={sockets} />;
         }
         if (dynamic && node.pluginId && sourceShown) {
             return <core.CoreWrittenSource node={node} kind={coreKind} />;

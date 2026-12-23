@@ -209,11 +209,29 @@ describe('an edit of the open song', () => {
 });
 
 describe('an edit with nothing in it to do', () => {
-    it('is refused, and so is one that brings verbs and ops at once', () => {
+    it('is refused', () => {
         useArrangementStore.getState().setArrangement(buildPaperSketch());
         expect(editSong(binding, {}).ok).toBe(false);
-        const both = editSong(binding, { verbs: [{ kind: 'setTempo', tempoBpm: 70 }], ops: [{ op: 'addMarker', atTick: 0 }] });
-        expect(both).toMatchObject({ ok: false, summary: expect.stringContaining('not both') });
+    });
+});
+
+describe('verbs and ops in one edit', () => {
+    beforeEach(() => useArrangementStore.getState().setArrangement(buildPaperSketch()));
+    const verbs: Verb[] = [{ kind: 'setTempo', tempoBpm: 70 }];
+
+    it('are one step, the verbs first', () => {
+        const steps = useHistoryStore.getState().entries.length;
+        expect(editSong(binding, { verbs, ops: [{ op: 'addMarker', atTick: 7_680, name: 'Drop' }] })).toEqual({ ok: true, summary: 'Applied 2 timeline edit(s).' });
+        const { tempoBpm, locations } = useArrangementStore.getState().arrangement!;
+        expect(tempoBpm).toBe(70);
+        expect(locations).toContainEqual(expect.objectContaining({ name: 'Drop' }));
+        expect(useHistoryStore.getState().entries).toHaveLength(steps + 1);
+        undo();
+        expect(useArrangementStore.getState().arrangement!.tempoBpm).toBe(84);
+    });
+
+    it('are both left out when one of them is wrong', () => {
+        expect(editSong(binding, { verbs, ops: [{ op: 'createClip', trackId: 'nobody', startTick: 0, lengthTick: 960 }] }).ok).toBe(false);
         expect(useArrangementStore.getState().arrangement!.tempoBpm).toBe(84);
     });
 });

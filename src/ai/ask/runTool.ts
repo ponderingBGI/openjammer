@@ -8,11 +8,11 @@
 
 import type { Position } from '../../engine/types';
 import type { CoreGraphBinding } from '../../core/coreGraph';
-import { PANEL_IN, PANEL_OUT, scopeOf, splitStoreId, type Scope } from '../../core/coreGroups';
+import { scopeOf, splitStoreId, type Scope } from '../../core/coreGroups';
 import { barBeat, seekPlace, rollCoreTransport, setCoreTempo, useCoreTransport } from '../../core/coreTransport';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
-import { getNodeDimensions, useGraphStore } from '../../store/graphStore';
+import { useGraphStore } from '../../store/graphStore';
 import { nodeName } from '../../engine/registry';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import type { CoreDoc, Kind } from '../../core/protocol';
@@ -20,10 +20,10 @@ import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
 import { lookAtNode, lookAtSound, unseen } from './listen';
-import { canvasInSight, cardsOnScreen, pebbleCorner } from '../../utils/canvasInSight';
+import { placesOnCanvas } from '../../utils/canvasInSight';
 import { stepBackFor } from '../../utils/stepBack';
 import { planAll, printLevels } from './levels';
-import { KINDS_LEGEND, printKinds, type EditPlace, type PlannedEdit } from './patchText';
+import { KINDS_LEGEND, printKinds, type PlannedEdit } from './patchText';
 import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
 import { chosenInSong, type ChosenInSong } from '../../song/chosen';
 import { heldOf } from './chosen';
@@ -114,22 +114,6 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
     }
 }
 
-/** The canvas as it is now, at the top or inside a group, for what an edit adds to find its place on. */
-export function onCanvas(at?: Position, holder: string | null = null): EditPlace {
-    const { nodes } = useGraphStore.getState();
-    const sizes = cardsOnScreen();
-    const prefix = holder === null ? '' : `${holder}/`;
-    const placeOf = (id: string) => nodes.get(prefix + id)?.position;
-    const sizeOf = (id: string) => sizes.get(prefix + id);
-    const panels = holder === null ? [] : [PANEL_IN, PANEL_OUT].flatMap((id) => {
-        const panel = nodes.get(prefix + id);
-        return panel ? [{ ...panel.position, ...(sizeOf(id) ?? getNodeDimensions(panel)) }] : [];
-    });
-    // What they see is of the level they are at.
-    const view = holder === levelInSight() ? canvasInSight() : undefined;
-    return { at, placeOf, sizeOf, view, kept: [...pebbleCorner(view), ...panels] };
-}
-
 const levelInSight = () => useCanvasNavigationStore.getState().currentViewNodeId;
 
 /** When the patch was last changed from here, and how long what it plays needs to follow, the meters included. */
@@ -164,7 +148,7 @@ const renameNodes = (music: readonly MusicOp[], renamed?: ReadonlyMap<string, st
 async function editPatch(binding: CoreGraphBinding, lines: string, music: readonly MusicOp[], place: ToolPlace): Promise<ToolAnswer & { renamed?: Map<string, string> }> {
     let planned: PlannedEdit | { refused: string } | undefined;
     const answer = await binding.applyEdit((model, claimed) => {
-        planned = planAll(model, binding.session.insides, claimed, lines, (holder) => onCanvas(holder === (place.inside ?? null) ? place.at : undefined, holder));
+        planned = planAll(model, binding.session.insides, claimed, lines, (holder) => placesOnCanvas(holder === (place.inside ?? null) ? place.at : undefined, holder));
         if ('refused' in planned) return null;
         const { renamed, after, lines: ops } = planned;
         const why = music.length ? whyNoMusic(renameNodes(music, renamed), after, model.kinds, place.inSong ?? chosenInSong()) : null;
@@ -179,11 +163,10 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
         return no(answer.unknown ? `The connection to the engine went away, so some of it may be in: look at the patch. ${why}` : `Nothing was changed: ${why}`);
     }
     changedAt = performance.now();
-    const inSight = levelInSight();
-    if (planned.room && planned.touched.every((id) => splitStoreId(id).holder === inSight)) stepBackFor(planned.room);
+    if (planned.room && (planned.roomIn ?? null) === levelInSight()) stepBackFor(planned.room);
     const { renamed } = planned;
     const names = renamed.size ? ` Names that were taken: ${[...renamed].map(([asked, given]) => `${asked} -> ${given}`).join(', ')}.` : '';
-    return { ok: true, text: `Done.${names}${unheard(binding, planned)}${await unseen(binding, planned.touched)}`, touched: planned.touched, changed: true, renamed };
+    return { ok: true, text: `Done.${names}${unheard(binding, planned)}${await unseen(binding, planned.touched, planned.groups)}`, touched: planned.touched, changed: true, renamed };
 }
 
 /** What an agent is told of how things are: the patch, and the music on the timeline in the lines that write it. */

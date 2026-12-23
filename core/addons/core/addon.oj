@@ -16,3 +16,6 @@ kind  ctl.print
 # Put on wires by the compiler.
 kind  audio.mono
 kind  audio.widen
+# Put on cables by the canvas: a sound to a number, notes to a colour.
+kind  audio.level
+kind  note.colour
