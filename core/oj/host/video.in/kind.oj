@@ -1,6 +1,6 @@
 kind video.in
 in  from    value text default=""
-in  live    value default=1 min=0 max=1
-in  side    value default=1280 min=16 max=4096 unit=px
+in  live    value default=1 min=0 max=1 choices=off,on
+in  side    value default=1280 min=16 max=4096 unit=px step=1
 out picture value picture
 out said    value text

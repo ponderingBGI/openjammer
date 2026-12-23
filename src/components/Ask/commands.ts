@@ -4,7 +4,7 @@
  * command; a sentence is an ask.
  */
 
-import { kindActionId } from '../../core/kindActions';
+import { BEGIN_WITH } from '../../core/kindActions';
 import { PASTE } from '../Canvas/canvasVerbs';
 import { queryActions, type Action, type ActionCtx } from '../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../store/paletteLearningStore';
@@ -13,6 +13,10 @@ import { tempoSaid } from './songCommands';
 
 /** How many are shown at once. */
 const MOST = 5;
+
+/** How many that would be fetched first are shown with them, from how many letters on. */
+const MOST_AWAY = 3;
+const AWAY_FROM = 3;
 
 export interface Fitting {
     action: Action;
@@ -43,8 +47,8 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     const winner = learned.prefixWins[said.slice(0, 3).toLowerCase()];
     const tempo = tempoSaid(said);
     if (tempo) return [{ action: tempo, named: true }];
-    return queryActions(ctx, { surface: 'palette' })
-        .filter((action) => !action.disabledReason && (names(said, action.title) || isCalled(said, action) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
+    const all = queryActions(ctx, { surface: 'palette' })
+        .filter((action) => !action.disabledReason && (!action.away || said.length >= AWAY_FROM) && (names(said, action.title) || isCalled(said, action) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
         .map((action) => {
             const key = action.frecencyKey ?? action.id;
             const fits = score(said, `${action.title} ${action.group} ${(action.keywords ?? []).join(' ')}`);
@@ -52,30 +56,32 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
             const called = isCalled(said, action);
             const adds = action.surfaces?.includes('menu');
             // A name beats another name for it, that a habit, a habit what can be added, and that what the app does.
+            // What is not here comes after what is, and only its whole name means it.
+            if (action.away) return { action, named: named === 2, worth: (named === 2 ? 6e5 : named * 1e3 - 1e6) + fits };
             return { action, named: named > 0 || called, worth: named * 1e6 + (called ? 5e5 : 0) + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + fits + learned.scoreFor(key, ctx) };
         })
-        .sort((a, b) => b.worth - a.worth)
-        .slice(0, MOST)
+        .sort((a, b) => b.worth - a.worth);
+    const shown = new Set([...all.filter(({ action }) => !action.away).slice(0, MOST), ...all.filter(({ action }) => action.away).slice(0, MOST_AWAY)]);
+    return all
+        .filter((one) => shown.has(one))
         .map(({ action, named }) => ({ action, named }));
 }
 
-/** What a first patch is made of, offered until the person has habits of their own. */
-const FIRST = ['keys.in', 'audio.poly', 'audio.sampler', 'audio.looper', 'audio.reverb'].map(kindActionId);
-
 /**
  * What can be added before a word is typed: what was copied, then a handful
- * (what the person adds most, then what most begin with), and further down
+ * the person adds most, then what music begins with, and further down
  * everything else, like by like.
  */
 export function firstCommands(ctx: ActionCtx): Fitting[] {
     const { scoreFor } = usePaletteLearningStore.getState();
-    const early = (action: Action) => (FIRST.indexOf(action.id) + FIRST.length + 1) % (FIRST.length + 1);
     const all = queryActions(ctx, { surface: 'menu' })
         .filter((action) => !action.disabledReason && action.id !== PASTE)
         .map((action) => ({ action, habit: scoreFor(action.frecencyKey ?? action.id, ctx) }));
-    const handful = [...all].sort((a, b) => b.habit - a.habit || early(a.action) - early(b.action)).slice(0, MOST);
+    const habits = all.filter(({ habit }) => habit > 0).sort((a, b) => b.habit - a.habit).slice(0, MOST);
+    const begin = BEGIN_WITH.flatMap((id) => all.filter((one) => one.action.id === id && !habits.includes(one)));
+    const first = [...habits, ...begin];
     const paste = queryActions(ctx, { surface: 'menu' }).filter((action) => action.id === PASTE);
-    return [...paste, ...handful.map(({ action }) => action), ...all.filter((one) => !handful.includes(one)).map(({ action }) => action)].map((action) => ({ action, named: false }));
+    return [...paste, ...first.map(({ action }) => action), ...all.filter((one) => !first.includes(one)).map(({ action }) => action)].map((action) => ({ action, named: false }));
 }
 
 /** The command somebody said the name of, however the recogniser spelt it: "Undo." */

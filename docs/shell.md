@@ -25,13 +25,21 @@ touch, and that number is one.
 
 ## A card at rest
 
-`packages/oj-ui/src/components/NodeShell/`, `NodeWrapper.tsx`, `src/components/Canvas/cardRoom.ts`.
+`packages/oj-ui/src/components/NodeShell/`, `NodeWrapper.tsx`, `src/components/Canvas/cardRoom.ts`,
+`src/components/Canvas/stepAside.ts`.
 
-A card shows its name, its face and the sockets in use. One click opens it in place: every socket,
+A card shows its name, its face and the sockets in use, and the one for notes or sound also with
+nothing in it (`restSockets.ts`). One click opens it in place: every socket,
 the rarely turned dials, the numbers. A cable coming near opens the sockets it could land in, and so
 does keyboard focus. One card is open at a time; the canvas slides along so that it stays clear of
 the transport and the dock, steps back for one that is taller than the window, and goes back to
 where it was as it closes.
+
+**It pushes what lies beside it aside** (`stepAside.ts`). Its edge moves the cards it would cover, on
+the side they lie on, and those the ones behind them; as it folds up they come back. That is only on
+screen: the patch has every card where it was, and there is nothing to undo. A card taken by the hand
+from where it was pushed to stays where the hand puts it. While a button is down nothing slides by
+itself (`pressed.ts`), so what was pressed is what gets the click.
 
 **An open card says each input once.** An input the card draws a control for has its socket at that
 control (`Jack`): under a dial, before the name of a row. The list at the top holds the others, such
@@ -42,6 +50,10 @@ is given (`src/components/Nodes/sockets.ts`).
 grey. No hand can turn it: pulled at, it gives a little and springs back (`PortDial.tsx`, `Knob`'s
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
+
+**A control is what it is.** What is on or off is a switch, what chooses shows its choices, what counts
+goes by ones, and only an amount between two ends is a dial ([node-standards.md](node-standards.md)).
+A switch that was flipped leaves the computer's keys to the instrument.
 
 **Its header has the colour of its lane** in the timeline, more of it while either is chosen
 ([timeline.md](timeline.md#a-card-and-its-lane-are-one-thing)).
@@ -111,7 +123,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - **A hand that goes on past the ring moves the canvas**, as it does from the paper.
 - **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
 - **On the paper, the right button asks there**: the field opens under the hand with all that can
-  be added, what was copied first.
+  be added: what was copied, what is added most, then what music begins with (`BEGIN_WITH`,
+  `src/core/kindActions.ts`), from the add-ons too. Tools for who builds nodes are found by name only.
 - The same verbs are found by name in that field, and by voice.
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
   "play", "metronome", "90 bpm", "import". It is done at once, and no AI is asked.
@@ -206,9 +219,12 @@ track that plays only it, and the keyboard goes to the instrument that came in l
 stay. One `Ctrl+Z` brings all of it back.
 
 **What is added plays.** An effect goes behind the card that is chosen, else before the speaker;
-an instrument takes the keyboard and goes to the speaker beside what is there
+an instrument takes the keyboard and goes to the speaker beside what is there. A sequencer plays
+the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
+and the instrument, and a recorder listens beside the speaker
 (`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
-possible it stays loose, and so does a tone, because it would sound by itself.
+possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,
+because it would howl.
 
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie

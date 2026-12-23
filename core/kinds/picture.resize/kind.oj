@@ -1,8 +1,8 @@
 kind picture.resize
 clock job
 in  picture value picture
-in  width   value default=0 min=0 max=4096 unit=px
-in  height  value default=0 min=0 max=4096 unit=px
-in  fit     value text default="contain"
+in  width   value default=0 min=0 max=4096 unit=px step=1
+in  height  value default=0 min=0 max=4096 unit=px step=1
+in  fit     value text default="contain" choices=contain,cover,stretch
 out picture value picture
 out said    value text

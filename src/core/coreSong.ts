@@ -55,7 +55,7 @@ import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { backstage, isSoundTrack, TRACK_KIND } from './backstage';
 import { AUDIO_IN_KIND } from './nodeKeys';
-import { handedOn } from './keyboardInHand';
+import { givenToNew, handedOn } from './keyboardInHand';
 import { cardsAt } from '../utils/canvasInSight';
 import { BELOW, BESIDE, freePlace, type CardBox } from '../utils/spawnPlacement';
 import { showWhole } from '../components/Canvas/showWhole';
@@ -1480,7 +1480,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         if (made.tracks.length) patchEdit(() => {
             const { lines } = trackPatchLines(asItIsNow(), session.patch, askedBefore, names, session.kinds);
             if (!transportNode()) madeHere = true;
-            return voiced.length ? [...lines, ...instrumentLines(patchAfter(session.patch, lines), session.layout, voiced, session.kinds)] : lines;
+            return givenToNew(session, voiced.length ? [...lines, ...instrumentLines(patchAfter(session.patch, lines), session.layout, voiced, session.kinds)] : lines);
         }, (back) => {
             if (voiced.length) showCards(back);
             transportCame(arr);
@@ -1491,7 +1491,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const sounding = tracksWithNewSound(arr, before);
         if (sounding.length) patchEdit(() => soundCardLines(session.patch, session.layout, sounding.map(nodeOf), session.kinds), showCards);
         const noted = tracksWithFirstNotes(arr, before);
-        if (noted.length) patchEdit(() => noted.filter((track) => !trackLeads(session.patch)(nodeOf(track), 'notes')).flatMap((track) => voiceLines(session.patch, nodeOf(track), track, new Set())));
+        if (noted.length) patchEdit(() => givenToNew(session, noted.filter((track) => !trackLeads(session.patch)(nodeOf(track), 'notes')).flatMap((track) => voiceLines(session.patch, nodeOf(track), track, new Set()))));
         if (mixed.length) giveStrips(mixed);
         const node = transportNode();
         if (!node) return;

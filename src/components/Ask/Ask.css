@@ -100,8 +100,6 @@
 }
 
 .ask-field__fitting {
-    /* Five and a half: the half one says there is more. */
-    max-height: 194px;
     padding: 0 8px 8px;
     margin: 0;
     overflow-y: auto;
@@ -123,6 +121,14 @@
 
 .ask-field__fitting small {
     font-size: var(--text-sm);
+    color: var(--text-muted);
+}
+
+/* Not on this computer yet: picked, it is fetched. */
+.ask-field__fitting svg {
+    flex: none;
+    align-self: center;
+    margin-left: auto;
     color: var(--text-muted);
 }
 

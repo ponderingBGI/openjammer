@@ -3,6 +3,7 @@
 //! tests where they say the same thing: a take plays back as it was
 //! played, a layer is not heard twice while it records, layers sum in
 //! step, and undo and clear take away what they say.
+#![allow(clippy::disallowed_methods)] // The held note put in is std's sine.
 
 use std::path::PathBuf;
 
@@ -139,14 +140,22 @@ impl Playing {
     }
 }
 
+/// Frames in which a jump fades: what was heard before still sounds in them.
+const SEAM: usize = 200;
+
 /// Each sample of `got` is that of `want` to within 1e-6, as the old tests
-/// held them.
+/// held them, once the jump it begins with has faded.
 #[track_caller]
 fn same(got: &[f32], want: &[f32], what: &str) {
     assert_eq!(got.len(), want.len(), "{what}");
-    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+    for (i, (g, w)) in got.iter().zip(want).enumerate().skip(SEAM) {
         assert!((g - w).abs() < 1e-6, "{what}: frame {i}: {g} != {w}");
     }
+}
+
+/// Whether nothing sounds, once the jump it begins with has faded.
+fn silent(got: &[f32]) -> bool {
+    got.iter().skip(SEAM).all(|s| *s == 0.0)
 }
 
 /// The sum of two stretches, sample by sample.
@@ -204,7 +213,7 @@ fn a_take_plays_back_as_played_layers_sum_in_step_and_undo_and_clear_take_them_a
     same(p.heard(0.6, 0.7), first, "after undo");
     same(p.heard(0.7, 0.8), first, "after undo again");
     // Clear takes everything away.
-    assert!(p.heard(0.8, 1.0).iter().all(|s| *s == 0.0));
+    assert!(silent(p.heard(0.8, 1.0)));
     assert_eq!(p.value("state"), 0.0);
     assert_eq!(p.value("layers"), 0.0);
     assert_eq!(p.value("loop"), 0.0);
@@ -263,9 +272,45 @@ fn a_first_take_is_as_long_as_it_was_played_and_stop_and_play_stop_and_restart_i
     same(p.heard(0.25, 0.4), take, "the take");
     same(p.heard(0.4, 0.55), take, "the take again");
     // Stopped at 0.6 s, silent until play starts it from its beginning.
-    assert!(p.heard(0.6, 0.7).iter().all(|s| *s == 0.0));
+    assert!(silent(p.heard(0.6, 0.7)));
     same(p.heard(0.7, 0.85), take, "played again");
     assert_eq!(p.value("state"), 3.0);
+}
+
+#[test]
+fn one_pedal_records_closes_lays_over_and_plays_what_was_stopped() {
+    let scratch = Scratch::new("press");
+    let x = noise(RATE);
+    let mut p = Playing::new(
+        &scratch,
+        &patch(
+            "wet=1 dry=0",
+            &[
+                ("press", "t1=0.1 t2=0.2 t3=0.4 t4=0.505"),
+                ("stop", "t1=0.6"),
+            ],
+        ),
+        x.clone(),
+    );
+    p.until(0.15);
+    assert_eq!(p.value("state"), 2.0, "the first press records");
+    p.until(0.3);
+    assert_eq!(p.value("state"), 3.0, "the second closes the loop");
+    let first = &x[at(0.1)..at(0.2)];
+    same(p.heard(0.2, 0.3), first, "the take");
+    p.until(0.45);
+    assert_eq!(p.value("state"), 4.0, "the third lays a layer over it");
+    p.until(0.7);
+    assert_eq!(p.value("layers"), 2.0, "the fourth keeps the layer");
+    let both = sum(first, &x[at(0.4)..at(0.5)]);
+    same(p.heard(0.5, 0.6), &both, "both layers");
+    assert_eq!(p.value("state"), 5.0, "stopped");
+    // The same pedal plays it again, and records nothing over it.
+    p.edit(&patch("wet=1 dry=0", &[("press", "t1=0.8")]));
+    p.until(1.0);
+    assert_eq!(p.value("state"), 3.0);
+    assert_eq!(p.value("layers"), 2.0);
+    same(p.heard(0.8, 0.9), &both, "played again");
 }
 
 #[test]
@@ -285,17 +330,19 @@ fn a_layer_records_from_where_the_loop_is_and_keeps_what_it_has_when_stopped() {
     // The layer started half way round, at 0.35 s, and went once round.
     let mut second = x[at(0.4)..at(0.45)].to_vec();
     second.extend_from_slice(&x[at(0.35)..at(0.4)]);
-    same(
-        p.heard(0.5, 0.6),
-        &sum(first, &second),
-        "a layer from the middle",
-    );
+    let with = sum(first, &second);
+    let (top, middle) = with.split_at(at(0.05));
+    same(p.heard(0.5, 0.55), top, "a layer from the middle");
+    same(p.heard(0.55, 0.6), middle, "a layer from the middle");
     // The third started at the top at 0.6 s and was stopped half way: it
     // holds the first half of the loop.
     let both = sum(first, &second);
     let mut third = x[at(0.6)..at(0.65)].to_vec();
     third.resize(at(0.1), 0.0);
-    same(p.heard(0.7, 0.8), &sum(&both, &third), "half a layer");
+    let with = sum(&both, &third);
+    let (top, middle) = with.split_at(at(0.05));
+    same(p.heard(0.7, 0.75), top, "half a layer");
+    same(p.heard(0.75, 0.8), middle, "half a layer");
     assert_eq!(p.value("layers"), 3.0);
 }
 
@@ -464,7 +511,7 @@ fn a_loop_behind_a_late_path_keeps_to_the_beat_as_heard() {
     assert!(p.heard[..at(0.75) + late].iter().all(|s| s.abs() < 1e-4));
     let take = &x[at(0.25)..at(0.75)];
     let heard = &p.heard[at(0.75) + late..at(1.25) + late];
-    for (i, (h, w)) in heard.iter().zip(take).enumerate() {
+    for (i, (h, w)) in heard.iter().zip(take).enumerate().skip(SEAM) {
         assert!((h - w).abs() < 1e-4, "frame {i}: {h} != {w}");
     }
 }
@@ -539,17 +586,15 @@ fn a_stereo_loop_keeps_both_sides() {
     };
     let rendered = oj::render_hearing(&loaded, 0.5, RATE as u32, Some(&sound)).unwrap();
     assert_eq!(rendered.channels, 2);
-    let take = &x[2 * at(0.1)..2 * at(0.2)];
-    same(
-        &rendered.samples[2 * at(0.2)..2 * at(0.3)],
-        take,
-        "both sides",
-    );
-    same(
-        &rendered.samples[2 * at(0.4)..2 * at(0.5)],
-        take,
-        "and again",
-    );
+    for side in 0..2 {
+        let of = |sound: &[f32], from: f64, to: f64| -> Vec<f32> {
+            let frames = sound[2 * at(from)..2 * at(to)].iter();
+            frames.skip(side).step_by(2).copied().collect()
+        };
+        let take = of(&x, 0.1, 0.2);
+        same(&of(&rendered.samples, 0.2, 0.3), &take, "both sides");
+        same(&of(&rendered.samples, 0.4, 0.5), &take, "and again");
+    }
 }
 
 /// The largest jump from one sample to the next in `heard`: a click is a
@@ -647,6 +692,52 @@ fn a_mute_and_a_pause_fade_and_do_not_click() {
 }
 
 #[test]
+fn a_held_note_does_not_click_where_the_loop_comes_round_or_is_cut() {
+    let scratch = Scratch::new("seam");
+    // A held note that the loop cuts at its peak, where it began near zero.
+    let step = 2.0 * std::f32::consts::PI * 107.0 / RATE as f32;
+    let x: Vec<f32> = (0..2 * RATE).map(|i| (i as f32 * step).sin()).collect();
+    let mut p = Playing::new(
+        &scratch,
+        &patch(
+            "wet=1 dry=0",
+            &[
+                ("record", "t1=0.1 t2=0.45"),
+                ("stop", "t1=0.2023 t2=0.483 t3=1.1"),
+                ("undo", "t1=0.77"),
+                ("play", "t1=1.2"),
+                ("clear", "t1=1.4"),
+            ],
+        ),
+        x,
+    );
+    p.until(1.6);
+    assert_eq!(p.value("state"), 0.0);
+    assert!(p.heard(0.3, 0.4).iter().any(|s| s.abs() > 0.9));
+    // Two notes over each other move by 2 steps a frame, and a jump of at
+    // most 2.5 fades in 4 ms.
+    let jump = largest_jump(p.heard(0.1, 1.6));
+    assert!(jump < 2.0 * step + 2.5 / 192.0, "it jumped by {jump}");
+}
+
+#[test]
+fn a_press_a_little_late_ends_the_layer_and_begins_no_other() {
+    let scratch = Scratch::new("late-press");
+    let cues = "t1=0.1 t2=0.9 t3=1.0 t4=1.85";
+    let text = patch("wet=1 dry=0", &[("press", cues)]);
+    let mut p = Playing::new(&scratch, &text, noise(3 * RATE));
+    p.until(1.7);
+    assert_eq!((p.value("layers"), p.value("state")), (1.0, 4.0));
+    // The layer went once round and ended at 1.8 s, 50 ms before the press.
+    p.until(2.0);
+    assert_eq!((p.value("layers"), p.value("state")), (2.0, 3.0));
+    // The next press is a new layer.
+    p.edit(&patch("wet=1 dry=0", &[("press", "t1=2.05")]));
+    p.until(2.2);
+    assert_eq!(p.value("state"), 4.0);
+}
+
+#[test]
 fn a_pause_holds_the_loop_where_it_is_and_play_goes_on_from_there() {
     let scratch = Scratch::new("pause");
     let x = noise(RATE);
@@ -678,7 +769,8 @@ fn a_pause_holds_the_loop_where_it_is_and_play_goes_on_from_there() {
     let heard = p.heard(0.62, 0.9);
     let behind = (0..loop_frames).find(|d| {
         heard.iter().enumerate().all(|(i, s)| {
-            (s - both[(at(0.62) + i - at(0.2) + loop_frames - d) % loop_frames]).abs() < 1e-6
+            let into = (at(0.62) + i - at(0.2) + loop_frames - d) % loop_frames;
+            into < SEAM || (s - both[into]).abs() < 1e-6
         })
     });
     let held_for = at(0.6) - at(0.435);
@@ -726,6 +818,7 @@ fn a_pause_holds_a_first_take_and_stop_or_record_while_held_act_as_ever() {
         heard[..want.len().min(heard.len())]
             .iter()
             .zip(&want)
+            .skip(SEAM)
             .all(|(h, w)| (h - w).abs() < 1e-6)
     });
     assert!(close, "the take is what was played around the pause");

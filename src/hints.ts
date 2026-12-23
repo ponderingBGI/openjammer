@@ -98,6 +98,17 @@ export const HINTS = {
     speakerAway: { hint: 'Its output is unplugged', explain: 'This node is silent until the device is back. The rest plays on.' },
     speakerLatency: { hint: 'Output delay', explain: 'How much later this output is heard than the patch is made.' },
     aboutKinds: { hint: 'Kinds', explain: 'The building blocks you can add to the canvas.' },
+    loopRecord: { hint: 'Record a loop', explain: 'Press once to begin and once more to close the loop. Then each press adds a layer.' },
+    loopWaiting: { hint: 'Waiting for the beat', explain: 'It begins on the next beat of the song. Press again to call it off.' },
+    loopClose: { hint: 'Close the loop', explain: 'What was played goes round from here.' },
+    loopLayer: { hint: 'Record a layer', explain: 'It goes on top of what plays, once round. Press again to end it sooner.' },
+    loopKeep: { hint: 'Keep it and play on' },
+    loopPlay: { hint: 'Play the loop' },
+    loopStop: { hint: 'Stop the loop' },
+    loopSilent: { hint: 'Silence every layer', explain: 'The loop goes round unheard and stays in time. Press a ring for one layer alone.' },
+    loopHeard: { hint: 'Hear every layer' },
+    loopUndo: { hint: 'Take the last layer away' },
+    loopClear: { hint: 'Hold to clear', explain: 'Every layer goes, and nothing brings them back.' },
     recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
     libraryShared: { hint: 'Shared', explain: 'Its audio is in the shared folder of every project.' },
 
@@ -203,6 +214,9 @@ export const HINTS = {
     photoReplace: { hint: 'Replace', keys: 'Enter', explain: 'Drop, paste or choose another photo.' },
     // A dropped file waiting for the add-on that opens it.
     addonAlways: { hint: 'Never ask again', explain: 'From now on a dropped file brings what it needs by itself.' },
+
+    // The card of a plugin that is not on this computer, and that the app can fetch.
+    pluginGet: { hint: 'Get it', keys: 'Enter', explain: 'A free plugin this song uses. It is downloaded and checked, then the node plays.' },
 
     // ── Export ──────────────────────────────────────────────────────────────
     exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },

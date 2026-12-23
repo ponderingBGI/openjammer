@@ -44,6 +44,8 @@ import { attachSoundInk } from './coreSoundInk';
 import { attachCoreLive } from './coreLiveStore';
 import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
+import { tauriBridge } from './desktopBridge';
+import { fetchPlugin, morePluginActions, offeredPlugins, useMorePlugins } from './morePlugins';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
@@ -59,7 +61,7 @@ import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
-import { playsAtOnce } from './playsAtOnce';
+import { firstSets, playsAtOnce } from './playsAtOnce';
 import { instrumentActions } from './kindWords';
 import { corePortName } from './nodeKeys';
 import {
@@ -368,6 +370,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const viewed = (): string | null => useCanvasNavigationStore.getState().currentViewNodeId;
     const original = Object.fromEntries(REPLACED.map((key) => [key, store.getState()[key]])) as unknown as Replaced;
     const registered: Array<() => void> = [];
+    const app = inWebCore() ? null : tauriBridge();
     const noticeListeners = new Set<(notice: CoreNotice) => void>();
     const queue: Item[] = [];
     /** Names claimed by edits on their way, per level. */
@@ -489,6 +492,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (session.kinds.has('audio.voice')) registered.push(registerAll(instrumentActions((kind, sets, ctx) => void addAndChoose(kind, ctx, sets))));
         registered.push(registerAll(groupActions()));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
+        if (app) registered.push(registerAll(morePluginActions(useMorePlugins.getState().offered, session.kinds.values(), (plugin, ctx) => void fetchPlugin(binding, plugin, app, ctx))));
     };
     /** An empty node, and grouping what is chosen and taking it apart. */
     const groupActions = () => [
@@ -594,7 +598,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const level = joined ? null : scope(holder);
         const size = level && nodeSize(level.model, kind);
         const place = size ? placeInSight(size, holder, ctx?.point) : ctx?.point;
-        const id = joined ?? await binding.addKind(kind, place, sets);
+        const id = joined ?? await binding.addKind(kind, place, sets ?? firstSets(kind));
         if (!joined && id && size && place) stepBackFor({ ...place, ...size });
         if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
     };
@@ -1115,8 +1119,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      */
     const keepPlaces = (level: Scope, lines: string[]): string[] => {
         if (!lines.some((line) => /^(layout node|wire|unwire|del) /.test(line))) return lines;
-        const gone = new Set(lines.flatMap((line) => (line.startsWith('del ') ? [line.slice(4)] : [])));
-        const kept = moveLines(level.model, overlayOf(levelOf(level)), new Map()).filter((line) => !gone.has(line.split(' ', 3)[2]!));
+        // Those that go need none, and some edits place what they move themselves.
+        const settled = new Set(lines.flatMap((line) => /^(?:del|layout node) (\S+)/.exec(line)?.[1] ?? []));
+        const kept = moveLines(level.model, overlayOf(levelOf(level)), new Map()).filter((line) => !settled.has(line.split(' ', 3)[2]!));
         return [...kept, ...lines];
     };
 
@@ -1466,6 +1471,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         registerKinds();
         schedule();
     }
+    if (app) void offeredPlugins(app).then((said) => {
+        if (detached) return;
+        useMorePlugins.setState({ offered: said });
+        registerKinds();
+    });
 
     const hub = new CoreValueHub(session);
     const binding: CoreGraphBinding = {
@@ -1708,7 +1718,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 enqueue({
                     build: () => {
                         nowhere = undefined;
-                        if (holder === null) return build(model(), reserved) ?? [];
                         const level = scope(holder);
                         // The group it was asked in is gone (deleted, ungrouped): refused, not a success that did nothing.
                         if (!level) {

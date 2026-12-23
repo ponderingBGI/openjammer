@@ -34,8 +34,8 @@ use oj_wire::{kind as wire, Event as WireEvent, Region, Shape};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 /// The plugin formats a kind can stand for, by the slug that starts its id.
@@ -1570,6 +1570,34 @@ enum Asked {
     Told,
 }
 
+/// Why a host is taken to be gone that does not say so itself.
+const SILENT: &str = "its plugin host stopped answering";
+
+/// The hosts of plugins that a patch is about to need, started before the
+/// sound is touched: starting a program takes milliseconds.
+pub struct Ahead(HashMap<PathBuf, Process>);
+
+/// Start a host for each of these plugin files. One that does not start is
+/// left out: opening the plugin tries again, and says why.
+pub fn start_ahead(files: impl IntoIterator<Item = PathBuf>) -> Ahead {
+    let start = |file: PathBuf| {
+        if crate::native_code_held_back() {
+            return None;
+        }
+        let allowed = match crate::trust::mode().ok()? {
+            crate::trust::Mode::Open => true,
+            crate::trust::Mode::Cautious => granted(&file).ok()?,
+            crate::trust::Mode::Locked => false,
+        };
+        if !allowed {
+            return None;
+        }
+        let process = Process::start(&host_program().ok()?, &file, must_confine().ok()?).ok()?;
+        Some((file, process))
+    };
+    Ahead(files.into_iter().filter_map(start).collect())
+}
+
 /// One `oj-plughost serve` process, for the plugins of one file.
 struct Process {
     child: Child,
@@ -1583,7 +1611,10 @@ struct Process {
     /// The folder of its regions, which it may write when it is confined,
     /// beside the plugin's home. It goes when the process does.
     dir: PathBuf,
-    stdin: Option<ChildStdin>,
+    /// What is said to the host goes through here to a thread that writes
+    /// it: a state can be megabytes, and the sound does not wait until the
+    /// host has read them.
+    said: Option<Sender<Vec<u8>>>,
     answers: Receiver<Answer>,
     /// What the host says of its own accord, between answers: what a
     /// plugin's editor did.
@@ -1634,7 +1665,21 @@ impl Process {
                 ));
             }
         };
-        let stdin = child.stdin.take();
+        let mut stdin = child.stdin.take().expect("piped");
+        let (said, to_say) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            // The pipe closes when nothing more will be said, or when the
+            // host reads no more.
+            for words in to_say {
+                if stdin
+                    .write_all(&words)
+                    .and_then(|()| stdin.flush())
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
         let stdout = child.stdout.take().expect("piped");
         let (tx, answers) = std::sync::mpsc::channel();
         let (tell, told) = std::sync::mpsc::channel();
@@ -1684,19 +1729,19 @@ impl Process {
             heard: Instant::now(),
             came: Vec::new(),
             dir,
-            stdin,
+            said: Some(said),
             answers,
             told,
         })
     }
 
-    /// Say something to the host.
+    /// Say something to the host, and go on.
     fn say(&mut self, said: &[u8]) -> Result<(), String> {
-        let stdin = self.stdin.as_mut().ok_or("the plugin host has ended")?;
-        stdin
-            .write_all(said)
-            .and_then(|()| stdin.flush())
-            .map_err(|_| self.why_gone())
+        let say = self.said.as_ref().ok_or("the plugin host has ended")?;
+        match say.send(said.to_vec()) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(self.gone().unwrap_or_else(|| SILENT.to_string())),
+        }
     }
 
     /// Ask something and go on: its answer is taken by [`Process::came`].
@@ -1773,7 +1818,7 @@ impl Process {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        "its plugin host stopped answering".to_string()
+        SILENT.to_string()
     }
 
     /// Whether it has ended, and why.
@@ -1791,10 +1836,19 @@ impl Process {
     }
 
     fn end(&mut self) {
-        self.stdin = None;
+        self.said = None;
         let _ = self.child.kill();
         let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// End a host. While a patch plays, a thread waits for it to go and clears
+/// up after it.
+fn let_end(mut process: Process, live: bool) {
+    let _ = process.child.kill();
+    if live {
+        std::thread::spawn(move || drop(process));
     }
 }
 
@@ -1970,6 +2024,8 @@ pub struct Hosts {
     /// is taken to hang and its host is ended.
     pub stall: Duration,
     processes: HashMap<PathBuf, Process>,
+    /// Hosts started for a swap that is about to come.
+    ahead: HashMap<PathBuf, Process>,
     /// The hosts no node plays in any more, whose last plugins are going, and
     /// since when.
     leaving: Vec<(Process, Instant)>,
@@ -2016,6 +2072,7 @@ impl Hosts {
             deadline,
             stall,
             processes: HashMap::new(),
+            ahead: HashMap::new(),
             leaving: Vec::new(),
             nodes: HashMap::new(),
             next: 1,
@@ -2180,9 +2237,29 @@ impl Hosts {
         for file in idle {
             // It ends once its last plugins have gone.
             let process = self.processes.remove(&file).expect("listed");
-            if !process.asked.is_empty() {
-                self.leaving.push((process, Instant::now()));
+            match process.asked.is_empty() {
+                true => let_end(process, self.live),
+                false => self.leaving.push((process, Instant::now())),
             }
+        }
+    }
+
+    /// Whether this plugin file has a host, or a node that lost it: such a
+    /// node starts again only when it is asked to.
+    pub fn knows(&self, file: &Path) -> bool {
+        self.processes.contains_key(file)
+            || (self.nodes.values()).any(|n| n.plugin.file.as_deref() == Some(file))
+    }
+
+    /// Take the hosts started for the swap that comes now.
+    pub fn take_ahead(&mut self, ahead: Ahead) {
+        self.ahead = ahead.0;
+    }
+
+    /// Let go of those the swap did not need.
+    pub fn drop_ahead(&mut self) {
+        for (_, process) in std::mem::take(&mut self.ahead) {
+            let_end(process, self.live);
         }
     }
 
@@ -2235,7 +2312,6 @@ impl Hosts {
         if crate::native_code_held_back() {
             return Err(format!("its plugin is {}", crate::HELD_BACK_WHY));
         }
-        let program = host_program()?;
         let n = self.nodes.get_mut(node).ok_or("no such node")?;
         let file = n.plugin.file.clone().ok_or("missing")?;
         let shape = Shape {
@@ -2253,9 +2329,13 @@ impl Hosts {
             // Only the open trust mode runs a plugin host that is not
             // confined, and only when the system cannot confine it or the
             // person said so.
-            let must = must_confine()?;
-            self.processes
-                .insert(file.clone(), Process::start(&program, &file, must)?);
+            let process = match self.ahead.remove(&file) {
+                Some(process) => process,
+                None => Process::start(&host_program()?, &file, must_confine()?)?,
+            };
+            if let Some(gone) = self.processes.insert(file.clone(), process) {
+                let_end(gone, self.live);
+            }
         }
         let process = self.processes.get_mut(&file).expect("just put there");
         let path = process.region(instance);
@@ -2650,10 +2730,13 @@ impl Hosts {
                 }
             }
         }
-        self.leaving.retain_mut(|(process, since)| {
+        for (mut process, since) in std::mem::take(&mut self.leaving) {
             process.hear();
-            !process.asked.is_empty() && since.elapsed() < LEAVES
-        });
+            match !process.asked.is_empty() && since.elapsed() < LEAVES {
+                true => self.leaving.push((process, since)),
+                false => let_end(process, self.live),
+            }
+        }
         states
     }
 
@@ -2689,8 +2772,8 @@ impl Hosts {
             ));
         }
         self.fallen.remove(&file);
-        if let Some(mut process) = self.processes.remove(&file) {
-            process.end();
+        if let Some(process) = self.processes.remove(&file) {
+            let_end(process, self.live);
         }
         for n in self.nodes.values_mut() {
             if n.plugin.file.as_ref() == Some(&file) {
@@ -2704,8 +2787,8 @@ impl Hosts {
     /// Start every plugin host anew, as [`Hosts::restart`] does for one:
     /// the nodes open again on [`Hosts::start`], at the rate given there.
     pub fn restart_all(&mut self) {
-        for (_, mut process) in self.processes.drain() {
-            process.end();
+        for (_, process) in self.processes.drain() {
+            let_end(process, self.live);
         }
         for n in self.nodes.values_mut() {
             if n.plugin.file.is_some() && n.status != Status::Held {
@@ -2764,8 +2847,8 @@ impl Hosts {
 
     /// Stop every node of a file's host, saying why once for each.
     fn stop_file(&mut self, file: &Path, why: &str) {
-        if let Some(mut process) = self.processes.remove(file) {
-            process.end();
+        if let Some(process) = self.processes.remove(file) {
+            let_end(process, self.live);
         }
         let mut stopped: Vec<(String, String)> = Vec::new();
         for (node, n) in self.nodes.iter_mut() {
@@ -2795,22 +2878,32 @@ impl Hosts {
         self.stopped.extend(stopped);
     }
 
-    /// Start the hosts again that ended a while ago, with the states and the
-    /// values the patch gives their nodes.
-    pub fn rise(&mut self) {
+    /// The plugin files whose hosts ended a while ago and are to start again.
+    pub fn due(&self) -> Vec<PathBuf> {
         let now = Instant::now();
-        for (file, fallen) in &mut self.fallen {
-            if !fallen.waits || now < fallen.rises {
-                continue;
-            }
+        (self.fallen.iter())
+            .filter(|(_, fallen)| fallen.waits && now >= fallen.rises)
+            .map(|(file, _)| file.clone())
+            .collect()
+    }
+
+    /// Start the hosts that are due again, with the states and the values the
+    /// patch gives their nodes. `ahead` are the programs started for them;
+    /// the patch plays on while the plugins open.
+    pub fn rise(&mut self, ahead: Ahead, sample_rate: f32) {
+        self.ahead = ahead.0;
+        for file in self.due() {
+            let fallen = self.fallen.get_mut(&file).expect("it is due");
             fallen.waits = false;
             for n in self.nodes.values_mut() {
-                if n.plugin.file.as_ref() == Some(file) && matches!(n.status, Status::Stopped(_)) {
+                if n.plugin.file.as_ref() == Some(&file) && matches!(n.status, Status::Stopped(_)) {
                     n.status = Status::Fresh;
                     n.region = None;
                 }
             }
         }
+        self.start(sample_rate, false);
+        self.drop_ahead();
     }
 
     fn stop_node(&mut self, node: &str, why: String) {
