@@ -1973,6 +1973,56 @@ fn a_preset_picked_in_a_plugin_is_kept_by_itself_and_costs_no_block() {
 }
 
 #[test]
+fn a_preset_is_kept_in_its_turn_and_never_over_what_came_after_it() {
+    let s = Scratch::new("preset-turns");
+    s.scan();
+    let patch = preset_patch(&s);
+    let own = s.write("own.state", "ojtest1 value=1 shape=0 played=0");
+    let (ok, said) = s.oj(&["blob", "add", &patch, &own, "p.state"]);
+    assert!(ok, "{said}");
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let own = text.lines().find(|l| l.contains("p.state blob:")).unwrap();
+    let own = own.trim_start_matches("set ").to_string();
+    let served = Serving::start_with(
+        &s,
+        &patch,
+        &["--latency", "300"],
+        &[("OJ_PLUGIN_DEADLINE_MS", "200")],
+    );
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    let patience = Duration::from_secs(20);
+    served.tell(&["editor-open", "p"]);
+    listener.until("op set p.gain 0.25", patience);
+    // Someone else has the patch's turn when the state is to be named: it
+    // is named later, and the sound has not waited.
+    let underruns = || count(&served.tell(&["audio"]), "underruns");
+    let before = underruns();
+    let turn = oj::turn(Path::new(&patch)).unwrap();
+    let heard = listener.during(Duration::from_millis(2500));
+    assert!(!heard.iter().any(|l| l.starts_with("op ")), "{heard:#?}");
+    assert_eq!(underruns(), before);
+    drop(turn);
+    listener.until("op set p.state blob:", patience);
+
+    // The same preset once more, after the patch moved its value: the value
+    // is the preset's again, though it is what the plugin last told.
+    served.tell(&["editor-close", "p"]);
+    served.tell(&["set", "p.gain", "0.5"]);
+    listener.during(Duration::from_millis(1500));
+    served.tell(&["editor-open", "p"]);
+    listener.until("op set p.gain 0.25", patience);
+    // The plugin is saying its state when the patch gives it another: that
+    // one stays.
+    std::thread::sleep(Duration::from_millis(1300));
+    let said = served.tell(&["set", &own]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    listener.during(Duration::from_millis(2500));
+    let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
+    assert_eq!(state, "ojtest1 value=1 shape=0 played=0");
+}
+
+#[test]
 fn a_plugin_is_kept_when_the_engine_ends_and_only_what_stayed_is() {
     let s = Scratch::new("preset-stop");
     s.scan();
@@ -2078,7 +2128,7 @@ fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
         "node osc audio.sine\nnode w wrap\nnode out audio.out\n\
          wire osc.audio -> w.audio\nwire w.audio -> out.audio\n",
     );
-    let served = Serving::start(&s, &patch, &[]);
+    let mut served = Serving::start(&s, &patch, &[]);
     served.wait_for("plugins", "running", Duration::from_secs(20));
     let listener = Listener::join(&patch);
     let said = served.tell(&["editor-open", "w/p"]);
@@ -2100,8 +2150,18 @@ fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
         state.starts_with("ojtest1 value=0.25 shape=1 played=0 given=0 "),
         "{state}"
     );
+    // What it holds next takes the place of that once the engine ends.
+    served.tell(&["inside", "wrap", "set", "p.gain", "0.5"]);
+    std::thread::sleep(Duration::from_millis(200));
+    served.tell(&["editor-close", "w/p"]);
+    listener.until(word, Duration::from_secs(20));
+    assert_eq!(stored(&patch).len(), 2);
+    served.stop();
+    assert_eq!(stored(&patch).len(), 1);
+    let inner = std::fs::read_to_string(s.0.join("kinds/wrap/patch.oj")).unwrap();
+    let state = named_state(&patch, &inner);
+    assert!(state.starts_with("ojtest1 value=0.5 "), "{state}");
     // The bytes are the patch's to keep, though only the kind names them.
-    drop(served);
     let (ok, said) = s.oj(&["blob", "gc", &patch]);
     assert!(ok && said.contains("0 file(s) removed"), "{said}");
 }

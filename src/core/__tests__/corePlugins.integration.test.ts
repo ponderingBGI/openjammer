@@ -83,9 +83,11 @@ describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
         useCoreRuntime.setState({ binding: null, status: 'idle' });
         session?.close();
         // As it ends it keeps what the plugins hold, beside the patch.
-        const ended = engine && new Promise((resolve) => engine!.once('exit', resolve));
-        engine?.kill();
-        await ended;
+        if (engine && engine.exitCode === null && engine.signalCode === null) {
+            const ended = new Promise((resolve) => engine!.once('exit', resolve));
+            engine.kill();
+            await ended;
+        }
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

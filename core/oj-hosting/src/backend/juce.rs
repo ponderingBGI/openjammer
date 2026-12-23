@@ -468,8 +468,8 @@ impl MainSide for Arc<Loaded> {
         unsafe { ojhost_editor_was_closed(self.0) != 0 }
     }
 
-    fn save_state(&self) -> Vec<u8> {
-        self.state()
+    fn save_state(&self) -> Result<Vec<u8>, String> {
+        Ok(self.state())
     }
 
     fn take_state_changed(&self) -> bool {

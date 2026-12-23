@@ -648,7 +648,7 @@ fn open_from_entry(
         param_ids: param_ids.clone(),
         last: std::cell::RefCell::default(),
     });
-    instance.last.replace(instance.values());
+    instance.last.replace(instance.values_now());
     Ok(Box::new(ClapBackend {
         processor: None,
         stopped: None,
@@ -758,25 +758,25 @@ impl MainThread {
 
     /// The plugin's state, by the `[main-thread]` save of CLAP's state
     /// extension, which a plugin allows while its blocks run. Empty when it
-    /// has none to give, or could not give it.
-    fn state(&self) -> Vec<u8> {
+    /// has none to give.
+    fn state(&self) -> Result<Vec<u8>, String> {
         use clack_extensions::state::PluginState;
         let mut guard = self.borrow_mut();
         let Some(inst) = guard.as_mut() else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let Some(state) = inst.plugin_shared_handle().get_extension::<PluginState>() else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let mut buf = Vec::new();
         match state.save(&inst.plugin_handle(), &mut buf) {
-            Ok(()) => buf,
-            Err(_) => Vec::new(),
+            Ok(()) => Ok(buf),
+            Err(_) => Err("the plugin could not say its state".to_string()),
         }
     }
 
     /// The value the plugin has now for each of its parameters.
-    fn values(&self) -> Vec<Option<f64>> {
+    fn values_now(&self) -> Vec<Option<f64>> {
         use clack_extensions::params::PluginParams;
         let mut guard = self.borrow_mut();
         let Some(inst) = guard.as_mut() else {
@@ -920,17 +920,17 @@ impl MainSide for Arc<MainThread> {
         self.signals.state_changed.swap(false, Ordering::AcqRel)
     }
 
-    fn take_changed_values(&self) -> Vec<(u32, f64)> {
-        if !self.signals.values_changed.swap(false, Ordering::AcqRel) {
-            return Vec::new();
-        }
-        let now = self.values();
-        let was = self.last.replace(now);
+    fn take_values_changed(&self) -> bool {
+        self.signals.values_changed.swap(false, Ordering::AcqRel)
+    }
+
+    fn values(&self) -> Vec<(u32, f64, bool)> {
+        let was = self.last.replace(self.values_now());
         let last = self.last.borrow();
         (self.param_ids.iter().zip(last.iter()).enumerate())
             .filter_map(|(k, (id, now))| {
                 let now = (*now)?;
-                (was.get(k) != Some(&Some(now))).then_some((id.get(), now))
+                Some((id.get(), now, was.get(k) != Some(&Some(now))))
             })
             .collect()
     }
@@ -940,7 +940,7 @@ impl MainSide for Arc<MainThread> {
         self.signals.flush.swap(false, Ordering::AcqRel)
     }
 
-    fn save_state(&self) -> Vec<u8> {
+    fn save_state(&self) -> Result<Vec<u8>, String> {
         self.state()
     }
 }
@@ -1407,7 +1407,7 @@ impl HostedBackend for ClapBackend {
     }
 
     fn save_state(&self) -> Vec<u8> {
-        self.instance.state()
+        self.instance.state().unwrap_or_default()
     }
 
     fn restore_state(&mut self, blob: &[u8]) {
@@ -1435,7 +1435,7 @@ impl HostedBackend for ClapBackend {
         let taken = state.load(&inst.plugin_handle(), &mut reader).is_ok();
         drop(guard);
         // What the plugin says of the state it was given is not news.
-        self.instance.last.replace(self.instance.values());
+        self.instance.last.replace(self.instance.values_now());
         self.signals.values_changed.store(false, Ordering::Release);
         self.signals.state_changed.store(false, Ordering::Release);
         taken

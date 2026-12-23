@@ -39,7 +39,7 @@
 //! | `gesture <n> begin\|end <index>` | a person took hold of a control in the editor, or let go |
 //! | `editor <n> open\|closed` | the editor's window is open now, or closed: asked for, or by the person |
 //! | `editor <n> failed <reason>` | the editor did not open |
-//! | `value <n> <index> <value>` | the plugin set a parameter itself with no change told, as when it loads a preset |
+//! | `value <n> <index> <value> new\|same` | the plugin set its parameters itself with no change told, as when it loads a preset: what each is now, and whether that is new since they were last told, or since it was given a state |
 //! | `changed <n>` | the plugin said its state changed: a preset, a sample |
 //!
 //! The main thread waits on requests, on the timers and descriptors that a
@@ -331,10 +331,12 @@ fn run(
             plugin.process(&in_refs[..n_ins], &mut out_refs[..n_outs], frames);
         }
         plugin.drain_param_gestures(&mut gestures);
-        drop(plugin);
+        // Before the plugin is let go of: whoever holds it next knows that
+        // everything this block did has been said.
         if !gestures.is_empty() {
             let _ = did.send((n, std::mem::replace(&mut gestures, Vec::with_capacity(256))));
         }
+        drop(plugin);
         for (channel, buffer) in outs.iter().enumerate() {
             region.write_out(channel, &buffer[..frames]);
         }
@@ -513,7 +515,10 @@ fn answer(
             }
         }
         ["state-get", n] => match instances.get(&number(n)) {
-            Some(instance) => state_answer(n, &instance.main.save_state()),
+            Some(instance) => match instance.main.save_state() {
+                Ok(state) => state_answer(n, &state),
+                Err(why) => format!("failed\t{n}\t{}\n", field(&why)).into_bytes(),
+            },
             None => format!("failed\t{n}\tno such instance\n").into_bytes(),
         },
         ["editor-open", n, title] => match instances.get(&number(n)) {
@@ -570,7 +575,7 @@ fn state_answer(n: &str, bytes: &[u8]) -> Vec<u8> {
 fn main_thread_work(instances: &mut HashMap<u32, Instance>, done: &Receiver<Did>) -> Vec<u8> {
     let mut said = String::new();
     let now = Instant::now();
-    for (n, instance) in instances.iter_mut() {
+    for instance in instances.values_mut() {
         let main = &instance.main;
         if main.idle() {
             let mut plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
@@ -605,19 +610,15 @@ fn main_thread_work(instances: &mut HashMap<u32, Instance>, done: &Receiver<Did>
         for (fd, flags) in ready(&fds) {
             main.on_fd(fd, flags);
         }
-        for (id, value) in main.take_changed_values() {
-            let Some(at) = instance.ids.iter().position(|known| *known == id) else {
-                continue;
-            };
-            if value.is_finite() {
-                said.push_str(&format!("value\t{n}\t{at}\t{value}\n"));
-            }
-        }
-        if main.take_state_changed() {
-            said.push_str(&format!("changed\t{n}\n"));
-        }
-        if main.editor_was_closed() {
-            said.push_str(&format!("editor\t{n}\tclosed\n"));
+    }
+    // A preset sets its values between two blocks or while one runs. The
+    // block that runs may have moved a control before that, which must not
+    // be told after the preset's values: it is waited for, and told first.
+    let mut preset = Vec::new();
+    for (n, instance) in instances.iter() {
+        if instance.main.take_values_changed() {
+            drop(instance.plugin.lock());
+            preset.push(*n);
         }
     }
     while let Ok((n, gestures)) = done.try_recv() {
@@ -642,6 +643,26 @@ fn main_thread_work(instances: &mut HashMap<u32, Instance>, done: &Receiver<Did>
                     }
                 }
             }
+        }
+    }
+    for n in preset {
+        let instance = &instances[&n];
+        for (id, value, new) in instance.main.values() {
+            let Some(at) = instance.ids.iter().position(|known| *known == id) else {
+                continue;
+            };
+            if value.is_finite() {
+                let new = if new { "new" } else { "same" };
+                said.push_str(&format!("value\t{n}\t{at}\t{value}\t{new}\n"));
+            }
+        }
+    }
+    for (n, instance) in instances.iter() {
+        if instance.main.take_state_changed() {
+            said.push_str(&format!("changed\t{n}\n"));
+        }
+        if instance.main.editor_was_closed() {
+            said.push_str(&format!("editor\t{n}\tclosed\n"));
         }
     }
     said.into_bytes()

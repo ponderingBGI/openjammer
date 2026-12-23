@@ -21,6 +21,15 @@ const SETTLES: Duration = Duration::from_secs(1);
 /// A plugin that is never still, or a person who is not, is kept this often.
 const AT_MOST: Duration = Duration::from_secs(10);
 
+/// What a plugin had been given when its state was asked for: the state the
+/// patch named, and how many it was given. A state that was asked for before
+/// another was named or given is an older one, and is not kept.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Given {
+    pub named: Option<[u8; 32]>,
+    pub gives: u64,
+}
+
 /// The plugins whose state may not be what the patch names.
 #[derive(Debug, Default)]
 pub(crate) struct Unkept {
@@ -38,8 +47,9 @@ struct Changing {
     /// It is asked at once, whether it said that it changed or not: some
     /// plugins do not say.
     now: bool,
-    /// The instance whose state was asked for and is not kept yet.
-    asked: Option<u32>,
+    /// The instance whose state was asked for and is not kept yet, and what
+    /// it had been given then.
+    asked: Option<(u32, Given)>,
 }
 
 impl Changing {
@@ -100,13 +110,19 @@ impl Unkept {
         self.nodes.values_mut().for_each(|n| n.now = true);
     }
 
-    /// Let go of the nodes whose plugin does not run any more, and of asks
-    /// that a plugin started anew will never answer. `running` gives the
-    /// instance of a node.
-    pub fn follow(&mut self, running: impl Fn(&str) -> Option<u32>) {
+    /// Let go of the nodes whose plugin does not run any more, of asks that
+    /// a plugin started anew will never answer, and of changes that a state
+    /// given since has undone. `running` gives the instance of a node, and
+    /// when it was last given a state.
+    pub fn follow(&mut self, running: impl Fn(&str) -> Option<(u32, Option<Instant>)>) {
         self.nodes.retain(|node, n| {
-            let instance = running(node);
-            if n.asked.is_some() && n.asked != instance {
+            let (instance, given) = running(node).unzip();
+            if let (Some((_, last)), Some(given)) = (n.changed, given.flatten()) {
+                if last < given {
+                    n.changed = None;
+                }
+            }
+            if n.asked.is_some() && n.asked.map(|(i, _)| i) != instance {
                 n.asked = None;
             }
             instance.is_some() && !n.done()
@@ -129,20 +145,20 @@ impl Unkept {
 
     /// A node's instance was asked. What changes from here on is a change
     /// after it.
-    pub fn asked(&mut self, node: &str, instance: u32) {
+    pub fn asked(&mut self, node: &str, instance: u32, given: Given) {
         if let Some(n) = self.nodes.get_mut(node) {
-            n.asked = Some(instance);
+            n.asked = Some((instance, given));
             n.changed = None;
             n.now = false;
         }
     }
 
-    /// The node whose instance was asked.
-    pub fn node_of(&self, instance: u32) -> Option<String> {
-        let mut nodes = self.nodes.iter();
-        nodes
-            .find(|(_, n)| n.asked == Some(instance))
-            .map(|(node, _)| node.clone())
+    /// The node whose instance was asked, and what it had been given then.
+    pub fn node_of(&self, instance: u32) -> Option<(String, Given)> {
+        self.nodes.iter().find_map(|(node, n)| match n.asked {
+            Some((asked, given)) if asked == instance => Some((node.clone(), given)),
+            _ => None,
+        })
     }
 
     /// What was asked of a node is kept, or cannot be.
@@ -241,13 +257,13 @@ mod tests {
         unkept.changed("synth", at(500));
         assert!(unkept.due(at(1400)).is_empty());
         assert_eq!(unkept.due(at(1500)), ["synth"]);
-        unkept.asked("synth", 7);
+        unkept.asked("synth", 7, Given::default());
         assert!(unkept.due(at(9000)).is_empty(), "asked once");
         // A change after it was asked is kept too.
         unkept.changed("synth", at(1600));
         unkept.answered("synth");
         assert_eq!(unkept.due(at(2600)), ["synth"]);
-        unkept.asked("synth", 7);
+        unkept.asked("synth", 7, Given::default());
         unkept.answered("synth");
 
         for tenth in 0..99 {
@@ -265,8 +281,8 @@ mod tests {
         unkept.opened("synth");
         unkept.closed("synth");
         assert_eq!(unkept.due(now), ["synth"]);
-        unkept.asked("synth", 3);
-        assert_eq!(unkept.node_of(3).as_deref(), Some("synth"));
+        unkept.asked("synth", 3, Given::default());
+        assert_eq!(unkept.node_of(3).unwrap().0, "synth");
         assert_eq!(unkept.waiting(), ["synth"]);
         unkept.answered("synth");
         assert!(unkept.nodes.is_empty());
@@ -277,10 +293,18 @@ mod tests {
         let mut unkept = Unkept::default();
         unkept.opened("synth");
         unkept.closed("synth");
-        unkept.asked("synth", 3);
-        unkept.follow(|_| Some(4));
+        unkept.asked("synth", 3, Given::default());
+        unkept.follow(|_| Some((4, None)));
         assert!(unkept.nodes.is_empty());
         unkept.opened("synth");
+        // A state given after a change took its place; one given before it
+        // did not.
+        let now = Instant::now();
+        unkept.changed("synth", now);
+        unkept.follow(|_| Some((4, now.checked_sub(SETTLES))));
+        assert_eq!(unkept.due(now + SETTLES), ["synth"]);
+        unkept.follow(|_| Some((4, Some(now + SETTLES))));
+        assert!(unkept.due(now + AT_MOST).is_empty());
         unkept.follow(|_| None);
         assert!(unkept.nodes.is_empty());
     }

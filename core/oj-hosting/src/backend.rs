@@ -89,9 +89,10 @@ pub trait MainSide {
         false
     }
 
-    /// The plugin's state, as [`HostedBackend::save_state`].
-    fn save_state(&self) -> Vec<u8> {
-        Vec::new()
+    /// The plugin's state, as [`HostedBackend::save_state`]: empty when it
+    /// has none, and why when it could not give the one it has.
+    fn save_state(&self) -> Result<Vec<u8>, String> {
+        Ok(Vec::new())
     }
 
     /// Whether the plugin said since this was last asked that its state
@@ -101,9 +102,15 @@ pub trait MainSide {
         false
     }
 
-    /// The parameters whose values the plugin set itself and only said that
-    /// they changed, with no event for each: their ids and values now.
-    fn take_changed_values(&self) -> Vec<(u32, f64)> {
+    /// Whether the plugin said since this was last asked that it set its
+    /// parameters itself, with no event for each.
+    fn take_values_changed(&self) -> bool {
+        false
+    }
+
+    /// Each parameter's id and value now, and whether the value is another
+    /// than when this was last asked, or the plugin was last given a state.
+    fn values(&self) -> Vec<(u32, f64, bool)> {
         Vec::new()
     }
 }

@@ -1003,6 +1003,9 @@ struct Service {
     /// keeps it, and why that failed last, by node.
     unkept: crate::states::Unkept,
     keeper: Option<crate::states::Keeper>,
+    /// States beside the patch that it does not name yet, since someone else
+    /// had its turn.
+    unnamed: Vec<crate::states::Kept>,
     unkept_said: HashMap<String, String>,
     /// What the editors gave the parameters of nodes inside groups, not set
     /// there yet, and when each node was last given one.
@@ -1548,6 +1551,7 @@ pub fn serve(
         learning: Default::default(),
         unkept: Default::default(),
         keeper: None,
+        unnamed: Vec::new(),
         unkept_said: HashMap::new(),
         inner_values: HashMap::new(),
         states_made: BTreeSet::new(),
@@ -1681,6 +1685,7 @@ pub fn serve(
         let patience = Instant::now() + ROUTES_PATIENCE;
         while !thread.is_finished() && Instant::now() < patience {
             std::thread::sleep(Duration::from_millis(1));
+            service.keep_states();
         }
     }
     // A render under way is cancelled, and waited for a while, so that the
@@ -1690,6 +1695,7 @@ pub fn serve(
         let patience = Instant::now() + Duration::from_secs(5);
         while !rendering.thread.is_finished() && Instant::now() < patience {
             std::thread::sleep(Duration::from_millis(5));
+            service.keep_states();
         }
     }
     // A take being recorded when the service stops ends there, and goes
@@ -1725,7 +1731,8 @@ pub fn serve(
     if let Some(input) = &mut service.input {
         let _ = input.stop();
     }
-    service.wait_for_states(states_by, false);
+    let late = service.wait_for_states(states_by, false);
+    service.say_unkept(late);
     service.drop_states();
     // Takes that ended and are still being made are waited for a while,
     // and said like any other.
@@ -2713,14 +2720,17 @@ impl Service {
     /// Keep what the plugins hold of their own once it is due
     /// ([`crate::states`]), and name it in the patch. Nothing is waited for.
     fn keep_states(&mut self) {
-        let plugins = &mut self.player.sandbox.plugins;
-        self.unkept.follow(|node| plugins.instance(node));
+        let plugins = &self.player.sandbox.plugins;
+        self.unkept
+            .follow(|node| Some((plugins.instance(node)?, plugins.given_at(node))));
         for node in self.unkept.due(Instant::now()) {
+            let given = self.given(&node);
             // One that cannot be asked has ended, which is said on its own.
-            if let Ok(instance) = plugins.ask_state(&node) {
-                self.unkept.asked(&node, instance);
+            if let Ok(instance) = self.player.sandbox.plugins.ask_state(&node) {
+                self.unkept.asked(&node, instance, given);
             }
         }
+        let plugins = &mut self.player.sandbox.plugins;
         let mut done = Vec::new();
         for (instance, state) in plugins.take_states() {
             match state {
@@ -2742,20 +2752,25 @@ impl Service {
                 Err(why) => done.push((instance, Err(why))),
             }
         }
-        for (instance, kept) in self
-            .keeper
-            .iter()
-            .flat_map(|k| k.kept())
-            .collect::<Vec<_>>()
-        {
-            let named = match kept {
-                Ok(kept) => self.name_state(kept).map_err(|why| why.join("; ")),
+        let mut kept: Vec<_> = (std::mem::take(&mut self.unnamed).into_iter())
+            .map(|kept| (kept.instance, Ok(kept)))
+            .collect();
+        kept.extend(self.keeper.iter().flat_map(|k| k.kept()));
+        for (instance, kept) in kept {
+            let named = match kept.map(|kept| self.name_state(kept)) {
+                Ok(Ok(None)) => Ok(()),
+                // Its turn comes: it is tried again.
+                Ok(Ok(Some(kept))) => {
+                    self.unnamed.push(kept);
+                    continue;
+                }
+                Ok(Err(why)) => Err(why.join("; ")),
                 Err(why) => Err(why),
             };
             done.push((instance, named));
         }
         for (instance, kept) in done {
-            let Some(node) = self.unkept.node_of(instance) else {
+            let Some((node, _)) = self.unkept.node_of(instance) else {
                 continue;
             };
             self.unkept.answered(&node);
@@ -2773,30 +2788,47 @@ impl Service {
         }
     }
 
+    /// What a node's plugin has been given so far: by the patch, and by the
+    /// engine, which gives it with the next block.
+    fn given(&self, node: &str) -> crate::states::Given {
+        crate::states::Given {
+            named: match self.written_constant(node, "state") {
+                Some(Const::Blob { hash, .. }) => Some(hash),
+                _ => None,
+            },
+            gives: self.player.sandbox.plugins.gives(node),
+        }
+    }
+
     /// Set a node's `state` to what its plugin was found to hold, unless
-    /// the patch says so already, or its state comes from elsewhere.
-    fn name_state(&mut self, kept: crate::states::Kept) -> Result<(), Vec<String>> {
-        let Some(node) = self.unkept.node_of(kept.instance) else {
-            return Ok(());
-        };
-        let Some((kind, _, local)) = self.written(&node) else {
-            return Ok(());
-        };
-        let (kind, local) = (kind.map(str::to_string), local.to_string());
-        let named = match self.written_constant(&node, "state") {
-            Some(Const::Blob { hash, .. }) => hash == kept.hash,
-            _ => false,
-        };
-        if kept.fresh && kind.is_none() {
+    /// the patch says so already, or its state comes from elsewhere, or it
+    /// was given another since it was asked. It is given back when someone
+    /// else has the patch's turn, which the sound does not wait for.
+    fn name_state(
+        &mut self,
+        kept: crate::states::Kept,
+    ) -> Result<Option<crate::states::Kept>, Vec<String>> {
+        if kept.fresh {
             self.states_made.insert(kept.hash);
         }
-        if named || self.fed(&node, "state").is_some() {
-            return Ok(());
+        let Some((node, asked)) = self.unkept.node_of(kept.instance) else {
+            return Ok(None);
+        };
+        let Some((kind, _, local)) = self.written(&node) else {
+            return Ok(None);
+        };
+        let (kind, local) = (kind.map(str::to_string), local.to_string());
+        let given = self.given(&node);
+        if given != asked || given.named == Some(kept.hash) || self.fed(&node, "state").is_some() {
+            return Ok(None);
         }
         // One turn for the bytes and the op that names them, as in
         // `save_plugin`: a `blob gc` since may have taken them away.
-        let _turn =
-            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        let turn = crate::try_turn(&self.path)
+            .map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        let Some(_turn) = turn else {
+            return Ok(Some(kept));
+        };
         if self.store.locate(&kept.hash).is_none() {
             self.store.put(&kept.bytes).map_err(|e| vec![e])?;
         }
@@ -2812,7 +2844,7 @@ impl Service {
         };
         let plugins = &mut self.player.sandbox.plugins;
         plugins.holds(&node, kept.instance, kept.bytes);
-        Ok(())
+        Ok(None)
     }
 
     /// Set what the editors gave the parameters of nodes inside groups in
@@ -2825,6 +2857,19 @@ impl Service {
             .filter(|(_, (last, _))| all || now.duration_since(*last) >= EDIT_SETTLES)
             .map(|(node, _)| node.clone())
             .collect();
+        if due.is_empty() {
+            return;
+        }
+        // The sound does not wait for someone else's turn: later, then.
+        let turn = match all {
+            true => crate::turn(&self.path).map(Some),
+            false => crate::try_turn(&self.path),
+        };
+        let turn = match turn {
+            Ok(None) => return,
+            Ok(Some(turn)) => Ok(turn),
+            Err(e) => Err(vec![format!("{}: {e}", self.path.display())]),
+        };
         for node in due {
             let Some((_, values)) = self.inner_values.remove(&node) else {
                 continue;
@@ -2837,9 +2882,10 @@ impl Service {
                 continue;
             }
             let kind = kind.to_string();
-            let made = crate::turn(&self.path)
-                .map_err(|e| vec![format!("{}: {e}", self.path.display())])
-                .and_then(|_turn| self.change_inside(&kind, &ops));
+            let made = match &turn {
+                Ok(_) => self.change_inside(&kind, &ops),
+                Err(why) => Err(why.clone()),
+            };
             for problem in made.err().into_iter().flatten() {
                 self.tell_all(&format!(
                     "problem the editor's change was not made: {problem}"
@@ -2893,14 +2939,17 @@ impl Service {
     }
 
     /// Keep what the plugins hold before they end, and wait for it until
-    /// `until`. While a card plays, the patch plays on.
-    fn finish_states(&mut self, until: Instant) {
+    /// `until`: the nodes whose plugins had not said it by then. While a
+    /// card plays, the patch plays on.
+    fn finish_states(&mut self, until: Instant) -> Vec<String> {
+        self.set_inside(Instant::now(), true);
         self.unkept.all();
-        self.keep_states();
-        self.wait_for_states(until, true);
+        self.wait_for_states(until, true)
     }
 
-    fn wait_for_states(&mut self, until: Instant, playing: bool) {
+    fn wait_for_states(&mut self, until: Instant, playing: bool) -> Vec<String> {
+        // What has come is taken, however late it is.
+        self.keep_states();
         while !self.unkept.waiting().is_empty() && Instant::now() < until {
             if playing && self.sound.is_some() {
                 self.play(None);
@@ -2908,7 +2957,12 @@ impl Service {
             std::thread::sleep(Duration::from_millis(1));
             self.keep_states();
         }
-        for node in self.unkept.waiting() {
+        self.unkept.waiting()
+    }
+
+    /// Say whose state is lost, its plugin having ended before it said it.
+    fn say_unkept(&mut self, nodes: Vec<String>) {
+        for node in nodes {
             self.tell_all(&format!(
                 "problem what the plugin of {node} holds is not kept: it did not say it in time"
             ));
@@ -5664,7 +5718,13 @@ impl Service {
         if rate_changes {
             self.may_change_rate(format.rate)?;
             // The plugins start anew at a new rate, with what the patch says.
-            self.finish_states(Instant::now() + RATE_STATES_PATIENCE);
+            let late = self.finish_states(Instant::now() + RATE_STATES_PATIENCE);
+            if !late.is_empty() {
+                return Err(vec![format!(
+                    "the rate stays: the plugin of {} is still saying what it holds, which a new rate would lose. Try again in a moment",
+                    late.join(", ")
+                )]);
+            }
         }
         // Only a rate that was asked for is kept for the next time the
         // device is lost and opened again: else it is the patch's.
@@ -6075,13 +6135,17 @@ impl Service {
                 lines.push(format!("latency {}", self.player.latency()));
                 Ok(lines)
             }
-            ["restart", node] => self
-                .player
-                .sandbox
-                .plugins
-                .restart(node)
-                .map(|()| Vec::new())
-                .map_err(|e| vec![e]),
+            ["restart", node] => {
+                // Its host ends, and with it every plugin of the same file
+                // that still runs.
+                let late = self.finish_states(Instant::now() + RATE_STATES_PATIENCE);
+                self.say_unkept(late);
+                let plugins = &mut self.player.sandbox.plugins;
+                plugins
+                    .restart(node)
+                    .map(|()| Vec::new())
+                    .map_err(|e| vec![e])
+            }
             ["save", node] => self.save_plugin(node),
             [ask @ ("editor-open" | "editor-close"), node] => {
                 match self.ask_editor(client, node, *ask == "editor-open") {

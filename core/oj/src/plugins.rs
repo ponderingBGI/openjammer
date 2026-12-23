@@ -1801,6 +1801,8 @@ struct Node {
     own: Option<Blob>,
     /// When it was last given a state.
     given: Option<Instant>,
+    /// How often it was given one.
+    gives: u64,
     /// The patch let go of a value, so that the default went over what the
     /// state says: the state is to be kept again.
     owes: bool,
@@ -1988,6 +1990,7 @@ impl Hosts {
                     state: None,
                     own: None,
                     given: None,
+                    gives: 0,
                     owes: false,
                     loose: vec![false; plugin.params.len()],
                     events: Vec::with_capacity(oj_wire::MAX_EVENTS),
@@ -2160,6 +2163,17 @@ impl Hosts {
         Ok(instance)
     }
 
+    /// How often a node's plugin was given a state: one it said before the
+    /// last of them is not what it holds.
+    pub fn gives(&self, node: &str) -> u64 {
+        self.nodes.get(node).map_or(0, |n| n.gives)
+    }
+
+    /// When a node's plugin was last given a state.
+    pub fn given_at(&self, node: &str) -> Option<Instant> {
+        self.nodes.get(node)?.given
+    }
+
     /// Whether a plugin still runs as this instance.
     pub fn runs(&self, instance: u32) -> bool {
         (self.nodes.values()).any(|n| n.instance == instance && n.status == Status::Running)
@@ -2257,7 +2271,7 @@ impl Hosts {
                     // patch has the last word on it with another value: a
                     // parameter it reaches by none of its inputs is in the
                     // plugin's state.
-                    ["value", _, index, value] => {
+                    ["value", _, index, value, new] => {
                         let (Some((param, port)), Ok(value)) = (param(index), value.parse::<f64>())
                         else {
                             continue;
@@ -2269,6 +2283,9 @@ impl Hosts {
                             _ => None,
                         };
                         match sent {
+                            // Never sent: the state had the last word on it,
+                            // and still has unless the value is a new one.
+                            Some(sent) if sent.is_nan() && *new != "new" => continue,
                             Some(sent) if sent.to_bits() != now.to_bits() => *sent = now,
                             _ => continue,
                         }
@@ -2319,6 +2336,7 @@ impl Hosts {
                 n.loose.fill(!bytes.is_empty());
                 n.more_sent.clear();
                 n.given = Some(Instant::now());
+                n.gives += 1;
                 Ok(())
             }
             Answer::Line(f) => Err(f.get(2).cloned().unwrap_or_default()),
