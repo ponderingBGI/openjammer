@@ -741,6 +741,15 @@ fn sound_run(clip: &str, rate: f32, settings: Settings) -> Run {
     run
 }
 
+/// What is left of a step of `step` in a track's sound `frames` later: it
+/// dies away to a third in a millisecond and a half.
+fn left_of(step: f32, frames: u32) -> f32 {
+    step * libm::expf(-(frames as f32) / (0.0015 * RATE as f32))
+}
+
+/// So many frames after a cut nothing is left of it.
+const SETTLED: usize = 2_000;
+
 #[test]
 fn an_audio_clip_is_heard_on_the_frames_of_its_beats() {
     // At 120 BPM a beat is 24,000 frames: the clip from beat 1 to 2 plays
@@ -748,10 +757,19 @@ fn an_audio_clip_is_heard_on_the_frames_of_its_beats() {
     let mut run = sound_run("at=960 len=960 start=480", 48_000.0, settings(120.0));
     run.play(72_000, 64);
     assert_eq!(run.sound[23_999], (0.0, 0.0));
-    assert_eq!(run.sound[24_000], (480.0, -480.0));
-    assert_eq!(run.sound[24_100], (580.0, -580.0));
+    // It begins from the silence before it, and is itself soon after.
+    assert_eq!(run.sound[24_000], (0.0, 0.0));
+    let (left, right) = run.sound[24_100];
+    assert!(
+        (left - (580.0 - left_of(480.0, 100))).abs() < 0.01,
+        "{left}"
+    );
+    assert_eq!(right, -left);
     assert_eq!(run.sound[47_999], (24_479.0, -24_479.0));
-    assert_eq!(run.sound[48_000], (0.0, 0.0));
+    // After its end it dies away from where it was.
+    assert_eq!(run.sound[48_000], (24_480.0, -24_480.0));
+    assert!((run.sound[48_100].0 - left_of(24_480.0, 100)).abs() < 0.1);
+    assert_eq!(run.sound[48_000 + SETTLED], (0.0, 0.0));
 }
 
 #[test]
@@ -763,10 +781,14 @@ fn a_sound_at_another_rate_plays_at_its_own_speed_and_a_seek_lands_in_it() {
     assert_eq!(run.sound[3], (1.5, -1.5));
     // Put at beat 2, it plays the sound from 48,000 frames of the patch on.
     run.block(10, &[(0, Command::Seek(2.0))]);
-    assert_eq!(run.sound[100], (24_000.0, -24_000.0));
-    // Stopped, it is silent.
-    run.block(64, &[(0, Command::Stop)]);
-    assert!(run.sound[110..].iter().all(|s| *s == (0.0, 0.0)));
+    assert_eq!(run.sound[100], (50.0, -50.0));
+    run.play(SETTLED as u64, 50);
+    assert_eq!(run.sound[2_100], (25_000.0, -25_000.0));
+    // Stopped, it is soon silent.
+    run.block(SETTLED, &[(0, Command::Stop)]);
+    run.block(64, &[]);
+    assert_eq!(run.sound[2_110], (25_005.0, -25_005.0));
+    assert!(run.sound[4_110..].iter().all(|s| *s == (0.0, 0.0)));
 }
 
 #[test]
@@ -841,11 +863,11 @@ fn an_audio_clip_that_comes_into_the_song_behind_the_playhead_plays_from_where_i
     run.conductor
         .set_song(Song::from_patch(&read("song", &moved).unwrap()));
     // Heard from the frame the playhead is at in it, not from its start.
-    run.play(1_000, 64);
+    run.play(3_000, 64);
     let first = run.sound.iter().position(|s| *s != (0.0, 0.0)).unwrap();
-    assert_eq!(first, 30_000);
-    assert_eq!(run.sound[30_000], (30_000.0, -30_000.0));
-    assert_eq!(run.sound[30_500], (30_500.0, -30_500.0));
+    // It begins from silence, so it is heard from the frame after that.
+    assert_eq!(first, 30_001);
+    assert_eq!(run.sound[32_500], (32_500.0, -32_500.0));
 }
 
 #[test]
@@ -961,9 +983,13 @@ fn the_sound_under_a_punch_that_begins_and_ends_inside_a_block_gives_way_on_its_
     run.conductor.record(true, Some((1.0, 2.0)));
     run.play(72_000, 70);
     assert_eq!(run.sound[23_999], (23_999.0, -23_999.0));
-    assert_eq!(run.sound[24_000], (0.0, 0.0));
+    // It dies away from where it was, and begins again from silence.
+    assert_eq!(run.sound[24_000], (24_000.0, -24_000.0));
+    assert_eq!(run.sound[24_000 + SETTLED], (0.0, 0.0));
     assert_eq!(run.sound[47_999], (0.0, 0.0));
-    assert_eq!(run.sound[48_000], (48_000.0, -48_000.0));
+    assert_eq!(run.sound[48_000], (0.0, 0.0));
+    assert!((run.sound[48_100].0 - (48_100.0 - left_of(48_000.0, 100))).abs() < 0.1);
+    assert_eq!(run.sound[48_000 + SETTLED], (50_000.0, -50_000.0));
 }
 
 #[test]
@@ -1062,6 +1088,41 @@ fn flat_run(clip: &str, more: &str, settings: Settings) -> Run {
     run
 }
 
+#[test]
+fn an_audio_clip_with_a_round_plays_its_sound_from_its_start_on_the_frame_of_each() {
+    // At 120 BPM a beat is 24,000 frames. A clip from beat 1 to 3.5 plays the
+    // first beat of a sound that counts its frames, from half a beat into it.
+    let clip = "at=960 len=2400 round=960 into=480 start=100 fade_in=480";
+    let mut run = flat_run(clip, "", settings(120.0));
+    let samples: Vec<f32> = (0..100_000).map(|frame| frame as f32).collect();
+    let sound = Sound {
+        samples: samples.into(),
+        channels: 1,
+        rate: RATE as f32,
+    };
+    run.conductor.give_sound([0xef; 32], sound);
+    run.play(96_000, 64);
+    let left: Vec<f32> = run.sound.iter().map(|s| s.0).collect();
+    assert_eq!(left[23_999], 0.0);
+    // The clip's fade in starts where the clip does, silent, and not where the round would have.
+    assert_eq!(left[24_000], 0.0);
+    assert!(
+        (left[30_000] - 0.5 * 18_100.0).abs() < 1.0,
+        "{}",
+        left[30_000]
+    );
+    // Then each beat from the sound's frame 100, and what was heard dies away.
+    assert_eq!(left[35_999], 24_099.0 * (11_999.0 / 12_000.0));
+    for beat in [36_000, 60_000] {
+        assert_eq!(left[beat], 24_100.0);
+        assert!((left[beat + 100] - (200.0 + left_of(24_000.0, 100))).abs() < 0.1);
+        assert_eq!(left[beat + SETTLED], 2_100.0);
+        assert_eq!(left[beat + 23_999], 24_099.0);
+    }
+    assert_eq!(left[83_999], 24_099.0);
+    assert_eq!(left[84_000 + SETTLED], 0.0);
+}
+
 fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-6
 }
@@ -1137,7 +1198,7 @@ fn a_fade_runs_over_its_whole_clip_under_a_higher_layer() {
     run.play(72_000, 64);
     assert!(close(run.sound[6_000].0, 0.125));
     assert_eq!(run.sound[18_000].0, 0.0);
-    assert!(close(run.sound[24_000].0, 0.5));
+    assert_eq!(run.sound[24_000].0, 0.0);
     assert!(close(run.sound[30_000].0, 0.625));
     assert_eq!(run.sound[48_000].0, 1.0);
 }
@@ -1158,9 +1219,9 @@ fn a_gain_changed_while_its_clip_plays_moves_there_without_a_jump() {
     // Down by a step a frame, from the first frame after the change.
     for k in 0..128 {
         let want = 1.0 - step * (k + 1) as f32;
-        assert!(close(run.sound[1_000 + k].0, want), "{k}");
+        assert!((run.sound[1_000 + k].0 - want).abs() <= step, "{k}");
     }
-    assert!(run.sound[1_128..2_000].iter().all(|s| s.0 == 0.5));
+    assert!(run.sound[1_128..].iter().all(|s| (s.0 - 0.5).abs() < step));
     // Played again from elsewhere, it starts at its gain.
     run.block(64, &[(0, Command::Seek(0.5))]);
     assert_eq!(run.sound[2_000].0, 0.5);
@@ -1406,7 +1467,7 @@ fn two_clips_of_one_sound_from_one_tick_keep_their_own_gains() {
 fn a_clip_after_as_many_clips_as_a_track_plays_at_once_is_heard_from_its_first_frame() {
     // Sixty-four clips end where a sixty-fifth begins: 64 ticks are 1,600
     // frames at 120 BPM. With blocks of 64 frames the new one has a block
-    // of its own, and it is heard from its first frame.
+    // of its own, and it is heard from its first frame, while they die away.
     let mut more = String::new();
     for i in 0..63 {
         more.push_str(&format!(
@@ -1417,9 +1478,69 @@ fn a_clip_after_as_many_clips_as_a_track_plays_at_once_is_heard_from_its_first_f
     let mut run = flat_run("at=0 len=64", &more, settings(120.0));
     run.play(4_800, 64);
     assert_eq!(run.sound[1_599].0, 64.0);
-    assert!(
-        run.sound[1_600..3_200].iter().all(|s| s.0 == 1.0),
-        "{:?}",
-        &run.sound[1_600..1_610]
-    );
+    for (k, (left, _)) in run.sound[1_600..3_200].iter().enumerate() {
+        let want = 1.0 + left_of(64.0, k as u32);
+        assert!((left - want).abs() < 1e-3, "{k}: {left}, not {want}");
+    }
+}
+
+/// The most a sound goes up or down from one frame to the next.
+fn steepest(sound: &[(f32, f32)]) -> f32 {
+    (sound.windows(2)).fold(0.0, |most, two| most.max((two[1].0 - two[0].0).abs()))
+}
+
+/// A song whose sound is a full wave of 100 Hz that begins at its peak.
+fn wave_run(clips: &str, settings: Settings) -> Run {
+    let mut run = flat_run(clips, "", settings);
+    let turn = std::f32::consts::TAU * 100.0 / RATE as f32;
+    let sound = Sound {
+        samples: (0..200_000u32)
+            .map(|n| libm::cosf((n % 480) as f32 * turn))
+            .collect(),
+        channels: 1,
+        rate: RATE as f32,
+    };
+    run.conductor.give_sound([0xef; 32], sound);
+    run
+}
+
+#[test]
+fn a_sound_that_is_cut_does_not_click() {
+    // The wave itself moves by 0.013 a frame at most, and what is left of a
+    // cut by a seventy-second of it. A click would be a step of up to two.
+    let smooth = 0.03;
+    // Begun and ended in the middle of the wave, 120 frames a period off.
+    let mut run = wave_run("at=960 len=970 start=130", settings(120.0));
+    run.play(72_000, 64);
+    assert!(run.sound.iter().any(|s| s.0 > 0.99));
+    assert!(steepest(&run.sound) < smooth, "{}", steepest(&run.sound));
+    // Put elsewhere, stopped and played again, whatever the block.
+    for block in [64, 101] {
+        let mut run = wave_run("at=0 len=3840 start=125", settings(120.0));
+        run.play(1_000, block);
+        for command in [Command::Seek(1.503), Command::Stop, Command::Play] {
+            run.block(block, &[(17, command)]);
+            run.play(1_777, block);
+        }
+        assert!(steepest(&run.sound) < smooth, "{}", steepest(&run.sound));
+    }
+    // A clip that repeats on the seam of two rounds.
+    let mut run = wave_run("at=0 len=3840 round=333 start=125", settings(120.0));
+    run.play(90_000, 64);
+    assert!(steepest(&run.sound) < smooth, "{}", steepest(&run.sound));
+}
+
+#[test]
+fn a_cut_a_sound_goes_on_over_is_not_heard() {
+    // One clip, and the same cut in three where the wave is anywhere.
+    let mut whole = wave_run("at=0 len=2000", settings(120.0));
+    whole.play(60_000, 64);
+    // The sound's own first frame is played as it was made: at its peak.
+    assert_eq!(whole.sound[0].0, 1.0);
+    let cut = "at=0 len=333\nnode c1 clip track=\"t\" source=\"a\" at=333 len=600 start=8325\nnode c2 clip track=\"t\" source=\"a\" at=933 len=1067 start=23325";
+    for block in [64, 37] {
+        let mut run = wave_run(cut, settings(120.0));
+        run.play(60_000, block);
+        assert_eq!(run.sound, whole.sound, "blocks of {block}");
+    }
 }

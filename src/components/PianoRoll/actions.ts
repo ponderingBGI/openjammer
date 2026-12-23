@@ -2,6 +2,7 @@ import { announce } from '../../a11y/announce';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { chosenClips, stepBehind } from '../../song/editingActions';
 import { copyNotes, eraseNotes, noteDragFloor, quantizeNotes, splitNotes } from '../../song/ops';
+import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { timebase } from '../../song/time';
 import type { Arrangement, ArrangementNote, ArrangementTrack } from '../../song/types';
 import type { OpResult } from '../../song/ops';
@@ -46,7 +47,7 @@ export function toggleStepEntry(): void {
     setStepEntry(stepEntry.trackId === here.inside.trackId ? { trackId: null } : { trackId: here.inside.trackId, positionTick: here.clip.startTick });
 }
 
-/** The chosen notes, and what stands around them. A note's own tick counts from the start of its source; `shift` later it is the song's. */
+/** The chosen notes, and what stands around them. A note's own tick counts from the start of its source; `shift` later it is the song's, the first time it is heard. */
 export function notesInHand() {
     const here = clipInside();
     if (!here) return null;
@@ -57,7 +58,7 @@ export function notesInHand() {
         ...here,
         notes,
         noteIds: notes.map((note) => note.id),
-        shift: here.clip.startTick - (here.clip.sourceStart ?? 0),
+        shift: roundsOf(here.clip)[0]!.origin - (here.clip.sourceStart ?? 0),
         /** The square of the grid one sees; without one, a sixteenth. */
         cell: gridTicks(gridUnit, ticksPerBeat, ticksPerBar, pxPerTick, true) ?? ticksPerBeat / 4,
     };
@@ -68,7 +69,7 @@ type NotesInHand = NonNullable<ReturnType<typeof notesInHand>>;
 /** Where in the song the chosen notes lie, or else the chosen clips. */
 export function chosenSpans(): Array<readonly [from: number, to: number]> {
     const hand = notesInHand();
-    if (hand?.notes.length) return hand.notes.map(({ tick, durTick }) => [tick + hand.shift, tick + durTick + hand.shift]);
+    if (hand?.notes.length) return hand.notes.flatMap((note) => heardOf(note, hand.clip).slice(0, 1).map(({ tick, endTick }) => [tick, endTick] as const));
     return chosenClips().map(({ startTick, lengthTick }) => [startTick, startTick + lengthTick]);
 }
 
@@ -98,15 +99,16 @@ export function removeNotes(noteIds: readonly string[]): void {
 }
 
 /** Whether a cut at a tick of the song leaves something of a note on both sides that a hand can take. */
-export const cutsNote = ({ arrangement, shift }: NotesInHand, note: ArrangementNote, atTick: number): boolean => {
+export const cutsNote = ({ arrangement, clip }: NotesInHand, note: ArrangementNote, atTick: number): boolean => {
     const least = noteDragFloor(arrangement.ppq ?? 960);
-    return atTick - shift - note.tick >= least && note.tick + note.durTick - (atTick - shift) >= least;
+    const at = tickInSource(clip, atTick);
+    return at - note.tick >= least && note.tick + note.durTick - at >= least;
 };
 
 /** Cut the chosen notes in two at a tick of the song. */
 export function splitChosenNotes(atTick: number): void {
     const hand = notesInHand();
-    if (hand && applyAndChoose(splitNotes(hand.arrangement, hand.noteIds, atTick - hand.shift, useArrangementStore.getState().mintId))) announce('Note split.');
+    if (hand && applyAndChoose(splitNotes(hand.arrangement, hand.noteIds, tickInSource(hand.clip, atTick), useArrangementStore.getState().mintId))) announce('Note split.');
 }
 
 /** The chosen notes on the grid one sees; without one, on sixteenths. */

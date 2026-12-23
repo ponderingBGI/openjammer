@@ -188,6 +188,8 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
                 ['at', int(clip.startTick)],
                 ['len', int(Math.max(0, clip.lengthTick))],
                 ['start', clip.sourceStart ? int(clip.sourceStart) : null],
+                ['round', clip.round ? int(clip.round) : null],
+                ['into', clip.into ? int(clip.into) : null],
                 ['mute', clip.mute ? '1' : null],
                 ['name', clip.name ? quoteText(clip.name) : null],
                 ['layer', clip.layerIndex ? formatNumber(clip.layerIndex) : null],
@@ -351,6 +353,10 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         const clip: ArrangementClip = { id: idOf(id), sourceId, startTick: num(n, 'at', 0), lengthTick: num(n, 'len', 3840) };
         const start = num(n, 'start', 0);
         if (start) clip.sourceStart = start;
+        const round = num(n, 'round', 0);
+        if (round >= 1) clip.round = round;
+        const into = num(n, 'into', 0);
+        if (clip.round && into > 0) clip.into = into;
         if (num(n, 'mute', 0) >= 0.5) clip.mute = true;
         const name = text(n, 'name');
         if (name) clip.name = name;

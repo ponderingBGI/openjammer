@@ -234,6 +234,15 @@ describe('what a phrase becomes in the song', () => {
         expect(heard).toEqual([[0, 48], [0, 60], [1, 48], [1, 61], [2, 48], [2, 62]]);
     });
 
+    it('joins the round of a loop it was played over, whichever that was', () => {
+        // Half a bar goes round four times, a quarter note into its first round.
+        const loop = clip(0, { lengthTick: 2 * BAR, round: BAR / 2, into: 960 });
+        strike(60, 0, rolling(BAR), 250);
+        const { made, verbs } = verbsOf(songWith(loop));
+        expect(verbs).toMatchObject([{ kind: 'addNote', sourceId: 's', note: { tick: 960, durTick: 480, pitch: 60 } }]);
+        expect(made.selectedClipIds).toEqual(['c0']);
+    });
+
     it('puts what a count-in let sound early on the first beat', () => {
         strike(60, 0, rolling(-96), 500);
         const { verbs } = verbsOf(emptySong());

@@ -184,9 +184,13 @@ jobs:
           - platform: macos-26-intel
             args: "--target x86_64-apple-darwin --config src-tauri/tauri.core.conf.json"
             triple: "x86_64-apple-darwin"
-          - platform: ubuntu-latest
+          # Not `ubuntu-latest`: what is built there asks for the glibc of the
+          # newest Ubuntu and does not start on an older one. `glibc` is this
+          # image's, the oldest the installers support (scripts/ci/glibc.sh).
+          - platform: ubuntu-24.04
             args: "--config src-tauri/tauri.core.conf.json"
             triple: "x86_64-unknown-linux-gnu"
+            glibc: "2.39"
           - platform: windows-latest
             args: "--config src-tauri/tauri.core.conf.json"
             triple: "x86_64-pc-windows-msvc"
@@ -201,7 +205,7 @@ jobs:
       # images carry both (Xcode, Visual Studio with CMake); Linux installs
       # them here with the libraries JUCE's host links.
       - name: Linux desktop + JUCE build deps
-        if: matrix.platform == 'ubuntu-latest'
+        if: matrix.glibc
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -263,6 +267,12 @@ jobs:
         env:
           OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
         run: bun run build:core-bundle --target ${{ matrix.triple }}
+
+      # Before anything is published. The app itself is built on this same
+      # machine; canary.yml looks into the whole packages.
+      - name: Whether the core starts on the oldest Linux we support
+        if: matrix.glibc
+        run: scripts/ci/glibc.sh ${{ matrix.glibc }} src-tauri/core-bundle/bin/*
 
       - name: Stable build config (updater artifacts)
         shell: bash

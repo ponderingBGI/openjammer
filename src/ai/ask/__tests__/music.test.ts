@@ -195,6 +195,18 @@ describe('chosen on the timeline', () => {
         expect(print(change('chosen +12', { clipIds: ['ghost'] }, twice))).toEqual(expect.arrayContaining(['notes low 1 x2 A1:4', 'notes low 3 x2 A2:4']));
     });
 
+    it('a clip that repeats says all it plays, is changed as a loop, and one bar of it alone', () => {
+        const riffs = write('track low -> bass\nnotes low 1 A1:4').song;
+        const [once] = riffs.tracks[0]!.clips;
+        const loop = applyVerbs(riffs, [{ kind: 'setClipWindow', clipId: once!.id!, lengthTick: 4 * 3840, round: 3840 }]).next;
+        expect(print(loop)).toContain('notes low 1 x4 A1:4');
+        const up = change('chosen +12', { clipIds: [once!.id!] }, loop);
+        expect(print(up)).toContain('notes low 1 x4 A2:4');
+        expect(up.tracks[0]!.clips).toMatchObject([{ round: 3840 }]);
+        const third = change('chosen +2', { range: { fromTick: 7680, toTick: 11520, trackIds: ['low'] } }, loop);
+        expect(print(third).slice(-2)).toEqual(['notes low 1 x2 A1:4', 'notes low 3 B1:4 A1']);
+    });
+
     it('a stretch of time is what lies in it', () => {
         const range = { fromTick: 3840, toTick: 7680, trackIds: ['lead', 'low'] };
         expect(tracks('chosen +2', { range })).toEqual(['track lead -> piano', 'notes lead 1 C4:0.5 E4 G4!80 C5:2.5 E4:4', 'track low -> bass', 'notes low 1 A1:4 B1']);

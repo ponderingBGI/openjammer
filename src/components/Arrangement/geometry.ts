@@ -28,6 +28,20 @@ export function pitchRows(range: PitchRange, height: number, { above = CLIP_NAME
     return { top: above, row: Math.max(1, height - above - below) / Math.max(1, range.hi - range.lo + 1) };
 }
 
+/** A stretch of a clip's picture, in pixels from the clip's start. */
+export interface Part { left: number; width: number }
+
+/** What a clip's picture is painted in: wide enough that scrolling seldom paints again, far below the widest canvas a browser draws. */
+const SHEET_PX = 2048;
+
+/** The sheets of a clip's picture that are in sight. A long clip zoomed far in is wider than any canvas. */
+export function partInSight(clip: Part, sight: Part): Part {
+    const from = Math.max(0, Math.floor((sight.left - clip.left) / SHEET_PX) * SHEET_PX);
+    const to = Math.min(clip.width, Math.ceil((sight.left + sight.width - clip.left) / SHEET_PX) * SHEET_PX);
+    const left = Math.min(from, clip.width);
+    return { left, width: Math.max(0, to - left) };
+}
+
 /** Bars occupied by [startTick, endTick): an end exactly on a bar line stays in the preceding bar. */
 export function clipBarSpan(tb: Timebase, startTick: number, lengthTick: number): { startBar: number; endBar: number } {
     const startBar = tickToBarBeat(tb, startTick).bar;
