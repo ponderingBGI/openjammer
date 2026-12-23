@@ -15,7 +15,7 @@ import { blobHashes } from './coreExport';
 import { freeGroupKind, GROUP_PREFIX } from './coreGroups';
 import { TRACK_KIND } from './coreSong';
 import { againLines, emptyOverlay, freeName, nodeSize, settle, takeCopy, type CoreModel } from './projection';
-import { applyOp, docFromLines, emptyDoc, printOp, type Addon, type CoreDoc, type Kind } from './protocol';
+import { applyOp, docFromLines, emptyDoc, printOp, splitRef, type Addon, type CoreDoc, type Kind } from './protocol';
 
 /** A group that came with a patch. */
 interface CarriedGroup {
@@ -40,7 +40,11 @@ const lines = (text: string) => text.split(/\r?\n/);
 /** A patch or a layout as a file writes it; null when it is none. */
 async function read(file: File | undefined): Promise<CoreDoc | null> {
     try {
-        return file ? docFromLines(lines(await file.text())) : null;
+        if (!file) return null;
+        const doc = docFromLines(lines(await file.text()));
+        // A wire that names no port: the placing would stop at it.
+        for (const ref of [...doc.wires].flat()) splitRef(ref);
+        return doc;
     } catch {
         return null;
     }
@@ -162,7 +166,7 @@ export async function placePatch(binding: CoreGraphBinding, dropped: DroppedPatc
         return made.lines;
     }, label, { holder, prior });
     if (result.ok) return { ids };
-    // No step of undo holds the groups made for it: they are taken back here.
-    if (prior) await binding.applyEdit(() => [...prior.undo], label, { record: false });
+    // Unless part of it was taken before the connection went, no step of undo holds the groups made for it: they are taken back here.
+    if (prior && !result.took?.length) await binding.applyEdit(() => [...prior.undo], label, { record: false });
     return { why: result.reasons[0] ?? 'the engine refused it' };
 }

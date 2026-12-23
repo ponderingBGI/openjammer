@@ -105,6 +105,11 @@ describe.skipIf(skipWithoutOj())('a patch dropped back beside itself', () => {
     /** A patch that is one group with an oscillator in it. */
     const oneGroup = async () => (await patchesIn([{ path: 'a.oj', file: new File(['node x group.7\n'], 'a.oj') }, { path: 'kinds/group.7/kind.oj', file: new File(['kind group.7\nout audio stream audio <- osc.audio\n'], 'kind.oj') }, { path: 'kinds/group.7/patch.oj', file: new File(['node osc audio.sine freq=220\n'], 'patch.oj') }])).patches[0]!;
 
+    it('is none when one of its wires names no port', async () => {
+        const broken = { path: 'a.oj', file: new File(['node out audio.out\nwire broken -> out.audio\n'], 'a.oj') };
+        expect(await patchesIn([broken])).toEqual({ patches: [], rest: [broken.file] });
+    });
+
     it('takes back the groups it made when the level it was let go on is gone by then', async () => {
         const before = read(file);
         const known = new Set(session.kinds.keys());

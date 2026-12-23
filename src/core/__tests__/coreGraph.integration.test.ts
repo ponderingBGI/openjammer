@@ -355,4 +355,16 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(order).toEqual([...order].sort((a, b) => a - b));
         expect(new Set(order).size).toBe(4);
     });
+
+    it('adds an effect in sight while a lead of a group\'s panel is chosen, which has no wire to go on', async () => {
+        const [id] = patch().wires.get('out.audio')!.split('.');
+        useGraphStore.setState({ selectedNodeIds: new Set([id!]) });
+        const group = await binding.groupSelected();
+        const lead = await until('a lead that carries sound', () => [...store().connections.values()].find((wire) => wire.type === 'audio' && wire.id.startsWith(`${group}/:`))?.id, 5000);
+        useGraphStore.setState({ selectedNodeIds: new Set(), selectedConnectionIds: new Set([lead]) });
+        const before = new Set(patch().nodes.keys());
+        void getCommand(kindActionId('audio.lowpass'))!.run({ targetKinds: ['global'], selectedIds: [] } satisfies ActionCtx);
+        const added = await until('the effect', () => [...patch().nodes].find(([node]) => !before.has(node)), 5000);
+        expect(added[1].kind).toBe('audio.lowpass');
+    });
 });

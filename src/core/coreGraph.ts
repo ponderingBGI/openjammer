@@ -286,7 +286,8 @@ export interface CoreGraphBinding {
      * undo recorded for this one takes it back too, so two edits a moment
      * apart (a photo added, then wired once it is read) are ONE step. When
      * this edit asks for nothing, or is refused, nothing is recorded: the
-     * prior is the caller's to take back. An unrecorded edit answers with
+     * prior is the caller's to take back. Lost part way (`unknown`), what was
+     * `took` is recorded with the prior, if anything was. An unrecorded edit answers with
      * what it left (`noted`), noted line by line as it was answered: passed
      * on in `prior`, the step expects what this page left, not what another
      * page changed between the two edits. `landed` is called the moment the
@@ -548,12 +549,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (!kind || !(await readInside(kind))) return;
         }
     };
-    /** The one sound wire that is chosen, when a kind can go on it. */
+    /** The one sound wire that is chosen, when a kind can go on it; not a lead of a group's panel, which is no wire of the patch. */
     const chosenWire = (kind: string): string | null => {
         const { selectedConnectionIds, connections } = store.getState();
         const [id, ...others] = selectedConnectionIds;
         const spec = session.kinds.get(kind);
-        return id && !others.length && spec && connections.get(id)?.type === 'audio' && goesOnAWire(spec) ? id : null;
+        return id && !others.length && spec && !parseLeadConnection(id) && connections.get(id)?.type === 'audio' && goesOnAWire(spec) ? id : null;
     };
     const addAndChoose = async (kind: string, position?: Position) => {
         const wire = chosenWire(kind);
@@ -769,7 +770,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         // one's lines wrote on top (another page's edit between the two stays out of it); a prior
                         // with nothing noted is read now. An edit that asked for nothing records nothing: the flow
                         // that asked for the prior takes it back itself.
-                        if (result.ok && kept.length) recordEntry([...item.prior.lines, ...kept], [...result.undo, ...item.prior.undo], item.label, item.prior.noted ? item.noted : undefined);
+                        if (kept.length) {
+                            const [done, back] = [[...item.prior.lines, ...kept], [...result.undo, ...item.prior.undo]];
+                            recordEntry(done, back, item.label, item.prior.noted ? keep(item.noted, [...done, ...back]) : undefined);
+                        }
                     } else if (item.record && result.undo.length) {
                         recordEntry(kept, result.undo, item.label, keep(item.noted, [...kept, ...result.undo]));
                     }
