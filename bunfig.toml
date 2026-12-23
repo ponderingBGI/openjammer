@@ -14,8 +14,6 @@ ignorePatterns = [
   ".ladle/",
   # Snippets pasted into Figma's plugin runtime, with a top-level `return` by design.
   ".design-sync/figma-scripts/",
-  # Bundled Pi resource, run in Pi's own process.
-  "pi-openjammer-graph/",
   # Agent skills, kept as their authors wrote them.
   ".agents/",
   ".claude/",

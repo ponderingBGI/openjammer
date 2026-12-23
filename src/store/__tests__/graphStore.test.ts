@@ -17,7 +17,7 @@ describe('graphStore', () => {
             version: 0,
         });
         useHistoryStore.getState().clear();
-        useCanvasNavigationStore.setState({ currentViewNodeId: null, rootViewState: null, viewStates: new Map() });
+        useCanvasNavigationStore.setState({ currentViewNodeId: null, views: new Map() });
         vi.clearAllMocks();
     });
 

@@ -2,7 +2,7 @@
 
 import { Button, dismissHint, Hint } from '@openjammer/oj-ui';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { accountFrom, SERVICE_NAMES, signIn, signInAtOpenRouter, signOut, useAccount } from '../../ai/ask/account';
+import { accountFrom, CHATGPT_USAGE, SERVICE_NAMES, signIn, signInAtOpenRouter, signInWithChatGpt, signOut, useAccount } from '../../ai/ask/account';
 import { lookForAgents, stop, useDoor } from '../../ai/door';
 import { getInvoke, isTauri, openExternal } from '../../ai/tauri';
 import { useAskStore } from '../../store/askStore';
@@ -12,6 +12,8 @@ export function Who({ onDone }: { onDone: () => void }) {
     const account = useAccount((state) => state.account);
     const held = useAskStore((state) => state.held);
     const [away, setAway] = useState<AbortController | null>(null);
+    /** The first time a ChatGPT plan pays, the person is told once, while their ask is on its way already. */
+    const [welcome, setWelcome] = useState(false);
     const [pasted, setPasted] = useState('');
     const [wrong, setWrong] = useState('');
     // In the desktop app the code OpenRouter shows is pasted here: a browser cannot come back to the app.
@@ -26,23 +28,30 @@ export function Who({ onDone }: { onDone: () => void }) {
         dismissHint();
     }, []);
 
-    const go = () => {
+    const go = (way: (signal: AbortSignal) => Promise<void>) => {
         const away = new AbortController();
         setAway(away);
+        setTyped(null);
         setWrong('');
+        way(away.signal).catch((error: unknown) => {
+            if (away.signal.aborted) return;
+            setAway(null);
+            setTyped(null);
+            // The desktop side says why in a sentence of its own.
+            setWrong(error instanceof Error ? error.message : typeof error === 'string' ? error : 'That did not work.');
+        });
+    };
+    const openRouter = async (signal: AbortSignal) => {
         const code = isTauri() ? new Promise<string>((resolve) => setTyped({ code: resolve })) : undefined;
-        signInAtOpenRouter(away.signal, code).then(
-            (found) => {
-                signIn(found);
-                onDone();
-            },
-            (error: unknown) => {
-                if (away.signal.aborted) return;
-                setAway(null);
-                setTyped(null);
-                setWrong(error instanceof Error ? error.message : 'That did not work.');
-            },
-        );
+        signIn(await signInAtOpenRouter(signal, code));
+        onDone();
+    };
+    const chatGpt = async (signal: AbortSignal) => {
+        const { account, first } = await signInWithChatGpt(signal);
+        setAway(null);
+        setWelcome(first);
+        signIn(account);
+        if (!first) onDone();
     };
     const paste = (text: string) => {
         setPasted(text);
@@ -59,12 +68,23 @@ export function Who({ onDone }: { onDone: () => void }) {
     if (own) return <OwnAgent onDone={onDone} />;
     const waiting = away !== null && !typed;
     let body: ReactNode;
-    if (account) {
+    if (account && welcome) {
+        body = (
+            <Button variant="primary" onClick={onDone} hint={{ hint: 'Manage it in ChatGPT', explain: 'What you ask for here counts towards your ChatGPT plan. In the settings of ChatGPT you see how much, and set a limit.' }}>
+                Got it
+            </Button>
+        );
+    } else if (account) {
         body = (
             <div className="ask-who__account">
                 <span>{SERVICE_NAMES[account.service]}</span>
                 <small>{account.model}</small>
-                <Button variant="ghost" onClick={signOut}>
+                {account.service === 'chatgpt' && (
+                    <Button variant="ghost" onClick={() => void openExternal(CHATGPT_USAGE)}>
+                        Manage usage
+                    </Button>
+                )}
+                <Button variant="ghost" onClick={() => void signOut().catch((error: unknown) => setWrong(String(error)))}>
                     Sign out
                 </Button>
             </div>
@@ -72,10 +92,15 @@ export function Who({ onDone }: { onDone: () => void }) {
     } else {
         body = (
             <>
-                <Button variant="primary" onClick={go} disabled={waiting} hint={{ hint: 'Claude, GPT, Gemini and more', explain: 'Opens OpenRouter, where one account pays for Claude, GPT, Gemini and many others. You say yes there and come back.' }}
-                    ref={first}
+                {isTauri() && (
+                    <Button variant="primary" onClick={() => go(chatGpt)} disabled={waiting} ref={first} hint={{ hint: 'The plan you have pays', explain: 'Opens ChatGPT in your browser. You say yes there and come back. What you ask for here then counts towards your ChatGPT plan.' }}>
+                        {waiting ? 'Say yes in your browser' : 'Continue with ChatGPT'}
+                    </Button>
+                )}
+                <Button variant={isTauri() ? 'ghost' : 'primary'} onClick={() => go(openRouter)} disabled={waiting} hint={{ hint: 'Claude, GPT, Gemini and more', explain: 'Opens OpenRouter, where one account pays for Claude, GPT, Gemini and many others. You say yes there and come back.' }}
+                    ref={isTauri() ? undefined : first}
                 >
-                    {waiting ? 'Say yes in the other window' : 'Sign in with OpenRouter'}
+                    {waiting && !isTauri() ? 'Say yes in the other window' : 'Sign in with OpenRouter'}
                 </Button>
                 <form
                     onSubmit={(event) => {
@@ -107,7 +132,7 @@ export function Who({ onDone }: { onDone: () => void }) {
         <div className="ask-who">
             <div className="ask-who__held">
                 <Strand mood={waiting ? 'working' : 'still'} />
-                <span>{held?.words ?? 'Who does the asking'}</span>
+                <span>{welcome ? 'You’re using your ChatGPT plan' : (held?.words ?? 'Who does the asking')}</span>
             </div>
             {(wrong || held?.why) && (
                 <p className="ask-who__wrong" role="alert">
@@ -124,7 +149,7 @@ export function Who({ onDone }: { onDone: () => void }) {
                     </Button>
                 </div>
             ))}
-            {!agents.length && (
+            {!agents.length && !welcome && (
                 <Button variant="ghost" onClick={() => setOwn(true)} hint={{ hint: 'Claude Desktop, Claude Code, Codex', explain: 'An agent you use already works in this patch, on the subscription you have with it. You talk to it there, and see it work here.' }}>
                     Use my own agent
                 </Button>

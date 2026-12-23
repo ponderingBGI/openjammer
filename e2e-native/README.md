@@ -7,8 +7,7 @@ a first run makes the default project, and that no engine outlives the app.
 
 ```sh
 (cd core && cargo build -p oj -p oj-plughost)
-OJ_DEV_SKIP_PI=1 bun run build
-mkdir -p src-tauri/binaries
+bun run build
 cargo build -p oj-tauri --features custom-protocol
 OJ_NATIVE_E2E_RUN=1 xvfb-run -a bun test e2e-native/core-mode.test.ts
 ```

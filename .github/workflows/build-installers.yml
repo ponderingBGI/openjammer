@@ -20,11 +20,11 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            piTarget: "aarch64-apple-darwin"
+            triple: "aarch64-apple-darwin"
           - platform: ubuntu-latest
-            piTarget: "x86_64-unknown-linux-gnu"
+            triple: "x86_64-unknown-linux-gnu"
           - platform: windows-latest
-            piTarget: "x86_64-pc-windows-msvc"
+            triple: "x86_64-pc-windows-msvc"
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,8 +77,8 @@ jobs:
         id: juce-key
         shell: bash
         run: |
-          echo "dir=${RUNNER_TEMP}/ojhost-juce/${{ matrix.piTarget }}" >> "$GITHUB_OUTPUT"
-          echo "prefix=ojhost-juce-${ImageOS:-$RUNNER_OS}-${ImageVersion:-0}-${{ matrix.piTarget }}-" >> "$GITHUB_OUTPUT"
+          echo "dir=${RUNNER_TEMP}/ojhost-juce/${{ matrix.triple }}" >> "$GITHUB_OUTPUT"
+          echo "prefix=ojhost-juce-${ImageOS:-$RUNNER_OS}-${ImageVersion:-0}-${{ matrix.triple }}-" >> "$GITHUB_OUTPUT"
       - name: JUCE build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -95,11 +95,10 @@ jobs:
           # beside CLAP: oj-plughost with its `juce` feature.
           OPENJAMMER_CORE_JUCE: "1"
           OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
-        run: bun run build:core-bundle --target ${{ matrix.piTarget }}
+        run: bun run build:core-bundle --target ${{ matrix.triple }}
 
       - name: Build the native app + installers
         env:
-          OPENJAMMER_PI_TARGET: ${{ matrix.piTarget }}
           # VST2 is owner-provisioned only. Empty/default -> VST2 disabled;
           # provision both values to produce VST2-enabled private/public builds.
           OJHOST_ENABLE_VST2: ${{ secrets.OJHOST_ENABLE_VST2 }}

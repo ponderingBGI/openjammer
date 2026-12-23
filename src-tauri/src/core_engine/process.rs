@@ -101,7 +101,7 @@ pub struct Engine {
     pub patch: PathBuf,
     lines: Arc<Mutex<VecDeque<String>>>,
     #[cfg(windows)]
-    _job: Option<crate::ai::JobObject>,
+    _job: Option<super::job::JobObject>,
 }
 
 impl Engine {
@@ -150,7 +150,7 @@ impl Engine {
             .spawn()
             .map_err(|e| format!("cannot start {}: {e}", spec.oj.display()))?;
         #[cfg(windows)]
-        let job = crate::ai::JobObject::create_kill_on_close().filter(|job| job.assign(&child));
+        let job = super::job::JobObject::create_kill_on_close().filter(|job| job.assign(&child));
 
         let lines = Arc::new(Mutex::new(VecDeque::new()));
         let (ready_tx, ready_rx) = mpsc::channel();

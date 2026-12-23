@@ -30,6 +30,7 @@ There are two ways in, and one toolbox behind both.
 | `read_song`, `edit_song` | the timeline ([timeline.md](timeline.md)) |
 | `export_song` | render the song to a file beside the patch |
 | `settings` | read and change the sound card's settings and the theme; not part of undo |
+| `addons` | list the add-ons, add or remove one; not part of undo. Whether a file adds what it needs without asking stays the person's to say |
 | `write_node` | desktop only: write a new kind of node |
 
 `edit` speaks the engine's own language (`core/README.md`): `node`, `wire`,

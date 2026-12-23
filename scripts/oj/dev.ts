@@ -32,8 +32,6 @@ const ROOT = resolve(import.meta.dir, '..', '..');
 // `.cmd` resolution entirely.
 const BUN = process.execPath;
 
-const PI_PKG = '@earendil-works/pi-coding-agent';
-const PI_STAMP = 'src-tauri/binaries/openjammer-pi-runtime.json';
 
 export interface NativeDevOptions {
   /** What goes on to `tauri dev`. */
@@ -42,7 +40,7 @@ export interface NativeDevOptions {
   juce: boolean;
 }
 
-/** The native loop: preflight, lazy Pi, the core, then delegate to `tauri dev`. */
+/** The native loop: preflight, the core, then delegate to `tauri dev`. */
 export async function dev(rawArgs: string[]): Promise<number> {
   const opts = parseNativeDevOptions(rawArgs);
 
@@ -59,19 +57,10 @@ export async function dev(rawArgs: string[]): Promise<number> {
     );
   }
 
-  // 2. Lazy Pi sidecar: rebuild only when the stamp is stale/missing (moved out
-  //    of tauri.conf beforeDevCommand so warm starts are near-instant).
-  const piCode = await ensurePiSidecar();
-  if (piCode !== 0) {
-    process.stdout.write(
-      '[pi] sidecar build failed — continuing without it (Ctrl+K AI may be unavailable in dev).\n',
-    );
-  }
-
-  // 2b. Build the core's `oj` and plugin host where a development build of the
-  //     app looks for them (`core/target`, see
-  //     src-tauri/src/core_engine/locate.rs). A failed build does not stop the
-  //     loop: the window says the engine is missing.
+  // 2. Build the core's `oj` and plugin host where a development build of the
+  //    app looks for them (`core/target`, see
+  //    src-tauri/src/core_engine/locate.rs). A failed build does not stop the
+  //    loop: the window says the engine is missing.
   if (!isHelpLike(opts.passthrough)) {
     process.stdout.write('[core] building oj and oj-plughost…\n');
     const coreCode = await spawnInherited(coreBuildCommand(), {
@@ -176,42 +165,6 @@ function isHelpLike(args: string[]): boolean {
   return args.some((a) => a === '--help' || a === '-h' || a === '--version' || a === '-V');
 }
 
-/**
- * Rebuild the bundled Pi runtime only when needed. Returns 0 when up-to-date or
- * rebuilt successfully, non-zero on a build failure. Never throws — a Pi problem
- * must not block the native dev loop.
- */
-async function ensurePiSidecar(): Promise<number> {
-  if (truthyEnv(process.env.OJ_DEV_SKIP_PI)) {
-    process.stdout.write('[pi] OJ_DEV_SKIP_PI set — skipping sidecar build.\n');
-    return 0;
-  }
-
-  const installed = await readJson(join(ROOT, 'node_modules', ...PI_PKG.split('/'), 'package.json'));
-  const installedVersion = asString(installed?.version);
-  if (!installedVersion) {
-    process.stdout.write(`[pi] ${PI_PKG} not found in node_modules — skipping sidecar build.\n`);
-    return 0;
-  }
-
-  const stamp = await readJson(join(ROOT, PI_STAMP));
-  const stampVersion = asString(stamp?.version);
-  const binaryName = asString(stamp?.binary);
-  const binaryPresent =
-    !!binaryName && (await Bun.file(join(ROOT, 'src-tauri', 'binaries', binaryName)).exists());
-
-  if (stampVersion === installedVersion && binaryPresent) {
-    return 0; // up-to-date — nothing to build, stay quiet
-  }
-
-  process.stdout.write(
-    `[pi] building sidecar for ${PI_PKG}@${installedVersion} (${stampVersion ?? 'none'} → ${installedVersion})…\n`,
-  );
-  return spawnInherited([BUN, 'run', 'build:pi-runtime'], {
-    notFoundHint: 'run `bun install`.',
-  });
-}
-
 interface SpawnOpts {
   notFoundHint: string;
 }
@@ -233,23 +186,5 @@ async function spawnInherited(cmd: string[], opts: SpawnOpts): Promise<number> {
     process.stderr.write(`oj dev: could not run \`${cmd[0]}\` — ${opts.notFoundHint}\n`);
     process.stderr.write(`  (${(e as Error).message})\n`);
     return 127;
-  }
-}
-
-function truthyEnv(v: string | undefined): boolean {
-  return v === '1' || v === 'true' || v === 'yes';
-}
-
-function asString(v: unknown): string | undefined {
-  return typeof v === 'string' ? v : undefined;
-}
-
-async function readJson(path: string): Promise<Record<string, unknown> | null> {
-  try {
-    const f = Bun.file(path);
-    if (!(await f.exists())) return null;
-    return JSON.parse(await f.text());
-  } catch {
-    return null;
   }
 }

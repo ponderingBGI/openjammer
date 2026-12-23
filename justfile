@@ -10,8 +10,6 @@ default:
     @just --list
 
 # ── Desktop shell (src-tauri/, the root Cargo workspace) ───────────────────────
-# `clippy` and `test` need the folder src-tauri/binaries (the Pi runtime, made by
-# `bun run build:pi-runtime`; an empty one is enough here).
 fmt:
     cargo fmt --all -- --check
 

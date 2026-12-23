@@ -113,6 +113,32 @@ describe('where new nodes go', () => {
         expect(placeOf(made, 'lp').x).toBeLessThan(PLACES.out.x);
     });
 
+    describe('put in the middle of a wire', () => {
+        const CARD = { width: 200, height: 160 };
+        const into = (places: Record<string, { x: number; y: number }>, patch = PATCH) => {
+            const lines = 'node echo audio.delay\nwire osc.audio -> echo.audio\nwire echo.audio -> out.audio';
+            const made = planEdit(model(patch), new Set(), lines, { placeOf: (id) => places[id], sizeOf: () => CARD, view: { left: 0, top: 0, right: 600, bottom: 300 } });
+            if ('refused' in made) throw new Error(made.refused);
+            const pushed = new Map(Object.keys(places).flatMap((id) => (placeOf(made, id).x === places[id]!.x ? [] : [[id, placeOf(made, id).x] as const])));
+            return { echo: placeOf(made, 'echo'), pushed };
+        };
+
+        it('stands in the gap when it fits, and nothing moves', () => {
+            const { echo, pushed } = into({ osc: { x: 0, y: 0 }, out: { x: 900, y: 0 } });
+            expect(echo).toEqual({ x: 270, y: 0 });
+            expect(pushed.size).toBe(0);
+        });
+
+        it('else pushes what comes after it to the right, with what that would lie on', () => {
+            const patch = [...PATCH, 'node next audio.out', 'node far audio.out', 'node under audio.out'];
+            const { echo, pushed } = into({ osc: { x: 0, y: 0 }, out: { x: 260, y: 0 }, next: { x: 500, y: 40 }, far: { x: 3000, y: 0 }, under: { x: 260, y: 400 } }, patch);
+            expect(echo).toEqual({ x: 270, y: 0 });
+            expect(pushed.get('out')).toBeGreaterThan(echo.x + CARD.width);
+            expect(pushed.get('next')! - pushed.get('out')!).toBe(240);
+            expect([...pushed.keys()].sort()).toEqual(['next', 'out']);
+        });
+    });
+
     it('together when they are wired to each other, from left to right, clear of what is kept free', () => {
         const kept = { x: 0, y: 700, width: 240, height: 130 };
         const made = planEdit(

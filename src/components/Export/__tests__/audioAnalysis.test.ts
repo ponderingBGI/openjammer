@@ -1,18 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { decodeWav, energyFingerprint, peakDbfs, rmsDbfs } from '../../../../e2e/helpers/audio';
-import { encodeWAV } from '../../../audio/wav';
 
 describe('WAV analysis decoder', () => {
-    it('round-trips the TypeScript 24-bit encoder', () => {
-        const input = Float32Array.from([-1, -0.5, 0, 0.25, 0.75, 1]);
-        const channels = [0, 1].map((channel) => input.filter((_, index) => index % 2 === channel));
-        const buffer = {
-            length: 3,
-            numberOfChannels: 2,
-            sampleRate: 48_000,
-            getChannelData: (channel: number) => channels[channel]!,
-        } as unknown as AudioBuffer;
-        const decoded = decodeWav(encodeWAV(buffer, { bitDepth: 24 }));
+    it('decodes signed little-endian 24-bit PCM', () => {
+        const input = [-1, -0.5, 0, 0.25, 0.75, 1];
+        const buffer = new ArrayBuffer(44 + input.length * 3);
+        const view = new DataView(buffer);
+        const text = (at: number, value: string) => [...value].forEach((char, index) => view.setUint8(at + index, char.charCodeAt(0)));
+        text(0, 'RIFF'); view.setUint32(4, buffer.byteLength - 8, true); text(8, 'WAVE'); text(12, 'fmt '); view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true); view.setUint16(22, 2, true); view.setUint32(24, 48_000, true); view.setUint32(28, 288_000, true);
+        view.setUint16(32, 6, true); view.setUint16(34, 24, true); text(36, 'data'); view.setUint32(40, input.length * 3, true);
+        input.forEach((value, index) => {
+            const sample = Math.trunc(value * (value < 0 ? 0x80_0000 : 0x7f_ffff));
+            [0, 8, 16].forEach((shift, byte) => view.setUint8(44 + index * 3 + byte, (sample >> shift) & 0xff));
+        });
+        const decoded = decodeWav(buffer);
         expect(decoded.bitsPerSample).toBe(24);
         expect(decoded.channels).toBe(2);
         expect(decoded.frames).toBe(3);

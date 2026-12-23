@@ -31,7 +31,6 @@
     "dev:native": "bun scripts/oj/index.ts dev",
     "oj": "bun scripts/oj/index.ts",
     "build": "bun run typecheck && bun run build:door && vite build",
-    "build:pi-runtime": "bun scripts/build-pi-runtime.ts",
     "build:door": "bun scripts/build-door.ts",
     "build:core-bundle": "bun scripts/build-core-bundle.ts",
     "build:core-web": "bun scripts/build-core-web.ts",
@@ -45,7 +44,6 @@
     "lint": "bun lint --max-warnings 0",
     "preview": "vite preview",
     "test": "bun test --parallel --timeout 20000 ./src ./packages ./scripts",
-    "test:pi-ext": "node --test pi-extensions/permission-gate/*.test.mjs",
     "test:coverage": "bun run test --coverage",
     "test:e2e": "playwright test",
     "test:perf": "playwright test --config=playwright.perf.config.ts",
@@ -69,7 +67,6 @@
   },
   "devDependencies": {
     "@codspeed/vitest-plugin": "^5.7.1",
-    "@earendil-works/pi-coding-agent": "0.79.6",
     "@figma/code-connect": "^1.4.8",
     "@ladle/react": "^5.1.1",
     "@modelcontextprotocol/client": "^2.6.0",
