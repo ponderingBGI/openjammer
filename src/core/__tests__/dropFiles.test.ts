@@ -192,7 +192,8 @@ describe('a picture ComfyUI made', () => {
         expect(asks()).toEqual([]);
         web.on = true;
         await dropFiles([made()], AT, null);
-        expect(asks()).toMatchObject([{ state: 'desktop' }]);
+        expect(nodes(edits)).toHaveLength(4);
+        expect(asks()).toEqual([]);
         expect(asked.filter((line) => line.startsWith('workflow'))).toHaveLength(1);
     });
 });

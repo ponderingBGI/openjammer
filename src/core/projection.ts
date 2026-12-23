@@ -340,6 +340,8 @@ export function genericDefinition(kind: Kind): NodeDefinition {
 
 /** What one more socket adds to the height of a card. */
 const SOCKET_ROW = 32;
+/** What the socket under a dial adds to it. */
+const DIAL_SOCKET = 10;
 /** How tall a row of knobs is, three to a row of a 200 px card. */
 const KNOB_ROW = 95;
 /** How tall one row of the parameter table is (`ParamRow`: label and value over a slider). */
@@ -453,7 +455,7 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
     const rows = Math.max(1, [...shown?.in ?? []].filter((port) => !drawn.has(port)).length, shown?.out.size ?? 0);
     return {
         width: dials > 3 && dials <= KNOB_LIMIT ? Math.max(width, 32 + 78 * dials) : width,
-        height: Math.min(height, TALL_AT_REST[kindId] ?? 240) + SOCKET_ROW * (rows - 1) + (dials && !out ? KNOB_ROW : 0),
+        height: Math.min(height, TALL_AT_REST[kindId] ?? 240) + SOCKET_ROW * (rows - 1) + (dials && !out ? KNOB_ROW : 0) + (numbers.some((port) => shown?.in.has(port.name)) ? DIAL_SOCKET : 0),
     };
 }
 
