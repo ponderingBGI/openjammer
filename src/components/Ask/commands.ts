@@ -17,15 +17,19 @@ const MOST = 5;
 
 /**
  * What can be pulled off the shelf, four to a row: what is played, what else
- * sounds and where it goes, and what is done to it. Always at the same places,
+ * sounds, and what is done to it. Always at the same places,
  * so the hand learns them, and also while the add-on it comes with is not on:
  * picking it brings that.
  */
 const SHELF = [
     ...['keys.in', 'audio.poly'].map(kindActionId), instrumentActionId(1), kindActionId('audio.drums'),
-    ...['audio.sampler', 'audio.in', 'audio.looper', 'audio.out'].map(kindActionId),
+    ...['audio.sampler', 'audio.in', 'audio.looper', 'note.steps'].map(kindActionId),
     ...['audio.filter', 'audio.distortion', 'audio.delay', 'audio.reverb'].map(kindActionId),
 ];
+
+/** How many that would be fetched first are shown with them, from how many letters on. */
+const MOST_AWAY = 3;
+const AWAY_FROM = 3;
 
 export interface Fitting {
     action: Action;
@@ -56,19 +60,23 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     const winner = learned.prefixWins[said.slice(0, 3).toLowerCase()];
     const tempo = tempoSaid(said);
     if (tempo) return [{ action: tempo, named: true }];
-    return queryActions(ctx, { surface: 'palette' })
-        .filter((action) => !action.disabledReason && (names(said, action.title) || isCalled(said, action) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
+    const all = queryActions(ctx, { surface: 'palette' })
+        .filter((action) => !action.disabledReason && (!action.away || said.length >= AWAY_FROM) && (names(said, action.title) || isCalled(said, action) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
         .map((action) => {
             const key = action.frecencyKey ?? action.id;
             const fits = score(said, `${action.title} ${action.group} ${(action.keywords ?? []).join(' ')}`);
             const named = names(said, action.title);
             const called = isCalled(said, action);
             const adds = action.kind !== undefined;
+            // What is not here comes after what is, and only its whole name means it.
+            if (action.away) return { action, named: named === 2, worth: (named === 2 ? 6e5 : named * 1e3 - 1e6) + fits };
             // A name beats another name for it, that a habit, a habit what can be added, what is on the shelf first, and that what the app does.
             return { action, named: named > 0 || called, worth: named * 1e6 + (called ? 5e5 : 0) + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + (SHELF.includes(action.id) ? 2e4 : 0) + fits + learned.scoreFor(key, ctx) };
         })
-        .sort((a, b) => b.worth - a.worth)
-        .slice(0, MOST)
+        .sort((a, b) => b.worth - a.worth);
+    const shown = new Set([...all.filter(({ action }) => !action.away).slice(0, MOST), ...all.filter(({ action }) => action.away).slice(0, MOST_AWAY)]);
+    return all
+        .filter((one) => shown.has(one))
         .map(({ action, named }) => ({ action, named }));
 }
 
@@ -82,7 +90,7 @@ export const nameOf = (action: Action): string => action.title.replace(/^Add /, 
  */
 export function firstCommands(ctx: ActionCtx): Fitting[] {
     const { scoreFor } = usePaletteLearningStore.getState();
-    const all = new Map(queryActions(ctx, { surface: 'palette' }).filter((action) => !action.disabledReason).map((action) => [action.id, action]));
+    const all = new Map(queryActions(ctx, { surface: 'palette' }).filter((action) => !action.disabledReason && !action.away).map((action) => [action.id, action]));
     const habit = (action: Action) => scoreFor(action.frecencyKey ?? action.id, ctx);
     const first = [PASTE, ...SHELF].flatMap((id) => all.get(id) ?? []);
     const more = [...all.values()].filter((action) => !first.includes(action) && (action.surfaces?.includes('menu') || (action.title.startsWith('Add ') && habit(action) > 0)));

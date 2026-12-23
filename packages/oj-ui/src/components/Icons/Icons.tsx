@@ -247,6 +247,16 @@ export function IconBin(props: IconProps) {
     );
 }
 
+/** Undo: an arrow that turns back. */
+export function IconUndo(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M9 14 4 9l5-5" />
+            <path d="M4 9h10a6 6 0 0 1 0 12h-3" />
+        </Icon>
+    );
+}
+
 /** Unplug: a plug pulled out of its socket. */
 export function IconUnplug(props: IconProps) {
     return (

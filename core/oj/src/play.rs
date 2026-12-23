@@ -3,6 +3,7 @@
 
 use crate::blobs::{Lack, Store};
 use crate::kinds::Library;
+use crate::looked::Looked;
 use crate::sandbox::Sandbox;
 use crate::{BLOCK, MAIN_RATE};
 use oj_core::{Beat, Engine, Event, Program, MAIN};
@@ -177,7 +178,8 @@ impl Player {
         library: &Library,
         store: Option<&mut Store>,
     ) -> Result<(), String> {
-        self.swap_with(program, library, |player| {
+        let looked = self.sandbox.looker.look(&program, library);
+        self.swap_with(program, library, &looked, |player| {
             if let Some(store) = store {
                 // What it lacks is said by whoever stocks it again.
                 let _ = player.stock(store);
@@ -188,15 +190,16 @@ impl Player {
     /// [`Player::swap_stocked`], giving only the bytes `store` holds in
     /// memory and those in files of at most `most` bytes: larger ones are
     /// for the caller to read elsewhere and give (a served patch reads them
-    /// beside its engine).
+    /// beside its engine). `looked` is what the kinds of the program are now.
     pub fn swap_stocked_within(
         &mut self,
         program: Program,
         library: &Library,
+        looked: &Looked,
         store: &mut Store,
         most: u64,
     ) -> Result<(), String> {
-        self.swap_with(program, library, |player| {
+        self.swap_with(program, library, looked, |player| {
             for hash in player.stock_held(store) {
                 let small = (store.locate(&hash)).is_some_and(|(file, _)| {
                     std::fs::metadata(file).is_ok_and(|m| m.len() <= most)
@@ -214,9 +217,10 @@ impl Player {
         &mut self,
         program: Program,
         library: &Library,
+        looked: &Looked,
         stock: impl FnOnce(&mut Player),
     ) -> Result<(), String> {
-        if let Err(reason) = self.sandbox.prepare(&program, library) {
+        if let Err(reason) = self.sandbox.prepare_looked(&program, library, looked) {
             // Getting ready may have stopped half way: put the old plan back.
             let _ = self.sandbox.prepare(self.engine.program(), library);
             return Err(reason);

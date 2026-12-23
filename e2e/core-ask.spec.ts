@@ -160,14 +160,14 @@ test('the empty field is a shelf of what can be added: by a press, by the arrows
     // What the canvas's right-click calls (`openAsk`).
     const open = () => page.evaluate(() => window.dispatchEvent(new CustomEvent('openjammer:ask', { detail: { at: { x: 420, y: 420 } } })));
     await open();
-    await expect(things).toHaveText(['Keys', 'Synth', 'Piano', 'Drums', 'Sampler', 'Sound in', 'Looper', 'Speaker', 'Filter', 'Distortion', 'Delay', 'Reverb']);
+    await expect(things).toHaveText(['Keys', 'Synth', 'Piano', 'Drums', 'Sampler', 'Microphone', 'Looper', 'Steps', 'Filter', 'Distortion', 'Delay', 'Reverb']);
     await expect(chosen).toHaveCount(0);
     // A word looks through everything there is.
     await page.keyboard.type('gain');
     await expect(things.first()).toHaveText('Gain');
     await field(page).fill('');
     // Down is a row, right the next one, and up from the first row the words again.
-    for (const [key, name] of [['ArrowDown', 'Keys'], ['ArrowRight', 'Synth'], ['ArrowDown', 'Sound in'], ['ArrowLeft', 'Sampler'], ['ArrowUp', 'Keys']] as const) {
+    for (const [key, name] of [['ArrowDown', 'Keys'], ['ArrowRight', 'Synth'], ['ArrowDown', 'Microphone'], ['ArrowLeft', 'Sampler'], ['ArrowUp', 'Keys']] as const) {
         await page.keyboard.press(key);
         await expect(chosen).toHaveText(name);
     }

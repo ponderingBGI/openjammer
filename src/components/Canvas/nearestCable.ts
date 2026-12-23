@@ -26,10 +26,16 @@ function distanceToPath(path: SVGPathElement, x: number, y: number): number {
     return distanceToLine(pointsAlong(path), at);
 }
 
-/** Of the cables (`[data-cable]`) whose bands lie over each other at a screen point, the nearest one's key; undefined where there is only one, or none. */
+/**
+ * Of the cables (`[data-cable]`) whose bands lie over each other at a screen
+ * point, the nearest one's key; undefined where there is only one, or none.
+ * Looked for in the whole pixel: a mouse event leaves out the fraction, and
+ * the press that follows does not, which counts at the edge of a band.
+ */
 export function nearestCable(x: number, y: number): string | undefined {
     const found = new Map<string, number>();
-    for (const element of document.elementsFromPoint(x, y)) {
+    const here = new Set([[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]].flatMap(([x, y]) => document.elementsFromPoint(x!, y!)));
+    for (const element of here) {
         const key = element instanceof SVGPathElement ? element.closest<SVGGElement>('[data-cable]')?.dataset.cable : undefined;
         if (key !== undefined) found.set(key, Math.min(found.get(key) ?? Infinity, distanceToPath(element as SVGPathElement, x, y)));
     }

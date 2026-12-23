@@ -6,6 +6,6 @@ in  y       value default=0 min=0 max=1
 in  w       value default=1 min=0 max=1
 in  h       value default=1 min=0 max=1
 in  feather value default=0 min=0 max=0.25
-in  shape   value text default="box"
+in  shape   value text default="box" choices=box,ellipse
 out mask    value picture
 out said    value text

@@ -1,8 +1,7 @@
 /**
- * Inputs a core node's card shows only while they are of use: a looper's
- * `mute<n>` socket shows once layer n exists, always when a wire feeds it,
- * and every one while a wire is being dragged. The rest of its inputs, and
- * every input of a kind with no rule, always show.
+ * Inputs a core node's card shows only once they are wired, or while a wire is
+ * being dragged, because a panel of the card sets them: a looper's ring. The
+ * rest, and every input of a kind with no rule, always show.
  */
 
 import { act, cleanup, render } from '@testing-library/react';
@@ -22,19 +21,14 @@ import shipped from './fixtures/kinds.json';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const frames: Array<() => void> = [];
-let say: (ref: string, value: string) => void = () => {};
 const unregister: Array<() => void> = [];
 
-/** Render the card of `loop` in a patch with these lines, the engine having said `layers`. */
-function card(lines: string[], layers: string | undefined, id = 'loop') {
+/** Render the card of `id` in a patch with these lines. */
+function card(lines: string[], id = 'loop') {
     const model: CoreModel = { kinds: KINDS, patch: docFromLines(lines), layout: docFromLines([]) };
     const projected = projectGraph(model, emptyOverlay());
     const values = new Map<string, string>();
     const listeners = new Set<(ref: string, value: string) => void>();
-    say = (ref, value) => {
-        values.set(ref, value);
-        for (const listener of listeners) listener(ref, value);
-    };
     const session = {
         values,
         patch: model.patch,
@@ -49,7 +43,6 @@ function card(lines: string[], layers: string | undefined, id = 'loop') {
         fire: async () => ({ ok: true, lines: [], reasons: [] }),
         request: async () => ({ ok: true, lines: [], reasons: [] }),
     };
-    if (layers !== undefined) values.set('loop.layers', layers);
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
     useCoreRuntime.setState({ hub, binding: { session, model: () => model, onNotice: () => () => {} } as never, status: 'live' });
     useGraphStore.setState({ nodes: projected.nodes, connections: projected.connections });
@@ -78,51 +71,40 @@ afterEach(() => {
 });
 
 describe('the inputs a looper\'s card shows', () => {
-    it('shows no mute socket while the looper has no layer, and every other input', () => {
-        const { container } = card(['node loop audio.looper'], '0');
+    const PEDALS = ['record', 'play', 'stop', 'pause', 'clear', 'undo', 'beat'];
+
+    it('shows the one pedal and its dials: the ring has the rest', () => {
+        const { container } = card(['node loop audio.looper']);
+        for (const port of ['audio', 'press', 'length', 'wet', 'dry']) expect(sockets(container)).toContain(port);
+        for (const port of PEDALS) expect(sockets(container)).not.toContain(port);
         expect(mutes(container)).toEqual([]);
-        for (const port of ['audio', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'beat', 'length', 'wet', 'dry']) {
-            expect(sockets(container)).toContain(port);
-        }
     });
 
-    it('shows a mute socket for each layer there is, and more as layers come', () => {
-        const { container } = card(['node loop audio.looper'], '2');
-        expect(mutes(container)).toEqual(['mute1', 'mute2']);
-        act(() => {
-            say('loop.layers', '3');
-            for (const flush of frames.splice(0)) flush();
-        });
-        expect(mutes(container)).toEqual(['mute1', 'mute2', 'mute3']);
+    it('shows a mute that a wire feeds', () => {
+        const { container } = card(['node loop audio.looper', 'node pad ctl.lfo', 'wire pad.value -> loop.mute7']);
+        expect(mutes(container)).toEqual(['mute7']);
     });
 
-    it('always shows a mute a wire feeds: a wired mute7 with one layer gives 1 and 7', () => {
-        const { container } = card(['node loop audio.looper', 'node pad ctl.lfo', 'wire pad.value -> loop.mute7'], '1');
-        expect(mutes(container)).toEqual(['mute1', 'mute7']);
-    });
-
-    it('shows every mute while a wire is dragged, so one can be wired before its layer exists', () => {
-        const { container } = card(['node loop audio.looper', 'node pad ctl.lfo'], '0');
-        expect(mutes(container)).toEqual([]);
+    it('shows every one while a wire is dragged, so that any can be wired', () => {
+        const { container } = card(['node loop audio.looper', 'node pad ctl.lfo']);
         act(() => useCanvasStore.getState().startConnecting('pad', 'value'));
         expect(mutes(container)).toEqual(['mute1', 'mute2', 'mute3', 'mute4', 'mute5', 'mute6', 'mute7', 'mute8']);
+        for (const port of PEDALS) expect(sockets(container)).toContain(port);
         act(() => useCanvasStore.getState().stopConnecting());
         expect(mutes(container)).toEqual([]);
     });
 });
 
 describe('the rule', () => {
-    it('hides only a looper\'s mutes of layers it lacks, and nothing of other kinds', () => {
-        const read = (layers: string) => (ref: string) => (ref === 'loop.layers' ? layers : undefined);
-        expect(inputShown('audio.looper', 'loop', 'mute3', read('2'))).toBe(false);
-        expect(inputShown('audio.looper', 'loop', 'mute2', read('2'))).toBe(true);
-        expect(inputShown('audio.looper', 'loop', 'wet', read('0'))).toBe(true);
-        expect(inputShown('audio.lowpass', 'lp', 'cutoff', () => undefined)).toBe(true);
-        expect(hiddenInputCount('audio.looper')).toBe(8);
+    it('hides nothing of a kind that has none', () => {
+        expect(inputShown('audio.looper', 'press')).toBe(true);
+        expect(inputShown('audio.looper', 'mute3')).toBe(false);
+        expect(inputShown('audio.lowpass', 'cutoff')).toBe(true);
+        expect(hiddenInputCount('audio.looper')).toBe(15);
         expect(hiddenInputCount('audio.lowpass')).toBe(0);
     });
 
-    it('sizes a fresh looper card without its eight hidden mute sockets', () => {
+    it('sizes a fresh looper card without its hidden sockets', () => {
         const looper = KINDS.get('audio.looper')!;
         const shorter = { ...looper, id: 'test.looper' };
         // The same kind under an id with no rule draws every input.
@@ -136,10 +118,10 @@ describe('the outputs a Photo shows', () => {
         [...container.querySelectorAll<HTMLElement>('[data-node-id="photo"][data-port-id]')].map((el) => `${el.dataset.portId}${el.closest('[data-socket-at-rest="hidden"]') ? ':hidden' : ''}`);
 
     it('shows one socket, its picture, and `said` only once a wire takes it', () => {
-        const alone = card(['node photo picture.file'], undefined, 'photo');
+        const alone = card(['node photo picture.file'], 'photo');
         expect(outputs(alone.container)).toEqual(['picture', 'said:hidden']);
         cleanup();
-        const wired = card(['node photo picture.file', 'node gen picture.codex', 'wire photo.said -> gen.prompt'], undefined, 'photo');
+        const wired = card(['node photo picture.file', 'node gen picture.codex', 'wire photo.said -> gen.prompt'], 'photo');
         expect(outputs(wired.container)).toEqual(['picture', 'said']);
     });
 });
@@ -149,7 +131,7 @@ describe('the inputs a Picture card shows while a wire is dragged', () => {
         [...container.querySelectorAll<HTMLElement>('.oj-port[data-node-id="gen"][data-port-id]')].map((el) => el.dataset.portId!).filter((id) => !['picture', 'said'].includes(id));
 
     it('shows its hidden inputs for a number or a text, and none for a picture: its slots take that, and the card does not jump', () => {
-        const { container } = card(['node gen picture.codex', 'node fill picture.fill', 'node lfo ctl.lfo'], undefined, 'gen');
+        const { container } = card(['node gen picture.codex', 'node fill picture.fill', 'node lfo ctl.lfo'], 'gen');
         expect(inputs(container)).toEqual([]);
         act(() => useCanvasStore.getState().startConnecting('lfo', 'value'));
         expect(inputs(container)).toContain('take');
@@ -163,7 +145,7 @@ describe('the inputs a Picture card shows while a wire is dragged', () => {
         const group: Kind = { id: 'group.pics', dir: null, patch: true, in: [{ name: 'photo', flow: 'value', type: 'picture', inside: ['gen.image'] }, { name: 'rate', flow: 'value', type: 'number', inside: ['gen.take'] }], out: [] };
         KINDS.set(group.id, group);
         try {
-            const { container } = card(['node gen picture.codex', 'node box group.pics'], undefined, 'gen');
+            const { container } = card(['node gen picture.codex', 'node box group.pics'], 'gen');
             const nodes = new Map(useGraphStore.getState().nodes);
             nodes.set('box/__in', { id: 'box/__in', type: 'input-panel', category: 'routing', position: { x: 0, y: 0 }, data: { portLabels: { photo: 'photo', rate: 'rate' } }, ports: [], parentId: 'box', childIds: [], specialNodes: [] });
             act(() => useGraphStore.setState({ nodes }));
@@ -181,7 +163,7 @@ describe('the inputs a Picture card shows while a wire is dragged', () => {
 
     it('a Photo does not open its file socket for a picture wire either: it takes bytes', () => {
         const photoInputs = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.oj-port[data-node-id="photo"][data-port-id="file"]')];
-        const { container } = card(['node photo picture.file', 'node other picture.file', 'node lfo ctl.lfo'], undefined, 'photo');
+        const { container } = card(['node photo picture.file', 'node other picture.file', 'node lfo ctl.lfo'], 'photo');
         act(() => useCanvasStore.getState().startConnecting('other', 'picture'));
         expect(photoInputs(container)).toHaveLength(0);
         act(() => useCanvasStore.getState().stopConnecting());
@@ -194,7 +176,7 @@ describe('the inputs a Picture card shows while a wire is dragged', () => {
 describe('the cables of two keyboards into one instrument', () => {
     it('are two, with the wheel of the one in the cable its notes are in', () => {
         const { container } = card(['node one midi.in name="One"', 'node two midi.in name="Two"', 'node mix note.mix', 'node synth audio.poly', 'node lfo ctl.lfo',
-            'wire one.notes -> mix.a', 'wire two.notes -> mix.b', 'wire mix.notes -> synth.notes', 'wire one.bend -> synth.bend', 'wire lfo.value -> synth.level'], undefined, 'synth');
+            'wire one.notes -> mix.a', 'wire two.notes -> mix.b', 'wire mix.notes -> synth.notes', 'wire one.bend -> synth.bend', 'wire lfo.value -> synth.level'], 'synth');
         const goesIn = (port: string) => container.querySelector<HTMLElement>(`[data-node-id="synth"][data-port-id="${port}"][data-goes-in]`)?.dataset.goesIn;
         expect(goesIn('bend')).toBe('notes');
         expect(goesIn('level')).toBeUndefined();

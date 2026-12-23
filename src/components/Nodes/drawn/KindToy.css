@@ -35,6 +35,7 @@
 .kind-toy .kind-toy__skin { fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 80%), var(--bg-node)); stroke: var(--border-strong); }
 .kind-toy .kind-toy__cymbal { fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 80%), var(--bg-tertiary)); stroke: var(--border-strong); }
 .kind-toy .kind-toy__pad { fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 45%), var(--bg-tertiary)); }
+.kind-toy .kind-toy__step { fill: color-mix(in oklab, var(--accent-primary) calc(var(--lit) * 100%), var(--control-connection)); }
 .kind-toy .kind-toy__string { stroke: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 100%), var(--text-muted)); stroke-width: 2; }
 .kind-toy .kind-toy__ring { stroke: var(--border-strong); }
 .kind-toy .kind-toy__cone { fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 35%), var(--bg-tertiary)); stroke: var(--border-strong); }

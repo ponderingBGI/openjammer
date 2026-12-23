@@ -90,7 +90,8 @@ interface GraphStore {
     selectNodes: (nodeIds: string[]) => void;
     clearSelection: () => void;
     selectConnection: (connectionId: string) => void;
-    selectNodesInRect: (rect: { x: number; y: number; width: number; height: number }) => void;
+    /** Choose every card a box touches, by the size `sizeOf` says it has. */
+    selectNodesInRect: (rect: { x: number; y: number; width: number; height: number }, sizeOf?: (node: GraphNode) => { width: number; height: number }) => void;
 
     // Bulk Actions
     deleteSelected: () => void;
@@ -239,37 +240,17 @@ export const useGraphStore = create<GraphStore>()((set, get) => ({
 
     // Select nodes within a rectangle (for box selection)
     // Only selects nodes that are FULLY contained within the selection box
-    selectNodesInRect: (rect) => {
-        const navStore = useCanvasNavigationStore.getState();
-        const selectedIds: string[] = [];
-
-        // Get nodes at the current viewing level using flat structure
-        const currentViewNodeId = navStore.currentViewNodeId;
-        const nodesToCheck = get().getNodesAtLevel(currentViewNodeId);
-
-        nodesToCheck.forEach((node) => {
-            const { width: nodeWidth, height: nodeHeight } = getNodeDimensions(node);
-
-            // Calculate node bounds
-            const nodeRight = node.position.x + nodeWidth;
-            const nodeBottom = node.position.y + nodeHeight;
-            const rectRight = rect.x + rect.width;
-            const rectBottom = rect.y + rect.height;
-
-            // Normalize rect (handle negative width/height from dragging)
-            const minX = Math.min(rect.x, rectRight);
-            const maxX = Math.max(rect.x, rectRight);
-            const minY = Math.min(rect.y, rectBottom);
-            const maxY = Math.max(rect.y, rectBottom);
-
-            // Check if node is FULLY contained within selection rect
-            if (node.position.x >= minX &&
-                nodeRight <= maxX &&
-                node.position.y >= minY &&
-                nodeBottom <= maxY) {
-                selectedIds.push(node.id);
-            }
-        });
+    selectNodesInRect: (rect, sizeOf = getNodeDimensions) => {
+        const left = Math.min(rect.x, rect.x + rect.width);
+        const right = Math.max(rect.x, rect.x + rect.width);
+        const top = Math.min(rect.y, rect.y + rect.height);
+        const bottom = Math.max(rect.y, rect.y + rect.height);
+        const selectedIds = get().getNodesAtLevel(useCanvasNavigationStore.getState().currentViewNodeId)
+            .filter((node) => {
+                const { width, height } = sizeOf(node);
+                return node.position.x <= right && node.position.x + width >= left && node.position.y <= bottom && node.position.y + height >= top;
+            })
+            .map((node) => node.id);
 
         set({
             selectedNodeIds: new Set(selectedIds),

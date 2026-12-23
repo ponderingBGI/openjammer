@@ -1,0 +1,70 @@
+/* A step sequencer: a column for each step, a note as high as its pitch. */
+
+.step-grid__draw {
+    display: block;
+    width: 272px;
+    height: 152px;
+    touch-action: none;
+    user-select: none;
+    cursor: pointer;
+}
+.step-grid__draw.is-held { cursor: ns-resize; }
+.step-grid__draw.is-at-length { cursor: ew-resize; }
+.step-grid__draw.is-at-driven { cursor: default; }
+
+.step-grid__column { fill: color-mix(in oklab, var(--text-primary) 5%, transparent); }
+.step-grid__black { fill: color-mix(in oklab, var(--text-primary) 3%, transparent); }
+.step-grid__octave {
+    fill: none;
+    stroke: var(--border-subtle);
+    stroke-width: 1;
+}
+
+.step-grid__note { fill: var(--text-secondary); }
+.step-grid__stem { fill: color-mix(in oklab, var(--text-primary) 9%, transparent); }
+
+.step-grid__step { outline: none; }
+.step-grid__step.is-near .step-grid__column { fill: color-mix(in oklab, var(--text-primary) 9%, transparent); }
+.step-grid__step.is-past { opacity: 0.3; }
+/* A cable has hold of it. */
+.step-grid__step.is-driven .step-grid__note { fill: var(--control-connection); }
+/* It sounds, as a key that is held. */
+.step-grid__step.is-playing .step-grid__column { fill: color-mix(in oklab, var(--accent-primary) 16%, transparent); }
+.step-grid__step.is-playing .step-grid__stem { fill: color-mix(in oklab, var(--accent-primary) 26%, transparent); }
+.step-grid__step.is-playing .step-grid__note { fill: var(--accent-primary); }
+.step-grid__step:focus-visible .step-grid__column {
+    stroke: var(--accent-primary);
+    stroke-width: 1.5;
+}
+
+.step-grid__track { fill: var(--border-subtle); }
+.step-grid__played { fill: var(--border-control); }
+.step-grid__end { fill: var(--text-secondary); }
+.step-grid__length { outline: none; }
+.is-at-length .step-grid__end { fill: var(--text-primary); }
+.step-grid__length.is-driven .step-grid__end { fill: var(--control-connection); }
+.step-grid__length:focus-visible .step-grid__end {
+    fill: var(--accent-primary);
+    stroke: var(--accent-primary);
+    stroke-width: 1.5;
+}
+
+.step-grid__reads {
+    fill: var(--text-primary);
+    stroke: var(--bg-node);
+    stroke-width: 4;
+    stroke-linejoin: round;
+    paint-order: stroke;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    text-anchor: middle;
+    pointer-events: none;
+}
+
+.step-grid__sockets {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    width: 272px;
+    justify-items: center;
+}
+.step-grid__sockets .oj-jack { width: var(--port-size); }
