@@ -51,6 +51,11 @@
     text-decoration: none;
 }
 
+/* On its way: it fills up as it comes, like a glass. */
+.addon-ask[data-filling] {
+    background: linear-gradient(to right, color-mix(in oklab, var(--accent-primary) 26%, var(--bg-node)) calc(var(--done) * 100%), var(--bg-node) 0);
+}
+
 /* Not taken: it shakes its head. */
 .addon-ask[data-state='unknown'],
 .addon-ask[data-state='failed'] {

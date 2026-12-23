@@ -4,16 +4,49 @@
  * before it are a press back.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Hint, IconChevronRight, IconClose } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
-import { keepPhrase, phraseWindow, useInk, wetPhrases, type Phrase } from '../../song/ink';
+import { keepPhrase, phraseWindow, useInk, wetPhrases, type InkNote, type Phrase } from '../../song/ink';
 import type { OpenLane } from '../../song/beginSong';
 import type { ArrangementTrack } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
 import { LEAST_NOTE, pitchRows, shareBox, type Part, type Share } from './geometry';
 import { InkWave } from './InkWave';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
+
+/** Notes drawn together: a key draws its own few again, and not the thousands before them. */
+const DRAWN_TOGETHER = 100;
+
+interface InkNotesProps {
+    notes: readonly InkNote[];
+    /** Where the phrase begins in its box, in ticks. */
+    at: number;
+    pxPerTick: number;
+    /** Where the lane's highest pitch is drawn, and which it is. */
+    top: number;
+    hi: number;
+    row: number;
+    thick: number;
+}
+
+const InkNotes = memo(function InkNotes({ notes, at, pxPerTick, top, hi, row, thick }: InkNotesProps) {
+    return notes.map((note, index) => (
+        <i
+            key={index}
+            data-held={note.down ? note.tick : undefined}
+            style={{
+                left: (at + note.tick) * pxPerTick,
+                top: top + (hi - note.pitch) * row + (row - thick) / 2,
+                width: note.down ? undefined : Math.max(LEAST_NOTE, note.durTick * pxPerTick),
+                height: thick,
+                opacity: 0.6 + 0.4 * (note.vel / 127),
+            }}
+        />
+    ));
+}, ({ notes: was, ...before }, { notes, ...now }) => (
+    was.length === notes.length && was.every((note, index) => note === notes[index]) && (Object.keys(now) as (keyof typeof now)[]).every((key) => before[key] === now[key])
+));
 
 export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight, pitches, above, below, inside, sight, share }: {
     phrase: Phrase;
@@ -73,18 +106,8 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
             </Hint>
             {phrase.take && <InkWave take={phrase.take} box={boxRef} left={from * pxPerTick} pxPerSecond={phrase.ticksPerMs * 1000 * pxPerTick} height={height} sight={sight} />}
             <div ref={heldRef} className="arrangement-ink__notes" aria-hidden="true">
-                {phrase.notes.map((note, index) => (
-                    <i
-                        key={index}
-                        data-held={note.down ? note.tick : undefined}
-                        style={{
-                            left: (notesAt - from + note.tick) * pxPerTick,
-                            top: top + (pitches.hi - note.pitch) * row + (row - thick) / 2,
-                            width: note.down ? undefined : Math.max(LEAST_NOTE, note.durTick * pxPerTick),
-                            height: thick,
-                            opacity: 0.6 + 0.4 * (note.vel / 127),
-                        }}
-                    />
+                {Array.from({ length: Math.ceil(phrase.notes.length / DRAWN_TOGETHER) }, (_, i) => (
+                    <InkNotes key={i} notes={phrase.notes.slice(i * DRAWN_TOGETHER, (i + 1) * DRAWN_TOGETHER)} at={notesAt - from} pxPerTick={pxPerTick} top={top} hi={pitches.hi} row={row} thick={thick} />
                 ))}
             </div>
             <div className="arrangement-ink__more">

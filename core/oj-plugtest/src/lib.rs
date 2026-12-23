@@ -20,7 +20,8 @@
 //! - `org.openjammer.test.hang`, an effect that lets its sound through and
 //!   never returns from block number `After`, as a plugin that hangs.
 //! - `org.openjammer.test.miditone`, the tone with no editor, that takes
-//!   its notes only as MIDI 1.0 and does not hear CLAP's own note events.
+//!   its notes only as MIDI 1.0 and does not hear CLAP's own note events. It
+//!   says its level in its first block, as some do as they start.
 //! - `org.openjammer.test.preset`, the gain as a synthesizer with samples in
 //!   it is: its editor picks a preset, which moves `Gain` to 0.25 and sets
 //!   the shape, and says so as such a plugin does (its values are others,
@@ -411,6 +412,11 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
         if which == Which::Slow {
             let ms = self.shared.value();
             std::thread::sleep(std::time::Duration::from_secs_f64(ms / 1000.0));
+        }
+        if which == Which::MidiTone && self.blocks == 1 {
+            if let Ok(mut hand) = self.shared.hand.try_lock() {
+                hand.push(Hand::Value(1, self.shared.value()));
+            }
         }
         // What the editor did goes to the host first, on the first frame.
         give_hand(self.shared, events.output);

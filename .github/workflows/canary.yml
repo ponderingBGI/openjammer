@@ -79,6 +79,9 @@ jobs:
     name: Canari installers (${{ matrix.platform }})
     needs: prepare
     if: ${{ vars.CANARY_RELEASES_ENABLED == 'true' }}
+    # The slowest, an Intel Mac, took up to 57 minutes. One that freezes would
+    # hold up every release for the six hours GitHub allows.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -168,6 +171,11 @@ jobs:
           OPENJAMMER_CORE_JUCE: "1"
           OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
         run: bun run build:core-bundle --target ${{ matrix.triple }}
+
+      - name: Whether the core starts on a new Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: scripts/ci/msvc-runtime.sh src-tauri/core-bundle/bin
 
       - name: Canari build config (version stamp + updater artifacts)
         shell: bash

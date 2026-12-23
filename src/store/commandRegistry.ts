@@ -97,6 +97,8 @@ export interface Action {
     enabled?(ctx: ActionCtx): boolean;
     /** Keep a known-future command visible but inert, with an explanatory tooltip. */
     disabledReason?: string;
+    /** What it adds is not on this computer yet and is fetched first. */
+    away?: boolean;
     /**
      * Invoked when the user selects the action, with the surface's context.
      *

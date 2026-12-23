@@ -13,13 +13,13 @@
 
 use crate::hash;
 use crate::kinds::Library;
+use crate::looked::{Looked, Looker};
 use oj_core::{Blob, Io, KindSpec, Program, Runner, Slot, Step};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wasmtime::Module;
 
 pub use crate::wasm::WRITTEN_PATIENCE;
 use crate::wasm::{pictures, time_limit, unhurried, Source, Wasm, Watched};
@@ -807,9 +807,8 @@ fn write(dir: &std::path::Path, key: &[u8; 32], kept: &[Kept], resume: bool) {
 pub struct Sandbox {
     watched: Watched,
     max_block: usize,
-    /// Modules compiled before a node asked for them, by the hash of what
-    /// they were compiled from ([`Sandbox::compile_ahead`]).
-    compiled: Arc<Mutex<HashMap<[u8; 32], Module>>>,
+    /// Reads and compiles the kinds its programs need.
+    pub looker: Looker,
     /// The kinds that run on the engine's thread.
     wasm: Wasm,
     /// The nodes whose pictures are made beside the engine, in a live
@@ -1012,9 +1011,9 @@ impl Sandbox {
         Ok(Sandbox {
             wasm: Wasm::new(&watched, max_block),
             beside: Default::default(),
+            looker: Looker::new(watched.engine.clone()),
             watched,
             max_block,
-            compiled: Arc::default(),
             plan: Vec::new(),
             node_ids: Vec::new(),
             output: Vec::new(),
@@ -1097,16 +1096,25 @@ impl Sandbox {
     /// that already has state keeps it, so editing a patch never resets what
     /// is playing.
     pub fn prepare(&mut self, program: &Program, library: &Library) -> Result<(), String> {
+        let looked = self.looker.look(program, library);
+        self.prepare_looked(program, library, &looked)
+    }
+
+    /// [`Sandbox::prepare`] with the kinds looked at before.
+    pub fn prepare_looked(
+        &mut self,
+        program: &Program,
+        library: &Library,
+        looked: &Looked,
+    ) -> Result<(), String> {
         let mut targets = Vec::with_capacity(program.kinds.len());
         // The reasons of the nodes that may not run, taken only with the
         // plan they belong to: a prepare that stops half way leaves those of
         // the plan that runs.
         let mut refusals: Vec<String> = Vec::new();
-        // The source of each written kind is read once, here: the version
-        // whose grant is looked up is the text that is built and run.
-        let written = library.held_written(&program.kinds);
+        let written = &looked.written;
         let lib_of = |id: &str| match written.kinds.contains_key(id) {
-            true => &written,
+            true => written,
             false => library,
         };
         for id in &program.kinds {
@@ -1221,7 +1229,7 @@ impl Sandbox {
                 // A written kind runs only once this version of it is
                 // allowed, as a worker does; a grant taken back stops it at
                 // the next block.
-                (Some(_), old) if found.written() && !self.allowed_written(&written, id)? => {
+                (Some(_), old) if found.written() && !self.allowed_written(written, id)? => {
                     // A program that does not build says so first: there
                     // is nothing to allow in it yet. The patch then keeps
                     // the program it runs, as for any kind that does not
@@ -1251,7 +1259,9 @@ impl Sandbox {
                     refusals.push(why);
                     Target::Unallowed(refusals.len() - 1)
                 }
-                (Some(_), Some(k)) if self.wasm.loaded[k].from.identity == lib_of(id).identity(id)? => {
+                (Some(_), Some(k))
+                    if self.wasm.loaded[k].from.identity == looked.version(id, lib_of(id))? =>
+                {
                     Target::Wasm(k)
                 }
                 // A kind that is new, or whose files changed since it was
@@ -1261,12 +1271,17 @@ impl Sandbox {
                 // built from the text whose grant was looked up.
                 (Some(_), _) => {
                     let from = lib_of(id);
-                    let (wasm, _) = from.wasm(id)?;
+                    let module = match looked.module(id) {
+                        Some(module) => module?,
+                        None => self.looker.module(id, &from.wasm(id)?.0)?,
+                    };
+                    let identity = looked.version(id, from)?;
+                    self.looker.is_loaded(id, identity);
                     let source = Source {
                         kind: id.clone(),
-                        module: self.module(id, &wasm)?,
+                        module,
                         spec: found.spec.clone(),
-                        identity: from.identity(id)?,
+                        identity,
                         written: found.written(),
                     };
                     // The sound waits for a run in a live sandbox only.
@@ -1648,7 +1663,7 @@ impl Sandbox {
     /// longer than the card can wait. What this could not compile, or not
     /// yet, is compiled when a node asks for it.
     pub fn compile_ahead(&self, library: Library) {
-        let (engine, compiled) = (self.watched.engine.clone(), self.compiled.clone());
+        let looker = self.looker.clone();
         let stop = self.watched.stopped();
         // Without the thread each kind is compiled when it is asked for.
         let _ = std::thread::Builder::new()
@@ -1665,30 +1680,9 @@ impl Sandbox {
                     let crate::kinds::Ahead::Module(wasm) = library.ahead(id, found, &key) else {
                         continue;
                     };
-                    let hash = crate::hash::of(&wasm);
-                    if compiled.lock().is_ok_and(|all| all.contains_key(&hash)) {
-                        continue;
-                    }
-                    if let (Ok(module), Ok(mut all)) =
-                        (Module::new(&engine, &wasm), compiled.lock())
-                    {
-                        all.insert(hash, module);
-                    }
+                    looker.compile(&wasm);
                 }
             });
-    }
-
-    /// The module of `wasm`: the one compiled ahead, or compiled now.
-    fn module(&self, id: &str, wasm: &[u8]) -> Result<Module, String> {
-        let hash = crate::hash::of(wasm);
-        // The lock is held to look or to put one in, never while compiling.
-        let ahead = (self.compiled.lock().ok()).and_then(|all| all.get(&hash).cloned());
-        match ahead {
-            Some(module) => Ok(module),
-            None => {
-                Module::new(&self.watched.engine, wasm).map_err(|e| format!("kind '{id}': {e}"))
-            }
-        }
     }
 }
 
@@ -3793,20 +3787,14 @@ mod tests {
         let sandbox = Sandbox::new(64).unwrap();
         sandbox.compile_ahead(library.clone());
         let (wasm, _) = library.wasm("audio.delay").unwrap();
-        let hash = crate::hash::of(&wasm);
         let until = Instant::now() + Duration::from_secs(60);
-        while !sandbox.compiled.lock().unwrap().contains_key(&hash) {
+        while !sandbox.looker.has(&crate::hash::of(&wasm)) {
             assert!(Instant::now() < until, "it was not compiled ahead");
             std::thread::sleep(Duration::from_millis(5));
         }
         std::fs::remove_dir_all(&dir).unwrap();
-        // The one compiled ahead is the one a node gets: with it kept under
-        // the hash of bytes that are no module, those bytes give it.
-        let module = sandbox.compiled.lock().unwrap()[&hash].clone();
-        assert!(sandbox.module("k", b"no module").is_err());
-        let other = crate::hash::of(b"no module");
-        sandbox.compiled.lock().unwrap().insert(other, module);
-        assert!(sandbox.module("k", b"no module").is_ok());
+        // What was compiled ahead is what a node gets.
+        assert!(sandbox.looker.gives_the_one_compiled_ahead(&wasm));
     }
 
     #[test]

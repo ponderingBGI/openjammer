@@ -166,6 +166,9 @@ pub fn run() {
         })
         .manage(chatgpt::ChatGpt::default())
         .manage(awake::Awake::default())
+        .manage(std::sync::Arc::new(
+            core_engine::fetch_plugin::Fetches::default(),
+        ))
         .invoke_handler(tauri::generate_handler![
             plugin_window_focus_host,
             updater::update_check_and_stage,
@@ -193,6 +196,9 @@ pub fn run() {
             core_engine::core_allow_worker,
             core_engine::core_allow_written,
             core_engine::core_install_plugins,
+            core_engine::core_plugin_list,
+            core_engine::core_fetch_plugin,
+            core_engine::core_fetch_plugin_stop,
             core_engine::core_write_kind,
             core_engine::core_read_kind,
             core_engine::core_rust_state,
