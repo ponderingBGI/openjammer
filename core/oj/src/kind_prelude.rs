@@ -226,16 +226,12 @@ pub struct Picture<'a> {
 /// The 8-bit sRGB byte nearest to an amount of linear light from 0 to 1.
 /// `srgb_byte(linear_light(byte))` is `byte` for every byte.
 pub fn srgb_byte(linear: f32) -> u8 {
-    // The table rises, so halving the range eight times finds the last byte
-    // that is not brighter than `linear`.
-    let (mut low, mut high) = (0usize, 255usize);
-    while low < high {
-        let middle = (low + high + 1) / 2;
-        if LINEAR[middle] <= linear {
-            low = middle;
-        } else {
-            high = middle - 1;
-        }
+    // The last byte that is not brighter than `linear` is a few after the
+    // last one that is not brighter than the start of its step.
+    let step = (linear * STEPS as f32) as usize;
+    let mut low = FROM[step.min(STEPS - 1)] as usize;
+    while low < 255 && LINEAR[low + 1] <= linear {
+        low += 1;
     }
     let nearer_next = low < 255 && LINEAR[low + 1] - linear < linear - LINEAR[low];
     low as u8 + nearer_next as u8
@@ -245,6 +241,23 @@ pub fn srgb_byte(linear: f32) -> u8 {
 pub fn linear_light(srgb: u8) -> f32 {
     LINEAR[srgb as usize]
 }
+
+/// How many steps `FROM` cuts the light from 0 to 1 into.
+const STEPS: usize = 1024;
+
+/// The last sRGB byte that is not brighter than each step of light.
+static FROM: [u8; STEPS] = {
+    let mut table = [0; STEPS];
+    let (mut step, mut byte) = (0, 0);
+    while step < STEPS {
+        while byte < 255 && LINEAR[byte + 1] <= step as f32 / STEPS as f32 {
+            byte += 1;
+        }
+        table[step] = byte as u8;
+        step += 1;
+    }
+    table
+};
 
 /// Linear light for each sRGB byte, worked out when the kind is built.
 static LINEAR: [f32; 256] = {

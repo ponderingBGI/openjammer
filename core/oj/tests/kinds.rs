@@ -471,6 +471,30 @@ fn a_chord_has_a_colour_of_its_own_in_any_octave() {
 }
 
 #[test]
+fn a_crossfader_goes_from_one_sound_to_the_other_at_equal_power() {
+    let scratch = Scratch::new("crossfade");
+    let at = |fade: &str| {
+        scratch.probe(&format!(
+            "node one test.dc v=1\nnode two test.dc v=0.5\nnode x audio.crossfade fade={fade}\n\
+             node loud audio.envelope attack=0.0005\nnode look ctl.probe\nwire one.audio -> x.a\n\
+             wire two.audio -> x.b\nwire x.audio -> loud.audio\nwire loud.level -> look.a\n"
+        ))[0]
+    };
+    for (fade, level) in [("0", 1.0), ("0.5", 1.5 * 0.5f32.sqrt()), ("1", 0.5)] {
+        assert!((at(fade) - level).abs() < 0.002, "{fade}: {}", at(fade));
+    }
+    // Each side of a stereo sound stays on its side, and a mono one is on both.
+    let out = scratch.render(
+        "node one test.dc v=0.5\nnode left audio.pan pan=-1\nnode two test.dc v=0.25\nnode x audio.crossfade\nnode out audio.out\n\
+         wire one.audio -> left.audio\nwire left.audio -> x.a\nwire two.audio -> x.b\nwire x.audio -> out.audio\n",
+        "0.1",
+    );
+    let (left, right) = sides(&out);
+    assert!(left.last().unwrap() > &(right.last().unwrap() * 2.5));
+    assert!(right.last().unwrap() > &0.1);
+}
+
+#[test]
 fn a_button_is_pressed_by_a_note_and_by_a_number_that_rises() {
     let scratch = Scratch::new("press");
     // A looper says it records (2) from the first press of `record` on, and plays (3) once it is stopped.

@@ -20,6 +20,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.gain': 'volume, loudness, fader, boost, amplifier',
     'audio.mix': 'mixer, blend sounds, sum',
     'audio.pan': 'panning, balance, left, right',
+    'audio.crossfade': 'crossfader, dj, fader, blend, transition',
     'audio.width': 'stereo, wide',
     'audio.delay': 'echo, dub',
     'audio.reverb': 'room, hall, space, ambience',
@@ -48,6 +49,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'picture.file': 'picture, image, jpg, png',
     'picture.out': 'screen, display, projector, visuals',
     'picture.plasma': 'visuals, animation',
+    'picture.text': 'words, title, lyrics, subtitles, caption, lettering, neon',
     'colour.mix': 'color, light',
     'colour.hsv': 'color, light',
 };
