@@ -5,8 +5,8 @@
  * person said always: then the add-on is added and the node is just there.
  *
  * One way in for every file: its bytes are kept beside the patch (a sound as a
- * WAV the kinds read, a ComfyUI workflow taken in by the engine), and the node's
- * input names them. Files dropped together are one step of undo per add-on.
+ * WAV the kinds read) and the node's input names them; a ComfyUI workflow is a
+ * node of its own. Files dropped together are one step of undo per add-on.
  * A patch (`dropPatch.ts`) asks once for all it needs.
  */
 
@@ -24,11 +24,11 @@ import { askPromptFocus } from './corePictures';
 import { useCoreRuntime } from './coreRuntime';
 import { asWav, WAV_KINDS } from './coreSamples';
 import { inWebCore } from './coreSwitch';
-import { importWorkflow, WORKFLOW_KIND } from './coreWorkflows';
+import { importWorkflow, OPENS_WORKFLOW } from './coreWorkflows';
 import { findPlugins, scanPlugins } from './corePlugins';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { addNodeLines } from './projection';
-import { quoteText, splitRef, type Addon } from './protocol';
+import { splitRef, type Addon } from './protocol';
 import { PHOTO_KIND } from './pictureRefs';
 
 /** A file that was not taken, with why. */
@@ -72,14 +72,21 @@ export const dismissAsk = (id: string) => useAddonAsks.setState(({ asks }) => ({
 const STEP = 280;
 
 /** A page's engine reads no photo and runs nothing of the computer. */
-const opensOnDesktop = ({ addon, opens }: Opener) => inWebCore() && (addon.desktop || splitRef(opens.into)[0] === PHOTO_KIND);
+const opensOnDesktop = ({ addon, opens }: Opener) => inWebCore() && (addon.desktop || opens.into.startsWith(`${PHOTO_KIND}.`));
 
-/** What a file's input is set to once its bytes are kept, or why they are not. */
-async function constantOf(binding: CoreGraphBinding, file: File, kind: string): Promise<{ constant: string } | { why: string }> {
-    if (kind === WORKFLOW_KIND) {
+/** The node a file becomes once its bytes are kept: its kind, and what is set on it. */
+interface Becomes {
+    kind: string;
+    set: string;
+}
+
+/** Keep a file's bytes for the input its opener names, or say why not. */
+async function becomes(binding: CoreGraphBinding, file: File, into: string): Promise<Becomes | { why: string }> {
+    if (into === OPENS_WORKFLOW) {
         const taken = await importWorkflow(binding.session, file);
-        return taken.ok ? { constant: quoteText(taken.name) } : { why: taken.why };
+        return 'kind' in taken ? { ...taken, set: '' } : taken;
     }
+    const [kind, port] = splitRef(into);
     if (file.size > BLOB_MAX) return { why: 'larger than 256 MiB' };
     const raw = await file.arrayBuffer().then((buffer) => new Uint8Array(buffer), () => null);
     if (!raw) return { why: 'the file could not be read' };
@@ -87,7 +94,7 @@ async function constantOf(binding: CoreGraphBinding, file: File, kind: string): 
     if (typeof made === 'string') return { why: made };
     const hash = await sha256Hex(made.bytes);
     const kept = await binding.session.keepBlob(hash, made.bytes);
-    return kept.ok ? { constant: `blob:${hash}:${made.name}` } : { why: kept.reasons[0] ?? 'the engine did not keep it' };
+    return kept.ok ? { kind, set: ` ${port}=blob:${hash}:${made.name}` } : { why: kept.reasons[0] ?? 'the engine did not keep it' };
 }
 
 /** Choose what was just made, unless the canvas shows another level by now. */
@@ -102,12 +109,11 @@ async function place(binding: CoreGraphBinding, files: readonly File[], opener: 
         await scanPlugins();
         return [];
     }
-    const [kind, port] = splitRef(opener.opens.into);
     const failed: NotTaken[] = [];
-    const taken: Array<{ file: File; constant: string }> = [];
+    const taken: Array<Becomes & { file: File }> = [];
     for (const file of files) {
-        const one = await constantOf(binding, file, kind);
-        if ('constant' in one) taken.push({ file, constant: one.constant });
+        const one = await becomes(binding, file, opener.opens.into);
+        if ('kind' in one) taken.push({ file, ...one });
         else failed.push({ file, why: one.why });
     }
     if (!taken.length) return failed;
@@ -115,9 +121,9 @@ async function place(binding: CoreGraphBinding, files: readonly File[], opener: 
     const result = await binding.applyEdit((model, claimed) => {
         const reserved = new Set(claimed);
         ids = [];
-        return taken.flatMap(({ constant }, n) => {
+        return taken.flatMap(({ kind, set }, n) => {
             const { id, lines } = addNodeLines(model, kind, { x: at.x, y: at.y + n * STEP }, new Map(), reserved);
-            lines[0] += ` ${port}=${constant}`;
+            lines[0] += set;
             reserved.add(id);
             ids.push(holder ? `${holder}/${id}` : id);
             return lines;
@@ -125,7 +131,7 @@ async function place(binding: CoreGraphBinding, files: readonly File[], opener: 
     }, taken.length === 1 ? `Add ${taken[0]!.file.name}` : `Add ${taken.length} files`, { holder });
     if (!result.ok) return [...failed, ...taken.map(({ file }) => ({ file, why: result.reasons[0] ?? 'the engine refused it' }))];
     choose(ids, holder);
-    if (kind === WORKFLOW_KIND) askPromptFocus(ids[0]!);
+    if (opener.opens.into === OPENS_WORKFLOW) askPromptFocus(ids[0]!);
     return failed;
 }
 
