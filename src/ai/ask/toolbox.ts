@@ -5,6 +5,8 @@
  * it; `runTool.ts` carries a call out.
  */
 
+import { WRITE_NODE_HELP } from './writeNodeHelp';
+
 export interface AskTool {
     name: AskToolName;
     description: string;
@@ -106,8 +108,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
     {
         name: 'write_node',
         desktop: true,
-        description:
-            'Write a new kind of node, only when no kind there is can do the job. `ports` is one port a line: `in audio stream`, `in rate value default=2 min=0.1 max=20 unit=Hz`, `in notes event note`, `out audio stream fail=bypass`. `source` runs for each sample: lines `let x = ...` and `<output> = ...`, with + - * / %, min max clamp abs floor sqrt select(c,a,b) tanh exp sin cos mtof, phasor(hz) sine(hz) noise(seed) onepole(x,hz) smooth(x,s) lowpass|highpass|bandpass(x,hz,q) delay(x,s) env(gate,attack,release) prev(name), and key(n) gate(n) vel(n) of a note input; for example `audio = tanh(2 * sine(mtof(key(notes)))) * env(gate(notes), 0.005, 0.3) * 0.5`. Answers with the compiler\'s error, or places the node, which plays once the person allows it there.',
+        description: WRITE_NODE_HELP,
         parameters: {
             type: 'object',
             properties: { name: text('Its name.'), ports: text('Its kind.oj.'), source: text('Its program.'), language: { type: 'string', enum: ['sig', 'rust'] } },

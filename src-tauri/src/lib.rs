@@ -4,17 +4,13 @@
 //! `../dist` in a release build). The sound comes from the engine in `core/`:
 //! `oj serve` in its own process, started and supervised by [`core_engine`]. The
 //! page talks to that engine itself, over the door the shell hands it; the
-//! commands below are what only the app can do (projects, updates, the agent).
+//! commands below are what only the app can do (projects, updates, an agent outside the app).
 
 mod agent_program;
-mod ai;
-mod auth;
 mod backup;
-mod bridge;
 mod core_engine;
 mod fs;
 mod logging;
-mod sandbox;
 mod update_gate;
 mod updater;
 
@@ -134,7 +130,7 @@ fn plugin_window_focus_host(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 /// Snapshot the current user data before an update installs — the frontend passes
-/// its exported `localStorage`; the Pi agent dir is copied natively. Best-effort:
+/// its exported `localStorage`. Best-effort:
 /// a failed backup never fails the caller. Records the OUTGOING version + channel
 /// so a later rollback knows its target.
 #[tauri::command]
@@ -151,8 +147,7 @@ fn update_backup(
     backup::snapshot(&app, &version, channel, &webview_state);
 }
 
-/// Restore the last-good snapshot for a rollback: copies the Pi agent dir back and
-/// returns the version to pin to + the webview state for the frontend to re-import
+/// Restore the last-good snapshot for a rollback: returns the version to pin to + the webview state for the frontend to re-import
 /// (`null` when there's no snapshot). The UI then pins + turns auto-update off.
 #[tauri::command]
 fn update_rollback(app: tauri::AppHandle) -> Option<backup::RestoreData> {
@@ -248,10 +243,6 @@ pub fn run() {
             let core = core_engine::setup(app, &launch);
             app.manage(core);
             app.manage(PluginWindowShellState::default());
-            // The at-most-one warm Pi child for the session (Phase 1: instant feel).
-            app.manage(ai::WarmChildState::default());
-            // The loopback tool bridge (Phase 3: real graph reads round-trip to Pi).
-            app.manage(bridge::BridgeState::default());
             // The audio-safe update gate: the updater stages into it, and the
             // install is refused while audio plays.
             app.manage::<updater::UpdateGateState>(std::sync::Arc::new(
@@ -277,22 +268,6 @@ pub fn run() {
             plugin_window_shell_close,
             plugin_window_always_on_top,
             plugin_window_focus_host,
-            ai::ai_run,
-            ai::ai_command,
-            ai::ai_prewarm,
-            ai::ai_restart,
-            ai::ai_set_learning,
-            ai::ai_get_learning,
-            ai::ai_forget,
-            ai::ai_sessions,
-            ai::ai_session_messages,
-            bridge::ai_tool_result,
-            ai::ai_save_self_package,
-            auth::auth_status,
-            auth::auth_store_key,
-            auth::auth_clear,
-            auth::auth_begin_oauth,
-            auth::auth_validate_key,
             updater::update_check_and_stage,
             updater::update_install_if_idle,
             updater::update_set_config,

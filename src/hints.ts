@@ -82,12 +82,6 @@ export const HINTS = {
     recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
     libraryShared: { hint: 'Shared', explain: 'Its audio is in the shared folder of every project.' },
 
-    // ── Agent and status ────────────────────────────────────────────────────
-    aiModel: { hint: 'Model', keys: '/model' },
-    aiReasoning: { hint: 'Reasoning', keys: '⇧⇥', explain: 'Tap to cycle how hard the agent thinks.' },
-    aiYolo: { hint: 'Toggle YOLO' },
-    aiPrivacy: { hint: 'Runs in the desktop app', explain: 'The agent runs in the OpenJammer desktop app, which drives Pi with your own provider key. Nothing about your session leaves your machine; the browser has no place to run it.' },
-
     // ── Settings rows (their warnings stay on the row) ──────────────────────
     setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },
     setInput: { hint: 'Input', explain: 'What Audio In nodes hear.' },
