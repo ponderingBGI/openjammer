@@ -52,6 +52,9 @@ const SAMPLER = 'audio.sampler';
 /** A page's engine runs nothing of the computer. */
 const opensOnDesktop = ({ addon }: Opener) => inWebCore() && addon.desktop;
 
+/** Whether an add-on works with something beside Openjammer. A plugin format does not ask: a plugin that is here was put here, and one that is not is asked about by the system. */
+const asksFirst = (addon: Addon) => addon.desktop && !addon.plugins.length;
+
 /** The node a file becomes once its bytes are kept: its kind, and what is set on it. */
 interface Becomes {
     kind: string;
@@ -241,7 +244,7 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
         // The room its nodes will need, also once the person says yes.
         row += rows;
         if (not) put({ ...ask, ...not });
-        else if (needs.some((addon) => addon.desktop) && !said.always) put({ ...ask, state: 'asking' });
+        else if (needs.some(asksFirst) && !said.always) put({ ...ask, state: 'asking' });
         else {
             const refused = await addAll(needs);
             if (refused) put({ ...ask, state: 'failed', why: refused });

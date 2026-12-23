@@ -363,8 +363,6 @@ describe('a patch', () => {
     it('with a plugin adds its format and looks for it first, and says which is not on this computer', async () => {
         const { edits, asked } = engine();
         await dropFiles([file('surge.oj', 'node s clap.org.surge\n')], AT, null);
-        expect(asks()).toMatchObject([{ state: 'asking', needs: [{ id: 'clap' }] }]);
-        await acceptAsk(asks()[0]!.id);
         expect(asked).toEqual(['addon add clap', 'scan']);
         expect(edits[0]!.lines[0]).toBe('node s clap.org.surge');
         await dropFiles([file('vital.oj', 'node v clap.audio.vital\nnode s clap.org.surge\n')], AT, null);
@@ -435,7 +433,6 @@ describe('a plugin', () => {
         const invoke = app(() => ({ kinds: here ? ['clap.org.surge'] : [], refused: [] }));
         const song = () => file('pad.oj', 'node s clap.org.surge\nnode out audio.out\n');
         await dropFiles([song()], AT, null);
-        await acceptAsk(asks()[0]!.id);
         expect(invoke).toHaveBeenLastCalledWith('core_fetch_plugin', { id: 'surge/surge' });
         expect(asks()).toMatchObject([{ state: 'failed', names: ['pad.oj'], why: 'it needs Surge' }]);
         expect(edits).toEqual([]);
