@@ -15,6 +15,15 @@ const LOUDEST: f32 = 1.0e6;
 /// land on the beat it was meant for, long enough not to click.
 const FADE_SECONDS: f32 = 0.005;
 
+/// Where the loop jumps (round its end, at a layer's edge, on a stop, an
+/// undo or a clear), what was heard last fades into what comes, over this
+/// long, so a held note does not click there.
+const SEAM_SECONDS: f32 = 0.004;
+
+/// A press this long after a take ended by itself was meant to end it, in
+/// seconds; in a short loop, a quarter of the way round.
+const LATE_SECONDS: f32 = 0.3;
+
 const IDLE: u32 = 0;
 const ARMED: u32 = 1;
 const RECORDING: u32 = 2;
@@ -61,6 +70,12 @@ pub struct State {
     /// 1 while a pause holds a loop that keeps a beat's time: it goes on
     /// round, silent, and records silence, so it stays on the beat.
     keeping: u32,
+    /// Frames in which a press only ends the take that has just ended.
+    late: u32,
+    /// What the loop gave last, and what is left of the jump from there.
+    last: [f32; 2],
+    seam: [f32; 2],
+    seam_left: f32,
 }
 
 impl State {
@@ -199,8 +214,32 @@ impl State {
         }
     }
 
+    /// A take has ended by itself, all the way round or at its length.
+    fn ended(&mut self, rate: f32) {
+        self.late = ((LATE_SECONDS * rate) as u32).min(self.length / 4);
+    }
+
+    /// What is heard of the loop: a trigger that changes it makes a jump.
+    fn heard(&self) -> (bool, u32, u32) {
+        let looping = matches!(self.mode, PLAYING | OVERDUBBING);
+        (looping, self.layers, self.at)
+    }
+
+    /// Whether the loop jumps at the frame it plays now: its start, or the
+    /// first or last frame of a layer.
+    fn at_an_edge(&self) -> bool {
+        self.at == 0
+            || (0..self.layers as usize).any(|i| {
+                let into = (self.at + self.length - self.starts[i]) % self.length;
+                into == 0 || into == self.lengths[i]
+            })
+    }
+
     /// The one pedal: whatever a player means next.
     fn press(&mut self, timed: bool, channels: usize) {
+        if core::mem::take(&mut self.late) != 0 && self.mode == PLAYING {
+            return;
+        }
         if self.pausing != 0 || self.keeping != 0 || self.mode == PAUSED {
             self.go_on();
             return;
@@ -267,12 +306,17 @@ pub fn process(state: &mut State, p: &Ports) {
     let mut next = [0usize; 7];
     let mut next_beat = 0;
     let beats = p.events(IN_BEAT);
+    let seam_step = 1.0 / (SEAM_SECONDS * rate).max(1.0);
     for frame in 0..p.frames {
+        // Whether the loop jumps here.
+        let mut jumps = false;
+        state.late = state.late.saturating_sub(1);
         let timed = state.beaten != 0 && state.since_beat < beat_frames;
         for (port, next) in ports.iter().zip(next.iter_mut()) {
             let events = p.events(*port);
             while *next < events.len() && events[*next].frame as usize <= frame {
                 *next += 1;
+                let (paused, before) = (state.mode == PAUSED, state.heard());
                 match *port {
                     IN_CLEAR => state.clear(),
                     IN_PAUSE => state.pause(),
@@ -287,6 +331,8 @@ pub fn process(state: &mut State, p: &Ports) {
                         }
                     }
                 }
+                // A pause has a fade of its own.
+                jumps |= !paused && state.heard() != before;
             }
         }
         let mut beat = false;
@@ -295,7 +341,11 @@ pub fn process(state: &mut State, p: &Ports) {
         }
         if beat {
             (state.beaten, state.since_beat) = (1, 0);
+            let by_itself = state.mode == RECORDING && state.pending & CLOSE == 0;
             state.beat(ins, fixed);
+            if by_itself && state.mode == PLAYING {
+                state.ended(rate);
+            }
         } else if !timed {
             // With no clock to wait for, nothing waits.
             match state.mode {
@@ -312,6 +362,7 @@ pub fn process(state: &mut State, p: &Ports) {
             let due = fixed > 0 && state.at >= fixed && !timed;
             if due || state.at >= most {
                 state.close_first();
+                state.ended(rate);
             }
         }
 
@@ -352,6 +403,10 @@ pub fn process(state: &mut State, p: &Ports) {
         let channels = state.channels.max(1) as usize;
         let looping = state.mode == PLAYING || state.mode == OVERDUBBING;
         let slot = state.length as usize * channels;
+        jumps |= looping && state.at_an_edge();
+        if jumps {
+            state.seam_left = 1.0;
+        }
         for c in 0..outs {
             let mut sum = 0.0f32;
             if looping {
@@ -367,9 +422,16 @@ pub fn process(state: &mut State, p: &Ports) {
                     }
                 }
             }
+            if jumps {
+                state.seam[c] = state.last[c] - sum;
+            }
+            sum += state.seam[c] * state.seam_left;
+            state.last[c] = sum;
             p.output_channel(OUT_AUDIO, c)[frame] =
                 x[c.min(ins - 1)] * dry + sum * wet * (1.0 - state.hush);
         }
+
+        state.seam_left = (state.seam_left - seam_step).max(0.0);
 
         // A loop held on the beat records silence: nothing that comes in.
         let take = if state.keeping != 0 { [0.0; 2] } else { x };
@@ -390,6 +452,7 @@ pub fn process(state: &mut State, p: &Ports) {
                 state.take_frames += 1;
                 if state.take_frames >= state.length {
                     state.commit();
+                    state.ended(rate);
                 }
             }
             PLAYING => state.at = (state.at + 1) % state.length,
