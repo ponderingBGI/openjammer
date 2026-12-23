@@ -7,8 +7,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Arrangement, ArrangementClip, AudioSource } from '../../../song/types';
-import { dropSoundOnTrack, setSongTransportDriver, songTakesSounds, useArrangementStore, type SongTransportDriver } from '../../../store/arrangementStore';
+import { dropSounds, setSongTransportDriver, songTakesSounds, useArrangementStore, type SongTransportDriver } from '../../../store/arrangementStore';
 import { useHistoryStore } from '../../../store/historyStore';
+import { soundTracks } from '../../../song/beginSong';
 import { ClipShapeView } from '../ClipShapeView';
 import { dbToGain, draggedGain, fadeGain, fadeLabel, fadeLine, fadePath, FADE_SHAPES, gainHeight, gainLabel, nextShape } from '../clipShape';
 
@@ -220,16 +221,15 @@ describe('a sound dropped on a track', () => {
     it('becomes a source and a clip as long as the sound, one step of undo', async () => {
         expect(songTakesSounds()).toBe(false);
         const asked: unknown[] = [];
-        const other: AudioSource = { ...SOUND, id: `src:audio:${'cd'.repeat(32)}`, assetId: 'cd'.repeat(32), name: 'Kick', frames: 24_000 };
+        const other: AudioSource = { ...SOUND, id: `src:audio:${'cd'.repeat(32)}`, assetId: 'cd'.repeat(32), name: 'Kick', frames: 24_000, blob: `blob:${'cd'.repeat(32)}:kick.wav` };
         setSongTransportDriver(driver(async (what) => { asked.push(what); return other; }));
         expect(songTakesSounds()).toBe(true);
-        const made = await dropSoundOnTrack('track-2', 960, { blob: `blob:${'cd'.repeat(32)}:kick.wav` });
+        const { clipIds } = await dropSounds('track-2', 960, [{ blob: `blob:${'cd'.repeat(32)}:kick.wav` }]);
         expect(asked).toEqual([{ blob: `blob:${'cd'.repeat(32)}:kick.wav` }]);
         // Half a second at 120 BPM is a beat: 960 ticks.
-        expect(made).toEqual({ clipId: expect.any(String), endTick: 1_920 });
         const arr = useArrangementStore.getState().arrangement!;
         expect(arr.sources?.[other.id]).toEqual(other);
-        expect(arr.tracks[1]!.clips).toEqual([{ id: (made as { clipId: string }).clipId, sourceId: other.id, startTick: 960, lengthTick: 960, name: 'Kick' }]);
+        expect(arr.tracks[1]!.clips).toEqual([{ id: clipIds[0], sourceId: other.id, startTick: 960, lengthTick: 960, name: 'Kick' }]);
         expect(useHistoryStore.getState().cursor).toBe(1);
         act(() => useArrangementStore.getState().undo());
         const back = useArrangementStore.getState().arrangement!;
@@ -239,35 +239,77 @@ describe('a sound dropped on a track', () => {
 
     it('adds only a clip for bytes the song has, and says why when it cannot', async () => {
         setSongTransportDriver(driver(async () => SOUND));
-        await dropSoundOnTrack('track-2', 0, { blob: SOUND.blob! });
+        await dropSounds('track-2', 0, [{ blob: SOUND.blob! }]);
         const arr = useArrangementStore.getState().arrangement!;
         expect(Object.keys(arr.sources!)).toEqual([SOUND.id]);
         expect(arr.tracks[1]!.clips[0]).toMatchObject({ sourceId: SOUND.id, lengthTick: 1_920 });
         setSongTransportDriver(driver(async () => 'not a WAV file'));
         const file = new File([new Uint8Array(4)], 'noise.mp3');
-        expect(await dropSoundOnTrack('track-2', 0, { file })).toBe('noise.mp3 could not go into the song: not a WAV file');
+        expect(await dropSounds('track-2', 0, [{ file }])).toEqual({ clipIds: [], problems: ['noise.mp3 could not go into the song: not a WAV file'] });
         setSongTransportDriver(null);
-        expect(await dropSoundOnTrack('track-2', 0, { file })).toMatch(/on the core/);
+        expect((await dropSounds('track-2', 0, [{ file }])).problems[0]).toMatch(/on the core/);
     });
 
     it('says why when bringing a sound in fails outright, and the next one still comes in', async () => {
         setSongTransportDriver(driver(async () => { throw new Error('the file could not be read'); }));
         const file = new File([new Uint8Array(4)], 'broken.wav');
-        expect(await dropSoundOnTrack('track-2', 0, { file })).toBe('broken.wav could not go into the song: the file could not be read');
+        expect(await dropSounds('track-2', 0, [{ file }])).toEqual({ clipIds: [], problems: ['broken.wav could not go into the song: the file could not be read'] });
         setSongTransportDriver(driver(async () => SOUND));
-        expect(await dropSoundOnTrack('track-2', 0, { blob: SOUND.blob! })).toEqual({ clipId: expect.any(String), endTick: 1_920 });
+        expect(await dropSounds('track-2', 0, [{ blob: SOUND.blob! }])).toEqual({ clipIds: [expect.any(String)], problems: [] });
+    });
+
+    it('gives sounds let go beside the tracks one each, under the track they were held over, all of it one step of undo', async () => {
+        const other: AudioSource = { ...SOUND, id: `src:audio:${'cd'.repeat(32)}`, assetId: 'cd'.repeat(32), name: 'Kick', frames: 24_000, blob: `blob:${'cd'.repeat(32)}:kick.wav` };
+        setSongTransportDriver(driver(async (what) => ('blob' in what && what.blob === other.blob ? other : SOUND)));
+        const { mintId } = useArrangementStore.getState();
+        const { clipIds } = await dropSounds((names) => soundTracks(names, mintId, 'track-1'), 960, [{ blob: SOUND.blob! }, { blob: other.blob! }]);
+        const now = () => useArrangementStore.getState().arrangement!.tracks;
+        expect(now().map((track) => track.name)).toEqual([ARRANGEMENT.tracks[0]!.name, 'Loop', 'Kick', ARRANGEMENT.tracks[1]!.name]);
+        // Stems begin together.
+        expect(now().slice(1, 3).map((track) => track.clips)).toEqual([[expect.objectContaining({ id: clipIds[0], startTick: 960 })], [expect.objectContaining({ id: clipIds[1], startTick: 960 })]]);
+        expect(useHistoryStore.getState().cursor).toBe(1);
+        act(() => useArrangementStore.getState().undo());
+        expect(now()).toHaveLength(2);
+    });
+
+    it('puts several on one track one after the other', async () => {
+        setSongTransportDriver(driver(async () => SOUND));
+        await dropSounds('track-2', 960, [{ blob: SOUND.blob! }, { blob: SOUND.blob! }]);
+        expect(useArrangementStore.getState().arrangement!.tracks[1]!.clips.map((clip) => clip.startTick)).toEqual([960, 2_880]);
+        expect(useHistoryStore.getState().cursor).toBe(1);
+    });
+
+    it('begins the song with the sound where nothing else plays, on no empty track', async () => {
+        setSongTransportDriver(driver(async () => SOUND));
+        useArrangementStore.setState({ arrangement: null });
+        await dropSounds((names) => soundTracks(names, useArrangementStore.getState().mintId), 0, [{ blob: SOUND.blob! }, { blob: SOUND.blob! }]);
+        expect(useArrangementStore.getState().arrangement!.tracks.map((track) => [track.name, track.clips.length])).toEqual([['Loop', 1], ['Loop', 1]]);
+    });
+
+    it('brings in the ones it can, and says which it could not', async () => {
+        setSongTransportDriver(driver(async (what) => ('file' in what ? 'not a WAV file' : SOUND)));
+        const { clipIds, problems } = await dropSounds('track-2', 0, [{ file: new File([], 'noise.wav') }, { blob: SOUND.blob! }]);
+        expect(clipIds).toHaveLength(1);
+        expect(problems).toEqual(['noise.wav could not go into the song: not a WAV file']);
+    });
+
+    it('begins no song for a sound that cannot come in', async () => {
+        setSongTransportDriver(driver(async () => 'not a WAV file'));
+        useArrangementStore.setState({ arrangement: null });
+        await dropSounds((names) => soundTracks(names, useArrangementStore.getState().mintId), 0, [{ blob: SOUND.blob! }]);
+        expect(useArrangementStore.getState().arrangement).toBeNull();
     });
 
     it('puts nothing in a song opened while the sound was brought in', async () => {
         let bring: (source: AudioSource) => void = () => undefined;
         setSongTransportDriver(driver(() => new Promise((resolve) => { bring = resolve; })));
-        const dropped = dropSoundOnTrack('track-2', 0, { blob: SOUND.blob! });
+        const dropped = dropSounds('track-2', 0, [{ blob: SOUND.blob! }]);
         // Another song, with a track of the same name, opens before the sound is in.
         const other = structuredClone(ARRANGEMENT);
         other.name = 'Another';
         useArrangementStore.getState().setArrangement(other);
         bring(SOUND);
-        expect(await dropped).toBeNull();
+        expect(await dropped).toEqual({ clipIds: [], problems: [] });
         expect(useArrangementStore.getState().arrangement!.tracks[1]!.clips).toEqual([]);
     });
 
@@ -277,52 +319,16 @@ describe('a sound dropped on a track', () => {
         const store = useArrangementStore.getState();
         store.beginGesture('Clip gain');
         store.previewGesture({ kind: 'setClipGain', clipId: 'clip-1', gain: 0.5 });
-        const first = dropSoundOnTrack('track-2', 0, { blob: other.blob! });
-        const second = dropSoundOnTrack('track-2', 960, { blob: other.blob! });
+        const first = dropSounds('track-2', 0, [{ blob: other.blob! }]);
+        const second = dropSounds('track-2', 960, [{ blob: other.blob! }]);
         await new Promise((resolve) => setTimeout(resolve, 120));
         // Nothing went in while the drag is held.
         expect(useArrangementStore.getState().arrangement!.tracks[1]!.clips).toEqual([]);
         useArrangementStore.getState().commitGesture();
-        const made = [await first, await second];
-        expect(made).toEqual([{ clipId: expect.any(String), endTick: 960 }, { clipId: expect.any(String), endTick: 1_920 }]);
+        const made = [...(await first).clipIds, ...(await second).clipIds];
         const arr = useArrangementStore.getState().arrangement!;
-        expect(arr.tracks[1]!.clips.map((clip) => clip.id)).toEqual(made.map((item) => (item as { clipId: string }).clipId));
+        expect(arr.tracks[1]!.clips.map((clip) => clip.id)).toEqual(made);
         expect(Object.keys(arr.sources!)).toEqual([SOUND.id, other.id]);
         expect(arr.tracks[0]!.clips[0]!.gain).toBe(0.5);
-    });
-});
-
-describe('a lane on the core', () => {
-    it('takes a library row dropped on it at the grid under the pointer, and a file after another', async () => {
-        const { TrackLaneView } = await import('../TrackLaneView');
-        const { useEditingContextStore } = await import('../../../store/editingContextStore');
-        const { BLOB_DRAG_TYPE } = await import('../../../core/nodeKeys');
-        vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-        // jsdom has no DragEvent: a mouse event carries where the drop is.
-        vi.stubGlobal('DragEvent', class extends MouseEvent {});
-        vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
-        useEditingContextStore.setState({ snapMode: 'magnetic', gridUnit: 'beat' } as never);
-        const brought: unknown[] = [];
-        setSongTransportDriver({ play: () => undefined, pause: () => undefined, seek: () => undefined, loop: () => undefined, lacks: () => '', bringSound: async (what) => { brought.push(what); return SOUND; } });
-        const arr = useArrangementStore.getState().arrangement!;
-        const { container } = render(<TrackLaneView track={arr.tracks[1]!} arrangement={arr} pxPerTick={0.1} visibleStartTick={0} visibleEndTick={100_000} laneHeight={72} openHeight={300} index={1} />);
-        const lane = container.querySelector<HTMLElement>('.arrangement-lane')!;
-        vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue({ left: 10, right: 1010, top: 0, bottom: 72, width: 1000, height: 72, x: 10, y: 0, toJSON: () => ({}) } as DOMRect);
-        const dataTransfer = { types: [BLOB_DRAG_TYPE], files: [], getData: (type: string) => (type === BLOB_DRAG_TYPE ? SOUND.blob : ''), dropEffect: 'none' };
-        fireEvent.dragOver(lane, { dataTransfer, clientX: 110 });
-        expect(container.querySelector('.arrangement-track')).toHaveClass('is-drop-target');
-        // 100 px at a tenth of a pixel a tick is 1,000 ticks: the beat at 960.
-        await act(async () => { fireEvent.drop(lane, { dataTransfer, clientX: 110 }); await new Promise((done) => setTimeout(done, 0)); });
-        expect(brought).toEqual([{ blob: SOUND.blob }]);
-        const clips = useArrangementStore.getState().arrangement!.tracks[1]!.clips;
-        expect(clips).toEqual([expect.objectContaining({ sourceId: SOUND.id, startTick: 960, lengthTick: 1_920 })]);
-        expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds).toEqual([clips[0]!.id]);
-        expect(container.querySelector('.arrangement-track')).not.toHaveClass('is-drop-target');
-        // Two files: one after the other.
-        const files = [new File([new Uint8Array(4)], 'a.wav'), new File([new Uint8Array(4)], 'b.wav')];
-        await act(async () => { fireEvent.drop(lane, { dataTransfer: { types: ['Files'], files, getData: () => '' }, clientX: 10 }); await new Promise((done) => setTimeout(done, 0)); });
-        const after = useArrangementStore.getState().arrangement!.tracks[1]!.clips.map((clip) => clip.startTick).sort((a, b) => a - b);
-        expect(after).toEqual([0, 960, 1_920]);
-        expect(brought.slice(1)).toEqual([{ file: files[0] }, { file: files[1] }]);
     });
 });

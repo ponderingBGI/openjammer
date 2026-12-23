@@ -46,7 +46,7 @@ dB scale, red at full scale. `oj render` plays the same patch and song, so it he
 
 ### Clip gain and fades (on the core)
 
-A clip of sound shows, when it is hovered or chosen, a square grip at each top corner of its
+A clip of sound shows, under the hand or when it alone is chosen, a square grip at each top corner of its
 sound and a line across it at its level. Drag a corner grip along the clip to fade it in or
 out; double-click it (or press Enter on it) for the next curve: Linear, Constant power, Fast,
 Slow and S-curve, the same curves the engine plays (`core/README.md`, "Gain and fades"). Drag
@@ -60,12 +60,33 @@ a gain changed while the clip plays slides to its new value instead of clicking.
 notes keeps a gain and fades (a split gives both halves a one-millisecond fade, as before) and
 plays its notes as they are. The gain envelope drawn inside a clip is not on the core yet.
 
-**Sound files into the song.** Drop a row of the library, or sound files from the computer,
-on a track: each becomes a clip where it lands (on the grid; several files one after the
-other), as long as the sound at the tempo there, and one step of undo. A file is kept beside
+**Sound files into the song.** Hold rows of the library, or sound files from the computer, over
+the timeline: the lanes part and a ghost lies where each will be. Over a track of sound they go
+on it, on the grid, one after the other. Anywhere else each gets a track of its own, called what
+the sound is, all from the same place, so a set of stems lies as it was mixed. Each clip is as
+long as the sound at the tempo there, and a drop is one step of undo. On an empty timeline it
+begins the song, and a file that is no sound goes to the canvas as its card.
+
+**A MIDI file into the song** (`src/song/midiFile.ts`, `src/song/dropNotes.ts`). It is held and let
+go like a sound. Each part becomes a track of its own, called as the file calls it, with an
+instrument made for it on the canvas: the voice nearest to the sound the file asks for, and the
+drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
+that instrument. The file's tempo and meter are taken by a song that has no clips yet; any other
+song keeps its own. All of it is one step of undo, and the instruments made for it go and come
+back with their tracks, unless a keyboard plays them by then (`instrumentLines`, `takenOutLines`
+in `src/core/coreSong.ts`).
+
+**A track of sound has a card** on the canvas (`src/components/Nodes/TrackFace.tsx`): its clips as
+one wave on the track's colour, with the playhead; a press or a drag on the wave moves the song
+there. It stands under the instrument, cabled through the track's mix into the speaker that is
+there, or into a new one, and its cable goes into an effect like any other. The track and its card
+are one thing: remove or duplicate either and the other follows, and undo brings a card back with
+its cables (`takeOutTracks`, `wasThere` in `src/core/coreSong.ts`). A track that plays an
+instrument has its lane for a face and no card; one with only sounds gets a voice with its first
+notes. A file is kept beside
 the patch as the library keeps one, made a WAV first when it is not one the engine reads; the
 engine reads its length and waveform from the bytes (`song sound <hash>`), and the same bytes
-are one source, whether recorded or dropped. A track added on the core
+are one source, whether recorded or dropped. Any other track added on the core
 gets a `timeline.track` node, an `audio.poly` voice and an `audio.out` in the patch; its
 instrument is changed on the canvas. Tempo and meter are the transport's. Song nodes the
 arrangement cannot show (a clip whose track or source is missing, a note whose source is
@@ -278,8 +299,13 @@ window pointer-up commits, while pointer-cancel, blur, Escape, and that surface 
 restore the exact pre-gesture document. Arrangement teardown never aborts a note's
 gesture. Preview writes share one animation frame. The dominant axis freezes after the
 4 px threshold (scaled 1.75 for coarse pointers), copy-drag is **Alt** held during the drag
-and requires 12 px horizontally, and edge auto-scroll stops after 400 ms when the pointer
-stops moving. Ctrl/Cmd during a drag inverts snap; it does not copy.
+and requires 12 px horizontally. Ctrl/Cmd during a drag inverts snap; it does not copy.
+
+**At the edge.** Whatever is held near an edge of the timeline, or past it, takes the
+timeline along for as long as it is held there: a clip, a note, a frame, a stretch of time,
+a loop, the playhead, a point of automation. The nearer the edge the faster, and faster
+still for two seconds. A hand that took something beside an edge pulls towards it first.
+`edgeScroll.ts` does it for every drag, through `ownPointerGesture`.
 
 **Who owns a finger.** The field is one `overflow: auto` scroller, and a scroller claims
 every touch that crosses its slop unless a descendant says otherwise — so until the
@@ -350,10 +376,11 @@ document only through the shipped ops, so `Ctrl+Z` behaves exactly as it does fo
 `useTimelineRing.tsx`, `clipTools.tsx`, `../PianoRoll/noteTools.tsx`. It opens the ring of tools
 that a card has ([shell.md](shell.md#the-hand-on-the-canvas)), round the hand, for what is chosen
 if the hand is on it, or else for the clip or note under the hand alone. The ways that cards, clips
-and notes share are the same: right makes another, down removes.
+and notes share are the same: up asks, right makes another, down removes.
 
 | Way | On clips | On notes |
 |---|---|---|
+| Up | ask about it: the field opens above the timeline, over the hand | the same |
 | Right | another right behind (`Ctrl+D`) | the same |
 | Down | remove | the same |
 | Left | mute, or let it be heard again | |
@@ -513,8 +540,8 @@ is the transport's `counting`. Recording from a pad or a key binding is not on t
 
 **Audio on the core.** **Record audio** on an empty song arms its track for sound: the
 page adds an `audio.in`, an `audio.recorder` (`<track>-rec`, `seconds=600`) whose `start`
-and `stop` come from the track's `start` and `stop` triggers, and an `audio.out`
-(`<track>-sound`) for the track's `audio` output; the track then shows the recorder as its
+and `stop` come from the track's `start` and `stop` triggers, and its mix into the speaker
+for the track's `audio` output; the track then shows the recorder as its
 ref. Each pass starts and stops the recorder on its exact frames, and the take becomes an
 `audio` source in the song (its bytes a blob beside the patch, its id from its content, its
 waveform peaks in the song) and a clip placed where the pass began, one step of undo like a

@@ -5,14 +5,18 @@
  */
 
 import { useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { IconAsk } from '@openjammer/oj-ui';
 import type { Position } from '../../engine/types';
+import { HINTS } from '../../hints';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { editPoint } from '../../song/editingActions';
 import { timebase } from '../../song/time';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { keysOf } from '../../store/keybindingsStore';
+import { openAsk } from '../Ask/openAsk';
 import { noteTools } from '../PianoRoll/noteTools';
-import { ToolRing, type OpenRing } from '../Ring/ToolRing';
+import { ToolRing, type OpenRing, type RingTool } from '../Ring/ToolRing';
 import { clipTools } from './clipTools';
 
 type By = OpenRing['by'];
@@ -80,8 +84,10 @@ export function useTimelineRing(scrollRef: RefObject<HTMLElement | null>): { rin
         if (!chosen().includes(id)) context.setSelection('arrangement', noteId ? { noteIds: [id] } : { clipIds: [id] });
         useEditingContextStore.setState({ followPlayhead: false });
         const ticks = by === 'key' ? [editPoint()] : ticksAt(thing, at.x);
-        const tools = noteId ? noteTools(ticks) : clipTools(ticks);
-        if (!tools.length) return;
+        const own = noteId ? noteTools(ticks) : clipTools(ticks);
+        if (!own.length) return;
+        // Up asks, as on a card.
+        const tools: RingTool[] = [{ id: 'ask', way: 0, icon: <IconAsk />, hint: { ...HINTS.cardAsk, keys: keysOf('commandBar.toggle') }, run: () => openAsk({ over: at }) }, ...own];
         setRing({
             id: ++rings.current,
             title: thing.getAttribute('aria-label') ?? '',
