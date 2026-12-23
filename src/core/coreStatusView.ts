@@ -127,7 +127,7 @@ export function desktopEngineView(engine: DesktopEngineStatus): DesktopEngineVie
             return {
                 tone: 'warning',
                 title: 'The engine stopped',
-                message: `${capital(engine.reason)}. Starting it again in ${seconds} s (attempt ${engine.attempt} of ${engine.maxAttempts}). The patch stays on screen; edits made until it is back are not kept.`,
+                message: `${capital(engine.reason)}. Starting it again ${engine.inMs === 0 ? 'now' : `in ${seconds} s (attempt ${engine.attempt} of ${engine.maxAttempts})`}. The patch stays on screen; edits made until it is back are not kept.`,
                 ...actions,
             };
         }
