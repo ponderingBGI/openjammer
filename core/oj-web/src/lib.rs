@@ -136,6 +136,8 @@ pub struct Session {
     /// An edit of several lines is under way (`hold`): what played before it
     /// plays on, and `go` puts all of it in its place at once.
     held: bool,
+    /// The song as such an edit leaves it so far, played with the rest of it.
+    owed: Option<oj_timeline::Song>,
 }
 
 /// What the patch as it is now compiles to.
@@ -312,11 +314,23 @@ impl Session {
     }
 
     fn settle(&mut self) {
-        if !self.held && self.stage.running() && (self.changed || self.stage.stale()) {
+        if self.held {
+            return;
+        }
+        if let Some(song) = self.owed.take() {
+            self.stage.set_song(song);
+        }
+        if self.stage.running() && (self.changed || self.stage.stale()) {
             self.changed = false;
             let program = self.program().ok();
             self.stage.edited(program, &self.kinds);
         }
+    }
+
+    /// Play this song from now on, or from when the edit it is part of is whole.
+    fn play_song(&mut self, song: oj_timeline::Song) {
+        self.owed = Some(song);
+        self.settle();
     }
 
     /// The patch or the kinds changed: what it compiles to is not known.
@@ -504,7 +518,7 @@ impl Session {
                 let mut lines: Vec<String> =
                     (diff(&self.song, &song).iter()).map(|op| format!("song {op}")).collect();
                 lines.extend(problems.iter().map(|p| format!("problem {p}")));
-                self.stage.set_song(oj_timeline::Song::from_patch(&song));
+                self.play_song(oj_timeline::Song::from_patch(&song));
                 self.song = song;
                 self.song_sound = Some(problems.is_empty());
                 Ok(lines)
@@ -720,13 +734,13 @@ impl Session {
         let song = match &changed.touched {
             // Only the tracks the ops touched are worked out again.
             Some((before, after)) => {
-                let mut song = self.stage.song().clone();
+                let mut song = self.owed.as_ref().unwrap_or(self.stage.song()).clone();
                 song.update(&self.song, before, after);
                 song
             }
             None => oj_timeline::Song::from_patch(&self.song),
         };
-        self.stage.set_song(song);
+        self.play_song(song);
         Ok(changed.undo.iter().map(|op| format!("undo {op}")).collect())
     }
 
@@ -845,8 +859,7 @@ impl Session {
             }
         }
         if lines.iter().any(|l| l.starts_with("song ")) {
-            self.stage
-                .set_song(oj_timeline::Song::from_patch(&self.song));
+            self.play_song(oj_timeline::Song::from_patch(&self.song));
         }
         // A pass still open ends in a block to come: the page keeps asking,
         // and does not replace the song under it.
@@ -1243,7 +1256,7 @@ pub extern "C" fn oj_heard() -> *const f32 {
 /// How many samples the last block of sound has, all channels together.
 #[no_mangle]
 pub extern "C" fn oj_heard_len() -> usize {
-    SESSION.with_borrow(|session| session.stage.heard().len())
+    SESSION.with_borrow_mut(|session| session.stage.card().len())
 }
 
 /// Where the pixels of the picture the last `pixels` request named are:
@@ -2538,6 +2551,46 @@ mod tests {
         assert_eq!(s.say(&format!("load\n{rewired}"), 0), "ok");
         s.run(BLOCK);
         assert!(s.stage().due("synth", 0).is_empty());
+    }
+
+    #[test]
+    fn the_song_plays_on_as_it_was_until_an_edit_of_it_is_whole() {
+        let mut s = song_session();
+        assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
+        let wired = "node clock ctl.transport autoplay=0\nnode bass timeline.track\n\
+                     node synth synth\nwire clock.beat -> bass.clock\n\
+                     wire bass.notes -> synth.notes";
+        assert_eq!(s.say(&format!("load\n{wired}"), 0), "ok");
+        let held = "song load\nnode song song ppq=960\nnode bass track\nnode m0 midi len=7680\n\
+                    node m0.n0 note of=\"m0\" at=0 len=7680 key=60\n\
+                    node c0 clip track=\"bass\" source=\"m0\" at=0 start=0 len=7680";
+        assert!(s.say(held, 0).ends_with("ok"));
+        s.say("watch bass.notes", 0);
+        assert_eq!(s.say("transport play", 0), "ok");
+        // How many keys the cable holds, some blocks on.
+        let held = |s: &mut Session| {
+            for _ in 0..40 {
+                block(s);
+            }
+            let said = s.say("watch bass.notes", 0);
+            said.split([' ', '\n']).nth(2).unwrap().to_string()
+        };
+        assert_eq!(held(&mut s), "1");
+        // The clip goes and comes back within one edit: its note sounds on.
+        assert_eq!(s.say("hold", 0), "ok");
+        let undo = s.say("song del c0", 0);
+        assert_eq!(held(&mut s), "1");
+        for line in undo.lines().filter_map(|line| line.strip_prefix("undo ")) {
+            assert!(s.say(&format!("song {line}"), 0).ends_with("ok"), "{line}");
+        }
+        assert_eq!(s.say("go", 0), "ok");
+        assert_eq!(held(&mut s), "1");
+        // One that takes it out for good ends it when it is whole.
+        assert_eq!(s.say("hold", 0), "ok");
+        assert!(s.say("song del c0", 0).ends_with("ok"));
+        assert_eq!(held(&mut s), "1");
+        assert_eq!(s.say("go", 0), "ok");
+        assert_eq!(held(&mut s), "0");
     }
 
     #[test]

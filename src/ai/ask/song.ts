@@ -184,7 +184,8 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         if ('refused' in plan) return { ok: false, summary: plan.refused };
         const queued = plan.verbs.length > 0 && store.apply(plan.verbs).status === 'queued';
         const view = useTrackLaneViewStore.getState();
-        for (const [track, lane] of Object.entries(view.automationLaneByTrack)) if (plan.gone.includes(lane)) view.showAutomationLane(track, null);
+        // One that goes only once they let go stays in view until then.
+        if (!queued) for (const [track, lane] of Object.entries(view.automationLaneByTrack)) if (plan.gone.includes(lane)) view.showAutomationLane(track, null);
         for (const [track, lane] of plan.lanes) view.showAutomationLane(track, lane);
         if (plan.loop !== undefined) store.setLoopEnabled(plan.loop);
         return { ok: true, summary: [queued ? 'The music comes once they let go of what they are dragging.' : '', ...plan.said].filter(Boolean).join(' ') };

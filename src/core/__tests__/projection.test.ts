@@ -391,6 +391,12 @@ describe('intents become ops', () => {
         ]);
     });
 
+    it('gives a transport that is not shown no place when another card moves: it stays out of sight', () => {
+        const patch = ['node a ctl.lfo', 'node b ctl.lfo', 'node transport ctl.transport autoplay=0'];
+        const lines = moveLines(model(patch), emptyOverlay(), new Map([['b', { x: 50, y: 60 }]]));
+        expect(lines.map((line) => line.split(' ')[2])).toEqual(['a', 'b']);
+    });
+
     it('puts every node back where it was when its first move is undone, whatever has been unwired since', () => {
         const nodes = ['node a audio.sine', 'node b audio.out'];
         const overlay = emptyOverlay();

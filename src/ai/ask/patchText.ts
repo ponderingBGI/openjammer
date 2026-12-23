@@ -144,9 +144,22 @@ const quotedColours = (line: string) => line.replace(HEX, (whole, before?: strin
 export const withoutRemark = (line: string) => line.trim().replace(REMARK, '$1');
 const REMARK = /^((?:[^"#]|"(?:[^"\\]|\\.)*"|#(?!\s))*?)\s+#\s.*$/;
 
+/** The op a line says, or null. `unwire <node.out> -> <node.in>` pulls one of several wires out: the core's own op names only the input. */
+function opOf(line: string): (CoreOp & { from?: string }) | null {
+    const one = line.match(/^unwire (\S+) -> (\S+)$/);
+    try {
+        const op = parseOp(one ? `unwire ${one[2]}` : quotedColours(line));
+        return op && one ? { ...op, from: one[1] } : op;
+    } catch {
+        return null;
+    }
+}
+
+/** The first of some lines about wires and inputs that says no op. */
+export const firstNoOp = (text: string): string | undefined => text.split('\n').map(withoutRemark).find((line) => line && !opOf(line));
+
 /** The lines for an edit written as patch text, or why it is none. `keepPlaces`: where every node is seen is written too. */
 export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: string, place: EditPlace, keepPlaces = false): PlannedEdit | { refused: string } {
-    // `unwire <node.out> -> <node.in>` pulls one of several wires out: the core's own op names only the input.
     const ops: Array<CoreOp & { from?: string }> = [];
     let tidy = false;
     const called = new Map<string, string>();
@@ -162,11 +175,9 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
             called.set(asked, name!);
             continue;
         }
-        try {
-            const one = line.match(/^unwire (\S+) -> (\S+)$/);
-            const op = parseOp(one ? `unwire ${one[2]}` : quotedColours(line));
-            if (op) ops.push(one ? { ...op, from: one[1] } : op);
-        } catch {
+        const op = opOf(line);
+        if (op) ops.push(op);
+        else {
             return { refused: `line ${i + 1} is not an op: ${line}\nAn op is: node <id> <kind> port=value ... | wire <node.out> -> <node.in> | unwire <node.in> | unwire <node.out> -> <node.in> | set <node.port> <value> | unset <node.port> | kind <id> <kind> | del <id> | name <id> <words> | tidy | group <id> <node> <node> ... | ungroup <id>` };
         }
     }

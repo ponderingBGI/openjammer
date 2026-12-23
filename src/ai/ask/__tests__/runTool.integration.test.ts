@@ -398,6 +398,12 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(told.filter((line) => /^node (beat|.*(pan|gain))/.test(line))).toEqual([]);
         expect(told).toContain('notes beat 1 x2 kick:0.5 -:1.5 kick:0.5 -:1.5');
 
+        // A track asked for by the name of what it plays gets another name; a wire to that node still goes there.
+        const same = await edit('node light colour.hsv', 'track drums -> drums', 'track more -> drums', 'notes more 1 kick', 'wire more.notes -> light.hue', 'set light.hue');
+        expect(same).toMatchObject({ ok: false, text: 'Nothing was changed: this is not an op: set light.hue' });
+        await binding.idle();
+        expect(patchNow().nodes.has('light')).toBe(false);
+
         // An effect goes between the drums and the speaker the agent sees, whatever is backstage there.
         expect((await edit('node dirt audio.distortion', 'wire drums.audio -> dirt.audio', 'wire dirt.audio -> box.audio')).ok).toBe(true);
         expect((await tool('look', { what: 'patch' })).text).toContain('wire drums.audio -> dirt.audio');

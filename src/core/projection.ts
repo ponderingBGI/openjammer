@@ -981,8 +981,10 @@ export function moveLines(model: CoreModel, overlay: CoreOverlay, positions: Rea
         const n = unkeptMode(model, id, modes);
         return n === undefined ? '' : ` key=${n}`;
     };
-    for (const id of model.patch.nodes.keys()) {
-        if (positions.has(id) || hasPlace(model, id)) continue;
+    // A transport that is not shown gets none: its place would say that the person put it there.
+    const hidden = backstage(model.patch, model.layout);
+    for (const [id, { kind }] of model.patch.nodes) {
+        if (positions.has(id) || hasPlace(model, id) || (kind === 'ctl.transport' && hidden.has(id))) continue;
         const at = positionOf(model, overlay, id);
         lines.push(`layout node ${id} place x=${round(at.x)} y=${round(at.y)}${key(id)}`);
     }

@@ -223,6 +223,8 @@ pub struct Stage {
     heard: Vec<f32>,
     /// The same as it reaches the speakers, see [`Stage::card`].
     card: Vec<f32>,
+    /// It holds the last block.
+    carded: bool,
     /// Where the sound of the program before an edit goes over into the new one's.
     seam: oj_core::level::Seam,
     /// How many frames the last block of sound had.
@@ -906,6 +908,7 @@ impl Stage {
                 self.heard.clear();
                 self.heard.resize(frames * going.channels, 0.0);
                 self.length = frames;
+                self.carded = false;
             }
             self.at = Some((clock, frames, 0));
             return true;
@@ -1416,10 +1419,14 @@ impl Stage {
         &self.heard
     }
 
-    /// [`Stage::heard`] as the speakers take it, asked for once a block: an
-    /// edit does not tear it, and the soft ceiling of `oj serve` holds it to
-    /// full scale. A render writes what was heard.
+    /// [`Stage::heard`] as the speakers take it: an edit does not tear it,
+    /// and the soft ceiling of `oj serve` holds it to full scale. A render
+    /// writes what was heard.
     pub fn card(&mut self) -> &[f32] {
+        if self.carded {
+            return &self.card;
+        }
+        self.carded = true;
         self.card.clear();
         self.card.extend_from_slice(&self.heard);
         let mut wide = self.going.as_ref().map_or(1, |going| going.channels);

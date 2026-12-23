@@ -23,7 +23,7 @@ import { lookAtNode, lookAtSound, unseen } from './listen';
 import { placesOnCanvas } from '../../utils/canvasInSight';
 import { stepBackFor } from '../../utils/stepBack';
 import { planAll, printLevels } from './levels';
-import { KINDS_LEGEND, printKinds, type PlannedEdit } from './patchText';
+import { firstNoOp, KINDS_LEGEND, printKinds, type PlannedEdit } from './patchText';
 import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
 import { chosenInSong, type ChosenInSong } from '../../song/chosen';
 import { heldOf } from './chosen';
@@ -123,7 +123,9 @@ const HEARD_AFTER_MS = 400;
 async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
     const music = splitMusic(lines, useArrangementStore.getState().arrangement, titleOf);
     if ('refused' in music) return no(`Nothing was changed: ${music.refused}`);
-    const { now, late, wired: taken } = afterTracks(music.rest, music.ops, binding);
+    const { now, late, wired: taken, made } = afterTracks(music.rest, music.ops, binding);
+    const wrong = firstNoOp(late);
+    if (wrong !== undefined) return no(`Nothing was changed: this is not an op: ${wrong}`);
     const twice = music.ops.find((op) => op.op === 'automate' && op.points.length && taken.has(`${op.node}.${op.port}`));
     if (twice?.op === 'automate') return no(`Nothing was changed: ${twice.node}.${twice.port} has a wire in this edit, which wins over the timeline: leave out one of the two`);
     const patch = now.trim() || !music.ops.length ? await editPatch(binding, now, music.ops, place) : { ok: true, text: '' };
@@ -135,7 +137,7 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
     const held = song && chosen && ops.some((op) => op.op === 'chosen') ? heldOf(song, chosen).map(({ track }) => track.ref) : [];
     const written = await writeMusic(binding, ops, place.label ?? 'Ask', chosen);
     if (!written.ok) return { ...patch, ok: false, text: `${patch.changed ? 'The patch is changed, but the music: ' : ''}${written.summary}` };
-    const wired = late ? await editPatch(binding, renamed(late, new Map([...(patch.renamed ?? []), ...(written.tracks ?? [])])), [], place) : null;
+    const wired = late ? await editPatch(binding, renamed(late, new Map([...(patch.renamed ?? []), ...[...(written.tracks ?? [])].filter(([asked]) => made.has(asked))])), [], place) : null;
     if (wired && !wired.ok) return { ...patch, ok: false, changed: true, text: `All but the wires from the new track is in. ${wired.text}` };
     const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : op.op === 'automate' ? [op.node] : []));
     return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...(wired?.touched ?? []), ...held, ...played])], changed: true };
@@ -144,9 +146,10 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
 /**
  * A track is in the patch once the music is written: the wires from one the
  * edit makes come after it, and so does what the edit says of the same inputs
- * later on. `wired`: the inputs that have a wire then.
+ * later on. `wired`: the inputs that have a wire then; `made`: the new tracks
+ * that wires can come from, none of which has the name of a node.
  */
-function afterTracks(lines: string, ops: readonly MusicOp[], binding: CoreGraphBinding): { now: string; late: string; wired: ReadonlySet<string> } {
+function afterTracks(lines: string, ops: readonly MusicOp[], binding: CoreGraphBinding): { now: string; late: string; wired: ReadonlySet<string>; made: ReadonlySet<string> } {
     const nodes = new Set([...binding.model().patch.nodes.keys(), ...[...lines.matchAll(/^\s*(?:node|group) (\S+) /gm)].map(([, id]) => id!)]);
     const made = new Set(ops.flatMap((op) => (op.op === 'track' && !nodes.has(op.id) ? [op.id] : [])));
     const now: string[] = [];
@@ -162,7 +165,7 @@ function afterTracks(lines: string, ops: readonly MusicOp[], binding: CoreGraphB
         if (op === 'wire') wired.add(to!);
         else if (op === 'unwire') wired.delete(to!);
     }
-    return { now: now.join('\n'), late: late.join('\n'), wired };
+    return { now: now.join('\n'), late: late.join('\n'), wired, made };
 }
 
 /** Lines about wires and inputs, with the nodes by the names they got. */

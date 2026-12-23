@@ -233,7 +233,7 @@ export class WebHub {
             },
             leave: () => {
                 this.clients.delete(client);
-                this.go(client);
+                if (this.holding.has(client)) this.go(client);
             },
         };
     }
@@ -266,7 +266,8 @@ export class WebHub {
 
     /** A client's edit is whole, or the client is gone: what it changed is heard once nobody else is in the middle of one. */
     private go(client: Client): void {
-        if (this.holding.delete(client) && !this.holding.size) this.engine.say('go');
+        this.holding.delete(client);
+        if (!this.holding.size) this.engine.say('go');
     }
 
     /** Tell every client the news in an answer of the engine. */

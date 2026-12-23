@@ -169,7 +169,9 @@ describe.skipIf(skip)('the engine in a page', () => {
         // Taken out where the wave is high.
         while (Math.abs(sound.at(-1)!) < 0.1) sound.push(...played());
         const { undo } = await session.edit(['del out']);
-        const gone = [sound.at(-1)!, ...Array.from({ length: 40 }, played).flat()];
+        const first = engine.block(BLOCK)!;
+        expect(first.channels).toBe(1);
+        const gone = [sound.at(-1)!, ...first.samples, ...Array.from({ length: 40 }, played).flat()];
         expect(step(gone)).toBeLessThan(plain * 2);
         expect(gone.slice(-BLOCK)).toEqual(Array(BLOCK).fill(0));
         await session.edit(undo);
@@ -191,6 +193,10 @@ describe.skipIf(skip)('the engine in a page', () => {
         hub.tick(RATE, RATE);
         loudest(engine, 100);
         expect(loudest(engine, 20)).toBe(0);
+        // What they change after that is there at their late `go`, for what is asked next.
+        await session.request('node late ctl.transport');
+        await session.request('go');
+        expect(await session.request('transport late loop 0 4')).toMatchObject({ ok: true });
         // Nor does one who left.
         await session.request('wire osc.audio -> out.audio');
         expect(loudest(engine, 100)).toBeGreaterThan(0.05);
