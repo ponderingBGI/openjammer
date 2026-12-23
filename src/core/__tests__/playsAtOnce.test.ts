@@ -17,6 +17,12 @@ describe('an effect', () => {
         expect(add('audio.reverb')).toEqual(['node reverb audio.reverb', 'wire voice.audio -> reverb.audio', 'wire reverb.audio -> out.audio']);
         expect(add('audio.reverb', START, 'out')).toEqual(add('audio.reverb'));
         expect(add('audio.duck')).toEqual(['node duck audio.duck', 'wire voice.audio -> duck.audio', 'wire duck.audio -> out.audio']);
+        // With a drum kit it steps back for that, and the kit itself does not.
+        const kit = [...START, 'node kit audio.drums', 'node mix audio.mix', 'wire voice.audio -> mix.a', 'wire kit.audio -> mix.b', 'wire mix.audio -> out.audio'];
+        const pumps = ['node duck audio.duck', 'wire voice.audio -> duck.audio', 'wire duck.audio -> mix.a', 'wire kit.audio -> duck.by'];
+        expect(add('audio.duck', kit)).toEqual(pumps);
+        expect(add('audio.duck', kit, 'voice')).toEqual(pumps);
+        expect(add('audio.duck', kit, 'kit')).toEqual(['node duck audio.duck', 'wire kit.audio -> duck.audio', 'wire duck.audio -> mix.b']);
     });
 
     it('goes behind the card that is chosen, before everything that hears it', () => {

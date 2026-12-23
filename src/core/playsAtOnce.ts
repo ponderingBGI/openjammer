@@ -4,6 +4,7 @@
  *
  * - An effect (one sound in, one out) goes behind the card the person points at
  *   or has chosen, else right before the speaker, so it is heard in what plays.
+ *   One that listens to a second sound, a duck, hears the drum kit there is.
  * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
  *   and goes to the speaker beside what is there already: two cables in one
  *   socket add up (`joins.ts`). One that is played on its own card, a drum kit,
@@ -20,12 +21,12 @@
  */
 
 import { afterStrip, backstage } from './backstage';
-import { patchAfter } from './joins';
+import { jointsOf, patchAfter } from './joins';
 import { handLines, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND } from './liveFaces';
 import { effectOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
 import { connectLines, freeId, type CoreModel } from './projection';
-import { parseOp, type Kind } from './protocol';
+import { parseOp, splitRef, type Kind } from './protocol';
 
 const SPEAKER = 'audio.out';
 const TUNER = 'audio.tuner';
@@ -68,9 +69,41 @@ const waits = (kind: Kind) => kind.out.length > 0 && kind.out.every(isSound) && 
 export const silentAlone = (kind: Kind | undefined): boolean => Boolean(kind && (isInstrument(kind) || waits(kind) || (kind.in.some(isSound) && !kind.in.some((port) => port.flow === 'event'))));
 
 function effectJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
-    const { from, to } = soundAt(model, beside);
-    if (!from) return [];
-    return [`wire ${from} -> ${id}.${spec.in.find(isSound)!.name}`, ...to.map((input) => `wire ${id}.${spec.out.find(isSound)!.name} -> ${input}`)];
+    const { in: into, out } = effectOf(spec)!;
+    const place = soundAt(model, beside);
+    if (!place.from) return [];
+    const ears = spec.in.filter((port) => isSound(port) && port !== into);
+    const drums = ears.length ? only([...model.patch.nodes].filter(([, { kind }]) => PLAYED_BY_HAND.has(kind)).map(([node]) => node)) : undefined;
+    const beat = drums === undefined ? undefined : kindOf(model, drums)?.out.find(isSound);
+    const { from, to } = beat ? besideDrums(model, drums!, place) : place;
+    // It steps back for the drums where they are not in what steps back.
+    const heard = beat && !comesFrom(model, from!, drums!) ? [`wire ${drums}.${beat.name} -> ${id}.${ears[0]!.name}`] : [];
+    return [`wire ${from} -> ${id}.${into.name}`, ...to.map((input) => `wire ${id}.${out.name} -> ${input}`), ...heard];
+}
+
+/** Whether `node` is heard in the sound of an output. */
+function comesFrom(model: CoreModel, output: string, node: string): boolean {
+    const [seen, left] = [new Set<string>(), [splitRef(output)[0]]];
+    for (let at = left.pop(); at !== undefined; at = left.pop()) {
+        if (at === node) return true;
+        if (seen.has(at)) continue;
+        seen.add(at);
+        for (const { name } of kindOf(model, at)?.in.filter(isSound) ?? []) {
+            const from = model.patch.wires.get(`${at}.${name}`);
+            if (from) left.push(splitRef(from)[0]);
+        }
+    }
+    return false;
+}
+
+/** Where the drums are added to other sound right there, the place of that sound before they are. */
+function besideDrums(model: CoreModel, drums: string, place: SoundPlace): SoundPlace {
+    const node = splitRef(place.from!)[0];
+    if (!jointsOf(model.patch).has(node)) return place;
+    const sides = [...model.patch.wires].filter(([to]) => splitRef(to)[0] === node);
+    const others = sides.filter(([, from]) => !comesFrom(model, from, drums));
+    const other = others.length < sides.length ? only(others) : undefined;
+    return other ? { from: other[1], to: [other[0]] } : place;
 }
 
 /** A string goes in by the microphone; an instrument of the app is in tune. */
@@ -83,8 +116,14 @@ function tunerJoins(model: CoreModel, id: string, spec: Kind, beside: string | u
     return [...(out || mics.length ? [] : [`node ${mic} ${MICROPHONE}`]), `wire ${from} -> ${id}.${spec.in.find(isSound)!.name}`];
 }
 
-/** The sound an effect goes on and the inputs that hear it: behind `beside`, else before the speaker. */
-function soundAt(model: CoreModel, beside: string | undefined): { from?: string; to: string[] } {
+/** The sound an effect goes on, and the inputs that hear it. */
+interface SoundPlace {
+    from?: string;
+    to: string[];
+}
+
+/** Behind `beside`, else before the speaker. */
+function soundAt(model: CoreModel, beside: string | undefined): SoundPlace {
     const chosen = beside === undefined ? undefined : kindOf(model, beside);
     const out = chosen?.out.find(isSound);
     if (out) {
