@@ -14,11 +14,11 @@ import { attachStage, land, pinchThrough } from './flight';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
 import { getConnectionBundleCount } from '../../utils/portSync';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
-import { CardRing, type OpenRing } from './CardRing';
+import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
 import { goInside } from './goInside';
 import { openAsk } from '../Ask/openAsk';
-import { nodeOnScreen } from '../Ask/onScreen';
+import { canvasBox, nodeOnScreen } from '../Ask/onScreen';
 import { registerAll } from '../../store/commandRegistry';
 import { canvasActions, canvasVerbs, unplugWires } from './canvasVerbs';
 import { announce } from '../../a11y/announce';
@@ -236,7 +236,24 @@ export function NodeCanvas() {
         const graph = useGraphStore.getState();
         if (!graph.selectedNodeIds.has(node.id)) graph.selectNode(node.id);
         const tools = cardTools(node, { ...canvasVerbs, ask: () => openAsk({ at: useCanvasStore.getState().screenToCanvas(at) }) });
-        setRing({ id: ++rings.current, node: node.id, title: resolveNodeDefinition(node).name, at, by, tools });
+        setRing({
+            id: ++rings.current,
+            title: resolveNodeDefinition(node).name,
+            at,
+            by,
+            tools,
+            ground: {
+                room: canvasBox,
+                follow: (from, moved) => {
+                    const spot = useCanvasStore.getState().screenToCanvas(from);
+                    const stops = [
+                        useCanvasStore.subscribe(({ canvasToScreen }) => moved(canvasToScreen(spot))),
+                        useGraphStore.subscribe((now) => !now.nodes.has(node.id) && moved(null)),
+                    ];
+                    return () => stops.forEach((stop) => stop());
+                },
+            },
+        });
     }, []);
     const ringGone = useCallback((id: number) => setRing((now) => (now?.id === id ? null : now)), []);
     /** The hand went on past the ring: the canvas is what it wanted to move. */
@@ -1697,7 +1714,7 @@ export function NodeCanvas() {
                 </Hint>
             )}
 
-            {ring && <CardRing key={ring.id} ring={ring} onPast={panFromRing} onGone={ringGone} />}
+            {ring && <ToolRing key={ring.id} ring={ring} onPast={panFromRing} onGone={ringGone} />}
 
             {/* Back to Action button - appears when nodes are not visible on any level */}
             {nodes.size > 0 && !nodesVisibility.visible && nodesVisibility.direction !== null && (

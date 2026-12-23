@@ -1,7 +1,10 @@
+import { announce } from '../../a11y/announce';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
-import { quantizeNotes } from '../../song/ops';
+import { chosenClips, stepBehind } from '../../song/editingActions';
+import { copyNotes, eraseNotes, noteDragFloor, quantizeNotes, splitNotes } from '../../song/ops';
 import { timebase } from '../../song/time';
 import type { Arrangement, ArrangementNote, ArrangementTrack } from '../../song/types';
+import type { OpResult } from '../../song/ops';
 import { songTransportAudition, useArrangementStore } from '../../store/arrangementStore';
 import { gridTicks, useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
@@ -43,18 +46,80 @@ export function toggleStepEntry(): void {
     setStepEntry(stepEntry.trackId === here.inside.trackId ? { trackId: null } : { trackId: here.inside.trackId, positionTick: here.clip.startTick });
 }
 
-/** Notes onto the grid one sees; without one, onto sixteenths. */
-export function applyPianoRollQuantize(noteIds: readonly string[]): void {
-    const store = useArrangementStore.getState();
-    const { arrangement } = store;
+/** The chosen notes, and what stands around them. A note's own tick counts from the start of its source; `shift` later it is the song's. */
+export function notesInHand() {
+    const here = clipInside();
+    if (!here) return null;
+    const { gridUnit, viewports: { arrangement: { selection: { noteIds }, pxPerTick } } } = useEditingContextStore.getState();
+    const { ticksPerBeat, ticksPerBar } = timebase(here.arrangement);
+    const notes = here.source.notes.filter((note): note is ArrangementNote & { id: string } => note.id !== undefined && noteIds.includes(note.id));
+    return {
+        ...here,
+        notes,
+        noteIds: notes.map((note) => note.id),
+        shift: here.clip.startTick - (here.clip.sourceStart ?? 0),
+        /** The square of the grid one sees; without one, a sixteenth. */
+        cell: gridTicks(gridUnit, ticksPerBeat, ticksPerBar, pxPerTick, true) ?? ticksPerBeat / 4,
+    };
+}
+
+type NotesInHand = NonNullable<ReturnType<typeof notesInHand>>;
+
+/** Where in the song the chosen notes lie, or else the chosen clips. */
+export function chosenSpans(): Array<readonly [from: number, to: number]> {
+    const hand = notesInHand();
+    if (hand?.notes.length) return hand.notes.map(({ tick, durTick }) => [tick + hand.shift, tick + durTick + hand.shift]);
+    return chosenClips().map(({ startTick, lengthTick }) => [startTick, startTick + lengthTick]);
+}
+
+const applyAndChoose = ({ verbs, selectedNoteIds }: OpResult): boolean => {
+    if (!verbs.length) return false;
+    useArrangementStore.getState().apply(verbs);
+    if (selectedNoteIds) useEditingContextStore.getState().setSelection('arrangement', { noteIds: selectedNoteIds });
+    return true;
+};
+
+export function noteDuplicateStep({ notes, cell }: NotesInHand): number {
+    return stepBehind(Math.max(...notes.map((note) => note.tick + note.durTick)) - Math.min(...notes.map((note) => note.tick)), cell);
+}
+
+/** Another of the chosen notes, right behind them. */
+export function duplicateNotes(): void {
+    const hand = notesInHand();
+    if (hand?.notes.length) applyAndChoose(copyNotes(hand.arrangement, hand.noteIds, noteDuplicateStep(hand), 0, useArrangementStore.getState().mintId));
+}
+
+export function removeNotes(noteIds: readonly string[]): void {
+    const { arrangement, apply } = useArrangementStore.getState();
     if (!arrangement || !noteIds.length) return;
-    const { gridUnit, viewports, enteredClipId } = useEditingContextStore.getState();
-    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
-    const startGrid = gridTicks(gridUnit, ticksPerBeat, ticksPerBar, viewports.arrangement.pxPerTick, true) ?? ticksPerBeat / 4;
+    apply(eraseNotes(arrangement, { noteIds }).verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { noteIds: [] });
+    announce(noteIds.length === 1 ? 'Note erased.' : `${noteIds.length} notes erased.`);
+}
+
+/** Whether a cut at a tick of the song leaves something of a note on both sides that a hand can take. */
+export const cutsNote = ({ arrangement, shift }: NotesInHand, note: ArrangementNote, atTick: number): boolean => {
+    const least = noteDragFloor(arrangement.ppq ?? 960);
+    return atTick - shift - note.tick >= least && note.tick + note.durTick - (atTick - shift) >= least;
+};
+
+/** Cut the chosen notes in two at a tick of the song. */
+export function splitChosenNotes(atTick: number): void {
+    const hand = notesInHand();
+    if (hand && applyAndChoose(splitNotes(hand.arrangement, hand.noteIds, atTick - hand.shift, useArrangementStore.getState().mintId))) announce('Note split.');
+}
+
+/** The chosen notes on the grid one sees; without one, on sixteenths. */
+export function quantizedNotes({ arrangement, noteIds, shift, cell }: NotesInHand): OpResult {
     // The grid is the song's; a note counts from the start of its source.
-    const clip = arrangement.tracks.flatMap((track) => track.clips).find((item) => item.id === enteredClipId);
-    const { verbs } = quantizeNotes(arrangement, noteIds, { startGrid, position: clip ? clip.startTick - (clip.sourceStart ?? 0) : 0 });
-    if (verbs.length) store.apply(verbs);
+    return quantizeNotes(arrangement, noteIds, { startGrid: cell, position: shift });
+}
+
+export function quantizeChosenNotes(): void {
+    const hand = notesInHand();
+    if (!hand) return;
+    const { verbs } = quantizedNotes(hand);
+    if (verbs.length) useArrangementStore.getState().apply(verbs);
 }
 
 export type PianoRollAuditionToken = number;

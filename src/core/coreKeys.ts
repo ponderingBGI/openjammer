@@ -308,7 +308,7 @@ export function doorsNow(selected: ReadonlySet<string>, kindOf: (id: string) => 
 function typing(event: KeyboardEvent): boolean {
     const element = event.target as HTMLElement | null;
     if (!element || typeof element.closest !== 'function') return false;
-    return Boolean(element.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]:not(.card-ring)'));
+    return Boolean(element.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]:not(.tool-ring)'));
 }
 
 /** Enter, Space and Esc answer a dropped file that has the focus (`AddonAsks`); the letters still play. */

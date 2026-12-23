@@ -1,24 +1,22 @@
 /**
- * The tools of a card, in a ring around the hand.
+ * The tools of a thing, in a ring around the hand: of a card, a clip, a note.
  *
  * Hold the right button and flick: the tool that lies that way is done as the
  * button comes up. Or press and let go: the ring stays, and any press in a
- * tool's direction does it. The card shows what would happen before it does.
- * A hand that goes on past the ring wanted to move the canvas, and does.
+ * tool's direction does it. The thing shows what would happen before it does.
+ * A hand that goes on past the ring wanted to move the view, and does.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
-import { dismissHint, Hint } from '@openjammer/oj-ui';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { dismissHint, Hint, type HintEntry } from '@openjammer/oj-ui';
 import type { Position } from '../../engine/types';
 import { Spring } from '../../motion/spring';
-import { useCanvasStore } from '../../store/canvasStore';
-import { useGraphStore } from '../../store/graphStore';
-import { canvasBox } from '../Ask/onScreen';
-import type { CardTool } from './cardTools';
+import type { Box } from '../Ask/useMorph';
 import { aimedAt, PAST, RADIUS, turn } from './ringAim';
-import './CardRing.css';
+import './ToolRing.css';
 
-/** Half the ring, and the room kept between it and the canvas's edge. */
+/** Half the ring, and the room kept between it and the edge of the view. */
 const REACH = 92;
 
 const ARROWS: Readonly<Record<string, number>> = { ArrowUp: 0, ArrowRight: 90, ArrowDown: 180, ArrowLeft: 270 };
@@ -26,43 +24,60 @@ const ARROWS: Readonly<Record<string, number>> = { ArrowUp: 0, ArrowRight: 90, A
 /** Where a tool says its name: away from the ring. */
 const SIDES = ['top', 'right', 'bottom', 'left'];
 
+export interface RingTool {
+    id: string;
+    /** Degrees from straight up, clockwise. */
+    way: number;
+    icon: ReactNode;
+    hint: HintEntry;
+    run: () => void;
+    /** Show on the things themselves what it would do, until the answer is called (`wouldBe.ts`). */
+    show?: () => () => void;
+}
+
+/** What the ring lies on once it is let go. */
+export interface RingGround {
+    /** The part of the screen the whole ring keeps to. */
+    room: () => Box;
+    /** Say where this place of the screen goes to when the view moves, and `null` when what the ring is about is gone. */
+    follow: (at: Position, moved: (to: Position | null) => void) => () => void;
+}
+
 export interface OpenRing {
     /** Counts the openings: each one is a ring of its own. */
     id: number;
-    node: string;
     title: string;
     /** Where the hand is, on the screen. */
     at: Position;
     /** How it was opened: by a button still held, by a press, or by a key. */
     by: 'hold' | 'press' | 'key';
-    tools: readonly CardTool[];
+    tools: readonly RingTool[];
+    ground: RingGround;
 }
 
-interface CardRingProps {
+interface ToolRingProps {
     ring: OpenRing;
-    /** The hand went past the ring with the button held: the canvas goes with it from here. */
+    /** The hand went past the ring with the button held: the view goes with it from here. */
     onPast: (at: Position) => void;
     /** It is off the screen. */
     onGone: (id: number) => void;
 }
 
 /** Where its middle is drawn: under the hand, or as near as the whole ring fits. */
-function middleFor(at: Position): Position {
-    const { x, y, width, height } = canvasBox();
+function middleFor(at: Position, { x, y, width, height }: Box): Position {
     const within = (value: number, from: number, size: number) => (size < 2 * REACH ? from + size / 2 : Math.max(from + REACH, Math.min(from + size - REACH, value)));
     return { x: within(at.x, x, width), y: within(at.y, y, height) };
 }
 
-export function CardRing({ ring, onPast, onGone }: CardRingProps) {
-    const { id, node, title, at, by, tools } = ring;
+export function ToolRing({ ring, onPast, onGone }: ToolRingProps) {
+    const { id, title, at, by, tools, ground } = ring;
     const root = useRef<HTMLDivElement>(null);
     const bead = useRef<HTMLSpanElement>(null);
     const held = useRef(by === 'hold');
     const left = useRef(false);
-    const [opened] = useState(() => middleFor(at));
-    /** Where its middle is, on the screen. Once let go it lies on the canvas, and goes where that goes. */
+    const [opened] = useState(() => middleFor(at, ground.room()));
+    /** Where its middle is, on the screen. Once let go it lies on the ground, and goes where that goes. */
     const middle = useRef(opened);
-    const spot = useRef<Position | null>(null);
     const returnTo = useRef<Element | null>(null);
     const [aimed, setAimed] = useState(by === 'key' ? 0 : -1);
     const [grown] = useState(() => new Spring(0, { response: 0.24, rest: 0.004 }));
@@ -119,21 +134,25 @@ export function CardRing({ ring, onPast, onGone }: CardRingProps) {
         before.current = aimed;
     }, [aimed, tools, rolled]);
 
-    // The card shows what the tool under the hand would do to it.
-    const showing = tools[aimed]?.id;
-    useEffect(() => {
-        if (!showing) return;
-        const roots = [...useGraphStore.getState().selectedNodeIds].flatMap((chosen) => document.querySelector<HTMLElement>(`[data-canvas-node-root="${CSS.escape(chosen)}"]`) ?? []);
-        for (const card of roots) card.dataset.wouldBe = showing;
-        return () => {
-            for (const card of roots) delete card.dataset.wouldBe;
-        };
-    }, [showing]);
+    // What the tool under the hand would do is there to be seen.
+    const show = tools[aimed]?.show;
+    useEffect(() => show?.(), [show]);
 
     useEffect(() => {
         const ways = tools.map((tool) => tool.way);
-        const lay = () => (spot.current = useCanvasStore.getState().screenToCanvas(middle.current));
-        if (!held.current) lay();
+        let stop: (() => void) | undefined;
+        const lay = () => {
+            stop?.();
+            stop = ground.follow(middle.current, (to) => {
+                if (!to) return leave();
+                // Under a held button it stays where the hand began.
+                if (held.current || !root.current) return;
+                middle.current = to;
+                root.current.style.left = `${to.x}px`;
+                root.current.style.top = `${to.y}px`;
+            });
+        };
+        lay();
         const from = (event: { clientX: number; clientY: number }) => {
             const { x, y } = held.current ? at : middle.current;
             return [event.clientX - x, event.clientY - y] as const;
@@ -156,31 +175,23 @@ export function CardRing({ ring, onPast, onGone }: CardRingProps) {
         const down = (event: globalThis.MouseEvent) => {
             if (!root.current?.contains(event.target as Node)) leave();
         };
-        // Before the canvas hears of it.
+        // Before the view hears of it.
         window.addEventListener('mousemove', move, true);
         window.addEventListener('mouseup', up, true);
         window.addEventListener('mousedown', down, true);
         window.addEventListener('blur', leave);
-        const canvas = useCanvasStore.subscribe(({ canvasToScreen, canvasRect }) => {
-            if (!spot.current || !root.current) return;
-            middle.current = canvasToScreen(spot.current);
-            root.current.style.left = `${middle.current.x - canvasRect.left}px`;
-            root.current.style.top = `${middle.current.y - canvasRect.top}px`;
-        });
-        const graph = useGraphStore.subscribe((now) => !now.nodes.has(node) && leave());
         return () => {
             window.removeEventListener('mousemove', move, true);
             window.removeEventListener('mouseup', up, true);
             window.removeEventListener('mousedown', down, true);
             window.removeEventListener('blur', leave);
-            canvas();
-            graph();
+            stop?.();
         };
-    }, [tools, at, node, leave, pick, onPast]);
+    }, [tools, at, ground, leave, pick, onPast]);
 
     // The arrows are its own while it is there.
     useEffect(() => {
-        returnTo.current = document.activeElement;
+        if (!root.current?.contains(document.activeElement)) returnTo.current = document.activeElement;
         const first = by === 'key' ? root.current?.querySelector<HTMLElement>('button') : root.current;
         first?.focus({ preventScroll: true });
     }, [by]);
@@ -197,21 +208,23 @@ export function CardRing({ ring, onPast, onGone }: CardRingProps) {
         event.stopPropagation();
     };
 
-    const canvas = useCanvasStore.getState().canvasRect;
     const quiet = (event: MouseEvent) => event.stopPropagation();
-    return (
+    return createPortal(
         <div
             ref={root}
-            className="card-ring"
+            className="tool-ring"
             role="menu"
             aria-label={title}
             tabIndex={-1}
             data-aimed={aimed >= 0 ? tools[aimed]!.id : undefined}
-            style={{ left: opened.x - canvas.left, top: opened.y - canvas.top }}
+            style={{ left: opened.x, top: opened.y }}
             onKeyDown={onKeyDown}
-            // Under the canvas's own hand it would begin a selection there.
+            // What it was opened from has hands of its own, and would take these too.
+            onPointerDown={quiet}
             onMouseDown={quiet}
             onMouseUp={quiet}
+            onDoubleClick={quiet}
+            onContextMenu={(event) => { event.preventDefault(); quiet(event); }}
             onClick={(event) => {
                 event.stopPropagation();
                 const index = aimedAt(tools.map((tool) => tool.way), event.clientX - middle.current.x, event.clientY - middle.current.y);
@@ -219,13 +232,13 @@ export function CardRing({ ring, onPast, onGone }: CardRingProps) {
                 else leave();
             }}
         >
-            <span ref={bead} className="card-ring__bead" aria-hidden="true" />
+            <span ref={bead} className="tool-ring__bead" aria-hidden="true" />
             {tools.map((tool, index) => (
                 <Hint key={tool.id} {...tool.hint}>
                     <button
                         type="button"
                         role="menuitem"
-                        className="card-ring__tool"
+                        className="tool-ring__tool"
                         aria-label={tool.hint.hint}
                         data-hint-side={SIDES[Math.round(tool.way / 90) % 4]}
                         style={{ '--way': `${tool.way}deg` } as CSSProperties}
@@ -239,6 +252,7 @@ export function CardRing({ ring, onPast, onGone }: CardRingProps) {
                     </button>
                 </Hint>
             ))}
-        </div>
+        </div>,
+        document.body,
     );
 }

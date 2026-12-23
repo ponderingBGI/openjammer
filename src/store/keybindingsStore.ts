@@ -163,6 +163,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'arrangement.nudgeLeftFine', label: 'Fine Nudge Clips Left', category: 'Arrangement', defaultBinding: { key: 'ArrowLeft', shift: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.nudgeRightFine', label: 'Fine Nudge Clips Right', category: 'Arrangement', defaultBinding: { key: 'ArrowRight', shift: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.split', label: 'Split Clips at Edit Point', category: 'Arrangement', defaultBinding: { key: 's' }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.tools', label: 'Tools of the Selected Clip or Note', category: 'Arrangement', defaultBinding: { key: 'ContextMenu' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.toggleRipple', label: 'Toggle Ripple Mode', category: 'Arrangement', defaultBinding: { key: 'r' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.escape', label: 'Clear Arrangement Selection', category: 'Arrangement', defaultBinding: { key: 'Escape' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.openPianoRoll', label: 'Go Inside the Selected Clip', category: 'Arrangement', defaultBinding: { key: 'Enter' }, scope: 'surface', surface: 'arrangement' },
@@ -298,6 +299,12 @@ export function keyComboToString(combo: KeyCombo): string {
     parts.push(keyDisplay);
 
     return parts.join('+');
+}
+
+/** The key a person has for an action now, not the one it came with. */
+export function keysOf(actionId: string): string | undefined {
+    const combo = useKeybindingsStore.getState().getBinding(actionId);
+    return combo ? keyComboToString(combo) : undefined;
 }
 
 export function matchesKeyCombo(e: KeyboardEvent, combo: KeyCombo): boolean {

@@ -124,6 +124,7 @@ export {
     IconMixer,
     IconEraser,
     IconMagnetOff,
+    IconOnGrid,
     IconPencil,
     IconRipple,
     IconScissors,

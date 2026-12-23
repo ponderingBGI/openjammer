@@ -200,6 +200,18 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
         frame.current = null;
     }, [stopGlide]);
 
+    /** When none of these stretches of time is in sight, go to the nearest one of them, as close as the view is. */
+    const bringIntoSight = useCallback((spans: ReadonlyArray<readonly [from: number, to: number]>) => {
+        if (glide.current?.along) return;
+        const { leftTick: left, pxPerTick: scale } = glide.current?.to ?? viewNow();
+        const width = field / scale;
+        const away = ([from, to]: readonly [number, number]) => Math.max(from - (left + width), left - to);
+        const [nearest] = [...spans].sort((one, other) => away(one) - away(other));
+        if (!nearest || away(nearest) < 0) return;
+        const [from, to] = nearest;
+        glideTo({ leftTick: Math.max(0, to - from < width ? (from + to - width) / 2 : from - width / 10), pxPerTick: scale });
+    }, [field, glideTo]);
+
     const view = useMemo(() => ({ ...size, left: leftTick * pxPerTick, top: yOrigin }), [size, leftTick, pxPerTick, yOrigin]);
-    return { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit };
+    return { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit, bringIntoSight };
 }

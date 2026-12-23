@@ -21,7 +21,7 @@ import { useTrackLaneViewStore, type PitchRange } from '../../store/trackLaneVie
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
 import { abortOwnedPointerGestures, ownPointerGesture } from '../Arrangement/pointerGestureLifetime';
 import { CLIP_NAME_HEIGHT } from '../Arrangement/geometry';
-import { applyPianoRollQuantize, auditionPianoRollNote, cancelPianoRollAuditions, toggleStepEntry } from './actions';
+import { auditionPianoRollNote, cancelPianoRollAuditions, duplicateNotes, quantizeChosenNotes, removeNotes, toggleStepEntry } from './actions';
 import { capture, dragEdit } from './dragEdit';
 import { isBlackPitch, noteForce, noteInSong, pitchesShown, pitchName, resizeEdge, showPitches } from './geometry';
 import { useNoteKeys, type NoteEdits } from './useNoteKeys';
@@ -146,14 +146,6 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         choose(result.selectedNoteIds ?? []);
         soundBriefly(pitch, drawVelocity);
     };
-    const erase = (noteIds: readonly string[]) => {
-        const song = store().arrangement;
-        if (!song || !noteIds.length) return;
-        store().apply(eraseNotes(song, { noteIds }).verbs);
-        choose([]);
-        announce(noteIds.length === 1 ? 'Note erased.' : `${noteIds.length} notes erased.`);
-    };
-
     /** Rub notes out: everything the stroke goes over, in one step of undo. */
     const rub = (event: ReactPointerEvent) => {
         const base = store().arrangement;
@@ -286,15 +278,17 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
 
     const pressNote = (event: ReactPointerEvent, item: Drawn) => {
         event.stopPropagation();
-        if (event.button === 2 || (event.button === 0 && tool === 'erase')) rub(event);
-        else if (event.button === 0 && tool === 'knife') cut(event, item);
-        else if (event.button === 0) take(event, item);
+        if (event.button !== 0) return;
+        if (tool === 'erase') rub(event);
+        else if (tool === 'knife') cut(event, item);
+        else take(event, item);
     };
     const pressField = (event: ReactPointerEvent) => {
         event.stopPropagation();
-        if (event.button === 2 || (event.button === 0 && tool === 'erase')) rub(event);
-        else if (event.button === 0 && (tool === 'draw' || event.ctrlKey || event.metaKey)) pencil(event);
-        else if (event.button === 0) frame(event);
+        if (event.button !== 0) return;
+        if (tool === 'erase') rub(event);
+        else if (tool === 'draw' || event.ctrlKey || event.metaKey) pencil(event);
+        else frame(event);
     };
     const hover = (event: ReactPointerEvent) => {
         if (event.buttons || event.pointerType === 'touch') return;
@@ -343,16 +337,8 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         cut: () => cutSelection(),
         copy: () => copySelection(),
         paste: () => paste({ notes: true }),
-        remove: () => erase(selectedIds),
-        duplicate: () => {
-            const song = store().arrangement;
-            if (!song || !chosen.length) return;
-            // Right behind itself, on the grid.
-            const long = Math.max(...chosen.map((item) => item.endTick)) - Math.min(...chosen.map((item) => item.tick));
-            const result = copyNotes(song, selectedIds, Math.max(1, Math.ceil(long / cell - 0.01) * cell), 0, store().mintId);
-            store().apply(result.verbs);
-            choose(result.selectedNoteIds ?? []);
-        },
+        remove: () => removeNotes(selectedIds),
+        duplicate: duplicateNotes,
         nudge: (by) => {
             if (!chosen.length) return walk(Math.sign(by));
             store().apply(moveNotes(store().arrangement!, selectedIds, Math.round(by * cell) || Math.sign(by), 0).verbs);
@@ -365,7 +351,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         },
         velocity: (by) => { if (chosen.length) store().apply(setVelocity(store().arrangement!, selectedIds, { mode: 'delta', amount: by }).verbs); },
         lengthen: (by) => { if (chosen.length) store().apply(chosen.map(({ note }) => ({ kind: 'editNote' as const, noteId: note.id, patch: { durTick: Math.max(1, Math.round(note.durTick + by * cell)) } }))); },
-        quantize: () => applyPianoRollQuantize(selectedIds),
+        quantize: quantizeChosenNotes,
         step: (semitone) => {
             const { octave, positionTick, velocity } = stepEntry;
             const pitch = Math.max(0, Math.min(127, (octave + 1) * 12 + semitone));
@@ -379,7 +365,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         },
         rest: (by) => {
             // Back takes the note one just put in along.
-            if (by < 0) erase(selectedIds);
+            if (by < 0) removeNotes(selectedIds);
             useEditingContextStore.getState().setStepEntry({ positionTick: Math.max(clip.startTick, Math.min(clipEnd, stepEntry.positionTick + by * cell)) });
         },
         escape: () => { if (stepping) toggleStepEntry(); else if (selectedIds.length) useEditingContextStore.getState().clearSelection('arrangement'); else useTrackLaneViewStore.getState().leaveClip(); },
@@ -435,7 +421,6 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
             data-tool={tool}
             data-keymap-surface="pianoroll"
             data-keymap-set-id={`pianoroll:${clip.id}`}
-            onContextMenu={(event) => event.preventDefault()}
         >
             <header className="piano-roll__name" style={{ height: CLIP_NAME_HEIGHT }} onPointerDown={(event) => event.stopPropagation()}>
                 <span>
@@ -455,7 +440,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
                     if (tool !== 'select') return;
                     const place = placeOf(event);
                     const under = drawn.find((item) => place.x >= item.left && place.x <= item.left + item.width && place.y >= item.top && place.y <= item.top + thick);
-                    if (under) erase([under.note.id]);
+                    if (under) removeNotes([under.note.id]);
                     else draw(cellOf(place));
                 }}
             >

@@ -55,7 +55,7 @@
     background: color-mix(in oklab, color-mix(in oklab, var(--track-tint) var(--note-force, 80%), var(--timeline-lane-bg)) calc(var(--open) * 100%), var(--text-secondary));
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--piano-roll-note-ink) calc(var(--open) * 100%), var(--text-secondary));
     cursor: grab;
-    transition: box-shadow var(--motion-fast), filter var(--motion-unfold);
+    transition: box-shadow var(--motion-fast), filter var(--motion-unfold), opacity var(--motion-fast), scale var(--motion-fast), translate var(--motion-spring);
 }
 .piano-roll-note:hover { box-shadow: inset 0 0 0 1.5px var(--text-primary); }
 .piano-roll-note:active { cursor: grabbing; }
@@ -65,6 +65,13 @@
 .piano-roll-note.is-sounding { z-index: 3; box-shadow: 0 0 0 1px var(--timeline-lane-bg), 0 0 14px 3px var(--track-tint); filter: brightness(1.15) saturate(1.25); transition: none; }
 
 /* Where a press would put one: faint while the hand only looks, clear with the pencil in it. */
+/* What the tool under the hand would do, shown by the note itself (`noteTools.tsx`). */
+.piano-roll-note { --would: 0px; }
+.piano-roll-note[data-would-be="remove"] { opacity: .3; scale: 1 .6; }
+.piano-roll-note[data-would-be="grid"] { translate: var(--would); }
+.piano-roll-note[data-would-be="duplicate"] { box-shadow: 0 0 0 1px var(--timeline-lane-bg), 0 0 0 2.5px var(--timeline-selection), var(--would) 0 0 -0.5px color-mix(in oklab, var(--track-tint) 60%, transparent); }
+.piano-roll-note[data-would-be="split"]::after { position: absolute; inset: -3px auto -3px var(--would); width: 4px; margin-left: -2px; background: var(--timeline-lane-bg); content: ''; }
+
 .piano-roll-note--draw { z-index: 1; background: color-mix(in oklab, var(--track-tint) 16%, transparent); box-shadow: none; opacity: var(--open); pointer-events: none; }
 .piano-roll-note--draw.is-sure { background: color-mix(in oklab, var(--track-tint) 45%, transparent); box-shadow: inset 0 0 0 1px var(--track-tint); }
 /* Where the next letter puts one. */

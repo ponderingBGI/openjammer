@@ -103,7 +103,7 @@ describe('the keys of the computer', () => {
         off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined);
         const ring = document.createElement('div');
         ring.setAttribute('role', 'menu');
-        ring.className = 'card-ring';
+        ring.className = 'tool-ring';
         const tool = ring.appendChild(document.createElement('button'));
         document.body.append(ring);
         tool.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyZ', bubbles: true, cancelable: true }));

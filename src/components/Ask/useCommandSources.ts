@@ -17,9 +17,8 @@
 import { useEffect } from "react";
 import { registerAll } from "../../store/commandRegistry";
 import type { Action, Command } from "../../store/commandRegistry";
-import { useEditingContextStore } from "../../store/editingContextStore";
 import { useTrackLaneViewStore } from "../../store/trackLaneViewStore";
-import { applyPianoRollQuantize, toggleDrumRows, toggleStepEntry } from "../PianoRoll/actions";
+import { quantizeChosenNotes, toggleDrumRows, toggleStepEntry } from "../PianoRoll/actions";
 import { requestNewProject } from "../Shell/newProjectDialog";
 import { openAsk } from "./openAsk";
 
@@ -38,9 +37,7 @@ function buildAppCommands(): Array<Command | Action> {
       title: "Quantize selected notes",
       group: "Inside a clip",
       keywords: ["quantize", "notes", "grid", "tight"],
-      run: () => {
-        applyPianoRollQuantize(useEditingContextStore.getState().viewports.arrangement.selection.noteIds);
-      },
+      run: quantizeChosenNotes,
     },
     {
       id: "pianoroll.drums",

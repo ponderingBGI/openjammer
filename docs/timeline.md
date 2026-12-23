@@ -336,13 +336,40 @@ everything, and a tool that is held shows in the ruler's corner and in the point
 |---|---|---|---|
 | `V` | Select | click selects, drag marquees / selects a time range | click selects, drag marquees |
 | `B` | Draw | drag draws a clip (`createClip`) | drag draws a note (`drawNotes`); `Ctrl` with the hand does the same |
-| `X` | Erase | click deletes the clip under the pointer, drag deletes everything the stroke sweeps (`deleteClips`) | the same (`eraseNotes`); the right button rubs notes out whatever the tool |
+| `X` | Erase | click deletes the clip under the pointer, drag deletes everything the stroke sweeps (`deleteClips`) | the same (`eraseNotes`) |
 | `K` | Knife | click splits the clip at the snapped pointer tick (`splitAt`) | click splits the note there (`splitNotes`) |
 
 An erase stroke is **one** history entry however many objects it sweeps, and a stroke that
 touches nothing writes nothing. A cut that lands on an object's own edge is not a cut: a clip
 stays whole, and a note is cut right where the pointer is instead. Both tools reach the
 document only through the shipped ops, so `Ctrl+Z` behaves exactly as it does for a drag.
+
+### The right button
+
+`useTimelineRing.tsx`, `clipTools.tsx`, `../PianoRoll/noteTools.tsx`. It opens the ring of tools
+that a card has ([shell.md](shell.md#the-hand-on-the-canvas)), round the hand, for what is chosen
+if the hand is on it, or else for the clip or note under the hand alone. The ways that cards, clips
+and notes share are the same: right makes another, down removes.
+
+| Way | On clips | On notes |
+|---|---|---|
+| Right | another right behind (`Ctrl+D`) | the same |
+| Down | remove | the same |
+| Left | mute, or let it be heard again | |
+| Up and left | cut it where the hand is | the same |
+| Up and right | go inside | |
+| Down and right | | onto the grid (`Q`), when one is off it |
+
+The clip or note shows it before the button comes up: how far on the second one goes, where the cut
+is, that it goes or goes silent. A cut lands on the grid, or right where the hand is when no line of
+the grid crosses the thing. Held on open ground, or past the ring, the right button moves the view.
+The menu key opens the ring on what is chosen, and a finger that stays opens it too.
+
+### What is chosen is in sight
+
+When an edit, a paste or an undo leaves something chosen and none of it is in sight, the view glides
+to the nearest of it at the scale it has (`bringIntoSight`). While the song plays and the view follows
+the playhead, the view stays with the music.
 
 ### Track headers, lanes and time
 

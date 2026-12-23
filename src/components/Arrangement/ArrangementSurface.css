@@ -208,6 +208,8 @@
 /* The pointer over a lane is the tool that is held. */
 .arrangement-surface[data-tool="draw"] .arrangement-lanes { cursor: copy; }
 .arrangement-surface[data-tool="erase"] .arrangement-clip { cursor: crosshair; }
+/* The view in the hand. */
+.arrangement-scroll[data-held] * { cursor: grabbing; }
 .arrangement-surface[data-tool="knife"] .arrangement-clip { cursor: col-resize; }
 
 /* A few pixels more on the left, for the playhead's cap alone, so it is whole at bar 1. */
@@ -436,7 +438,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     color: var(--text-primary);
     box-shadow: var(--shadow-raised);
     text-align: left;
-    transition: background var(--motion-fast), border-color var(--motion-fast);
+    transition: background var(--motion-fast), border-color var(--motion-fast), opacity var(--motion-fast), scale var(--motion-fast);
 }
 .arrangement-clip:hover { background: color-mix(in oklab, var(--track-tint) 17%, var(--timeline-clip-bg)); }
 .arrangement-clip.is-selected {
@@ -448,8 +450,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .arrangement-clip.is-muted { background: var(--timeline-clip-muted-bg); border-left-color: color-mix(in oklab, var(--track-tint) 40%, transparent); }
 .arrangement-clip.is-muted .arrangement-clip__name { text-decoration: line-through; background: var(--timeline-clip-muted-bg); color: var(--text-muted); }
-.arrangement-clip.is-muted .arrangement-clip__canvas,
-.arrangement-clip.is-muted .arrangement-clip__waveform { opacity: .4; }
+.arrangement-clip:is(.is-muted, [data-would-be="mute"]) :is(.arrangement-clip__canvas, .arrangement-clip__waveform) { opacity: .4; }
 /* Locked: dashed, and the trim edges refuse the hand rather than lying about it. */
 .arrangement-clip.is-locked { border-style: dashed; border-left-style: solid; }
 .arrangement-clip.is-locked:hover { cursor: not-allowed; }
@@ -460,6 +461,21 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip.is-beside:hover { opacity: 1; }
 .arrangement-clip.is-dragging { opacity: .35; box-shadow: none; cursor: grabbing; }
 .arrangement-clip.is-trimming { cursor: ew-resize; }
+
+/* What the tool under the hand would do, shown by the clip itself (`clipTools.tsx`); `--would` is how far, or where. */
+.arrangement-clip { --would: 0px; }
+.arrangement-clip[data-would-be="remove"] { opacity: .3; scale: 1 .82; }
+.arrangement-clip[data-would-be="duplicate"] { box-shadow: var(--focus-ring), var(--would) 0 0 -1px color-mix(in oklab, var(--track-tint) 45%, transparent); }
+.arrangement-clip.is-muted[data-would-be="mute"] :is(.arrangement-clip__canvas, .arrangement-clip__waveform) { opacity: 1; }
+.arrangement-clip[data-would-be="split"]::after {
+    position: absolute;
+    z-index: 3;
+    inset: -2px auto -2px var(--would);
+    width: 5px;
+    margin-left: -2.5px;
+    background: var(--timeline-lane-bg);
+    content: '';
+}
 
 .arrangement-clip__name {
     position: absolute;

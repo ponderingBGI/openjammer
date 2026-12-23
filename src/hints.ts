@@ -59,6 +59,10 @@ export const HINTS = {
     cardUngroup: { hint: 'Ungroup' },
     cardLearn: { hint: 'Learn a control', explain: 'Then move a control in the plugin’s window: it comes onto the node.' },
     cardRestart: { hint: 'Start it again' },
+    clipMute: { hint: 'Mute' },
+    clipUnmute: { hint: 'Let it be heard' },
+    splitHere: { hint: 'Split here' },
+    notesOnGrid: { hint: 'Onto the grid' },
 
     // ── Nodes and library ───────────────────────────────────────────────────
     bundleHandle: { hint: 'Wire them all', explain: 'Drag onto a node: each goes to the input of its name, or to the next free one that takes it.' },

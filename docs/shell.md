@@ -79,8 +79,9 @@ sockets of the dials they turn. Pulled from a dial's socket, only that wire come
 
 ## The hand on the canvas
 
-`src/components/Canvas/CardRing.tsx`, `cardTools.tsx`, `ringAim.ts`, `canvasVerbs.ts`. There is
-no right-click menu.
+`src/components/Ring/` (the ring and its aim), `cardTools.tsx`, `canvasVerbs.ts`. There is no
+right-click menu. Clips and notes have the same ring, with tools of their own
+([timeline.md](timeline.md#the-right-button)).
 
 - **On a card, the right button opens a ring around the hand.** Hold and flick: the tool that
   lies that way is done as the button comes up. Press and let go: the ring stays, and any press

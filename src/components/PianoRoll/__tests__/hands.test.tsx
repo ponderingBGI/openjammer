@@ -144,10 +144,10 @@ describe('the ground between the notes', () => {
 });
 
 describe('the eraser', () => {
-    it.each([['its own button', { button: 2 }], ['the tool', {}]] as const)('rubs out all a stroke goes over with %s, in one step', (_how, keys) => {
-        if (!('button' in keys)) tool('erase');
+    it('rubs out all a stroke goes over, in one step', () => {
+        tool('erase');
         // Two places far apart, the way a quick hand is seen: what lies between them goes too.
-        drag(field(), place(-10, 48), [place(400, 48), place(4800, 55)], keys);
+        drag(field(), place(-10, 48), [place(400, 48), place(4800, 55)]);
         const left = notes().map((note) => note.id);
         expect(left).not.toContain('c');
         expect(left).not.toContain('g');

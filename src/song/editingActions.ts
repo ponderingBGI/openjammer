@@ -1,8 +1,10 @@
 import { useArrangementStore } from '../store/arrangementStore';
 import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipboardStore';
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
-import { deleteRange, pasteCutBuffer, splitRange } from './ops';
+import { deleteRange, duplicateClips, pasteCutBuffer, splitAt, splitRange } from './ops';
+import { buildTempoMap, sampleToTick } from './tempoMap';
 import { timebase } from './time';
+import type { ArrangementClip } from './types';
 import type { Verb } from './verbs';
 
 export function copySelection(): boolean {
@@ -130,5 +132,62 @@ export function duplicateSelectedRange(): boolean {
     store.apply(result.verbs);
     context.setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
     context.beginSelectionOpHistory('arrangement');
+    return true;
+}
+
+/** The clips that are chosen, in the order of the song. */
+export function chosenClips(): Array<ArrangementClip & { id: string }> {
+    const ids = new Set(useEditingContextStore.getState().viewports.arrangement.selection.clipIds);
+    return (useArrangementStore.getState().arrangement?.tracks ?? []).flatMap((track) => track.clips).filter((clip): clip is ArrangementClip & { id: string } => clip.id !== undefined && ids.has(clip.id));
+}
+
+/** How far on a second one of something goes: right behind the first, on the grid. */
+export const stepBehind = (length: number, grid: number): number => Math.max(1, Math.ceil(length / grid - 0.01) * grid);
+
+/** How far on the chosen clips are put down again. */
+export function duplicateStep(): number {
+    const { arrangement } = useArrangementStore.getState();
+    const clips = chosenClips();
+    if (!arrangement || !clips.length) return 0;
+    const { gridUnit, viewports } = useEditingContextStore.getState();
+    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
+    const length = Math.max(...clips.map((clip) => clip.startTick + clip.lengthTick)) - Math.min(...clips.map((clip) => clip.startTick));
+    return stepBehind(length, gridTicks(gridUnit, ticksPerBeat, ticksPerBar, viewports.arrangement.pxPerTick, true) ?? 1);
+}
+
+/** Another of the chosen clips, or of the stretch of time that is chosen, right behind them. */
+export function duplicateSelection(): boolean {
+    if (duplicateSelectedRange()) return true;
+    const store = useArrangementStore.getState();
+    const step = duplicateStep();
+    if (!store.arrangement || !step) return false;
+    const result = duplicateClips(store.arrangement, chosenClips().map((clip) => clip.id), step, store.mintId);
+    store.apply(result.verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
+    return true;
+}
+
+/** Cut the chosen clips in two at `atTick`. `false`: none of them lies there. */
+export function splitSelectionAt(atTick: number): boolean {
+    const store = useArrangementStore.getState();
+    if (!store.arrangement) return false;
+    const result = splitAt(store.arrangement, useEditingContextStore.getState().viewports.arrangement.selection.clipIds, atTick, store.mintId);
+    if (!result.verbs.length) return false;
+    store.apply(result.verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
+    return true;
+}
+
+/** Where an edit without a hand goes: the playhead, or where it is on its way to. */
+export function editPoint(): number {
+    const { arrangement, transportPending, pendingSeekSample, playheadTick } = useArrangementStore.getState();
+    return arrangement && transportPending === 'seek' && pendingSeekSample != null ? sampleToTick(buildTempoMap(arrangement), pendingSeekSample) : playheadTick;
+}
+
+/** Silence each of the chosen clips, or let it be heard again. */
+export function muteSelection(): boolean {
+    const clips = chosenClips();
+    if (!clips.length) return false;
+    useArrangementStore.getState().apply(clips.map((clip) => ({ kind: 'setClipMute' as const, clipId: clip.id, mute: !clip.mute })));
     return true;
 }
