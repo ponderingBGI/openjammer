@@ -37,6 +37,7 @@ describe('reading a transport', () => {
             bpm: 96,
             meter: [3, 4],
             map: false,
+            loop: false,
         });
         expect(parseTransportLine('clock counting position=0 bar=1 beat=1 bpm=120 meter=6/8 map=given')).toMatchObject({ state: 'counting', meter: [6, 8], map: true });
         expect(parseTransportLine('clock dancing position=0')).toBeNull();
