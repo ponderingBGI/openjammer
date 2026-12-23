@@ -383,6 +383,7 @@ pub(crate) fn sweep_stale(store: Option<&Path>) {
         let _ = std::thread::Builder::new()
             .name("oj-worker-sweep".to_string())
             .spawn(move || {
+                crate::background::give_way();
                 for stale in stale_scratch(&temp, std::time::SystemTime::now()) {
                     let _ = std::fs::remove_dir_all(stale);
                 }
@@ -448,45 +449,6 @@ fn stale_scratch(_: &Path, _: std::time::SystemTime) -> Vec<PathBuf> {
 /// How long a worker that is ended has to end what it started, after it is
 /// told to stop (`SIGTERM`) and before everything left of it is killed.
 const GRACE: Duration = Duration::from_secs(3);
-
-/// Start a worker's command from one thread that lasts as long as the
-/// engine. A confined worker asks the system to tell it to stop when the
-/// thread that started it ends (Linux's parent-death signal), and that is
-/// meant to be when the engine ends, not when a thread that ran a job does.
-fn spawn(mut command: Command) -> std::io::Result<Child> {
-    type Ask = (Command, std::sync::mpsc::Sender<std::io::Result<Child>>);
-    type Starter = std::sync::Mutex<std::sync::mpsc::Sender<Ask>>;
-    static STARTER: std::sync::OnceLock<Option<Starter>> = std::sync::OnceLock::new();
-    let starter = STARTER.get_or_init(|| {
-        let (ask, asked) = channel::<Ask>();
-        std::thread::Builder::new()
-            .name("oj-worker-starter".to_string())
-            .spawn(move || {
-                for (mut command, answer) in asked {
-                    let _ = answer.send(command.spawn());
-                }
-            })
-            .ok()
-            .map(|_| std::sync::Mutex::new(ask))
-    });
-    if let Some(starter) = starter {
-        let (answer, answered) = channel();
-        let sent = starter
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .send((command, answer));
-        match sent {
-            Ok(()) => {
-                return answered
-                    .recv()
-                    .unwrap_or_else(|_| Err(std::io::Error::other("the worker starter stopped")))
-            }
-            Err(back) => command = back.0 .0,
-        }
-    }
-    // No thread could be made for it: started from this one.
-    command.spawn()
-}
 
 /// One value on its way to or from a worker.
 #[derive(Clone)]
@@ -714,7 +676,7 @@ impl Worker {
         // helper keeps the group when it becomes the program.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut run, 0);
-        let mut child = spawn(run).map_err(|e| {
+        let mut child = crate::background::spawn(run).map_err(|e| {
             let _ = std::fs::remove_dir_all(&scratch);
             format!("cannot start {}: {e}", program.display())
         })?;
