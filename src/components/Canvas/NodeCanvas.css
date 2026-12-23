@@ -253,3 +253,8 @@
 @media (prefers-reduced-motion: reduce) {
     .node-canvas-empty { animation: none; }
 }
+
+/* The card in hand lies over its neighbours: opened, it may be larger than the room between them. */
+:is([data-canvas-node-root], [data-canvas-node-root] > *):is(.is-selected, .is-open, :has(> .oj-node:is(.is-selected, .is-open))) {
+    z-index: calc(var(--z-node) + 10);
+}

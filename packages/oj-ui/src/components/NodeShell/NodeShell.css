@@ -162,10 +162,13 @@
 
 /* ---- At rest --------------------------------------------------------- */
 
-/* What waits until the card is opened. It takes no room, and unfolds where it is. */
+/* What waits until the card is opened. It takes no room, unfolds where it is, and never makes the card wider. */
 .oj-node__fold {
     display: grid;
     grid-template-rows: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    width: 0;
+    min-width: 100%;
     transition: grid-template-rows var(--motion-unfold), margin var(--motion-unfold),
         opacity var(--motion-fast), visibility var(--motion-unfold);
 }
@@ -179,14 +182,14 @@
 
 /* A key on one of its sockets, or on something in the fold, holds a card open too. */
 .oj-node:not(.is-open, :has(.oj-port:focus-visible, .oj-node__fold :focus-visible)) {
-    .oj-node__fold {
+    .oj-node__fold:not(.is-shown) {
         grid-template-rows: 0fr;
         /* The gap before it closes with it. */
         margin-top: -12px;
         opacity: 0;
         visibility: hidden;
     }
-    .oj-node__folded { overflow: hidden; }
+    .oj-node__fold:not(.is-shown) > .oj-node__folded { overflow: hidden; }
 
     /* A socket that waits lies behind the one above it, so its cable ends there too. */
     .oj-port-row.is-tucked {

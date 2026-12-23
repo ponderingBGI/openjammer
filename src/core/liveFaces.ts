@@ -99,15 +99,20 @@ export function panelShows(kind: string, port: string): boolean {
 }
 
 /**
- * Inputs a kind's face keeps behind More, closed at first: the ones a player
- * seldom turns, so the card is the instrument and not its every setting.
+ * Inputs a kind's card keeps folded until it is opened: the ones a player
+ * seldom turns, or that a wire usually sets, so the card is the instrument and
+ * not its every setting. An instrument keeps three dials at most.
  */
 export const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['channel', 'cc']),
-    'audio.poly': new Set(['range']),
+    'midi.in': new Set(['device', 'channel', 'cc', 'name', 'map']),
+    'audio.click': new Set(['pitch', 'length']),
+    'audio.poly': new Set(['bend', 'range', 'sustain']),
+    'audio.voice': new Set(['transpose', 'decay', 'sustain', 'pedal', 'bend', 'range']),
+    'audio.string': new Set(['transpose', 'attack', 'pedal']),
     'audio.sampler': new Set(['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']),
     // The picker names General MIDI's programs; a font of its own may keep presets in any bank.
-    'audio.soundfont': new Set(['bank', 'preset']),
+    'audio.soundfont': new Set(['bank', 'preset', 'pedal', 'bend', 'range', 'transpose']),
 };
 
 /** Whether a kind's face keeps an input until its card is opened. */

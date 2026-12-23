@@ -25,7 +25,7 @@ import { memo, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } f
 import { Button, IconButton, Input, Hint, NodeFold, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
-import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isTextInput } from '../../core/projection';
+import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isNumberInput, isTextInput } from '../../core/projection';
 import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { loadBlob, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
@@ -252,7 +252,7 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
         // eslint-disable-next-line react-hooks/exhaustive-deps -- drivenKey is the content of `driven`
         [manifest, drivenKey, kind.id, faceKey],
     );
-    const more = kind.in.filter((port) => folded(kind.id, port.name) && !(port.name in driven) && !deviceInput(kind.id, port.name));
+    const more = kind.in.filter((port) => isNumberInput(port) && folded(kind.id, port.name) && !(port.name in driven) && !deviceInput(kind.id, port.name));
     const moreKey = more.map((port) => port.name).join(',');
     const rest = useMemo<PluginManifest>(() => {
         const names = new Set(moreKey.split(','));
@@ -261,6 +261,15 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !deviceInput(kind.id, port.name) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
     // A plugin's state is saved from its panel, not loaded from a file.
     const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && !panelDraws(kind.id, port.name) && !(kind.plugin && port.name === 'state'));
+    const rowsOf = (inFold: boolean) => {
+        const own = rows.filter((port) => folded(kind.id, port.name) === inFold);
+        return own.length > 0 && <div className="core-face__rows">
+            {own.map((port) => (isTextInput(port)
+                ? <TextRow key={port.name} node={node} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />
+                : <ColourRow key={port.name} node={node} port={port} value={(data[port.name] as [number, number, number, number]) ?? [0, 0, 0, 1]} />))}
+        </div>;
+    };
+    const foldedRows = rowsOf(true);
     const binding = useCoreRuntime((state) => state.binding);
     // Enter on a focused dial or slider confirms what it set (the dial sent its value as it moved).
     const confirmDial = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -274,11 +283,8 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
         <TriggerRow node={node} kind={kind} driven={driven} />
         {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}
         {more.length > 0 && <NodeFold><AutoParamPanel node={node} manifest={rest} /></NodeFold>}
-        {rows.length > 0 && <div className="core-face__rows">
-            {rows.map((port) => (isTextInput(port)
-                ? <TextRow key={port.name} node={node} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />
-                : <ColourRow key={port.name} node={node} port={port} value={(data[port.name] as [number, number, number, number]) ?? [0, 0, 0, 1]} />))}
-        </div>}
+        {rowsOf(false)}
+        {foldedRows && <NodeFold>{foldedRows}</NodeFold>}
         {blobs.length > 0 && <div className="core-face__rows" aria-label="Stored bytes">
             {blobs.map((port) => <BlobRow key={port.name} node={node} kind={kind.id} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />)}
         </div>}

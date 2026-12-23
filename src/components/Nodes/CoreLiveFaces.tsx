@@ -558,7 +558,7 @@ export function LooperPanel({ node }: { node: GraphNode }) {
         {shown > 0 && <List className="core-looper__layers" aria-label={`${node.id} layers`}>
             {numbers.slice(0, shown).map((n) => <LooperLayer key={n} node={node.id} n={n} recorded={n <= layers} set={set(n)} from={driven[looperMute(n)]} />)}
         </List>}
-        <p className="core-play__note">{wired.length ? `Played by ${wired.map((port) => `${port} ← ${driven[port]}`).join(', ')}` : 'Press record below, or wire a pulse or a controller into it'}</p>
+        {wired.length > 0 && <NodeFold><p className="core-play__note">{`Played by ${wired.map((port) => `${port} ← ${driven[port]}`).join(', ')}`}</p></NodeFold>}
     </div>;
 }
 

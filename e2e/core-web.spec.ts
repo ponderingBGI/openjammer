@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
 import { touchPage } from './journeys/coreSupport';
 
@@ -477,6 +478,7 @@ test('the page asks for MIDI only on a click, passes it on to a midi.in, and sho
     await expect(node(page, 'm').locator('.core-controller__device')).toHaveCount(0);
     await expect(node(page, 'm').getByRole('button', { name: 'Choose…' })).toHaveCount(0);
     // Nor a control for the inputs that would choose one.
+    await openCard(page, 'm');
     await expect(node(page, 'm').getByRole('slider', { name: /^device/i })).toHaveCount(0);
     await expect(node(page, 'm').getByRole('slider', { name: /^cc/i })).toHaveCount(1);
     await expect(node(page, 'm').getByRole('textbox', { name: /name/i })).toHaveCount(0);

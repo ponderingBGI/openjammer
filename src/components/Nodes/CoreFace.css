@@ -144,3 +144,8 @@
 .core-face__make .core-face__make-button.oj-btn:hover {
     background: var(--accent-secondary);
 }
+
+/* A table is not the whole card here: it meets the edges at its sides, never what is above or below it. */
+.core-face .auto-param-panel--table {
+    margin-block: 0;
+}
