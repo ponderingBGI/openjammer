@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting with the AI
-description: The Ctrl+K assistant can read your logs and settings and fix your setup — reversibly.
+description: The Ctrl+K assistant can read your logs and settings and fix your setup.
 sidebar:
   order: 2
 ---
@@ -18,31 +18,28 @@ diagnostics-and-settings tool surface (documented in full in
 
 | Tool | What it does |
 | --- | --- |
-| `get_logs` | Tails the on-device DevLog — engine xruns, node faults, MIDI, asset/plugin events, and every captured `console.*` line. Filterable by level / scope / text. |
-| `get_diagnostics` | Reads the environment + live audio: app version/channel, whether the AudioContext is running, the measured round-trip latency, sample rate, the selected output device, and cross-origin isolation. |
-| `get_settings` | Reads the settings it may change: audio sample rate, latency hint, low-latency mode, input/output device, theme, default velocity. |
-| `update_settings` | Changes those settings through the **same store verbs the Settings panel uses** — for example, select your USB interface or switch to the interactive latency hint. |
+| `get_logs` | Reads the DevLog: what the engine and the interface said. Filterable by level, part and text. |
+| `get_diagnostics` | Reads the version, the engine's sound card, latency and gaps, notes, plugins and missing files. |
+| `get_settings` | Reads the settings it may change: output, input, latency, sample rate, theme, default velocity. |
+| `update_settings` | Changes them, for example to pick your USB interface. It cannot open a sound input. |
 
-The reads are side-effect-free. `update_settings` is **reversible**: it goes
-through the ordinary settings store and exposes an undo, so anything the
-assistant changes you can take back with Ctrl+Z (or by rejecting the turn). The
-assistant can never reach past what you could do by clicking around the Settings
-panel yourself — that boundary is the design, not a modal.
+Edits of the patch are taken back with Ctrl+Z. A change of settings is not in the undo history: ask
+the assistant to put it back, or change it in Settings.
 
 ## A worked "get my sound back" loop
 
 Tell the assistant *"I hear nothing"* and it can work the problem the way you
 would, but instantly:
 
-1. **`get_diagnostics`** — is the AudioContext even running? Is a USB interface
-   selected? Is the round-trip latency sane?
-2. **`get_logs`** with `{ "levels": ["Warn", "Error"] }` — surface xruns, node
-   faults, or an empty sampler.
+1. **`get_diagnostics`** — is the engine playing on a sound card? On the right one? Did
+   the sound have gaps?
+2. **`get_logs`** with `{ "levels": ["Warn", "Error"] }` — what failed: a node, a plugin, a
+   missing file.
 3. Then either **`update_settings`** to repair the obvious cause (e.g. select the
    interface, or `{ "patch": { "lowLatencyMode": true } }`), or **`find_nodes` +
    `emit_plan`** to wire the missing path from your instrument to a speaker.
 
-Every step is visible in the chat and undoable.
+Every step is visible in the chat.
 
 ## Where this lives
 

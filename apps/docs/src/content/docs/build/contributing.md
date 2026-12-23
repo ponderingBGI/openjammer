@@ -1,62 +1,40 @@
 ---
 title: Development setup
-description: Get the dual-target build running locally.
+description: Get the app and the engine running from source.
 sidebar:
   order: 1
 ---
 
-OpenJammer is a Rust engine workspace plus a React + TypeScript control plane,
-targeting both a native Tauri desktop app and a browser PWA.
-
-## Prerequisites
-
-- **Bun** — the package manager + script runner (npm/yarn/pnpm are blocked by a
-  `preinstall` guard; use `bun install`).
-- **Rust** (stable + the pinned nightly for the wasm leg) — for the engine and
-  the native desktop app.
-- Platform audio/UI system libraries for the Tauri build (ALSA + WebKitGTK on
-  Linux; bundled on macOS/Windows).
-
-## Frontend (control plane)
+You need [Bun](https://bun.sh) and Rust. `bun run oj setup` finds what else the desktop app needs and asks before it installs it.
 
 ```sh
 bun install
-bun run dev        # Vite dev server (COOP/COEP headers on, for SharedArrayBuffer)
-bun run test:run   # vitest
-bun run lint       # eslint (incl. the no-console facade rule)
-bun run build      # tsc + production PWA build
+
+# In the browser
+bun run build:core-web   # the engine for the page
+bun dev                  # http://localhost:5173
+
+# The desktop app
+bun run oj setup         # once
+bun native               # builds the engine and opens the app
 ```
 
-## Engine + native app
-
-Run the native desktop app with **`bun native`** (the desktop counterpart to `bun dev`; first
-run: `bun run oj setup` for the toolchain). Setup, prerequisites, and controls live in the repo
-[CONTRIBUTING.md § Native desktop](https://github.com/PonderingBGI/openjammer/blob/main/CONTRIBUTING.md#native-desktop-tauri).
+## Tests
 
 ```sh
-bun native                                   # run the native desktop app (Vite HMR + engine)
-cargo test --workspace                       # engine tests + golden render
-cargo nextest run -p ojcore                  # the audio-thread no-alloc gate
-cargo build -p oj-tauri                      # the native desktop shell
-cargo run -p ojcore-native --bin render --features demo -- out.wav 2   # device-free render
+bun run lint
+bun run test:run                    # the interface
+cd core && cargo test --workspace   # the engine
 ```
 
-## CI is the source of truth
+## This site
 
-Every PR runs four jobs that must be green: **Engine** (fmt + clippy `-D warnings`
-+ workspace tests + the no-alloc gate + `no_std`/wasm builds), **Web** (typecheck
-+ lint + tests + build), and the native **Windows** and **macOS (aarch64)** legs
-(build + golden render). Local hooks are fast feedback only — GitHub Actions is
-authoritative.
+`apps/docs` has a lockfile of its own:
 
-## A few invariants
+```sh
+cd apps/docs
+bun install
+bun run build
+```
 
-- **Never allocate/lock/block on the audio thread** — see
-  [Real-time safety](/openjammer/build/architecture/real-time-safety/).
-- **Log through the facade** — route `console.*` through `src/utils/log.ts` so it
-  lands in the searchable DevLog; the `no-console` rule enforces this.
-- **The wire schema is one source** — `ojproto` is canonical; its TypeScript
-  mirror is parity-gated, and the `PrimitiveKind` set is locked by a cross-language
-  equality gate. Change both sides together.
-- **The docs site is workspace-isolated** — `apps/docs/` has its own lockfile and
-  is not a member of the root workspace; install + build from inside it.
+Pull requests go to `canari`. The rest is in [CONTRIBUTING.md](https://github.com/PonderingBGI/openjammer/blob/main/CONTRIBUTING.md).

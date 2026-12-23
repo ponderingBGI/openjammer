@@ -1,56 +1,33 @@
 ---
-title: Real-time safety
-description: The audio thread never allocates, locks, or blocks — and CI proves it.
+title: How the sound keeps running
+description: What the engine does so that an edit, a slow plugin or a crash is not heard as a gap.
 sidebar:
   order: 1
 ---
 
-OpenJammer's defining constraint is **hard real-time audio**: the audio callback
-runs on a tiny buffer (64 frames at 48 kHz ≈ 1.3 ms) and must finish every block
-on time. A single heap allocation, mutex, or syscall on that thread can miss the
-deadline and produce an audible glitch (an *xrun*). So the rule is absolute:
+A sound card asks for the next piece of sound at a fixed pace. If it is not ready in time, you hear a gap.
 
-> **The audio thread never allocates, never locks, never blocks.**
+## The engine runs ahead
 
-## How it is enforced
+On the desktop the engine makes blocks of 64 frames and puts them in a buffer that the card reads. It runs 40 ms ahead, 10 ms with **Low latency** on, and 3 ms at the least. The card's own callback only copies what is ready. It takes no lock, makes no memory and never waits.
 
-This is not a convention you have to remember — it is checked mechanically.
+If the buffer runs dry the card plays silence, and the engine counts it and says so.
 
-- **`assert_no_alloc`** — the engine's RT tests run the render loop inside a
-  global allocator guard that *aborts* on any heap touch. A dedicated CI step
-  (`cargo nextest run -p ojcore`) trips the real fault paths inside
-  that guard, so a regression that allocates on the audio thread fails the build.
-- **`no_std` core** — `ojcore` / `ojcore-dsp` build with `--no-default-features`
-  (no `std`), so whole classes of blocking APIs simply are not in scope on the
-  engine path. The same code compiles to `wasm32` for the browser worklet.
-- **No `tracing` on the audio thread** — structured logging is an *off*-thread
-  concern (see [Logging & observability](/openjammer/build/architecture/logging/)). The
-  engine core has no logging dependency at all, so a log call on the audio thread
-  cannot even compile there.
+In a browser the engine runs in the audio thread itself, one block at a time.
 
-## Talking to the audio thread
+## A block makes no memory
 
-Because the audio thread can't lock, all communication with it is **wait-free**:
+Everything a patch needs is set aside when the patch is compiled. An edit is compiled beside the running patch and takes over between two blocks. Nodes that are still there keep their state.
 
-- **UI → RT** commands (note on/off, parameter changes, transport) ride a
-  wait-free SPSC command ring; the callback drains it at the top of each block.
-- **RT → control** results (level meters, and fault *events*) ride dedicated
-  wait-free `ByteRing`s. The producer encodes a small fixed record onto a stack
-  buffer and does a single non-blocking push; on a full ring it drops-and-counts
-  rather than waiting.
-- **Graph hot-swap** publishes a freshly-compiled program into a lock-free
-  mailbox the callback adopts between blocks — no edit ever stalls audio.
+A loop of wires is refused when the patch is compiled, so the order of work is always known.
 
-Faults detected on the audio thread (a non-finite sample, an over-budget node, an
-auto-bypass) are emitted as compact `RtEvent`s onto the event ring and lifted
-off-thread into full structured events — again, see
-[Logging & observability](/openjammer/build/architecture/logging/).
+## A part that fails stays small
 
-## Floating-point reproducibility
+- **Each kind runs in a sandbox** with no way out: no files, no network, no clock. One that crashes, or takes too long, is stopped. Its outputs hold, go silent or let the sound through, and the rest plays on.
+- **Plugins run in another process.** One that crashes takes only its own nodes with it. One that is late is not waited for.
 
-The native and browser engines run the *same* DSP, so their output must match
-within a tight tolerance. DSP math uses `libm` (not `std` float intrinsics) for
-determinism across targets, and the device-free **golden render** tests assert
-correctness (clean pitch, exact gain, expected filter response) within tolerance
-bands — run per-PR on Linux, Windows, **and macOS/aarch64**, so a per-arch
-floating-point drift surfaces immediately rather than in a release build.
+## The same samples each time
+
+A patch rendered twice gives the same bytes. CI checks this on Windows, on macOS with Apple silicon and on Linux.
+
+The full text: [What the engine guarantees](https://github.com/PonderingBGI/openjammer/blob/main/core/README.md#what-the-engine-guarantees).
