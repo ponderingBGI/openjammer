@@ -23,7 +23,7 @@
 //! # FOUNDER-GATED BOUNDARY — read before extending
 //!
 //! The COMMANDS that touch live providers / the OS / the network are FOUNDER-GATED:
-//! [`auth_store_key`] / [`auth_get_key`] / [`auth_clear`] (OS keychain via
+//! [`auth_store_key`] / [`auth_clear`] (OS keychain via
 //! `tauri-plugin-keyring`), [`auth_begin_oauth`] (loopback PKCE via
 //! `tauri-plugin-oauth`), and [`auth_validate_key`] (an HTTP round-trip) each
 //! return a typed `notConfigured: true` result rather than pulling in those heavy
@@ -360,13 +360,6 @@ pub fn auth_store_key(
     Ok(AuthActionResult::not_configured(
         "key storage is founder-gated in this build (needs the OS keychain plugin)",
     ))
-}
-
-/// FOUNDER-GATED: fetch a stored key from the OS keychain.
-#[tauri::command]
-pub fn auth_get_key(provider: String) -> Result<Option<String>, String> {
-    let _ = provider;
-    Ok(None)
 }
 
 /// FOUNDER-GATED: clear a stored key. The local store still resets either way.

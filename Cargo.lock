@@ -3447,13 +3447,6 @@ version = "0.0.0"
 dependencies = [
  "landlock",
  "libc",
- "ojcore",
- "ojcore-native",
- "ojfaust",
- "ojhost",
- "ojinstrument",
- "ojproto",
- "ojwasm",
  "reqwest",
  "same-file",
  "semver",
@@ -3467,6 +3460,8 @@ dependencies = [
  "tauri-plugin-updater",
  "tracing",
  "tracing-appender",
+ "tracing-log",
+ "tracing-subscriber",
  "url",
  "windows-sys 0.61.2",
 ]

@@ -1,7 +1,7 @@
 //! R2/R4 native updater — the desktop-shell wiring around the audio-safe
-//! [`ojcore_native::UpdateGate`] and `tauri-plugin-updater`.
+//! [`UpdateGate`] and `tauri-plugin-updater`.
 //!
-//! The novel, live-safety part lives in `ojcore-native` (`update_gate.rs`): a
+//! The novel, live-safety part lives in `update_gate.rs`: a
 //! verified update is STAGED and only installed when audio is idle, atomically
 //! (no TOCTOU). The download/verify/install is `tauri-plugin-updater` (Tauri v2),
 //! ACTIVE on Win + Linux, and ready on macOS the moment the build is notarized
@@ -19,9 +19,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use ojcore_native::UpdateGate;
-
-use crate::engine::BackendState;
+use crate::update_gate::UpdateGate;
 
 /// The managed gate handle (shared, cheap to clone).
 pub type UpdateGateState = Arc<UpdateGate>;
@@ -154,50 +152,15 @@ fn can_native_auto_update() -> bool {
 
 // --- the audio-safe gate seam (channel-agnostic) -----------------------------
 
-/// Mark a downloaded + verified update as ready.
-#[tauri::command]
-pub fn update_stage(gate: tauri::State<'_, UpdateGateState>) {
-    gate.stage();
-}
-
-/// Whether an update is staged and waiting for an audio-idle moment.
-#[tauri::command]
-pub fn update_is_pending(gate: tauri::State<'_, UpdateGateState>) -> bool {
-    gate.is_pending()
-}
-
-/// Atomically begin the install IFF an update is pending AND the native audio
-/// engine is NOT running. Returns `true` when the shell should relaunch into the
-/// new binary. The audio-active decision is taken from the authoritative engine
-/// state immediately before the gate's atomic transition.
-#[tauri::command]
-pub fn update_try_install(
-    app: tauri::AppHandle,
-    gate: tauri::State<'_, UpdateGateState>,
-) -> Result<bool, String> {
-    let running = audio_active(&app)?;
-    gate.set_audio_active(running);
-    Ok(gate.try_begin_install())
-}
-
-/// Whether an install now could cut sound off. The old engine says whether it
-/// runs. In core mode (no old engine) the core is asked: it is in use while
-/// sound reached the card in the last two seconds, a take is being recorded or
-/// a transport rolls (`audio`'s `sounding`, `recording` and `rolling`). An
-/// engine that is starting or cannot be asked counts as in use: a held note
-/// beats a glitch.
-fn audio_active(app: &tauri::AppHandle) -> Result<bool, String> {
+/// Whether an install now could cut sound off. The core is asked: it is in use
+/// while sound reached the card in the last two seconds, a take is being
+/// recorded or a transport rolls (`audio`'s `sounding`, `recording` and
+/// `rolling`). An engine that is starting or cannot be asked counts as in use:
+/// a held note beats a glitch.
+fn audio_active(app: &tauri::AppHandle) -> bool {
     use tauri::Manager;
-    if let Some(engine) = app.try_state::<BackendState>() {
-        return Ok(engine
-            .0
-            .lock()
-            .map_err(|_| "engine backend mutex poisoned".to_string())?
-            .is_running());
-    }
-    Ok(app
-        .try_state::<crate::core_engine::CoreState>()
-        .is_some_and(|core| core.in_use()))
+    app.try_state::<crate::core_engine::CoreState>()
+        .is_some_and(|core| core.in_use())
 }
 
 // --- the real updater plugin seam (Win + Linux only) -------------------------
@@ -396,7 +359,7 @@ pub fn update_install_if_idle(app: tauri::AppHandle) -> Result<bool, String> {
         if !can_native_auto_update() {
             return Ok(false);
         }
-        let running = audio_active(&app)?;
+        let running = audio_active(&app);
         let gate = app.state::<UpdateGateState>();
         gate.set_audio_active(running);
         if !gate.try_begin_install() {
