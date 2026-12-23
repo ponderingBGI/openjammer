@@ -34,8 +34,8 @@ function through(kind: Kind | undefined, carries: (port: KindPort) => boolean): 
     return into && out ? { in: into, out } : undefined;
 }
 
-/** Where a sound goes through an effect. */
-export const effectOf = (kind: Kind | undefined): Through | undefined => (kind?.in.some(isNotes) ? undefined : through(kind, isSound));
+/** Where a sound goes through an effect. A plugin says itself whether it is an instrument: many an effect takes notes in too. */
+export const effectOf = (kind: Kind | undefined): Through | undefined => ((kind?.plugin ? kind.plugin.instrument : kind?.in.some(isNotes)) ? undefined : through(kind, isSound));
 
 /** Where notes go through what changes them on the way to an instrument. */
 export const noteEffectOf = (kind: Kind | undefined): Through | undefined => (kind && [...kind.in, ...kind.out].some(isSound) ? undefined : through(kind, isNotes));

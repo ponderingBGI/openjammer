@@ -41,14 +41,11 @@
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::task::{Poll, Waker};
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
-
 use super::allow::{self, Ask, Dialog, Heard};
+use super::download::{client, fetch, Hosts, Stop, CANCELLED};
 
 /// Whether the engine `oj` fences in the compiler on this system: it is
 /// asked (`oj __compile --can-confine`), and tries on itself the limits a
@@ -231,17 +228,14 @@ pub enum RustCancel {
 pub struct Source {
     /// `<base>/<host>/rustup-init[.exe]`.
     base: String,
-    /// The only host a download, or a redirect, may reach.
-    host: String,
-    https: bool,
+    hosts: Hosts,
 }
 
 impl Source {
     pub fn official() -> Self {
         Source {
             base: "https://static.rust-lang.org/rustup/dist".into(),
-            host: "static.rust-lang.org".into(),
-            https: true,
+            hosts: Hosts::https(&["static.rust-lang.org"]),
         }
     }
 
@@ -250,64 +244,12 @@ impl Source {
     pub fn local(port: u16) -> Self {
         Source {
             base: format!("http://127.0.0.1:{port}/rustup/dist"),
-            host: "127.0.0.1".into(),
-            https: false,
+            hosts: Hosts::local(),
         }
     }
 
     fn installer_url(&self, host: &str) -> String {
         format!("{}/{host}/{}", self.base, exe("rustup-init"))
-    }
-
-    /// Whether `url` is one this source may be reached at.
-    fn allows(&self, url: &reqwest::Url) -> bool {
-        let scheme = match self.https {
-            true => url.scheme() == "https",
-            false => url.scheme() == "http",
-        };
-        scheme && url.host_str() == Some(self.host.as_str())
-    }
-}
-
-/// The cancel of an install: a flag, and the download it wakes.
-#[derive(Default)]
-pub(crate) struct Stop {
-    asked: AtomicBool,
-    waker: Mutex<Option<Waker>>,
-}
-
-impl Stop {
-    fn stop(&self) {
-        self.asked.store(true, Ordering::SeqCst);
-        let waker = self.waker.lock().unwrap_or_else(|p| p.into_inner()).take();
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-
-    fn asked(&self) -> bool {
-        self.asked.load(Ordering::SeqCst)
-    }
-
-    /// `work`, unless the cancel comes first: a download that waits for the
-    /// network is dropped at once.
-    async fn or_cancelled<T>(
-        &self,
-        work: impl std::future::Future<Output = T>,
-    ) -> Result<T, String> {
-        let mut work = std::pin::pin!(work);
-        std::future::poll_fn(|cx| {
-            if self.asked() {
-                return Poll::Ready(Err(CANCELLED.to_string()));
-            }
-            *self.waker.lock().unwrap_or_else(|p| p.into_inner()) = Some(cx.waker().clone());
-            // Asked between the look and the waker being kept: seen here.
-            if self.asked() {
-                return Poll::Ready(Err(CANCELLED.to_string()));
-            }
-            work.as_mut().poll(cx).map(Ok)
-        })
-        .await
     }
 }
 
@@ -325,8 +267,6 @@ fn start_install(run: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
         .spawn(run)
         .map(drop)
 }
-
-const CANCELLED: &str = "the install was cancelled";
 
 /// An install under way.
 struct Running {
@@ -786,13 +726,6 @@ pub fn remove_dialog() -> Dialog {
     }
 }
 
-fn stopped(cancel: &Stop) -> Result<(), String> {
-    match cancel.asked() {
-        true => Err(CANCELLED.into()),
-        false => Ok(()),
-    }
-}
-
 /// Delete a folder or file, if there; a few tries, as Windows may still hold
 /// a file of a program that just ended.
 fn remove_all(path: &Path) -> Result<(), String> {
@@ -846,74 +779,6 @@ fn folder_bytes(dir: &Path) -> u64 {
     total
 }
 
-/// The client every download uses: the source's scheme only, a redirect
-/// only to the source's own host, and time limits.
-fn client(source: &Source) -> Result<reqwest::Client, String> {
-    let allowed = source.clone();
-    reqwest::Client::builder()
-        .https_only(source.https)
-        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() < 5 && allowed.allows(attempt.url()) {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }))
-        .connect_timeout(Duration::from_secs(30))
-        .read_timeout(Duration::from_secs(60))
-        .user_agent("openjammer")
-        .build()
-        .map_err(|e| format!("cannot download: {e}"))
-}
-
-/// Download `url` into `to`, at most `most` bytes: the SHA-256 of what was
-/// written. `progress` hears the share done when the size is known.
-async fn fetch(
-    client: &reqwest::Client,
-    source: &Source,
-    url: &str,
-    to: &mut dyn std::io::Write,
-    most: u64,
-    cancel: &Stop,
-    progress: &dyn Fn(f64),
-) -> Result<[u8; 32], String> {
-    let said = |e: reqwest::Error| format!("cannot download {url}: {e}");
-    let mut response = cancel
-        .or_cancelled(client.get(url).send())
-        .await?
-        .map_err(said)?;
-    if !source.allows(response.url()) {
-        return Err(format!(
-            "{url} led to {}, which is not {}",
-            response.url(),
-            source.host
-        ));
-    }
-    if !response.status().is_success() {
-        return Err(format!("cannot download {url}: {}", response.status()));
-    }
-    let size = response.content_length();
-    if size.is_some_and(|n| n > most) {
-        return Err(format!("{url} is larger than it should be"));
-    }
-    let mut hash = Sha256::new();
-    let mut got = 0u64;
-    while let Some(chunk) = cancel.or_cancelled(response.chunk()).await?.map_err(said)? {
-        stopped(cancel)?;
-        got += chunk.len() as u64;
-        if got > most {
-            return Err(format!("{url} is larger than it should be"));
-        }
-        hash.update(&chunk);
-        to.write_all(&chunk)
-            .map_err(|e| format!("cannot save the download: {e}"))?;
-        if let Some(size) = size.filter(|n| *n > 0) {
-            progress(got as f64 / size as f64);
-        }
-    }
-    Ok(hash.finalize().into())
-}
-
 /// The SHA-256 a `.sha256` file publishes: its first word, 64 hex digits.
 fn published_sum(text: &str) -> Result<[u8; 32], String> {
     let word = text.split_whitespace().next().unwrap_or_default();
@@ -940,12 +805,12 @@ fn download_installer(
     let url = source.installer_url(host);
     let part = staging.join(format!("{}.part", exe("rustup-init")));
     let installer = staging.join(exe("rustup-init"));
-    let client = client(source)?;
+    let client = client(&source.hosts)?;
     let (published, got) = tauri::async_runtime::block_on(async {
         let mut text = Vec::new();
         fetch(
             &client,
-            source,
+            &source.hosts,
             &format!("{url}.sha256"),
             &mut text,
             MOST_SUM_BYTES,
@@ -958,7 +823,7 @@ fn download_installer(
             .map_err(|e| format!("cannot write {}: {e}", part.display()))?;
         let got = fetch(
             &client,
-            source,
+            &source.hosts,
             &url,
             &mut file,
             MOST_INSTALLER_BYTES,
@@ -1179,9 +1044,11 @@ fn check_rustc(rustc: &Path) -> Result<(), String> {
 #[cfg(unix)]
 pub(crate) mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
     use std::io::Write;
     use std::net::TcpListener;
     use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
 
     thread_local! {
@@ -2036,7 +1903,7 @@ echo "info: installing component 'rustc'" >&2
     #[test]
     fn only_the_official_host_over_https_is_reached() {
         let official = Source::official();
-        let ok = |u: &str| official.allows(&reqwest::Url::parse(u).unwrap());
+        let ok = |u: &str| official.hosts.allows(&reqwest::Url::parse(u).unwrap());
         assert!(ok("https://static.rust-lang.org/rustup/dist/x/rustup-init"));
         assert!(!ok("http://static.rust-lang.org/rustup/dist/x/rustup-init"));
         assert!(!ok("https://static.rust-lang.org.evil.example/x"));

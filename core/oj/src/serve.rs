@@ -2632,19 +2632,22 @@ impl Service {
             if wired || !has_port {
                 continue;
             }
+            // Some plugins say values of their own as they start. With no
+            // editor opened and no control held, nobody changed anything.
+            let of = (edit.node.clone(), param.clone());
+            if value.is_some() && !keeps && !self.editing.get(&of).is_some_and(|e| e.held) {
+                continue;
+            }
             let before = self.constant(&edit.node, &port);
-            let entry = self
-                .editing
-                .entry((edit.node.clone(), param.clone()))
-                .or_insert(Editing {
-                    before,
-                    pending: None,
-                    held: false,
-                    let_go: false,
-                    made_one: false,
-                    made: now - EDIT_EVERY,
-                    changed: now,
-                });
+            let entry = self.editing.entry(of).or_insert(Editing {
+                before,
+                pending: None,
+                held: false,
+                let_go: false,
+                made_one: false,
+                made: now - EDIT_EVERY,
+                changed: now,
+            });
             if let Some(held) = held {
                 entry.held = held;
                 entry.let_go |= !held;

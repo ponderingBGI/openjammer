@@ -24,8 +24,8 @@ import { isNotes, isSound, kindOf, notesInto, notesReach, only, playedBy, wiresO
 import type { CoreModel } from './projection';
 import { splitRef, type Kind } from './protocol';
 
-/** Whether notes go in and a sound of its own comes out. A track plays an instrument, or sounds, and is none itself. */
-export const isInstrument = (kind: Kind | undefined): boolean => Boolean(kind && kind.id !== TRACK_KIND && kind.in.some(isNotes) && kind.out.some(isSound) && !kind.in.some(isSound));
+/** Whether notes go in and a sound of its own comes out. A plugin says itself that it is one: some take a sound in too. A track plays an instrument, or sounds, and is none itself. */
+export const isInstrument = (kind: Kind | undefined): boolean => Boolean(kind && kind.id !== TRACK_KIND && kind.in.some(isNotes) && kind.out.some(isSound) && (kind.plugin?.instrument || !kind.in.some(isSound)));
 
 /** What a person plays: notes come out, and none go in. */
 const players = (model: CoreModel): string[] => [...model.patch.nodes.keys()].filter((node) => {
