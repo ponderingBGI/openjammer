@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CoreInside } from '../CoreSession';
 import { projectAll } from '../coreGroups';
+import { groupDials } from '../faceInputs';
 import { emptyOverlay } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
@@ -38,5 +39,25 @@ describe('the name of a group', () => {
     it('is none for an empty one, and blank until the inside is read', () => {
         expect(nameOf([])).toBeUndefined();
         expect(nameOf(null)).toBe('');
+    });
+});
+
+describe('the dials of a group', () => {
+    const number = (name: string, ...inside: string[]) => ({ name, flow: 'value', type: 'number', inside });
+    const kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+    const inner = { id: 'group.1', patch: true, in: [number('dark', 'lp.cutoff'), number('echo', 'delay.mix'), number('bend', 'keys.bend'), { name: 'notes', flow: 'event', type: 'note', inside: ['keys.notes'] }], out: [] } as unknown as Kind;
+    const outer = { id: 'group.2', patch: true, in: [number('tone', 'box.dark'), number('bend', 'box.bend')], out: [] } as unknown as Kind;
+    for (const kind of [inner, outer]) kinds.set(kind.id, kind);
+    const inside = (...lines: string[]): CoreInside => ({ patch: docFromLines(lines), layout: docFromLines([]) });
+    const session = { kinds, insides: new Map([['group.1', inside('node lp audio.lowpass', 'node delay audio.delay', 'node keys audio.sampler')], ['group.2', inside('node box group.1')]]) };
+
+    it('are its numbers that lead to a dial inside, and not what a keyboard brings along', () => {
+        expect([...groupDials(inner, session, { bend: 'keys.bend' })]).toEqual(['dark', 'echo']);
+        expect([...groupDials(inner, session, { bend: 'keys.bend', dark: 'lfo.value' })]).toEqual(['dark', 'echo']);
+        expect([...groupDials(outer, session, { bend: 'keys.bend' })]).toEqual(['tone']);
+    });
+
+    it('are none until the inside is read', () => {
+        expect(groupDials(inner, { kinds, insides: new Map() }, {}).size).toBe(0);
     });
 });

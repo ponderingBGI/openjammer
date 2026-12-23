@@ -43,7 +43,7 @@ describe('the engine\'s lines about a node', () => {
 describe('whether a picture is seen', () => {
     const screen = docFromLines(['node fill picture.fill', 'node screen picture.out', 'node bare picture.out', 'wire fill.picture -> screen.picture']);
     const answering = (answer: { ok: boolean; lines: Array<{ head: string; rest: string }>; reasons: string[] }) =>
-        ({ model: () => ({ kinds, patch: screen, layout: docFromLines([]) }), session: { patch: screen, request: async () => answer } }) as unknown as CoreGraphBinding;
+        ({ model: () => ({ kinds, patch: screen, layout: docFromLines([]) }), session: { patch: screen, insides: new Map(), request: async () => answer } }) as unknown as CoreGraphBinding;
 
     it('is what the engine can show of it, at the node that makes it and at the screen', async () => {
         const shown = answering({ ok: true, lines: [{ head: 'pixels', rest: 'fill.picture 8x8 AAAA' }], reasons: [] });
@@ -53,6 +53,22 @@ describe('whether a picture is seen', () => {
         const refused = answering({ ok: false, lines: [], reasons: ['not in a page'] });
         expect((await lookAtNode(refused, 'screen')).summary).toContain('empty frame: not in a page');
         expect(await unseen(refused, ['fill', 'screen', 'bare'])).toContain('screen shows no picture here');
+    });
+
+    it('is asked of the node that makes it, out of the group the screen is in and into the one the picture is in', async () => {
+        const asked: string[] = [];
+        const group = (id: string, ports: object) => ({ ...kinds.get('picture.fill')!, id, patch: true, in: [], out: [], ...ports }) as unknown as Kind;
+        const port = { ...kinds.get('picture.out')!.in.find(({ name }) => name === 'picture')! };
+        const all = new Map([...kinds, ['group.1', group('group.1', { in: [{ ...port, name: 'show', inside: ['screen.picture'] }] })], ['group.2', group('group.2', { out: [{ ...port, name: 'made', inside: ['fill.picture'] }] })]]);
+        const grouped = docFromLines(['node stage group.1', 'node art group.2', 'wire art.made -> stage.show']);
+        const inside = (line: string) => ({ patch: docFromLines([line]), layout: docFromLines([]) });
+        const request = async (line: string) => (asked.push(line), { ok: false, lines: [], reasons: ['not in a page'] });
+        const there = { model: () => ({ kinds: all, patch: grouped, layout: docFromLines([]) }), session: { patch: grouped, insides: new Map([['group.1', inside('node screen picture.out')], ['group.2', inside('node fill picture.fill')]]), request } } as unknown as CoreGraphBinding;
+        expect(await unseen(there, ['stage/screen', 'art/fill'])).toContain('stage/screen shows no picture here');
+        expect(asked).toEqual(['pixels art/fill.picture 8']);
+        const looked = await lookAtNode(there, 'stage/screen');
+        expect((looked.data as { wiredIn: object }).wiredIn).toEqual({ picture: 'stage/:inputs.show' });
+        expect(looked.summary).toContain('empty frame');
     });
 });
 
