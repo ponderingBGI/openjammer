@@ -47,6 +47,7 @@ class FakeSocket {
     async greet(name = 'Claude', run = 'run-1', proof?: Sign) {
         this.readyState = 1;
         this.onopen?.();
+        await settle();
         this.hear({ door: 1, run, agent: { name }, proof: await proof?.({ port: this.port, nonce: this.sent[0]!.nonce as string, run, name }) });
         await settle();
     }
@@ -55,7 +56,12 @@ class FakeSocket {
     }
 }
 
-const settle = () => vi.advanceTimersByTimeAsync(0);
+/** Until nothing waits any more, the asks' own chunk included. */
+async function settle() {
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(0);
+}
 const at = (port: number) => FakeSocket.all.filter((socket) => socket.port === port).at(-1)!;
 
 describe('the page and an outside agent', () => {

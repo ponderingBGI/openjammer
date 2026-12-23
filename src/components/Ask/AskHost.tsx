@@ -4,6 +4,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { loadAskWork } from '../../ai/ask/loadWork';
 import type { Position } from '../../engine/types';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { buildMenuCtx, buildPaletteCtx } from '../../store/actionContext';
@@ -99,6 +100,8 @@ export function AskHost() {
 
     /** Open the field about a place on the screen; with no place, in the middle. */
     const openAt = useCallback((point: { x: number; y: number } | null, more: Partial<Pick<Open, 'start' | 'words' | 'offer'>> & { from?: Box } = {}) => {
+        // Here by the time they have said it.
+        void loadAskWork().catch(() => {});
         const canvas = canvasBox();
         const inside = point && point.x >= canvas.x && point.x <= canvas.x + canvas.width && point.y >= canvas.y && point.y <= canvas.y + canvas.height ? point : null;
         const node = inside ? nodeUnder(inside.x, inside.y) : undefined;

@@ -10,7 +10,6 @@ import { applyTheme, getSavedThemeId, getThemeById } from '@openjammer/oj-tokens
 import { installConsoleCapture, installGlobalErrorHandlers } from './utils/log'
 import { recoverFromStaleBundle } from './utils/staleBundleGuard'
 import './components/AppErrorBoundary.css'
-import { installE2EBridge } from './test/e2eBridge'
 import { PluginWindowShell } from './components/Plugins/PluginWindowShell'
 import { isCoreMode, isDesktopCore, isWebCore, readCoreTarget, type CoreTarget } from './core/coreSwitch'
 import { provideCoreParts } from './core/coreParts'
@@ -42,7 +41,9 @@ applyChrome(window.location.search)
 // new version (no manual hard refresh). Fire-and-forget — never blocks first
 // paint; a no-op in the browser (which has its own service-worker update path).
 void recoverFromStaleBundle()
-installE2EBridge()
+
+// What the browser tests reach in by. Nobody else's app fetches it.
+const testBridge = navigator.webdriver ? import('./test/e2eBridge').then(({ installE2EBridge }) => installE2EBridge()) : null
 
 // The switch onto the new core (`coreSwitch.ts`): `?core=1&engine=127.0.0.1:<port>#<word>`,
 // the desktop app's `?core=1&desktop=1`, or the engine in the page (`?core=web`, and a
@@ -50,7 +51,7 @@ installE2EBridge()
 // projection of the served patch when the canvas mounts. The core's code is one
 // chunk loaded only here, so a page without the switch never downloads it.
 const pluginWindowLabel = new URLSearchParams(window.location.search).get('plugin-window')
-function mount() {
+function render() {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <AppErrorBoundary>
@@ -58,6 +59,10 @@ function mount() {
       </AppErrorBoundary>
     </StrictMode>,
   )
+}
+function mount() {
+  if (testBridge) void testBridge.finally(render)
+  else render()
 }
 
 /** Say why in the console and on screen too (CoreStatusHost). */

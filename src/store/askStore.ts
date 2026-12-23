@@ -8,11 +8,10 @@
 import { create } from 'zustand';
 import { useCoreRuntime } from '../core/coreRuntime';
 import { offerToRemember, remembered, signOut, useAccount, type Account } from '../ai/ask/account';
-import { runAsk, type AskBefore, type AskWords } from '../ai/ask/loop';
-import { printKinds, printPatch } from '../ai/ask/patchText';
-import { runAskTool } from '../ai/ask/runTool';
-import { TalkError, type Conversation } from '../ai/ask/talk';
-import { ASK_TOOLS, type AskTool } from '../ai/ask/toolbox';
+import { loadAskWork } from '../ai/ask/loadWork';
+import type { AskBefore, AskWords } from '../ai/ask/loop';
+import type { Conversation, TalkError } from '../ai/ask/talk';
+import type { AskTool } from '../ai/ask/toolbox';
 import { isTauri } from '../ai/tauri';
 import { recognise } from '../ai/voice/recognise';
 import { logError } from '../utils/log';
@@ -78,16 +77,19 @@ export const useAskStore = create<AskState>()((set, get) => {
         if (!binding) return change(ask.id, { phase: 'failed', text: 'Openjammer is still starting.' });
         const stop = new AbortController();
         running.set(ask.id, stop);
+        let work: Awaited<ReturnType<typeof loadAskWork>> | undefined;
         try {
+            work = await loadAskWork();
+            stop.signal.throwIfAborted();
             const { kinds } = binding.model();
-            const done = await runAsk({
+            const done = await work.runAsk({
                 account,
-                tools: ASK_TOOLS.filter((tool) => !tool.desktop || isTauri()),
-                kinds: printKinds(kinds),
-                patch: printPatch(binding.model()),
+                tools: work.ASK_TOOLS.filter((tool) => !tool.desktop || isTauri()),
+                kinds: work.printKinds(kinds),
+                patch: work.printPatch(binding.model()),
                 ask,
                 before: earlier.slice(-TOLD_BEFORE),
-                run: runAskTool,
+                run: work.runAskTool,
                 signal: stop.signal,
                 start,
                 onText: (text) => change(ask.id, { text }),
@@ -106,16 +108,16 @@ export const useAskStore = create<AskState>()((set, get) => {
             }
         } catch (error) {
             if (stop.signal.aborted) return get().clear(ask.id);
-            const told = error instanceof TalkError;
+            const told: TalkError | null = work && error instanceof work.TalkError ? error : null;
             if (!told) logError('ask', 'An ask failed.', { error: error instanceof Error ? error.message : String(error) });
-            if (told && error.account && useAccount.getState().account === account) {
+            if (told?.account && useAccount.getState().account === account) {
                 // The account does not pay: the ask waits for one that does.
                 signOut();
                 get().clear(ask.id);
-                set({ held: { ...wordsOf(ask), why: error.message } });
+                set({ held: { ...wordsOf(ask), why: told.message } });
                 return;
             }
-            change(ask.id, { phase: 'failed', text: told ? error.message : 'That did not work.' });
+            change(ask.id, { phase: 'failed', text: told ? told.message : 'That did not work.' });
         } finally {
             running.delete(ask.id);
         }

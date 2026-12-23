@@ -13,8 +13,7 @@
 
 import { create } from 'zustand';
 import { isDesktopCore } from '../core/coreSwitch';
-import { runAskTool } from './ask/runTool';
-import { ASK_TOOLS } from './ask/toolbox';
+import { loadAskWork } from './ask/loadWork';
 import { DOOR_PORTS, DOOR_VERSION, greetingText, readFrame, TURNED_AWAY, type FromPage, type Greeting } from './doorWire';
 
 export interface DoorAgent {
@@ -98,7 +97,10 @@ export function onDoorWork(listener: (work: DoorWork) => void): () => void {
 /** Run one call for an agent, telling the listeners. The browser's own agent (`webmcp.ts`) comes this way too. */
 export async function runForAgent(agent: string, tool: string, args: unknown): Promise<{ ok: boolean; text: string }> {
     tell({ agent, tool, running: true, touched: [], text: '' });
-    const { ok, text, touched = [] } = await runAskTool(tool, args, { label: agent });
+    const { ok, text, touched = [] } = await loadAskWork().then(
+        ({ runAskTool }) => runAskTool(tool, args, { label: agent }),
+        () => ({ ok: false, text: 'Openjammer could not load what carries this out: try again.', touched: [] }),
+    );
     tell({ agent, tool, running: false, touched, text });
     return { ok, text };
 }
@@ -281,14 +283,18 @@ function connect(port: number): void {
     const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
     const link: Link = { port, name: '', socket, nonce, greeted: false, run: '', key: '', in: false, ask: false, calls: Promise.resolve(), dropped: new Set() };
     links.set(port, link);
-    socket.onopen = () =>
+    socket.onopen = async () => {
+        const work = await loadAskWork().catch(() => null);
+        // Without its tools there is nothing to offer: the port is tried again.
+        if (!work) return socket.close();
         send(link, {
             hello: 'openjammer',
             version: DOOR_VERSION,
             nonce,
             page: { title: document.title, desktop: isDesktopCore(window.location) },
-            tools: ASK_TOOLS,
+            tools: work.ASK_TOOLS,
         });
+    };
     socket.onmessage = ({ data }) => hear(link, readFrame(data));
     socket.onclose = () => {
         if (links.get(port) !== link) return;

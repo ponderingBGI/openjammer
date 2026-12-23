@@ -5,7 +5,7 @@
  */
 
 import { isDesktopCore } from '../core/coreSwitch';
-import { ASK_TOOLS } from './ask/toolbox';
+import { loadAskWork } from './ask/loadWork';
 import { runForAgent } from './door';
 
 interface ModelContext {
@@ -23,6 +23,7 @@ export async function registerWebMcp(): Promise<void> {
     // Browsers before the interface moved to the document have it on the navigator.
     const context = (document as { modelContext?: ModelContext }).modelContext ?? (navigator as { modelContext?: ModelContext }).modelContext;
     if (typeof context?.registerTool !== 'function') return;
+    const { ASK_TOOLS } = await loadAskWork();
     let last: Promise<unknown> = Promise.resolve();
     for (const tool of ASK_TOOLS) {
         if (tool.desktop && !isDesktopCore(window.location)) continue;

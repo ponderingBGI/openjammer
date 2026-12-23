@@ -1,7 +1,8 @@
 /** The asks at work: side by side, held until somebody pays, and gone when stopped. */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAccount, type Account } from '../../ai/ask/account';
+import { loadAskWork } from '../../ai/ask/loadWork';
 import { TalkError, type Conversation, type Reply } from '../../ai/ask/talk';
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -20,6 +21,8 @@ const ask = (words: string) => useAskStore.getState().ask({ words });
 
 /** Models that answer when the test says so. */
 let answers: Array<{ said: string; reply: (reply: Reply) => void; fail: (error: Error) => void }>;
+// As in the app, where it is fetched while the person still types.
+beforeAll(loadAskWork);
 beforeEach(() => {
     answers = [];
     _resetAsksForTests();
