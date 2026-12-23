@@ -19,6 +19,7 @@
     background: color-mix(in oklab, var(--bg-node) 94%, transparent);
     color: var(--text-primary);
     font-size: var(--text-md);
+    outline: none;
     animation: addon-ask-land var(--land) both;
     transition: background 320ms ease, border-color 320ms ease, box-shadow 320ms ease;
 }

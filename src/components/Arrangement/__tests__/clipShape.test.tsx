@@ -6,12 +6,15 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Arrangement, ArrangementClip, AudioSource } from '../../../song/types';
+import type { Arrangement, ArrangementClip, AudioSource, MidiSource } from '../../../song/types';
 import { dropSounds, setSongTransportDriver, songTakesSounds, useArrangementStore, type SongTransportDriver } from '../../../store/arrangementStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { soundTracks } from '../../../song/beginSong';
+import { timebase } from '../../../song/time';
+import { useEditingContextStore } from '../../../store/editingContextStore';
 import { ClipShapeView } from '../ClipShapeView';
-import { dbToGain, draggedGain, fadeGain, fadeLabel, fadeLine, fadePath, FADE_SHAPES, gainHeight, gainLabel, nextShape } from '../clipShape';
+import { ClipView } from '../ClipView';
+import { dbToGain, fadeGain, fadeLabel, fadeLine, fadePath, FADE_SHAPES, gainAt, gainHeight, gainLabel, nextShape } from '../clipShape';
 
 const HEX = 'ab'.repeat(32);
 const SOUND: AudioSource = { id: `src:audio:${HEX}`, kind: 'audio', name: 'Loop', assetId: HEX, frames: 48_000, sampleRate: 48_000, channels: 1, blob: `blob:${HEX}:loop.wav`, peaks: 'ff' };
@@ -60,17 +63,17 @@ describe('the curves and the gain line', () => {
         expect(nextShape('symmetric')).toBe('linear');
     });
 
-    it('stands unity five sixths up, and moves by decibels', () => {
-        expect(gainHeight(undefined)).toBeCloseTo(60 / 72, 6);
+    it('stands a little above the middle at 0 dB, and goes with the hand', () => {
+        expect(gainHeight(undefined)).toBeCloseTo(0.63, 2);
         expect(gainHeight(4)).toBe(1);
         expect(gainHeight(0)).toBe(0);
-        // The whole height is 72 dB: 7.2 px of a 72 px sound is 7.2 dB.
-        expect(draggedGain(1, 7.2, 72)).toBeCloseTo(dbToGain(-7.2), 6);
-        expect(draggedGain(1, -100, 72)).toBe(dbToGain(12));
-        expect(draggedGain(1, 200, 72)).toBe(0);
-        // Unity holds the line within half a dB; Shift moves a tenth as far.
-        expect(draggedGain(1, 0.3, 72)).toBe(1);
-        expect(draggedGain(1, 7.2, 72, true)).toBeCloseTo(dbToGain(-0.7), 6);
+        // Where a line of some gain stands is that gain again.
+        for (const db of [-40, -12, -6, 6]) expect(gainAt(gainHeight(dbToGain(db)), 60)).toBeCloseTo(dbToGain(db), 6);
+        expect(gainAt(1.4, 60)).toBe(dbToGain(12));
+        expect(gainAt(-0.2, 60)).toBe(0);
+        // 0 dB holds a hand that is within three pixels, but not one that is careful.
+        expect(gainAt(gainHeight(1) - 2 / 60, 60)).toBe(1);
+        expect(gainAt(gainHeight(1) - 2 / 60, 60, true)).toBeLessThan(1);
         expect(gainLabel(0.5)).toBe('-6.0 dB');
         expect(gainLabel(2)).toBe('+6.0 dB');
         expect(gainLabel(0)).toBe('-inf dB');
@@ -90,7 +93,7 @@ describe('the curves and the gain line', () => {
 });
 
 function shape(clip: ArrangementClip = clipNow(), selected = true) {
-    return render(<ClipShapeView clip={clip} left={0} y={4} width={192} height={64} top={18} pxPerTick={0.1} ppq={960} bpm={120} selected={selected} name="Loop" />);
+    return render(<ClipShapeView fades levelled clip={clip} left={0} y={4} width={192} height={64} top={18} pxPerTick={0.1} ppq={960} bpm={120} selected={selected} name="Loop" />);
 }
 
 describe('the handles over a clip of sound', () => {
@@ -134,21 +137,6 @@ describe('the handles over a clip of sound', () => {
         expect(clipNow().fadeIn).toEqual({ lengthTick: 480 });
     });
 
-    it('drag the gain line down, and a double-click brings it back to unity', () => {
-        shape();
-        const line = screen.getByRole('slider', { name: 'Gain of Loop' });
-        // The sound is 46 px tall: 72 dB over it.
-        fireEvent.pointerDown(line, { button: 0, pointerId: 3, clientX: 50, clientY: 30 });
-        fireEvent.pointerMove(window, { pointerId: 3, clientX: 50, clientY: 30 + 46 / 12 });
-        fireEvent.pointerUp(window, { pointerId: 3, clientX: 50, clientY: 30 + 46 / 12 });
-        expect(clipNow().gain).toBeCloseTo(dbToGain(-6), 6);
-        cleanup();
-        shape();
-        fireEvent.doubleClick(screen.getByRole('slider', { name: 'Gain of Loop' }));
-        expect(clipNow().gain).toBeUndefined();
-        expect(useHistoryStore.getState().cursor).toBe(2);
-    });
-
     it('move with the keys, and a double-click on a fade takes the next curve', () => {
         shape();
         fireEvent.keyDown(screen.getByRole('slider', { name: 'Gain of Loop' }), { key: 'ArrowDown' });
@@ -184,8 +172,8 @@ describe('the handles over a clip of sound', () => {
         vi.spyOn(handle.parentElement!, 'getBoundingClientRect').mockReturnValue({ left: 100, right: 292, top: 0, bottom: 64, width: 192, height: 64, x: 100, y: 0, toJSON: () => ({}) } as DOMRect);
         fireEvent.pointerDown(handle, { button: 0, pointerId: 5, clientX: 100, clientY: 20 });
         fireEvent.pointerMove(window, { pointerId: 5, clientX: 148, clientY: 20 });
-        // A second finger presses the gain line and lets go without moving.
-        const line = screen.getByRole('slider', { name: 'Gain of Loop' });
+        // A second finger presses the other handle and lets go without moving.
+        const line = screen.getByRole('slider', { name: 'Fade out of Loop' });
         fireEvent.pointerDown(line, { button: 0, pointerId: 6, clientX: 50, clientY: 30 });
         fireEvent.pointerUp(window, { pointerId: 6, clientX: 50, clientY: 30 });
         expect(clipNow().fadeIn).toEqual({ lengthTick: 480 });
@@ -197,7 +185,7 @@ describe('the handles over a clip of sound', () => {
     it('take Enter on a fade for its curve, and let nothing else have it', () => {
         useArrangementStore.getState().apply({ kind: 'setClipFade', clipId: 'clip-1', edge: 'in', fade: { lengthTick: 480 } });
         const outside = vi.fn();
-        render(<div onKeyDown={outside}><ClipShapeView clip={clipNow()} left={0} y={4} width={192} height={64} top={18} pxPerTick={0.1} ppq={960} bpm={120} selected name="Loop" /></div>);
+        render(<div onKeyDown={outside}><ClipShapeView fades levelled clip={clipNow()} left={0} y={4} width={192} height={64} top={18} pxPerTick={0.1} ppq={960} bpm={120} selected name="Loop" /></div>);
         const taken = !fireEvent.keyDown(screen.getByRole('slider', { name: 'Fade in of Loop' }), { key: 'Enter' });
         expect(taken).toBe(true);
         expect(outside).not.toHaveBeenCalled();
@@ -209,9 +197,68 @@ describe('the handles over a clip of sound', () => {
         expect(container.querySelectorAll('.arrangement-clip-shape__cut')).toHaveLength(1);
         expect(container.querySelector('.arrangement-clip-shape')).toHaveClass('is-locked');
         fireEvent.keyDown(screen.getByRole('slider', { name: 'Gain of Loop' }), { key: 'ArrowUp' });
-        fireEvent.pointerDown(screen.getByRole('slider', { name: 'Gain of Loop' }), { button: 0, pointerId: 4, clientX: 0, clientY: 0 });
         expect(clipNow().gain).toBeUndefined();
         expect(useHistoryStore.getState().cursor).toBe(0);
+    });
+});
+
+describe('the line across a clip', () => {
+    const NOTES: MidiSource = { id: 'src:midi:m', kind: 'midi', name: 'Notes', notes: [{ id: 'n', tick: 0, durTick: 240, pitch: 60 }], lengthTick: 1_920 };
+    const song: Arrangement = { ...ARRANGEMENT, sources: { ...ARRANGEMENT.sources, [NOTES.id]: NOTES }, tracks: [ARRANGEMENT.tracks[0]!, { id: 'track-2', ref: 'track-2', clips: [{ id: 'clip-2', sourceId: NOTES.id, startTick: 0, lengthTick: 1_920 }] }] };
+    /** The clip as the timeline shows it now: 64 px, no name. */
+    const show = (track: number) => {
+        const { arrangement } = useArrangementStore.getState();
+        const { id, clips: [clip] } = arrangement!.tracks[track]!;
+        const { container } = render(<ClipView clip={clip!} source={arrangement!.sources![clip!.sourceId]!} trackName="Loop" range={{ lo: 50, hi: 70 }} pxPerTick={0.1} laneHeight={72} selected={false} onSelect={() => undefined} trackId={id!} onEnter={enter} above={4} timebase={timebase(arrangement!)} sight={{ left: 0, width: 500 }} until={Infinity} />);
+        return container.querySelector<HTMLElement>('.arrangement-clip__level')!;
+    };
+    const enter = vi.fn();
+    const gainOf = (track: number) => useArrangementStore.getState().arrangement!.tracks[track]!.clips[0]!.gain;
+    const pull = async (line: HTMLElement, dx: number, dy: number) => {
+        fireEvent.pointerDown(line, { button: 0, pointerId: 1, clientX: 60, clientY: 30 });
+        fireEvent.pointerMove(window, { pointerId: 1, clientX: 60 + dx, clientY: 30 + dy });
+        await act(async () => { fireEvent.pointerUp(window, { pointerId: 1, clientX: 60 + dx, clientY: 30 + dy }); });
+    };
+    beforeEach(() => {
+        useArrangementStore.getState().setArrangement(structuredClone(song));
+        useEditingContextStore.getState().setSelection('arrangement', { clipIds: [] });
+        document.elementFromPoint = () => null;
+        enter.mockClear();
+    });
+
+    it('is pulled down on a clip of notes as on one of sound, one step of undo', async () => {
+        for (const track of [0, 1]) {
+            await pull(show(track), 1, 64 * (gainHeight(1) - gainHeight(0.5)));
+            expect(gainOf(track)).toBeCloseTo(0.5, 2);
+            cleanup();
+        }
+        expect(useHistoryStore.getState().cursor).toBe(2);
+        // A double click on it goes back to 0 dB, and at 0 dB into the clip.
+        // A real press leaves the pointer with the clip, so the double click is the clip's, not the line's.
+        const twice = (level: Element) => { fireEvent.pointerDown(level); fireEvent.pointerUp(level); fireEvent.doubleClick(level.closest('.arrangement-clip')!); };
+        twice(show(1));
+        expect(gainOf(1)).toBeUndefined();
+        expect(enter).not.toHaveBeenCalled();
+        cleanup();
+        twice(show(1));
+        expect(enter).toHaveBeenCalled();
+    });
+
+    it('takes the other chosen clips along, each at its own distance', async () => {
+        useArrangementStore.getState().apply({ kind: 'setClipGain', clipId: 'clip-1', gain: dbToGain(-6) });
+        useEditingContextStore.getState().setSelection('arrangement', { clipIds: ['clip-1', 'clip-2'] });
+        await pull(show(1), 0, 64 * (gainHeight(1) - gainHeight(dbToGain(-6))));
+        expect(gainLabel(gainOf(1))).toBe('-6.0 dB');
+        expect(gainLabel(gainOf(0))).toBe('-12.0 dB');
+        cleanup();
+        await pull(show(1), 0, 200);
+        expect([gainOf(0), gainOf(1)]).toEqual([0, 0]);
+    });
+
+    it('moves the clip when it is pulled sideways', async () => {
+        await pull(show(1), 96, 3);
+        expect(gainOf(1)).toBeUndefined();
+        expect(useArrangementStore.getState().arrangement!.tracks[1]!.clips[0]!.startTick).toBe(960);
     });
 });
 

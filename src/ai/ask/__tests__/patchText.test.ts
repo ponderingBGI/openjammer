@@ -130,6 +130,13 @@ describe('an edit an agent writes', () => {
             'set words.colour 1,0,0',
             'set words.text "#ff0000"',
         ]);
+        expect(ops(planned('set words.text "a =#fff b"', { patch }))).toEqual(['set words.text "a =#fff b"']);
+    });
+
+    it('passes over what is said behind any line', () => {
+        expect(ops(planned('unwire osc.audio -> out.audio # not yet'))).toEqual(['unwire out.audio']);
+        expect(planned('tidy # so it can be read').lines.length).toBeGreaterThan(0);
+        expect(planned('name osc Low hum # the drone').lines.join()).toContain('"Low hum"');
     });
 
     it('names a stored file whole again', () => {
@@ -226,6 +233,16 @@ describe('where new nodes go', () => {
         const made = planned('node s audio.saw\nnode lp audio.lowpass\nwire s.audio -> lp.audio\nwire lp.audio -> out.audio', { patch: ['node out audio.out'] });
         expect(placeOf(made, 's').x).toBeLessThan(placeOf(made, 'lp').x);
         expect(placeOf(made, 'lp').x).toBeLessThan(PLACES.out.x);
+    });
+
+    it('left of what they feed also where there is no room for it in sight, so that no cable runs back', () => {
+        const places: Record<string, { x: number; y: number }> = { osc: { x: 40, y: 40 }, out: { x: 300, y: 40 } };
+        const made = planEdit(model(), new Set(), 'node keys keys.in\nnode bass audio.poly\nwire keys.notes -> bass.notes\nwire bass.audio -> out.audio', {
+            placeOf: (id) => places[id], sizeOf: () => ({ width: 200, height: 160 }), view: { left: 0, top: 0, right: 1000, bottom: 500 },
+        });
+        if ('refused' in made) throw new Error(made.refused);
+        expect(placeOf(made, 'keys').x).toBeLessThan(placeOf(made, 'bass').x);
+        expect(placeOf(made, 'bass').x).toBeLessThan(places.out!.x);
     });
 
     describe('put in the middle of a wire', () => {

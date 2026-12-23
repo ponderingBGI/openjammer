@@ -725,6 +725,17 @@ impl Engine {
         }
     }
 
+    /// Call nodes by other names, each old one with its new one: before
+    /// [`Engine::carry`] takes this engine over, for those that went into a
+    /// group or came out of one (see [`crate::moved`]).
+    pub fn rename(&mut self, moved: &[(String, String)]) {
+        for node in &mut self.program.nodes {
+            if let Some((_, to)) = moved.iter().find(|(from, _)| from == node) {
+                node.clone_from(to);
+            }
+        }
+    }
+
     /// Take over what the nodes of `old` last gave: every value, colour,
     /// text and other blob output of a node that is in both programs under
     /// the same id and kind. A patch that is edited while it runs keeps its

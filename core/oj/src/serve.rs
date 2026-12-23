@@ -64,6 +64,7 @@
 //! device: the engine runs ahead of it by the latency asked for. Without
 //! one, it keeps time with the computer's clock and its sound is let go.
 
+use crate::card_watch::{Losses, Watch};
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
 use crate::kinds::{self, Library};
@@ -323,6 +324,9 @@ const LISTENS: Duration = Duration::from_millis(5);
 /// How long a press may hold the requests that come after it, while its
 /// node has not run yet (see `Service::press_holds`).
 const PRESS_HOLDS: Duration = Duration::from_millis(250);
+
+/// How long an edit may hold what played before it (see `Service::hold`).
+const HELD_AT_MOST: Duration = Duration::from_secs(5);
 /// How long a press may come to nothing before it is answered that it
 /// waits (see `Sandbox::presses_late`): its client's later answers wait
 /// behind it.
@@ -1097,12 +1101,27 @@ struct Service {
     /// Blobs a client said it will send to be kept beside the patch though
     /// no input names them (`keep`): a sample added to the library.
     keeping: std::collections::HashSet<(u64, [u8; 32])>,
+    /// The clients in the middle of an edit of several lines (`hold`): what
+    /// played before it plays on until all of them say `go`.
+    holding: std::collections::HashSet<u64>,
+    /// Since when.
+    held_since: Instant,
+    /// The patch changed meanwhile, and what it is now does not play yet.
+    owed: bool,
+    /// The song changed meanwhile, and is this now.
+    owed_song: Option<crate::timeline::Song>,
     /// Where a thread that worked for a client off the engine's thread
     /// hands its answer back.
     back: Sender<Said>,
     /// What could not be opened as asked when the service started and gave
     /// way to the default (`--or-default`): said to each client that comes.
     gave_way: Vec<String>,
+    /// How often the card went away while the patch played on it.
+    losses: Losses,
+    /// Whether the sound itself says that its card is away.
+    card_away: bool,
+    /// Hears of a card that goes away behind PipeWire.
+    watch: Option<Watch>,
     /// No sound card was there since the start.
     nowhere: bool,
     /// The input asked for when no sound card was there: it is opened once
@@ -1456,6 +1475,9 @@ pub fn serve(
     // computer's time, as a file or the null input does.
     let steady = nowhere
         || (options.sound.as_ref()).is_none_or(|s| s.device.as_deref() == Some(crate::sound::NULL));
+    let card =
+        (options.sound.as_ref()).is_some_and(|s| s.device.as_deref() != Some(crate::sound::NULL));
+    let watch = card.then(Watch::start);
     if let Some(input) = &mut input {
         input.one_clock(steady).map_err(|e| vec![e])?;
     }
@@ -1651,9 +1673,16 @@ pub fn serve(
         unreadable: HashMap::new(),
         arriving: HashMap::new(),
         keeping: Default::default(),
+        holding: Default::default(),
+        held_since: Instant::now(),
+        owed: false,
+        owed_song: None,
         unsaid: Vec::new(),
         back,
         gave_way,
+        losses: Losses::default(),
+        card_away: false,
+        watch,
         nowhere,
         late_input,
         chosen: None,
@@ -3749,7 +3778,8 @@ impl Service {
             }
             let (said, sides) = self.stage.sides.news();
             news.extend(said);
-            if output || input || sides {
+            let losses = self.follow_losses();
+            if output || input || sides || losses {
                 news.push("audio changed".to_string());
             }
             for line in news {
@@ -3777,6 +3807,7 @@ impl Service {
     /// patch did meanwhile is told in between. The stage is let go after
     /// each, so that the sound has its turn.
     fn listen(&mut self, rx: &Receiver<Said>) {
+        self.end_old_holds();
         let pass = Instant::now();
         while pass.elapsed() < LISTENS {
             if self.press_holds.is_some() && !self.stage.player.sandbox.presses_unbound() {
@@ -4415,8 +4446,7 @@ impl Service {
                 *known = text;
                 drop(known);
                 let playing = crate::timeline::Song::from_patch(&song);
-                self.stage.player.sandbox.set_song(playing);
-                self.sounds_due = true;
+                self.play_song(playing);
                 if unseen {
                     self.tell_all("song reloaded");
                 }
@@ -4504,6 +4534,9 @@ impl Service {
     fn drop_client(&mut self, client: u64) {
         self.arriving.retain(|(from, _), _| *from != client);
         self.keeping.retain(|(from, _)| *from != client);
+        if self.holding.remove(&client) && self.holding.is_empty() {
+            self.tell_unplayed();
+        }
         if let Some(mut left) = self.clients.remove(&client) {
             // Its fetches are not read any more (the waits clear that as
             // they go), and those already read give their room back.
@@ -4872,8 +4905,7 @@ impl Service {
                     None => {}
                     Some(Ok(song)) => {
                         let song = crate::timeline::Song::from_patch(&song);
-                        self.stage.player.sandbox.set_song(song);
-                        self.sounds_due = true;
+                        self.play_song(song);
                         self.tell_all("song reloaded");
                     }
                     Some(Err(problems)) => {
@@ -5072,6 +5104,11 @@ impl Service {
         }
         let program = compile(&self.patch, &self.specs)
             .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        if !self.holding.is_empty() {
+            self.owed = true;
+            self.broken = false;
+            return Ok(());
+        }
         // Its kinds are read, and compiled where they are new, while the
         // sound goes on.
         let looked = self.looker.look(&program, &self.library);
@@ -5104,7 +5141,67 @@ impl Service {
         crate::plugins::keep(&self.path, &self.patch, &self.library);
         self.want_midi();
         self.restock();
+        self.owed = false;
         Ok(())
+    }
+
+    /// `hold`: a client begins an edit of several lines. Each is checked as
+    /// it comes, and none is heard before the client's `go`.
+    fn hold(&mut self, client: u64) {
+        if self.holding.is_empty() {
+            self.held_since = Instant::now();
+        }
+        self.holding.insert(client);
+    }
+
+    /// `go`: a client's edit is whole, or the client is gone. Once nobody
+    /// else is in the middle of one the patch as it is now plays. Refused
+    /// when it cannot (a plugin that does not load): what played before
+    /// plays on, and any op that applies is taken, so that the client can
+    /// take its edit back.
+    fn go(&mut self, client: u64) -> Result<(), Vec<String>> {
+        match self.holding.remove(&client) && self.holding.is_empty() {
+            true => self.play_owed(),
+            false => Ok(()),
+        }
+    }
+
+    /// Play this song from now on, or from when the edit it is part of is whole.
+    fn play_song(&mut self, song: crate::timeline::Song) {
+        if !self.holding.is_empty() {
+            self.owed_song = Some(song);
+            return;
+        }
+        self.owed_song = None;
+        self.stage.player.sandbox.set_song(song);
+        self.sounds_due = true;
+    }
+
+    fn play_owed(&mut self) -> Result<(), Vec<String>> {
+        if let Some(song) = self.owed_song.take() {
+            self.play_song(song);
+        }
+        if !std::mem::take(&mut self.owed) {
+            return Ok(());
+        }
+        let played = self.rebuild();
+        self.broken = played.is_err();
+        played
+    }
+
+    /// A client that says no `go` does not hold the patch for good.
+    fn end_old_holds(&mut self) {
+        if !self.holding.is_empty() && self.held_since.elapsed() > HELD_AT_MOST {
+            self.holding.clear();
+            self.tell_unplayed();
+        }
+    }
+
+    /// Play what is owed when no client waits to hear whether it does.
+    fn tell_unplayed(&mut self) {
+        for problem in self.play_owed().err().unwrap_or_default() {
+            self.tell_all(&format!("problem {problem}"));
+        }
     }
 
     /// Give the running patch the bytes it names, and say once for each
@@ -5601,7 +5698,7 @@ impl Service {
             .count();
         let (said, sounding) = match &self.stage.sound {
             Some(sound) => (
-                sound.describe(),
+                format!("{} {}", sound.describe(), self.losses.describe()),
                 sound.sounding() || self.stage.sides.sounding(),
             ),
             None => ("audio off".to_string(), false),
@@ -5981,6 +6078,35 @@ impl Service {
         if started.is_err() {
             self.chosen = None;
         }
+    }
+
+    /// Count a card that went away and is back, as the sound itself or
+    /// PipeWire says. True when one did.
+    fn follow_losses(&mut self) -> bool {
+        // A card opened by its name is taken from PipeWire, which then has
+        // it no more though it plays: only the sound itself knows.
+        let sound = self.stage.sound.as_ref();
+        let named = sound
+            .and_then(|sound| sound.settings().device.as_deref())
+            .is_some_and(|device| device != "default");
+        let heard = self
+            .watch
+            .as_mut()
+            .is_some_and(|watch| watch.tell(&mut self.losses, !named));
+        let lost = sound.and_then(Sound::lost);
+        if named && lost.is_none() {
+            // One chosen while the default was away.
+            self.losses.back();
+        }
+        if lost.is_some() == self.card_away {
+            return heard;
+        }
+        self.card_away = lost.is_some();
+        match lost {
+            Some(card) => self.losses.lost(card),
+            None => self.losses.back(),
+        }
+        true
     }
 
     /// The device chosen for this service is there: play on it. When it
@@ -6396,6 +6522,11 @@ impl Service {
                 self.here(client, rest.trim(), at)
             }
             ["who"] => Ok(self.who(client)),
+            ["hold"] => {
+                self.hold(client);
+                Ok(Vec::new())
+            }
+            ["go"] => self.go(client).map(|()| Vec::new()),
             ["learn", node] => match self.stage.player.sandbox.plugins.plugin_of(node) {
                 Some(_) => {
                     self.learning.insert(node.to_string());
@@ -6528,7 +6659,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
+                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
         if let Some(found) = self.clients.get_mut(&client).filter(|_| edit) {
@@ -6697,14 +6828,14 @@ impl Service {
         // only the tracks the ops touched are worked out again.
         let playing = match (&changed.touched, unseen) {
             (Some((before, after)), false) => {
-                let mut playing = self.stage.player.sandbox.song().clone();
+                let owed = self.owed_song.take();
+                let mut playing = owed.unwrap_or_else(|| self.stage.player.sandbox.song().clone());
                 playing.update(&song, before, after);
                 playing
             }
             _ => crate::timeline::Song::from_patch(&song),
         };
-        self.stage.player.sandbox.set_song(playing);
-        self.sounds_due = true;
+        self.play_song(playing);
         if unseen {
             self.tell_all("song reloaded");
         }

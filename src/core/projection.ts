@@ -711,7 +711,7 @@ function projectNode(
 
 /** The whole store slice for a patch and its layout, without what is shown elsewhere ({@link backstage}). */
 export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice {
-    const hidden = backstage(model.patch);
+    const hidden = backstage(model.patch, model.layout);
     settle(model, overlay.auto, hidden);
     const nodes = new Map<string, GraphNode>();
     const driven = drivenByNode(model);
@@ -904,6 +904,16 @@ function clampToPort(kind: Kind | undefined, port: string, value: number): numbe
 }
 
 /**
+ * What a new node starts with where the kind's own start would be a shock in
+ * the middle of a song: a distortion raises what a synth plays by some 12 dB,
+ * and with this the sound stays about as loud as it was.
+ */
+const STARTS: Readonly<Record<string, ReadonlyArray<readonly [port: string, value: number]>>> = {
+    'audio.distortion': [['level', 0.3]],
+};
+export const startSets = (kind: string, sets?: ReadonlyMap<string, number>): ReadonlyMap<string, number> => new Map([...(STARTS[kind] ?? []), ...(sets ?? [])]);
+
+/**
  * Add a node of a kind where the pointer is: the node, then its place. With no
  * position the node gets no place, and is laid out under everything like any
  * node the layout does not know (`settle`).
@@ -919,7 +929,7 @@ export function addNodeLines(
     const id = freeId(model, kind, reserved);
     const spec = model.kinds.get(kind);
     const words = [
-        ...[...sets].map(([port, value]) => `${port}=${formatNumber(clampToPort(spec, port, value))}`),
+        ...[...startSets(kind, sets)].map(([port, value]) => `${port}=${formatNumber(clampToPort(spec, port, value))}`),
         ...[...texts].map(([port, text]) => `${port}=${quoteText(text)}`),
     ];
     return {
@@ -978,8 +988,10 @@ export function moveLines(model: CoreModel, overlay: CoreOverlay, positions: Rea
         const n = unkeptMode(model, id, modes);
         return n === undefined ? '' : ` key=${n}`;
     };
-    for (const id of model.patch.nodes.keys()) {
-        if (positions.has(id) || hasPlace(model, id)) continue;
+    // A transport that is not shown gets none: its place would say that the person put it there.
+    const hidden = backstage(model.patch, model.layout);
+    for (const [id, { kind }] of model.patch.nodes) {
+        if (positions.has(id) || hasPlace(model, id) || (kind === 'ctl.transport' && hidden.has(id))) continue;
         const at = positionOf(model, overlay, id);
         lines.push(`layout node ${id} place x=${round(at.x)} y=${round(at.y)}${key(id)}`);
     }

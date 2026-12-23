@@ -128,7 +128,13 @@ describe('music lines', () => {
         // Another line takes the place of the first, and off takes it away.
         const again = write('automate lp.cutoff 1=100 2=300', song).song;
         expect(again.tracks[1]!.automation).toMatchObject([{ points: [{ value: 100 }, { value: 300 }] }]);
-        expect(write('automate lp.cutoff off', again).song.tracks[1]!.automation).toBeUndefined();
+        const off = write('automate lp.cutoff off', again);
+        expect(off.song.tracks[1]!.automation).toBeUndefined();
+        // Its lane closes too, and no other that is open under the track.
+        expect(off.gone).toEqual([again.tracks[1]!.automation![0]!.id]);
+        const both = write('automate lp.cutoff 1=100 2=300\nautomate beat.gain 1=-60 3=0\nautomate beat.pan off', song);
+        expect([...both.lanes].map(([track]) => track)).toEqual(['low', 'beat']);
+        expect(both.gone).toHaveLength(3);
 
         expect(plan('automate lp.cutoff 1=200')).toEqual({ refused: expect.stringContaining('no track yet') });
         expect(plan('automate lp.cutoff 1=9000', song)).toEqual({ refused: 'lp.cutoff cannot be moved' });
@@ -164,6 +170,7 @@ describe('music lines', () => {
         const { song } = write('track beat -> drums');
         const named = (line: string, title: string) => splitMusic(line, { ...song, tracks: [{ ...song.tracks[0]!, id: 't', ref: 'synth', name: 'Synth' }] }, () => title);
         expect(named('name t Lead', 'Synth')).toEqual({ ops: [{ op: 'name', track: 't', name: 'Lead' }], rest: '' });
+        expect(named('name t Lead # sings on top', 'Synth')).toEqual({ ops: [{ op: 'name', track: 't', name: 'Lead' }], rest: '' });
         expect(named('name synth Moon light', 'Synth')).toEqual({ ops: [{ op: 'name', track: 't', name: 'Moon light' }], rest: 'name synth Moon light' });
         expect(named('name synth Moon light', 'Bell')).toEqual({ ops: [], rest: 'name synth Moon light' });
         expect(named('name t', 'Synth')).toEqual({ ops: [], rest: 'name t' });

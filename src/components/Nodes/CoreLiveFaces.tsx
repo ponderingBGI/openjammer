@@ -32,8 +32,8 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
-import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, isBlobConstant, type MicTrack } from '../../core/nodeKeys';
-import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, type SampleLoad } from '../../core/coreSamples';
+import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, type MicTrack } from '../../core/nodeKeys';
+import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../core/coreSamples';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
@@ -453,17 +453,14 @@ function SamplePanel({ node }: { node: GraphNode }) {
         void loadSample(binding, node.id, file, setLoad);
     };
     const drop = (event: DragEvent) => {
+        setOver(false);
+        const sound = soundLetGo(event.dataTransfer);
+        if (!sound) return;
         event.preventDefault();
         event.stopPropagation();
-        setOver(false);
-        // A row of the library: the input names its bytes, which are beside the patch already.
-        const constant = event.dataTransfer.getData(BLOB_DRAG_TYPE);
-        if (constant && binding) {
-            // A row that loads clears what a file that did not load left said.
-            if (isBlobConstant(constant)) void binding.setInput(node.id, 'sample', constant, 'Load sample').then((ok) => ok && setLoad(null));
-            return;
-        }
-        take(event.dataTransfer.files[0]);
+        if ('file' in sound) return take(sound.file);
+        // A row of the library: the input names its bytes, which are beside the patch already. One that loads clears what a file that did not load left said.
+        void binding?.setInput(node.id, 'sample', sound.constant, 'Load sample').then((ok) => ok && setLoad(null));
     };
     const shown = ref && peaks?.hash === ref.hash ? peaks : null;
     const problem = load?.stage === 'refused' ? load.reason : null;

@@ -2051,6 +2051,18 @@ const RISES: [u64; 3] = [100, 2_000, 15_000];
 const WELL: Duration = Duration::from_secs(60);
 
 impl Hosts {
+    /// A node goes on under another name, as the plugin it is.
+    pub fn rename(&mut self, from: &str, to: &str) {
+        if let Some(node) = self.nodes.remove(from) {
+            self.nodes.insert(to.to_string(), node);
+        }
+        for (node, _) in &mut self.latencies {
+            if node == from {
+                *node = to.to_string();
+            }
+        }
+    }
+
     /// No plugins yet, for blocks of up to `max_block` frames.
     pub fn new(max_block: usize) -> Hosts {
         let deadline = millis_from_env("OJ_PLUGIN_DEADLINE_MS").unwrap_or(Duration::from_millis(2));

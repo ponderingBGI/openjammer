@@ -3,7 +3,7 @@ import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipb
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
 import { deleteRange, duplicateClips, pasteCutBuffer, splitAt, splitRange } from './ops';
 import { buildTempoMap, sampleToTick } from './tempoMap';
-import { timebase } from './time';
+import { arrangementLengthTicks, timebase } from './time';
 import type { ArrangementClip, ArrangementTrack } from './types';
 import type { Verb } from './verbs';
 
@@ -112,11 +112,26 @@ export function splitSelectedRange(): boolean {
     return true;
 }
 
+/**
+ * L: loop what is chosen, a stretch of time or clips, and with nothing chosen the
+ * whole song. Said again for the same stretch it turns the loop off, and on.
+ */
 export function loopFromSelection(): boolean {
     const store = useArrangementStore.getState();
-    const range = useEditingContextStore.getState().viewports.arrangement.selection.timeRange;
-    if (!store.arrangement || !range) return false;
-    store.apply([{ kind: 'setLoopRange', location: { id: store.mintId('location'), name: 'Loop', kind: 'loop', startTick: range.fromTick, endTick: range.toTick } }]);
+    const { arrangement } = store;
+    if (!arrangement) return false;
+    const { timeRange, clipIds } = useEditingContextStore.getState().viewports.arrangement.selection;
+    const chosen = arrangement.tracks.flatMap((track) => track.clips).filter((clip) => clip.id && clipIds.includes(clip.id));
+    const loop = arrangement.locations?.find((location) => location.kind === 'loop');
+    const range = timeRange ? [timeRange.fromTick, timeRange.toTick]
+        : chosen.length ? [Math.min(...chosen.map((clip) => clip.startTick)), Math.max(...chosen.map((clip) => clip.startTick + clip.lengthTick))]
+            : loop ? null : [0, arrangementLengthTicks(arrangement)];
+    if (loop && (!range || (range[0] === loop.startTick && range[1] === loop.endTick))) {
+        store.setLoopEnabled(!store.loopEnabled);
+        return true;
+    }
+    store.apply([{ kind: 'setLoopRange', location: { id: loop?.id ?? store.mintId('location'), name: loop?.name ?? 'Loop', kind: 'loop', startTick: range![0]!, endTick: range![1]! } }]);
+    useArrangementStore.getState().setLoopEnabled(true);
     return true;
 }
 

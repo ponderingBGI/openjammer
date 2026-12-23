@@ -1,5 +1,7 @@
 /** The person's voice, from the moment they start until they stop: the microphone is open only in between. */
 
+import { isTauri } from '../tauri';
+
 const RATE = 16_000;
 /** People let go of the key on the last sound of the last word. */
 const TAIL_MS = 180;
@@ -35,9 +37,19 @@ export function whyNoMicrophone(error: unknown): string {
     return name === 'NotReadableError' ? 'Another program holds the microphone.' : 'No microphone found.';
 }
 
+/**
+ * Whether the music can be taken out of what the microphone hears. Only
+ * Chromium does it by itself, for the sound of its own page. Elsewhere the
+ * system does it for a call, and turns down everything else that plays (WebKit
+ * bug 177276): the music goes on as it is, and the recogniser hears a voice
+ * that is as loud as the music.
+ */
+const takesOutMusic = () => 'userAgentData' in navigator && !isTauri();
+
 export async function listen(): Promise<Listening> {
+    const clean = takesOutMusic();
     // Where a page may not have one at all, there is no `mediaDevices`.
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: clean, noiseSuppression: clean, autoGainControl: clean } });
     const context = new AudioContext();
     const meter = context.createAnalyser();
     meter.fftSize = 1024;
@@ -68,8 +80,9 @@ export async function listen(): Promise<Listening> {
             close();
             const recorded = await new Blob(parts, { type: recorder.mimeType }).arrayBuffer();
             if (!recorded.byteLength) return null;
-            // Decoding in a context of this rate brings it to 16 kHz; one channel is all a microphone has to say.
-            const sound = (await new OfflineAudioContext(1, RATE, RATE).decodeAudioData(recorded)).getChannelData(0);
+            // Decoding in a context of this rate brings it to 16 kHz. An interface may have the microphone in any of its inputs.
+            const decoded = await new OfflineAudioContext(1, RATE, RATE).decodeAudioData(recorded);
+            const sound = Array.from({ length: decoded.numberOfChannels }, (_, channel) => decoded.getChannelData(channel)).reduce((best, one) => (loudest(one) > loudest(best) ? one : best));
             return sound.length < LEAST_S * RATE || loudest(sound) < QUIET ? null : new Float32Array(sound);
         },
         cancel: () => {
