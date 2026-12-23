@@ -8,8 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
-import { useLibraryStore } from '../../store/libraryStore';
-import { recordLibraryEdit } from '../../store/libraryVerbs';
+import { oneSound, tag, tags } from '../../test/librarySound';
 import { closePatch, openPatch, settled, shown, type OpenPatch } from './corePatch';
 
 const store = () => useGraphStore.getState();
@@ -149,9 +148,7 @@ describe('a cable', () => {
 });
 
 describe('the library, which shares the history', () => {
-    const tags = () => useLibraryStore.getState().allTags;
-    const tag = (...all: string[]) => recordLibraryEdit('Tag', () => useLibraryStore.setState({ allTags: all }));
-    afterEach(() => useLibraryStore.setState({ allTags: [] }));
+    beforeEach(oneSound);
 
     it('is undone in its turn between two edits of the patch', async () => {
         store().updateNodeData('out', { volume: 0.5 });

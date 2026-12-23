@@ -88,7 +88,7 @@ export const HINTS = {
     cropWired: { hint: 'Wired', explain: 'A wire sets this edge. Unwire it to drag it.' },
     samplerEmpty: { hint: 'Choose or drop', explain: 'Choose a file, or drop a file, a take or a library sample here.' },
     samplerMissing: { hint: 'Not on this computer', explain: 'Its bytes are not here: drop the file or choose it.' },
-    samplerNoSamples: { hint: 'No samples yet', explain: 'Add samples in View > Library, or drop a file on the sampler.' },
+    samplerNoSamples: { hint: 'No samples yet', explain: 'Add sounds in View > Library, or drop a file on the sampler.' },
     inputRoute: { hint: 'Engine input', explain: 'The one input the engine hears, for the whole patch.' },
     inputLatency: { hint: 'Input delay' },
     speakerRoute: { hint: 'Plays on', explain: 'Main follows the Audio settings. Another output plays this node alone, on this computer only.' },
@@ -107,7 +107,9 @@ export const HINTS = {
     loopUndo: { hint: 'Take the last layer away' },
     loopClear: { hint: 'Hold to clear', explain: 'Every layer goes, and nothing brings them back.' },
     recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
-    libraryShared: { hint: 'Shared', explain: 'Its audio is in the shared folder of every project.' },
+    librarySound: { hint: 'Hear it', explain: 'Press it, or walk with the arrows. Enter or a drag puts it to use; double-click its name to change it, and #word there tags it.' },
+    libraryMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
+    libraryEmpty: { hint: 'Drop sounds', explain: 'Drop sound files or a folder here, or press +.' },
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────
     setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },

@@ -30,6 +30,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { SongStart } from './webSongStart';
 import { songBeingRead } from '../coreSong';
 import { songEditsSent } from '../coreSongQueue';
+import { setPageSound } from '../audition';
 import { setRenderSource } from './webRender';
 import { engineKinds, soundDecoder } from './webDecode';
 import { WebPictures } from './webPictures';
@@ -310,6 +311,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         },
         bytes: (hash) => desk.bytes(hash),
     });
+    setPageSound({ context, bytes: (hash) => desk.bytes(hash) });
     // Once the project as it opened is a version, a sound no version, the patch nor the library names is let go.
     void keeper
         ?.opened(project.firstSummary)
@@ -334,6 +336,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             unlisten();
             endEngine('the engine in this page was closed');
             setRenderSource(null);
+            setPageSound(null);
             decoder.close();
             pictures.close();
             node.disconnect();

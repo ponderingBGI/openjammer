@@ -1,30 +1,28 @@
 /**
- * The library on the core: the samples a served project keeps (`blobs`), with
- * the tags, pins, names and trash the person gives them kept where the old
- * library kept them, in `libraryStore` and its own storage.
+ * The library on the core: the sounds a served project keeps (`blobs`), with
+ * the tags, names and trash the person gives them kept in `libraryStore`.
  *
  * - **What is in it is the engine's.** `blobs` lists every blob the patch or
  *   its song names, wherever its bytes lie, and every file beside the patch:
  *   what was loaded, recorded or added. Each becomes a `LibraryItem` of the
  *   library {@link CORE_LIBRARY_ID}, whose id is `core:<hash>`. The engine
  *   owns the list; nothing here invents a row.
- * - **What a person says of it is the page's.** Tags, pinned tags, a name and
+ * - **What a person says of it is the page's.** Tags, a name and
  *   the trash live on those items, so they follow the bytes (the hash) from
- *   project to project, and are undone with `recordLibraryEdit` as on the old
- *   card. Syncing the list is a fact about the engine, never an undo step.
+ *   project to project, and are undone with `recordLibraryEdit`. Syncing the list is a fact about the engine, never an undo step.
  * - **Adding** a file keeps its bytes beside the patch with `keep` (a sound the
  *   kinds cannot read is made a WAV first, as a load on a node does); **using**
- *   one sets a `bytes` input to its constant, one step of undo; **dropping** one
- *   on the canvas adds an `audio.sample` that plays it, one step of undo.
+ *   one is `placeSound` (`dropFiles.ts`), one step of undo.
  */
 
-import { useLibraryStore, type LibraryItem } from '../store/libraryStore';
+import { nodeName } from '../engine/registry';
+import { useGraphStore } from '../store/graphStore';
+import { TRASH, useLibraryStore, type LibraryItem } from '../store/libraryStore';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, sha256Hex, type StoredBlob } from './coreLive';
-import { asWav, shapeOf, SOUND_FILE, type Shape } from './coreSamples';
-import { scopeOf, splitStoreId } from './coreGroups';
-import { isBlobConstant } from './nodeKeys';
+import { asWav, SOUND_FILE } from './coreSamples';
+import { splitRef } from './protocol';
 
 /** The library the core's blobs are items of, in `libraryStore`. */
 export const CORE_LIBRARY_ID = 'core-blobs';
@@ -43,8 +41,8 @@ export interface CoreLibraryRow {
     blob: StoredBlob;
 }
 
-/** A name for a blob nothing names: its hash, cut short. */
-const unnamed = (hash: string) => `blob ${hash.slice(0, 12)}…`;
+/** A name for a sound nothing names. */
+const unnamed = (hash: string) => `Sound ${hash.slice(0, 4)}`;
 
 /**
  * Bring the library's items up to what the engine listed: an item for each
@@ -92,15 +90,48 @@ export function syncCoreLibrary(list: readonly StoredBlob[], now = Date.now()): 
     if (changed) useLibraryStore.setState({ items });
 }
 
+/** What a sound is called on the shelf: its name, without the ending of its file. */
+export const shownName = (item: LibraryItem): string => item.fileName.replace(SOUND_FILE, '');
+
+/** The tags a person gave a sound. */
+export const tagsOf = (item: LibraryItem): string[] => item.tags.filter((tag) => tag !== TRASH);
+
+/** A tag as it is typed: one word. */
+const typed = (tag: string) => `#${tag.trim().replace(/\s+/g, '-')}`;
+
+/** A sound's name and tags as they are typed in one field: `Kick 808 #drums #dark`. */
+export const wordsOf = (item: LibraryItem): string => [shownName(item), ...tagsOf(item).map(typed)].join(' ');
+
 /**
- * Give an item of the core library a name of the person's own, shown in the
- * library; the patch's name for it stays as it is. An empty name gives back the patch's.
+ * Call a sound what was typed: every `#word` is a tag, the rest its name. Only
+ * the library shows it; the patch's name for it stays as it is. No name gives
+ * back the patch's.
  */
-export function renameCoreItem(id: string, name: string): void {
-    const item = useLibraryStore.getState().items[id];
+export function callSound(id: string, words: string): void {
+    const { items, updateItem } = useLibraryStore.getState();
+    const item = items[id];
     const hash = hashOfItem(id);
     if (!item || !hash) return;
-    useLibraryStore.getState().updateItem(id, { fileName: name.trim() || item.relativePath || unnamed(hash) });
+    const had = tagsOf(item);
+    const tags = [...words.matchAll(/(?:^|\s)#([^\s#]+)/g)].map(([, word]) => had.find((tag) => typed(tag) === `#${word}`) ?? word!).filter((tag) => tag !== TRASH);
+    const name = words.replace(/(^|\s)#[^\s#]*/g, ' ').trim().replace(/\s+/g, ' ');
+    updateItem(id, {
+        fileName: name === shownName(item) ? item.fileName : name || item.relativePath || unnamed(hash),
+        tags: [...new Set(tags), ...item.tags.filter((tag) => tag === TRASH)],
+    });
+}
+
+/** What the file of a blob is called: as the patch says, else as it was when it was added. Empty when nobody said. */
+export const fileOf = (blob: StoredBlob): string => blob.name || useLibraryStore.getState().items[itemIdOf(blob.hash)]?.relativePath || '';
+
+/** Whether the patch or its song plays a sound. */
+export const inUse = (blob: StoredBlob): boolean => blob.readers.length > 0 || blob.name !== '';
+
+/** Where a sound is in use, in words: the cards that play it, or the song. */
+export function placesOf(blob: StoredBlob): string {
+    const { nodes } = useGraphStore.getState();
+    const cards = new Set(blob.readers.map((reader) => nodes.get(splitRef(reader)[0])).flatMap((node) => (node ? [nodeName(node)] : [])));
+    return cards.size ? `On ${[...cards].join(', ')}` : 'In the song';
 }
 
 /** Whether a row matches a search: its name or any of its tags holds the words, case aside. */
@@ -113,8 +144,8 @@ function matchesSearch(row: CoreLibraryRow, query: string): boolean {
 
 /**
  * The rows to show: the engine's list joined with the items, filtered by the
- * search and the tag (`trash` shows the trash and only the trash), sorted by
- * name. Missing ones first, since they want a hand.
+ * search and the tag, sorted by name. What was taken off the shelf is left out,
+ * unless this project plays it. Missing ones come first, since they want a hand.
  */
 export function libraryRows(
     list: readonly StoredBlob[],
@@ -125,28 +156,20 @@ export function libraryRows(
     const rows: CoreLibraryRow[] = [];
     for (const blob of list) {
         const item = items[itemIdOf(blob.hash)];
-        if (!item) continue;
-        const trashed = item.tags.includes('trash');
-        if (tag === 'trash' ? !trashed : trashed) continue;
-        if (tag && tag !== 'trash' && !item.tags.includes(tag)) continue;
+        if (!item || (item.tags.includes(TRASH) && !inUse(blob))) continue;
+        if (tag && !item.tags.includes(tag)) continue;
         const row = { item, blob };
         if (matchesSearch(row, query)) rows.push(row);
     }
     const missing = (row: CoreLibraryRow) => (row.blob.where === 'missing' ? 0 : 1);
-    return rows.sort((a, b) => missing(a) - missing(b) || a.item.fileName.localeCompare(b.item.fileName));
+    return rows.sort((a, b) => missing(a) - missing(b) || a.item.fileName.localeCompare(b.item.fileName, undefined, { numeric: true }));
 }
 
 /** The constant an input is set to for a row: `blob:<hash>:<name>`. */
 export function constantOf(row: Pick<CoreLibraryRow, 'blob' | 'item'>): string {
-    const name = blobName(row.blob.name || row.item.fileName || 'sample.wav');
-    return `blob:${row.blob.hash}${name ? `:${name}` : ''}`;
+    // Every sound that is kept is a WAV, whatever its file was and whatever a person calls it.
+    return `blob:${row.blob.hash}:${blobName(shownName(row.item))}.wav`;
 }
-
-/** The shapes of what was added on this page, for rows whose bytes the engine does not hand out. */
-const addedShapes = new Map<string, Shape>();
-
-/** The shape of a blob added on this page, if it was. */
-export const addedShape = (hash: string): Shape | undefined => addedShapes.get(hash);
 
 /** What became of one file added to the library. */
 type AddResult = { file: string; hash: string } | { file: string; why: string };
@@ -184,16 +207,20 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
             results.push({ file: file.name, why: answer.reasons.join('; ') || 'the engine did not keep it' });
             continue;
         }
-        addedShapes.set(hash, shapeOf(made.wav));
         // The name and the length are the page's to keep: nothing in the patch names it yet.
         const id = itemIdOf(hash);
         syncCoreLibrary([{ hash, size: made.bytes.length, where: 'here', name: made.name, readers: [] }]);
-        if (useLibraryStore.getState().items[id]) {
+        const item = useLibraryStore.getState().items[id];
+        if (item) {
             useLibraryStore.getState().updateItem(id, {
+                // As the file is written, not as a patch writes it; a name a person gave it stays.
+                fileName: item.fileName === item.relativePath ? file.name : item.fileName,
                 duration: made.wav.rate > 0 ? made.wav.frames / made.wav.rate : 0,
                 sampleRate: made.wav.rate,
                 channels: made.wav.channels,
             });
+            // It was taken off the shelf once, and is brought again.
+            useLibraryStore.getState().restoreItem(id);
         }
         results.push({ file: file.name, hash });
     }
@@ -203,24 +230,4 @@ export async function addToLibrary(session: CoreSession, files: readonly File[],
 /** Set a `bytes` input of a node to a row's bytes, one step of undo. */
 export function loadOnNode(binding: CoreGraphBinding, nodeId: string, port: string, row: Pick<CoreLibraryRow, 'blob' | 'item'>): Promise<boolean> {
     return binding.setInput(nodeId, port, constantOf(row), `Load ${row.item.fileName}`);
-}
-
-/** The first `bytes` input of a node that a sample fits, by its kind (`sample`, a zone, an impulse). */
-export function sampleInputOf(binding: CoreGraphBinding, nodeId: string): string | null {
-    // A node inside a group (`g/sample`) is looked up at its own level.
-    const { holder, local } = splitStoreId(nodeId);
-    const node = scopeOf(binding.model(), binding.session.insides, holder)?.model.patch.nodes.get(local);
-    const kind = node ? binding.session.kinds.get(node.kind) : undefined;
-    const port = kind?.in.find((p) => p.flow === 'value' && p.type === 'bytes' && p.name !== 'state');
-    return port?.name ?? null;
-}
-
-/**
- * Drop a row on the canvas: a new `audio.sample` that plays it, where it was
- * let go, at the level the canvas shows (inside a group too), as one step of
- * undo. Resolves to its store id, or null when refused.
- */
-export async function dropOnCanvas(binding: CoreGraphBinding, constant: string, at: { x: number; y: number }): Promise<string | null> {
-    if (!isBlobConstant(constant)) return null;
-    return binding.addKind('audio.sample', at, new Map(), new Map([['sample', constant]]));
 }

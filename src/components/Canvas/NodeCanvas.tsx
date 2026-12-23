@@ -47,6 +47,7 @@ import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
 /** A take dragged out of a Picture card (`core/corePhotos.ts`, where it is made). */
 const TAKE_DRAG_TYPE = 'application/x-oj-take';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 
 /**
@@ -518,16 +519,15 @@ export function NodeCanvas() {
 
     // Handle what is dropped on the canvas
     const handleDrop = useCallback(async (e: React.DragEvent) => {
-        // A sample from the library becomes an `audio.sample` that plays it.
+        // A sound of the library goes into the card it is let go on, or becomes one.
         const blob = e.dataTransfer.getData(BLOB_DRAG_TYPE);
         if (blob) {
             e.preventDefault();
             const binding = useCoreRuntime.getState().binding;
-            const drop = coreParts()?.dropOnCanvas;
-            if (!binding || !drop) return;
+            if (!binding) return;
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 120, y: e.clientY - 20 });
-            const id = await drop(binding, blob, at);
-            if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+            const card = (e.target as Element).closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
+            void coreParts()?.placeSound(binding, blob, at, useCanvasNavigationStore.getState().currentViewNodeId, card);
             return;
         }
         // A take dragged out of a Picture card becomes a Photo node that starts from it.
@@ -590,6 +590,8 @@ export function NodeCanvas() {
         function handleKeyDown(e: KeyboardEvent, actionId?: string) {
             // ESC Key - Unified escape behavior (works in all modes)
             if (actionId === 'canvas.escape') {
+                // A menu that was open closed with this key: nothing else does.
+                const taken = e.defaultPrevented;
                 e.preventDefault();
 
                 // Priority 1: Cancel box selection
@@ -627,7 +629,8 @@ export function NodeCanvas() {
                     return;
                 }
 
-                // At root with nothing to escape - silently do nothing
+                // Priority 5: the library, if it is open
+                if (!taken) useCoreLibraryPanel.getState().close();
                 return;
             }
 
