@@ -1,6 +1,6 @@
 [package]
 name = "oj-hosting"
-description = "Hosts third-party plugins: scans for CLAP (and, with JUCE, VST3 and AU) plugins, loads them and runs them. Native only. `oj-plughost` runs it in its own process for the engine; the old app reaches it through `crates/ojhost`. The default build is a scaffold that finds and loads nothing; `clap-host` (clack, pure Rust) and `juce` (bundled C++ JUCE 8 through CMake) are the real backends."
+description = "Hosts third-party plugins: scans for CLAP (and, with JUCE, VST3 and AU) plugins, loads them and runs them. Native only. `oj-plughost` runs it in its own process for the engine. The default build is a scaffold that finds and loads nothing; `clap-host` (clack, pure Rust) and `juce` (bundled C++ JUCE 8 through CMake) are the real backends."
 edition.workspace = true
 version.workspace = true
 license.workspace = true

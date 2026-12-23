@@ -314,11 +314,9 @@ export interface InstrumentNodeData extends NodeData {
 }
 
 /**
- * Audio effect kinds an EffectNode can apply. Each lowers to a REAL ojcore DSP
- * primitive (see {@link EFFECT_KIND_BY_TYPE} in the emitter): distortion ->
- * Waveshaper, filter -> Biquad, reverb -> Convolution, delay -> Delay. The old
- * `pitch` option was removed — no pitch-shift primitive exists, so it was a dead
- * menu entry that silently no-op'd (honesty over a fictional control).
+ * Audio effect kinds an EffectNode can apply. Each is a kind of the core:
+ * `audio.distortion`, `audio.filter`, `audio.reverb`, `audio.delay`
+ * (`FACE_TABLE` in `core/faces.ts`).
  */
 export type EffectType = 'distortion' | 'filter' | 'reverb' | 'delay';
 

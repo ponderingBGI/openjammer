@@ -3,7 +3,7 @@
 //   doctor                      run the full check set
 //   doctor --check <id>         run exactly one check
 //   doctor --from-files <a> <b> route a staged-file set to the affected check subset
-//   doctor --fix                pass --fix to checks that support it (version-sync, docs-accuracy)
+//   doctor --fix                pass --fix to checks that support it (version-sync)
 //   doctor --json               machine-readable report
 //
 // Each check is a module exposing { id, name, run(opts) }. The registry is the
@@ -17,7 +17,6 @@ import { stagedFiles } from './lib/git';
 import * as versionSync from './checks/version-sync';
 import * as credentials from './checks/credentials';
 import * as coiHeaders from './checks/coi-headers';
-import * as docsAccuracy from './checks/docs-accuracy';
 import * as toolchain from './checks/toolchain';
 import * as nativeReadiness from './checks/native-readiness';
 import * as nodeRegistry from './checks/node-registry';
@@ -39,7 +38,6 @@ export const REGISTRY: CheckModule[] = [
   versionSync,
   credentials,
   coiHeaders,
-  docsAccuracy,
   toolchain,
   nativeReadiness,
   nodeRegistry,
@@ -86,14 +84,8 @@ export function checksForFiles(paths: string[]): string[] {
       ids.add('coi-headers');
     }
 
-    // docs/creating-nodes.md or src/engine or src/components/Nodes
-    //   -> docs-accuracy + node-registry
-    if (
-      p === 'docs/creating-nodes.md' ||
-      p.startsWith('src/engine/') ||
-      p.startsWith('src/components/Nodes/')
-    ) {
-      ids.add('docs-accuracy');
+    // src/engine or src/components/Nodes -> node-registry
+    if (p.startsWith('src/engine/') || p.startsWith('src/components/Nodes/')) {
       ids.add('node-registry');
     }
 

@@ -10,8 +10,7 @@
  * This is the seam the repo-wide `console.*` sweep (the L4 logging design)
  * lands onto, routing call sites through this facade instead of raw `console.*`.
  *
- * Severity is the SAME `ojproto::Severity` taxonomy the engine uses (no second
- * level vocabulary): "Trace" | "Debug" | "Info" | "Warn" | "Error". The helpers
+ * Severity is one of "Trace" | "Debug" | "Info" | "Warn" | "Error". The helpers
  * below (`logDebug`/`logInfo`/`logWarn`/`logError`) and the `logger(scope)`
  * factory are thin sugar over the one {@link log} entry point.
  */
@@ -52,7 +51,7 @@ const ORIGINAL_CONSOLE: Record<'debug' | 'info' | 'warn' | 'error', (...a: unkno
  * Append a structured entry to the DevLog store AND forward to the matching
  * `console.*`. The single low-level entry point; everything else is sugar.
  *
- * @param level   ojproto severity ("Trace" | "Debug" | "Info" | "Warn" | "Error")
+ * @param level   severity ("Trace" | "Debug" | "Info" | "Warn" | "Error")
  * @param scope   short subsystem tag, e.g. "audio", "midi", "collab"
  * @param message human-readable message
  * @param fields  optional structured key/values (shown expanded in the panel)
@@ -123,7 +122,7 @@ export function logger(scope: string): ScopedLogger {
 // Console capture — make EVERY console.* line show up in the DevLog
 // ============================================================================
 
-/** Map a captured console method onto an ojproto {@link Severity}. */
+/** Map a captured console method onto a {@link Severity}. */
 const CAPTURE_LEVEL: Record<'log' | 'debug' | 'info' | 'warn' | 'error', Severity> = {
     log: 'Info',
     debug: 'Debug',

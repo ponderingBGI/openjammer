@@ -29,7 +29,7 @@
 //! return a typed `notConfigured: true` result rather than pulling in those heavy
 //! deps. Their SIGNATURES are real so the frontend compiles + tests with mocks,
 //! and the pure logic above is the part that ships green today. See
-//! `docs/agent-tools.md` § "Founder-gated next steps" for what remains.
+//! `docs/agent-tools.md` § "Who pays" for what remains.
 
 use serde::{Deserialize, Serialize};
 

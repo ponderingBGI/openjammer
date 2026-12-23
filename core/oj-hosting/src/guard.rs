@@ -1,13 +1,11 @@
 //! The guard on a plugin's output: the last point at which foreign samples
 //! can be checked before anything else reads them.
 //!
-//! The same rule as the old engine's `ojcore::sanitize`, kept here so that
-//! hosting needs no engine: a `NaN` or an infinity is garbage and is reported,
+//! A `NaN` or an infinity is garbage and is reported,
 //! while a denormal and a sample past the headroom are housekeeping on healthy
 //! audio and are not.
 
-/// Below this a sample is a denormal and is flushed to zero (the old engine's
-/// `ojcore_dsp::guards::DENORMAL_FLOOR`).
+/// Below this a sample is a denormal and is flushed to zero.
 pub const DENORMAL_FLOOR: f32 = 1.0e-30;
 
 /// A sample is clamped to plus or minus this.

@@ -1414,8 +1414,7 @@ impl Drop for Null {
 
 /// Sound cards through `cpal`. The choice of a config, the classing of
 /// errors that mean the device is gone and the watch on the default device
-/// are taken from the app's native host (`crates/ojcore-native`), without
-/// its engine.
+/// are taken from the app's old native host.
 #[cfg(feature = "cpal")]
 pub(crate) mod card {
     use super::{Feed, Format, Settings, Sink};
@@ -1441,7 +1440,7 @@ pub(crate) mod card {
     }
 
     /// Which device is the default output, cheaply compared: its id, rate
-    /// and channels (`DeviceIdentity` in `ojcore-native`).
+    /// and channels.
     #[derive(PartialEq, Eq)]
     struct Identity(String, u32, u16);
 

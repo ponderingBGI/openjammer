@@ -35,7 +35,7 @@ import type { PrimitiveKind } from '../core/wire';
  */
 export type { PrimitiveKind };
 
-/** How a node's audio is computed (selects the executor backend). Frozen v1. */
+/** How a node's audio is computed (as the old engine told them apart). */
 export type DspKind = 'builtin' | 'faust' | 'wasm' | 'none';
 
 /**
@@ -64,7 +64,7 @@ export interface ParamDecl {
 }
 
 /** Declares a node's port topology (audio + control, in + out) + per-audio-port
- * channel counts (1=mono, 2=stereo; default 1). See docs/CHANNELS.md. */
+ * channel counts (1=mono, 2=stereo; default 1). */
 export interface PortDecl {
     audio_in: number;
     audio_out: number;
@@ -99,7 +99,6 @@ export type Permission = 'fs' | 'net' | 'native';
 /**
  * The additive ABI / capability-negotiation block (docs/STABILITY.md §4). OPTIONAL
  * and strictly additive — absent = a pre-`abi` plugin targeting the base contract.
- * Mirrors `ojcore::Abi` + the v1 JSON Schema.
  */
 export interface Abi {
     contract: ContractVersion;
@@ -119,7 +118,7 @@ export interface PluginManifest {
     ports: PortDecl;
     /**
      * The additive ABI / capability-negotiation block (docs/STABILITY.md §4).
-     * Omitted for pre-`abi` plugins (the common built-in case) — matches Rust `None`.
+     * Omitted for pre-`abi` plugins (the common built-in case).
      */
     abi?: Abi;
 }
@@ -172,7 +171,7 @@ const KIND_BY_TYPE: Partial<Record<NodeType, PrimitiveKind>> = {
  * {@link paramsFromData}); `id` MUST equal the kernel's param id.
  */
 const PARAMS_BY_TYPE: Partial<Record<NodeType, ParamDecl[]>> = {
-    // builtin.looper — ojcore `looper_param` ids: LOOP_SECS=0, WET=1, DRY=2.
+    // builtin.looper, the old engine's ids: LOOP_SECS=0, WET=1, DRY=2.
     // LOOP_SECS reads `node.data.duration` (<= 0 => free-run; clamped to 60 s in
     // the kernel). WET/DRY have no node.data key yet, so they hold their defaults
     // (audible loop + live monitor) instead of being clobbered to 0.
@@ -181,17 +180,17 @@ const PARAMS_BY_TYPE: Partial<Record<NodeType, ParamDecl[]>> = {
         { id: 1, name: 'wet', min: 0, max: 1, default: 1 },
         { id: 2, name: 'dry', min: 0, max: 1, default: 1 },
     ],
-    // builtin.speaker (master sink) — ojcore master_param ids: VOLUME=0, MUTE=1.
+    // builtin.speaker (master sink), the old engine's ids: VOLUME=0, MUTE=1.
     // Declared explicitly so MUTE (a boolean in node.data) is BAKED into the IR and
     // re-applied to the engine on project load (PERSIST-1) — otherwise a project
     // saved muted reloads at FULL VOLUME (stage-critical). VOLUME reads
     // node.data.volume; MUTE reads node.data.isMuted (bool coerced to 0/1 by
-    // paramsFromData). Mirrors crates/ojcore/src/structural.rs master_param.
+    // paramsFromData).
     speaker: [
         { id: 0, name: 'volume', min: 0, max: 1, default: 1 },
         { id: 1, name: 'isMuted', min: 0, max: 1, default: 0 },
     ],
-    // builtin.multiply — ojcore multiply_param FACTOR id 0 (the on-node number).
+    // builtin.multiply, the old engine's FACTOR id 0 (the on-node number).
     // Declared explicitly so the seam carries the kernel's param id rather than a
     // field-order auto-derivation. `paramsFromData` CLAMPS the live value to
     // [min,max] at emit: floored at 0 (a negative multiplier is meaningless once
@@ -200,12 +199,12 @@ const PARAMS_BY_TYPE: Partial<Record<NodeType, ParamDecl[]>> = {
     // injected by the emitter (a disconnected input can't be detected in the
     // kernel), see `emit.ts`.
     multiplier: [{ id: 0, name: 'factor', min: 0, max: 1_000_000, default: 1 }],
-    // builtin.pan — ojcore pan_param PAN id 0, range [-1, 1] (−1 L, 0 centre, +1 R).
+    // builtin.pan, the old engine's PAN id 0, range [-1, 1] (−1 L, 0 centre, +1 R).
     // Declared explicitly because pan is a SIGNED range the conservative auto-
     // derivation (`rangeFor(0)` => [0,1]) cannot express; AutoParamPanel renders it.
     // `paramsFromData` reads node.data.pan and clamps to [-1, 1].
     pan: [{ id: 0, name: 'pan', min: -1, max: 1, default: 0 }],
-    // builtin.width — ojcore width_param WIDTH id 0, range [0, 2] (0 = mono, 1 = unity,
+    // builtin.width, the old engine's WIDTH id 0, range [0, 2] (0 = mono, 1 = unity,
     // 2 = wide). Explicit because the conservative auto-derivation (rangeFor(1) => [0,1])
     // cannot express the >1 widen range. `paramsFromData` reads node.data.width.
     width: [{ id: 0, name: 'width', min: 0, max: 2, default: 1 }],
@@ -214,15 +213,14 @@ const PARAMS_BY_TYPE: Partial<Record<NodeType, ParamDecl[]>> = {
 /**
  * EffectNode lowering (SEAM-4 for the effect node). The `effect` node carries an
  * `effectType` discriminator + a `data.params.*` bag in the visual model; here we
- * map each chosen effect to the REAL ojcore primitive it lowers to AND the exact
+ * map each chosen effect to the primitive the old engine lowered it to AND the exact
  * kernel param ids each UI control drives, so the engine actually applies the
  * effect (previously `effect` ALWAYS lowered to `Waveshaper` and the params lived
  * under `data.params.*` which the top-level `paramsFromData` never read — every
  * non-distortion option + every slider was DEAD).
  *
  * `param.name` is the key inside `node.data.params` the live value is read from
- * (see {@link effectParamsFromData}); `param.id` MUST equal the kernel's param id
- * (crates/ojcore/src/effects.rs `{biquad,waveshaper,delay,convolution}_param`).
+ * (see {@link effectParamsFromData}); `param.id` is the old engine's param id.
  * A decl with no matching UI control (e.g. Waveshaper LEVEL) holds its `default`,
  * which is the kernel-correct unity value.
  */
@@ -347,8 +345,8 @@ function portsFor(def: NodeDefinition): PortDecl {
 
 /**
  * Derive the numeric {@link ParamDecl}s a node exposes from its `defaultData`.
- * This is the FREE param surface {@link AutoParamPanel} renders for AI/Faust
- * authored nodes; bespoke (ui:'react') nodes ignore it.
+ * This is the FREE param surface {@link AutoParamPanel} renders for a
+ * node with no component of its own; bespoke (ui:'react') nodes ignore it.
  *
  * Each top-level numeric `defaultData` field becomes a param; its `default` is
  * the registry value and the [min,max] range is inferred conservatively.
@@ -460,12 +458,7 @@ export function manifestForDynamic(id: string, def: NodeDefinition): PluginManif
             params,
             ports: {
                 // ONE audio port per side that CARRIES the plugin's channels
-                // (docs/CHANNELS.md model B), mirroring the Rust `PluginHostLoader`
-                // manifest. emit's `portCounts` reads only `audio_in`/`audio_out`
-                // (the PORT count, => n_in/n_out = 1), and the native compiler
-                // derives the stereo lanes from the registered loader's
-                // `audio_*_channels`. Modeling N channels as N mono ports here would
-                // emit n_out = 2 and desync from the 1-port Rust manifest.
+                // (`audio_*_channels`), never one port per channel.
                 audio_in: (hosted.ports?.audio_in ?? 0) > 0 ? 1 : 0,
                 audio_out: (hosted.ports?.audio_out ?? 0) > 0 ? 1 : 0,
                 control_in: 0,

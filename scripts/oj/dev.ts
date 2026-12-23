@@ -18,7 +18,7 @@
 // Ctrl+C reach the `tauri` child directly. DO NOT add a SIGINT/SIGTERM handler
 // here — on Windows that re-introduces the orphaned-process-tree risk this
 // design exists to avoid (Bun's proc.kill() ignores the signal and force-kills
-// only the immediate child). agents.md: "fallbacks only at edges we don't own".
+// only the immediate child). AGENTS.md: "fallbacks only at edges we don't own".
 
 import { existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';

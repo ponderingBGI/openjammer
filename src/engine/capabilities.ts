@@ -37,11 +37,9 @@ export interface EngineCapabilities {
     agent: 'pi-subprocess' | 'remote-proxy' | 'none';
 
     /**
-     * What this platform can do with AI-authored code nodes.
-     * - `'author-and-run'` — compile/author (Faust→wasm, optional libfaust JIT)
-     *   AND run them (desktop).
-     * - `'run-only'`       — run the SAME content-addressed `.wasm` in the
-     *   AudioWorklet, but authoring needs a build endpoint (browser).
+     * What this platform can do with a node the agent writes.
+     * - `'author-and-run'` — write it, build it and run it (desktop).
+     * - `'run-only'`       — run built kinds; a page builds none (browser).
      * - `'none'`           — neither.
      */
     codeNodes: 'author-and-run' | 'run-only' | 'none';
@@ -94,8 +92,7 @@ export const DESKTOP_CAPABILITIES: EngineCapabilities = {
 
 /**
  * The browser (PWA) row — the honest degrading subset. No local subprocess (so no
- * agent / no in-app auth today), but the SAME `.wasm` code nodes run in the
- * worklet, and learning is on-device frecency.
+ * agent / no in-app auth today), the engine runs built kinds only, and learning is on-device frecency.
  */
 export const BROWSER_CAPABILITIES: EngineCapabilities = {
     agent: 'none',

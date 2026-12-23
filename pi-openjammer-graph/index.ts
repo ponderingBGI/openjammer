@@ -611,10 +611,9 @@ export default function register(pi: ExtensionAPI): void {
         const additions = digest ? `${PERSONA}\n\n${digest}` : PERSONA;
         const systemPrompt = `${event.systemPrompt}\n\n${additions}`;
 
-        // Dev-only self-check: the founder-gated preamble (docs/agent-tools.md §7)
-        // can't be CI-asserted, so when OJ_AGENT_DEBUG is set we surface — on
-        // stderr, never the JSONL stdout protocol — that the append actually
-        // landed, with how many chars it added.
+        // Dev-only self-check: no test can see what Pi is sent, so when
+        // OJ_AGENT_DEBUG is set we say on stderr, never on the JSONL stdout
+        // protocol, that the append landed and how many chars it added.
         const env = (globalThis as any).process?.env ?? {};
         if (env.OJ_AGENT_DEBUG) {
             console.error(

@@ -46,7 +46,7 @@ export interface LogEntry {
     id: number;
     /** Wall-clock capture time, ms since epoch. */
     ts: number;
-    /** ojproto severity. */
+    /** How serious it is. */
     level: Severity;
     /** Which side emitted it. */
     source: Source;

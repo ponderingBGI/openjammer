@@ -314,8 +314,7 @@ export default defineConfig({
           // a self-contained vendor island with NO import edge back into app
           // code, so peeling them into one `react-vendor` chunk is safe — unlike
           // the earlier broken attempt that grouped app modules WITH React and
-          // tripped a circular-init order bug. The e2e smoke (clicks "Play here",
-          // asserts the worklet posts `ready` and React actually mounted) is the
+          // tripped a circular-init order bug. The e2e smoke (`e2e/pwa-smoke.core.spec.ts`) is the
           // guard that this load order stays correct.
           if (
             /\/node_modules\/(react|react-dom|scheduler|react-reconciler|use-sync-external-store)\//.test(
@@ -345,17 +344,8 @@ export default defineConfig({
   worker: {
     format: 'es'
   },
-  // Cross-Origin Isolation (U17) — required for SharedArrayBuffer, which the
-  // ojcore-wasm AudioWorklet uses for the zero-latency UI<->engine command ring.
-  // These headers make `crossOriginIsolated === true` so SAB is available.
-  //
-  // PRODUCTION HOSTING MUST SERVE THESE TOO. Any host serving the built `dist/`
-  // (Vercel/Netlify/nginx/etc.) has to emit the same two response headers on the
-  // app's HTML/JS, or the wasm executor silently falls back to the (functional,
-  // higher-latency) postMessage control path and SharedArrayBuffer is undefined:
-  //     Cross-Origin-Opener-Policy: same-origin
-  //     Cross-Origin-Embedder-Policy: require-corp
-  // (e.g. Vercel: vercel.json `headers`; nginx: `add_header`; Netlify: _headers.)
+  // Cross-origin isolation, as `vercel.json` serves it in production. The engine
+  // in a page does not need it (docs/browser-core.md, "Where the engine runs").
   server: {
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',

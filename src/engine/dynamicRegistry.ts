@@ -97,8 +97,7 @@ export const HOSTED_PLUGIN_DESCRIPTOR_KEY = 'hostedPluginDescriptor';
  * `node.data` key holding a hosted plugin's saved opaque STATE blob (the bytes from
  * the engine's `save_plugin_states`, a plugin's `getStateInformation` / CLAP state),
  * as a number[] of bytes. Persisted in the project so a reopened project restores
- * each plugin; the native executor stages it back to the engine on graph push
- * (lockfile-gated on the hosted plugin id, like the descriptor). Empty/absent for a
+ * each plugin; the importer reads it. Empty/absent for a
  * plugin with no extra state or before the first save.
  */
 export const HOSTED_PLUGIN_STATE_KEY = 'hostedPluginState';
@@ -111,7 +110,7 @@ function hostedFormatSlug(format: string): string {
     return 'clap';
 }
 
-/** Match Rust `ojhost::hosted_plugin_id`: FNV-1a over `format\0uid\0path`. */
+/** The old app's id of a hosted plugin: FNV-1a over `format\0uid\0path`. */
 export function hostedPluginIdFor(desc: HostedPluginDescriptor): string {
     const slug = hostedFormatSlug(desc.format);
     return `${HOSTED_PLUGIN_ID_PREFIX}${slug}.${shortHash(`${slug}\0${desc.uid}\0${desc.path}`)}`;

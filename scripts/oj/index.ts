@@ -119,7 +119,7 @@ function usage(): void {
       'oj setup: detect + install the native build prerequisites (Rust, MSVC/WebView2,',
       '          Linux system libs). Confirms before installing; --dry-run to preview.',
       '',
-      'doctor checks: version-sync, credentials, coi-headers, docs-accuracy, toolchain,',
+      'doctor checks: version-sync, credentials, coi-headers, toolchain,',
       '               native-readiness, node-registry, test-collection',
       '',
     ].join('\n'),

@@ -1,5 +1,5 @@
 // scripts/oj/checks/node-registry.ts — the SELF-ENFORCING node-registry coupling
-// gate (docs/node-standards.md §6: "precedent for all future nodes").
+// gate.
 //
 // This is the mechanical guard for the exact defect class we just fixed by hand:
 //   • a node type silently lowering to the WRONG / orphaned PrimitiveKind — the
@@ -21,7 +21,7 @@
 //      The old hand-maintained `REACT_UI` set is GONE — `ui` lives on the
 //      NodeDefinition (registry.ts) and the manifest derives from it.
 //
-// RAMP (docs/node-standards.md §6): the registration-unify unit landed and the
+// RAMP: the registration-unify unit landed and the
 // findings are ZERO, so this now FAILS CI (the warn -> fix -> flip-to-fail ramp is
 // complete). The one intentional name-implies-kind stand-in (recorder ->
 // SpeakerOut: Recorder has no kernel, it is host-bridged) is ALLOWLISTED so it is
@@ -251,12 +251,8 @@ const UNMAPPED_OK = 'Passthrough';
  * to a DIFFERENT (host-bridged) kind because it has no kernel of its own. These
  * are allowlisted so the looper->Delay heuristic doesn't flag a by-design bridge.
  *
- *   • `recorder` -> `SpeakerOut`: the Recorder has NO RT kernel; it is a
- *     host-bridged sink (the executor taps the master/SpeakerOut bus to capture
- *     audio to a WAV). The same-named `Recorder` PrimitiveKind exists in the SSOT
- *     for the wire contract, but there is no `recorder` kernel to lower to, so it
- *     intentionally rides the SpeakerOut sink. This is a deliberate stand-in, not
- *     the looper->Delay drift.
+ *   • `recorder` -> `SpeakerOut`: the old engine had no recorder kernel, so the
+ *     type rode the SpeakerOut sink. A deliberate stand-in.
  */
 const NAME_KIND_STANDINS = new Set<string>(['recorder->SpeakerOut']);
 
@@ -454,6 +450,6 @@ export async function run(): Promise<CheckResult> {
     name,
     status: RAMP_STATUS,
     detail,
-    fix: 'unify the registration sources (NodeType union <-> nodeDefinitions(.ui) <-> KIND_BY_TYPE <-> NodeWrapper); see docs/node-standards.md §6.',
+    fix: 'unify the registration sources (NodeType union <-> nodeDefinitions(.ui) <-> KIND_BY_TYPE <-> NodeWrapper).',
   };
 }

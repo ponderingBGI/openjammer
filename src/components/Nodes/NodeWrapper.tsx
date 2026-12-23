@@ -508,8 +508,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             default: {
                 // Additive manifest fallback: any node type WITHOUT a bespoke
                 // React component (ui:'auto') gets the FREE AutoParamPanel UI
-                // derived from its manifest — this is how AI/Faust-authored
-                // nodes render with zero hand-written components.
+                // derived from its manifest — this is how a
+                // node renders with no hand-written component.
                 const manifest = manifestFor(node.type);
                 if (manifest.ui === 'auto') {
                     // A core node on a manifest face: a param a wire drives has no dial.

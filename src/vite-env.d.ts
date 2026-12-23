@@ -21,7 +21,7 @@ declare const __APP_BUILD__: string;
 
 /** App-specific Vite env vars. */
 interface ImportMetaEnv {
-  /** Selects the ojcore transport: 'ojcore-native' or 'ojcore-wasm'. */
+  /** Only shown in diagnostics (`utils/diagnostics.ts`). It chooses nothing. */
   readonly VITE_OJ_EXECUTOR?: string;
   /** Set on canari builds (mirrors DevLogPanel / useCommandSources gating). */
   readonly VITE_OJ_CANARY?: string;

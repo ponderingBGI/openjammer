@@ -1,6 +1,6 @@
 # CMakeLists.txt — builds the bundled JUCE 8 plugin-host shim as a static
 # library that the Rust crate links. Driven by `build.rs` (the `cmake` crate)
-# ONLY when ojhost is built with `--features juce`.
+# ONLY when oj-hosting is built with `--features juce`.
 #
 # JUCE 8 is pulled via FetchContent so no system install is required. JUCE is
 # used here under AGPL-3.0 (OpenJammer is AGPL-3.0). The VST3 SDK JUCE bundles

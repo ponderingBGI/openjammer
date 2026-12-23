@@ -1,9 +1,7 @@
 /**
- * The few shapes of the old engine's wire contract (`packages/oj-protocol-ts`,
- * the mirror of `crates/ojproto`) that the interface still speaks in: the song's
- * tempo map, a recorded take's notes, the log's severity and source, and the
- * primitive kinds an old node manifest names. Copied here so the package can go
- * with the old engine; the values are the same, field for field.
+ * The few shapes of the old engine's messages that the interface still uses:
+ * the song's tempo map, a recorded take's notes, the log's severity and
+ * source, and the primitive kinds an old node manifest names.
  */
 
 /** Musical timeline resolution in quarter-note ticks. */

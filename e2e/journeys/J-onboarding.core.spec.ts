@@ -17,9 +17,7 @@
  *     switch off, and the overlay has to read perfectly without it.
  *
  * It does NOT assert that the beat rig starts rolling. `OnboardingHost` waits
- * for `engineHealth === 'LIVE'`, and headless Chromium never sends the
- * `TransportFrame` that would produce it (see `installEngineProbe`). Claiming
- * "it plays" here would be claiming something this environment cannot see.
+ * for `engineHealth === 'LIVE'`, and this spec does not wait for it.
  */
 
 import { expect, test, type Page } from '@playwright/test';
