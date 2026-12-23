@@ -23,7 +23,7 @@ export interface AskTool {
     desktop?: true;
 }
 
-export type AskToolName = 'edit' | 'look' | 'transport' | 'read_song' | 'edit_song' | 'export_song' | 'settings' | 'write_node';
+export type AskToolName = 'edit' | 'look' | 'transport' | 'read_song' | 'edit_song' | 'export_song' | 'settings' | 'addons' | 'write_node';
 
 const text = (description: string) => ({ type: 'string', description });
 
@@ -104,6 +104,12 @@ export const ASK_TOOLS: readonly AskTool[] = [
         name: 'settings',
         description: 'Read the settings, or change some with `patch`: outputDevice (a name from the answer), latencyMs, sampleRate, themeId. Without a patch it changes nothing.',
         parameters: { type: 'object', properties: { patch: { type: 'object' } }, additionalProperties: false },
+    },
+    {
+        name: 'addons',
+        description:
+            'The add-ons: groups of kinds, plugin formats and file types the person has at hand in the menus of the app. Without arguments it lists them; `add` or `remove` takes the id of one. Every kind works in a patch whether its add-on is there or not, so change them only when the person asks to have something at hand or out of the way. One exception: installed plugins are found only once `clap`, `vst3` or `au` is added. Not a step of undo.',
+        parameters: { type: 'object', properties: { add: text('The id of the add-on to add.'), remove: text('The id of the add-on to take out.') }, additionalProperties: false },
     },
     {
         name: 'write_node',

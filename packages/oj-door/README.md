@@ -22,7 +22,7 @@ Then ask it for something: "make me a warm bass I can play". Openjammer asks onc
 
 ## What it can reach
 
-The patch and the song that are open, playing and pausing, the sound settings, and export. In the desktop app it can also write a new node, which plays only after you allow it. It reads no files. Every change to the patch or the song is one step of undo.
+The patch and the song that are open, playing and pausing, the sound settings, which add-ons are at hand, and export. In the desktop app it can also write a new node, which plays only after you allow it. It reads no files. Every change to the patch or the song is one step of undo.
 
 The program listens on your computer only (`127.0.0.1`, ports 47800 to 47807) and answers only Openjammer's own pages. If you tell Openjammer to always let an agent in, it knows the agent again by a key that the program keeps in `~/.openjammer/door-key.pem`. Your browser may ask whether openjammer.app may reach programs on this computer: that is this.
 

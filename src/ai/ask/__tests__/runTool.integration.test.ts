@@ -87,7 +87,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         dir = mkdtempSync(join(tmpdir(), 'oj-agent-'));
         patchFile = join(dir, 'set.oj');
         writeFileSync(patchFile, `${START.join('\n')}\n`);
-        engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, stdio: 'ignore' });
+        engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, stdio: 'ignore', env: { ...process.env, OJ_ADDONS: join(dir, 'addons') } });
         const [url, word] = await until('the door', () => {
             const text = existsSync(`${patchFile}.ws`) ? readFileSync(`${patchFile}.ws`, 'utf8').trim() : '';
             return text.includes(' ') ? (text.split(/\s+/) as [string, string]) : undefined;
@@ -112,6 +112,19 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         engine?.kill();
         await wait(200);
         if (dir) rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('lists the add-ons, and adds and takes out one, which is no step of undo', async () => {
+        expect((await tool('addons')).text).toMatch(/^effects \(not there\): .*audio\.reverb/m);
+        expect(await tool('addons', { add: 'effects' })).toEqual({ ok: true, text: 'Effects is in.' });
+        expect((await tool('addons', { add: 'effects' })).text).toBe('It is so already.');
+        expect((await tool('addons')).text).toMatch(/^effects \(there\)/m);
+        expect((await tool('addons', { remove: 'effects' })).ok).toBe(true);
+        expect((await tool('addons', { remove: 'core' })).ok).toBe(false);
+        // An id is looked up, never sent on: `always on` is the person's to say.
+        for (const id of ['nothing', 'effects\naddon always on']) expect((await tool('addons', { add: id })).text).toMatch(/^There is no add-on/);
+        expect(readFileSync(join(dir, 'addons'), 'utf8')).not.toContain('always');
+        expect(history().entries).toHaveLength(0);
     });
 
     it('gives the patch and the kinds as lines, the kinds narrowed by a word', async () => {
