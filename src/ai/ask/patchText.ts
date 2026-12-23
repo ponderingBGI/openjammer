@@ -33,13 +33,13 @@ const HASH_SHOWN = 12;
  */
 export function printPatch({ patch, layout }: Pick<CoreModel, 'patch'> & Partial<Pick<CoreModel, 'layout'>>): string {
     const hidden = backstage(patch, layout);
-    const lines = [...patch.nodes].filter(([id]) => !hidden.has(id)).map(([id, node]) => [`node ${id} ${node.kind}`, ...[...node.sets].map(([port, value]) => `${port}=${value}`), ...called(layout && givenName(layout, id))].join(' '));
+    const lines = [...patch.nodes].filter(([id]) => !hidden.has(id)).map(([id, node]) => [`node ${id} ${node.kind}`, ...[...node.sets].map(([port, value]) => `${port}=${value}`), ...called(id, layout && givenName(layout, id))].join(' '));
     for (const [to, from] of patch.wires) if (!hidden.has(splitRef(to)[0]) && !hidden.has(splitRef(from)[0])) lines.push(`wire ${from} -> ${to}`);
     for (const { from, to } of throughCables(patch, hidden)) lines.push(`wire ${from} -> ${to}`);
     return lines.join('\n').replace(BLOB, (_, hash: string) => `blob:${hash.slice(0, HASH_SHOWN)}`);
 }
 
-const called = (name: string | undefined) => (name ? [`# called ${name}`] : []);
+const called = (id: string, name: string | undefined) => (name && name !== wordsOf(id) ? [`# called ${name}`] : []);
 
 /** What a kind's name and ports do not say, and an agent gets wrong. */
 const REMARKS: Record<string, string> = {
@@ -142,6 +142,17 @@ export interface EditPlace {
 
 /** `name <id> <words>`, the words quoted or not. */
 export const NAME_LINE = /^name (\S+) "?(.*?\S)"?$/;
+
+/**
+ * What an id of several words says: `lead_volume` is "Lead volume". One word is
+ * read off the id by the canvas itself (`chosenName`), which leaves those with
+ * a `_` alone, for the engine and the import make such ids too.
+ */
+export function wordsOf(id: string): string | undefined {
+    if (!/^[a-z]+(?:_[a-z]+)+(?:_?\d+)?$/i.test(id) || !/[a-z]{3}/i.test(id)) return undefined;
+    const said = id.replace(/_?(\d+)$/, ' $1').replaceAll('_', ' ');
+    return said.charAt(0).toUpperCase() + said.slice(1);
+}
 
 /** A colour as the web writes one, where a value stands: the core would read a comment. What is in quotes is passed over. */
 const HEX = /"(?:[^"\\]|\\.)*"|(=|^set \S+ )(#(?:[\da-f]{3}){1,2})(?=\s|$)/gi;
@@ -286,6 +297,7 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     const lost = [...given.keys()].find((id) => !after.nodes.has(id));
     if (lost) return { refused: `there is no node ${lost}` };
     for (const id of given.keys()) touched.add(id);
+    for (const id of names.values()) if (!given.has(id) && wordsOf(id)) given.set(id, wordsOf(id)!);
 
     const hidden = backstage(after, model.layout);
     const added = [...names.values()].filter((id) => !hidden.has(id));

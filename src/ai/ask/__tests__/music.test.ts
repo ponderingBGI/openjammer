@@ -7,12 +7,13 @@ import type { ChosenInSong } from '../../../song/chosen';
 import { parseMusic, planMusic, printChosen, printMusic, splitMusic, type Players } from '../music';
 
 const EMPTY: Arrangement = { name: 'Song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [] };
+const kindOf = (node: string) => (node === 'drums' ? 'audio.drums' : 'audio.voice');
 const players: Players = {
+    kindOf,
     whyNot: (node) => (['drums', 'piano', 'bass'].includes(node) ? null : `there is no node ${node}`), taken: (id) => id === 'piano',
     whyNoLane: (node, port, values) => (port === 'cutoff' && values.every((value) => value <= 2000) ? null : `${node}.${port} cannot be moved`),
     reaches: (track, node) => track.ref === 'bass' && node === 'lp',
 };
-const kindOf = (node: string) => (node === 'drums' ? 'audio.drums' : 'audio.voice');
 
 let ids = 0;
 const plan = (text: string, song = EMPTY) => {
@@ -242,6 +243,20 @@ describe('chosen on the timeline', () => {
     it('a stretch of time is what lies in it', () => {
         const range = { fromTick: 3840, toTick: 7680, trackIds: ['lead', 'low'] };
         expect(tracks('chosen +2', { range })).toEqual(['track lead -> piano', 'notes lead 1 C4:0.5 E4 G4!80 C5:2.5 E4:4', 'track low -> bass', 'notes low 1 A1:4 B1']);
+    });
+
+    it('any bars come again, or change, by the same words', () => {
+        const whole = write('track lead -> piano\nnotes lead 2 C4:1 E4\nnotes lead 5 G4:4\ntrack beat -> drums\nnotes beat 1 x5 kick:4').song;
+        const bars = (line: string) => print(change(line, { noteIds: [] }, whole)).filter((said) => said.startsWith('notes '));
+        // A step up is for what has pitches: the drums keep their beat, unless they are named.
+        expect(bars('bars 2 4 +2')).toEqual(['notes lead 2 D4 F#4 -:10 G4:4', 'notes beat 1 x5 kick:4']);
+        expect(bars('bars 1 1 beat +2')).toContain('notes beat 1 snare:4');
+        // Bars that begin with a rest keep it.
+        expect(bars('bars 1 2 lead copy 9')).toEqual(['notes lead 2 C4 E4 -:10 G4:4 -:16 C4:1 E4', 'notes beat 1 x5 kick:4']);
+        expect(bars('bars 5 5 del')).toEqual(['notes lead 2 C4 E4', 'notes beat 1 x4 kick:4']);
+        expect(plan('bars 7 8 +2', whole)).toEqual({ refused: 'there is nothing in bars 7 to 8 of any track' });
+        expect(plan('bars 1 2 organ +2', whole)).toEqual({ refused: expect.stringContaining('there is no track organ') });
+        for (const line of ['bars 1 2', 'bars 2 1 +2', 'bars 1 +2', 'bars 1 2 lead', 'bars 1 2 +2 lead']) expect(typeof parseMusic(line), line).toBe('string');
     });
 
     it('loose notes go onto the grid', () => {

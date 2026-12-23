@@ -36,6 +36,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'video.in': { extraHeight: 190, width: 256 },
     'video.out': { extraHeight: 150, width: 256 },
     'text.lyrics': { extraHeight: 190, width: 300 },
+    'audio.gain': { extraHeight: 116, width: 258 },
     'audio.filter': { extraHeight: 160, width: 258 },
     'audio.distortion': { extraHeight: 116, width: 258 },
     'audio.delay': { extraHeight: 116, width: 258 },
@@ -193,6 +194,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.tuner': new Set(['a4']),
     // With a short delay and feedback it is a flanger, which has a card of its own.
     'audio.chorus': new Set(['delay', 'feedback']),
+    'audio.gain': new Set(['glide']),
     'audio.filter': new Set(['mode']),
     'audio.looper': new Set(['length', 'wet', 'dry']),
     // Position and tempo follow the song with no wire.
@@ -219,6 +221,7 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.poly': new Set(['attack', 'release', 'level']),
     'audio.voice': new Set(['attack', 'decay', 'sustain', 'release', 'level']),
     'audio.string': new Set(['damping', 'attack', 'level']),
+    'audio.gain': new Set(['gain']),
     'audio.filter': new Set(['cutoff', 'resonance']),
     'audio.distortion': new Set(['drive', 'level']),
     'audio.delay': new Set(['time', 'feedback', 'mix']),

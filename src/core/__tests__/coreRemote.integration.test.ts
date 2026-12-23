@@ -220,7 +220,8 @@ describe.skipIf(SKIP)('two engines on two computers, linked page to page', () =>
         expect((await a.edit(['node saw2 audio.saw freq=330'])).ok).toBe(true);
         await until('B takes a shipped kind at once', () => b.patch.nodes.has('saw2'));
 
-        expect((await a.edit(['node tone my.tone level=0.2', 'set tone.level 0.3'])).ok).toBe(true);
+        // Two edits: one is passed on as what it comes to, a node made with the last value.
+        for (const line of ['node tone my.tone level=0.2', 'set tone.level 0.3']) expect((await a.edit([line])).ok).toBe(true);
         await until('B holds it back', () => linkB.current.held.some((h) => h.kind === 'my.tone'));
         await wait(300);
         expect(b.patch.nodes.has('tone')).toBe(false);
