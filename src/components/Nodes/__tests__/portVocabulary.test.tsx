@@ -12,18 +12,17 @@
  * **The first version of this gate agreed the vocabulary was unified while the
  * screen said otherwise**, and that is the more useful lesson. It walked
  * `nodeDefinitions[type].defaultPorts`, so it saw the registry and nothing else —
- * but a card's ports come from four places:
+ * but a card's ports come from three places:
  *
  *  1. `registry.ts` — a plain node's declared ports;
  *  2. `nodeInternals.ts` + `portSync.ts` — a CONTAINER's ports, DERIVED from its
  *     internal children (this is where the Sampler's `Input` / `Audio` came from);
- *  3. `dynamicRegistry.ts` — hosted VST3/AU/CLAP and AI-authored nodes;
- *  4. `graphStore.migrateNodePorts` — what a SAVED project comes back as.
+ *  3. `graphStore.migrateNodePorts` — what a SAVED project comes back as.
  *
  * So this file no longer reads the definition table. It ADDS every registered
  * node type through the real `useGraphStore.addNode` — which runs the internals
  * builder and the port sync — and asserts on the ports the card actually carries,
- * plus the labels the real component actually renders. And it asserts (4)
+ * plus the labels the real component actually renders. And it asserts (3)
  * directly, because "the same card reads `AUDIO IN` when added and `IN` after a
  * reload" is a specific, worse failure than either name on its own.
  */
@@ -33,7 +32,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { nodeDefinitions } from '../../../engine/registry';
-import { makeHostedPluginDefinition } from '../../../engine/dynamicRegistry';
 import { migrateNodePorts, useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import type { GraphNode, NodeType, PortDefinition } from '../../../engine/types';
@@ -166,37 +164,10 @@ describe('a card reads the same word after a reload as it did when added', () =>
     });
 });
 
-describe('hosted and AI-authored nodes speak it too', () => {
-    it('a hosted VST3/AU/CLAP definition names In / Out', () => {
-        const definition = makeHostedPluginDefinition({
-            name: 'Some Compressor',
-            format: 'vst3',
-            uid: 'uid-1',
-            path: '/plugins/some.vst3',
-            ports: { audio_in: 2, audio_out: 2 },
-            param_count: 0,
-        } as never);
-        expect(definition.defaultPorts.map((port) => port.name)).toEqual(['In', 'Out']);
-    });
-
-    it('the dynamic effect port pair really does mirror the static one', () => {
-        // `EFFECT_DYNAMIC_PORTS`' own comment claims it "mirrors the static
-        // `effect` definition's `defaultPorts`". After the rename it no longer
-        // did, and nothing noticed — a comment asserting a relationship that
-        // nothing checks is how the two drifted in the first place.
-        const source = readFileSync(join(process.cwd(), 'src/engine/dynamicRegistry.ts'), 'utf8');
-        const staticNames = nodeDefinitions.effect.defaultPorts.map((port) => port.name).sort();
-        const dynamicNames = [...source.matchAll(/id: '(?:audio-in|audio-out)', name: '([^']+)'/g)]
-            .map((match) => match[1]!);
-        expect(new Set(dynamicNames)).toEqual(new Set(staticNames));
-    });
-});
-
 describe('no source still authors a retired port name', () => {
     /** Every `.ts`/`.tsx` under the modules that MINT port names. */
     const SOURCES = [
         'src/engine/registry.ts',
-        'src/engine/dynamicRegistry.ts',
         'src/utils/nodeInternals.ts',
         'src/utils/portSync.ts',
     ];

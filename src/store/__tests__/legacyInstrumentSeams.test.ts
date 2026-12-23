@@ -11,14 +11,12 @@
  * (make `loadGraph` the single door every document walks through); it is a follow-up.
  *
  * The consequence-level pins live elsewhere and are NOT subsumed by this table:
- * `graphStore.test.ts` (every voice through `loadGraph`) and `serialization.test.ts` (the imported node
- * resolves to a real `Instrument` faceplate, not `MISSING_DEFINITION`).
+ * `graphStore.test.ts` (every voice through `loadGraph`).
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useGraphStore } from '../graphStore';
 import { useHistoryStore } from '../historyStore';
-import { importWorkflow } from '../../engine/serialization';
 import type { GraphNode } from '../../engine/types';
 
 /** The one legacy node every seam is fed, in its on-disk shape. */
@@ -55,19 +53,6 @@ const SEAMS: { seam: string; load: () => MigratedShape }[] = [
             return useGraphStore.getState().nodes.get('legacy-1')! as unknown as MigratedShape;
         },
     },
-    {
-        seam: 'serialization.importWorkflow — the headless, store-free import contract',
-        load: () => {
-            const imported = importWorkflow({
-                version: '1.1.0',
-                name: 'legacy',
-                createdAt: new Date().toISOString(),
-                nodes: [legacyNode()],
-                connections: [],
-            } as unknown as Parameters<typeof importWorkflow>[0]);
-            return imported.nodes.find(n => n.id === 'legacy-1')! as unknown as MigratedShape;
-        },
-    },
 ];
 
 describe('legacy instrument types: every document seam migrates', () => {
@@ -92,10 +77,8 @@ describe('legacy instrument types: every document seam migrates', () => {
     });
 
     it('covers every caller of migrateLegacyInstrumentNode that exists today', () => {
-        // The docblock's rule is "every caller IS the seam list". Two callers
-        // since the old collaboration bridge went, two rows — if someone wires
-        // a third, this count is the nudge to add it (it cannot detect an
-        // UNWIRED third seam; nothing cheap can).
-        expect(SEAMS).toHaveLength(2);
+        // The docblock's rule is "every caller IS the seam list". One caller,
+        // one row: if someone wires a second, this count is the nudge to add it.
+        expect(SEAMS).toHaveLength(1);
     });
 });

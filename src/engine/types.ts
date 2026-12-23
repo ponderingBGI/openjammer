@@ -454,60 +454,6 @@ export interface GraphNode {
 }
 
 // ============================================================================
-// Workflow Serialization
-// ============================================================================
-
-export interface SerializedWorkflow {
-    version: string;
-    name: string;
-    createdAt: string;
-    nodes: SerializedNode[];
-    connections: SerializedConnection[];
-    /**
-     * OPAQUE pass-through for a song's timeline (the song-layer `Arrangement`). The
-     * engine never interprets it — the song layer reads it via `readArrangement` — so
-     * a saved project keeps the user's WHOLE timeline (FROZEN-1) without the engine
-     * depending on the song layer. Mirrors the "opaque blob passed through untouched"
-     * rule of STABILITY.md §FROZEN-1.
-     */
-    arrangement?: unknown;
-}
-
-export interface SerializedNode {
-    id: string;
-    type: NodeType;
-    category: NodeCategory;
-    position: Position;
-    data: NodeData;
-
-    /**
-     * OPEN node identity (M5) — the persisted twin of {@link GraphNode.pluginId}.
-     * Optional for backwards compatibility with workflows saved before this field
-     * existed. When present and NOT yet in the dynamic registry, import RE-REGISTERS
-     * a dynamic definition from this node's serialized data so identity resolves
-     * after a fresh load (see `serialization.importWorkflow`).
-     */
-    pluginId?: string;
-
-    // Per-instance ports (U10). Optional for backwards compatibility with
-    // workflows saved before this field existed — importers fall back to the
-    // registry's static defaultPorts when absent.
-    ports?: PortDefinition[];
-}
-
-export interface SerializedConnection {
-    id: string;
-    sourceNodeId: string;
-    sourcePortId: string;
-    targetNodeId: string;
-    targetPortId: string;
-    type: ConnectionType;
-
-    // Bundled connection support (for serialization)
-    isBundled?: boolean;
-}
-
-// ============================================================================
 // Node Registry
 // ============================================================================
 
