@@ -84,3 +84,9 @@ test('chords go before the instrument by their name, and when they go the cable 
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(async () => (await patch()).wires).toEqual(expect.arrayContaining(['keys.notes > chord.notes', `chord.notes > ${played}`]));
 });
+
+test('playing together opens by its name', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await byName(page, 'share');
+    await expect(page.getByRole('dialog', { name: 'Share' })).toBeVisible();
+});

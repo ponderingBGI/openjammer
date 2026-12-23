@@ -30,7 +30,10 @@ describe('the words people have for things', () => {
     ])('%s is %s', (words, title) => expect(enter(words)).toBe(title));
 
     it('offers a guitar in the ways there are to play one', () => {
-        expect(fittingCommands('guitar', buildPaletteCtx()).map(({ action }) => action.title).sort()).toEqual(['Add Pluck', 'Add String']);
+        const ways = fittingCommands('guitar', buildPaletteCtx()).map(({ action }) => action.title);
+        // To play one first, then to tune one.
+        expect(ways.slice(0, 2).sort()).toEqual(['Add Pluck', 'Add String']);
+        expect(ways.slice(2)).toEqual(['Add Tuner']);
     });
 
     it('adds the kind that plays it, set to it', () => {

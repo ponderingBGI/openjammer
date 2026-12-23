@@ -33,8 +33,12 @@ function names(query: string, title: string): 0 | 1 | 2 {
     return title.toLowerCase().startsWith(said) || name.split(/\s+/).some((word) => word.startsWith(said)) || name.startsWith(said) ? 1 : 0;
 }
 
-/** Whether another name for it begins with the words: two letters at least, for one is no name yet. */
-const isCalled = (said: string, action: Action): boolean => said.length > 1 && (action.aka ?? []).some((name) => name.startsWith(said.toLowerCase()));
+/** 2 when the words are another name for it, 1 when one begins with them, else 0: two letters at least, for one is no name yet. */
+function calledSo(said: string, { aka = [] }: Action): 0 | 1 | 2 {
+    const name = said.toLowerCase();
+    if (name.length < 2 || !aka.some((other) => other.startsWith(name))) return 0;
+    return aka.includes(name) ? 2 : 1;
+}
 
 export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     const said = query.trim();
@@ -44,15 +48,15 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     const tempo = tempoSaid(said);
     if (tempo) return [{ action: tempo, named: true }];
     return queryActions(ctx, { surface: 'palette' })
-        .filter((action) => !action.disabledReason && (names(said, action.title) || isCalled(said, action) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
+        .filter((action) => !action.disabledReason && (names(said, action.title) || calledSo(said, action) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
         .map((action) => {
             const key = action.frecencyKey ?? action.id;
             const fits = score(said, `${action.title} ${action.group} ${(action.keywords ?? []).join(' ')}`);
             const named = names(said, action.title);
-            const called = isCalled(said, action);
+            const called = calledSo(said, action);
             const adds = action.surfaces?.includes('menu');
             // A name beats another name for it, that a habit, a habit what can be added, and that what the app does.
-            return { action, named: named > 0 || called, worth: named * 1e6 + (called ? 5e5 : 0) + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + fits + learned.scoreFor(key, ctx) };
+            return { action, named: named > 0 || called > 0, worth: named * 1e6 + called * 3e5 + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + fits + learned.scoreFor(key, ctx) };
         })
         .sort((a, b) => b.worth - a.worth)
         .slice(0, MOST)

@@ -26,6 +26,7 @@ export function songCommands(): Action[] {
         }, { aka: ['click track'] }),
         command('transport.loop', 'Loop', () => song().setLoopEnabled(!song().loopEnabled), { enabled: loops }),
         command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm'], keywords: ['speed', 'slower', 'faster'] }),
+        command('collab.share', 'Share', () => window.dispatchEvent(new CustomEvent('openjammer:share')), { aka: ['invite', 'play together', 'jam together'], keywords: ['link', 'collaborate', 'friend', 'band', 'online'] }),
         command('files.open', 'Open file…', openFiles, { aka: ['import', 'load'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
     ];
 }
