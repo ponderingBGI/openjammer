@@ -1517,13 +1517,25 @@ mod tests {
         assert!(block.samples.iter().all(|s| *s == 0.0));
     }
 
+    /// The next thing that is said of an input's device.
+    fn heard_of(input: &mut Input) -> Vec<String> {
+        let began = Instant::now();
+        loop {
+            let said = input.news();
+            if !said.is_empty() || began.elapsed() > Duration::from_secs(5) {
+                return said;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_device_lost_and_not_found_again_is_stood_in_for_until_it_is() {
         let (mut input, _catch) = hand(1, 1);
         input.looked_at = Instant::now() - Duration::from_secs(2);
         // The test's settings name nothing that opens: a latency of 0.
-        let said = input.news();
-        assert!(said.iter().any(|l| l.contains("was lost")), "{said:?}");
+        let said = heard_of(&mut input);
+        assert!(said[0].contains("was lost"), "{said:?}");
         assert_eq!(input.source.name(), "hand (away)");
         // The stand-in takes silence on the device's clock meanwhile.
         std::thread::sleep(Duration::from_millis(100));
@@ -1534,12 +1546,9 @@ mod tests {
             ..Settings::default()
         };
         input.looked_at = Instant::now() - Duration::from_secs(2);
-        let said = input.news();
+        let said = heard_of(&mut input);
         assert_eq!(input.source.name(), NULL, "{said:?}");
-        assert!(
-            said.iter().any(|l| l.contains("heard from null")),
-            "{said:?}"
-        );
+        assert!(said[0].contains("heard from null"), "{said:?}");
     }
 
     #[test]
