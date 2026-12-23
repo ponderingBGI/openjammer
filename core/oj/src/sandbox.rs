@@ -1684,6 +1684,7 @@ impl Sandbox {
         let _ = std::thread::Builder::new()
             .name("oj kinds ahead".into())
             .spawn(move || {
+                oj_wire::first::come_last();
                 for (id, found) in &library.kinds {
                     if stop.load(Ordering::Relaxed) {
                         return;

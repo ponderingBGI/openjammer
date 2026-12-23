@@ -469,10 +469,17 @@ fn query_metadata(
                 let module = String::from_utf8_lossy(pi.module)
                     .trim_end_matches('\0')
                     .to_string();
+                // What it starts with is what a new plugin has now. Many
+                // report a default that is not it: Surge XT and Dexed say 0
+                // for every parameter, their volume too.
+                let default = params_ext
+                    .and_then(|p| p.get_value(&handle, pi.id))
+                    .filter(|v| (pi.min_value..=pi.max_value).contains(v))
+                    .unwrap_or(pi.default_value);
                 let unit = params_ext
                     .and_then(|p| {
                         let mut text = [0u8; 256];
-                        p.value_to_text(&handle, pi.id, pi.default_value, &mut text)
+                        p.value_to_text(&handle, pi.id, default, &mut text)
                             .ok()
                             .map(|bytes| infer_unit(&String::from_utf8_lossy(bytes)))
                     })
@@ -485,7 +492,7 @@ fn query_metadata(
                     unit,
                     min: pi.min_value,
                     max: pi.max_value,
-                    default: pi.default_value,
+                    default,
                 });
             }
         }
