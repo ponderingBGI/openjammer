@@ -79,6 +79,9 @@ impl Steps {
 pub struct Mapped {
     /// What it follows.
     pub follows: Follows,
+    /// The other number the same control sends (`74|86`, `n36|44`): a device
+    /// with two modes, or a second bank of pads, sends one or the other.
+    pub or: Option<u8>,
     /// The channel it is heard on, 1 to 16, or 0 for every one (`@2`).
     pub channel: u8,
     /// For an endless knob, what it sends (`r1` to `r3`).
@@ -130,13 +133,18 @@ impl Mapped {
             Some((word, c)) => (word, digits(c).filter(|c| (1..=16).contains(c))?),
             None => (word, 0),
         };
+        let (word, or) = match word.split_once('|') {
+            Some((word, or)) => (word, Some(digits(or).filter(|n| *n < 128)?)),
+            None => (word, None),
+        };
         let follows = match word.strip_prefix('n') {
-            _ if word == "bend" => Follows::Bend,
+            _ if word == "bend" => or.is_none().then_some(Follows::Bend)?,
             Some(key) => Follows::Key(digits(key).filter(|n| *n < 128)?),
             None => Follows::Control(digits(word).filter(|n| *n < 128)?),
         };
         Some(Mapped {
             follows,
+            or,
             channel,
             steps,
             low,
@@ -168,6 +176,16 @@ impl Mapped {
         } else {
             0.0
         }
+    }
+
+    /// Whether what moved is its control, by either of its numbers.
+    fn is(&self, moved: Follows) -> bool {
+        let other = match self.follows {
+            Follows::Control(_) => self.or.map(Follows::Control),
+            Follows::Key(_) => self.or.map(Follows::Key),
+            Follows::Bend => None,
+        };
+        self.follows == moved || other == Some(moved)
     }
 
     /// Whether it hears channel `c`, 0 to 15.
@@ -574,7 +592,9 @@ impl Held {
             let place = match (*slot, new.follows) {
                 (Some((old, place)), _) if same(&old) => place,
                 (_, Follows::Control(n)) if new.start.is_none() && new.steps.is_none() => {
-                    (self.moved >> n & 1 == 1).then_some(self.controls[n as usize])
+                    let moved = |n: &u8| self.moved >> *n & 1 == 1;
+                    let n = Some(n).filter(moved).or(new.or.filter(moved));
+                    n.map(|n| self.controls[n as usize])
                 }
                 _ => None,
             };
@@ -585,7 +605,7 @@ impl Held {
     /// A controller moved to `v`, 0 to 1: the outputs that follow it move.
     fn turn(&mut self, c: u8, moved: Follows, v: f32) {
         for (mapped, place) in self.map.iter_mut().flatten() {
-            if mapped.follows != moved || !mapped.hears(c) {
+            if !mapped.is(moved) || !mapped.hears(c) {
                 continue;
             }
             *place = Some(match mapped.steps {
@@ -603,9 +623,11 @@ impl Held {
     fn gives(&self, mapped: &Mapped, place: Option<f32>) -> f32 {
         let place = match mapped.follows {
             Follows::Key(key) => {
-                let down = |c: usize| mapped.hears(c as u8) && self.keys[c] >> key & 1 == 1;
-                let velocity = self.velocity[key as usize];
-                Some(if (0..16).any(down) { velocity } else { 0.0 })
+                let down = |key: &u8| {
+                    (0..16).any(|c| mapped.hears(c as u8) && self.keys[c] >> *key & 1 == 1)
+                };
+                let key = Some(key).filter(down).or(mapped.or.filter(down));
+                Some(key.map_or(0.0, |key| self.velocity[key as usize]))
             }
             _ => place,
         };
@@ -1303,6 +1325,43 @@ mod tests {
         assert_eq!(whole.start, Some(440.0));
         let bend = read_map(b"f1=bend@3:-1..1")[at("f1")].unwrap();
         assert_eq!((bend.follows, bend.channel), (Follows::Bend, 3));
+    }
+
+    #[test]
+    fn a_control_with_two_numbers_is_one_control() {
+        let to = |n: u8, v: f32| Play::Control(0, n, v);
+        // A fader of a device that sends 82 in one mode and 14 in the other.
+        assert_eq!(
+            turned(
+                "f1=82|14:0..10~3",
+                &[to(82, 0.5), to(14, 0.2), to(15, 1.0), to(82, 1.0)]
+            ),
+            [3.0, 5.0, 2.0, 2.0, 10.0]
+        );
+        let up = 65.0 / 127.0;
+        assert_eq!(
+            turned("k1=28|114r2:0..127~3", &[to(28, up), to(114, up)]),
+            [3.0, 4.0, 5.0]
+        );
+        // Given to an output later, it stands where the controller does.
+        let mut held = Held::default();
+        held.moved = 1 << 14;
+        held.controls[14] = 0.25;
+        held.read_map(b"f1=82|14");
+        let (mapped, place) = held.map.iter().flatten().next().unwrap();
+        assert_eq!(held.gives(mapped, *place), 0.25);
+        // A pad of two banks.
+        held.read_map(b"p1=n36|44@10");
+        held.keys[9] = 1 << 44;
+        held.velocity[44] = 0.5;
+        let (mapped, place) = held.map.iter().flatten().next().unwrap();
+        assert_eq!(held.gives(mapped, *place), 0.5);
+        for wrong in ["f1=82|", "f1=82|128", "f1=bend|3", "f1=82|14|15"] {
+            assert!(
+                read_map(wrong.as_bytes()).iter().all(Option::is_none),
+                "{wrong}"
+            );
+        }
     }
 
     /// What the first output of a map gives after each message.

@@ -173,11 +173,11 @@ export interface ImportOptions {
 
 /**
  * The controls of the old app's MiniLab face, by the outputs its wires come
- * from: eight knobs, four faders and the eight pads of bank A, as measured on
- * the device.
+ * from: eight knobs, four faders and the eight pads, by what they send in
+ * either mode (`midi/minilab3.ts`).
  */
 const MINILAB3_MAP =
-    'k1=74 k2=71 k3=76 k4=77 k5=93 k6=18 k7=19 k8=16 f1=82 f2=83 f3=85 f4=17 p1=n36@10 p2=n37@10 p3=n38@10 p4=n39@10 p5=n40@10 p6=n41@10 p7=n42@10 p8=n43@10';
+    'k1=74|86 k2=71|87 k3=76|89 k4=77|90 k5=93|110 k6=18|111 k7=19|116 k8=16|117 f1=82|14 f2=83|15 f3=85|30 f4=17|31 p1=n36|44@10 p2=n37|45@10 p3=n38|46@10 p4=n39|47@10 p5=n40|48@10 p6=n41|49@10 p7=n42|50@10 p8=n43|51@10';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 
