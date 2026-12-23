@@ -39,6 +39,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'unset <node.input>',
             'kind <id> <kind>   (another kind in the same place)',
             'del <id>',
+            'name <id> <Words>   (what its card or track is called, written like a title; the id stays)',
             'tidy   (lays the cards out anew, sound from left to right; only when they ask for it)',
             'Music, on the timeline, in bars and beats from 1:',
             'track <id> -> <node>   (a new track that plays the notes input of this instrument; it needs no wire)',
