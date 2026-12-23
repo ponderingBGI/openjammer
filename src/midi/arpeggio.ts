@@ -25,8 +25,9 @@ export function followArpeggio(): (key: number, strength: number, at: number) =>
         const before = pressed.get(key);
         pressed.set(key, strength);
         if (strength === FULL || (before !== undefined && before !== strength)) repeats = 0;
-        // A key that is new joins what plays: it is neither a repeat nor the end of it.
         else if (before !== undefined) repeats++;
+        // A new key joins an arpeggio that plays; before that, the repeats must follow one another.
+        else if (repeats < REPEATS) repeats = 0;
         return repeats >= REPEATS;
     };
 }

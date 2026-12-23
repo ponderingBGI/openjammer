@@ -52,12 +52,14 @@ export const MiniLab3 = memo(function MiniLab3({ name, controls }: { name: strin
             // A control that was just moved is shown to its end.
             if (rest === undefined) showRest();
         };
+        showRest();
         const stop = onHeard((port, heard) => {
             if (!nameMatches(name, port)) return;
             const control = controls[controlFor(controls, heard)];
-            if (control?.[0] === 'keys') {
+            // Moved by octaves, the keys play notes that are not drawn.
+            if (heard.what === 'note' && control?.[0] !== 'pad') {
                 for (const [i, number] of [...channels.current?.children ?? []].entries()) number.classList.toggle('is-on', i + 1 === heard.channel);
-                if (heard.what === 'note' && heard.raw) setArpeggio(isArpeggio(heard.number, heard.raw, performance.now()));
+                if (heard.raw) setArpeggio(isArpeggio(heard.number, heard.raw, performance.now()));
             }
             // An endless knob says no place; a pad let go has nothing more to say.
             if (!control || control[0] === 'keys' || readSource(control[2])?.steps || (control[0] === 'pad' && !heard.raw)) return;

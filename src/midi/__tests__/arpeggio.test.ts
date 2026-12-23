@@ -20,6 +20,8 @@ describe('a device\'s own arpeggiator', () => {
         none([[60, 80], [60, 84], [60, 80], [60, 79], [60, 82], [60, 82], [60, 85]]);
         none(Array.from({ length: 12 }, () => [60, 127]));
         none(Array.from({ length: 12 }, () => [60, 80]), 2000);
+        // A key that comes back between new ones.
+        none([[60, 80], [60, 80], [61, 80], [60, 80], [62, 80], [60, 80], [63, 80], [60, 80]]);
         none(Array.from({ length: 24 }, (_, i) => [48 + i, 80]));
     });
 
