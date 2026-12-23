@@ -29,6 +29,7 @@ import type { NodeType, Position } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useAudioStore } from '../store/audioStore';
+import { useArrangementStore } from '../store/arrangementStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { cardsAt, placeInSight, placesOnCanvas } from '../utils/canvasInSight';
@@ -45,6 +46,8 @@ import { addonActions } from './addonActions';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
+import { followedNames } from './coreSongNotes';
+import { movesUnderSong, stepUnderSong, withoutSong } from './underSong';
 import { attachCoreSong, doubleTracks, takeOutTracks, TRACK_KIND } from './coreSong';
 import { doorsNow, installCoreKeys, playedNode, setKeysInside, setKeysModes } from './coreKeys';
 import { KEYS_KIND, keysModes, newKeysMode, playsRowsAt } from './keysModes';
@@ -969,7 +972,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     // checked against the patch that one leaves.
     const recordPending = () => batch !== null || queue.some((item) => item.record || item.history);
     /** The step being handed to the history's drivers, so the driver knows which entry it applies. */
-    let moving: { entry: HistoryEntry; move: 'undo' | 'redo'; done?: (taken: boolean) => void } | null = null;
+    let moving: { entry: HistoryEntry; move: 'undo' | 'redo'; under: ReadonlySet<object>; done?: (taken: boolean) => void } | null = null;
     /*
      * A step that touched the kinds or an inside waits for them to be read
      * again when more was told of them since (its own last step, often): once,
@@ -1014,10 +1017,18 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             }
             waitingMoves.shift();
             readFirst = false;
+            /** The steps of before the song began: they hold on the patch without it, and are moved there (`underSong.ts`). */
+            const under = new Set<object>();
             for (const verb of verbs) {
                 const noted = expected.get(verb);
                 const changed = noted ? changedSince(guardModel(), noted) : null;
                 if (!changed) continue;
+                const song = movesUnderSong(verb.lines) && useArrangementStore.getState().arrangement;
+                const patch = song ? withoutSong(session, song, followedNames()) : null;
+                if (patch && !changedSince({ ...guardModel(), patch }, noted!)) {
+                    under.add(verb);
+                    continue;
+                }
                 // Refused, and the presses queued behind it with it: the history stays where it is.
                 only?.done(false);
                 notTaken(waitingMoves.splice(0));
@@ -1030,7 +1041,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 });
                 return;
             }
-            moving = entry ? { entry, move, ...(only ? { done: only.done } : {}) } : null;
+            moving = entry ? { entry, move, under, ...(only ? { done: only.done } : {}) } : null;
             try {
                 historyActions[move]();
             } finally {
@@ -1079,6 +1090,25 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const item of verbs) {
             if (item.domain !== 'core') continue;
             const lines = item.verb.lines;
+            const arr = step?.under.has(item.verb) ? useArrangementStore.getState().arrangement : null;
+            if (arr) {
+                let left = session.patch;
+                enqueue({
+                    build: () => {
+                        const under = stepUnderSong(session, lines, arr, followedNames());
+                        left = under.left;
+                        return under.lines;
+                    },
+                    record: false, history: true, noted, together: true, label: step?.move === 'redo' ? 'Redo' : 'Undo',
+                    answered: (result) => {
+                        // The step back is about the patch without the song too.
+                        noted.clear();
+                        for (const [thing, holds] of noteHolds({ ...guardModel(), patch: left }, touchedBy(lines))) noted.set(thing, holds);
+                        moved(step, result, noted);
+                    },
+                });
+                continue;
+            }
             enqueue({ build: () => lines, record: false, history: true, noted, label: step?.move === 'redo' ? 'Redo' : 'Undo', answered: (result) => moved(step, result, noted) });
         }
     });

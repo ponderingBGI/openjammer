@@ -74,6 +74,9 @@ import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, 
 import { dbFromGain, gainFromDb, setTrackParamSource, trackParamsChanged } from '../song/automation';
 import { settledOps } from './settledOps';
 
+/** The nodes of the tracks that songs begun on this page put in with no step of undo (`underSong.ts`). */
+export const begunTracks = new Set<string>();
+
 /** The host kind that plays one track of the song. */
 export { TRACK_KIND };
 
@@ -601,7 +604,7 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
  * `ref` names, whether something plays it yet or not, or for a patch's first
  * track the first the keys play. Null when there is none, or a track plays it.
  */
-function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyMap<string, Kind>): { from?: string; to: string } | null {
+export function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyMap<string, Kind>): { from?: string; to: string } | null {
     const named = ref === undefined ? undefined : patch.nodes.get(ref);
     if (named) {
         const to = `${ref}.notes`;
@@ -1146,6 +1149,7 @@ export function songBeingRead(): boolean {
  */
 export function attachCoreSong(session: CoreSession): () => void {
     const store = useArrangementStore;
+    begunTracks.clear();
     /** The song as the engine holds it once every op sent so far is taken. */
     let sent: CoreDoc = emptyDoc();
     /** Song ops sent here and not answered yet. */
@@ -1362,6 +1366,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         for (const id of made.tracks) {
             asked.add(id);
             coming.add(id);
+            if (!before?.tracks.length) begunTracks.add(id);
         }
         // A change of a track's mix, or of a lane of its gain or pan, is heard through its strip.
         const mixed = before ? [...new Set([...mixChanged(before, arr), ...mixLanesChanged(before, arr)])].filter((id) => !made.tracks.includes(songId(id, names))) : [];
