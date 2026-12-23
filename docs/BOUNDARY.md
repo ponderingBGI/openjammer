@@ -16,7 +16,7 @@ Ask in this order:
 
 ## Another program does it well already
 
-Then OpenJammer uses that program. It does not build its own version of it, however tempting. ComfyUI is the example to follow ([how it works](../core/README.md#your-comfyui-workflows-as-nodes)):
+Then OpenJammer uses that program. It does not build its own version of it, however tempting. ComfyUI is the example to follow ([how it works](../core/docs/pictures.md#your-comfyui-workflows-as-nodes)):
 
 - **What the person made there is a node here**, under its own name, with real sockets that fit everything else on the canvas. Nothing is exported by hand.
 - **Going inside the node is that program**, its own window or page, on that very thing. Saved there, it changes here.

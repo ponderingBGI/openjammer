@@ -1,7 +1,7 @@
 /**
  * Written kinds on the page: a kind `made.<name>` whose folder beside the
  * patch holds `kind.oj` and `kind.sig`, a program `oj` compiles itself
- * (`core/README.md`, "A kind written in kind.sig"). It runs only once the
+ * (`core/docs/kinds.md`, "A kind written in kind.sig"). It runs only once the
  * person allowed that exact version. The engine's `kinds` answer says so of
  * each (`"written":true,"allowed":…`), and its lines say the rest:
  *

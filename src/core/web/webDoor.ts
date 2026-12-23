@@ -1,6 +1,6 @@
 /**
  * The door of the engine in a page: it speaks the lines `oj serve` speaks at
- * its WebSocket door (`core/README.md`, "The engine as a service"), so that
+ * its WebSocket door (`core/docs/service.md`, "The engine as a service"), so that
  * `CoreSession` talks to an engine in this page as it talks to one on the
  * computer, over a `MessagePort` instead of a socket. One {@link WebHub}
  * holds the engine; each client that connects gets a door of its own, and

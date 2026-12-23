@@ -162,7 +162,7 @@ Before submitting a PR:
 
 ## Adding New Node Types
 
-Write a kind: a folder in `core/kinds/` with `kind.oj` (its ports), `kind.rs` (its code) and `README.md`. [core/README.md, "A kind"](core/README.md#a-kind) shows each. Then:
+Write a kind: a folder in `core/kinds/` with `kind.oj` (its ports), `kind.rs` (its code) and `README.md`. [core/docs/kinds.md, "A kind"](core/docs/kinds.md#a-kind) shows each. Then:
 
 ```bash
 cd core

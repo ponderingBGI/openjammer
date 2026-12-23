@@ -53,5 +53,5 @@ The canvas draws a card for it from its ports.
 
 A kind can also be written in `kind.sig`, a small signal language that needs no Rust. That is what the Ctrl/Cmd+K agent writes. Such a kind runs only once you allow it.
 
-- [How kinds work](https://github.com/PonderingBGI/openjammer/blob/main/core/README.md#a-kind): ports, state, events, limits, `kind.sig`.
+- [How kinds work](https://github.com/PonderingBGI/openjammer/blob/main/core/docs/kinds.md#a-kind): ports, state, events, limits, `kind.sig`.
 - [How a node looks](https://github.com/PonderingBGI/openjammer/blob/main/docs/node-standards.md).

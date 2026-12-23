@@ -116,7 +116,7 @@ jobs:
       - name: The same VST3 as a node of the core, through oj-plughost with JUCE
         # Scan, then render it silent with no notes and sounding with them, at
         # two rates. `oj-plughost --features juce` is the host the release
-        # ships when JUCE is on (core/README.md, VST3 and AU).
+        # ships when JUCE is on (core/docs/plugins.md, VST3 and AU).
         run: |
           plugin=$(find "$OJ_PLUGIN_CACHE/plugins/surge-xt" -name "Surge XT.vst3" -print -quit)
           cargo build --manifest-path core/Cargo.toml -p oj-plughost --features juce
