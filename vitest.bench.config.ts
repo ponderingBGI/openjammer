@@ -7,8 +7,6 @@ export default defineConfig({
         environment: 'node',
         benchmark: {
             include: ['src/**/*.bench.ts'],
-            time: 500,
-            warmupTime: 100,
         },
     },
 });
