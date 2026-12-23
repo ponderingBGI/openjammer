@@ -21,6 +21,7 @@
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
  *   { type: 'decoded', hash, sound | why }    a sound the song plays, decoded off this thread
+ *   { type: 'input', now, devices }    the page's sound input that is open, and those there are (`webInputs.ts`)
  *   { type: 'pictures', port | why }    the worker that makes the pictures is at the other end of `port`, or it stopped
  * and to it:
  *   { type: 'booted', problems, stamped } | { type: 'failed', reasons }
@@ -43,6 +44,7 @@ import type { Addon } from '../protocol';
 import { bootProject, type ProjectStart } from './webBoot';
 import { WebHub, lackingOf, servePort, snapshotOf, soundsOf } from './webDoor';
 import type { BlobAnswer } from './webBlobs';
+import type { InputDevice, InputNow } from './webInputs';
 import { PictureLink } from './pictureLink';
 import { BLOCK, GuardedEngine, WebEngine, modulesFor, type DecodedSound, type WebKind } from './webEngine';
 
@@ -80,6 +82,7 @@ type Message =
     | { type: 'give'; hash: string; bytes: Uint8Array }
     | { type: 'pictures'; port?: MessagePort; why?: string }
     | { type: 'videos'; names: string[] }
+    | { type: 'input'; now: InputNow | null; devices: InputDevice[] }
     | { type: 'answered'; ask: number; answer: BlobAnswer }
     | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string };
 
@@ -160,6 +163,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             if (data.port) this.pictures?.connect(data.port);
             else this.pictures?.ended(data.why ?? 'the browser did not say why');
         } else if (data.type === 'videos') this.hub?.videosAre(data.names);
+        else if (data.type === 'input') this.hub?.inputIs(data.now, data.devices);
         else if (data.type === 'answered') {
             this.asked.get(data.ask)?.(data.answer);
             this.asked.delete(data.ask);
@@ -251,13 +255,13 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         servePort(hub, port);
     }
 
-    process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
+    process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
         const engine = this.engine;
         const out = outputs[0];
         if (!engine || !out?.length) return true;
         const frames = Math.min(out[0]!.length, BLOCK);
         // Null once the engine stopped: silence, and the page was told.
-        const heard = engine.block(frames);
+        const heard = engine.block(frames, inputs[0]);
         const samples = heard?.samples ?? NOTHING;
         const channels = heard?.channels ?? 0;
         // Held (`audio mute`): the patch runs on, the page hears silence.

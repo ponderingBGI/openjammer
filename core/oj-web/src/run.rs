@@ -26,6 +26,8 @@ pub use split::Half;
 
 /// The most frames one block may have: the size a page's audio thread asks for.
 pub const BLOCK: usize = 128;
+/// The most channels of its input a page gives: more than that is left out.
+pub const INPUTS: usize = 32;
 /// How often the main clock ticks, in Hz.
 pub const MAIN_RATE: f32 = 60.0;
 /// Mebibytes this module asks of a kind's memory unless the kind says otherwise.
@@ -63,6 +65,12 @@ struct Module {
     next_state: usize,
     /// States of nodes that are gone, to be given to new ones.
     free: Vec<usize>,
+    /// States that were not filled with zero yet, by their address: each is
+    /// before the node it was given to runs for the first time.
+    unclean: BTreeSet<usize>,
+    /// Whether a run was brought all of the ports: the first one is, which
+    /// grows the kind's memory to hold them.
+    laid: bool,
     /// Bytes this module may ask of the kind's memory, and the same in mebibytes.
     room: usize,
     mebibytes: u32,
@@ -111,6 +119,8 @@ enum Target {
     Wasm(usize),
     /// `audio.out`: what the page hears.
     Out,
+    /// `audio.in`: what the page's microphone hears.
+    In,
     /// `ctl.print`: says its text when it changes.
     Print,
     /// `picture.out`: keeps the picture it reads, for the page to show.
@@ -140,11 +150,10 @@ struct Plan {
     job: bool,
 }
 
-/// Where a node's state is and whether it has been filled with zero yet.
+/// Where a node's state is.
 struct State {
     module: usize,
     at: usize,
-    clean: bool,
 }
 
 /// The inputs a job node last ran with, to see that nothing changed.
@@ -161,8 +170,8 @@ struct Pending {
     node: u32,
     module: usize,
     job: bool,
-    /// Whether its state had been filled with zero before.
-    was_clean: bool,
+    /// Its state, when it had not been filled with zero before.
+    unclean: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -216,6 +225,15 @@ pub struct Stage {
     card: Vec<f32>,
     /// The fader and the meter of each `audio.out` node.
     outlets: BTreeMap<String, oj_core::level::Outlet>,
+    /// What the page's input took for the next block: for each frame one
+    /// sample per channel, at [`Stage::input`].
+    input: Vec<f32>,
+    /// How many channels it has: none when the page gave nothing.
+    input_channels: usize,
+    /// The page gave it since the last block.
+    input_new: bool,
+    /// What each `audio.in` node takes of it.
+    inlets: BTreeMap<String, oj_core::level::Inlet>,
     /// Lines for the page, in the words of a service: `print` and `failed`.
     told: Vec<String>,
     shown: BTreeMap<String, Blob>,
@@ -264,9 +282,6 @@ pub struct Stage {
     track_arms: Vec<(String, String, Option<oj_core::Input>)>,
     /// Sounds of the song that could not be played, said once each.
     said_unplayable: BTreeSet<[u8; 32]>,
-    /// What each track leads to, and the notes a track or its wire taken
-    /// away left on, let go of on the instrument itself.
-    left: oj_timeline::host::Left,
     /// Which clocks this engine runs; the page has another for the rest.
     half: Half,
     /// The ticks the other engine was not asked for yet: the clock and its
@@ -350,6 +365,8 @@ impl Stage {
             layout,
             state_bytes,
             free: Vec::new(),
+            unclean: BTreeSet::new(),
+            laid: false,
             room,
             mebibytes,
             mirror,
@@ -418,10 +435,12 @@ impl Stage {
         self.marks.clear();
         // An output starts again at its volume, with its meter at rest.
         self.outlets.clear();
+        self.inlets.clear();
         self.pending = None;
         for module in self.modules.held.values_mut() {
             module.next_state = module.layout.end;
             module.free.clear();
+            module.unclean.clear();
             module.shelf.clear();
         }
         self.stop_block();
@@ -459,9 +478,7 @@ impl Stage {
             }
             if let Some(module) = self.modules.held.get_mut(&pending.module) {
                 module.shelf.clear();
-            }
-            if let Some(state) = self.states.get_mut(node) {
-                state.clean = pending.was_clean;
+                module.unclean.extend(pending.unclean);
             }
         }
         self.clocks.clear();
@@ -507,11 +524,15 @@ impl Stage {
             .retain(|node, _| named.contains_key(node.as_str()));
         // An output keeps its fader and meter only while its node is still
         // an output: one that was another kind meanwhile starts again.
-        let outs: HashSet<&str> = (program.all_steps())
-            .filter(|step| program.kinds[step.kind as usize] == "audio.out")
-            .map(|step| program.nodes[step.node as usize].as_str())
-            .collect();
+        let of = |kind: &str| -> HashSet<&str> {
+            (program.all_steps())
+                .filter(|step| program.kinds[step.kind as usize] == kind)
+                .map(|step| program.nodes[step.node as usize].as_str())
+                .collect()
+        };
+        let (outs, ins) = (of("audio.out"), of("audio.in"));
         self.outlets.retain(|node, _| outs.contains(node.as_str()));
+        self.inlets.retain(|node, _| ins.contains(node.as_str()));
         self.marks.retain(|(what, ..)| {
             let node = what
                 .rsplit_once('.')
@@ -557,9 +578,7 @@ impl Stage {
                 ("ctl.print", _) => Target::Print,
                 ("picture.out", _) => Target::Picture,
                 ("ctl.probe", _) => Target::Quiet,
-                // A sound card's input reaches an engine, not a page: the
-                // node is silent there.
-                ("audio.in", _) => Target::Silent,
+                ("audio.in", _) => Target::In,
                 // A take is made by an engine, which keeps it beside the
                 // patch: a page records nothing.
                 ("audio.recorder", _) => Target::Silent,
@@ -654,8 +673,6 @@ impl Stage {
                 Some((node.clone(), transport.clone()?, step.ins.get(2).copied()))
             })
             .collect();
-        let nodes = tracks.iter().map(|(node, _, _)| node.as_str());
-        self.left.settle(&program, &self.timeline, nodes);
         let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
         self.timeline.prepare(&followed);
         let lanes = self.timeline.lanes();
@@ -679,7 +696,6 @@ impl Stage {
             Some(mut going) => {
                 let fresh = going.beat.swap(going.engine.program(), engine.program());
                 engine.carry(&going.engine);
-                self.left.give(&mut engine);
                 // A clock that is new has not run yet: like at the start, it
                 // runs once for no frames so that its rate is known.
                 self.unprimed.extend(fresh);
@@ -731,13 +747,20 @@ impl Stage {
                 at
             }
         };
-        let state = State {
-            module: k,
-            at,
-            clean: false,
-        };
+        module.unclean.insert(at);
+        let state = State { module: k, at };
         self.states.insert(node.to_string(), state);
         Some(at)
+    }
+
+    /// Room for what the page's input took for the next block, `channels`
+    /// samples for each of its frames, side by side. A block the page writes
+    /// nothing for hears silence.
+    pub fn input(&mut self, channels: usize) -> &mut [f32] {
+        self.input_channels = channels.min(INPUTS);
+        self.input_new = true;
+        self.input.resize(INPUTS * BLOCK, 0.0);
+        &mut self.input[..self.input_channels * BLOCK]
     }
 
     /// Start a block of `frames` frames of sound, at most [`BLOCK`], and
@@ -750,6 +773,9 @@ impl Stage {
         }
         // A block the page did not finish is let go.
         self.stop_block();
+        if !std::mem::take(&mut self.input_new) {
+            self.input_channels = 0;
+        }
         let Some(going) = &mut self.going else { return };
         // Before time starts, every node on the main clock or on a clock of
         // its own runs once for no frames, so its values exist. So does a
@@ -881,7 +907,6 @@ impl Stage {
         if index >= going.engine.schedule(clock).len() {
             if clock == AUDIO {
                 self.notes.end();
-                self.left.ran();
                 going.beat.pass(frames);
                 self.audio_done = true;
             }
@@ -912,11 +937,20 @@ impl Stage {
                 let wide = (self.heard.len() / io.frames.max(1)).max(1);
                 let node = self.names[step.node as usize].as_str();
                 // Its name is copied only the first time, not every block.
-                if !self.outlets.contains_key(node) {
-                    self.outlets.insert(node.to_string(), Default::default());
+                let outlet = match self.outlets.get_mut(node) {
+                    Some(outlet) => outlet,
+                    None => self.outlets.entry(node.to_string()).or_default(),
+                };
+                outlet.hear(step, io, &mut self.heard, wide);
+                return false;
+            }
+            Target::In => {
+                let node = self.names[step.node as usize].as_str();
+                if !self.inlets.contains_key(node) {
+                    self.inlets.insert(node.to_string(), Default::default());
                 }
-                if let Some(outlet) = self.outlets.get_mut(node) {
-                    outlet.hear(step, io, &mut self.heard, wide);
+                if let Some(inlet) = self.inlets.get_mut(node) {
+                    inlet.hear(step, io, &self.input, self.input_channels);
                 }
                 return false;
             }
@@ -1046,44 +1080,37 @@ impl Stage {
         let k = k as u32;
         // A node starts with a state of zeros, and a job starts with one
         // every time: it is a function of its inputs.
-        let node = self.names[step.node as usize].as_str();
-        let clean = self.states.get(node).is_some_and(|state| state.clean);
-        if (!clean || fresh) && module.state_bytes > 0 {
+        let unclean = module.unclean.take(&planned.state);
+        if (unclean.is_some() || fresh) && module.state_bytes > 0 {
             let state = [planned.state as u32, 0, module.state_bytes as u32];
             self.queue.push_back(order(ZERO, k, state, 0));
-        }
-        if let Some(state) = self.states.get_mut(node) {
-            state.clean = true;
         }
         self.pending = Some(Pending {
             node: step.node,
             module: k as usize,
             job: planned.job,
-            was_clean: clean,
+            unclean,
         });
         let at = module.mirror.as_ptr() as usize;
-        let ports = [table as u32, at as u32, (layout.end - table) as u32];
-        self.queue.push_back(order(WRITE, k, ports, 0));
-        for (place, blob) in &module.placed.copy {
-            let blob = [
-                *place as u32,
-                (at + place - table) as u32,
-                blob.len() as u32,
-            ];
-            self.queue.push_back(order(WRITE, k, blob, 0));
+        let place = |from: usize, len: usize| [from as u32, (at + from - table) as u32, len as u32];
+        let queue = &mut self.queue;
+        if module.laid {
+            layout.for_written(step, io, &mut |from, len| {
+                queue.push_back(order(WRITE, k, place(from, len), 0));
+            });
+        } else {
+            let all = place(table, layout.end - table);
+            queue.push_back(order(WRITE, k, all, 0));
+        }
+        for (from, blob) in &module.placed.copy {
+            queue.push_back(order(WRITE, k, place(*from, blob.len()), 0));
         }
         let call = [planned.state as u32, table as u32, io.frames as u32];
-        self.queue
-            .push_back(order(CALL, k, call, io.sample_rate.to_bits()));
+        queue.push_back(order(CALL, k, call, io.sample_rate.to_bits()));
         // Only what the kind may have written comes back: its outputs.
-        if let Some(first) = layout.ports.get(step.ins.len()) {
-            let outs = [
-                *first as u32,
-                (at + first - table) as u32,
-                (layout.end - first) as u32,
-            ];
-            self.queue.push_back(order(READ, k, outs, 0));
-        }
+        layout.for_outputs(step, io, &mut |from, len| {
+            queue.push_back(order(READ, k, place(from, len), 0));
+        });
         true
     }
 
@@ -1093,7 +1120,8 @@ impl Stage {
         let Target::Wasm(k) = plan[step.node as usize].target else {
             return false;
         };
-        let module = &self.modules[k];
+        let module = &mut self.modules[k];
+        module.laid = true;
         let table = module.layout.table;
         let published = module.layout.published(step, &module.mirror, table);
         for (start, len, limit) in published {
@@ -1504,6 +1532,17 @@ impl Stage {
     pub fn pixels(&self) -> &[u8] {
         let held = self.pixels.as_deref().unwrap_or_default();
         held.get(abi::PICTURE_HEAD..).unwrap_or_default()
+    }
+
+    /// What was in a stream output from the frame `since` on, as it is
+    /// written in a `tap` line.
+    pub fn tap(&mut self, port: &str, since: u64) -> Result<String, String> {
+        let (.., node, at) = self.output(port)?;
+        let engine = self.going.as_mut().map(|going| &mut going.engine);
+        let piece = engine.and_then(|engine| engine.overhear(node, at, since));
+        piece
+            .map(|piece| piece.say(self.sample_rate))
+            .ok_or_else(|| format!("{port} is no stream on the audio clock"))
     }
 
     /// What an output holds or carries now, as it is written in a `value` line.

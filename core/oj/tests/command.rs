@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 struct Ran {
     ok: bool,
@@ -3154,7 +3155,7 @@ fn a_served_patch_gives_a_client_the_pixels_of_a_picture() {
     // So many opaque red pixels, as the answer writes them.
     let red = |pixels: usize| {
         let bytes = [255u8, 0, 0, 255].repeat(pixels);
-        oj::ws::base64(&bytes)
+        oj_core::base64::encode(&bytes)
     };
     until("the picture is made", || {
         oj(&["tell", &patch, "pixels sky.picture"])
@@ -4332,7 +4333,7 @@ fn two_clients_that_send_the_same_bytes_at_once_do_not_spoil_each_other() {
         .chunks(oj::blobs::PIECE)
         .enumerate()
         .map(|(i, piece)| {
-            let text = oj::ws::base64(piece);
+            let text = oj_core::base64::encode(piece);
             format!(
                 "blob {hex} {} {} {text}\n",
                 bytes.len(),
@@ -4439,7 +4440,11 @@ fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
             said.push(answer);
         }
     };
-    let piece = format!("blob {hat_hex} {} 0 {}", hat.len(), oj::ws::base64(&hat));
+    let piece = format!(
+        "blob {hat_hex} {} 0 {}",
+        hat.len(),
+        oj_core::base64::encode(&hat)
+    );
     let (ok, said) = ask(&piece);
     assert!(
         !ok && said.iter().any(|l| l.contains("does not lack")),
@@ -4464,7 +4469,13 @@ fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
     let other = oj::hash::hex(&oj::hash::of(b"wanted"));
     assert!(ask(&format!("keep {other} 4")).0);
     assert!(!ask(&format!("blob {other} 4 0 AAAAAA==")).0);
-    assert!(!ask(&format!("blob {other} 6 0 {}", oj::ws::base64(b"wanted"))).0);
+    assert!(
+        !ask(&format!(
+            "blob {other} 6 0 {}",
+            oj_core::base64::encode(b"wanted")
+        ))
+        .0
+    );
     assert!(oj(&["tell", &patch, "blobs"])
         .out
         .contains(&format!("stored {hat_hex} {} here", hat.len())));
@@ -4504,7 +4515,7 @@ fn an_edit_between_the_pieces_of_a_kept_blob_lets_none_of_them_go() {
     let (ok, said) = ask(&format!(
         "blob {hex} {} 0 {}",
         hat.len(),
-        oj::ws::base64(&hat[..half])
+        oj_core::base64::encode(&hat[..half])
     ));
     assert!(ok, "{said:?}");
     // Someone edits the patch while the bytes are on their way.
@@ -4512,7 +4523,7 @@ fn an_edit_between_the_pieces_of_a_kept_blob_lets_none_of_them_go() {
     let (ok, said) = ask(&format!(
         "blob {hex} {} {half} {}",
         hat.len(),
-        oj::ws::base64(&hat[half..])
+        oj_core::base64::encode(&hat[half..])
     ));
     assert!(ok && said.contains(&format!("kept {hex}")), "{said:?}");
     assert_eq!(std::fs::read(format!("{patch}.blobs/{hex}")).unwrap(), hat);
@@ -5535,4 +5546,59 @@ fn a_kept_worker_result_is_not_reused_in_safe_mode() {
     assert!(read().contains("value w.a 0"), "{}", read());
     oj_with(&granted, &["tell", &patch, "stop"]);
     let _ = safe.wait();
+}
+
+#[test]
+fn a_node_that_fails_in_a_served_patch_is_started_again() {
+    let scratch = Scratch::new("rises");
+    // It counts its runs. At `fall` 1 it fails once; at 2 for as long as it
+    // has the state it failed with.
+    scratch.kind(
+        "test.weak",
+        "kind test.weak\nin fall value default=0\nout n value\n",
+        "pub struct State { n: u32, fell: u32 }\n\
+         pub fn process(s: &mut State, p: &Ports) {\n    \
+             s.n += 1;\n    \
+             let fall = p.value(IN_FALL);\n    \
+             if fall == 1.0 && s.fell == 0 { s.fell = 1; panic!(); }\n    \
+             if fall == 2.0 && s.n > 200 { panic!(); }\n    \
+             p.set(OUT_N, s.n as f32);\n}\n",
+    );
+    let patch = scratch.write(
+        "weak.oj",
+        "node weak test.weak\nnode osc audio.sine\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    let runs = |least: f32| {
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let n = watched(&patch, "weak.n");
+            if n > least {
+                return n;
+            }
+            assert!(Instant::now() < until, "it runs no more: {n}");
+        }
+    };
+    let before = runs(400.0);
+    let ran = oj(&["tell", &patch, "set weak.fall 1", "--listen", "0.3"]);
+    assert!(
+        ran.out.contains("node 'weak' is started again"),
+        "{}",
+        ran.out
+    );
+    // It goes on with what it held.
+    runs(before);
+    let ran = oj(&["tell", &patch, "set weak.fall 2", "--listen", "0.3"]);
+    assert!(
+        ran.out.contains("node 'weak' is started again"),
+        "{}",
+        ran.out
+    );
+    // What it held made it fail again: it starts from nothing.
+    oj(&["tell", &patch, "set weak.fall 0"]);
+    let until = Instant::now() + Duration::from_secs(20);
+    while watched(&patch, "weak.n") >= before {
+        assert!(Instant::now() < until, "it never started from nothing");
+    }
+    runs(before);
 }

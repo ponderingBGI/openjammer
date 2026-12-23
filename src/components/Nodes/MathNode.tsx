@@ -96,7 +96,7 @@ export function MathNode({
         <NodeShell
             className={`schematic-node math-node ${node.type}${isRefusing ? ' deletion-attempted' : ''}${isHoveredWithConnections ? ' hover-connecting' : ''}`}
             style={style}
-            title={<CardTitle nodeId={node.id} name={(node.named && node.name) || (isAdd ? 'Add' : 'Subtract')} />}
+            title={<CardTitle nodeId={node.id} name={node.name ?? (isAdd ? 'Add' : 'Subtract')} />}
             selected={!!isSelected}
             dragging={!!isDragging}
             agentPending={isAgentPending}

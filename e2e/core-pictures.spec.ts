@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { openCard } from './helpers/openCard';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /** Pictures on the engine in the page: a Screen shows what is wired into it, and moves with it. */
 
@@ -141,6 +142,7 @@ test('a sound put into the size of a circle makes it pulse, and notes put into i
     // What turns the sound into a number is on the cable, and no card.
     expect(await cards.count()).toBe(before);
 
+    await keyboardOn(page);
     await page.keyboard.down('KeyZ');
     await expect.poll(filled, { intervals: [50] }).toBeGreaterThan(still * 1.5);
     await page.keyboard.up('KeyZ');
@@ -170,6 +172,7 @@ test('notes wired into a switch of pictures choose one with the white keys', asy
     // The keys' cable goes straight into the switch: the five nodes put are the only new cards.
     await expect(page.locator('[data-canvas-node-root="number"], [data-canvas-node-root="keys-value"]')).toHaveCount(0);
     await expect.poll(() => middle(page, 'screen')).toEqual([255, 0, 0, 255]);
+    await keyboardOn(page);
     await page.keyboard.press('KeyC');
     await expect.poll(() => middle(page, 'screen')).toEqual([0, 0, 255, 255]);
     await page.keyboard.press('KeyX');

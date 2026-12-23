@@ -9,7 +9,7 @@
 
 use crate::confine::{CAN_CONFINE, COMPILE_MEBIBYTES, HELPER_WORD, REQUIRE, UNCONFINED};
 use oj_core::json::quote;
-use oj_core::{parse_kind, KindSpec, Kinds};
+use oj_core::{as_it_runs, parse_kind, KindSpec, Kinds};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ const CODEGEN: [&str; 4] = [
 pub fn patch_identity(manifest: &str, inner: &str) -> [u8; 32] {
     let mut hash = crate::hash::Sha256::default();
     hash.piece(PRELUDE.as_bytes());
-    hash.piece(manifest.as_bytes());
+    hash.piece(as_it_runs(manifest).as_bytes());
     hash.piece(inner.as_bytes());
     hash.finish()
 }
@@ -272,7 +272,8 @@ fn remember_built(version: &[u8; 32], module: &[u8]) {
 
 /// Add every file of a worker's folder to a hash, each with its name. A
 /// worker can read and run any file in its folder, so every one of them is
-/// part of its version: hidden files and the README too.
+/// part of its version: hidden files and the README too. Only what `kind.oj`
+/// says for people is not ([`as_it_runs`]).
 pub(crate) fn hash_folder(dir: &Path, hash: &mut crate::hash::Sha256) -> Result<(), String> {
     let mut files = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
@@ -295,7 +296,12 @@ pub(crate) fn hash_folder(dir: &Path, hash: &mut crate::hash::Sha256) -> Result<
         let name = path.strip_prefix(dir).unwrap_or(&path);
         hash.piece(name.to_string_lossy().as_bytes());
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        hash.piece(&bytes);
+        match std::str::from_utf8(&bytes) {
+            Ok(manifest) if name == Path::new("kind.oj") => {
+                hash.piece(as_it_runs(manifest).as_bytes())
+            }
+            _ => hash.piece(&bytes),
+        };
     }
     Ok(())
 }
@@ -338,7 +344,7 @@ pub(crate) fn build_key(manifest: &str, source: &str, wrapper: &str) -> [u8; 32]
         .piece(oj_core::abi::VERSION.to_string().as_bytes())
         .piece(CODEGEN.join(" ").as_bytes())
         .piece(PRELUDE.as_bytes())
-        .piece(manifest.as_bytes())
+        .piece(as_it_runs(manifest).as_bytes())
         .piece(source.as_bytes())
         .piece(wrapper.as_bytes());
     hash.finish()
@@ -374,7 +380,7 @@ pub fn can_confine(oj: &Path) -> bool {
     let mut command = Command::new(oj);
     command.arg(HELPER_WORD).arg(CAN_CONFINE).env_clear();
     matches!(
-        output_within(&mut command, Duration::from_secs(10)),
+        output_within(command, Duration::from_secs(10)),
         Ok(Some(out)) if out.status.success() && out.stdout.trim_ascii() == b"yes"
     )
 }
@@ -600,19 +606,19 @@ fn read_source(path: &Path) -> Result<String, String> {
 /// (one that left the group, or any one where only the process itself is
 /// killed) is not waited for, and the run ran out of time.
 pub(crate) fn output_within(
-    command: &mut Command,
+    mut command: Command,
     limit: Duration,
 ) -> std::io::Result<Option<std::process::Output>> {
     use std::io::Read;
     use std::process::Stdio;
     use std::sync::mpsc;
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
-    let mut child = command
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    let mut child = crate::background::spawn(command)?;
     let started = Instant::now();
     let deadline = started + limit;
     // Both outputs are read as they come, so that a process that says much
@@ -1124,7 +1130,7 @@ impl Library {
             true => hash.piece(b"frozen"),
             false => hash.piece(PRELUDE.as_bytes()),
         };
-        hash.piece(found.manifest.as_bytes());
+        hash.piece(as_it_runs(&found.manifest).as_bytes());
         match &found.dir {
             None => {}
             // The patch inside was read when the kinds were found: that
@@ -1357,7 +1363,13 @@ impl Library {
             Ahead::Not(why) => why,
         };
         let codegen = CODEGEN.join(" ");
-        let hash = fnv1a(&[&codegen, PRELUDE, &found.manifest, &source, &wrapper]);
+        let hash = fnv1a(&[
+            &codegen,
+            PRELUDE,
+            &as_it_runs(&found.manifest),
+            &source,
+            &wrapper,
+        ]);
         let cache = dir.parent().unwrap_or(dir).join(".cache");
         let module = cache.join(format!("{id}.{hash:016x}.wasm"));
         if let Ok(bytes) = std::fs::read(&module) {
@@ -1512,7 +1524,7 @@ impl Library {
             .arg("-o")
             .arg(build.join("kind.wasm"))
             .arg(&wrapper_path);
-        let output = match output_within(&mut command, limit) {
+        let output = match output_within(command, limit) {
             Ok(Some(output)) => output,
             Ok(None) => {
                 return Err(format!(
@@ -1813,16 +1825,17 @@ fn with_module(mut found: Found, dir: &Path, frozen: bool) -> Result<Found, Stri
 /// frozen is its source built with this host's prelude. A frozen kind is its
 /// module, which no longer depends on the host that runs it.
 fn version(found: &Found, source: &[u8]) -> [u8; 32] {
+    let manifest = as_it_runs(&found.manifest);
     let mut hash = crate::hash::Sha256::default();
     match &found.module {
         Some(module) => hash
             .piece(b"frozen")
-            .piece(found.manifest.as_bytes())
+            .piece(manifest.as_bytes())
             .piece(source)
             .piece(module),
         None => hash
             .piece(PRELUDE.as_bytes())
-            .piece(found.manifest.as_bytes())
+            .piece(manifest.as_bytes())
             .piece(source),
     };
     hash.finish()
@@ -2217,7 +2230,7 @@ mod tests {
             .arg("sh")
             .arg(&pid);
         let started = Instant::now();
-        let ran = output_within(&mut slow, Duration::from_millis(300)).unwrap();
+        let ran = output_within(slow, Duration::from_millis(300)).unwrap();
         assert!(ran.is_none());
         assert!(
             started.elapsed() < Duration::from_secs(5),
@@ -2249,7 +2262,7 @@ mod tests {
 
         let mut quick = Command::new("sh");
         quick.args(["-c", "echo said; echo told >&2; exit 3"]);
-        let output = output_within(&mut quick, Duration::from_secs(30))
+        let output = output_within(quick, Duration::from_secs(30))
             .unwrap()
             .unwrap();
         assert_eq!(output.status.code(), Some(3));
@@ -2278,7 +2291,7 @@ mod tests {
                 .arg("sh")
                 .arg(&pid);
             let started = Instant::now();
-            let ran = output_within(&mut command, Duration::from_millis(500)).unwrap();
+            let ran = output_within(command, Duration::from_millis(500)).unwrap();
             let took = started.elapsed();
             let pid = std::fs::read_to_string(&pid).unwrap();
             let _ = Command::new("kill").args(["-KILL", pid.trim()]).status();

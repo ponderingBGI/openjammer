@@ -2,11 +2,12 @@
 
 Plug a device in and play. Nothing is chosen, mapped or confirmed.
 
-- **It arrives by itself.** One the library knows is on the canvas as it is plugged in. Any other, and one that was there before the app opened, arrives at the first touch, and the note that brought it sounds. It takes the seat of the computer's keys when they are all that plays (the keys still play it), else it gets a card beside an instrument nothing plays yet. Arriving is one edit: one undo sends it away, until it is plugged in anew.
+- **It arrives by itself.** One the library knows is on the canvas as it is plugged in. Any other, and one that was there before the app opened, arrives at the first touch, and the note that brought it sounds. It takes the seat of the Keyboard card when that is all that plays (the letters of the computer are shortcuts from then on), else it gets a card beside an instrument nothing plays yet. Arriving is one edit: one undo sends it away, until it is plugged in anew.
 - **Another one takes over.** With the device of a song unplugged and no instrument free, the one that is plugged in instead takes its place: knob 2 turns what knob 2 turned, a knob does for a fader that is missing, and a dial with no control left stays where it is. One undo gives the place back.
 - **Two at once play together.** Plugged in beside a device that is still there, with every instrument played already, the second plays the chosen instrument (or the first) along with it, and its knobs take the dials still free. A box of nothing but knobs adds its knobs to the keyboard's.
 - **It turns something at once.** Its first fader takes the instrument's loudness and its knobs the other dials, each at the value the dial has. Nothing sounds different until a hand moves one.
 - **The card is the device.** Every control is where it is on the real one, lights as it is moved, and is where its cable starts.
+- **A device that sends other numbers in another mode is one device.** A control may say both (`82|14`), and moves in either mode; nobody has to know which one is on.
 - **Hold a dial, move a control.** That control turns that dial from now on. The dial then moves with the hand on the device, and turning it on screen turns the same thing. This works for every dial of an input (`PortDial.tsx`).
 - **A device nobody knows is learned by playing it** (`src/midi/learn.ts`): a knob goes through values, a button jumps from end to end, an endless knob repeats a small step. What was learned is kept on this computer, and a knob that was found takes a dial still free, as a known one does.
 - **The AI draws it meanwhile.** Once a hand has touched such a device and there is an account to ask (`src/ai/unknownDevices.ts`), the device's name and what was learned of it go to that account, once per device, and the card becomes the whole device. Nothing waits for it and nothing asks for an account. It is a guess: a control it drew is faint until it is touched, no dial is given to it before that, and what it sends is always as it was heard. An agent draws one better, or joins its controls, with the tool `devices` ([agent-tools.md](agent-tools.md)).
@@ -19,6 +20,7 @@ In a browser nothing sounds before the first click or key on the page: a note fr
 | What | Where |
 |---|---|
 | The library, and what a port's name says | `src/midi/library.json`, `src/midi/devices.ts` |
+| A device drawn here by hand, and its picture | `src/midi/minilab3.ts`, `src/components/Nodes/looks/MiniLab3.tsx` |
 | Controls to outputs, and the map | `src/midi/controls.ts` |
 | The edits to the patch (pure) | `src/core/deviceEdits.ts` |
 | Devices coming, going and heard | `src/core/coreDevices.ts` |
@@ -27,6 +29,10 @@ In a browser nothing sounds before the first click or key on the page: a note fr
 | The map as the engine reads it | [`midi.in`](../core/oj/host/midi.in/README.md) |
 
 The range of what a control turns is written into the `map` of its `midi.in` as the cable lands (`k1=74:20..20000x~1000`), so nothing stands between a knob and a cutoff.
+
+## Draw a device as it is
+
+The Arturia MiniLab 3 looks like the real one, because PonderingBGI drew it so by hand. Its colours, print and proportions are that drawing's: do not recolour it with the theme or lay it out anew. A device like it is a file in `src/midi` with its controls in the drawing's pixels, a `look` in `src/components/Nodes/looks` with everything that is no control, and a line in `LOOKS` (`DeviceFace.tsx`). The picture is the whole card: its name shows above it under the pointer, its sockets lie in its edges, and what opens comes out below. Name it in `OWN` in `scripts/build-device-library.ts`, or the library brings it a second time.
 
 ## Add a device to the library
 

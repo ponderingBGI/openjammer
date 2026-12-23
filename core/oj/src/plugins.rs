@@ -936,6 +936,10 @@ fn candidates(
     }
 }
 
+/// How plugins are read. A part of every stamp: count it up when a probe
+/// finds more or other things in the same file, and all are read once more.
+const PROBE: u64 = 1;
+
 /// What a file is now, to see without loading it that it has not changed.
 /// A bundle (a VST3, an AU, a CLAP on macOS) is a folder whose own time
 /// does not change when a file inside it is replaced: its stamp is the sum
@@ -973,7 +977,7 @@ fn stamp(file: &Path) -> String {
     entries.sort();
     // FNV-1a: the stamp is kept in the plugin list, so its hash must be the
     // same in every build.
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325 ^ PROBE;
     let mut size: u64 = 0;
     for (inner, bytes, modified) in &entries {
         size += bytes;
@@ -1798,7 +1802,8 @@ pub enum Status {
     /// Opened and playing.
     Running,
     /// Its host ended, hung or refused it: it does what its outputs do on
-    /// failure until it is restarted.
+    /// failure until it is restarted. A served patch restarts a host that
+    /// ended or hung by itself, a few times ([`Hosts::rise`]).
     Stopped(String),
     /// Its plugin is not on this computer: a stub.
     Missing,
@@ -1890,8 +1895,9 @@ struct Node {
     waiting: bool,
     /// The value each parameter was last given, so that only a change is sent.
     sent: Vec<f32>,
-    /// The parameters with a port whose value is the plugin's own, from the
-    /// state it was given: the patch says nothing of them.
+    /// The parameters with a port whose value is the plugin's own, as it
+    /// opened or from the state it was given: the patch says nothing of them.
+    /// Once the patch gave one a value, letting go of it gives the default.
     loose: Vec<bool>,
     /// The state it was last given.
     state: Option<Blob>,
@@ -1962,6 +1968,9 @@ pub struct Hosts {
     pub notes: Vec<String>,
     /// Nodes that stopped since this was last emptied, with why.
     pub stopped: Vec<(String, String)>,
+    /// The hosts that ended or hung while the patch is served, by plugin
+    /// file: nobody presses Restart in the middle of a set.
+    fallen: HashMap<PathBuf, Fallen>,
     /// Nodes whose latency the engine has not been told yet, with how many
     /// frames late their sound comes out: a plugin says once it is open,
     /// and a node that stops passes its sound on with none.
@@ -1969,6 +1978,21 @@ pub struct Hosts {
     zeros: Vec<f32>,
     seen: Vec<PathBuf>,
 }
+
+/// A plugin host that ended or hung, and is started again by itself.
+struct Fallen {
+    /// How often it did in a row.
+    times: usize,
+    /// When it is started again, or was.
+    rises: Instant,
+    waits: bool,
+}
+
+/// The waits before a host is started again by itself, in milliseconds. Past
+/// the last its nodes stay stopped until a person restarts them.
+const RISES: [u64; 3] = [100, 2_000, 15_000];
+/// A host that ran this long since it was started again is well.
+const WELL: Duration = Duration::from_secs(60);
 
 impl Hosts {
     /// No plugins yet, for blocks of up to `max_block` frames.
@@ -1986,6 +2010,7 @@ impl Hosts {
             max_block,
             notes: Vec::new(),
             stopped: Vec::new(),
+            fallen: HashMap::new(),
             latencies: Vec::new(),
             zeros: vec![0.0; max_block],
             seen: Vec::new(),
@@ -2043,11 +2068,10 @@ impl Hosts {
                         .map(|(_, i)| was.get(i).copied().unwrap_or(f32::NAN))
                         .collect();
                     // So does one the patch says nothing of, new or not: it
-                    // is as the plugin's state has it.
-                    let has_state = old.state.as_ref().is_some_and(|s| !s.is_empty());
+                    // is as the plugin has it.
                     let loose = |i: &u32| match old.plugin.params.iter().position(|p| p.1 == *i) {
                         Some(k) => old.loose[k],
-                        None => has_state && !was.contains_key(i),
+                        None => !was.contains_key(i),
                     };
                     old.loose = plugin.params.iter().map(|(_, i)| loose(i)).collect();
                     // A port is sent as a port from now on.
@@ -2103,7 +2127,7 @@ impl Hosts {
                     first: false,
                     let_go: [0; 16],
                     owes: false,
-                    loose: vec![false; plugin.params.len()],
+                    loose: vec![true; plugin.params.len()],
                     events: Vec::with_capacity(oj_wire::MAX_EVENTS),
                     scratch: vec![0.0; self.max_block],
                     blocks: 0,
@@ -2250,7 +2274,7 @@ impl Hosts {
         n.own = None;
         n.given = None;
         n.owes = false;
-        n.loose.fill(false);
+        n.loose.fill(true);
         n.held.fill(None);
         n.editor = false;
         n.more = None;
@@ -2497,7 +2521,7 @@ impl Hosts {
         // again over it, as when the node opened. A port it gives none keeps
         // the state's: its default would undo a part of the preset.
         n.sent.fill(f32::NAN);
-        n.loose.fill(!bytes.is_empty());
+        n.loose.fill(true);
         n.more_sent.clear();
         n.given = Some(Instant::now());
         n.gives += 1;
@@ -2524,8 +2548,7 @@ impl Hosts {
             Ok(Answer::Bytes(..)) => "the plugin host said something it should not".to_string(),
             Err(why) => why,
         };
-        // It plays from its own, with every value the patch has for it.
-        n.loose.fill(false);
+        // It plays from its own, with every value the patch gives it.
         Err(why)
     }
 
@@ -2653,6 +2676,7 @@ impl Hosts {
                 n.plugin.title()
             ));
         }
+        self.fallen.remove(&file);
         if let Some(mut process) = self.processes.remove(&file) {
             process.end();
         }
@@ -2741,7 +2765,38 @@ impl Hosts {
             }
         }
         stopped.sort();
+        if self.live && !stopped.is_empty() {
+            let now = Instant::now();
+            let times = (self.fallen.get(file))
+                .filter(|f| now.saturating_duration_since(f.rises) < WELL)
+                .map_or(0, |f| f.times);
+            let wait = RISES.get(times).copied();
+            let fallen = Fallen {
+                times: times + 1,
+                rises: now + Duration::from_millis(wait.unwrap_or_default()),
+                waits: wait.is_some(),
+            };
+            self.fallen.insert(file.to_path_buf(), fallen);
+        }
         self.stopped.extend(stopped);
+    }
+
+    /// Start the hosts again that ended a while ago, with the states and the
+    /// values the patch gives their nodes.
+    pub fn rise(&mut self) {
+        let now = Instant::now();
+        for (file, fallen) in &mut self.fallen {
+            if !fallen.waits || now < fallen.rises {
+                continue;
+            }
+            fallen.waits = false;
+            for n in self.nodes.values_mut() {
+                if n.plugin.file.as_ref() == Some(file) && matches!(n.status, Status::Stopped(_)) {
+                    n.status = Status::Fresh;
+                    n.region = None;
+                }
+            }
+        }
     }
 
     fn stop_node(&mut self, node: &str, why: String) {

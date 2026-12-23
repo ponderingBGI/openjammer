@@ -2,10 +2,11 @@
  * Playing a served patch: the keys of the computer, the on-screen piano and
  * Web MIDI, sent as `note` requests to one `keys.in` or `midi.in` node.
  *
- * - **Which node.** `Play` on a face plays that node until `Esc` or `Play`
- *   again. Else the number keys choose, as in the old app (`keysModes.ts`):
- *   `2` to `9` play the `keys.in` of that number wherever the eyes are, until
- *   `1` or `Esc`; in mode `1` the `keys.in` chosen alone is played.
+ * - **Which node.** One that is switched on, and no other: with none on, every
+ *   key is a shortcut. The number keys switch, as in the old app
+ *   (`keysModes.ts`): `2` to `9` play the `keys.in` of that number wherever the
+ *   eyes are, until `1` or `Esc`, and so does a press on the number on its
+ *   card.
  * - **Numbers while playing.** `2 3 5 6 7 9 0` are black keys of the upper
  *   row, so while a node is played they play, `4` and `8` (between them) do
  *   nothing, `1` is mode 1 again, and `Shift` with a number changes the mode
@@ -13,14 +14,15 @@
  * - **Which keys.** Found by where they lie (`event.code`), as a tracker does:
  *   `Z S X D C ...` from C3 and `Q 2 W 3 E ...` an octave up; `-` and `=` move
  *   the octave. Only those keys are taken; everything else keeps its meaning.
- * - **Rows.** A `keys.in` whose row output is wired (`row1` to `row3`) is
- *   played as the old app's keyboard: `Q` to `P` row 1 from C5, `A` to `L`
- *   row 2 from C4, `Z` to `/` row 3 from C3, a semitone a key, each note sent
- *   with its row so the engine gives it on that row's output too. The
- *   numbers are not notes there, so they change the mode, as they did.
- * - **The pedal.** In modes 2 to 9 Space is the sustain pedal (controller 64,
- *   the node's `sustain` output), as in the old app; in mode 1 it is the
- *   transport's.
+ * - **Rows.** A `keys.in` with rows chosen on its card, or with a row output
+ *   wired (`row1` to `row3`), is played as the old app's keyboard: `Q` to `P`
+ *   row 1 from C5, `A` to `L` row 2 from C4, `Z` to `/` row 3 from C3, a
+ *   semitone a key, each note sent with its row so the engine gives it on that
+ *   row's output too. Only its rows sound (`keysModes.rowsOf`). The numbers are
+ *   not notes there, so they change the mode, as they did.
+ * - **The pedal.** Played as rows, Space is the sustain pedal (controller 64,
+ *   the node's `sustain` output): the card shows it as a key. Else Space
+ *   plays and stops the song, as everywhere.
  * - **Nothing is left sounding.** Every key this page holds is let go when the
  *   page loses the keyboard, is hidden or closed, or stops playing that node.
  *   (The engine lets a closed page's keys go too.)
@@ -33,12 +35,7 @@ import { capOf, learnCap, readCaps } from './keyCaps';
 import { noteLine } from './coreLive';
 import { getBindingSets } from '../keymap/registry';
 import { useAudioStore } from '../store/audioStore';
-import { matchesKeyCombo, useKeybindingsStore, type KeyCombo } from '../store/keybindingsStore';
-import { useArrangementStore } from '../store/arrangementStore';
-import { useEditingContextStore } from '../store/editingContextStore';
-import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
-import { useUiViewStore } from '../store/uiViewStore';
-import { FIRST_KEYS_MODE, holdOf, keyOfHold, keysOfHolds, LAST_KEYS_MODE, nextHolds, nodeOfMode } from './keysModes';
+import { holdOf, keyOfHold, keysOfHolds, nextHolds, nodeOfMode } from './keysModes';
 
 /** Kinds a person plays into. */
 export const PLAYABLE_KINDS: ReadonlySet<string> = new Set(['keys.in', 'midi.in']);
@@ -83,81 +80,75 @@ export function rowKeyForCode(code: string): { row: number; key: number } | unde
     return undefined;
 }
 
-/** The letter a physical key shows, for the hint on a piano key: one that is no way in or out now ({@link doorsNow}). */
-export function labelForKey(key: number, octave: number, doors: readonly KeyCombo[] = []): string | undefined {
+/** The letter a physical key shows, for the hint on a piano key. */
+export function labelForKey(key: number, octave: number): string | undefined {
     const at = key - 12 * octave;
-    return [UPPER[at - 60], LOWER[at - 48]].flatMap((code) => (code ? [capOf(code)] : [])).find((cap) => !doors.some((door) => door.key.toUpperCase() === cap && !door.ctrl && !door.meta && !door.shift && !door.alt));
+    const code = UPPER[at - 60] ?? LOWER[at - 48];
+    return code && capOf(code);
 }
 
 interface CoreKeysState {
-    /** The node `Play` was pressed on, or `null`. */
-    playing: string | null;
-    /** The node the keys of the computer play now ({@link playedNode}). */
+    /** The node the keys of the computer play now ({@link modeNode}). */
     played: string | null;
-    /** The node they played last, for as long as nothing else says which: the one in hand. */
-    hand: string | null;
-    /** The keys that go into or out of a group or to another keyboard now, and so are no notes ({@link doorsNow}). */
-    doors: readonly KeyCombo[];
     /** Octave shift, -3 to 3. */
     octave: number;
     /** Keys this page holds down, by node, each once. */
     down: Readonly<Record<string, readonly number[]>>;
     /** The same with their rows (`keysModes.holdOf`): one key may be down on two rows. */
     holds: Readonly<Record<string, readonly number[]>>;
-    /** The number key of each `keys.in` of the top level (`keysModes.ts`). */
+    /** The number key of each `keys.in` (`keysModes.ts`). */
     modes: ReadonlyMap<string, number>;
-    /** Every `keys.in` inside a group, as the engine runs it: `group/keys`. */
-    inside: readonly string[];
+    /** The rows that sound on each `keys.in`, inside groups too; none for one played as a piano (`keysModes.rowsOf`). */
+    rows: ReadonlyMap<string, string>;
     /** The node whose sustain pedal this page holds down (Space, or the face's Space key), or `null`. */
     pedal: string | null;
 }
 
-const NOTHING: CoreKeysState = { playing: null, played: null, hand: null, doors: [], octave: 0, down: {}, holds: {}, modes: new Map(), inside: [], pedal: null };
+const NOTHING: CoreKeysState = { played: null, octave: 0, down: {}, holds: {}, modes: new Map(), rows: new Map(), pedal: null };
 
 export const useCoreKeys = create<CoreKeysState>(() => NOTHING);
 
-/** The mode the number keys chose: 1, or 2 to 9 (`audioStore.currentMode`, shared with the help panel). */
+/** The mode the number keys chose: 1, or that of a `keys.in` (`audioStore.currentMode`, shared with the help panel). */
 function currentKeysMode(): number {
     return useAudioStore.getState().currentMode;
 }
 
-/** The `keys.in` the current mode plays, or null in mode 1 or a mode no node holds. */
+/** The `keys.in` the current mode plays, or null in mode 1. */
 export function modeNode(): string | null {
-    const mode = currentKeysMode();
-    return mode >= FIRST_KEYS_MODE && mode <= LAST_KEYS_MODE ? nodeOfMode(useCoreKeys.getState().modes, mode) : null;
+    return nodeOfMode(useCoreKeys.getState().modes, currentKeysMode());
 }
 
-/** Whether the current mode is a number no `keys.in` holds: the help panel's `!`. */
-function settleUnassigned(): void {
-    const mode = currentKeysMode();
-    const unassigned = mode >= FIRST_KEYS_MODE && mode <= LAST_KEYS_MODE && modeNode() === null;
-    if (useAudioStore.getState().isModeUnassigned !== unassigned) useAudioStore.setState({ isModeUnassigned: unassigned });
-}
-
-/** Take the numbers of the `keys.in` nodes as the patch now gives them. */
-export function setKeysModes(modes: ReadonlyMap<string, number>): void {
+const sameMap = <V,>(a: ReadonlyMap<string, V>, b: ReadonlyMap<string, V>): boolean => {
     // In order: where two share a number, the first plays it (`nodeOfMode`).
-    const had = [...useCoreKeys.getState().modes];
-    if (had.length === modes.size && [...modes].every(([id, n], i) => had[i]?.[0] === id && had[i]?.[1] === n)) return;
+    const had = [...a];
+    return had.length === b.size && [...b].every(([id, value], i) => had[i]?.[0] === id && had[i]?.[1] === value);
+};
+
+/** How long a keyboard that is on may be out of the patch: grouping it, or an undo, takes it out and puts it back line by line. */
+export const KEYS_GONE_MS = 1000;
+let gone: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Take the numbers of the `keys.in` nodes as the patch now gives them. While
+ * the one that is on is gone the keys are shortcuts, and once it stays gone
+ * nothing is on: the next keyboard with its number is not on by itself.
+ */
+export function setKeysModes(modes: ReadonlyMap<string, number>): void {
+    if (sameMap(useCoreKeys.getState().modes, modes)) return;
     useCoreKeys.setState({ modes });
-    settleUnassigned();
+    clearTimeout(gone);
+    if (currentKeysMode() !== 1 && modeNode() === null) gone = setTimeout(() => setKeysMode(1), KEYS_GONE_MS);
 }
 
-/** Take the `keys.in` nodes inside groups, as the patch now gives them. */
-export function setKeysInside(inside: readonly string[]): void {
-    if (!same(useCoreKeys.getState().inside, inside)) useCoreKeys.setState({ inside });
+/** Take the rows that sound on each `keys.in`, as the patch now gives them. */
+export function setKeysRows(rows: ReadonlyMap<string, string>): void {
+    if (!sameMap(useCoreKeys.getState().rows, rows)) useCoreKeys.setState({ rows });
 }
 
-const same = <T,>(a: readonly T[], b: readonly T[]): boolean => a.length === b.length && a.every((item, i) => item === b[i]);
-
-/** Change mode: the keys held are let go, and `Play` gives way to the number. */
+/** Change mode. A number no keyboard holds changes nothing. */
 export function setKeysMode(mode: number): void {
-    if (useCoreKeys.getState().playing !== null) {
-        releaseAll();
-        useCoreKeys.setState({ playing: null });
-    }
+    if (mode !== 1 && nodeOfMode(useCoreKeys.getState().modes, mode) === null) return;
     useAudioStore.getState().setCurrentMode(mode);
-    settleUnassigned();
 }
 
 /** The default velocity of a key of the computer, which has no touch. */
@@ -241,68 +232,9 @@ function releaseAll(): void {
     }
 }
 
-/** Start or stop playing a node with the keys of the computer. */
-export function togglePlaying(node: string): void {
-    const playing = useCoreKeys.getState().playing === node ? null : node;
-    releaseAll();
-    useCoreKeys.setState({ playing });
-}
-
-/** Whether the letters are the timeline's tools: something in it is chosen, or one is inside a clip. */
-function toolsInHand(): boolean {
-    const { surface } = useUiViewStore.getState();
-    if (surface !== 'arrangement') return surface !== 'canvas';
-    const { clipIds, noteIds, sectionIds, timeRange } = useEditingContextStore.getState().viewports.arrangement.selection;
-    return useTrackLaneViewStore.getState().inside !== null || clipIds.length > 0 || noteIds.length > 0 || sectionIds.length > 0 || timeRange !== null;
-}
-
-/**
- * The node the keys of the computer play now: `Play`'s, the mode's, or in mode
- * 1 the `keys.in` chosen alone, by itself or as the one in the group chosen.
- * Else one in the group on view (`viewed`) plays, and else one of the patch:
- * the first key pressed in a new patch is a note, and neither a hand on another
- * card, nor grouping it, nor going inside silences it. Of several it is the one
- * played last, else the first: a keyboard that somebody adds takes nothing from
- * the hands.
- * In mode 1 the letters are the timeline's tools while something in it is
- * chosen to use them on: a hand that only puts the playhead somewhere goes on
- * playing, and so does a recording.
- */
-export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) => string | undefined, viewed: string | null = null): string | null {
-    const playing = useCoreKeys.getState().playing;
-    if (playing && kindOf(playing) && PLAYABLE_KINDS.has(kindOf(playing)!)) return playing;
-    const moded = modeNode();
-    if (moded && PLAYABLE_KINDS.has(kindOf(moded) ?? '')) return moded;
-    // A number no keyboard holds plays nothing, as in the old app: press 1.
-    if (currentKeysMode() !== 1) return null;
-    if (toolsInHand() && !useArrangementStore.getState().isRecording) return null;
-    const { modes, inside, hand } = useCoreKeys.getState();
-    const inHand = (ids: readonly string[]) => (hand !== null && ids.includes(hand) ? hand : (ids[0] ?? null));
-    const within = (group: string | null) => (group === null ? null : inHand(inside.filter((id) => id.startsWith(`${group}/`))));
-    const chosen = selected.size === 1 ? [...selected][0]! : null;
-    if (chosen && PLAYABLE_KINDS.has(kindOf(chosen) ?? '')) return chosen;
-    const node = within(chosen) ?? within(viewed) ?? inHand(modes.size ? [...modes.keys()] : inside);
-    return node && PLAYABLE_KINDS.has(kindOf(node) ?? '') ? node : null;
-}
-
-/**
- * The keys that stay the way into the group chosen and out of the one on view,
- * and from one of several keyboards to another by its number, while a keyboard
- * plays by itself: the letters' notes are on the other row too. A
- * `keys.in` chosen, `Play` or a number takes every letter for a note.
- */
-export function doorsNow(selected: ReadonlySet<string>, kindOf: (id: string) => string | undefined, viewed: string | null): KeyCombo[] {
-    const { playing, modes } = useCoreKeys.getState();
-    if (playing || currentKeysMode() !== 1) return [];
-    const chosen = selected.size === 1 ? kindOf([...selected][0]!) : undefined;
-    if (PLAYABLE_KINDS.has(chosen ?? '')) return [];
-    const { getBinding } = useKeybindingsStore.getState();
-    const onCanvas = useUiViewStore.getState().surface === 'canvas';
-    return [
-        onCanvas && chosen?.startsWith('group.') && getBinding('canvas.enterNode'),
-        onCanvas && viewed !== null && getBinding('canvas.exitLevel'),
-        ...(modes.size > 1 ? [...modes.values()].map((number) => getBinding(`mode.${number}`)) : []),
-    ].filter((door) => door !== undefined && door !== false);
+/** Switch a `keys.in` on or off. */
+export function toggleKeys(node: string): void {
+    setKeysMode(useCoreKeys.getState().played === node ? 1 : useCoreKeys.getState().modes.get(node) ?? 1);
 }
 
 /**
@@ -313,7 +245,7 @@ export function doorsNow(selected: ReadonlySet<string>, kindOf: (id: string) => 
 function typing(event: KeyboardEvent): boolean {
     const element = event.target as HTMLElement | null;
     if (!element || typeof element.closest !== 'function') return false;
-    return Boolean(element.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]:not(.tool-ring)'));
+    return Boolean(element.closest('input:not([type="checkbox"], [type="range"]), textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]:not(.tool-ring)'));
 }
 
 /** Enter, Space and Esc answer a dropped file that has the focus (`AddonAsks`); the letters still play. */
@@ -327,20 +259,15 @@ function heldByModal(): boolean {
 }
 
 /**
- * Take the keys of the computer for one session. `chosen` says which node
- * they play now (see {@link playedNode}); `velocity` how hard a key is
- * pressed (Settings, Audio: Key velocity); `rows` whether a node is played
- * as three rows (a row output of it is wired, `keysModes.playsRows`); `doors`
- * which keys are left to the canvas ({@link doorsNow}).
+ * Take the keys of the computer for one session. They play the `keys.in` that
+ * is switched on ({@link modeNode}); with none on they are shortcuts, whatever
+ * is on the canvas. `velocity` says how hard a key is pressed (Settings,
+ * Audio: Key velocity).
  * Returns the function that lets go.
  */
 export function installCoreKeys(
     session: CoreSession,
-    chosen: () => string | null,
-    onChoiceChange: (listener: () => void) => () => void,
     velocity: () => number = () => KEY_VELOCITY,
-    rows: (node: string) => boolean = () => false,
-    doors: () => readonly KeyCombo[] = () => [],
 ): () => void {
     target = session;
     const held = new Map<string, { node: string; key: number; row: number }>();
@@ -366,21 +293,22 @@ export function installCoreKeys(
             if (!event.repeat) setKeysMode(Number(number[1]));
             return;
         }
-        // Esc is mode 1 again, even from a number no keyboard holds.
-        if (event.code === 'Escape' && (useCoreKeys.getState().playing || currentKeysMode() !== 1)) {
+        // Esc is mode 1 again.
+        if (event.code === 'Escape' && currentKeysMode() !== 1) {
             setKeysMode(1);
             take();
             return;
         }
-        const node = chosen();
-        if (!node || doors().some((door) => matchesKeyCombo(event, door))) return;
-        // In a keyboard mode Space is the pedal, as in the old app; in mode 1 the transport's.
-        if (event.code === 'Space' && !event.shiftKey && currentKeysMode() !== 1) {
+        const node = modeNode();
+        if (!node) return;
+        const rows = useCoreKeys.getState().rows.get(node) ?? '';
+        const asRows = rows !== '';
+        // The rows have a pedal on the card; else Space is the transport's.
+        if (asRows && event.code === 'Space' && !event.shiftKey) {
             take();
             if (!event.repeat) pressPedal(node);
             return;
         }
-        const asRows = rows(node);
         // The numbers that are not notes: 1 is mode 1 again; 4 and 8 lie
         // between black keys, so a slip there changes nothing. Played as
         // rows, no number is a note, and each picks its mode, as it did.
@@ -398,7 +326,8 @@ export function installCoreKeys(
         }
         const tracked = keyForCode(event.code);
         const played = asRows ? rowKeyForCode(event.code) : tracked === undefined ? undefined : { row: 0, key: tracked };
-        if (played === undefined || event.shiftKey) return;
+        // A row that is not chosen is not taken: its letters are shortcuts still.
+        if (played === undefined || event.shiftKey || (asRows && !rows.includes(String(played.row)))) return;
         // Taken from everything else on the page: a played Z is not a shortcut.
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -434,38 +363,23 @@ export function installCoreKeys(
     window.addEventListener('pagehide', letGo);
     document.addEventListener('visibilitychange', hidden);
     // When the chosen node changes, keys held on the old one are let go.
-    let last = chosen();
-    useCoreKeys.setState({ played: last, hand: last, doors: doors() });
+    let last = modeNode();
+    useCoreKeys.setState({ played: last });
     const follow = () => {
-        const now = chosen();
-        const open = doors();
-        if (!same(useCoreKeys.getState().doors, open)) useCoreKeys.setState({ doors: open });
+        const now = modeNode();
         if (now === last) return;
         last = now;
         // The notes only: a key still down began as one, so its repeats must not reach the canvas.
         releaseAll();
-        useCoreKeys.setState({ played: now, ...(now ? { hand: now } : {}) });
+        useCoreKeys.setState({ played: now });
     };
-    const offHands = useUiViewStore.subscribe((state, before) => { if (state.surface !== before.surface) follow(); });
-    const offPicked = useEditingContextStore.subscribe((state, before) => { if (state.viewports.arrangement.selection !== before.viewports.arrangement.selection) follow(); });
-    const offTake = useArrangementStore.subscribe((state, before) => { if (state.isRecording !== before.isRecording) follow(); });
-    const offChoice = onChoiceChange(follow);
-    const offPlaying = useCoreKeys.subscribe(follow);
-    const offBindings = useKeybindingsStore.subscribe(follow);
-    // A number pressed when no node is played reaches the app's `mode.<n>` binding.
+    const offModes = useCoreKeys.subscribe(follow);
     const offMode = useAudioStore.subscribe((state, before) => {
-        if (state.currentMode === before.currentMode) return;
-        settleUnassigned();
-        follow();
+        if (state.currentMode !== before.currentMode) follow();
     });
     return () => {
         letGo();
-        offChoice();
-        offHands();
-        offPicked();
-        offTake();
-        offPlaying();
-        offBindings();
+        offModes();
         offMode();
         window.removeEventListener('keydown', down, true);
         window.removeEventListener('keyup', up, true);
@@ -474,5 +388,6 @@ export function installCoreKeys(
         document.removeEventListener('visibilitychange', hidden);
         if (target === session) target = null;
         useCoreKeys.setState(NOTHING);
+        useAudioStore.getState().setCurrentMode(1);
     };
 }

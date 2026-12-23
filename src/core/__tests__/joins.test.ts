@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { throughTrack } from '../backstage';
-import { jointsOf, patchAfter, tidyLines, withJoints } from '../joins';
+import { jointsOf, leftToDo, patchAfter, tidyLines, withJoints } from '../joins';
 import { againLines, connectLines, deleteLines, emptyOverlay, projectGraph, takeCopy, type CoreModel } from '../projection';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
@@ -55,6 +55,15 @@ describe('two cables in one socket', () => {
         expect(seen(after)).toEqual(['k1 -> v.notes', 'k2 -> v.notes', 'l2 -> f.cutoff']);
     });
 
+    it('let an effect in on the way of one of them, right where that one goes in', () => {
+        for (const one of ['a', 'b', 'c']) {
+            const to = [...three.wires].find(([, from]) => from === `${one}.audio`)![0];
+            const through = connect(patchAfter(three, ['node fx audio.delay', `wire ${one}.audio -> fx.audio`]), 'fx.audio', to);
+            const others = ['a', 'b', 'c', 'fx'].filter((id) => id !== one).map((id) => `${id} -> out.audio`);
+            expect(seen(through)).toEqual([...others, `${one} -> fx.audio`].sort());
+        }
+    });
+
     it('let an effect take the place of the sound it hears, and no other', () => {
         const patch = patchAfter(two, ['node fx audio.delay', 'wire a.audio -> fx.audio']);
         const through = connect(patch, 'fx.audio', 'out.audio');
@@ -105,6 +114,15 @@ describe('two cables in one socket', () => {
         const patch = patchAfter(two, ['node rec audio.delay', 'wire mix.audio -> rec.audio']);
         expect(cards(patch)).toContain('mix');
     });
+});
+
+it('leaves out of a step of undo the cables that are as it asks already', () => {
+    const patch = docFromLines(['node keys keys.in', 'node bass audio.voice', 'node drums audio.voice', 'wire keys.notes -> bass.notes']);
+    expect(leftToDo(patch, ['unwire drums.notes', 'del drums', 'wire keys.notes -> bass.notes'])).toEqual(['del drums']);
+    const again = ['unwire bass.notes', 'wire keys.notes -> bass.notes'];
+    expect(leftToDo(patch, again)).toEqual(again);
+    const swap = ['del bass', 'node bass audio.voice', 'wire keys.notes -> bass.notes'];
+    expect(leftToDo(patch, swap)).toEqual(swap);
 });
 
 describe('a cable between two sorts of signal', () => {

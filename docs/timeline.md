@@ -156,16 +156,16 @@ the instrument the keys play. Press in the lane for a clip a bar long, drag for 
 just play. Nothing jumps when the first clip lands (`src/song/emptySong.ts`, `beginSong.ts`).
 
 On the canvas `E` goes into the one chosen node that can be entered (a Song opens the timeline)
-and `Q` comes out. When there is nothing to enter or leave the key falls through and plays its
-note, so a keyboard mode never loses a key.
+and `Q` comes out. A card with nothing inside, such as a MIDI device, comes close instead and fills
+the canvas, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
 `src/song/ink.ts`, `src/core/coreInk.ts`, `src/components/Arrangement/InkView.tsx`.
 
-There is no need to press Record. Whatever is played on a keyboard of the patch appears in its
-instrument's lane while it is played, as ink that is still wet: it is on the timeline, not in
-the song.
+There is no need to press Record. Whatever is played on a keyboard of the patch, or sung into a
+microphone, appears in its instrument's lane while it is played, as ink that is still wet: it is on
+the timeline, not in the song.
 
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
   or in the kit's own.
@@ -179,6 +179,26 @@ the song.
   before; the cross wipes one away.
 - An instrument that has no track gets a lane of its own once it is played.
 - The ink is the session's. It is not saved with the project.
+
+**What is sung** (`src/song/soundInk.ts`, `src/core/coreSoundInk.ts`, `InkWave.tsx`) is a wave in
+the lane of the microphone, an `audio.in`.
+
+- The page asks the engine for every sample the microphone hears (`tap`), and learns how loud the
+  room is. What stands out from it is a phrase, from just before its first sound to three seconds
+  of quiet, whose silence is cut off again.
+- It stands on the beat it was sung on: how far the engine is ahead of the ear, and how long the
+  microphone takes, are taken off. What plugins add is not. Each pass of a loop is a phrase of its
+  own, and nothing is lost between two of them.
+- Kept, it is a clip with the very samples that came in, as a sound of the project. The clip begins
+  at the first sound; what came just before it is there to be trimmed open.
+- Sounds of a lane that are heard at once share its height (`sharesOf` in `geometry.ts`): a second
+  voice stands under the first while it is sung. Sounds that only meet at their ends, and a take
+  over the one it replaces, lie over each other.
+- The microphone then sounds through its track (`sound` of the `timeline.track`), so the voice now
+  and the voice in the song go through one mix and the same effects. A microphone that was wired to
+  nothing heard is not heard live either, since in a room with its speakers it would howl.
+  **Hear yourself** on its opened card turns that on.
+- A microphone that hears the speakers draws the song as ink. Headphones keep it to the voice.
 
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
 "Recording"). Its button stands in the transport once a track is armed.
@@ -545,7 +565,7 @@ reserved and protected on save/open, but the UI does not claim to capture them y
 
 ## Recording
 
-Tracks can be armed for MIDI everywhere and for audio in the desktop app; a page hears no input. Count-in and click
+Tracks can be armed for MIDI everywhere and for audio in the desktop app. Count-in and click
 belong to the transport timeline. A recording pass commits clips and sources through the
 same reversible arrangement verbs as manual editing. Loop recording stacks takes with
 increasing `layerIndex`; the highest layer is the current take.
@@ -590,7 +610,8 @@ still pending**; the stored layers and clip verbs are the seam that future UI wi
 44.1 to 96 kHz, with a fixed or automatic release tail, on the desktop and in a page. The engine
 renders the patch and its song while the patch plays on (`render` in
 [core/README.md](../core/README.md)), and the dialog reports duration, peak and clipping instead
-of hiding a bad bounce.
+of hiding a bad bounce. The loop, the count-in and the metronome are for practising: a file never
+has them, and Export works while they are on.
 
 `oj render`, from `core/`, writes a patch and the song beside it without a sound card:
 

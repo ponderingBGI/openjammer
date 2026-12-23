@@ -6,6 +6,7 @@ import { _resetForTests, register, registerAll } from '../../../store/commandReg
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
 import { projectCommands } from '../useCommandSources';
+import { songCommands } from '../songCommands';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
@@ -52,6 +53,25 @@ describe('the commands that fit', () => {
         expect(open).toHaveBeenCalledOnce();
     });
 
+    it('do to the song what a hand does, by the names people have for it', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        expect(fitting('undo')[0]).toEqual(['Undo', true]);
+        expect(fitting('metro')[0]).toEqual(['Metronome', true]);
+        expect(fitting('import')[0]).toEqual(['Open file…', true]);
+        expect(fitting('stop')).toEqual([]);
+        // Said out loud, by another name for it too, and only in full.
+        expect(commandNamed('Import.', ctx)?.title).toBe('Open file…');
+        expect(commandNamed('Imp', ctx)).toBeUndefined();
+        const told = vi.fn();
+        window.addEventListener('openjammer:tempo', (event) => told((event as CustomEvent).detail));
+        for (const words of ['90 bpm', 'Tempo 90', 'set the tempo to 90', '90BPM.']) commandNamed(words, ctx)!.run(ctx);
+        expect(told.mock.calls).toEqual([[90], [90], [90], [90]]);
+        // No tempo there is, and an ask.
+        expect(commandNamed('tempo 900', ctx)).toBeUndefined();
+        expect(fitting('90 bpm house beat')).toEqual([]);
+    });
+
     it('are not named by an add-on that would be taken out', () => {
         add('out', 'Take out ComfyUI', { keywords: ['comfyui'] });
         expect(fitting('comfyui')).toEqual([['Take out ComfyUI', false]]);
@@ -80,17 +100,18 @@ describe('the commands that fit', () => {
         expect(fitting('re')[0]).toEqual(['Add Recorder', true]);
     });
 
-    it('are all there is to add while nothing is typed: habits, then what most begin with, then the rest', () => {
+    it('are all there is to add while nothing is typed: habits, then what music begins with, then the rest', () => {
         const offer = (id: string, title: string) => register({ id, title, group: 'Nodes', targets: ['canvasPoint'], surfaces: ['palette', 'menu'], run });
         const ctx = buildMenuCtx({ point: { x: 0, y: 0 } });
         const first = () => firstCommands(ctx).map(({ action }) => action.title);
         expect(first()).toEqual([]);
-        for (const name of ['Click', 'Delay', 'Gain', 'Limiter', 'Pan']) offer(`node.add.core.audio.${name.toLowerCase()}`, `Add ${name}`);
+        for (const name of ['Click', 'Delay', 'Gain', 'Pan']) offer(`node.add.core.audio.${name.toLowerCase()}`, `Add ${name}`);
         offer('node.add.core.audio.reverb', 'Add Reverb');
         offer('node.add.core.keys.in', 'Add Keys');
-        expect(first()).toEqual(['Add Keys', 'Add Reverb', 'Add Click', 'Add Delay', 'Add Gain', 'Add Limiter', 'Add Pan']);
-        pickCommand(firstCommands(ctx)[3].action, ctx, '');
-        expect(first()).toEqual(['Add Delay', 'Add Keys', 'Add Reverb', 'Add Click', 'Add Gain', 'Add Limiter', 'Add Pan']);
+        offer('node.add.instrument.1', 'Add Piano');
+        expect(first()).toEqual(['Add Piano', 'Add Reverb', 'Add Delay', 'Add Keys', 'Add Click', 'Add Gain', 'Add Pan']);
+        pickCommand(firstCommands(ctx)[5].action, ctx, '');
+        expect(first()).toEqual(['Add Gain', 'Add Piano', 'Add Reverb', 'Add Delay', 'Add Keys', 'Add Click', 'Add Pan']);
         // What was copied is what a hand comes back for.
         offer(PASTE, 'Paste');
         expect(first()[0]).toBe('Paste');

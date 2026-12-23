@@ -23,7 +23,7 @@
  */
 
 import { memo, useCallback, useContext, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { Button, IconButton, Input, Hint, NodeFold, Select, useNodeRest, type HintEntry } from '@openjammer/oj-ui';
+import { Button, IconButton, Input, Hint, NodeFold, useNodeRest, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isNumberInput, isTextInput } from '../../core/projection';
@@ -31,13 +31,15 @@ import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { loadBlob, SOUND_ACCEPT, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
 import { colourOfHex, cssOfColour, hexOfColour } from '../../core/colourLight';
-import { portWords, splitRef, type Kind, type KindPort } from '../../core/protocol';
+import { splitRef, type Kind, type KindPort } from '../../core/protocol';
+import { portWords, refWords } from '../../core/portWords';
+import { Choice } from '../params/Choice';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
-import { triggerInputs, triggerValue } from '../../core/projection';
+import { triggerInputs } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
 import { padsOf, zonesOf } from '../../core/coreSampler';
-import { folded, panelDraws } from '../../core/liveFaces';
+import { folded } from '../../core/liveFaces';
 import { faceInputs, onGenericFace } from '../../core/faceInputs';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
@@ -52,7 +54,7 @@ const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { node
     // Only a value can be watched. Where it comes from is the wire, and the hint.
     const value = useCoreValue(source?.flow === 'value' ? from : null);
     return <li className="core-face__driven" data-driven-input={port.name}>
-        <Hint hint={`From ${from}`}><span className="core-face__name">{port.name}</span></Hint>
+        <Hint hint={`From ${refWords(from)}`}><span className="core-face__name">{portWords(port.name)}</span></Hint>
         {source?.flow === 'value' && <output className="core-face__value" aria-label={`${nodeId} ${port.name} now`}>{readout(source, value)}</output>}
     </li>;
 });
@@ -64,8 +66,8 @@ export const FedRow = memo(function FedRow({ nodeId, port, from }: { nodeId: str
     const shown = value === undefined ? '' : readout(port, value);
     return <div className="core-face__row" data-driven-input={port.name}>
         {socket}
-        <span className="core-face__name">{port.name}</span>
-        <Hint hint={shown || `From ${from}`}>
+        <span className="core-face__name">{portWords(port.name)}</span>
+        <Hint hint={shown || `From ${refWords(from)}`}>
             {port.type === 'colour'
                 ? <output className="core-face__colour core-face__colour--fed" style={{ background: cssOfColour(value) }} aria-label={`${nodeId} ${port.name} now ${shown}`} />
                 : <output className="core-face__file" aria-label={`${nodeId} ${port.name} now`}>{shown}</output>}
@@ -73,7 +75,7 @@ export const FedRow = memo(function FedRow({ nodeId, port, from }: { nodeId: str
     </div>;
 });
 
-export function TextRow({ node, port, value, hint, name = port.name }: { node: GraphNode; port: KindPort; value: string; hint?: HintEntry; name?: string }) {
+export function TextRow({ node, port, value, hint, name = portWords(port.name) }: { node: GraphNode; port: KindPort; value: string; hint?: HintEntry; name?: string }) {
     const socket = useSocket(port.name);
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const binding = useCoreRuntime((state) => state.binding);
@@ -111,22 +113,11 @@ export function TextRow({ node, port, value, hint, name = port.name }: { node: G
     </label>;
 }
 
-/** A text input with a word for each choice: a menu of them. A word the list lacks (a model that is gone) stays chosen. */
+/** A text input with a word for each choice. A word the list lacks (a model that is gone) stays chosen. */
 export function ChoiceRow({ node, port, value, words }: { node: GraphNode; port: KindPort; value: string; words: readonly string[] }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const socket = useSocket(port.name);
-    return <label className="core-face__row" onMouseDown={(event) => event.stopPropagation()}>
-        {socket}
-        <span className="core-face__name">{portWords(port.name)}</span>
-        <Select
-            aria-label={`${node.id} ${port.name}`}
-            value={value}
-            onChange={(event) => updateNodeData<NodeData>(node.id, { [port.name]: event.target.value })}
-            onKeyDown={(event) => event.stopPropagation()}
-        >
-            {[...new Set([value, ...words])].map((word) => <option key={word} value={word}>{word}</option>)}
-        </Select>
-    </label>;
+    return <Choice label={portWords(port.name)} name={`${node.id} ${port.name}`} words={words} verbatim={!port.choices} value={value} socket={socket} onChange={(word) => updateNodeData<NodeData>(node.id, { [port.name]: word })} />;
 }
 
 function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; value: [number, number, number, number] }) {
@@ -134,7 +125,7 @@ function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; val
     const socket = useSocket(port.name);
     return <label className="core-face__row">
         {socket}
-        <span className="core-face__name">{port.name}</span>
+        <span className="core-face__name">{portWords(port.name)}</span>
         <input
             type="color"
             className="core-face__colour"
@@ -155,7 +146,7 @@ function acceptFor(kind: string): string | undefined {
 }
 
 /** A `bytes` input: what it names, and a well to drop or choose a file for it. */
-export function BlobRow({ node, kind, port, value, accept = acceptFor(kind), name = port.name }: { node: GraphNode; kind: string; port: KindPort; value: string; accept?: string; name?: string }) {
+export function BlobRow({ node, kind, port, value, accept = acceptFor(kind), name = portWords(port.name) }: { node: GraphNode; kind: string; port: KindPort; value: string; accept?: string; name?: string }) {
     const binding = useCoreRuntime((state) => state.binding);
     const socket = useSocket(port.name);
     const ref = parseBlobRef(value);
@@ -224,12 +215,12 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
     const session = useCoreRuntime((state) => state.binding?.session);
     const [said, setSaid] = useState<string | null>(null);
     // A trigger the live panel presses itself (a recorder's start and stop) has no second button.
-    const ports = triggerInputs(kind).filter((port) => !panelDraws(kind.id, port.name));
+    const ports = triggerInputs(kind).filter((port) => onGenericFace(kind, port));
     if (!ports.length) return null;
     const fire = (port: KindPort) => {
         if (!session) return;
         setSaid(null);
-        void session.fire(`${node.id}.${port.name}`, triggerValue(kind.id, port.name)).then((answer) => {
+        void session.fire(`${node.id}.${port.name}`).then((answer) => {
             if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to fire ${port.name}`);
         });
     };
@@ -244,10 +235,10 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
             className="core-face__trigger"
             data-core-trigger={port.name}
             aria-label={`${node.id}: fire ${port.name}`}
-            title={driven[port.name] ? `Fire ${port.name} now, beside what ${driven[port.name]} sends` : `Fire ${port.name} now`}
+            hint={driven[port.name] ? `Pressed by ${refWords(driven[port.name]!)} too` : undefined}
             onClick={() => fire(port)}
         >
-            {port.name}
+            {portWords(port.name)}
         </Button></span>)}
         {said && <span className="core-face__problem" role="alert">{said}</span>}
     </div>;
@@ -286,6 +277,8 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
         return own.length > 0 && <div className="core-face__rows">
             {own.map((port) => (port.name in driven
                 ? <FedRow key={port.name} nodeId={node.id} port={port} from={driven[port.name]!} />
+                : port.choices
+                    ? <ChoiceRow key={port.name} node={node} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} words={port.choices} />
                 : isTextInput(port)
                     ? <TextRow key={port.name} node={node} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />
                     : <ColourRow key={port.name} node={node} port={port} value={(data[port.name] as [number, number, number, number]) ?? [0, 0, 0, 1]} />))}

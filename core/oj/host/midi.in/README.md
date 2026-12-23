@@ -14,12 +14,13 @@ Notes from MIDI controllers plugged into the computer. The host provides this ki
 | `p1=n36` | the velocity of key 36 while it is down, else 0 |
 | `f1=bend@3` | the pitch bend of channel 3, from 0 to 1: how some mixers send a motor fader |
 | `k1=74@2` | controller 74 on channel 2 only |
+| `f1=82\|14` | controller 82 or 14, whichever comes: one fader of a device that sends another number in its other mode. `p1=n36\|44` is one pad of two banks |
 | `k1=74r1` | an endless knob that sends 1 for a step up and 127 for one down; `r2` is 65 and 63, `r3` is 1 and 65. It turns on from where the value is and stops at the ends |
 | `k1=74:200..8000` | the control over a range: 200 at one end, 8000 at the other |
 | `k1=74:200..8000x` | the same by ratio, as pitch and time are heard: half way is 1265 |
 | `k1=74:200..8000~440` | 440 until the control is first moved, so wiring a knob to a dial changes nothing until a hand turns it |
 
-  The parts go together in this order: `k1=74@2r1:200..8000x~440`. A map that changes leaves the controls it kept where they stand.
+  The parts go together in this order: `k1=74|86@2r1:200..8000x~440`. A map that changes leaves the controls it kept where they stand.
 - A client can play it too, as it plays a `keys.in`: `note <node> midi 90 3c 64` gives one message in hex as if a device sent it, through the same filters but `device`.
 - A served patch only: a render gets no notes.
 

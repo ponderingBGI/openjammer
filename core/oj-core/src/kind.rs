@@ -2,6 +2,7 @@
 
 use crate::patch::{Patch, PortRef};
 use crate::text::{is_name, key_value, number, words, Const, Error};
+use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -95,6 +96,14 @@ pub struct PortSpec {
     pub max: f32,
     /// Unit shown beside the control, such as `Hz` or `s`. May be empty.
     pub unit: String,
+    /// What a value chooses among, one word each, written
+    /// `choices=up,down,both`. Of a number the word's place is the value, from
+    /// 0; of a text the word itself is. `choices=off,on` is a switch. Said for
+    /// people and for agents: the engine passes on what it is given.
+    pub choices: Vec<String>,
+    /// How far apart the values of a number are that mean something, written
+    /// `step=1` for one that counts. Said for people, as `choices` is.
+    pub step: Option<f32>,
     /// For an output: what it does once the kind has failed. Written
     /// `fail=zero`, `fail=hold` or `fail=bypass`.
     pub fail: Fail,
@@ -494,6 +503,8 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 min: 0.0,
                 max: 1.0,
                 unit: String::new(),
+                choices: Vec::new(),
+                step: None,
                 fail: Fail::Zero,
                 inner: Vec::new(),
                 formats: Vec::new(),
@@ -659,6 +670,33 @@ fn default_formats(ty: &str) -> Vec<String> {
     }
 }
 
+/// A manifest without what it says for people only, the `choices` and `step`
+/// of its ports: what a kind's version is counted by. So a kind that gains
+/// words for its card is the version it was, and what somebody pinned or
+/// allowed before still holds.
+pub fn as_it_runs(manifest: &str) -> Cow<'_, str> {
+    let for_people = |word: &str| word.starts_with("choices=") || word.starts_with("step=");
+    let mut out = String::new();
+    let mut from = 0;
+    for line in manifest.lines() {
+        let w = words(line);
+        if !matches!(w.first(), Some(&("in" | "out"))) {
+            continue;
+        }
+        for pair in w.windows(2).filter(|pair| for_people(pair[1])) {
+            // Where the word before it ends, and where it ends itself.
+            let end = |word: &str| word.as_ptr() as usize + word.len() - manifest.as_ptr() as usize;
+            out.push_str(&manifest[from..end(pair[0]).max(from)]);
+            from = end(pair[1]);
+        }
+    }
+    if from == 0 {
+        return Cow::Borrowed(manifest);
+    }
+    out.push_str(&manifest[from..]);
+    Cow::Owned(out)
+}
+
 fn port(w: &[&str]) -> Result<PortSpec, Error> {
     // A port of a kind made of a patch ends in where it leads inside.
     let arrow = w.iter().position(|word| matches!(*word, "->" | "<-"));
@@ -741,6 +779,8 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
         min: f32::NEG_INFINITY,
         max: f32::INFINITY,
         unit: String::new(),
+        choices: Vec::new(),
+        step: None,
         fail: match flow {
             Flow::Value => Fail::Hold,
             Flow::Stream | Flow::Event => Fail::Zero,
@@ -923,9 +963,31 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
                 numeric("unit")?;
                 p.unit = v.to_string()
             }
+            "choices" => {
+                let list: Vec<&str> = v.split(',').collect();
+                let twice = |(i, word): (usize, &&str)| list[..i].contains(word);
+                if !matches!(ty, "number" | "text")
+                    || list.len() < 2
+                    || !list.iter().copied().all(is_name)
+                    || list.iter().enumerate().any(twice)
+                {
+                    return Err(Error::new(format!(
+                        "port '{name}': choices=<word>,<word> gives a number or a text two or more different words of letters, digits, '_', '-' and '.', such as choices=up,down"
+                    )));
+                }
+                p.choices = list.iter().map(ToString::to_string).collect();
+            }
+            "step" => {
+                numeric("step")?;
+                let step = num()?;
+                if step <= 0.0 {
+                    return Err(Error::new(format!("port '{name}': a step is above 0")));
+                }
+                p.step = Some(step);
+            }
             other => {
                 return Err(Error::new(format!(
-                "unknown key '{other}' (expected default, min, max, unit, formats, fail or from)"
+                "unknown key '{other}' (expected default, min, max, unit, choices, step, formats, fail or from)"
             )))
             }
         }
@@ -945,5 +1007,60 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
             "port '{name}': default is outside min..max"
         )));
     }
+    if ty == "number" && !p.choices.is_empty() {
+        // Said in the manifest and not worked out: the engine holds a number
+        // to its range, and `choices` changes nothing in how a kind runs.
+        let last = p.choices.len() - 1;
+        if w[0] == "in" && (p.min, p.max) != (0.0, last as f32) {
+            return Err(Error::new(format!(
+                "port '{name}': its {} choices are the numbers from 0, so it needs min=0 max={last}",
+                last + 1
+            )));
+        }
+        if p.step.is_some() {
+            return Err(Error::new(format!(
+                "port '{name}': a number that chooses takes no step"
+            )));
+        }
+    }
     Ok(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(line: &str) -> String {
+        let text = format!("kind t.x\nin a value {line}");
+        parse_kind(&text).map_or_else(|e| e[0].msg.clone(), |_| "ok".to_string())
+    }
+
+    #[test]
+    fn a_port_says_what_it_chooses_among_and_how_it_counts() {
+        assert_eq!(said("min=0 max=1 choices=off,on"), "ok");
+        assert_eq!(said("text default=\"box\" choices=box,ellipse"), "ok");
+        assert_eq!(said("default=4 min=1 max=64 step=1"), "ok");
+        assert!(said("choices=off,on").contains("needs min=0 max=1"));
+        assert!(said("min=0 max=3 choices=up,down").contains("needs min=0 max=1"));
+        assert!(said("min=0 max=1 choices=on,on").contains("different words"));
+        assert!(said("min=0 max=0 choices=on").contains("two or more"));
+        assert!(said("colour choices=red,blue").contains("a number or a text"));
+        assert!(said("min=0 max=1 choices=off,on step=1").contains("takes no step"));
+        assert!(said("step=0").contains("above 0"));
+        assert!(said("text step=1").contains("only a number"));
+    }
+
+    #[test]
+    fn words_for_people_are_no_part_of_a_kinds_version() {
+        let before = "# a kind\nkind t.x\nworker python3 step=1\nin  a value default=0 min=0 max=1\nin b value text default=\"x step=1 y\" # step=1\nout c value\n";
+        let after = before
+            .replace("max=1\n", "max=1   choices=off,on\n")
+            .replace("y\" #", "y\" choices=x,y #")
+            .replace("out c value", "out c value step=1");
+        assert_ne!(before, after);
+        assert_eq!(as_it_runs(&after), before);
+        assert!(matches!(as_it_runs(before), Cow::Borrowed(text) if text == before));
+        // Anything the engine goes by still counts.
+        assert_ne!(as_it_runs(&after.replace("max=1", "max=2")), before);
+    }
 }

@@ -8,6 +8,7 @@
 
 use crate::compile::{Input, Program, Slot, Step, MAIN, NO_BLOB};
 use crate::exec::Engine;
+use crate::order::gathered;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -198,12 +199,10 @@ impl Beat {
     /// once for no frames, in this order, so that its values exist and its
     /// rate is known.
     pub fn swap(&mut self, old: &Program, new: &Program) -> Vec<u32> {
-        let beats: BTreeMap<&str, f64> = old
-            .ticks
-            .iter()
-            .zip(&self.next[1..])
-            .map(|(tick, next)| (old.nodes[tick.node as usize].as_str(), *next))
-            .collect();
+        let beats: BTreeMap<&str, f64> = gathered(
+            (old.ticks.iter().zip(&self.next[1..]))
+                .map(|(tick, next)| (old.nodes[tick.node as usize].as_str(), *next)),
+        );
         // A clock that nothing ran on did not tick: it starts now, and does
         // not make up for the time it was idle.
         let main = match self.order.contains(&0) {

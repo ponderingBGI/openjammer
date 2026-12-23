@@ -1067,6 +1067,7 @@ fn plugins_scan(args: &Args) -> Outcome {
         true => oj::plugins::standard_dirs(),
         false => args.dirs.clone(),
     };
+    oj::background::give_way();
     let scanned = oj::plugins::scan(&dirs, &index, &host).map_err(|e| vec![e])?;
     for (id, plugin) in &scanned.kinds {
         println!(

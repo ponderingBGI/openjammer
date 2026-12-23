@@ -27,12 +27,13 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.drums': { extraHeight: 188, width: 298 },
     'note.steps': { extraHeight: 190, width: 302 },
     'audio.sample': { extraHeight: 104, width: 240 },
-    'audio.in': { extraHeight: 170, width: 220 },
+    'audio.in': { extraHeight: 84, width: 258 },
     'audio.recorder': { extraHeight: 190, width: 220 },
     'audio.looper': { extraHeight: 220, width: 304 },
     'picture.out': { extraHeight: 130, width: 224 },
     'video.in': { extraHeight: 190, width: 256 },
     'video.out': { extraHeight: 150, width: 256 },
+    'text.lyrics': { extraHeight: 190, width: 300 },
     'audio.filter': { extraHeight: 160, width: 258 },
     'audio.distortion': { extraHeight: 116, width: 258 },
     'audio.delay': { extraHeight: 116, width: 258 },
@@ -51,8 +52,22 @@ export function liveFaceOf(kind: Kind | undefined, id: string | undefined): Live
     return id ? LIVE_FACES[id] : undefined;
 }
 
+/**
+ * Inputs that are sockets and no control: what follows the song with no wire,
+ * and what of a transport is for a cable or for who writes the patch. The
+ * transport at the edge of the canvas plays it, moves it and sets its loop.
+ */
+const SOCKETS_ONLY: Readonly<Record<string, ReadonlySet<string>>> = {
+    'ctl.cycle': new Set(['position', 'bpm']),
+    'note.arp': new Set(['position', 'bpm']),
+    'ctl.transport': new Set(['play', 'pause', 'stop', 'seek', 'ramp', 'unit', 'loop_from', 'loop_to', 'autoplay', 'map']),
+};
+
+/** Whether an input has a socket on its card and no control. */
+export const isSocketOnly = (kind: string, port: string): boolean => SOCKETS_ONLY[kind]?.has(port) ?? false;
+
 /** The families of `audio.voice`, by the number its `family` input takes (`kinds/audio.voice/README.md`). */
-export const VOICE_FAMILIES = ['Keys', 'Piano', 'Electric piano', 'Organ', 'Mallet', 'Bell', 'Pluck', 'Bass', 'Strings', 'Brass', 'Reed', 'Flute', 'Lead', 'Pad', 'Percussion', 'World'] as const;
+export const VOICE_FAMILIES = ['Synth keys', 'Piano', 'Electric piano', 'Organ', 'Mallet', 'Bell', 'Pluck', 'Bass', 'Strings', 'Brass', 'Reed', 'Flute', 'Lead', 'Pad', 'Percussion', 'World'] as const;
 
 /** The family an `audio.voice` plays for a `family` value, as the kind reads it: rounded, wrapped round the sixteen. */
 export function voiceFamilyOf(value: number): number {
@@ -83,8 +98,8 @@ const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root
 /** The inputs a live panel draws a control for, each with its socket. */
 export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
     'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
-    'audio.filter': ['mode'],
     'note.steps': STEP_INPUTS,
+    'text.lyrics': ['lyrics'],
     'video.in': ['from', 'live'],
     'video.out': ['picture', 'name'],
 };
@@ -96,8 +111,7 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * envelope as the old Sampler card drew them, a recorder's start and stop
  * and its gate by its Record button, a looper's pedals and mutes by its ring, a
  * sample's crop by the handles on its waveform, a device's map by the cables
- * from its controls, a filter's mode by its curves, a sequencer's steps by
- * their columns.
+ * from its controls, a sequencer's steps by their columns.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['device', 'cc', 'map']),
@@ -106,8 +120,8 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['gate', 'start', 'stop']),
     'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))]),
     'audio.sample': new Set(['sample', 'start', 'end']),
-    'audio.filter': new Set(['mode']),
     'note.steps': new Set([...STEP_INPUTS, ...STEPS_CLOCK]),
+    'text.lyrics': new Set(['lyrics']),
     'video.in': new Set(['from', 'live']),
     'video.out': new Set(['picture', 'name']),
 };
@@ -132,8 +146,15 @@ const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'note.steps': new Set(['at']),
+    'text.lyrics': new Set(['line', 'along']),
     'video.in': new Set(['picture', 'said']),
     'video.out': new Set(['seen', 'said']),
+    // The transport of the app shows where the song is.
+    'ctl.transport': new Set(['playing', 'counting', 'position', 'bpm', 'bar_number', 'beat_number']),
+    // Two pictures are there or they are not: that is seen on the canvas.
+    'picture.same': new Set(['valid']),
+    // Its lane shows them.
+    'timeline.track': new Set(['recording', 'gain', 'pan', 'muted']),
 };
 
 /** Whether a kind's live panel shows an output itself. */
@@ -150,11 +171,14 @@ export function panelShows(kind: string, port: string): boolean {
 const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['channel', 'cc']),
     'midi.in': new Set(['channel', 'name']),
+    'audio.in': new Set(['channel']),
     'audio.click': new Set(['pitch', 'length']),
+    'audio.filter': new Set(['mode']),
     'audio.looper': new Set(['length', 'wet', 'dry']),
     // Position and tempo follow the song with no wire.
     'ctl.cycle': new Set(['position', 'bpm']),
     'note.steps': new Set(['step', 'velocity', 'beats']),
+    'text.lyrics': new Set(['position', 'per_bar', 'bpm']),
     'note.arp': new Set(['gate', 'hold', 'position', 'bpm']),
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'pedal', 'bend', 'range']),
@@ -181,7 +205,7 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'video.in': new Set(['side']),
     'audio.reverb': new Set(['size', 'damping', 'mix']),
     'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),
-    'picture.text': new Set(['x', 'y', 'width', 'height', 'back']),
+    'picture.text': new Set(['opacity', 'x', 'y', 'width', 'height', 'back']),
 };
 
 /** Whether an input is seen in a kind's picture. */

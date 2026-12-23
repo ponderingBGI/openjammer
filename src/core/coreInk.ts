@@ -8,7 +8,7 @@ import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
-import { playerOf, playsTrack } from '../song/beginSong';
+import { instrumentPlayed, playerOf, playsTrack } from '../song/beginSong';
 import { useInk, type InkPlace } from '../song/ink';
 import { DEFAULT_PPQ as PPQ, timebase } from '../song/time';
 import { COUNTING_IN } from '../song/transportFrame';
@@ -50,12 +50,13 @@ function isTaken(keyboard: string, tick: number): boolean {
     return armedTrackIds.some((track) => playsTrack(keyboard, track));
 }
 
-/** The ids of the notes a step of the history wrote into the song. */
+/** The ids of the notes and clips a step of the history wrote into the song. */
 function notesWritten(entry: HistoryEntry | undefined): Set<string> {
     const written = new Set<string>();
     const read = (verb: Verb) => {
         if (verb.kind === 'compound') verb.verbs.forEach(read);
         else if (verb.kind === 'addNote' && verb.note.id) written.add(verb.note.id);
+        else if (verb.kind === 'addClip' && verb.clip.id) written.add(verb.clip.id);
         else if (verb.kind === 'addSource' && verb.source.kind === 'midi') for (const note of verb.source.notes) if (note.id) written.add(note.id);
     };
     for (const item of entry?.verbs ?? []) if (item.domain === 'arrangement') read(item.verb);
@@ -105,7 +106,7 @@ export function attachCoreInk(session: CoreSession): () => void {
             const { press, release, pedal } = useInk.getState();
             if (note.what === 'on' && note.key !== undefined) {
                 const place = inkPlace(at, countedFrom);
-                if (hit || !isTaken(node, place.tick)) press(node, note.key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place);
+                if (hit || !isTaken(node, place.tick)) press(node, note.key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place, instrumentPlayed(node));
             } else if (note.what === 'off' && note.key !== undefined) release(node, note.key, at);
             else if (note.what === 'all') release(node, null, at);
             else if (note.what === 'cc' && note.controller === SUSTAIN) pedal(node, (note.amount ?? 0) >= 0.5, at);

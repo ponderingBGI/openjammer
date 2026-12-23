@@ -9,22 +9,21 @@ import { splitRef, type Kind, type KindPort } from './protocol';
 import { inWebCore } from './coreSwitch';
 import { faceForKind } from './faces';
 import { PLUGIN_OWN } from './corePlugins';
-import { folded, PANEL_DIALS, panelDraws } from './liveFaces';
+import { folded, isSocketOnly, PANEL_DIALS, panelDraws } from './liveFaces';
 import { isBytesInput, isColourInput, isNumberInput, isTextInput, triggerInputs } from './projection';
 
 /**
  * The inputs that choose a device of the computer: no control for them on the
  * engine in a page, which opens none (the browser's MIDI reaches a node from
- * its MIDI button, and a page hears no input).
+ * its MIDI button).
  */
 const DEVICE_INPUTS: Readonly<Record<string, readonly string[]>> = {
     'midi.in': ['device', 'name'],
-    'audio.in': ['channel'],
 };
 
 /** Whether the generic face draws an input. `params` are the parameters a plugin has on its face. */
 export function onGenericFace(kind: Kind, port: KindPort, params?: ReadonlySet<string> | null): boolean {
-    if (panelDraws(kind.id, port.name)) return false;
+    if (panelDraws(kind.id, port.name) || isSocketOnly(kind.id, port.name)) return false;
     if (inWebCore() && DEVICE_INPUTS[kind.id]?.includes(port.name)) return false;
     // A plugin's state is saved from its panel, not loaded from a file.
     if (kind.plugin && PLUGIN_OWN.has(port.name)) return false;

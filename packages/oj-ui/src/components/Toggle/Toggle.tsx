@@ -14,6 +14,8 @@ export interface ToggleProps {
     description?: ReactNode;
     /** Greys out and blocks interaction. */
     disabled?: boolean;
+    /** A cable turns it: it shows what the cable brings and no hand can flip it. */
+    driven?: boolean;
     /** Associates the visually-hidden checkbox (and lets a sibling label point at it). */
     id?: string;
     /** What it says on hover and focus, through the one hint system; also the switch's accessible description. */
@@ -27,10 +29,10 @@ export interface ToggleProps {
  * across on the one spring curve — nothing reflows on hover or press.
  * Theme-agnostic: styled only via semantic tokens.
  */
-export function Toggle({ checked, onChange, label, description, disabled = false, id, hint }: ToggleProps) {
+export function Toggle({ checked, onChange, label, description, disabled = false, driven = false, id, hint }: ToggleProps) {
     const descId = useId();
     const entry: HintEntry | undefined = typeof hint === 'string' ? { hint } : hint;
-    const classes = ['oj-toggle', checked && 'is-checked', disabled && 'is-disabled']
+    const classes = ['oj-toggle', checked && 'is-checked', disabled && 'is-disabled', driven && 'is-driven']
         .filter(Boolean)
         .join(' ');
 
@@ -42,8 +44,9 @@ export function Toggle({ checked, onChange, label, description, disabled = false
                 id={id}
                 checked={checked}
                 disabled={disabled}
+                aria-readonly={driven || undefined}
                 aria-describedby={entry ? descId : undefined}
-                onChange={(e) => onChange(e.target.checked)}
+                onChange={(e) => { if (!driven) onChange(e.target.checked); }}
             />
             <span className="oj-toggle__track" aria-hidden="true">
                 <span className="oj-toggle__knob" />

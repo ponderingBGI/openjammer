@@ -176,7 +176,8 @@ export function wireLines(
     if (!joint) return [`unwire ${to}`, `wire ${from} -> ${to}`];
     const parts = feeding(patch, kinds, from, joint.flow);
     const gone = there.filter((wire) => parts.has(splitRef(wire.from)[0]) && !keeps(wire.from)).map((wire) => `unwire ${wire.to}`);
-    const alone = [...gone, ...tidyLines(patch, gone)];
+    // A joint that `to` itself goes into is about to have its cable again.
+    const alone = [...gone, ...tidyLines(patch, gone, [], splitRef(to)[0])];
     const left = patchAfter(patch, alone);
     if (!left.wires.has(to)) return [...alone, `wire ${from} -> ${to}`];
     alone.push(...ownMixLines(left, to, name));
@@ -239,12 +240,33 @@ export function patchAfter(patch: CoreDoc, lines: Iterable<string>): CoreDoc {
 }
 
 /**
+ * `lines` without the cables that are as they ask already: the keyboard's may
+ * have moved by itself since a step of undo was made (`keyboardInHand.ts`).
+ */
+export function leftToDo(patch: CoreDoc, lines: readonly string[]): string[] {
+    const wires = new Map(patch.wires);
+    /** Nodes the lines make, take away or swap: what goes into them is not what it was. */
+    const remade = new Set(lines.flatMap((line) => /^(?:node|del|kind) (\S+)/.exec(line)?.[1] ?? []));
+    const fresh = (ref: string | undefined) => ref !== undefined && remade.has(splitRef(ref)[0]);
+    return lines.filter((line) => {
+        const wire = /^wire (\S+) -> (\S+)$/.exec(line);
+        const from = wire?.[1];
+        const to = wire?.[2] ?? /^unwire (\S+)$/.exec(line)?.[1];
+        if (to === undefined || fresh(from)) return true;
+        if (wires.get(to) === from && (from === undefined || !fresh(to))) return false;
+        if (from === undefined) wires.delete(to);
+        else wires.set(to, from);
+        return true;
+    });
+}
+
+/**
  * What goes with `lines`, so that no joint is left over (of the patch, or
  * `made` by the lines): one that lost a wire gives its place to the other,
- * and one that has none, or leads nowhere, goes.
+ * and one that has none, or leads nowhere, goes. `keep` stays all the same.
  */
-export function tidyLines(patch: CoreDoc, lines: readonly string[], made: readonly string[] = []): string[] {
-    const joints = [...jointsOf(patch).keys(), ...made];
+export function tidyLines(patch: CoreDoc, lines: readonly string[], made: readonly string[] = [], keep?: string): string[] {
+    const joints = [...jointsOf(patch).keys(), ...made].filter((id) => id !== keep);
     if (!joints.length) return [];
     let after = patchAfter(patch, lines);
     const more: string[] = [];

@@ -45,9 +45,11 @@ describe('what an agent reads', () => {
         const lines = printKinds(KINDS).split('\n');
         const choices = (kind: string, port: string) => lines.find((line) => line.startsWith(`${kind} `))!.match(new RegExp(`${port}=\\d+\\[([^\\]]*)\\]`))![1]!.split(', ');
         const span = (kind: string, port: string) => KINDS.get(kind)!.in.find(({ name }) => name === port)!.max! + 1;
-        expect(choices('audio.voice', 'family')[0]).toBe('0 Keys');
+        expect(choices('audio.voice', 'family')[0]).toBe('0 synth keys');
         // One name for each number the engine takes.
         expect(choices('audio.voice', 'family')).toHaveLength(span('audio.voice', 'family'));
+        expect(choices('audio.voice', 'pedal')).toEqual(['0 off', '1 on']);
+        expect(lines.find((line) => line.startsWith('note.arp '))).toContain('octaves=1[1..4 whole]');
         for (const [kind, port] of [['audio.filter', 'mode'], ['note.arp', 'order'], ['ctl.cycle', 'shape']] as const) expect(choices(kind, port), kind).toHaveLength(span(kind, port));
     });
 
@@ -110,6 +112,15 @@ describe('an edit an agent writes', () => {
         const patch = [...PATCH, 'node cut picture.openai'];
         expect(ops(planned('node oval picture.openai shape=wide\nset cut.shape tall', { patch }))).toEqual(['node oval picture.openai shape="wide"', 'set cut.shape "tall"']);
         expect(ops(planned('set cut.shape "very tall"', { patch }))).toEqual(['set cut.shape "very tall"']);
+    });
+
+    it('takes a colour as the web writes one, and leaves a comment and a text alone', () => {
+        const patch = [...PATCH, 'node words picture.text'];
+        expect(ops(planned('node sign picture.text colour=#fff back="#000000" text="#1 hit" # the sign\nset words.colour #FF0000\nset words.text #ff0000', { patch }))).toEqual([
+            'node sign picture.text colour=1,1,1 back=0,0,0 text="#1 hit"',
+            'set words.colour 1,0,0',
+            'set words.text "#ff0000"',
+        ]);
     });
 
     it('names a stored file whole again', () => {
@@ -187,8 +198,8 @@ describe('where new nodes go', () => {
     });
 
     it('a node that grew with a dial its new cable brings out does too', () => {
-        const patch = ['node arp note.arp', 'node synth audio.poly', 'node lfo ctl.lfo', 'wire arp.notes -> synth.notes'];
-        const made = planEdit(model(patch), new Set(), 'wire lfo.value -> arp.gate', { placeOf: (id) => ({ arp: { x: 0, y: 0 }, synth: { x: 332, y: 0 }, lfo: { x: 0, y: 400 } })[id], sizeOf: () => ({ width: 262, height: 172 }) });
+        const patch = ['node font audio.soundfont', 'node synth audio.filter', 'node lfo ctl.lfo', 'node lfo2 ctl.lfo', 'node lfo3 ctl.lfo', 'wire font.audio -> synth.audio'];
+        const made = planEdit(model(patch), new Set(), 'wire lfo.value -> font.bend\nwire lfo2.value -> font.range\nwire lfo3.value -> font.transpose', { placeOf: (id) => ({ font: { x: 0, y: 0 }, synth: { x: 332, y: 0 }, lfo: { x: 0, y: 600 }, lfo2: { x: 0, y: 900 }, lfo3: { x: 0, y: 1200 } })[id], sizeOf: () => ({ width: 262, height: 172 }) });
         if ('refused' in made) throw new Error(made.refused);
         expect(placeOf(made, 'synth').x).toBeGreaterThanOrEqual(262 + 78);
         expect(made.lines.filter((line) => line.startsWith('layout') && line.includes('lfo.'))).toEqual([]);
@@ -267,16 +278,17 @@ describe('where new nodes go', () => {
     });
 
     it('with room for the dials and sockets the edit\'s own cables bring out', () => {
-        const patch = ['node arp note.arp', 'node synth audio.poly', 'wire arp.notes -> synth.notes'];
+        const patch = ['node font audio.soundfont', 'node synth audio.filter', 'wire font.audio -> synth.audio'];
         const size = { width: 262, height: 172 };
-        const place = { placeOf: (id: string) => ({ arp: { x: 0, y: 0 }, synth: { x: 332, y: 0 } })[id], sizeOf: () => size };
+        const place = { placeOf: (id: string) => ({ font: { x: 0, y: 0 }, synth: { x: 332, y: 0 } })[id], sizeOf: () => size };
         const gap = (lines: string) => {
             const made = planEdit(model(patch), new Set(), `${lines}\ntidy`, place);
             if ('refused' in made) throw new Error(made.refused);
-            return placeOf(made, 'synth').x - placeOf(made, 'arp').x;
+            return placeOf(made, 'synth').x - placeOf(made, 'font').x;
         };
-        // Its gate is folded away until a cable of its own goes there: a fourth dial in the row.
-        expect(gap('node lfo ctl.lfo\nwire lfo.value -> arp.gate') - gap('node lfo ctl.lfo')).toBeGreaterThanOrEqual(78);
+        const lfos = 'node lfo ctl.lfo\nnode lfo2 ctl.lfo\nnode lfo3 ctl.lfo';
+        // What is folded away comes out with a cable of its own: a fourth dial in the row.
+        expect(gap(`${lfos}\nwire lfo.value -> font.bend\nwire lfo2.value -> font.range\nwire lfo3.value -> font.transpose`) - gap(lfos)).toBeGreaterThanOrEqual(78);
         // A keyboard with three places to go to shows three sockets, one under the other.
         const keys = planEdit(model(['node keys keys.in', 'node a audio.poly', 'node b audio.poly', 'node lone audio.sine']), new Set(), 'wire keys.notes -> a.notes\nwire keys.bend -> b.bend\ntidy', { placeOf: () => ({ x: 0, y: 0 }), sizeOf: () => ({ width: 300, height: 169 }) });
         if ('refused' in keys) throw new Error(keys.refused);

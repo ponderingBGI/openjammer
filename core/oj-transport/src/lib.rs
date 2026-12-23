@@ -270,6 +270,9 @@ pub struct Transport {
     moved: bool,
     /// Requests waiting for the next block.
     pending: Vec<Command>,
+    /// Plays its song once, from the start to the end: no loop, no count-in
+    /// and no click.
+    once: bool,
     /// Where it was on the first frame of the block that ran last.
     head: Head,
     /// Something a client follows changed: the motion, the playhead, the
@@ -305,6 +308,7 @@ impl Transport {
             held: false,
             moved: true,
             pending: Vec::with_capacity(PENDING),
+            once: false,
             head: Head {
                 motion: Motion::Stopped,
                 position: 0.0,
@@ -876,6 +880,17 @@ impl Transports {
         found.ask(command)
     }
 
+    /// Play a transport's song once, from the next block on, as a render of
+    /// the song does: the loop, the count-in and the click a person
+    /// practises with are no part of the song.
+    pub fn play_once(&mut self, node: &str) -> Result<(), String> {
+        self.ask(node, Command::Play)?;
+        if let Some(transport) = self.nodes.get_mut(node) {
+            transport.once = true;
+        }
+        Ok(())
+    }
+
     /// A transport's status line: `transport <node> <status> frame=<n>`,
     /// where the frame is the frame of the audio clock at which the next
     /// block starts, which is when the status holds.
@@ -926,8 +941,11 @@ impl Transports {
         let rate = io.sample_rate as f64;
         if transport.map.rate() != rate {
             let pending = std::mem::take(&mut transport.pending);
-            *transport = Transport::new(rate);
-            transport.pending = pending;
+            *transport = Transport {
+                pending,
+                once: transport.once,
+                ..Transport::new(rate)
+            };
         }
         let value = |i: usize| step.ins.get(i).map_or(0.0, |input| io.value(input));
         let whole = |i: usize| value(i).round().max(1.0) as u32;
@@ -937,8 +955,11 @@ impl Transports {
             ramp: value(IN_RAMP),
             per_bar: whole(IN_PER_BAR),
             unit: whole(IN_UNIT),
-            count_in: value(IN_COUNT_IN).round().max(0.0) as u32,
-            looped: (value(IN_LOOP) >= 0.5 && to > from).then_some((from, to)),
+            count_in: match transport.once {
+                true => 0,
+                false => value(IN_COUNT_IN).round().max(0.0) as u32,
+            },
+            looped: (value(IN_LOOP) >= 0.5 && to > from && !transport.once).then_some((from, to)),
             autoplay: value(IN_AUTOPLAY) >= 0.5,
             map: step.ins.get(IN_MAP).map(|input| io.blob(input).clone()),
         };
@@ -958,7 +979,7 @@ impl Transports {
             io,
             beat: out(OUT_BEAT),
             bar: out(OUT_BAR),
-            click: out(OUT_CLICK),
+            click: out(OUT_CLICK).filter(|_| !transport.once),
             phase: out(OUT_PHASE),
             node,
             follower,

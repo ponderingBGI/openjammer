@@ -170,9 +170,9 @@ describe.skipIf(skip)('the engine in a page', () => {
 
     it('answers what a page cannot do with a reason', async () => {
         const { session } = await start();
-        const answer = await session.request('devices');
+        const answer = await session.request('sync');
         expect(answer.ok).toBe(false);
-        expect(answer.reasons[0]).toMatch(/does not do 'devices' yet/);
+        expect(answer.reasons[0]).toMatch(/does not do 'sync' yet/);
     });
 
     it('plays a song on a track of the patch, keeps its ops in the log, and a new engine reading it has the song', async () => {

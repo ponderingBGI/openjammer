@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeCanvas } from '../NodeCanvas';
 import { resolveKeydown } from '../../../keymap/arbiter';
 import { closePatch, openPatch, settled, showPatch } from '../../../core/__tests__/corePatch';
+import { setKeysMode } from '../../../core/coreKeys';
 import { useAudioStore } from '../../../store/audioStore';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
@@ -89,33 +90,29 @@ describe('NodeCanvas reliability', () => {
         expect(after.y).toBeCloseTo((anchor.y - rect.top - useCanvasStore.getState().pan.y) / useCanvasStore.getState().zoom, 6);
         spy.mockRestore();
     });
-    /*
-     * A rig lands, `focusRig()` switches the app into that rig's keyboard mode so
-     * typing plays — and until this was fixed, `Ctrl+Z` was dead from that moment
-     * on. Chords are not notes: anything carrying Ctrl/Cmd must reach the canvas
-     * in every mode, or the first thing a first-run player ever does is the one
-     * thing they cannot take back.
-     */
+    /* Notes are taken before the canvas hears a key: what reaches it is a shortcut, whether a keyboard is on or not. */
     it.each([
-        ['undo', { key: 'z', ctrlKey: true }, 0, 0],
-        ['redo', { key: 'z', ctrlKey: true, shiftKey: true }, 1, 1],
-    ] as const)('runs %s from a keyboard mode, not only config mode', async (which, chord, expectedCursor, expectedNodes) => {
+        ['undo', { key: 'z', ctrlKey: true }, 1, 1],
+        ['redo', { key: 'z', ctrlKey: true, shiftKey: true }, 2, 2],
+    ] as const)('runs %s while a keyboard is on', async (which, chord, expectedCursor, expectedNodes) => {
         const { binding } = await openPatch();
-        useAudioStore.setState({ currentMode: 3 });
         render(<NodeCanvas />);
+        await act(async () => void (await binding.addKind('keys.in', { x: 10, y: 200 })));
+        await settled();
+        act(() => setKeysMode(2));
 
         await act(async () => void (await binding.addKind('audio.out', { x: 10, y: 20 })));
-        expect(useHistoryStore.getState().cursor).toBe(1);
+        expect(useHistoryStore.getState().cursor).toBe(2);
         if (which === 'redo') {
             act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true })); });
             await settled();
-            expect(useHistoryStore.getState().cursor).toBe(0);
+            expect(useHistoryStore.getState().cursor).toBe(1);
         }
 
         act(() => { resolveKeydown(new KeyboardEvent('keydown', { ...chord, bubbles: true })); });
         await settled();
 
-        expect(useAudioStore.getState().currentMode).toBe(3);
+        expect(useAudioStore.getState().currentMode).toBe(2);
         expect(useHistoryStore.getState().cursor).toBe(expectedCursor);
         expect(useGraphStore.getState().rootNodeIds).toHaveLength(expectedNodes);
     });

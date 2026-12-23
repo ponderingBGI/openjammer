@@ -33,16 +33,19 @@
 extern crate alloc;
 
 pub mod abi;
+pub mod base64;
 mod beat;
 mod compile;
 mod exec;
 mod format;
 pub mod hash;
+mod held;
 mod inline;
 pub mod json;
 mod kind;
 mod layout;
 pub mod level;
+pub mod order;
 mod patch;
 mod shared;
 mod sync;
@@ -54,12 +57,14 @@ pub use compile::{
     compile, Failed, Input, Program, Slot, Step, Tick, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE,
 };
 pub use exec::{Blob, Engine, Event, Io, Runner, EVENTS_PER_BLOCK};
-pub use kind::{parse_kind, Fail, Flow, KindSpec, Kinds, PortSpec, MAX_CHANNELS, MAX_LATENCY};
+pub use kind::{
+    as_it_runs, parse_kind, Fail, Flow, KindSpec, Kinds, PortSpec, MAX_CHANNELS, MAX_LATENCY,
+};
 pub use layout::{
     check_layout, drawn as drawn_layout, layout_kinds, stale_places, taken_ids, tidy_layout,
     LAYOUT_KINDS,
 };
 pub use patch::{fit, Node, Op, Patch, PortRef, Wire};
 pub use sync::{diff, diff_with, Clock, Doc, Stamp, Stamped};
-pub use tap::Tap;
+pub use tap::{Piece, Tap};
 pub use text::{Const, Error};

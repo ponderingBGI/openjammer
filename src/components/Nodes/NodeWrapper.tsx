@@ -28,7 +28,6 @@ import { announce } from '../../a11y/announce';
 // may override its single-class rules.
 import './SchematicBase.css';
 import './SpeakerNode.css';
-import './MicrophoneNode.css';
 import './PortPanelNode.css';
 import './ContainerNode.css';
 import './MathNode.css';
@@ -51,6 +50,7 @@ import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from
 import { outputShownAtRest } from '../../core/shownOutputs';
 import { isMappedOutput, outputsOf } from '../../midi/controls';
 import { useFace } from '../../midi/deviceStore';
+import { refWords } from '../../core/portWords';
 import { panelShows } from '../../core/liveFaces';
 import { restSockets, sidePort } from '../../core/restSockets';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -400,7 +400,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
          */
         const follows = side === 'input' && !hasConnection(port.id) ? port.follows : undefined;
         const followsText = follows
-            ? `${port.name} follows ${follows} with no wire. Drag a cable here to drive it from somewhere else.`
+            ? `${port.name} follows ${refWords(follows)} with no wire. Drag a cable here to drive it from somewhere else.`
             : undefined;
         return {
             kind: portKind,
@@ -485,7 +485,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // What a device's own controls send starts at the control, on its drawing (`DeviceFace.tsx`).
     const onDevice = (portId: string) => isMappedOutput(coreKind?.id, portId) || (drawnOutputs.has(portId) && coreKind?.id === 'midi.in');
     // One that shows only once wired (a `keys.in`'s rows) shows too while a cable that could start there is in the hand.
-    const outputOnFace = (portId: string) => fit?.all.has(portId) || hasConnection(portId) || outputShownAtRest(coreKind?.id, portId);
+    const outputOnFace = (portId: string) => fit?.all.has(portId) || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && !onDevice(p.id) && outputOnFace(p.id));
     // The outputs the old app bundled (a keyboard's rows), picked up as one from a handle under the sockets.
     const cableParts = coreKind ? coreParts()?.cables : undefined;
@@ -712,7 +712,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         >
             <NodeShell
                 title={headerTitleNode}
-                className={[isRefusing && 'deletion-attempted', aimedAt && 'hover-connecting'].filter(Boolean).join(' ') || undefined}
+                className={[device?.look && 'is-device', isRefusing && 'deletion-attempted', aimedAt && 'hover-connecting'].filter(Boolean).join(' ') || undefined}
                 data-lane={lane.tint ? (lane.chosen ? 'chosen' : 'open') : undefined}
                 style={lane.tint ? { '--track-tint': lane.tint } as React.CSSProperties : undefined}
                 headerAction={<>

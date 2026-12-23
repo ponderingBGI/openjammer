@@ -4,13 +4,14 @@
  */
 
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Drops, beginsAt, mayShorten, useCoreLatency } from '../useCoreLatency';
 import { parseAudioLine, type CoreAudio } from '../../core/coreLive';
 import { useAudioStore } from '../../store/audioStore';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { _resetCoreAudioSettings, useCoreAudioSettings } from '../../core/coreAudioSettings';
+import { _resetCoreAudioSettings, rememberFound, useCoreAudioSettings } from '../../core/coreAudioSettings';
+import type { DesktopBridge } from '../../core/desktopBridge';
 import { CORE_AUDIO, connectAsPage, diagnosticEngine } from '../../core/__tests__/diagnosticEngine';
 
 const at = (changes: string): CoreAudio => {
@@ -87,6 +88,26 @@ describe('the latency that finds itself', () => {
         await settled();
         expect(latencies(engine)).toEqual(['audio latency 10']);
         session.close();
+    });
+
+    it('asks again of an engine that was started anew', async () => {
+        const engine = diagnosticEngine();
+        const session = await connectAsPage(engine);
+        useCoreLive.setState({ audio: at(QUIET), audioKnown: true });
+        renderHook(() => useCoreLatency());
+        await waitFor(() => expect(latencies(engine)).toHaveLength(1));
+        act(() => useCoreRuntime.setState({ status: 'retrying' }));
+        act(() => useCoreRuntime.setState({ status: 'live' }));
+        act(() => useCoreLive.setState({ audio: at(`${QUIET} played=1`) }));
+        await waitFor(() => expect(latencies(engine)).toHaveLength(2));
+        session.close();
+    });
+
+    it('is where the next engine of the desktop app starts, and no choice of the player’s', async () => {
+        const invoke = vi.fn((command: string) => Promise.resolve(command === 'core_audio_choice' ? { device: 'M4' } : undefined));
+        await rememberFound(10, { invoke, listen: () => Promise.resolve(() => undefined) } as unknown as DesktopBridge);
+        expect(invoke).toHaveBeenLastCalledWith('core_audio_remember', { choice: { device: 'M4', foundMs: 10 } });
+        expect(useCoreAudioSettings.getState().remembered?.latencyMs).toBeUndefined();
     });
 
     it('goes longer when the sound drops out, and begins there the next time', async () => {

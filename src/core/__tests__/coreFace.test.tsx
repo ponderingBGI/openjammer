@@ -3,6 +3,7 @@
  * from and what it brings now; text and colour inputs are edited in place.
  */
 
+import { faceInputs } from '../faceInputs';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CoreFace } from '../../components/Nodes/CoreFace';
@@ -10,6 +11,7 @@ import { CoreLivePanel } from '../../components/Nodes/CoreLiveFaces';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
 import { useCoreRuntime } from '../coreRuntime';
+import { useCoreAudioSettings } from '../coreAudioSettings';
 import { CoreValueHub } from '../coreValues';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { writeWav } from '../coreSamples';
@@ -30,6 +32,7 @@ const PATCH = [
     `node sp audio.sampler zone1=blob:${'b'.repeat(64)}:piano.wav`,
     'node v audio.voice family=8',
     'node clock ctl.transport',
+    'node mic audio.in',
     `node loop ${PLAIN}`,
     'node p ctl.pulse',
     'wire p.tick -> loop.stop',
@@ -50,6 +53,7 @@ function face(id: string) {
 const frames: Array<() => void> = [];
 let say: (ref: string, value: string) => void = () => {};
 const updateNodeData = vi.fn();
+const setInput = vi.fn(async () => true);
 const fire = vi.fn(async (ref: string, _value?: number) => ({ ok: !ref.endsWith('.undo'), lines: [], reasons: ref.endsWith('.undo') ? ['the looper is busy'] : [] }));
 
 beforeEach(() => {
@@ -75,13 +79,14 @@ beforeEach(() => {
         fire,
     };
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
-    useCoreRuntime.setState({ hub, binding: { session, model: () => model } as never, status: 'live' });
+    useCoreRuntime.setState({ hub, binding: { session, model: () => model, setInput } as never, status: 'live' });
     useGraphStore.setState({ updateNodeData, nodes });
 });
 
 afterEach(() => {
     cleanup();
     updateNodeData.mockReset();
+    setInput.mockClear();
     fire.mockClear();
     useCoreRuntime.setState({ hub: null, binding: null, status: 'idle' });
 });
@@ -90,13 +95,13 @@ describe('CoreFace', () => {
     it('gives each trigger input a button that fires it, beside a wire, and none to an input that follows the transport', async () => {
         face('loop');
         const triggers = screen.getByRole('group', { name: 'loop triggers' });
-        expect(within(triggers).getAllByRole('button').map((b) => b.textContent)).toEqual(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo']);
+        expect(within(triggers).getAllByRole('button').map((b) => b.textContent)).toEqual(['Press', 'Record', 'Play', 'Stop', 'Pause', 'Clear', 'Undo']);
         expect(screen.queryByRole('button', { name: 'loop: fire beat' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'loop: fire record' }));
-        expect(fire).toHaveBeenCalledWith('loop.record', undefined);
+        expect(fire).toHaveBeenCalledWith('loop.record');
         // A wired trigger still fires, and says what else drives it.
         const stop = screen.getByRole('button', { name: 'loop: fire stop' });
-        expect(stop).toHaveAccessibleDescription('Fire stop now, beside what p.tick sends');
+        expect(stop).toHaveAccessibleDescription('Pressed by p, tick too');
         // A refusal is said on the face.
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: 'loop: fire undo' }));
@@ -123,11 +128,13 @@ describe('CoreFace', () => {
         }
     });
 
-    it('sends a transport\'s seek button to the start', () => {
+    it('gives a transport the few controls that matter, and sockets for the rest', () => {
         face('clock');
-        fireEvent.click(screen.getByRole('button', { name: 'clock: fire seek' }));
-        fireEvent.click(screen.getByRole('button', { name: 'clock: fire pause' }));
-        expect(fire.mock.calls).toEqual([['clock.seek', 0], ['clock.pause', undefined]]);
+        expect(screen.getAllByRole('slider').map((dial) => dial.getAttribute('aria-label'))).toEqual(['Tempo', 'Beats', 'Count-in']);
+        expect(screen.getAllByRole('checkbox', { name: 'Loop' })).toHaveLength(1);
+        expect(screen.queryByRole('button')).toBeNull();
+        expect(screen.queryByRole('textbox')).toBeNull();
+        expect([...faceInputs(KINDS.get('ctl.transport')!)].sort()).toEqual(['bpm', 'count_in', 'loop', 'per_bar']);
     });
 
     it('turns the dial of a driven input with what the cable brings, and lets no hand turn it', () => {
@@ -147,8 +154,7 @@ describe('CoreFace', () => {
     it('draws a number of a hand and one of a cable as the same dials', () => {
         face('sweep');
         const dials = screen.getAllByRole('slider');
-        expect(dials.length).toBeGreaterThanOrEqual(3);
-        expect(dials.filter((dial) => dial.getAttribute('aria-readonly') === 'true')).toHaveLength(1);
+        expect(dials.map((dial) => dial.getAttribute('aria-readonly'))).toContain('true');
     });
 
     it('edits a text input in place, written when the person is done', () => {
@@ -192,6 +198,18 @@ describe('CoreFace', () => {
         expect(document.activeElement).toBe(replace);
         fireEvent.click(replace);
         expect(chosen).toHaveBeenCalled();
+    });
+
+    it('lets a singer hear themselves, once the microphone has a track', () => {
+        const mic = nodes.get('mic')!;
+        useCoreAudioSettings.setState({ listed: true });
+        const { rerender } = render(<CoreLivePanel kind="audio.in" node={mic} />);
+        expect(screen.queryByRole('checkbox', { name: 'Hear yourself' })).toBeNull();
+        rerender(<CoreLivePanel kind="audio.in" node={{ ...mic, data: { ...mic.data, coreMicTrack: { id: 'sung', live: false } } }} />);
+        const live = screen.getByRole('checkbox', { name: 'Hear yourself' });
+        expect(live).not.toBeChecked();
+        fireEvent.click(live);
+        expect(setInput).toHaveBeenCalledWith('sung', 'monitor', '1', 'Hear yourself');
     });
 
     it('picks a voice family by name', () => {

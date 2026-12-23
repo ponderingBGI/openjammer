@@ -5285,6 +5285,14 @@ fn picture_text_writes_words_as_large_as_they_fit_and_makes_them_glow() {
     let middle = (45 * 160 + 80) * 4;
     assert_eq!(bar.2[middle..middle + 4], [255, 0, 0, 255]);
 
+    // Half there it is halfway to what is behind, in light; not there at all, nothing of it is.
+    let half = draw("I", &format!("{on} size=1 opacity=0.5"), "");
+    assert_eq!(half.2[middle..middle + 4], [188, 0, 188, 255]);
+    assert_eq!(
+        bounds(&draw("I", &format!("{on} glow=1 opacity=0"), "")),
+        None
+    );
+
     // Nothing of a long text is cut off, whatever the shape of the picture; and smaller is smaller.
     for shape in [
         "width=160 height=90",

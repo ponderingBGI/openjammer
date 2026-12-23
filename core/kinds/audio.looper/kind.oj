@@ -11,14 +11,14 @@ in  beat     event trigger from=ctl.transport.beat
 in  length   value default=0 min=0 max=60 unit=s
 in  wet      value default=0.9 min=0 max=1
 in  dry      value default=1 min=0 max=1
-in  mute1    value default=0 min=0 max=1
-in  mute2    value default=0 min=0 max=1
-in  mute3    value default=0 min=0 max=1
-in  mute4    value default=0 min=0 max=1
-in  mute5    value default=0 min=0 max=1
-in  mute6    value default=0 min=0 max=1
-in  mute7    value default=0 min=0 max=1
-in  mute8    value default=0 min=0 max=1
+in  mute1    value default=0 min=0 max=1 choices=off,on
+in  mute2    value default=0 min=0 max=1 choices=off,on
+in  mute3    value default=0 min=0 max=1 choices=off,on
+in  mute4    value default=0 min=0 max=1 choices=off,on
+in  mute5    value default=0 min=0 max=1 choices=off,on
+in  mute6    value default=0 min=0 max=1 choices=off,on
+in  mute7    value default=0 min=0 max=1 choices=off,on
+in  mute8    value default=0 min=0 max=1 choices=off,on
 out audio    stream formats=as:audio fail=bypass
 out state    value
 out layers   value

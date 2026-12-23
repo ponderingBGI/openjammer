@@ -1,6 +1,15 @@
 import { getNodeDimensions, useGraphStore, type NodeBounds } from '../../store/graphStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useCanvasStore } from '../../store/canvasStore';
+import type { GraphNode } from '../../engine/types';
+
+/** The size a card is drawn at, or would be. */
+export function drawnSize(node: GraphNode): { width: number; height: number } {
+    const root = document.querySelector(`[data-canvas-node-root="${CSS.escape(node.id)}"]`);
+    const drawn = (root?.firstElementChild ?? root) as HTMLElement | null;
+    const guess = getNodeDimensions(node);
+    return { width: drawn?.offsetWidth || guess.width, height: drawn?.offsetHeight || guess.height };
+}
 
 /** The box around the cards of the level in view, or those of them that count, by the size they are drawn at, or would be. */
 export function levelBounds(counts: (y: number, height: number) => boolean = () => true): NodeBounds | null {
@@ -11,14 +20,11 @@ export function levelBounds(counts: (y: number, height: number) => boolean = () 
     let bottom = -Infinity;
     for (const node of useGraphStore.getState().nodes.values()) {
         if ((node.parentId ?? null) !== level) continue;
-        const root = document.querySelector(`[data-canvas-node-root="${CSS.escape(node.id)}"]`);
-        const drawn = (root?.firstElementChild ?? root) as HTMLElement | null;
-        const guess = getNodeDimensions(node);
-        const height = drawn?.offsetHeight || guess.height;
+        const { width, height } = drawnSize(node);
         if (!counts(node.position.y, height)) continue;
         left = Math.min(left, node.position.x);
         top = Math.min(top, node.position.y);
-        right = Math.max(right, node.position.x + (drawn?.offsetWidth || guess.width));
+        right = Math.max(right, node.position.x + width);
         bottom = Math.max(bottom, node.position.y + height);
     }
     if (left === Infinity) return null;

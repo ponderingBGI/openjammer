@@ -52,6 +52,7 @@ Pull requests go to `canari`. `.github/workflows/ci.yml` runs the jobs a change 
 | Workflow | What it does |
 |---|---|
 | `canary.yml` | on a push to `canari`: signed installers, published as a prerelease (`v0.0.2-canari.1`) |
+| `linux.yml` | on a push to `canari`: the app for Linux alone, minutes after the merge, always at `releases/download/canari-linux/OpenJammer-linux-x86_64.tar.gz` (and `.deb`) |
 | `promotion-pr.yml` | keeps one pull request open from `canari` to `main` |
 | `release.yml` | when that is merged: sets the version, tags, builds and publishes the installers |
 | `nightly.yml` | real plugins, and the crash test of saving files |

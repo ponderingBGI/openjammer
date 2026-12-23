@@ -1307,6 +1307,34 @@ fn notes_reach_an_instrument_that_takes_only_midi_on_their_frames() {
     assert!(got[36_000..].iter().all(|x| *x == 0.0));
 }
 
+/// The MIDI tone says its level is 0 by default and starts at 0.5. Surge XT
+/// and Dexed do that for every value they have, and were silent for it.
+#[test]
+fn a_plugin_that_misreports_its_default_plays_as_it_starts() {
+    let s = Scratch::new("own-default");
+    s.scan();
+    let plugin = "clap.org.openjammer.test.miditone";
+    let kind = std::fs::read_to_string(s.0.join("index").join(plugin).join("kind.oj")).unwrap();
+    assert!(
+        kind.contains("in  level value default=0.5 min=0 max=1\n"),
+        "{kind}"
+    );
+    // A list from before says 0. What the patch does not set is not sent.
+    let file = s.0.join("index").join(plugin).join("kind.oj");
+    std::fs::write(&file, kind.replace("default=0.5", "default=0")).unwrap();
+    let heard = |sets: &str| {
+        let text = melody("").replace(TONE, plugin).replace("level=0.5", sets);
+        let patch = s.write("melody.oj", &text);
+        let (ok, said, got, _) = s.render(&patch, "0.1");
+        assert!(ok, "{said}");
+        got.iter().fold(0.0f32, |most, x| most.max(x.abs()))
+    };
+    let own = heard("");
+    assert!((0.35..=0.5).contains(&own), "{own}");
+    let set = heard("level=0.25");
+    assert!((set * 2.0 - own).abs() < 0.01, "{set} is half of {own}");
+}
+
 #[test]
 fn state_is_a_blob_that_restores_and_saves() {
     let s = Scratch::new("state");
@@ -1642,20 +1670,37 @@ fn a_served_plugin_plays_stops_when_its_host_is_killed_and_restarts() {
     // Killing the host stops the node, and only it: time goes on.
     let killed = Command::new("kill").args(["-9", &pid.to_string()]).status();
     assert!(killed.is_ok_and(|s| s.success()));
+    let before = served.tell(&["time"]);
+    // It comes back by itself, with the values the patch gives it.
+    let until = Instant::now() + Duration::from_secs(20);
+    let kill = loop {
+        let said = served.tell(&["plugins"]);
+        let pid_now = said
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix("pid="))
+            .and_then(|p| p.parse::<u32>().ok())
+            .unwrap_or_default();
+        if said.contains("running") && pid_now != pid {
+            break pid_now;
+        }
+        assert!(Instant::now() < until, "{said}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let after = served.tell(&["time"]);
+    assert_ne!(before, after, "the engine plays on");
+    // Killed again at once it waits longer; a person need not.
+    let killed = Command::new("kill")
+        .args(["-9", &kill.to_string()])
+        .status();
+    assert!(killed.is_ok_and(|s| s.success()));
     let said = served.wait_for("plugins", "stopped", Duration::from_secs(10));
     assert!(
         said.contains("its plugin host ended (signal 9 (killed))"),
         "{said}"
     );
-    let before = served.tell(&["time"]);
-    std::thread::sleep(Duration::from_millis(300));
-    let after = served.tell(&["time"]);
-    assert_ne!(before, after, "the engine plays on");
-    // Restart brings it back, with the values the patch gives it.
     let said = served.tell(&["restart", "g"]);
     assert!(said.trim_end().ends_with("ok"), "{said}");
-    let said = served.wait_for("plugins", "running", Duration::from_secs(20));
-    assert!(!said.contains(&format!("pid={pid} ")), "a new host: {said}");
+    served.wait_for("plugins", "running", Duration::from_secs(20));
     std::thread::sleep(Duration::from_millis(300));
     served.stop();
     let (heard, channels) = read_wav(Path::new(&capture));
@@ -2227,7 +2272,8 @@ fn a_plugin_is_kept_when_the_engine_ends_and_only_what_stayed_is() {
         served.tell(&["editor-open", "g"]);
         listener.until("edited g ", Duration::from_secs(10));
         served.tell(&["set", "g.gain", level]);
-        std::thread::sleep(Duration::from_millis(200));
+        // The value the editor gave can hold against the patch's for a second.
+        std::thread::sleep(Duration::from_millis(1200));
         served.tell(&["editor-close", "g"]);
         listener.until("op set g.state blob:", Duration::from_secs(10));
     }

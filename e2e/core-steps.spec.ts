@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { loudness, showCanvas } from './journeys/coreSupport';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /**
  * A step sequencer is drawn in by hand (`src/components/Nodes/drawn/StepGrid.tsx`)
@@ -88,6 +89,7 @@ test('steps are drawn by hand: a press, a pull and a sweep, each one undo', asyn
 
 test('an arpeggiator goes between the keyboard and the synth, and plays held keys with no song', async ({ page }) => {
     await add(page, 'arpeggiator', 'arp');
+    await keyboardOn(page);
     const now = await wires(page);
     expect(now).toContain('keys.notes -> arp.notes');
     expect(now).toContain('arp.notes -> synth.notes');

@@ -62,12 +62,16 @@ export function usePlayheadTransform(
     counterScrollX?: () => number,
 ) {
     useEffect(() => {
+        // Asked for once and then only as it scrolls: asked in a frame, where other
+        // writers have moved things already, it makes the browser lay the whole
+        // page out again, sixty times a second, for a number that did not change.
+        let scrolled = counterScrollX?.() ?? 0;
         const write = () => {
             const tick = useArrangementStore.getState().currentTick();
-            if (ref.current) ref.current.style.transform = `translate3d(${tick * pxPerTick - (counterScrollX?.() ?? 0)}px,0,0)`;
+            if (ref.current) ref.current.style.transform = `translate3d(${tick * pxPerTick - scrolled}px,0,0)`;
             onWrite?.(tick);
         };
-        const unregister = counterScrollX ? registerScrollWriter(write) : undefined;
+        const unregister = counterScrollX ? registerScrollWriter(() => { scrolled = counterScrollX(); write(); }) : undefined;
         if (!isPlaying) {
             write();
             const unsubscribe = useArrangementStore.subscribe((state, previous) => { if (state.playheadTick !== previous.playheadTick) write(); });

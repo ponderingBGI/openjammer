@@ -6,7 +6,7 @@ way. The rules, in the order they win:
 1. **The canvas is always there.** Nothing replaces it. The timeline is an add-on docked below
    it; the canvas runs on behind the dock and slides up to stay in view.
 2. **A bare start.** A new project is a keyboard, a synth and a speaker, an empty timeline, and
-   nothing to answer first. The first key pressed is a note.
+   nothing to answer first. `2` switches its keyboard on, and the letters are notes.
 3. **Show, then say.** A thing teaches by moving. Words and shortcuts live in one place, the
    hover hint and the Explain mode (`src/hints.ts`), never on the chrome.
 4. **What is fine says nothing.** Status shows only when something is wrong, or when there is
@@ -17,9 +17,11 @@ way. The rules, in the order they win:
 ## The first patch
 
 `core/examples/start.oj`, opened by the page (`FIRST_EXAMPLE` in `src/core/web/webCore.ts`) and
-by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The keys of
-the computer play its `keys.in` whichever card is chosen, and of several the one played last
-(`playedNode`, `src/core/coreKeys.ts`). A browser starts sound on a person's first touch, and that key is one.
+by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The letters of
+the computer are shortcuts. They are notes only while a Keyboard card (`keys.in`) is switched on, by
+its number (`2` to `9`) or a press on that number on the card, and only in the rows chosen on it;
+`Esc` or `1` switches it off (`src/core/coreKeys.ts`). A browser starts sound on a person's first
+touch, and that number is one.
 
 ## A card at rest
 
@@ -43,6 +45,10 @@ grey. No hand can turn it: pulled at, it gives a little and springs back (`PortD
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
 
+**A control is what it is.** What is on or off is a switch, what chooses shows its choices, what counts
+goes by ones, and only an amount between two ends is a dial ([node-standards.md](node-standards.md)).
+A switch that was flipped leaves the computer's keys to the instrument.
+
 **Its header has the colour of its lane** in the timeline, more of it while either is chosen
 ([timeline.md](timeline.md#a-card-and-its-lane-are-one-thing)).
 
@@ -62,6 +68,8 @@ the same (`src/core/names.ts`).
   the same way back, and ends at the card you went into.
 - **Three hands on one door:** press the window, press `E`, or pinch into the card. Out again with
   `Escape`, the path in the top bar, or a pinch the other way.
+- **Nothing in there?** `E` brings the card itself up to fill the canvas, and `Q` goes back. So a
+  MIDI device can be read and turned at full size (`cardRoom.ts`).
 - **It never makes you wait.** The level you go to is live at once: only the one you leave is a
   still picture (`[data-ghost]`, `inert`). Turning round half way takes the speed along. A pinch
   holds the way in the hand, and let go early it falls back.
@@ -97,8 +105,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 
 - **On a card, the right button opens a ring around the hand.** Hold and flick: the tool that
   lies that way is done as the button comes up. Press and let go: the ring stays, and any press
-  in a tool's direction does it. It lies on the canvas then and goes where that goes, and the
-  computer's keys keep playing.
+  in a tool's direction does it. It lies on the canvas then and goes where that goes, and a
+  keyboard that is on keeps playing.
 - **A way never changes.** Up asks about the card, right makes another, down removes it, left
   pulls its cables out. What only some cards have lies between those: its inside or a plugin's
   window up and to the right, grouping up and to the left, learning a control down and to the
@@ -109,8 +117,11 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - **A hand that goes on past the ring moves the canvas**, as it does from the paper.
 - **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
 - **On the paper, the right button asks there**: the field opens under the hand with all that can
-  be added, what was copied first.
+  be added: what was copied, what is added most, then what music begins with (`BEGIN_WITH`,
+  `src/core/kindActions.ts`), from the add-ons too. Tools for who builds nodes are found by name only.
 - The same verbs are found by name in that field, and by voice.
+- So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
+  "play", "metronome", "90 bpm", "import". It is done at once, and no AI is asked.
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
@@ -199,8 +210,18 @@ that side leans, so moving a wired patch around joins nothing. What goes where i
 (`src/core/cables.ts`): sound, notes and pictures, and with notes the bend and the pedal of the
 same name. Never another number, because that is somebody's dial.
 
+**One keyboard plays the whole song.** Its cable goes to the instrument in hand: the one just added,
+or chosen by its card, its track or a clip of it (`src/core/keyboardInHand.ts`). So each part is
+played alone and kept in its own lane, and what was played before stays with its instrument. Undo
+passes over that move. A layer, a split, a cable pulled out or a second keyboard is somebody's own
+patch, and stays; so does the keyboard while a take is recorded.
+
+**An instrument and its track go together.** Taken off the canvas, an instrument takes along the
+track that plays only it, and the keyboard goes to the instrument that came in last of those that
+stay. One `Ctrl+Z` brings all of it back.
+
 **What is added plays.** An effect goes behind the card that is chosen, else before the speaker;
-an instrument hears the keyboard and goes to the speaker beside what is there. A sequencer plays
+an instrument takes the keyboard and goes to the speaker beside what is there. A sequencer plays
 the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
 and the instrument, and a recorder listens beside the speaker
 (`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
