@@ -348,5 +348,11 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(patch().wires.get(`${first}.audio`)).toBe(from);
         expect(patch().wires.get(`${second}.audio`)).toBe(`${first}.audio`);
         expect(patch().wires.get('out.audio')).toBe(`${second}.audio`);
+        // Each stands between the two it joins, which make room for it.
+        const x = (id: string) => store().nodes.get(id)!.position.x;
+        const source = from!.split('.')[0]!;
+        const order = [source, first!, second!, 'out'].map(x);
+        expect(order).toEqual([...order].sort((a, b) => a - b));
+        expect(new Set(order).size).toBe(4);
     });
 });

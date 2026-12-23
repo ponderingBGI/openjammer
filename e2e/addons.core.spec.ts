@@ -13,7 +13,7 @@ const BYTES = 'core/examples/soundfont.oj.blobs';
 const piano = readFileSync(`${BYTES}/${readdirSync(BYTES)[0]}`).toString('base64');
 
 /** The page's own connection to its engine (`coreGraph.ts`). */
-type Core = { session: { status: string; patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> }; request(line: string): Promise<unknown>; edit(lines: string[]): Promise<unknown> } };
+type Core = { session: { status: string; patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> }; layout: { nodes: Map<string, { sets: Map<string, string> }> }; request(line: string): Promise<unknown>; edit(lines: string[]): Promise<unknown> } };
 declare global {
     interface Window { __ojCore?: Core }
 }
@@ -121,4 +121,17 @@ test('a right-click finds a node by its name and brings its add-on, and on a cho
     await words.fill('reverb');
     await words.press('Enter');
     await expect.poll(wiring).toEqual({ reverb: expect.any(String), fed: true, feeds: true });
+
+    // The cards it joins made room, and undo puts them back.
+    const card = async (id: string) => (await page.locator(`[data-canvas-node-root="${id}"] .oj-node`).first().boundingBox())!;
+    const reverb = (await wiring()).reverb!;
+    await expect.poll(async () => {
+        const [from, on, to] = [await card('hum'), await card(reverb), await card('end')];
+        return from.x + from.width < on.x && on.x + on.width < to.x;
+    }).toBe(true);
+    const places = () => page.evaluate(() => ['hum', 'end'].map((id) => [...window.__ojCore!.session.layout.nodes.get(id)?.sets ?? []].filter(([key]) => key === 'x' || key === 'y')));
+    const roomy = await places();
+    await page.keyboard.press('Control+z');
+    await expect.poll(wiring).toEqual({ reverb: undefined, fed: false, feeds: false });
+    expect(await places()).not.toEqual(roomy);
 });

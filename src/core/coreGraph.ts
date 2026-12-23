@@ -31,7 +31,8 @@ import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
-import { placeInSight } from '../utils/canvasInSight';
+import { cardsAt, placeInSight } from '../utils/canvasInSight';
+import { roomOnCable } from '../utils/roomOnCable';
 import { stepBackFor } from '../utils/stepBack';
 import { logger } from '../utils/log';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
@@ -562,7 +563,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const wire = chosenWire(kind);
         if (wire) {
             const on = await binding.insertKind(kind, wire);
-            if (on && !detached) store.setState({ selectedNodeIds: new Set([on]), selectedConnectionIds: new Set() });
+            if (!on || detached) return;
+            store.setState({ selectedNodeIds: new Set([on]), selectedConnectionIds: new Set() });
+            // What moved on to make room stays in sight.
+            const cards = cardsAt(viewed());
+            const [one, next] = [cards.get(on), cards.get(splitRef(wire)[0])];
+            if (one && next) stepBackFor({ x: Math.min(one.x, next.x), y: Math.min(one.y, next.y), width: Math.max(one.x + one.width, next.x + next.width) - Math.min(one.x, next.x), height: Math.max(one.y + one.height, next.y + next.height) - Math.min(one.y, next.y) });
             return;
         }
         const level = scope(viewed());
@@ -1498,15 +1504,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 refuse(`a group cannot hold a node of itself (${kind})`);
                 return null;
             }
-            // Halfway between the wire's two nodes, unless a place was asked for.
-            const [source] = splitRef(from);
-            const [target] = splitRef(local);
-            const at = (id: string) => store.getState().nodes.get(`${level.prefix}${id}`)?.position;
-            const a = at(source);
-            const b = at(target);
-            const place = position ?? (a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 40 } : undefined);
             const claimed = reservedOf(levelOf(level));
-            const { id, lines } = addNodeLines(level.model, kind, place, new Map(), claimed);
+            const { id, lines } = addNodeLines(level.model, kind, position, new Map(), claimed);
             claimed.add(id);
             bring(kind);
             enqueue({
@@ -1521,7 +1520,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         refuse(`there is no wire into ${wire} any more`);
                         return [];
                     }
-                    return scopedLines(now.kind, keepPlaces(now, [...lines, `unwire ${local}`, `wire ${was} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${local}`]));
+                    // Between the wire's two nodes, which make room, unless a place was asked for.
+                    const room = position ? null : roomOnCable(new Map([...cardsAt(holder)].map(([card, box]) => [card.slice(now.prefix.length), box])), splitRef(was)[0], splitRef(local)[0], nodeSize(now.model, kind));
+                    const places = room ? [...moveLines(now.model, overlayOf(levelOf(now)), room.moved), `layout node ${id} place x=${Math.round(room.at.x)} y=${Math.round(room.at.y)}`] : [];
+                    const edit = [...lines, ...places, `unwire ${local}`, `wire ${was} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${local}`];
+                    return scopedLines(now.kind, room ? edit : keepPlaces(now, edit));
                 },
                 record: true,
                 label: `Insert ${kind}`,
