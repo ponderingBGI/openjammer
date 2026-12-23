@@ -13,9 +13,11 @@
  * tab is not toasted either: the Read only pill says it.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Banner, Button, Hint, Input } from '@openjammer/oj-ui';
+import { describeLosses } from '../../core/coreLive';
+import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { SAFE_MODE_HINT, desktopEngineView, noticeToast, parseDoor, statusView } from '../../core/coreStatusView';
 import { restartDesktopEngine } from '../../core/desktopEngine';
@@ -24,6 +26,9 @@ import { READ_ONLY } from '../../core/web/webDoor';
 import { FAILURE_WORDS, failureKind, failuresClaimed, grantCommand, swapping } from '../../core/corePictures';
 import { buildClaimed, failureClaimed } from '../../core/coreWritten';
 import './CoreStatusHost.css';
+
+/** What the engine says of a card that went away, which `audio` counts too. */
+const CARD_WENT = /^the sound device .* (was lost|stopped asking for sound)/;
 
 export function CoreStatusHost() {
     const binding = useCoreRuntime((state) => state.binding);
@@ -43,6 +48,8 @@ export function CoreStatusHost() {
             if (notice.level === 'problem' && buildClaimed(notice.text)) return;
             // A node on screen that says its own wait, build failure or stop with its pill.
             if (notice.level === 'failed' && failureClaimed(notice.text)) return;
+            // A card that went away has a toast of its own, below.
+            if (notice.level === 'problem' && CARD_WENT.test(notice.text) && useCoreLive.getState().audio) return;
             const shown = noticeToast(notice);
             if (!shown) return;
             const show = shown.kind === 'error' ? toast.error : toast.warning;
@@ -56,6 +63,21 @@ export function CoreStatusHost() {
             });
         });
     }, [binding, engine?.patch]);
+
+    const losses = useCoreLive((state) => state.audio?.losses);
+    const [count, away] = [losses?.count ?? 0, losses?.away ?? false];
+    const known = useCoreLive((state) => state.audio !== null);
+    const said = useRef<{ count: number; away: boolean } | null>(null);
+    useEffect(() => {
+        const before = said.current;
+        said.current = known ? { count, away } : null;
+        // What happened before this page came is in the top bar.
+        if (!before || !losses || count < before.count || (count === before.count && away === before.away)) return;
+        const { title, detail } = describeLosses(losses);
+        // One toast that changes: a bad cable goes and comes many times.
+        toast.warning(title, { id: 'core-card-lost', description: detail, duration: 6000 });
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- said once a change, not on every reading of its time
+    }, [known, count, away]);
 
     const start = (safe: boolean) => {
         restartDesktopEngine(undefined, safe).catch((error: unknown) => {
