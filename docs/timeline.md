@@ -1,7 +1,7 @@
 # The timeline — OpenJammer's DAW
 
 The timeline docked below the canvas is a complete arrangement surface: tracks and clips,
-MIDI editing, mixer and automation, recording, and finished-file export. It follows the
+MIDI editing, levels and automation, recording, and finished-file export. It follows the
 same architectural rule as the canvas: the human interface and the agent edit one shared
 document with one reversible vocabulary. There is no agent-only song model and no second
 audio engine.
@@ -16,8 +16,8 @@ served patch (`<patch>.song`, see "The timeline" in `core/README.md`), and the p
 transport plays it. Recording MIDI and audio, loop takes, punch in and out, the click and
 count-in work on the core (see "Recording" below), and recorded audio clips play and are
 drawn with their waveform. A clip of sound has its gain and fades on the core (see "Clip
-gain and fades" below), a sound file dropped on a track goes into the song, and the mixer
-works on the core (see "The mixer (on the core)" below), and so do exporting the song as
+gain and fades" below), a sound file dropped on a track goes into the song, and each
+lane's head is its strip of the mixer (see "How loud, and where" below), and so do exporting the song as
 sound and automation lanes (see "Automation (on the core)" below). What this page says about
 a gain envelope drawn inside a clip is not on the core yet: that control is hidden there and
 says so.
@@ -25,7 +25,24 @@ says so.
 "On the core" below means in the engine that plays, on the desktop and in a page alike. There is
 no other.
 
-### The mixer (on the core)
+### How loud, and where
+
+There is no mixer panel. The head of a lane is its strip: it is filled with the track's colour as far
+as the track is loud, and what sounds runs along its foot. **Pull the head sideways** and it is louder
+or quieter; pull it up or down and the track takes another place. One pull is one of the two, decided
+by where it goes first (`TrackHeader.tsx`, `laneLevel.ts`).
+
+- The pull starts from the level there is, never from where the hand landed, and holds at 0 dB for
+  3 px. Shift makes it ten times finer. The name gives way to the number while it moves.
+- The scale is the cube root of the gain, from silence to +12 dB, so equal ways sound like equal steps
+  and 0 dB is at 63% of the width.
+- Several chosen lanes go together and keep their distance. Each pull is one step of undo.
+- The handle at the end of the fill shows under the hand; a double click on it brings back 0 dB. For
+  the keyboard and a screen reader it is a slider named after the track.
+- Pan is the small dial at the right. Mute, solo and pan show with the hand, and stay while they are
+  not at rest.
+- The right button brings the ring of tools ([The right button](#the-right-button)).
+
 
 A track's gain and pan are the song's: its `track` node holds `gain` (linear, 0 to 4, so
 -inf to +12 dB) and `pan` (-1 to 1), beside the `mute` and `solo` it already had, and a
@@ -36,13 +53,13 @@ and the output's `volume` and `mute`, so the strip can be seen and changed like 
 node. An output that other sounds reach too (two tracks into an `audio.mix`) is a bus: there
 the strip is an `audio.pan` and an `audio.gain` on the track's own sound before it joins the
 others, driven by the track node's `pan` and `level` (its gain, or 0 while it is not heard)
-and gliding at the fader's pace (`glide=0.01`), and the bus is left as it is; such a track's meter stays dark, as it has no output of its own. A track made here gets its strip with it; a track made before the mixer was on the core
+and gliding at the fader's pace (`glide=0.01`), and the bus is left as it is. A track made here gets its strip with it; a track made before the mixer was on the core
 gets it on the first change of its mix, and the volume its output was set to becomes the
 track's gain. The output's fader and the pan glide over 10 ms, so a change while the song
 plays does not click. Solo is solo in place, as before: several tracks may be soloed, and a
-muted track stays muted though soloed. Each fader drag, pan drag, mute or solo is one step of
-undo; a drag is heard while it moves. The meters are the outputs' peaks, on the master meter's
-dB scale, red at full scale. `oj render` plays the same patch and song, so it hears the mix.
+muted track stays muted though soloed. Each pull, pan drag, mute or solo is one step of
+undo; a pull is heard while it moves. What runs along a head's foot is the peak of the track's own sound, on the
+same dB scale as a speaker's meter, red at full scale. `oj render` plays the same patch and song, so it hears the mix.
 
 ### Clip gain and fades (on the core)
 
@@ -97,8 +114,8 @@ an edit here changes and deletes only what the arrangement wrote or shows.
 
 ### Automation (on the core)
 
-A track's **A** button opens its lanes, as before. A lane moves the track's gain (in dB, as
-the mixer shows it) or pan, or a number value input of a node on the canvas: the parameter
+**Automation** in the ring of a lane's head opens its line. A lane moves the track's gain (in dB, as
+the head says it) or pan, or a number value input of a node on the canvas: the parameter
 menu lists the inputs of the nodes the track's sound reaches (its instrument and what
 follows it), that nothing is wired to; a group's inputs are not offered. Double-click the lane
 to add a point, drag a point to move it (Escape gives it back), Shift-drag across the lane to
@@ -123,8 +140,8 @@ A lane of a track's gain or pan moves the track node's `gain`, `level` and `pan`
 track's strip follows it wherever the strip is (an output of its own, or a pan and gain before
 a shared bus), at the strip's own pace; the strip's inputs are wired from the track node, so
 the parameter menu does not offer them and a lane of one is not heard. A track made before the
-mixer was on the core gets its strip when a lane of its gain or pan is drawn, as it does when
-its fader first moves.
+strip was on the core gets its strip when a lane of its gain or pan is drawn, as it does when
+its level is first moved.
 
 Not on the core: writing automation while playing (Write, Touch, Latch: the states are kept
 in the song, Write as Off and Touch and Latch as Play, as the old app kept them), curves other
@@ -169,9 +186,12 @@ the timeline, not in the song.
 
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
   or in the kit's own.
-- **Press it, or press `Enter`, and it is a clip.** One step of undo, and undone it is ink again. The clip is chosen, so "duplicate", "quantize" and the keys for clips are about it.
-- **Where it stands.** With the transport held, at the playhead, its first note first. While
-  the song rolls, where it was heard.
+- **Press it, or press `Enter`, and it is a clip.** One step of undo, and undone it is ink again.
+  The clip is chosen, so "duplicate", "quantize" and the keys for clips are about it, and `Enter`
+  again goes inside, unless something was played since.
+- **Where it stands.** With the transport held, at the playhead, its first note first, or behind
+  what is there already. While the song rolls, where it was heard. The view goes there with it,
+  and again when it is kept, unless it is in sight or the view follows the music.
 - **Played over a clip, it joins that clip**, so all that was heard together stays. Between
   clips it gets one of its own. A clip that is muted, locked or sound is left
   as it is and heard with the new one; a copy that shares its notes with others gets its own.
@@ -211,17 +231,17 @@ the lane of the microphone, an `audio.in`.
   round the pointer, double-click for the whole song and again for where you were. The strip on
   its top edge is the loop: drag across it to loop a stretch, press the loop to turn it off or
   on, drag its ends. Sections have a row above the bars once the song has one.
-- **The corner** left of the ruler has the mixer and the export once there are clips. What the
+- **The corner** left of the ruler has the export once there are clips. What the
   hand would do differently now stands there too, only while it is so: a tool other than the
   hand, ripple, snapping turned off, a chosen grid. Press it and it is as before
   (`HandMarks.tsx`).
-- **The lanes.** The name of the instrument, on a strip in the track's colour that fills with its
-  sound; press the strip for another colour, double-click the name for another name, drag the
-  header up or down to move the track. Mute, solo, arm and automation come when the hand does,
-  and stay while they are on. A clip says a name only where it has another one than its lane, such
+- **The lanes.** The name of the instrument, on a head that is as full of the track's colour as the
+  track is loud. Pull it sideways for its level, up or down to move the track; press the strip for
+  another colour, double-click the name for another name. Mute, solo and pan come when the hand does,
+  and stay while they are on; the rest is in the ring under the right button. A clip says a name only where it has another one than its lane, such
   as a recording's or one it was given (`src/song/clipName.ts`); in a lane where none does, the
   notes have the room. Header width 160 to 320 px, lane height 28 to 480 px.
-- **The mixer** is a drawer along the bottom, and an **automation lane** opens under its track.
+- **An automation lane** opens under its track.
 
 **One view of time.** The viewport in `editingContextStore` is the one truth. A scroll and a zoom
 write it, and before the next paint the scroller is put where it says (`useTimelineView.ts`), so
@@ -351,7 +371,7 @@ went `pointerdown` → `pointercancel`, the gesture correctly restored the pre-g
 document, and the clip never moved. Everything the hand **grabs** is `touch-action: none` —
 the clip (and therefore its trim, fade and slip zones, which are descendants), the ruler
 stack with its section chips and braces, the lane-height and header-width dividers, the track
-reorder grip, automation points, mixer faders and pan scrubbers, and the notes, keys and
+head with its level, automation points, pan dials, and the notes, keys and
 velocities inside a clip. The scroll container itself is `pan-x pan-y`, and
 `.arrangement-lane` is deliberately left alone: empty lane ground is how a finger pans the
 field, and a surface that cannot be scrolled by touch is worse than a time range that cannot
@@ -412,18 +432,18 @@ document only through the shipped ops, so `Ctrl+Z` behaves exactly as it does fo
 
 `useTimelineRing.tsx`, `clipTools.tsx`, `../PianoRoll/noteTools.tsx`. It opens the ring of tools
 that a card has ([shell.md](shell.md#the-hand-on-the-canvas)), round the hand, for what is chosen
-if the hand is on it, or else for the clip or note under the hand alone. The ways that cards, clips
-and notes share are the same: up asks, right makes another, down removes.
+if the hand is on it, or else for the clip or note under the hand alone. On the head of a lane
+(`laneTools.tsx`) it is for the lanes that are chosen. The ways that cards, clips, notes and lanes share are the same: up asks, right makes another, down removes.
 
-| Way | On clips | On notes |
-|---|---|---|
-| Up | ask about it: the field opens above the timeline, over the hand | the same |
-| Right | another right behind (`Ctrl+D`) | the same |
-| Down | remove | the same |
-| Left | mute, or let it be heard again | |
-| Up and left | cut it where the hand is | the same |
-| Up and right | go inside | |
-| Down and right | | onto the grid (`Q`), when one is off it |
+| Way | On clips | On notes | On a lane's head |
+|---|---|---|---|
+| Up | ask about it: the field opens above the timeline, over the hand | the same | the same |
+| Right | another right behind (`Ctrl+D`) | the same | another track of the same sounds |
+| Down | remove | the same | the same; the instrument's card stays on the canvas |
+| Left | mute, or let it be heard again | | the same |
+| Up and left | cut it where the hand is | the same | its automation, or put it away |
+| Up and right | go inside | | |
+| Down and right | | onto the grid (`Q`), when one is off it | record into it, or no longer |
 
 The clip or note shows it before the button comes up: how far on the second one goes, where the cut
 is, that it goes or goes silent. A cut lands on the grid, or right where the hand is when no line of
@@ -465,9 +485,8 @@ Ctrl+Shift+Backspace, and Ctrl+A. The zoom keys are **bare `=` and `-`**, not `+
 player types `+`) does not match `=` and does nothing.
 `I` and `O` clamp the loop they set: the range is always at least one grid unit long and never
 starts below zero, so `O` with the playhead at 1.1 no longer emits an invalid location verb.
-Two documented deviations from the interaction spec: spec §4.2 assigns `M` to the mixer while
-the code binds `M` to the metronome (the mixer is the button in the ruler's corner), and spec
-§4.3 assigns `K` to Velocity while both surfaces bind `K` to the knife.
+Two documented deviations from the interaction spec: spec §4.2 assigns `M` to the mixer, which is
+gone, and the code binds `M` to the metronome; and spec §4.3 assigns `K` to Velocity while both surfaces bind `K` to the knife.
 Catalogue-backed actions are rebindable in Settings; the newer binding-set-local actions
 use their documented defaults but are not yet listed in Settings. Follow-playhead defaults on in page
 mode: crossing the rightmost 15% jumps to one-sixth from the left. Manual scroll, zoom, or
@@ -537,10 +556,10 @@ or softer, and `Ctrl+Q` puts them on the grid; with none chosen the arrows go fr
 step on and back, `Z` and `Shift+Z` change the octave, and the tools' letters wait until it is off.
 `Escape` ends it. It stops at the end of the clip, which is not made longer in silence.
 
-The arrangement playhead, record ghost, mixer meters, per-track level beads and the lit notes and
+The arrangement playhead, record ghost, what runs along the lanes' heads and the lit notes and
 keys all write from the shared timeline animation frame rather than independent loops.
 
-Structural edits while playing preview visually. A mixer drag is heard
+Structural edits while playing preview visually. A pull at a level is heard
 while it moves; a dragged automation point is heard once it is let go. Failure preserves the last good sound. Agent edits that
 arrive during a performer gesture queue and apply atomically afterward as their own undo.
 
@@ -550,9 +569,9 @@ an invalid whole gesture instead of partially corrupting it; step entry lowers t
 note verbs; quantize uses fully quantized edges for duration. A note that is drawn or taken plays
 the track's own instrument in the engine rather than introducing a preview synth.
 
-## Mixer and automation
+## Levels and automation
 
-How the mixer and the lanes reach the engine is above, in "The mixer" and "Automation". Gain is
+How levels and automation reach the engine is above, in "How loud, and where" and "Automation". Gain is
 stored in dB and pan as `-1…+1` in the document. Point movement and guarded range replacement
 follow BC-39/40, including collision stops and commit-time thinning.
 
