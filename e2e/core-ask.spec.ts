@@ -177,7 +177,7 @@ test('the empty field is a shelf of what can be added: by a press, by the arrows
     // What the canvas's right-click calls (`openAsk`).
     const open = () => page.evaluate(() => window.dispatchEvent(new CustomEvent('openjammer:ask', { detail: { at: { x: 420, y: 420 } } })));
     await open();
-    await expect(things).toHaveText(['Keys', 'Synth', 'Piano', 'Drums', 'Sampler', 'Microphone', 'Looper', 'Steps', 'Filter', 'Distortion', 'Delay', 'Reverb']);
+    await expect(things).toHaveText(['Keys', 'Synth', 'Piano', 'Drums', 'Sampler', 'Microphone', 'Looper', 'Steps', 'Filter', 'Distortion', 'Delay', 'Reverb', 'Morph']);
     await expect(chosen).toHaveCount(0);
     // A word looks through everything there is.
     await page.keyboard.type('gain');
