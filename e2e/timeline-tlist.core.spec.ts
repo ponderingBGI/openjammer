@@ -36,6 +36,7 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
+import type { Arrangement } from '../src/song/types';
 import { keyboardOn } from './helpers/keyboardOn';
 import { laneHead, laneTool } from './helpers/laneHead';
 import {
@@ -958,6 +959,74 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         expect(await clipCount(page)).toBe(1);
         await page.keyboard.press('Space');
         await expect.poll(() => isRolling(page)).toBe(false);
+        expect(errors).toEqual([]);
+    });
+
+    test('T52 — a dial turned while the song plays goes into the song with one press, and the song turns it then', async ({ page }) => {
+        const errors = collectPageErrors(page);
+        await bootCore(page, { project: 'example' });
+        await keyboardOn(page);
+        await page.keyboard.down('z');
+        await page.waitForTimeout(150);
+        await page.keyboard.up('z');
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('l');
+        const tag = page.getByRole('button', { name: 'Put this movement in the song' });
+        const lines = async () => ((await snapshot(page)) as Arrangement).tracks.flatMap((track) => track.automation ?? []);
+        // The peak of the synth's envelope: sideways its attack, up and down how loud it is.
+        const bead = page.locator('.sound-picture__bead').first();
+        const at = async () => { const box = (await bead.boundingBox())!; return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; };
+        /** Turn it for as long as a round of the loop, and let go. */
+        const turn = async () => {
+            const from = await at();
+            await page.mouse.move(from.x, from.y);
+            await page.mouse.down();
+            for (let i = 1; i <= 30; i++) {
+                await page.mouse.move(from.x, from.y + 14 * Math.sin(i / 5));
+                await page.waitForTimeout(25);
+            }
+            await page.mouse.up();
+        };
+
+        // The song stands still: a dial is only a dial.
+        await turn();
+        await expect(tag).toHaveCount(0);
+
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(true);
+        await turn();
+        await expect(tag).toBeVisible();
+        expect(await lines()).toHaveLength(0);
+        // By its place: it swings, and the press must not wait for it to hang still.
+        const box = (await tag.boundingBox())!;
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await expect(tag).toHaveCount(0);
+        await expect(page.locator('.arrangement-automation__field')).toBeVisible();
+        await expect.poll(async () => (await lines()).map(({ ref }) => ref)).toEqual(['synth.level']);
+        // It is heard: the line is the engine's.
+        await expect.poll(async () => (await askEngine(page, 'song')).some((line) => / automation\b.*target="synth\.level"/.test(line))).toBe(true);
+
+        // Nobody holds it, and it goes up and down.
+        await page.mouse.move(5, 200);
+        const heights: number[] = [];
+        for (let i = 0; i < 12; i++) {
+            heights.push((await at()).y);
+            await page.waitForTimeout(120);
+        }
+        expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(4);
+
+        // A hand on it writes over the line, in one step.
+        const [drawn] = await lines();
+        await turn();
+        await expect.poll(async () => JSON.stringify((await lines())[0]!.points)).not.toBe(JSON.stringify(drawn!.points));
+        await expect(tag).toHaveCount(0);
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(false);
+        await page.keyboard.press('Control+z');
+        await expect.poll(async () => JSON.stringify((await lines())[0]!.points)).toBe(JSON.stringify(drawn!.points));
+        await page.keyboard.press('Control+z');
+        await expect.poll(async () => (await lines()).length).toBe(0);
         expect(errors).toEqual([]);
     });
 

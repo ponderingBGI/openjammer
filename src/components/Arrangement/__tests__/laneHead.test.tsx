@@ -94,6 +94,40 @@ describe('a pull sideways', () => {
     });
 });
 
+describe('a level the song moves', () => {
+    const LINED: Arrangement = {
+        ...THREE,
+        tracks: THREE.tracks.map((item) => (item.id === 'pad' ? { ...item, automation: [{ id: 'loud', ref: 'pad:output:gain', param: 0, interp: 'Linear' as const, points: [{ tick: 0, value: -20 }, { tick: 9600, value: 0 }] }] } : item)),
+    };
+    const line = () => track('pad').automation![0]!.points.map(({ value }) => value);
+    const slider = () => screen.getByRole('slider', { name: 'Pad level' }) as HTMLInputElement;
+    beforeEach(() => { cleanup(); goInside('bass', 'line-1', LINED); act(() => useArrangementStore.getState().seek(0)); });
+
+    it('is where its line has it, and not where the track was left', () => {
+        expect(slider().getAttribute('aria-valuetext')).toBe('−20.0 dB');
+        act(() => useArrangementStore.getState().seek(4800));
+        expect(slider().getAttribute('aria-valuetext')).toBe('−10.0 dB');
+    });
+
+    it('is pulled along with the whole line while the song stands still, in one step', () => {
+        drag(head('pad'), HAND, [by(HAND, 5), by(HAND, 5 + way(-20, -10))]);
+        act(() => { vi.advanceTimersByTime(1000); });
+        const [first, last] = line();
+        expect(first).toBeCloseTo(-10, 0);
+        expect(last! - first!).toBeGreaterThan(15);
+        // The track's own level is not touched: the line has it.
+        expect([level('pad'), undoSteps()]).toEqual([-12, 1]);
+        undo();
+        expect(line()).toEqual([-20, 0]);
+    });
+
+    it('is taken back by Escape', () => {
+        drag(head('pad'), HAND, [by(HAND, 5), by(HAND, 40)], {}, 'Escape');
+        act(() => { vi.advanceTimersByTime(1000); });
+        expect([line(), undoSteps()]).toEqual([[-20, 0], 0]);
+    });
+});
+
 describe('the other ways to the level', () => {
     it('a double click on its handle is 0 dB', () => {
         fireEvent.doubleClick(head('pad').querySelector('.arrangement-track__lid')!);

@@ -26,6 +26,7 @@ import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
 import { Hint, type CableBundleWire } from '@openjammer/oj-ui';
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
+import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
 import { drawnSize } from './levelBounds';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
@@ -1712,6 +1713,7 @@ export function NodeCanvas() {
                             <NodeWrapper key={node.id} node={node} />
                         ))}
                         {AddonAsks && <AddonAsks />}
+                        <MoveTag />
                     </div>
 
                     {/* Collaboration presence overlay (U23): remote peer cursors +

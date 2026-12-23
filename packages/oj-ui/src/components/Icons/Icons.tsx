@@ -63,6 +63,15 @@ export function IconAutomation(props: IconProps) {
     );
 }
 
+/** A line that goes up in steps. */
+export function IconSteps(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <polyline points="2 18 8 18 8 12 15 12 15 6 22 6" />
+        </Icon>
+    );
+}
+
 /** Record: the round button of every recorder. */
 export function IconRecord(props: IconProps) {
     return (

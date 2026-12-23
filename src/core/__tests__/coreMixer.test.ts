@@ -128,6 +128,9 @@ describe('the mixer on the core', () => {
         expect(onlyLevelsMoved(ARR, { ...ARR, tracks: [{ ...ARR.tracks[0]!, mute: true }, ARR.tracks[1]!] })).toBe(false);
         expect(onlyLevelsMoved(ARR, { ...ARR, tempoBpm: 90 })).toBe(false);
         expect(onlyLevelsMoved(ARR, { ...ARR, tracks: [{ ...ARR.tracks[0]!, gainDb: -3, clips: [] }, ARR.tracks[1]!] })).toBe(false);
+        // A point of its line in the hand is a level moving too: it is heard before it is let go.
+        const lined = (value: number): Arrangement => ({ ...ARR, tracks: [{ ...ARR.tracks[0]!, automation: [{ id: 'l', ref: 'lead:output:gain', param: 0, points: [{ tick: 0, value }] }] }, ARR.tracks[1]!] });
+        expect(onlyLevelsMoved(lined(-3), lined(-6))).toBe(true);
         expect(onlyLevelsMoved(ARR, ARR)).toBe(false);
         expect(onlyLevelsMoved(null, ARR)).toBe(false);
     });

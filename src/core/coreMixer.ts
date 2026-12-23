@@ -355,12 +355,12 @@ export function mixChanged(before: Arrangement | null | undefined, after: Arrang
     return changed;
 }
 
-const MIX_FIELDS = new Set(['gainDb', 'pan']);
+const MIX_FIELDS = new Set(['gainDb', 'pan', 'automation']);
 
 /**
- * Whether `after` differs from `before` only in the gain and pan of tracks:
- * what a fader or a pan being dragged changes, sent while it moves so that it
- * is heard as it moves.
+ * Whether `after` differs from `before` only in the gain and pan of tracks and
+ * the lines that move dials: what a hand on a fader, a dial or a point of a line
+ * changes, sent while it moves so that it is heard as it moves.
  */
 export function onlyLevelsMoved(before: Arrangement | null | undefined, after: Arrangement | null | undefined): boolean {
     if (!before || !after || before === after) return false;

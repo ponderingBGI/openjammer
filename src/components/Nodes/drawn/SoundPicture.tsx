@@ -189,7 +189,7 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
 /** Who turns each input of a picture, and what it holds. */
 function useTurners(node: string, ports: readonly string[], data: Record<string, unknown>): Readonly<Record<string, ReturnType<typeof useDialled>>> {
     const from = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
-    const of = (port: string | undefined): [string, string | undefined, number] => [node, port && from[port], Number((port && data[port]) ?? 0)];
+    const of = (port: string | undefined): Parameters<typeof useDialled> => [node, port, port && from[port], Number((port && data[port]) ?? 0)];
     // As many as a picture has at most: a hook is asked for the same number of times however many this one has.
     const all: { length: typeof MOST_PORTS } & readonly ReturnType<typeof useDialled>[] = [
         useDialled(...of(ports[0])), useDialled(...of(ports[1])), useDialled(...of(ports[2])),

@@ -1947,7 +1947,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         store.subscribe((state, before) => {
             if (adopting || !loaded) return;
             // A gesture's previews are not edits yet: what it commits is. A
-            // fader or a pan is heard as it moves, though: its levels are
+            // fader, a pan or a line of automation is heard as it moves, though: it is
             // sent while it moves, one request at a time, and the gesture is
             // still one step of undo.
             if (state.isGestureOpen()) {
