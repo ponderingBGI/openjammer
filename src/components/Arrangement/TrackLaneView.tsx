@@ -1,7 +1,7 @@
 import { useEffect, useMemo, type CSSProperties } from 'react';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { growPitchRange, initialPitchRange, LANE_HEIGHT, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
+import { growPitchRange, initialPitchRange, laneId, LANE_HEIGHT, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { shownPhrase, useInk } from '../../song/ink';
 import type { OpenLane } from '../../song/beginSong';
 import { ClipView } from './ClipView';
@@ -21,7 +21,7 @@ import { CLIP_NAME_HEIGHT, NAMED_LANE, pitchRows } from './geometry';
 import { clipName } from '../../song/clipName';
 import { cardsOfTrack } from './cardLanes';
 
-export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, index = 0, blank = false, lane, keys, soundOver = false, gap = 0 }: {
+export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, index = 0, blank = false, lane, players, soundOver = false, gap = 0 }: {
     track: ArrangementTrack;
     arrangement: Arrangement;
     pxPerTick: number;
@@ -40,15 +40,16 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     blank?: boolean;
     /** That instrument. */
     lane?: OpenLane;
-    /** The keyboard whose playing is kept in this lane. */
-    keys?: string;
+    /** The keyboard, and the instrument hit by hand, whose playing is kept in this lane. */
+    players?: readonly string[];
     /** Sounds are held over it, to go on this track. */
     soundOver?: boolean;
     /** The room under it for the tracks sounds are about to make. */
     gap?: number;
 }) {
     const trackId = track.id ?? track.ref;
-    const rememberedRange = useTrackLaneViewStore((state) => state.pitchRanges[trackId]);
+    // A track that is new takes over from the lane its first notes were played into: they dry where they are.
+    const rememberedRange = useTrackLaneViewStore((state) => state.pitchRanges[trackId] ?? state.pitchRanges[laneId(track.ref)]);
     const rememberPitchRange = useTrackLaneViewStore((state) => state.rememberPitchRange);
     const selectedClipIds = useEditingContextStore((state) => state.viewports.arrangement.selection.clipIds);
     const selectedTrackIds = useEditingContextStore((state) => state.viewports.arrangement.selection.trackIds);
@@ -71,12 +72,13 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
         const source = arrangement.sources?.[clip.sourceId];
         return source?.kind === 'midi' ? source.notes : [];
     }), [arrangement.sources, track.clips]);
-    const phrase = useInk((state) => (keys ? shownPhrase(state, [keys]) : null));
+    const phrase = useInk((state) => (players ? shownPhrase(state, players) : null));
     const drawn = phrase ? [...sourceNotes, ...phrase.notes] : sourceNotes;
     const min = drawn.reduce((value, note) => Math.min(value, note.pitch), Infinity);
     const max = drawn.reduce((value, note) => Math.max(value, note.pitch), -Infinity);
     const range = rememberedRange ? growPitchRange(rememberedRange, min, max) : initialPitchRange(min, max);
-    useEffect(() => rememberPitchRange(trackId, range), [rememberPitchRange, trackId, range]);
+    const isDrawn = drawn.length > 0;
+    useEffect(() => { if (isDrawn) rememberPitchRange(trackId, range); }, [isDrawn, rememberPitchRange, trackId, range]);
     const clips = track.clips.filter((clip) => (dragActive && clip.id !== undefined && activeClipDragIds.includes(clip.id)) || (clip.startTick + clip.lengthTick >= visibleStartTick && clip.startTick <= visibleEndTick));
     const tint = trackTint(track);
     /*

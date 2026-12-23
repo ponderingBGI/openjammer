@@ -24,7 +24,7 @@ import { holdCoreSound, toggleCoreSound, useCoreLive } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
 import { useCoreValue } from './useCoreValue';
 import { PLAYABLE_KINDS } from './coreKeys';
-import { formatNumber, splitRef, type CoreDoc } from './protocol';
+import { formatNumber, splitRef, type CoreDoc, type Kind } from './protocol';
 import { TRANSPORT_KIND } from './backstage';
 import { songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
@@ -91,17 +91,19 @@ export function firstTransport(patch: CoreDoc): string | null {
 /**
  * Whether the patch goes on by itself: something in it starts a chain and is
  * not played by a hand. A keyboard into a synth is silent until a key is
- * pressed; an oscillator, a clock or a microphone is not.
+ * pressed, and so is a drum kit with no cable in; an oscillator, a clock or a
+ * microphone is not.
  */
-export function soundsByItself(patch: CoreDoc): boolean {
+export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): boolean {
     const fed = new Set<string>();
     const feeding = new Set<string>();
     for (const [to, from] of patch.wires) {
         fed.add(splitRef(to)[0]);
         feeding.add(splitRef(from)[0]);
     }
-    for (const id of feeding) if (!fed.has(id) && !PLAYABLE_KINDS.has(patch.nodes.get(id)?.kind ?? '')) return true;
-    return false;
+    /** Whether a node with nothing in it stays silent: a hand plays it, or it makes something of notes or sound. */
+    const waits = (kind = '') => PLAYABLE_KINDS.has(kind) || kinds.get(kind)?.in.some(({ type }) => type === 'note' || type === 'audio');
+    return [...feeding].some((id) => !fed.has(id) && !waits(patch.nodes.get(id)?.kind));
 }
 
 /** `bar.beat`, as the old pill shows a song's position. */
@@ -181,7 +183,7 @@ export function attachCoreTransport(session: CoreSession): () => void {
         useCoreTransport.setState({ node, status: null, asked: null });
         if (node) void read(node);
     };
-    const listen = () => useCoreTransport.setState({ alone: soundsByItself(session.patch) });
+    const listen = () => useCoreTransport.setState({ alone: soundsByItself(session.patch, session.kinds) });
     const offs = [
         session.on('loaded', () => {
             listen();
@@ -193,6 +195,7 @@ export function attachCoreTransport(session: CoreSession): () => void {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') choose();
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'kind') listen();
         }),
+        session.on('kinds', listen),
         session.on('transport', (node, rest) => {
             const view = useCoreTransport.getState();
             if (node !== view.node) return;

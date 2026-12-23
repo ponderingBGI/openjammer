@@ -12,6 +12,7 @@ import type { ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
+import { laneId } from '../../store/trackLaneViewStore';
 import { trackTint } from './trackTint';
 
 const idOf = (track: ArrangementTrack): string => track.id ?? track.ref;
@@ -38,7 +39,7 @@ const tints = once((tracks: readonly ArrangementTrack[]) => {
 /** Before there is a song its first lane is already there, for what the keys play. */
 const firstLane = once((connections: ReturnType<typeof useGraphStore.getState>['connections']): ArrangementTrack[] => {
     const [lane] = openLanes({ nodes: useGraphStore.getState().nodes, connections });
-    return lane ? [{ id: `lane:${lane.instrument}`, ref: lane.instrument, also: lane.also, clips: [] }] : [];
+    return lane ? [{ id: laneId(lane.instrument), ref: lane.instrument, also: lane.also, clips: [] }] : [];
 });
 
 const chosenCards = once((tracks: readonly ArrangementTrack[], trackIds: readonly string[], clipIds: readonly string[]) => new Set(

@@ -32,7 +32,12 @@ export function stepBackFor(made: CardBox): void {
     const [wide, high] = [view.right - view.left, view.bottom - view.top];
     const larger = Math.min(canvas.zoom / LEAST_ZOOM, Math.max((wanted.right - wanted.left) / wide, (wanted.bottom - wanted.top) / high));
     if (larger <= 1) return;
-    const to = { x: Math.max(wanted.left, view.right - wide * larger), y: Math.max(wanted.top, view.bottom - high * larger) };
+    // Room to spare goes to both sides, so what is in sight stays in the middle.
+    const spare = { x: wide * larger - (wanted.right - wanted.left), y: high * larger - (wanted.bottom - wanted.top) };
+    const to = {
+        x: spare.x > 0 ? wanted.left - spare.x / 2 : Math.max(wanted.left, view.right - wide * larger),
+        y: spare.y > 0 ? wanted.top - spare.y / 2 : Math.max(wanted.top, view.bottom - high * larger),
+    };
     // Too far away to be seen from there either: then nothing moves.
     const seen = (at: number, size: number, from: number, room: number) => Math.min(at + size, from + room) - Math.max(at, from) > size / 2;
     if (!seen(made.x, made.width, to.x, wide * larger) || !seen(made.y, made.height, to.y, high * larger)) return;

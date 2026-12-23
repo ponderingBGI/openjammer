@@ -36,17 +36,22 @@ function sounding(node: GraphNode, graph: Graph): GraphNode {
     return node;
 }
 
-/** What an instrument on the canvas is played by: the keyboard whose notes come to it, or else the hand on it, which has its name. */
+/**
+ * What an instrument that is hit by hand is played by: the keyboard that plays
+ * it and nothing else, so that both are one performance, or else the hand on it,
+ * which goes by the instrument's own id.
+ */
 export function playerOf(instrument: string, graph: Graph = useGraphStore.getState()): string {
-    const wire = [...graph.connections.values()].find(({ sourceNodeId, targetNodeId, targetPortId }) =>
-        targetNodeId === instrument && targetPortId === 'notes' && PLAYED.has(String(graph.nodes.get(sourceNodeId)?.data[CORE_KIND_KEY])));
-    return wire?.sourceNodeId ?? instrument;
+    const wires = [...graph.connections.values()].filter((wire) => wire.targetPortId === 'notes');
+    const from = wires.find((wire) => wire.targetNodeId === instrument)?.sourceNodeId;
+    if (from === undefined || !PLAYED.has(String(graph.nodes.get(from)?.data[CORE_KIND_KEY]))) return instrument;
+    return wires.some((wire) => wire.sourceNodeId === from && wire.targetNodeId !== instrument) ? instrument : from;
 }
 
 /**
  * What is played on the canvas without a track: one lane for each output of a
  * keyboard, in the order they were joined, and then one for each instrument in
- * `byHand` that no keyboard plays.
+ * `byHand` that is its own player ({@link playerOf}).
  */
 export function openLanes(graph: Graph = useGraphStore.getState(), byHand: readonly string[] = []): OpenLane[] {
     const lanes = new Map<string, OpenLane>();
@@ -89,7 +94,7 @@ export function beginSong(lane: OpenLane | undefined = openLanes()[0]): Arrangem
 /** Where what is played on `keys`, a keyboard or an instrument itself, belongs: the track it plays, or the instrument that has none yet. */
 export function laneOf(keys: string): string | OpenLane | undefined {
     const tracks = useArrangementStore.getState().arrangement?.tracks ?? [];
-    const track = tracks.find((item) => playsTrack(keys, item.id ?? item.ref)) ?? tracks.find((item) => item.ref === keys);
+    const track = tracks.find((item) => playsTrack(keys, item.id ?? item.ref)) ?? tracks.find((item) => item.ref === keys) ?? tracks.find((item) => item.also?.includes(keys));
     return track ? track.id ?? track.ref : openLanes(undefined, [keys]).find((lane) => lane.keys === keys);
 }
 
@@ -105,11 +110,15 @@ export function playsTrack(keys: string, trackId: string): boolean {
     return [...useGraphStore.getState().connections.values()].some((wire) => wire.track === id && wire.sourceNodeId === keys);
 }
 
-/** A track for a lane: the one it is, or a new one for an instrument that has none, with the verbs that make it. */
+/**
+ * A track for a lane: the one it is, or a new one for an instrument that has
+ * none, with the verbs that make it. A song that begins here begins with the
+ * lane the empty timeline showed, so that none goes away or moves up.
+ */
 export function laneTrack(on: string | OpenLane | undefined, mintId: (prefix: string) => string): { song: Arrangement; trackId: string; verbs: Verb[] } {
     const began = !useArrangementStore.getState().arrangement?.tracks.length;
-    const song = beginSong(typeof on === 'object' ? on : undefined);
-    if (began || on === undefined) return { song, trackId: song.tracks[0]!.id!, verbs: [] };
+    const song = beginSong(openLanes()[0] ?? (typeof on === 'object' ? on : undefined));
+    if (on === undefined || (began && (typeof on === 'string' || song.tracks[0]!.ref === on.instrument))) return { song, trackId: song.tracks[0]!.id!, verbs: [] };
     if (typeof on === 'string') return { song, trackId: on, verbs: [] };
     const track: ArrangementTrack = { id: mintId('track'), name: on.name, ref: on.instrument, ...(on.also.length ? { also: on.also } : {}), clips: [] };
     return { song: { ...song, tracks: [...song.tracks, track] }, trackId: track.id!, verbs: [{ kind: 'addTrack', index: song.tracks.length, track }] };

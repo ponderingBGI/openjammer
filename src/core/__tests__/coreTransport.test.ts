@@ -20,8 +20,11 @@ import {
     transportRolling,
     useCoreTransport,
 } from '../coreTransport';
-import { applyOp, docFromLines, parseOp } from '../protocol';
+import { applyOp, docFromLines, parseOp, type Kind } from '../protocol';
 import type { CoreGraphBinding } from '../coreGraph';
+import shipped from './fixtures/kinds.json';
+
+const KINDS = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));
 
 describe('reading a transport', () => {
     it('reads a status line, and turns away one that is not', () => {
@@ -46,12 +49,16 @@ describe('reading a transport', () => {
     });
 
     it('knows a patch that goes on by itself from one only hands play', () => {
+        const alone = (patch: readonly string[]) => soundsByItself(docFromLines(patch), KINDS);
         const played = ['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio'];
-        expect(soundsByItself(docFromLines(played))).toBe(false);
+        expect(alone(played)).toBe(false);
         // Lying there unwired, it feeds nothing.
-        expect(soundsByItself(docFromLines([...played, 'node osc audio.saw']))).toBe(false);
-        expect(soundsByItself(docFromLines([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend']))).toBe(true);
-        expect(soundsByItself(docFromLines(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio']))).toBe(true);
+        expect(alone([...played, 'node osc audio.saw'])).toBe(false);
+        expect(alone([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend'])).toBe(true);
+        expect(alone(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio'])).toBe(true);
+        // A kit under the hand is as silent as a synth under its keyboard, and so is an effect nothing runs into.
+        expect(alone([...played, 'node kit audio.drums', 'wire kit.audio -> out.audio'])).toBe(false);
+        expect(alone([...played, 'node echo audio.delay', 'wire echo.audio -> out.audio'])).toBe(false);
     });
 
     it('writes bar.beat and reads a typed one as the place a seek names', () => {

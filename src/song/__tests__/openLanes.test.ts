@@ -30,6 +30,12 @@ describe('the lane of an instrument that is hit by hand', () => {
         expect(openLanes(played, ['kit', 'keys']).map(({ keys, instrument }) => [keys, instrument])).toEqual([['keys', 'kit']]);
     });
 
+    it('is its own under a keyboard that plays another instrument too: the hand hits only the kit', () => {
+        const both = graph('node keys keys.in', 'node bass audio.voice', 'node kit audio.drums', 'wire keys.notes -> bass.notes', 'wire keys.notes -> kit.notes');
+        expect(playerOf('kit', both)).toBe('kit');
+        expect(openLanes(both, ['kit']).map(({ keys, name }) => [keys, name])).toEqual([['keys', 'Bass + Kit'], ['kit', 'Kit']]);
+    });
+
     it('is its own when nothing else plays it', () => {
         const alone = graph('node keys keys.in', 'node bass audio.voice', 'wire keys.notes -> bass.notes', 'node kit audio.drums');
         expect(playerOf('kit', alone)).toBe('kit');

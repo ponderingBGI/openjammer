@@ -5,7 +5,9 @@
  * - An effect (one sound in, one out) goes behind the card the person points at
  *   or has chosen, else right before the speaker, so it is heard in what plays.
  * - An instrument (notes in, sound out) hears the keyboard, and goes to the
- *   speaker beside what is there already.
+ *   speaker beside what is there already. One that is played on its own card, a
+ *   drum kit, leaves the keyboard to what it plays: nobody wants a drum with
+ *   every note of the synth.
  *
  * Only where there is one answer: with two speakers or two keyboards and none of
  * them chosen, the card stays loose. So does anything else, a tone above all: it
@@ -13,6 +15,7 @@
  */
 
 import { joinOf } from './cables';
+import { PLAYED_BY_HAND } from './liveFaces';
 import { freeId, freeName, type CoreModel } from './projection';
 import { splitRef, type Kind, type KindPort } from './protocol';
 
@@ -60,10 +63,13 @@ function soundAt(model: CoreModel, beside: string | undefined): { from?: string;
 }
 
 function instrumentJoins(model: CoreModel, claimed: ReadonlySet<string>, id: string, spec: Kind, beside: string | undefined): string[] {
-    const player = beside !== undefined && kindOf(model, beside)?.out.some(isNotes) ? beside : playerOf(model);
+    const chosen = beside !== undefined && kindOf(model, beside)?.out.some(isNotes) ? beside : undefined;
+    const keyboard = chosen ?? playerOf(model);
+    const byHand = PLAYED_BY_HAND.has(spec.id);
+    const player = byHand && !chosen && keyboard !== undefined && plays(model, keyboard) ? undefined : keyboard;
     const notes = player === undefined ? [] : joinOf(kindOf(model, player), spec, () => true).map(([output, input]) => `wire ${player}.${output} -> ${id}.${input}`);
     // Played by nobody, it would only seem to work.
-    if (!notes.length) return [];
+    if (!notes.length && !byHand) return [];
     const sound = `${id}.${spec.out.find(isSound)!.name}`;
     const speaker = speakerIn(model);
     const heard = speaker && model.patch.wires.get(speaker);
@@ -87,9 +93,10 @@ function playerOf(model: CoreModel): string | undefined {
         const kind = kindOf(model, node);
         return kind?.out.some(isNotes) && kind.in.every((port) => port.flow === 'value');
     });
-    const playing = new Set([...model.patch.wires.values()].map((from) => splitRef(from)[0]));
-    return only(players) ?? only(players.filter((node) => playing.has(node)));
+    return only(players) ?? only(players.filter((node) => plays(model, node)));
 }
+
+const plays = (model: CoreModel, player: string): boolean => [...model.patch.wires.values()].some((from) => splitRef(from)[0] === player);
 
 /** The sound input of the only speaker of this level. */
 function speakerIn(model: CoreModel): string | undefined {

@@ -11,7 +11,7 @@ import { keepPhrase, phraseWindow, useInk, wetPhrases, type Phrase } from '../..
 import type { OpenLane } from '../../song/beginSong';
 import type { ArrangementTrack } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
-import { pitchRows } from './geometry';
+import { LEAST_NOTE, pitchRows } from './geometry';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 
 export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight, pitches, above, below, inside }: {
@@ -40,7 +40,7 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
         return registerTimelineFrameWriter((now) => {
             const ticks = (now - phrase.startedAt) * phrase.ticksPerMs;
             for (const note of heldRef.current?.querySelectorAll<HTMLElement>('[data-held]') ?? []) {
-                note.style.width = `${Math.max(2, (ticks - Number(note.dataset.held)) * pxPerTick)}px`;
+                note.style.width = `${Math.max(LEAST_NOTE, (ticks - Number(note.dataset.held)) * pxPerTick)}px`;
             }
             if (phraseWindow(phrase, track, ticksPerBar, now).to !== to) setUntil(now);
         });
@@ -70,7 +70,7 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
                         style={{
                             left: (notesAt - from + note.tick) * pxPerTick,
                             top: top + (pitches.hi - note.pitch) * row + (row - thick) / 2,
-                            width: note.down ? undefined : Math.max(2, note.durTick * pxPerTick),
+                            width: note.down ? undefined : Math.max(LEAST_NOTE, note.durTick * pxPerTick),
                             height: thick,
                             opacity: 0.6 + 0.4 * (note.vel / 127),
                         }}

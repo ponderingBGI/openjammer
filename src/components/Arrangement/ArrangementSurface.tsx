@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Hint, IconDownload, IconMixer } from '@openjammer/oj-ui';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { gridTicks, snapTimeline, useEditingContextStore, type GridUnit } from '../../store/editingContextStore';
-import { LANE_HEIGHT, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
+import { laneId, LANE_HEIGHT, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { arrangementLengthTicks, formatBarBeat, timebase } from '../../song/time';
 import { useFollowsDock } from '../Dock/dockMotion';
@@ -100,11 +100,11 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const open = useMemo(() => openLanes({ nodes: useGraphStore.getState().nodes, connections }, players), [connections, players]);
     const blank = useMemo(() => emptySong(open[0]?.name, open[0]?.instrument), [open]);
     const arrangement = song ?? blank;
-    /** The keyboard, or the instrument hit by hand, played into each track, and the lanes of those that play what has no track, once they were played. */
-    const keysOf = (track: ArrangementTrack) => (song ? keysOfTrack(track, connections) ?? track.ref : open[0]?.keys);
-    const kept = arrangement.tracks.map(keysOf);
+    /** What is played into each track, its keyboard and its instrument that is hit by hand, and the lanes of those that play what has no track, once they were played. */
+    const playersOf = (track: ArrangementTrack) => [song ? keysOfTrack(track, connections) : open[0]?.keys, track.ref].filter((player) => player !== undefined);
+    const kept = arrangement.tracks.map(playersOf);
     const played = useInk(useShallow((state) => [...new Set(open.map((lane) => lane.keys))].filter((keys) => shownPhrase(state, [keys]))));
-    const more = open.filter((lane, at) => played.includes(lane.keys) && !kept.includes(lane.keys) && open.findIndex((other) => other.keys === lane.keys) === at);
+    const more = open.filter((lane, at) => played.includes(lane.keys) && !kept.some((players) => players.includes(lane.keys)) && open.findIndex((other) => other.keys === lane.keys) === at);
     const follow = useFollowsDock<HTMLDivElement>();
     const viewport = useEditingContextStore((state) => state.viewports.arrangement);
     const gridUnit = useEditingContextStore((state) => state.gridUnit);
@@ -406,8 +406,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         <GridLayer width={field} height={fieldHeight} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} sections={sections} />
                     </div>
                     <div className={`arrangement-lanes${sounds.parting ? ' is-parting' : ''}`} role="list" aria-label="Tracks" style={{ paddingTop: sounds.topOf(firstLane), height: lanesEnd }}>
-                        {arrangement.tracks.slice(firstLane, lastLane).map((track, offset) => <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={firstLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} blank={isBlank} lane={isBlank ? open[0] : undefined} keys={kept[firstLane + offset]} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[firstLane + offset + 1]} />)}
-                        {more.map((lane, at) => <TrackLaneView key={lane.instrument} track={{ id: `lane:${lane.instrument}`, name: lane.name, ref: lane.instrument, clips: [] }} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={LANE_HEIGHT} openHeight={openHeight} blank lane={lane} keys={lane.keys} />)}
+                        {arrangement.tracks.slice(firstLane, lastLane).map((track, offset) => <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={firstLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} blank={isBlank} lane={isBlank ? open[0] : undefined} players={kept[firstLane + offset]} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[firstLane + offset + 1]} />)}
+                        {more.map((lane, at) => <TrackLaneView key={lane.instrument} track={{ id: laneId(lane.instrument), name: lane.name, ref: lane.instrument, clips: [] }} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={LANE_HEIGHT} openHeight={openHeight} blank lane={lane} players={[lane.keys]} />)}
                         <SoundGhosts ghosts={sounds.ghosts} pxPerTick={viewport.pxPerTick} barWidth={tb.ticksPerBar * viewport.pxPerTick} />
                     </div>
                 </div>

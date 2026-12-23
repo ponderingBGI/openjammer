@@ -36,6 +36,9 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.reverb': { extraHeight: 116, width: 258 },
 };
 
+/** The kinds that are played on their own card, with no keyboard: a drum kit is hit. */
+export const PLAYED_BY_HAND: ReadonlySet<string> = new Set(['audio.drums']);
+
 /** What every plugin kind (`clap.<id>`, `vst3.…`, `au.…`) adds to the generic card: its bar and footer (`CorePluginFace`). */
 const PLUGIN_FACE: LiveFace = { extraHeight: 64, width: 240 };
 
