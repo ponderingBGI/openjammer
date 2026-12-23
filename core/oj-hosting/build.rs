@@ -72,6 +72,19 @@ fn build_juce() {
     // one JUCE alive for its whole life (on purpose) would print on every
     // exit, and runs the plugin host slower. Nobody steps through JUCE here.
     cfg.profile("Release");
+    // Microsoft's C++ runtime, the way rustc links it: built in when the core's
+    // `.cargo/config.toml` says so. CMake chooses its own otherwise, and two
+    // kinds of runtime do not link.
+    let features = std::env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();
+    let built_in = features.split(',').any(|feature| feature == "crt-static");
+    cfg.define(
+        "CMAKE_MSVC_RUNTIME_LIBRARY",
+        if built_in {
+            "MultiThreaded"
+        } else {
+            "MultiThreadedDLL"
+        },
+    );
     cfg.define("OJHOST_WITH_VST2", if with_vst2 { "ON" } else { "OFF" });
     if with_vst2 {
         println!("cargo:rustc-cfg=oj_vst2");

@@ -1,7 +1,8 @@
 /**
  * What is played is kept, with no Record: every phrase of the session, as the
- * hand played it. It is ink that is still wet, drawn in its instrument's lane;
- * a press puts it into the song. Nothing here is in it until then.
+ * hand played it, or as a microphone heard it (`soundInk.ts`). It is ink that
+ * is still wet, drawn in its instrument's lane; a press puts it into the song.
+ * Nothing here is in it until then.
  *
  * With the transport held a phrase stands where the playhead does, its first
  * note first; while it rolls, where it was heard. Inside a clip it goes into
@@ -9,11 +10,13 @@
  */
 
 import { create } from 'zustand';
-import { useArrangementStore } from '../store/arrangementStore';
+import { writeWav } from '../core/coreSamples';
+import { dropSounds, useArrangementStore } from '../store/arrangementStore';
 import { laneOf, laneTrack, type OpenLane } from './beginSong';
 import { drawNotes, ownNotes, type OpResult } from './ops';
 import { lengthOfRound, roundAt, tickInSource } from './rounds';
-import { timebase } from './time';
+import { MOST_SAMPLES, type Take } from './soundInk';
+import { DEFAULT_PPQ, timebase } from './time';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
 import { applyVerbs, type Verb } from './verbs';
 
@@ -30,9 +33,9 @@ export interface InkNote {
 
 export interface Phrase {
     id: number;
-    /** The keyboard it came from: a node of the patch. */
+    /** The keyboard or the microphone it came from: a node of the patch. */
     node: string;
-    /** The instrument it was played on, whose lane it stays in when the keyboard moves on. */
+    /** The instrument it was played on, whose lane it stays in when the keyboard moves on; a microphone is its own. */
     on: string;
     startTick: number;
     /** Played along with the rolling song, so its place in time is meant. */
@@ -42,9 +45,13 @@ export interface Phrase {
     startedAt: number;
     ticksPerMs: number;
     notes: InkNote[];
+    /** What a microphone heard, in place of notes: it grows as it sounds. */
+    take?: Take;
+    /** On its way into the song. */
+    keeping?: boolean;
     /** It is in the song now. */
     kept?: boolean;
-    /** The notes it was made there, also while undo has taken them out. */
+    /** The notes or the clip it was made there, also while undo has taken them out. */
     made?: readonly string[];
     /** Wiped away by hand. */
     wiped?: boolean;
@@ -63,6 +70,10 @@ export const PHRASE_GAP_MS = 3000;
 /** A place the rolling song is at that is this far from where the phrase says is another pass, or a seek. */
 const LOST_MS = 400;
 const PHRASES_KEPT = 200;
+/** A bar before there is a song. */
+const BAR = 4 * DEFAULT_PPQ;
+/** The most samples that wait to be kept, of all phrases together. */
+const SAMPLES_KEPT = 2 * MOST_SAMPLES;
 
 interface InkState {
     phrases: Phrase[];
@@ -72,6 +83,10 @@ interface InkState {
     press: (node: string, pitch: number, vel: number, at: number, place: InkPlace, on?: string) => void;
     release: (node: string, pitch: number | null, at: number) => void;
     pedal: (node: string, on: boolean, at: number) => void;
+    /** A phrase begins to sound at a microphone, at `place` in the song. */
+    sound: (node: string, take: Take, at: number, place: InkPlace) => void;
+    /** What a phrase holds has ended, or it goes into the song. */
+    turned: (id: number, how?: Pick<Phrase, 'keeping'>) => void;
     /** Look at the phrase before (-1) or after (1) the one shown. */
     look: (on: string, by: -1 | 1) => void;
     wipe: (id: number) => void;
@@ -80,7 +95,7 @@ interface InkState {
 }
 
 const ticksAt = (phrase: Phrase, at: number): number => Math.max(0, Math.round((at - phrase.startedAt) * phrase.ticksPerMs));
-const endOf = (phrase: Phrase): number => Math.max(0, ...phrase.notes.map((note) => note.tick + note.durTick));
+const endOf = (phrase: Phrase): number => (phrase.take ? Math.round(phrase.take.seconds * 1000 * phrase.ticksPerMs) : Math.max(0, ...phrase.notes.map((note) => note.tick + note.durTick)));
 const isDown = (phrase: Phrase): boolean => phrase.notes.some((note) => note.down);
 
 /** Whether a note at `at` goes on with `phrase`, or begins another. */
@@ -110,6 +125,16 @@ const ended = ({ tick, durTick, pitch, vel }: InkNote): InkNote => ({ tick, durT
 
 let lastId = 0;
 
+/** The latest phrases, without the oldest sounds where they are too many to hold. */
+function latest(phrases: Phrase[]): Phrase[] {
+    let samples = 0;
+    return phrases.slice(-PHRASES_KEPT).reverse().filter(({ take, kept }) => {
+        if (!take || kept) return true;
+        samples += take.frames * take.channels;
+        return samples <= SAMPLES_KEPT;
+    }).reverse();
+}
+
 export const useInk = create<InkState>((set) => ({
     phrases: [],
     looked: {},
@@ -125,8 +150,13 @@ export const useInk = create<InkState>((set) => ({
             return { looked, phrases: phrases.map((item) => (item === phrase ? { ...item, notes: [...item.notes, note] } : item)) };
         }
         const fresh: Phrase = { id: ++lastId, node, on, startTick: Math.round(place.tick), along: place.rolling, inside: place.inside, startedAt: at, ticksPerMs: place.ticksPerMs, notes: [{ tick: 0, durTick: 1, pitch, vel, down: 'key' }] };
-        return { looked, phrases: [...phrases, fresh].slice(-PHRASES_KEPT) };
+        return { looked, phrases: latest([...phrases, fresh]) };
     }),
+    sound: (node, take, at, { tick, rolling, ticksPerMs }) => set((state) => {
+        const { [node]: _looked, ...looked } = state.looked;
+        return { looked, phrases: latest([...state.phrases, { id: ++lastId, node, on: node, startTick: Math.round(tick), along: rolling, startedAt: at, ticksPerMs, notes: [], take }]) };
+    }),
+    turned: (id, how) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, ...how } : phrase)) })),
     release: (node, pitch, at) => set((state) => {
         const phrases = lift(state.phrases, node, at, (note) => {
             if (note.down !== 'key' || (pitch !== null && note.pitch !== pitch)) return null;
@@ -145,7 +175,7 @@ export const useInk = create<InkState>((set) => ({
         return next ? { looked: { ...state.looked, [on]: next.id } } : {};
     }),
     wipe: (id) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, wiped: true } : phrase)) })),
-    setKept: (id, kept, made) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, kept, made: made ?? phrase.made } : phrase)) })),
+    setKept: (id, kept, made) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, keeping: false, kept, made: made ?? phrase.made } : phrase)) })),
     clear: () => set({ phrases: [], looked: {}, pedals: {} }),
 }));
 
@@ -183,7 +213,7 @@ const apart = (a: ArrangementClip, b: ArrangementClip): boolean => {
 };
 
 /** The highest layer there is there: clips on one layer are all heard, and those under it are not. */
-function heardLayer(track: ArrangementTrack, from: number, to: number): number {
+export function heardLayer(track: ArrangementTrack, from: number, to: number): number {
     return Math.max(0, ...track.clips.filter((clip) => clip.startTick < to && from < clipEnd(clip)).map((clip) => clip.layerIndex ?? 0));
 }
 
@@ -203,6 +233,8 @@ function clipToJoin(clips: readonly ArrangementClip[], tick: number): Arrangemen
  * song's start let sound early is on its first beat.
  */
 function landings(phrase: Phrase, clips: readonly ArrangementClip[], ticksPerBar: number, at: number): Landing[] {
+    // A sound is a clip of its own, as long as it is.
+    if (phrase.take && phrase.along) return [{ from: phrase.startTick, to: phrase.startTick + phraseTicks(phrase, at), notes: [] }];
     const placed = (from: number) => phrase.notes.map((note) => {
         const tick = Math.max(0, from + note.tick);
         const end = from + note.tick + (note.down ? ticksAt(phrase, at) - note.tick : note.durTick);
@@ -211,7 +243,7 @@ function landings(phrase: Phrase, clips: readonly ArrangementClip[], ticksPerBar
     if (!phrase.along && !phrase.inside) {
         // Its place is only where the playhead stood: with no room there, it goes on after what is.
         let from = phrase.startTick;
-        const size = Math.ceil(phraseTicks(phrase, at) / ticksPerBar) * ticksPerBar;
+        const size = phrase.take ? phraseTicks(phrase, at) : Math.ceil(phraseTicks(phrase, at) / ticksPerBar) * ticksPerBar;
         for (const clip of [...clips].sort((a, b) => a.startTick - b.startTick)) {
             if (clip.startTick < from + size && from < clipEnd(clip)) from = Math.ceil(clipEnd(clip) / ticksPerBar) * ticksPerBar;
         }
@@ -281,8 +313,36 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
     return { verbs: [{ kind: 'compound', verbs }], selectedClipIds, selectedNoteIds };
 }
 
+/** Keep what a microphone heard: a sound of the song, on the microphone's own track. */
+async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | undefined): Promise<void> {
+    const { turned, setKept } = useInk.getState();
+    // Pressed while it still sounds, it is kept as far as it goes, and what comes now is the next.
+    take.stop();
+    turned(phrase.id, { keeping: true });
+    const { arrangement, mintId } = useArrangementStore.getState();
+    const track = arrangement?.tracks.find((item) => (item.id ?? item.ref) === on);
+    const name = (typeof on === 'object' ? on.name : track?.name) || 'Sound';
+    const { from, to } = phraseWindow(phrase, track, arrangement ? timebase(arrangement).ticksPerBar : BAR);
+    const file = new File([writeWav(take.sound(), take.rate) as Uint8Array<ArrayBuffer>], `${name}.wav`, { type: 'audio/wav' });
+    const { clipIds, problems } = await dropSounds(() => {
+        const { trackId, verbs } = laneTrack(on, mintId);
+        return { trackIds: [trackId], verbs };
+    }, from, [{ file, name, lead: take.lead, layer: track ? heardLayer(track, from, to) : 0 }]);
+    if (clipIds.length) {
+        setKept(phrase.id, true, clipIds);
+        return;
+    }
+    turned(phrase.id, { keeping: false });
+    if (problems.length) useArrangementStore.setState({ transportError: problems.join('; ') });
+}
+
 /** Keep a phrase: its ink dries into its track, which an instrument that has none gets with it. */
 export function keepPhrase(phrase: Phrase, on: string | OpenLane | undefined): void {
+    if (phrase.keeping) return;
+    if (phrase.take) {
+        void keepSound(phrase, phrase.take, on);
+        return;
+    }
     const { mintId } = useArrangementStore.getState();
     const { song, trackId, verbs } = laneTrack(on, mintId);
     const made = phraseEdit(song, trackId, phrase, timebase(song).ticksPerBar, performance.now(), mintId);

@@ -90,7 +90,9 @@ export const HINTS = {
     samplerEmpty: { hint: 'Choose or drop', explain: 'Choose a file, or drop a file, a take or a library sample here.' },
     samplerMissing: { hint: 'Not on this computer', explain: 'Its bytes are not here: drop the file or choose it.' },
     samplerNoSamples: { hint: 'No samples yet', explain: 'Add samples in View > Library, or drop a file on the sampler.' },
+    inputOpen: { hint: 'Listen' },
     inputRoute: { hint: 'Engine input', explain: 'The one input the engine hears, for the whole patch.' },
+    inputLive: { hint: 'Hear what you sing while you sing it', explain: 'For headphones: a microphone that hears its own speakers howls.' },
     inputLatency: { hint: 'Input delay' },
     speakerRoute: { hint: 'Plays on', explain: 'Main follows the Audio settings. Another output plays this node alone, on this computer only.' },
     speakerAway: { hint: 'Its output is unplugged', explain: 'This node is silent until the device is back. The rest plays on.' },
@@ -256,7 +258,6 @@ export const HINTS = {
         hint: 'In a browser',
         explain: 'A page has no sound card, input, plugin or network kind, records no sound, and learns no control. The desktop app has them.',
     },
-    pageNoInput: { hint: 'No input in a page', explain: 'A page hears no sound card. The desktop app does.' },
     pageRename: { hint: 'Rename', explain: 'The project in this browser. Every edit is kept as you make it, with its versions.' },
     pageVersions: { hint: 'Versions', explain: 'Every edit is kept. Choose a version to go back to it, or to name it.' },
     pageReadOnly: { hint: 'Open in another tab', explain: 'Another tab has this project open: edit it there.' },
@@ -266,7 +267,7 @@ export const HINTS = {
     pageReload: { hint: 'Reload', explain: 'This page and its engine are of different builds. A reload brings both of one build.' },
     pageOldSong: { hint: 'Bring in the old song', explain: 'As a new project. The old one is left as it is.' },
     pageOutput: { hint: 'This browser', explain: 'A page plays on the system’s sound output: choose it in the system’s sound settings.' },
-    pageNoRecord: { hint: 'No sound takes in a page', explain: 'A page hears no input, so it records notes only. The desktop app records sound.' },
+    pageNoRecord: { hint: 'No sound takes in a page', explain: 'A page keeps no files, so this recorder takes nothing here. The desktop app records sound.' },
 
     // ── Dialogs ─────────────────────────────────────────────────────────────
     dialogRetry: { hint: 'Load again', explain: 'This dialog did not load. Everything else still runs.' },

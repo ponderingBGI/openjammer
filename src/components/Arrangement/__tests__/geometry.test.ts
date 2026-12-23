@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clipGeometry, partInSight, tickToPx, virtualizationWindow } from '../geometry';
+import { clipGeometry, partInSight, shareBox, sharesOf, tickToPx, virtualizationWindow } from '../geometry';
 
 describe('arrangement clip geometry', () => {
     it('maps ticks to pixels relative to the visible origin', () => {
@@ -51,5 +51,32 @@ describe('the part of a clip that is painted', () => {
     it('is nothing of a clip that is out of sight', () => {
         expect(partInSight({ left: 9000, width: 500 }, screen(0)).width).toBe(0);
         expect(partInSight({ left: 0, width: 500 }, screen(5000)).width).toBe(0);
+    });
+});
+
+describe('sounds that share a lane', () => {
+    const sound = (id: string, startTick: number, lengthTick: number, layerIndex?: number) => ({ id, startTick, lengthTick, layerIndex });
+    const shares = (...sounds: Array<ReturnType<typeof sound>>) => Object.fromEntries([...sharesOf(sounds, 960)].map(([id, { row, of }]) => [id, `${row}/${of}`]));
+
+    it('stand above each other while they are heard at once, the one that was there first on top', () => {
+        // The second voice came in a moment early: the first stays where it is.
+        expect(shares(sound('one', 1000, 8000), sound('two', 990, 8000), sound('alone', 20_000, 4000))).toEqual({ one: '0/2', two: '1/2' });
+        // The third has the room of the first again, and all three are as high as each other.
+        expect(shares(sound('one', 0, 8000), sound('two', 4000, 8000), sound('three', 9000, 8000))).toEqual({ one: '0/2', two: '1/2', three: '0/2' });
+    });
+
+    it('have the whole lane when they only meet, or when one replaces the other', () => {
+        expect(shares(sound('one', 0, 8000), sound('two', 7500, 8000))).toEqual({});
+        expect(shares(sound('one', 0, 8000), sound('take', 0, 8000, 1))).toEqual({});
+        // A short one is on the other long before a beat has passed.
+        expect(shares(sound('one', 0, 8000), sound('hit', 3000, 400))).toEqual({ one: '0/2', hit: '1/2' });
+    });
+
+    it('fill the lane between them, with a little room in between', () => {
+        expect(shareBox(72)).toEqual({ top: 4, height: 64 });
+        const [above, below] = [shareBox(72, { row: 0, of: 2 }), shareBox(72, { row: 1, of: 2 })];
+        expect(above.top).toBe(4);
+        expect(below.top - above.top - above.height).toBe(2);
+        expect(below.top + below.height).toBe(68);
     });
 });

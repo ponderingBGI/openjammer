@@ -637,7 +637,8 @@ fn spec(
 ) -> EngineSpec {
     let (args, audio) = match device.filter(|d| !d.is_empty()) {
         Some(device) => (vec!["--device".into(), device], None),
-        None => (vec!["--play".into()], audio),
+        // No card, or not the chosen one, is no reason not to start.
+        None => (vec!["--play".into(), "--or-default".into()], audio),
     };
     let mut env = Vec::new();
     if let Some(home) = &files.oj_home {
@@ -1435,7 +1436,7 @@ mod tests {
             None,
         );
         assert_eq!(played.audio, remembered, "the choice is read at each start");
-        assert_eq!(played.args, vec![OsString::from("--play")]);
+        assert_eq!(played.args, ["--play", "--or-default"].map(OsString::from));
         assert_eq!(played.ws, "127.0.0.1:0");
         assert_eq!(
             played.env,

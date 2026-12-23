@@ -21,6 +21,7 @@
 //! named by the hash of its bytes, and a clip of it where the pass lay.
 
 use crate::conduct::Mark;
+use oj_core::order::sort_by;
 use oj_core::{Const, Op, Patch};
 use std::collections::BTreeMap;
 
@@ -231,7 +232,7 @@ impl Takes {
         for note in &mut open.notes {
             note.1 = note.1.min(to);
         }
-        crate::sort_by(&mut open.notes, |a, b| {
+        sort_by(&mut open.notes, |a, b| {
             a.0.total_cmp(&b.0).then(a.2.cmp(&b.2))
         });
         Some(Pass {

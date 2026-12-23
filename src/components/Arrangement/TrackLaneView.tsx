@@ -1,8 +1,8 @@
-import { useEffect, useMemo, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { growPitchRange, initialPitchRange, laneId, LANE_HEIGHT, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
-import { shownPhrase, useInk } from '../../song/ink';
+import { heardLayer, phraseWindow, shownPhrase, useInk, type Phrase } from '../../song/ink';
 import type { OpenLane } from '../../song/beginSong';
 import { ClipView } from './ClipView';
 import { EmptyTimeline } from './EmptyTimeline';
@@ -13,13 +13,42 @@ import { useGraphStore } from '../../store/graphStore';
 import { betweenPitches, fitPitches, KeyBed, openingPitches, PianoRoll, playsDrums, VELOCITY_HEIGHT } from '../PianoRoll';
 import { AutomationLaneView, AUTOMATION_LANE_HEIGHT } from './AutomationLaneView';
 import { RecordGhost } from './RecordGhost';
-import { timebase } from '../../song/time';
+import { timebase, type Timebase } from '../../song/time';
 import { ownPointerGesture } from './pointerGestureLifetime';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { trackTint } from './trackTint';
-import { CLIP_NAME_HEIGHT, NAMED_LANE, pitchRows } from './geometry';
+import { CLIP_NAME_HEIGHT, meeting, NAMED_LANE, pitchRows, sharesOf, type Share } from './geometry';
+import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 import { clipName } from '../../song/clipName';
 import { cardsOfTrack } from './cardLanes';
+
+const INK = 'ink';
+
+/** How the sounds of a track share its lane, with the one that is being sung over them: they make room once it reaches them. */
+function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phrase: Phrase | null, { ticksPerBar, ppq }: Timebase): ReadonlyMap<string, Share> {
+    const sounds = useMemo(() => track.clips.filter((clip) => sources?.[clip.sourceId]?.kind === 'audio'), [track.clips, sources]);
+    /** Until when what is sung was looked at. */
+    const [at, setAt] = useState(0);
+    const take = phrase?.take;
+    useEffect(() => {
+        if (!phrase || !take || take.over || !sounds.length) return;
+        const reached = (now: number) => {
+            const { from, to } = phraseWindow(phrase, track, ticksPerBar, now);
+            return sounds.filter((clip) => to - clip.startTick > meeting(clip, { lengthTick: to - from }, ppq)).length;
+        };
+        let last = -1;
+        return registerTimelineFrameWriter((now) => {
+            const count = reached(now);
+            if (count !== last) setAt(now);
+            last = count;
+        });
+    }, [phrase, take, track, sounds, ticksPerBar, ppq]);
+    return useMemo(() => {
+        if (!phrase?.take) return sharesOf(sounds, ppq);
+        const { from, to } = phraseWindow(phrase, track, ticksPerBar, Math.max(at, phrase.startedAt));
+        return sharesOf([...sounds, { id: INK, startTick: from, lengthTick: to - from, layerIndex: heardLayer(track, from, to) }], ppq);
+    }, [sounds, ppq, phrase, track, ticksPerBar, at]);
+}
 
 export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, index = 0, blank = false, lane, soundOver = false, gap = 0 }: {
     track: ArrangementTrack;
@@ -71,6 +100,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
         return source?.kind === 'midi' ? source.notes : [];
     }), [arrangement.sources, track.clips]);
     const phrase = useInk((state) => shownPhrase(state, track.ref));
+    const shares = useShares(track, arrangement.sources, phrase, timebase(arrangement));
     const drawn = phrase ? [...sourceNotes, ...phrase.notes] : sourceNotes;
     const min = drawn.reduce((value, note) => Math.min(value, note.pitch), Infinity);
     const max = drawn.reduce((value, note) => Math.max(value, note.pitch), -Infinity);
@@ -135,7 +165,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                     if (openSource && clip === openClip) return null;
                     const source = arrangement.sources?.[clip.sourceId];
                     const takeCount = track.clips.filter((item) => item.startTick < clip.startTick + clip.lengthTick && clip.startTick < item.startTick + item.lengthTick && (item.layerIndex !== undefined || clip.layerIndex !== undefined)).length;
-                    return source && clip.id ? <ClipView key={clip.id} clip={clip} sight={sight} source={source} trackName={track.name ?? track.ref} trackId={trackId} range={pitches} above={above} below={below} beside={at > 0} pxPerTick={pxPerTick} laneHeight={laneHeight} timebase={timebase(arrangement)} until={starts.find((tick) => tick >= clip.startTick + clip.lengthTick) ?? Infinity} selected={selectedClipIds.includes(clip.id)} faulted={faulted} takeCount={takeCount} onEnter={source.kind === 'midi' ? (atTick) => useTrackLaneViewStore.getState().enterClip(trackId, clip.id!, atTick) : at > 0 ? () => useTrackLaneViewStore.getState().leaveClip() : undefined} onSelect={(event, phase) => {
+                    return source && clip.id ? <ClipView key={clip.id} clip={clip} sight={sight} source={source} trackName={track.name ?? track.ref} trackId={trackId} range={pitches} above={above} below={below} beside={at > 0} pxPerTick={pxPerTick} laneHeight={laneHeight} share={shares.get(clip.id)} timebase={timebase(arrangement)} until={starts.find((tick) => tick >= clip.startTick + clip.lengthTick) ?? Infinity} selected={selectedClipIds.includes(clip.id)} faulted={faulted} takeCount={takeCount} onEnter={source.kind === 'midi' ? (atTick) => useTrackLaneViewStore.getState().enterClip(trackId, clip.id!, atTick) : at > 0 ? () => useTrackLaneViewStore.getState().leaveClip() : undefined} onSelect={(event, phase) => {
                         event.stopPropagation();
                         const context = useEditingContextStore.getState();
                         if (phase === 'press') context.beginSelectionOp('arrangement');
@@ -157,7 +187,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                     }} /> : null;
                 })}
                 {blank && <EmptyTimeline lane={lane} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} />}
-                {phrase && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} laneHeight={laneHeight} pitches={pitches} above={above} below={below} inside={at > 0} />}
+                {phrase && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} laneHeight={laneHeight} pitches={pitches} above={above} below={below} inside={at > 0} sight={sight} share={shares.get(INK)} />}
                 {isRecording && armed && binding && recordStartTick !== null && <RecordGhost node={binding.node} startTick={ghostStart} endTick={ghostEnd} pxPerTick={pxPerTick} laneHeight={laneHeight} notes={ghostNotes} pitchRange={pitches} above={above} below={below} />}
             </div>
             {visibleAutomation && <AutomationLaneView arrangement={arrangement} track={track} lane={visibleAutomation} pxPerTick={pxPerTick} />}

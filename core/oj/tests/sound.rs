@@ -2255,6 +2255,47 @@ fn a_side_device_on_another_clock_is_followed_and_one_unplugged_comes_back() {
 }
 
 #[test]
+fn a_service_starts_without_its_card_and_plays_on_it_once_it_is_plugged_in() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("no-card");
+    let patch = scratch.write("p.oj", TWO_OUTS);
+    let plug = scratch.path("plugged");
+    let env = [("OJ_TEST_PLUG", plug.as_str())];
+    let chosen = ["--device", "null-plug", "--or-default"];
+    let serving = Serving::start_with(&patch, &chosen, "1", &env);
+    // Built for a sound card, it plays on this computer's meanwhile, if any.
+    if cfg!(not(feature = "cpal")) {
+        let (_, said) = oj(&["tell", &patch, "audio"]);
+        assert!(said.contains("device=\"No sound card\""), "{said}");
+        let (heard, _tell) = client(&patch);
+        let said = heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            said,
+            "problem No sound card found. Plug one in and it plays."
+        );
+        // The patch runs, and a latency chosen now is for the card to come.
+        let (ok, said) = oj(&["tell", &patch, "audio latency 12"]);
+        assert!(ok && said.contains("asked_ms=12.0"), "{said}");
+        let before = count(&patch, "played");
+        until("the patch runs", || count(&patch, "played") > before);
+    }
+    std::fs::write(&plug, "").unwrap();
+    until("it plays on the card", || {
+        oj(&["tell", &patch, "audio"])
+            .1
+            .contains("device=\"null-plug\"")
+    });
+    // Nobody who comes now is told of a card that is missing.
+    let (heard, _tell) = client(&patch);
+    let said = heard.recv_timeout(Duration::from_millis(300));
+    assert!(
+        !said.as_ref().is_ok_and(|l| l.starts_with("problem")),
+        "{said:?}"
+    );
+    serving.stop(&patch);
+}
+
+#[test]
 fn a_node_routed_to_the_main_device_is_never_heard_on_the_next_one() {
     let _quiet = quiet::beside();
     let scratch = Scratch::new("route-main");

@@ -1,5 +1,5 @@
 /**
- * A page hears no input (`?core=web`): a track that records sound offers no
+ * A page keeps no files (`?core=web`): a track that records sound offers no
  * arm there (only Disarm, when the project came armed), and one that
  * records notes still does.
  */
@@ -44,7 +44,7 @@ describe('the arm of a track', () => {
         expect(screen.getByRole('button', { name: 'Arm Vox for audio recording' })).toBeInTheDocument();
     });
 
-    it('is not offered for sound in a page, which hears no input', () => {
+    it('is not offered for sound in a page, which keeps no files', () => {
         at('/?core=web');
         lane('audio.recorder');
         expect(screen.queryByRole('button', { name: /Arm Vox/ })).toBeNull();

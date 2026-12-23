@@ -50,12 +50,13 @@ function isTaken(keyboard: string, tick: number): boolean {
     return armedTrackIds.some((track) => playsTrack(keyboard, track));
 }
 
-/** The ids of the notes a step of the history wrote into the song. */
+/** The ids of the notes and clips a step of the history wrote into the song. */
 function notesWritten(entry: HistoryEntry | undefined): Set<string> {
     const written = new Set<string>();
     const read = (verb: Verb) => {
         if (verb.kind === 'compound') verb.verbs.forEach(read);
         else if (verb.kind === 'addNote' && verb.note.id) written.add(verb.note.id);
+        else if (verb.kind === 'addClip' && verb.clip.id) written.add(verb.clip.id);
         else if (verb.kind === 'addSource' && verb.source.kind === 'midi') for (const note of verb.source.notes) if (note.id) written.add(note.id);
     };
     for (const item of entry?.verbs ?? []) if (item.domain === 'arrangement') read(item.verb);
