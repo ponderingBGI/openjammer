@@ -31,11 +31,6 @@ export function installOutsideDrops(): () => void {
     let passing = false;
     let sheet: HTMLInputElement | null = null;
 
-    const lift = () => {
-        sheet?.remove();
-        sheet = null;
-    };
-
     /** Lay the clear input over the page, until the drag ends one way or another. */
     const lay = () => {
         const input = document.createElement('input');
@@ -67,6 +62,17 @@ export function installOutsideDrops(): () => void {
             return pass('dragover', now, promised());
         };
 
+        const lift = () => {
+            input.remove();
+            if (sheet === input) sheet = null;
+        };
+        /** It ended with nothing let go: what lies below no longer waits for it. */
+        const end = () => {
+            if (sheet !== input) return;
+            lift();
+            pass('dragleave', below, promised());
+        };
+
         input.addEventListener('dragenter', (event) => event.stopPropagation());
         input.addEventListener('dragover', (event) => {
             event.stopPropagation();
@@ -77,21 +83,21 @@ export function installOutsideDrops(): () => void {
         });
         input.addEventListener('dragleave', (event) => {
             event.stopPropagation();
-            pass('dragleave', below, promised());
-            lift();
+            end();
         });
         // The input has its files a moment after the drop. An address that is no file never comes.
         input.addEventListener('drop', (event) => {
             event.stopPropagation();
-            setTimeout(lift, 1000);
+            setTimeout(end, 1000);
         });
         input.addEventListener('change', () => {
             const files = [...(input.files ?? [])];
+            if (!files.length) return end();
             lift();
-            if (files.length) pass('drop', below, files);
+            pass('drop', below, files);
         });
         // No pointer moves during a drag: it ended without a word.
-        input.addEventListener('pointermove', lift);
+        input.addEventListener('pointermove', end);
         document.body.append(input);
         sheet = input;
     };
@@ -116,6 +122,6 @@ export function installOutsideDrops(): () => void {
 
     return () => {
         stop.abort();
-        lift();
+        sheet?.remove();
     };
 }

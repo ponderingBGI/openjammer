@@ -239,6 +239,12 @@ describe('a patch', () => {
         expect(edits).toHaveLength(1);
     });
 
+    it('with a place in its layout that is no number still leaves the file beside it one', async () => {
+        const { edits } = engine();
+        await dropFiles([file('wah.oj', SAW), file('wah.oj.layout', 'node osc place x=10 y=oops\nnode out place x=600 y=0\n'), wav()], AT, null);
+        expect(edits[0]!.lines).toContain('layout node sample place x=100 y=330');
+    });
+
     it('that is none, only named so, is a file nothing opens', async () => {
         engine();
         await dropFiles([file('kind.oj', 'kind audio.thing\nin audio stream audio\n'), file('empty.oj', '')], AT, null);

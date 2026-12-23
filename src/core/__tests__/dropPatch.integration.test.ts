@@ -102,10 +102,24 @@ describe.skipIf(skipWithoutOj())('a patch dropped back beside itself', () => {
         expect(read(file)).toEqual(before);
     }, 60_000);
 
+    /** A patch that is one group with an oscillator in it. */
+    const oneGroup = async () => (await patchesIn([{ path: 'a.oj', file: new File(['node x group.7\n'], 'a.oj') }, { path: 'kinds/group.7/kind.oj', file: new File(['kind group.7\nout audio stream audio <- osc.audio\n'], 'kind.oj') }, { path: 'kinds/group.7/patch.oj', file: new File(['node osc audio.sine freq=220\n'], 'patch.oj') }])).patches[0]!;
+
+    it('takes back the groups it made when the level it was let go on is gone by then', async () => {
+        const before = read(file);
+        const known = new Set(session.kinds.keys());
+        expect(await placePatch(binding, await oneGroup(), { x: 0, y: 0 }, 'gone')).toEqual({ why: 'gone is no longer there' });
+        await binding.idle();
+        expect(read(file)).toEqual(before);
+        // The folder stays, as after any undo of a group, with nothing in it.
+        const made = [...session.kinds.keys()].filter((id) => !known.has(id));
+        expect(made).toHaveLength(1);
+        expect(read(join(dir, 'kinds', made[0]!, 'patch.oj')).nodes.size).toBe(0);
+    }, 60_000);
+
     it('lands inside a group too, with a group of its own', async () => {
-        const { patches } = await patchesIn([{ path: 'a.oj', file: new File(['node x group.7\n'], 'a.oj') }, { path: 'kinds/group.7/kind.oj', file: new File(['kind group.7\nout audio stream audio <- osc.audio\n'], 'kind.oj') }, { path: 'kinds/group.7/patch.oj', file: new File(['node osc audio.sine freq=220\n'], 'patch.oj') }]);
         const holder = [...session.patch.nodes].find(([, { kind }]) => kind === 'group.2')![0];
-        expect(await placePatch(binding, patches[0]!, { x: 0, y: 0 }, holder)).toEqual({ ids: [`${holder}/x`] });
+        expect(await placePatch(binding, await oneGroup(), { x: 0, y: 0 }, holder)).toEqual({ ids: [`${holder}/x`] });
         expect(read(join(dir, 'kinds/group.2/patch.oj')).nodes.get('x')?.kind).toMatch(/^group\.\d+$/);
     }, 60_000);
 });

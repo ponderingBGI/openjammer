@@ -88,8 +88,28 @@ it('a place that takes none refuses them, and hears the pointer come and go', ()
 it('leaves the page free once the drag is over: taken away, or ended without a word', () => {
     for (const end of [new Drag('dragleave', { dataTransfer: gtk() }), new MouseEvent('pointermove')]) {
         place.dispatchEvent(new Drag('dragenter', { dataTransfer: gtk() }));
+        sheet()!.dispatchEvent(new Drag('dragover', { dataTransfer: gtk() }));
+        heard.length = 0;
         sheet()!.dispatchEvent(end);
         expect(sheet()).toBeNull();
+        // What lay below no longer shows that it waits for a file.
+        expect(heard).toEqual(['dragleave']);
+    }
+});
+
+it('a drop does not end the drag that comes right after it', () => {
+    vi.useFakeTimers();
+    try {
+        place.dispatchEvent(new Drag('dragenter', { dataTransfer: gtk() }));
+        sheet()!.dispatchEvent(new Drag('dragover', { dataTransfer: gtk() }));
+        letGo([new File(['x'], 'kick.wav')]);
+        place.dispatchEvent(new Drag('dragenter', { dataTransfer: gtk() }));
+        const next = sheet();
+        vi.advanceTimersByTime(2000);
+        expect(next).not.toBeNull();
+        expect(sheet()).toBe(next);
+    } finally {
+        vi.useRealTimers();
     }
 });
 

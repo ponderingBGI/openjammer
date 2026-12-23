@@ -1,6 +1,7 @@
 /**
  * What a drag let go: its files, and those in the folders among them, each at
- * its path from what was dropped (`Song/Song.oj.blobs/<hash>`).
+ * its path under the folder's number (`0/Song/Song.oj.blobs/<hash>`): two
+ * folders of one name stay two.
  */
 
 export interface Dropped {
@@ -33,5 +34,5 @@ export function droppedFiles(transfer: DataTransfer): Promise<Dropped[]> {
     const names = new Set(folders.map((folder) => folder!.name));
     // A folder is among the files too, as one with nothing in it.
     const loose = Array.from(transfer.files).filter((file) => !(names.has(file.name) && !file.type)).map((file) => ({ path: file.name, file }));
-    return Promise.all(folders.map((folder) => under(folder!, ''))).then((inside) => [...loose, ...inside.flat()]);
+    return Promise.all(folders.map((folder, n) => under(folder!, `${n}/`))).then((inside) => [...loose, ...inside.flat()]);
 }

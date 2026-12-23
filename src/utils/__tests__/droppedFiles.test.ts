@@ -25,7 +25,13 @@ it('gives every file in a folder at its path, however many and deep, without the
         'kick.wav': file('kick.wav'),
         Song: { 'Song.oj': file('Song.oj'), '.DS_Store': file('.DS_Store'), 'Song.oj.layout': file('Song.oj.layout'), 'Song.oj.blobs': { abc: file('abc') } },
     }));
-    expect(found.map(({ path }) => path)).toEqual(['kick.wav', 'Song/Song.oj', 'Song/Song.oj.layout', 'Song/Song.oj.blobs/abc']);
+    expect(found.map(({ path }) => path)).toEqual(['kick.wav', '0/Song/Song.oj', '0/Song/Song.oj.layout', '0/Song/Song.oj.blobs/abc']);
+});
+
+it('keeps two folders of one name apart', async () => {
+    const song = (word: string) => ({ webkitGetAsEntry: () => entry('Song', { 'Song.oj': new File([word], 'Song.oj') }) });
+    const found = await droppedFiles({ files: [], items: [song('one'), song('two')] } as unknown as DataTransfer);
+    expect(new Set(found.map(({ path }) => path)).size).toBe(2);
 });
 
 it('leaves out a file that cannot be read, and keeps the rest', async () => {
@@ -35,7 +41,7 @@ it('leaves out a file that cannot be read, and keeps the rest', async () => {
         return { readEntries: (done: (part: unknown[]) => void) => done(parts.shift()!) };
     } };
     const found = await droppedFiles({ files: [], items: [{ webkitGetAsEntry: () => folder }] } as unknown as DataTransfer);
-    expect(found.map(({ path }) => path)).toEqual(['Sounds/kick.wav']);
+    expect(found.map(({ path }) => path)).toEqual(['0/Sounds/kick.wav']);
 });
 
 it('takes the files as they are where the browser tells of no entries', async () => {

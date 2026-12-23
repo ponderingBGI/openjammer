@@ -150,7 +150,7 @@ interface Together {
 function patchTogether(dropped: DroppedPatch, addons: readonly Addon[], binding: CoreGraphBinding): Together {
     const { file, layout, patch } = dropped;
     const { addons: needs, plugins, missing } = needsOf(dropped, addons, binding.session.kinds);
-    const tall = [...layout.nodes].filter(([id]) => patch.nodes.has(id)).map(([, { sets }]) => Number(sets.get('y') ?? 0));
+    const tall = [...layout.nodes].filter(([id]) => patch.nodes.has(id)).map(([, { sets }]) => Number(sets.get('y'))).map((y) => (Number.isFinite(y) ? y : 0));
     return {
         files: [file],
         rows: tall.length ? Math.ceil((Math.max(...tall) - Math.min(...tall)) / STEP) + 1 : 2,

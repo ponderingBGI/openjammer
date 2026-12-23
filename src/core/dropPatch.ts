@@ -161,5 +161,8 @@ export async function placePatch(binding: CoreGraphBinding, dropped: DroppedPatc
         ids = [...made.names.values()].map((id) => (holder ? `${holder}/${id}` : id));
         return made.lines;
     }, label, { holder, prior });
-    return result.ok ? { ids } : { why: result.reasons[0] ?? 'the engine refused it' };
+    if (result.ok) return { ids };
+    // No step of undo holds the groups made for it: they are taken back here.
+    if (prior) await binding.applyEdit(() => [...prior.undo], label, { record: false });
+    return { why: result.reasons[0] ?? 'the engine refused it' };
 }
