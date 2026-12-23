@@ -1,6 +1,6 @@
-//! Live video where programs share pictures under a name, one at a time as
-//! they are made: Syphon on macOS and Spout on Windows. The system is a
-//! [`System`]; what is done with it is the same on both.
+//! Live video on macOS and Windows: their cameras, and the pictures programs
+//! share under a name, one at a time as they are made (Syphon and Spout). The
+//! system is a [`System`]; what is done with it is the same on both.
 
 use crate::frame::{self, Frame};
 use std::io::Write;
@@ -16,6 +16,11 @@ pub const APP: &str = "Openjammer";
 /// Why pixels cannot be read: all others lie in ways that are.
 pub const DEEP: &str = "its pixels are not of 8 bits a colour";
 
+/// Why a camera does not open: the person did not let Openjammer.
+pub const ALLOW: &str = "allow the camera for Openjammer in the system's privacy settings";
+/// Why a camera does not open: only one program has it at a time.
+pub const BUSY: &str = "another program uses it";
+
 /// How long between two looks at what there is.
 const LOOK: Duration = Duration::from_millis(250);
 /// How long between two looks for a new frame, from the engine or a source.
@@ -24,7 +29,7 @@ const POLL: Duration = Duration::from_millis(3);
 /// has just begun to look.
 const AGAIN: Duration = Duration::from_millis(200);
 
-/// A picture another program sends.
+/// A camera, or a picture another program sends.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
     /// What the system knows it by.
@@ -46,7 +51,7 @@ pub enum Next {
     Unread(String),
 }
 
-/// Where programs share pictures.
+/// Where the pictures are.
 pub trait System: Sized {
     /// A source that is received.
     type From;
@@ -55,8 +60,11 @@ pub trait System: Sized {
     fn new() -> Said<Self>;
     /// Let the system tell what is new, for at most so long.
     fn turn(&mut self, patience: Duration);
+    /// What there is to receive, the cameras first.
     fn sources(&mut self) -> Vec<Source>;
-    fn take(&mut self, key: &str) -> Option<Self::From>;
+    /// Receive a source, in frames whose longest side need not be more than
+    /// `side`.
+    fn take(&mut self, key: &str, side: u32) -> Said<Self::From>;
     fn next(&mut self, from: &mut Self::From) -> Next;
     fn offer(&mut self, name: &str) -> Said<Self::To>;
     fn send(&mut self, to: &mut Self::To, frame: &Frame) -> Said<()>;
@@ -151,11 +159,14 @@ fn receives<S: System>(
                 "" => !source.ours,
                 name => source.name == name,
             });
-            now = chosen.and_then(|s| system.take(&s.key).map(|from| (s, from)));
-            match name {
-                _ if now.is_some() => {}
-                "" => tell(out, "no program sends video".into()),
-                name => tell(out, format!("waiting for {name}")),
+            match (chosen.map(|s| (system.take(&s.key, side), s)), name) {
+                (Some((Ok(from), source)), _) => now = Some((source, from)),
+                (Some((Err(why), source)), _) => {
+                    tell(out, format!("{}: {why}", source.name));
+                    system.turn(LOOK);
+                }
+                (None, "") => tell(out, "no camera, and no program sends video".into()),
+                (None, name) => tell(out, format!("waiting for {name}")),
             }
             continue;
         };
@@ -262,6 +273,7 @@ mod tests {
         sources: Vec<Source>,
         frames: VecDeque<Option<Frame>>,
         sent: Vec<Frame>,
+        refuses: bool,
         /// Turned so often, it says that nobody listens any more.
         turns: usize,
         listening: Arc<AtomicBool>,
@@ -283,8 +295,11 @@ mod tests {
         fn sources(&mut self) -> Vec<Source> {
             self.sources.clone()
         }
-        fn take(&mut self, key: &str) -> Option<String> {
-            Some(key.to_string())
+        fn take(&mut self, key: &str, _: u32) -> Said<String> {
+            match self.refuses {
+                true => Err(BUSY.into()),
+                false => Ok(key.to_string()),
+            }
         }
         fn next(&mut self, _: &mut String) -> Next {
             match self.frames.pop_front() {
@@ -357,7 +372,16 @@ mod tests {
         let mut system = fake(&[("Openjammer", true)]);
         let (mut out, listening) = (Vec::new(), system.listening.clone());
         receives(&mut system, (64, ""), &mut out, &listening);
-        assert_eq!(out, b"said no program sends video\n");
+        assert_eq!(out, b"said no camera, and no program sends video\n");
+    }
+
+    #[test]
+    fn a_camera_another_program_uses_is_asked_again() {
+        let mut system = fake(&[("Webcam", false)]);
+        system.refuses = true;
+        let (mut out, listening) = (Vec::new(), system.listening.clone());
+        receives(&mut system, (64, ""), &mut out, &listening);
+        assert_eq!(out, b"said Webcam: another program uses it\n");
     }
 
     #[test]

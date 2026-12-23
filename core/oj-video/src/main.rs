@@ -19,17 +19,21 @@
 //! gone: the engine starts it again.
 //!
 //! How it reaches the others: PipeWire on Linux (the feature `pipewire`),
-//! Syphon on macOS, Spout on Windows.
+//! its cameras and Syphon on macOS, its cameras and Spout on Windows.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
-// Only PipeWire hands frames over in every layout.
+// Not every system hands frames over in every layout.
+#[cfg(spout)]
+mod foundation;
 #[cfg_attr(not(all(target_os = "linux", feature = "pipewire")), allow(dead_code))]
 mod frame;
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg_attr(not(speaks), allow(dead_code))]
+mod mode;
 #[cfg(any(target_os = "macos", spout, test))]
 #[cfg_attr(not(any(target_os = "macos", spout)), allow(dead_code))]
 mod share;
@@ -43,10 +47,10 @@ use linux as system;
 mod system {
     //! The programs that share pictures here.
     #[cfg(target_os = "macos")]
-    use crate::mac::Syphon as System;
+    use crate::mac::Mac as System;
     use crate::share;
     #[cfg(spout)]
-    use crate::windows::Spout as System;
+    use crate::windows::Windows as System;
 
     pub fn look() -> Result<(), String> {
         share::look::<System>()

@@ -36,7 +36,13 @@ fn main() {
         .warnings(false)
         .flag("-w")
         .compile("ojsyphon");
-    for framework in ["Cocoa", "IOSurface", "CoreVideo"] {
+    for framework in [
+        "Cocoa",
+        "IOSurface",
+        "AVFoundation",
+        "CoreMedia",
+        "CoreVideo",
+    ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

@@ -1460,6 +1460,7 @@ dependencies = [
  "cc",
  "pipewire",
  "spout2-rs",
+ "windows",
  "zune-jpeg",
 ]
 

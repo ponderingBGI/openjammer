@@ -1,15 +1,22 @@
-//! Live video on Windows: Spout, which Resolume, TouchDesigner, OBS (with its
+//! Live video on Windows: its cameras (`foundation.rs`), and Spout, which Resolume, TouchDesigner, OBS (with its
 //! Spout plugin) and most other programs for visuals send and receive. The
 //! crate `spout2` builds Spout's own sources in.
 
+use crate::foundation::{self, Camera, Listed};
 use crate::frame::{self, Frame, Layout, Yuv};
 use crate::share::{Next, Said, Source, System, APP, DEEP};
 use spout2::dx::{Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// Spout, and a receiver of nothing that sees which senders there are.
-pub struct Spout {
+/// How long between two looks for cameras: asking takes a moment.
+const LOOK: Duration = Duration::from_secs(1);
+
+/// The cameras, and Spout: a receiver of nothing that sees which senders
+/// there are.
+pub struct Windows {
     eyes: Receiver,
+    cameras: Vec<Listed>,
+    looked: Option<Instant>,
 }
 
 /// A picture that is sent.
@@ -19,7 +26,13 @@ pub struct To {
 }
 
 /// A picture that is received.
-pub struct From {
+pub enum From {
+    Camera(Camera),
+    Shared(Shared),
+}
+
+/// One that another program sends.
+pub struct Shared {
     spout: Receiver,
     pixels: Vec<u8>,
     /// Spout hands over the frame before the newest: of a new size, the
@@ -45,13 +58,17 @@ fn layout_of(format: u32) -> Option<Layout> {
     }
 }
 
-impl System for Spout {
+impl System for Windows {
     type From = From;
     type To = To;
 
-    fn new() -> Said<Spout> {
-        let eyes = Receiver::new(None).map_err(why)?;
-        Ok(Spout { eyes })
+    fn new() -> Said<Windows> {
+        foundation::start()?;
+        Ok(Windows {
+            eyes: Receiver::new(None).map_err(why)?,
+            cameras: Vec::new(),
+            looked: None,
+        })
     }
 
     fn turn(&mut self, patience: Duration) {
@@ -59,30 +76,46 @@ impl System for Spout {
     }
 
     fn sources(&mut self) -> Vec<Source> {
+        if self.looked.is_none_or(|then| then.elapsed() >= LOOK) {
+            self.cameras = foundation::cameras();
+            self.looked = Some(Instant::now());
+        }
+        let cameras = self.cameras.iter().map(|camera| Source {
+            key: camera.key.clone(),
+            name: camera.name.clone(),
+            ours: false,
+        });
         let names = self.eyes.sender_list().into_iter();
         let source = |name: String| Source {
             key: name.clone(),
             ours: name.starts_with(APP),
             name,
         };
-        names.map(source).collect()
+        cameras.chain(names.map(source)).collect()
     }
 
-    fn take(&mut self, key: &str) -> Option<From> {
-        let spout = Receiver::new(Some(key)).ok()?;
-        Some(From {
-            spout,
+    fn take(&mut self, key: &str, side: u32) -> Said<From> {
+        if let Some(at) = self.cameras.iter().position(|camera| camera.key == key) {
+            // Looked for anew the next time.
+            self.looked = None;
+            return self.cameras.remove(at).open(side).map(From::Camera);
+        }
+        Ok(From::Shared(Shared {
+            spout: Receiver::new(Some(key)).map_err(why)?,
             pixels: Vec::new(),
             empty: true,
-        })
+        }))
     }
 
     fn next(&mut self, from: &mut From) -> Next {
-        let From {
+        let Shared {
             spout,
             pixels,
             empty,
-        } = from;
+        } = match from {
+            From::Camera(camera) => return camera.next(),
+            From::Shared(shared) => shared,
+        };
         let (width, height) = match pixels.is_empty() {
             true => (0, 0),
             false => spout.sender_size(),
