@@ -166,9 +166,8 @@ impl Layout {
     /// Lay out the inputs of one run of a node, the address where its blobs
     /// end and the channels of each port.
     ///
-    /// The input blobs lie where [`Shelf::place`] put them, and only the
-    /// ones it says to copy are written: the others are there from an
-    /// earlier run.
+    /// The input blobs lie where [`Shelf::place`] put them. They are not
+    /// written here: [`Placed::copy_into`] does it, or the host's own way.
     pub fn write_inputs(
         &self,
         step: &Step,
@@ -177,9 +176,6 @@ impl Layout {
         base: usize,
         placed: &Placed,
     ) {
-        for (at, blob) in &placed.copy {
-            data[at - base..at - base + blob.len()].copy_from_slice(blob);
-        }
         let mut places = placed.at.iter();
         for (port, input) in step.ins.iter().enumerate() {
             let at = self.ports[port] - base;
@@ -529,6 +525,16 @@ pub struct Placed {
     /// The first address after the shelf: the kind makes its own blobs from
     /// here.
     pub end: usize,
+}
+
+impl Placed {
+    /// Write the blobs the run needs that are not there from an earlier one
+    /// into the kind's memory.
+    pub fn copy_into(&self, memory: &mut [u8]) {
+        for (at, blob) in &self.copy {
+            memory[*at..*at + blob.len()].copy_from_slice(blob);
+        }
+    }
 }
 
 impl Shelf {

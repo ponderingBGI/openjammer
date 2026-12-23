@@ -11,6 +11,7 @@
 import type { Connection, ConnectionType } from '../engine/types';
 import { afterStrip, seenCables } from './backstage';
 import type { CoreModel } from './projection';
+import { chooses, turns } from './joins';
 import { splitRef, type Kind, type KindPort } from './protocol';
 import { isGroupKind } from './coreGroups';
 import { KEYS_KIND, ROW_OUTPUTS } from './keysModes';
@@ -78,7 +79,7 @@ export function bundleColour(kind: Kind | undefined, outputs: readonly string[])
 }
 
 /** Whether an output may be wired to an input: the same flow, and for values and events the same type. */
-function carries(output: KindPort, input: KindPort): boolean {
+export function carries(output: KindPort, input: KindPort): boolean {
     return output.flow === input.flow && (output.flow === 'stream' || output.type === input.type);
 }
 
@@ -92,6 +93,31 @@ export function inputNameFor(output: string, inputs: readonly KindPort[]): strin
     if (inputs.some((input) => input.name === 'pedal')) return 'pedal';
     return inputs.some((input) => input.name === 'sustain' && !input.default) ? 'sustain' : null;
 }
+
+/** Whether an input takes an output, as it is or turned into what it needs (`joins.ts`): notes that set a number. */
+export const takes = (output: KindPort, input: KindPort): boolean => carries(output, input) || turns(output, input);
+
+/**
+ * The input a cable goes into when it is let go on a card and on none of its
+ * sockets, or null when nothing there fits. A free one, before one where it
+ * would add up or take another's place; then the one of its own name, then one
+ * the card shows (`seen`), then how much before which of a few, and else the
+ * first. Of an output nobody knows (an empty slot) it is the first free one.
+ */
+export function fitIn(output: KindPort | undefined, inputs: readonly KindPort[], free: (input: string) => boolean, seen: (input: KindPort) => boolean): string | null {
+    const name = output && inputNameFor(output.name, inputs);
+    const least = (input: KindPort) => [!free(input.name), input.name !== name, !seen(input) || input.from !== undefined, chooses(input)].reduce((sum, worse) => sum * 2 + Number(worse), 0);
+    return first(inputs.filter((input) => !output || carries(output, input)), least)?.name ?? null;
+}
+
+/** The output a cable pulled from `input` comes from when it is let go on a card, or null: the one of its name, then one the card shows, and else the first. */
+export function fitOut(input: KindPort | undefined, kind: Kind, seen: (output: string) => boolean): string | null {
+    const least = (output: KindPort) => Number(!input || inputNameFor(output.name, [input]) !== input.name) * 2 + Number(!seen(output.name));
+    return first(kind.out.filter((output) => !input || carries(output, input)), least)?.name ?? null;
+}
+
+/** The first of those with the least. */
+const first = (ports: readonly KindPort[], least: (port: KindPort) => number): KindPort | undefined => ports.reduce<KindPort | undefined>((best, port) => (best && least(best) <= least(port) ? best : port), undefined);
 
 /**
  * Where a bundle's outputs go on a node, as `[output, input]` pairs.

@@ -16,7 +16,7 @@ The first prints the peak, which must not be 0. Listen to the file. The second p
 
 ## 1. Latency
 
-1. Settings, Audio: choose the interface. The app runs 10 ms ahead of the card, and 20 or 40 ms once the sound dropped out three times within 20 seconds; turn on Low latency to hold it at 10 ms.
+1. Settings, Audio: choose the interface. The app runs 5 ms ahead of the card, and 10, 20 or 40 ms once the sound dropped out three times within 20 seconds; turn on Low latency to hold it at 5 ms.
 2. Play for ten minutes. Audio health must count no underruns.
 3. Run a cable from an output to an input, play a click and record it. The distance between the two is the round trip.
 

@@ -10,9 +10,11 @@ import {
     parseKind,
     parseOp,
     parseServerLine,
+    editRequests,
+    PATCH_OPS_MOST,
     songOpGroups,
     songOpsRequest,
-    splitSongOps,
+    splitOps,
     parseValueLine,
     printConst,
     printOp,
@@ -186,15 +188,23 @@ describe('song ops in requests of many', () => {
         expect(songOpGroups([])).toEqual([]);
     });
 
+    it('puts ops of the patch that follow each other in one request of an edit, and every other line in its own', () => {
+        const sets = Array.from({ length: PATCH_OPS_MOST + 1 }, (_, i) => `set a.b ${i}`);
+        expect(editRequests(['node x y', 'del z', 'layout node x place x=1', 'song set t.gain 2', 'group.x', 'inside k set a.b 1', ...sets])).toEqual([
+            ['node x y', 'del z'], ['layout node x place x=1'], ['song set t.gain 2'], ['group.x'], ['inside k set a.b 1'], sets.slice(0, -1), sets.slice(-1),
+        ]);
+        expect(editRequests([])).toEqual([]);
+    });
+
     it('asks for one op as it always did, and for more as song ops', () => {
         expect(songOpsRequest(['del a'])).toBe('song del a');
         expect(songOpsRequest(['del a', 'set b.x 1'])).toBe('song ops del a; set b.x 1');
     });
 
     it('splits the ops of a request where the engine does: at a ; outside quotes', () => {
-        expect(splitSongOps('set c.name "a; b \\"c; d\\""; del c1 ;node x note at=3')).toEqual(['set c.name "a; b \\"c; d\\""', 'del c1', 'node x note at=3']);
-        expect(splitSongOps('del a')).toEqual(['del a']);
+        expect(splitOps('set c.name "a; b \\"c; d\\""; del c1 ;node x note at=3')).toEqual(['set c.name "a; b \\"c; d\\""', 'del c1', 'node x note at=3']);
+        expect(splitOps('del a')).toEqual(['del a']);
         const ops = ['node t track name="x;y"', 'set t.name "\\\\"', 'del q'];
-        expect(splitSongOps(songOpsRequest(ops).slice('song ops '.length))).toEqual(ops);
+        expect(splitOps(songOpsRequest(ops).slice('song ops '.length))).toEqual(ops);
     });
 });

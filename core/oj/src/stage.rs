@@ -8,7 +8,7 @@ use crate::midi::{Midi, Seen};
 use crate::notes::{Play, To};
 use crate::play::Player;
 use crate::side::Sides;
-use crate::sound::Sound;
+use crate::sound::{Bell, Sound};
 use crate::BLOCK;
 use oj_core::Const;
 use oj_wire::first;
@@ -89,25 +89,42 @@ impl Playing {
 }
 
 fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
+    // What a card with no callback is waited for by.
+    let mut bell: Option<Bell> = None;
     while !stop.load(Ordering::Relaxed) {
+        let rung = Instant::now();
         stage.first = first::have_come();
-        if let Some(sound) = &stage.sound {
+        if let Some(sound) = &mut stage.sound {
             sound.wakes_me();
+            sound.waited(rung.elapsed());
+            if let Some(now) = sound.take_bell() {
+                bell = now;
+            }
         }
         // The service has its turn between two blocks.
         while !stop.load(Ordering::Relaxed) && stage.play_block() {
             stage.leave();
+            let left = Instant::now();
+            if let Some(sound) = &mut stage.sound {
+                sound.waited(left.elapsed());
+            }
         }
         stage.leave();
-        std::thread::park_timeout(LOOK);
+        match &mut bell {
+            Some(bell) => bell(LOOK),
+            None => std::thread::park_timeout(LOOK),
+        }
     }
 }
 
 impl Stage {
-    /// Run one audio block and every tick that falls in it.
-    pub fn block(&mut self) {
+    /// Run one audio block of `frames` and every tick that falls in it.
+    pub fn block(&mut self, frames: usize) {
         match &mut self.input {
-            Some(input) => input.take(BLOCK, &mut self.player.sandbox.input),
+            Some(input) if input.of_card() => {
+                input.hear(self.sound.as_mut(), frames, &mut self.player.sandbox.input)
+            }
+            Some(input) => input.take(frames, &mut self.player.sandbox.input),
             // With no input the `audio.in` nodes hear nothing, not the last
             // block an input that was let go took.
             None => {
@@ -117,7 +134,7 @@ impl Stage {
             }
         }
         let mut printed = Vec::new();
-        self.player.advance(BLOCK, &mut |sandbox, _seconds| {
+        self.player.advance(frames, &mut |sandbox, _seconds| {
             sandbox.probed.clear();
             sandbox.pictured.clear();
             printed.append(&mut sandbox.printed);
@@ -131,18 +148,21 @@ impl Stage {
     /// room for it. The messages of MIDI devices are taken in just before,
     /// so that a note is in time for the block that holds its frame.
     pub fn play_block(&mut self) -> bool {
-        if !self.sound.as_ref().is_some_and(Sound::room) {
+        let Some((frames, until)) = self.sound.as_mut().and_then(Sound::wants) else {
             return false;
-        }
+        };
+        self.player.sandbox.plugins.until = until;
         self.take_midi();
-        self.block();
+        self.block(frames);
         let sandbox = &mut self.player.sandbox;
         if let Some(sound) = &mut self.sound {
-            sound.push(&sandbox.output, sandbox.channels, BLOCK);
+            let others = self.sides.on_main(&sandbox.buses);
+            sound.push_all(&sandbox.output, sandbox.channels, frames, others);
+            sound.give();
             // The nodes routed to a device of their own, after the main
             // output, so that it has its block first.
             let muted = sound.muted();
-            (self.sides).push(&sandbox.buses, sandbox.channels, BLOCK, muted);
+            (self.sides).push(&sandbox.buses, sandbox.channels, frames, muted);
         }
         self.let_go();
         true
@@ -152,7 +172,10 @@ impl Stage {
     /// of blocks is made: an engine slower than the card would otherwise
     /// always find room.
     pub fn fill(&mut self) {
-        let most = self.sound.as_ref().map_or(0, |s| s.format().ahead / BLOCK);
+        let most = self
+            .sound
+            .as_ref()
+            .map_or(0, |s| s.format().ahead / s.turn());
         for _ in 0..most {
             if !self.play_block() {
                 break;
@@ -177,7 +200,7 @@ impl Stage {
         }
         while self.player.done() + BLOCK <= due {
             self.take_midi();
-            self.block();
+            self.block(BLOCK);
             // Nobody listens: the sound is let go.
             self.let_go();
         }
@@ -201,12 +224,12 @@ impl Stage {
         }
     }
 
-    /// The frame a note that arrived at `at` is heard at: one latency later,
+    /// The frame a note that arrived at `at` is heard at: one ring later,
     /// which is the frame the block made now will be heard at. Every note
     /// is late by the same time, so playing is steady.
     pub fn due(&self, at: Instant) -> u64 {
-        let ahead = self.sound.as_ref().map_or(0, |s| s.format().ahead);
-        (self.heard(at) + ahead as f64).round() as u64
+        let lead = self.sound.as_ref().map_or(0, Sound::lead);
+        (self.heard(at) + lead as f64).round() as u64
     }
 
     /// Take in what the MIDI devices played and what changed among them.

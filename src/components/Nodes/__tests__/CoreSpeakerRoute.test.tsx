@@ -19,7 +19,7 @@ vi.mock('../../../core/coreSwitch', async (actual) => ({
 
 const device = (name: string, current = false): CoreDevice => ({ name, isDefault: false, current, channels: 2, rate: 48000, rates: [48000] });
 const OUTPUTS = [device('null'), device('Speakers', true), device('Headphones'), device('USB "Cue" Box')];
-const AUDIO = { device: 'Speakers', rate: 48000, channels: 2, period: 256, ahead: 1920, latencyMs: 40, askedMs: 40, played: 0, underruns: 0, silent: 0, longest: 0, heldMs: 0, muted: false, sounding: null, recording: 0, rolling: 0 };
+const AUDIO = { device: 'Speakers', rate: 48000, channels: 2, period: 256, ahead: 1920, latencyMs: 40, askedMs: 40, played: 0, underruns: 0, silent: 0, longest: 0, heldMs: 0, muted: false, direct: false, sounding: null, recording: 0, rolling: 0 };
 
 /** An engine that lists OUTPUTS and takes a route to any of them, or refuses as told. */
 function engine(asked: string[], refuse?: string) {

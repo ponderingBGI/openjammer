@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { act, render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { DropdownMenu, type MenuItemOrSeparator } from '../DropdownMenu';
 
 describe('DropdownMenu', () => {
@@ -281,6 +281,24 @@ describe('DropdownMenu', () => {
             fireEvent.mouseEnter(secondItem!);
 
             expect(secondItem).toHaveClass('dropdown-item-focused');
+        });
+
+        it('keeps a submenu open while the pointer crosses other rows on its way there', () => {
+            vi.useFakeTimers();
+            render(<DropdownMenu label="File" items={[{ id: 'sets', label: 'Sets', submenu: [{ id: 'a', label: 'Beat' }, { id: 'b', label: 'Lofi' }] }, { id: 'open', label: 'Open' }]} />);
+            fireEvent.click(screen.getByRole('button'));
+            const at = (name: string) => fireEvent.mouseEnter(screen.getByText(name).closest('[role="menuitem"]')!);
+            at('Sets');
+            at('Open');
+            act(() => { vi.advanceTimersByTime(100); });
+            at('Sets');
+            act(() => { vi.advanceTimersByTime(1000); });
+            expect(screen.getByText('Lofi')).toBeTruthy();
+            // Resting on the other row closes it.
+            at('Open');
+            act(() => { vi.advanceTimersByTime(1000); });
+            expect(screen.queryByText('Lofi')).toBeNull();
+            vi.useRealTimers();
         });
     });
 

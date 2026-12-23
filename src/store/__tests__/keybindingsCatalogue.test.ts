@@ -28,6 +28,7 @@ const SOURCES = [
     'src/App.tsx',
     'src/components/Arrangement/ArrangementSurface.tsx',
     'src/components/PianoRoll/useNoteKeys.ts',
+    'src/components/Library/CoreLibraryPanel.tsx',
     'src/components/DevLog/DevLogPanel.tsx',
     'src/components/AudioHealth/AudioHealthPanel.tsx',
 ];

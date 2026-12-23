@@ -1697,6 +1697,23 @@ impl Sandbox {
 }
 
 impl Runner for Sandbox {
+    /// A plugin works on its block in a process of its own, beside the nodes
+    /// that do not wait for it, other plugins too.
+    fn begin(&mut self, step: &Step, io: &mut Io<'_>) -> bool {
+        if !matches!(self.plan[step.node as usize].target, Target::Plugin) {
+            self.run(step, io);
+            return false;
+        }
+        self.aims.set(step.node, &self.timeline, io);
+        let node = &self.node_ids[step.node as usize];
+        self.plugins.post(node, step, io)
+    }
+
+    fn finish(&mut self, step: &Step, io: &mut Io<'_>) {
+        let node = &self.node_ids[step.node as usize];
+        self.plugins.collect(node, step, io);
+    }
+
     fn run(&mut self, step: &Step, io: &mut Io<'_>) {
         // The inputs the song's lanes move hold the lanes' values for this
         // block, or their own constants where a lane does not play.

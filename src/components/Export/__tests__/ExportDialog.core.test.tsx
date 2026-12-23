@@ -29,7 +29,7 @@ const arrangement = {
     ppq: 960,
     tempoBpm: 120,
     timeSignature: [4, 4],
-    tracks: [],
+    tracks: [{ id: 'keys', ref: 'keys', name: 'Keys', clips: [{ id: 'one', sourceId: 'one' }] }],
     sources: {},
     locations: [],
 } as unknown as Arrangement;

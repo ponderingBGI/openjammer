@@ -7,7 +7,7 @@
  * The other types of the old app are data for the importer: `oldNodeTypes.ts`.
  */
 
-import type { GraphNode, NodeDefinition, NodeType, PortDefinition } from './types';
+import type { GraphNode, NodeDefinition, NodeType } from './types';
 import { getDynamicPlugin } from './dynamicRegistry';
 
 export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
@@ -118,40 +118,4 @@ export function resolveNodeDefinition(node: { type: NodeType; pluginId?: string 
 export function nodeName(node: Pick<GraphNode, 'type' | 'pluginId' | 'name' | 'data'>): string {
     const own = node.data.displayName;
     return (typeof own === 'string' && own) || node.name || resolveNodeDefinition(node).name;
-}
-
-export function canConnect(
-    sourcePort: PortDefinition,
-    targetPort: PortDefinition
-): boolean {
-    // ANY-TO-ANY PHILOSOPHY: Allow all connections by default
-    // Signal coercion/interpretation happens at the receiving node
-    // This follows modular synth conventions where "it's all just voltage"
-
-    // FIRST: Enforce direction for ALL connection types
-    // Can't connect output→output or input→input regardless of signal type
-    if (sourcePort.direction === targetPort.direction) {
-        return false;
-    }
-
-    // GATED ports (declared but not engine-wired yet) reject all connections —
-    // never let a player wire an edge that would silently do nothing. The port
-    // stays visible (rendered inert) so it can light up the moment its routing
-    // lands. (No built-in currently ships one; the affordance is kept for future
-    // nodes whose routing is staged behind the kernel.)
-    if (sourcePort.disabled || targetPort.disabled) {
-        return false;
-    }
-
-    // Universal ports can connect to anything (they adapt to the connected type)
-    if (sourcePort.type === 'universal' || targetPort.type === 'universal') {
-        return true;
-    }
-
-    // All other connections are allowed:
-    // - audio → control (audio modulates a parameter)
-    // - control → audio (control signal as audio, interesting effects)
-    // - control → control (normal parameter routing)
-    // - audio → audio (normal audio routing)
-    return true;
 }

@@ -58,8 +58,8 @@
     border: 0;
 }
 
-/* Wired up — the name steps forward with the signal. */
-.oj-port-row.is-connected .oj-port-row__label {
+/* Wired up, or about to be: the name steps forward with the signal. */
+.oj-port-row:is(.is-connected, .is-aimed) .oj-port-row__label {
     color: var(--text-secondary);
 }
 
