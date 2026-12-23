@@ -128,7 +128,6 @@ const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
     ['src/components/BundlePortGroup.css', ['.bundle-expand-button', '.bundle-channel-row']],
     ['src/components/Clips/AudioClipVisual.css', ['.audio-clip-name']],
     ['src/components/Clips/ClipDragLayer.css', ['.clip-drag-hint']],
-    ['src/components/Collab/CollabControl.css', ['.collab-divider']],
     ['src/components/CommandBar/CommandBar.css', [
         '.command-bar-item__hint', '.command-bar-footer', '.command-bar-ask', '.command-bar-md table',
         '.command-bar-chip', '.command-bar-ai-runtime, .command-bar-ai-notice', '.command-bar-ai-slash-desc',
