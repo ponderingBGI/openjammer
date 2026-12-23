@@ -365,6 +365,35 @@ impl Session {
         }
     }
 
+    /// The kind of a node of the patch as it is now. One inside a group is
+    /// `g/keys`, as the engine runs it.
+    fn kind_of(&self, node: &str) -> Result<String, Vec<String>> {
+        oj_group::written(&self.main.patch, &self.kinds, node)
+            .and_then(|(_, patch, local)| patch.node(local))
+            .map(|n| n.kind.clone())
+            .ok_or_else(|| vec![format!("there is no node '{node}'")])
+    }
+
+    /// Give a trigger to an event input, on the first frame of the next
+    /// block, beside whatever is wired into it. Not an edit: nothing is
+    /// stamped or kept.
+    fn fire(&mut self, port: &str, value: &str) -> Answer {
+        let value = value.parse::<f32>().ok().filter(|v| v.is_finite());
+        let value = value.ok_or_else(|| vec!["a trigger carries a number".to_string()])?;
+        let (node, name) = port
+            .rsplit_once('.')
+            .ok_or_else(|| vec![format!("expected <node>.<port>, found '{port}'")])?;
+        let kind = self.kind_of(node)?;
+        let trigger = oj_core::Event {
+            frame: 0,
+            data: [value.to_bits(), 0, 0],
+        };
+        oj_group::reached(&self.kinds, node, &kind, name, "trigger")
+            .and_then(|reached| self.stage.give_event(&reached, trigger))
+            .map_err(|why| vec![why])?;
+        Ok(Vec::new())
+    }
+
     fn answer(&mut self, head: &str, body: &str, now: u64) -> Answer {
         let (layout, rest) = match head.strip_prefix("layout") {
             Some(rest) if rest.is_empty() || rest.starts_with(' ') => (true, rest.trim()),
@@ -408,34 +437,27 @@ impl Session {
             }
             ["note", rest @ ..] if !layout => {
                 let (node, play, when, row) = oj_notes::parse_row(rest).map_err(|why| vec![why])?;
-                // Only a node that takes notes, of the patch as it is now.
-                // One inside a group is `g/keys`, as the engine runs it.
-                let kind = oj_group::written(&self.main.patch, &self.kinds, &node)
-                    .and_then(|(_, patch, local)| patch.node(local))
-                    .map(|n| n.kind.as_str());
-                match kind {
-                    Some("keys.in" | "midi.in") => {}
+                let kind = self.kind_of(&node)?;
+                if matches!(kind.as_str(), "keys.in" | "midi.in") {
+                    self.stage.note(&node, play, when, row).map_err(|why| vec![why])?;
+                    return Ok(Vec::new());
+                }
+                let now = when == oj_notes::When::Now && row == 0;
+                let event = play.key_event().filter(|_| now);
+                let event = event.ok_or_else(|| vec![oj_notes::KEYS_ONLY.to_string()])?;
+                match kind.as_str() {
                     // A track sounds the note on its instrument: a person
                     // hears what they draw. Not recorded, not kept.
-                    Some(oj_timeline::TRACK_KIND) => {
-                        if when != oj_notes::When::Now {
-                            return Err(vec!["a track sounds a note at once: no at=".into()]);
-                        }
-                        let event = play.key_event();
-                        let event = event.ok_or_else(|| vec![oj_notes::TRACK_NOTES.to_string()])?;
-                        self.stage.audition(&node, event).map_err(|why| vec![why])?;
-                        return Ok(Vec::new());
-                    }
-                    Some(kind) => {
-                        return Err(vec![format!(
-                            "node '{node}' is of the kind '{kind}': notes are played to a keys.in, a midi.in or a timeline.track"
-                        )])
-                    }
-                    None => return Err(vec![format!("there is no node '{node}'")]),
+                    oj_timeline::TRACK_KIND => self.stage.audition(&node, event),
+                    // An instrument played by hand, from the next block.
+                    kind => oj_group::hears(&self.kinds, &node, kind)
+                        .and_then(|reached| self.stage.give_event(&reached, event)),
                 }
-                self.stage.note(&node, play, when, row).map_err(|why| vec![why])?;
+                .map_err(|why| vec![why])?;
                 Ok(Vec::new())
             }
+            ["fire", port] if !layout => self.fire(port, "1"),
+            ["fire", port, value] if !layout => self.fire(port, value),
             ["run", rate, half @ ..] if !layout => {
                 let half = match half {
                     [] => Half::Both,
@@ -1359,9 +1381,7 @@ mod tests {
         assert_eq!(s.say("watch k.wheel", 0), "value k.wheel 0.5\nok");
         assert_eq!(s.say("watch m.k1", 0), "value m.k1 1\nok");
         // Only a node that takes notes takes them.
-        assert!(s
-            .say("note out on 60", 0)
-            .contains("notes are played to a keys.in, a midi.in or a timeline.track"));
+        assert!(s.say("note out on 60", 0).contains("takes no notes"));
         assert!(s
             .say("note gone on 60", 0)
             .contains("there is no node 'gone'"));
@@ -2270,6 +2290,51 @@ mod tests {
         // Only a key on or off, heard at once.
         assert!(s.say("note bass cc 1 0.5", 0).contains("on <key>"));
         assert!(s.say("note bass on 60 at=9", 0).contains("at once"));
+    }
+
+    #[test]
+    fn an_instrument_is_played_by_hand_and_a_trigger_is_fired() {
+        let mut s = song_session();
+        for kind in [
+            "kind kit\nin notes event note\nin choke event trigger",
+            "kind two\nin a event note\nin b event note",
+        ] {
+            assert_eq!(s.say(&format!("kind\n{kind}"), 0), "ok");
+        }
+        assert_eq!(
+            s.say("load\nnode kit kit\nnode two two\nnode level ctl.one", 0),
+            "ok"
+        );
+        block(&mut s);
+        let refused = |s: &mut Session, line: &str, why: &str| {
+            let said = s.say(line, 0);
+            assert!(
+                said.contains(why) && said.ends_with("refused"),
+                "{line}: {said}"
+            );
+        };
+        // No keyboard is wired to it, and the patch is as it was.
+        let before = s.say("patch", 0);
+        assert_eq!(s.say("note kit on 36 0.9", 0), "ok");
+        assert_eq!(s.say("fire kit.choke 0.5", 0), "ok");
+        s.run(BLOCK);
+        let (notes, fired) = (s.stage().due("kit", 0), s.stage().due("kit", 1));
+        assert_eq!((notes.len(), fired.len()), (1, 1));
+        assert_eq!((notes[0].data[0] >> 8) & 0x7f, 36);
+        assert_eq!(f32::from_bits(fired[0].data[0]), 0.5);
+        while s.stage().todo().is_some() {}
+        // Once, not again in the block after.
+        s.run(BLOCK);
+        assert_eq!(s.stage().due("kit", 0).len(), 0);
+        while s.stage().todo().is_some() {}
+        assert_eq!(s.say("patch", 0), before);
+        refused(&mut s, "note kit cc 1 0.5", "on <key>");
+        refused(&mut s, "note two on 60", "in more than one place");
+        refused(&mut s, "note level on 60", "takes no notes");
+        refused(&mut s, "note nobody on 60", "there is no node 'nobody'");
+        refused(&mut s, "fire kit.notes", "not a trigger input");
+        refused(&mut s, "fire kit.choke loud", "carries a number");
+        refused(&mut s, "fire nobody.choke", "there is no node 'nobody'");
     }
 
     #[test]

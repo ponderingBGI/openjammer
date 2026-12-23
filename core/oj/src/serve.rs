@@ -64,7 +64,7 @@
 //! device: the engine runs ahead of it by the latency asked for. Without
 //! one, it keeps time with the computer's clock and its sound is let go.
 
-use crate::group::{layout_after, same_nodes, same_ports};
+use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::kinds::{self, Library};
 use crate::midi::{self, Midi, Seen};
 use crate::notes::{Play, To, When};
@@ -830,6 +830,17 @@ struct Fetch {
     cost: usize,
     /// Cleared when nobody waits for its answer any more.
     wanted: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Where a `note` request to a node goes.
+#[derive(PartialEq)]
+enum Takes {
+    /// The notes of a keyboard, each on its frame, told and recorded.
+    Keyboard,
+    /// The instrument that a track of the song plays.
+    Track,
+    /// The inputs of an instrument that is played by hand.
+    Inputs(Vec<InputAt>),
 }
 
 /// What a [`Fetch`] is answered with.
@@ -3889,21 +3900,54 @@ impl Service {
         }
     }
 
-    /// Whether a node of the running patch is a source of notes (false) or
-    /// a track that sounds them on its instrument (true).
-    fn source(&self, node: &str) -> Result<bool, String> {
-        let program = self.player.engine().program();
-        let step = program
-            .all_steps()
-            .find(|step| program.nodes[step.node as usize] == node)
-            .ok_or_else(|| format!("there is no node '{node}'"))?;
-        match program.kinds[step.kind as usize].as_str() {
-            "keys.in" | "midi.in" => Ok(false),
-            crate::timeline::TRACK_KIND => Ok(true),
-            kind => Err(format!(
-                "node '{node}' is of the kind '{kind}': notes are played to a keys.in, a midi.in or a timeline.track"
-            )),
+    /// Where a note to a node of the running patch goes.
+    fn takes(&self, node: &str) -> Result<Takes, String> {
+        match self.played_kind(node)?.as_str() {
+            "keys.in" | "midi.in" => Ok(Takes::Keyboard),
+            crate::timeline::TRACK_KIND => Ok(Takes::Track),
+            kind => crate::group::hears(&self.running, node, kind).map(Takes::Inputs),
         }
+    }
+
+    /// The kind a node is played as: what it runs as, or, for a kind made of
+    /// a patch, which has no node of its own that runs, what the patch says.
+    fn played_kind(&self, node: &str) -> Result<String, String> {
+        self.running_kind(node)
+            .or_else(|| self.kind_of(node).map(str::to_string))
+            .ok_or_else(|| format!("there is no node '{node}'"))
+    }
+
+    /// The kind a node runs as: after a merge that does not compile, the
+    /// patch may say another.
+    fn running_kind(&self, node: &str) -> Option<String> {
+        let program = self.player.engine().program();
+        let at = program.nodes.iter().position(|n| n == node)?;
+        let step = program.all_steps().find(|s| s.node as usize == at)?;
+        Some(program.kinds[step.kind as usize].clone())
+    }
+
+    /// Give an event to each of these inputs, on the first frame of the
+    /// next block, beside whatever is wired there.
+    fn give_event(&mut self, reached: &[InputAt], event: oj_core::Event) -> Result<(), String> {
+        for at in reached {
+            // Inside a kind made of a patch, a node that runs as another
+            // kind than the patch says is given nothing blind.
+            if self.running_kind(&at.node).is_some_and(|k| k != at.kind) {
+                return Err(format!(
+                    "{} runs as another kind than the patch says: the patch does not compile since a merge",
+                    at.node
+                ));
+            }
+        }
+        for at in reached {
+            if !self.player.give_event(&at.node, at.input, event) {
+                return Err(format!(
+                    "{} cannot take this now: it is not on the audio clock, or it holds as many as it can until the next block",
+                    at.node
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// A `note` request: put the note in line for its frame, and say it to
@@ -3916,28 +3960,33 @@ impl Service {
         at: Instant,
     ) -> Result<Vec<String>, Vec<String>> {
         let (node, play, when, row) = crate::notes::parse_row(words).map_err(|e| vec![e])?;
-        if self.source(&node).map_err(|e| vec![e])? {
-            // A track sounds the note on its instrument from the next block:
-            // a person hears what they draw. Not recorded, not said to others.
-            if when != When::Now {
-                return Err(vec!["a track sounds a note at once: no at=".into()]);
+        let takes = self.takes(&node).map_err(|e| vec![e])?;
+        if takes == Takes::Keyboard {
+            let frame = match when {
+                When::Now => self.due(at),
+                When::At(frame) => frame,
+            };
+            let inbox = &mut self.player.sandbox.notes;
+            let to = To::Node(node.clone());
+            let arrived = when == When::Now;
+            inbox
+                .put_row(frame, to, play, row, arrived)
+                .map_err(|e| vec![e])?;
+        } else {
+            let event = play.key_event().filter(|_| when == When::Now && row == 0);
+            let event = event.ok_or_else(|| vec![crate::notes::KEYS_ONLY.to_string()])?;
+            match &takes {
+                // An instrument played by hand, from the next block.
+                Takes::Inputs(reached) => self.give_event(reached, event).map_err(|e| vec![e])?,
+                // A track sounds the note on its instrument: a person hears
+                // what they draw. Not recorded, not said to others.
+                _ => {
+                    let timeline = &mut self.player.sandbox.timeline;
+                    timeline.audition(&node, event).map_err(|e| vec![e])?;
+                    return Ok(Vec::new());
+                }
             }
-            let event = play.key_event();
-            let event = event.ok_or_else(|| vec![crate::notes::TRACK_NOTES.to_string()])?;
-            let timeline = &mut self.player.sandbox.timeline;
-            timeline.audition(&node, event).map_err(|e| vec![e])?;
-            return Ok(Vec::new());
         }
-        let frame = match when {
-            When::Now => self.due(at),
-            When::At(frame) => frame,
-        };
-        let inbox = &mut self.player.sandbox.notes;
-        let to = To::Node(node.clone());
-        let arrived = when == When::Now;
-        inbox
-            .put_row(frame, to, play, row, arrived)
-            .map_err(|e| vec![e])?;
         // A page that is closed with a key down lets it go. Another client,
         // such as `oj tell`, may leave and have its note sound on.
         if let Some(found) = self.clients.get_mut(&client).filter(|c| c.page) {
@@ -4027,73 +4076,14 @@ impl Service {
         let (node, name) = port
             .rsplit_once('.')
             .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
-        // The kind a node runs as: after a merge that does not compile, the
-        // patch may say another, and the input is the running node's.
-        let program = self.player.engine().program();
-        let running = |id: &str| {
-            let at = program.nodes.iter().position(|n| n == id)?;
-            let step = program.all_steps().find(|s| s.node as usize == at)?;
-            Some(program.kinds[step.kind as usize].clone())
+        let kind = self.played_kind(node).map_err(refuse)?;
+        let reached = crate::group::reached(&self.running, node, &kind, name, "trigger");
+        let trigger = oj_core::Event {
+            frame: 0,
+            data: [value.to_bits(), 0, 0],
         };
-        let kind = running(node)
-            .or_else(|| self.patch.node(node).map(|n| n.kind.clone()))
-            .ok_or_else(|| refuse(format!("there is no node '{node}'")))?;
-        // Each (node id, its kind, input name) the trigger reaches, followed
-        // into kinds made of a patch however deep.
-        let mut open = vec![(node.to_string(), kind, name.to_string())];
-        let mut reached = Vec::new();
-        while let Some((node, kind, name)) = open.pop() {
-            let spec = self
-                .running
-                .get(&kind)
-                .ok_or_else(|| refuse(format!("kind '{kind}' is not known")))?;
-            let input = spec
-                .ins
-                .iter()
-                .position(|p| p.name == name)
-                .ok_or_else(|| {
-                    let names: Vec<&str> = spec.ins.iter().map(|p| p.name.as_str()).collect();
-                    refuse(format!(
-                        "kind '{kind}' has no input '{name}' (it has: {})",
-                        names.join(", ")
-                    ))
-                })?;
-            let found = &spec.ins[input];
-            if found.flow != oj_core::Flow::Event || found.ty != "trigger" {
-                return Err(refuse(format!(
-                    "{node}.{name} is not a trigger input: only an event trigger input is fired"
-                )));
-            }
-            match &spec.patch {
-                Some(body) => {
-                    for inner in &found.inner {
-                        let Some(made) = body.node(&inner.node) else {
-                            continue;
-                        };
-                        let id = format!("{node}/{}", inner.node);
-                        open.push((id, made.kind.clone(), inner.port.clone()));
-                    }
-                }
-                // Inside a kind made of a patch, a node that runs as
-                // another kind than the patch says is not fired blind.
-                None if running(&node).is_some_and(|k| k != kind) => {
-                    return Err(refuse(format!(
-                        "{node} runs as another kind than the patch says: the patch does not compile since a merge"
-                    )));
-                }
-                None => reached.push((node, input)),
-            }
-        }
-        if reached.is_empty() {
-            return Err(refuse(format!("{port} leads to no node that runs")));
-        }
-        for (node, input) in reached {
-            if !self.player.fire(&node, input, value) {
-                return Err(refuse(format!(
-                    "{node} cannot take a trigger now: it is not on the audio clock, or it holds as many as it can until the next block"
-                )));
-            }
-        }
+        self.give_event(&reached.map_err(refuse)?, trigger)
+            .map_err(refuse)?;
         Ok(Vec::new())
     }
 
@@ -4503,7 +4493,6 @@ impl Service {
     /// A client left: the keys it holds down are let go now.
     fn let_go(&mut self, down: Vec<(String, u8, u8, u8)>) {
         let now = self.due(Instant::now());
-        let notes = &mut self.player.sandbox.notes;
         // A key-up with no row lets go of every row's key: once a key.
         let mut keys: Vec<(String, u8, u8)> = Vec::new();
         for (node, channel, key, _) in down {
@@ -4512,6 +4501,13 @@ impl Service {
             }
         }
         for (node, channel, key) in keys {
+            if let Ok(Takes::Inputs(reached)) = self.takes(&node) {
+                if let Some(up) = Play::Off(channel, key).key_event() {
+                    let _ = self.give_event(&reached, up);
+                }
+                continue;
+            }
+            let notes = &mut self.player.sandbox.notes;
             // A key that is to go down later, at a frame of its own, comes
             // up after that: a page that left leaves nothing sounding.
             let frame = notes

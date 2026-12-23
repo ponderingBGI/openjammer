@@ -2826,14 +2826,18 @@ fn a_served_patch_says_the_wave_and_the_notes_that_its_cables_carry() {
     assert!(oj(&["tell", &patch, "note keys on 60"]).ok);
     let heard = oj(&["tell", &patch, "watch keys.notes", "--listen", "0.3"]).out;
     assert!(
-        heard.lines().any(|line| line == "value keys.notes 1 60"),
+        heard
+            .lines()
+            .any(|line| line == "value keys.notes 1 60 +60:102"),
         "{heard}"
     );
     // An edit elsewhere lets go of no key.
     assert!(oj(&["tell", &patch, "node lfo ctl.lfo"]).ok);
     let heard = oj(&["tell", &patch, "watch keys.notes", "--listen", "0.3"]).out;
     assert!(
-        heard.lines().any(|line| line == "value keys.notes 1 60"),
+        heard
+            .lines()
+            .any(|line| line == "value keys.notes 1 60 +60:102"),
         "{heard}"
     );
 }

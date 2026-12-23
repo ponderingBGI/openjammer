@@ -145,6 +145,16 @@ describe('WebHub', () => {
         expect(ask('kinds')).toEqual(['kind {"id":"audio.out","dir":null,"in":[],"out":[],"shipped":true,"addon":"core"}', 'kind {"id":"x.y","dir":null,"in":[],"out":[],"shipped":true}', 'ok']);
     });
 
+    it('plays notes and fires triggers, in a tab that only reads too', () => {
+        const fake = engine({});
+        const hub = new WebHub(fake, 'w', () => SOUND);
+        const a = client(hub);
+        a.say('note kit on 36 0.9');
+        a.say('fire loop.record');
+        expect(fake.asked).toEqual(['note kit on 36 0.9', 'fire loop.record']);
+        expect(a.heard.slice(1)).toEqual(['ok', 'ok']);
+    });
+
     it('refuses what it does not do, with a reason, and asks the engine nothing', () => {
         const fake = engine({});
         const hub = new WebHub(fake, 'w', () => SOUND);

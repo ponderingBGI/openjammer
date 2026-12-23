@@ -1202,6 +1202,33 @@ impl Stage {
         self.timeline.audition(node, event)
     }
 
+    /// Give an event to each of these inputs, on the first frame of the next
+    /// block, beside whatever is wired there. Refused while nothing plays.
+    pub fn give_event(
+        &mut self,
+        reached: &[oj_group::InputAt],
+        event: oj_core::Event,
+    ) -> Result<(), String> {
+        let Some(going) = &mut self.going else {
+            return Err("the patch does not play yet: say `run` first".to_string());
+        };
+        for to in reached {
+            let at = going
+                .engine
+                .program()
+                .nodes
+                .iter()
+                .position(|n| *n == to.node);
+            if !at.is_some_and(|at| going.engine.give_event(at as u32, to.input, event)) {
+                return Err(format!(
+                    "{} cannot take this now: it is not on the audio clock, or it holds as many as it can until the next block",
+                    to.node
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Take the bytes of a `blob:` constant, which the caller checked
     /// against their hash. Inputs that name them hold them from the next
     /// node that runs on.
