@@ -1,0 +1,21 @@
+{
+  "manifest_version": "0.3",
+  "name": "openjammer",
+  "display_name": "Openjammer",
+  "version": "1.0.0",
+  "description": "Let Claude play along in the Openjammer that is open on your computer.",
+  "long_description": "Ask Claude for a sound, a change or a whole song part, and it appears on your canvas in Openjammer, in your browser or in the desktop app. You let it in once, and every change is one step of undo.",
+  "author": { "name": "Openjammer", "url": "https://openjammer.app" },
+  "repository": { "type": "git", "url": "https://github.com/ponderingBGI/openjammer.git" },
+  "homepage": "https://openjammer.app",
+  "icon": "icon.png",
+  "license": "AGPL-3.0-only",
+  "keywords": ["music", "synth", "node", "canvas"],
+  "server": {
+    "type": "node",
+    "entry_point": "openjammer-agent.mjs",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/openjammer-agent.mjs"] }
+  },
+  "tools_generated": true,
+  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=20" } }
+}

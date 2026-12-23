@@ -13,7 +13,8 @@ export interface SpringOptions {
     damping?: number;
     /** How close, in the value's own unit, counts as arrived. */
     rest?: number;
-    onFrame: (value: number) => void;
+    /** Draws it. A component, which has nothing to draw on yet, says it later (`drawnBy`). */
+    onFrame?: (value: number) => void;
     onRest?: (value: number) => void;
 }
 
@@ -57,13 +58,21 @@ export class Spring {
     private frame: number | null = null;
     private last = 0;
     private damping: number;
+    private response: number;
     private readonly options: SpringOptions;
+    private onFrame: (value: number) => void;
 
-    constructor(value: number, options: SpringOptions) {
+    constructor(value: number, options: SpringOptions = {}) {
         this.value = value;
         this.target = value;
         this.options = options;
+        this.onFrame = options.onFrame ?? (() => {});
         this.damping = options.damping ?? 1;
+        this.response = options.response ?? 0.4;
+    }
+
+    drawnBy(onFrame: (value: number) => void): void {
+        this.onFrame = onFrame;
     }
 
     get moving(): boolean {
@@ -76,9 +85,10 @@ export class Spring {
     }
 
     /** Head for `target` from here, keeping the speed it has or taking the hand's. */
-    to(target: number, { velocity, damping }: { velocity?: number; damping?: number } = {}): void {
+    to(target: number, { velocity, damping, response }: { velocity?: number; damping?: number; response?: number } = {}): void {
         this.target = target;
         this.damping = damping ?? this.options.damping ?? 1;
+        this.response = response ?? this.options.response ?? 0.4;
         if (velocity !== undefined) this.velocity = velocity;
         if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
             this.jump(target);
@@ -96,7 +106,7 @@ export class Spring {
         this.value = value;
         this.target = value;
         this.velocity = 0;
-        this.options.onFrame(value);
+        this.onFrame(value);
     }
 
     stop(): void {
@@ -107,19 +117,30 @@ export class Spring {
     private tick = (now: number): void => {
         const seconds = Math.min(0.064, Math.max(0, now - this.last) / 1000);
         this.last = now;
-        const [offset, velocity] = stepSpring(this.value - this.target, this.velocity, seconds, this.options.response ?? 0.4, this.damping);
+        const [offset, velocity] = stepSpring(this.value - this.target, this.velocity, seconds, this.response, this.damping);
         const rest = this.options.rest ?? 0.3;
         if (Math.abs(offset) < rest && Math.abs(velocity) < rest * 20) {
             this.frame = null;
             this.value = this.target;
             this.velocity = 0;
-            this.options.onFrame(this.value);
+            this.onFrame(this.value);
             this.options.onRest?.(this.value);
             return;
         }
         this.value = this.target + offset;
         this.velocity = velocity;
         this.frame = requestAnimationFrame(this.tick);
-        this.options.onFrame(this.value);
+        this.onFrame(this.value);
     };
+}
+
+/** Call `frame` with the seconds since the last one until it says it is done: for what swings or flows and heads nowhere. Returns how to stop it. */
+export function everyFrame(frame: (seconds: number) => boolean): () => void {
+    let last = performance.now();
+    let id = requestAnimationFrame(function next(now) {
+        const done = frame((now - last) / 1000);
+        last = now;
+        if (!done) id = requestAnimationFrame(next);
+    });
+    return () => cancelAnimationFrame(id);
 }

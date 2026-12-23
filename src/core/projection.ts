@@ -413,6 +413,21 @@ export const PICTURE_TAKES_ROW = 48;
 export const PHOTO_CARD = { width: 206, height: 241 } as const;
 
 /**
+ * How big the cards of the built-in faces are drawn. Their registry
+ * `dimensions` are the box their sockets are placed in, not this
+ * (`utils/spawnPlacement.ts`).
+ */
+const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> = {
+    add: { width: 176, height: 193 },
+    subtract: { width: 176, height: 193 },
+    multiplier: { width: 190, height: 216 },
+    pan: { width: 190, height: 228 },
+    width: { width: 190, height: 228 },
+    effect: { width: 226, height: 324 },
+    speaker: { width: 232, height: 262 },
+};
+
+/**
  * About how big a node of a kind is drawn: the size the page's own layout
  * uses, and the Picture card when it puts a photo beside itself. `id` is the
  * node, when it is in the patch (what is wired into it can add rows).
@@ -426,6 +441,8 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string): { width
         return { width: dims?.width ?? 160, height: (dims?.height ?? 100) + 24 * Math.max(kind.in.length, kind.out.length) };
     }
     if (face) {
+        const drawn = DRAWN_FACES[face.type];
+        if (drawn) return { ...drawn };
         const dims = getNodeDefinition(face.type).dimensions;
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
