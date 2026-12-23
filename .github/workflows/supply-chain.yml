@@ -14,7 +14,7 @@ name: Supply chain
 #
 # The new core (core/) is its own Cargo workspace with its own lockfile and its
 # own policy (core/deny.toml), so it gets its own pair of jobs below. They read
-# only core/, so they keep working once the old app's workspace is gone.
+# only core/. The root pair covers the desktop shell (src-tauri/).
 
 on:
   pull_request:
