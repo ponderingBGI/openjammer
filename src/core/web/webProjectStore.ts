@@ -61,4 +61,7 @@ export interface WebProjectState {
     sounding: boolean;
 }
 
+/** An example's file name as a person reads it: `loop-station` is `Loop station`. */
+export const exampleTitle = (id: string): string => id.slice(0, 1).toUpperCase() + id.slice(1).replaceAll('-', ' ');
+
 export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null, oldSong: false, examples: [], sounding: false }));

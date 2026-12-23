@@ -333,8 +333,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         .then(() => desk.collect(keeper.list().map((v) => v.patch + insidesText(v.own ?? '') + (v.song ?? ''))))
         .catch(() => undefined);
     // For a browser test: the page's audio and the engine's node, to listen to what it plays,
-    // and `saved`, to know that what the page shows is the engine's and on disk.
-    if (navigator.webdriver) (window as unknown as { __ojWebCore?: unknown }).__ojWebCore = { context, node, saved: () => savedForTest(ask, writer) };
+    // `saved`, to know that what the page shows is the engine's and on disk, and `from`, to open an example, one that nobody is offered too.
+    if (navigator.webdriver) (window as unknown as { __ojWebCore?: unknown }).__ojWebCore = { context, node, saved: () => savedForTest(ask, writer), from: (name: string) => useWebProject.getState().actions?.createFrom(name) };
     return {
         socket: portSocketFactory((port) => node.port.postMessage({ type: 'connect', port }, [port]), ended),
         word,
