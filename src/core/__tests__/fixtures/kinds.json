@@ -582,7 +582,13 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 3
+        "max": 3,
+        "choices": [
+          "low-pass",
+          "high-pass",
+          "band-pass",
+          "notch"
+        ]
       },
       {
         "name": "cutoff",
@@ -753,7 +759,8 @@
         "type": "number",
         "default": 1,
         "min": 1,
-        "max": 64
+        "max": 64,
+        "step": 1
       }
     ],
     "out": [
@@ -880,6 +887,11 @@
         ]
       },
       {
+        "name": "press",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
         "name": "record",
         "flow": "event",
         "type": "trigger"
@@ -946,7 +958,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "mute2",
@@ -954,7 +970,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "mute3",
@@ -962,7 +982,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "mute4",
@@ -970,7 +994,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "mute5",
@@ -978,7 +1006,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "mute6",
@@ -986,7 +1018,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "mute7",
@@ -994,7 +1030,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "mute8",
@@ -1002,7 +1042,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -1215,7 +1259,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -1409,7 +1457,8 @@
         "default": 2,
         "min": 0,
         "max": 24,
-        "unit": "semitones"
+        "unit": "semitones",
+        "step": 1
       },
       {
         "name": "sustain",
@@ -1417,7 +1466,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "attack",
@@ -1488,7 +1541,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "seconds",
@@ -1513,6 +1570,10 @@
         "flow": "value",
         "type": "number",
         "default": 0,
+        "choices": [
+          "off",
+          "on"
+        ],
         "fail": "hold"
       },
       {
@@ -1646,7 +1707,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "zone2",
@@ -1660,7 +1722,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "zone3",
@@ -1674,7 +1737,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "zone4",
@@ -1688,7 +1752,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "zone5",
@@ -1702,7 +1767,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "zone6",
@@ -1716,7 +1782,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "zone7",
@@ -1730,7 +1797,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "zone8",
@@ -1744,7 +1812,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "loop",
@@ -1752,7 +1821,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "loop_start",
@@ -1811,7 +1884,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "bend",
@@ -1828,7 +1905,8 @@
         "default": 2,
         "min": 0,
         "max": 24,
-        "unit": "semitones"
+        "unit": "semitones",
+        "step": 1
       },
       {
         "name": "transpose",
@@ -1837,7 +1915,8 @@
         "default": 0,
         "min": -48,
         "max": 48,
-        "unit": "semitones"
+        "unit": "semitones",
+        "step": 1
       },
       {
         "name": "level",
@@ -1954,7 +2033,8 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 128
+        "max": 128,
+        "step": 1
       },
       {
         "name": "preset",
@@ -1962,7 +2042,8 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "pedal",
@@ -1970,7 +2051,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "bend",
@@ -1987,7 +2072,8 @@
         "default": 2,
         "min": 0,
         "max": 24,
-        "unit": "semitones"
+        "unit": "semitones",
+        "step": 1
       },
       {
         "name": "transpose",
@@ -1996,7 +2082,8 @@
         "default": 0,
         "min": -48,
         "max": 48,
-        "unit": "semitones"
+        "unit": "semitones",
+        "step": 1
       },
       {
         "name": "level",
@@ -2039,7 +2126,8 @@
         "default": 0,
         "min": -48,
         "max": 48,
-        "unit": "semitones"
+        "unit": "semitones",
+        "step": 1
       },
       {
         "name": "damping",
@@ -2073,7 +2161,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "level",
@@ -2386,7 +2478,25 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 15
+        "max": 15,
+        "choices": [
+          "synth_keys",
+          "piano",
+          "electric_piano",
+          "organ",
+          "mallet",
+          "bell",
+          "pluck",
+          "bass",
+          "strings",
+          "brass",
+          "reed",
+          "flute",
+          "lead",
+          "pad",
+          "percussion",
+          "world"
+        ]
       },
       {
         "name": "transpose",
@@ -2395,7 +2505,8 @@
         "default": 0,
         "min": -48,
         "max": 48,
-        "unit": "semitones"
+        "unit": "semitones",
+        "step": 1
       },
       {
         "name": "attack",
@@ -2438,7 +2549,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "bend",
@@ -2455,7 +2570,8 @@
         "default": 2,
         "min": 0,
         "max": 24,
-        "unit": "semitones"
+        "unit": "semitones",
+        "step": 1
       },
       {
         "name": "level",
@@ -2753,7 +2869,13 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 3
+        "max": 3,
+        "choices": [
+          "sine",
+          "rise",
+          "fall",
+          "pulse"
+        ]
       },
       {
         "name": "position",
@@ -3040,7 +3162,8 @@
         "type": "number",
         "default": 4,
         "min": 1,
-        "max": 64
+        "max": 64,
+        "step": 1
       },
       {
         "name": "unit",
@@ -3048,7 +3171,8 @@
         "type": "number",
         "default": 4,
         "min": 1,
-        "max": 64
+        "max": 64,
+        "step": 1
       },
       {
         "name": "count_in",
@@ -3057,7 +3181,8 @@
         "default": 0,
         "min": 0,
         "max": 16,
-        "unit": "bars"
+        "unit": "bars",
+        "step": 1
       },
       {
         "name": "loop",
@@ -3065,7 +3190,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "loop_from",
@@ -3091,7 +3220,11 @@
         "type": "number",
         "default": 1,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "map",
@@ -3124,6 +3257,10 @@
         "flow": "value",
         "type": "number",
         "default": 0,
+        "choices": [
+          "off",
+          "on"
+        ],
         "fail": "hold"
       },
       {
@@ -3131,6 +3268,10 @@
         "flow": "value",
         "type": "number",
         "default": 0,
+        "choices": [
+          "off",
+          "on"
+        ],
         "fail": "hold"
       },
       {
@@ -3205,7 +3346,8 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 16
+        "max": 16,
+        "step": 1
       },
       {
         "name": "cc",
@@ -3213,7 +3355,8 @@
         "type": "number",
         "default": 74,
         "min": 0,
-        "max": 127
+        "max": 127,
+        "step": 1
       }
     ],
     "out": [
@@ -3282,7 +3425,8 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 64
+        "max": 64,
+        "step": 1
       },
       {
         "name": "channel",
@@ -3290,7 +3434,8 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 16
+        "max": 16,
+        "step": 1
       },
       {
         "name": "cc",
@@ -3298,7 +3443,8 @@
         "type": "number",
         "default": 74,
         "min": 0,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "name",
@@ -3712,7 +3858,13 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 3
+        "max": 3,
+        "choices": [
+          "up",
+          "down",
+          "up_and_down",
+          "as_played"
+        ]
       },
       {
         "name": "octaves",
@@ -3720,7 +3872,8 @@
         "type": "number",
         "default": 1,
         "min": 1,
-        "max": 4
+        "max": 4,
+        "step": 1
       },
       {
         "name": "gate",
@@ -3736,7 +3889,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "position",
@@ -3783,7 +3940,21 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 11
+        "max": 11,
+        "choices": [
+          "C",
+          "C_sharp",
+          "D",
+          "E_flat",
+          "E",
+          "F",
+          "F_sharp",
+          "G",
+          "A_flat",
+          "A",
+          "B_flat",
+          "B"
+        ]
       },
       {
         "name": "scale",
@@ -3791,7 +3962,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "major",
+          "minor"
+        ]
       },
       {
         "name": "size",
@@ -3799,7 +3974,12 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 2
+        "max": 2,
+        "choices": [
+          "triad",
+          "seventh",
+          "ninth"
+        ]
       }
     ],
     "out": [
@@ -3909,7 +4089,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -3939,7 +4123,8 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "high",
@@ -3947,7 +4132,8 @@
         "type": "number",
         "default": 127,
         "min": 0,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "transpose",
@@ -3956,7 +4142,8 @@
         "default": 0,
         "min": -48,
         "max": 48,
-        "unit": "semitones"
+        "unit": "semitones",
+        "step": 1
       }
     ],
     "out": [
@@ -3997,7 +4184,8 @@
         "default": 0,
         "min": -48,
         "max": 48,
-        "unit": "semitones"
+        "unit": "semitones",
+        "step": 1
       }
     ],
     "out": [
@@ -4026,7 +4214,8 @@
         "type": "number",
         "default": 60,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "s2",
@@ -4034,7 +4223,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "s3",
@@ -4042,7 +4232,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "s4",
@@ -4050,7 +4241,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "s5",
@@ -4058,7 +4250,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "s6",
@@ -4066,7 +4259,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "s7",
@@ -4074,7 +4268,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "s8",
@@ -4082,7 +4277,8 @@
         "type": "number",
         "default": -1,
         "min": -1,
-        "max": 127
+        "max": 127,
+        "step": 1
       },
       {
         "name": "length",
@@ -4090,7 +4286,8 @@
         "type": "number",
         "default": 8,
         "min": 1,
-        "max": 8
+        "max": 8,
+        "step": 1
       },
       {
         "name": "velocity",
@@ -4099,6 +4296,42 @@
         "default": 0.8,
         "min": 0,
         "max": 1
+      },
+      {
+        "name": "beats",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 4,
+        "unit": "beats"
+      },
+      {
+        "name": "playing",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "from": "ctl.transport.playing"
+      },
+      {
+        "name": "position",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "unit": "beats",
+        "from": "ctl.transport.position"
+      },
+      {
+        "name": "bpm",
+        "flow": "value",
+        "type": "number",
+        "default": 120,
+        "min": 10,
+        "max": 999,
+        "unit": "BPM",
+        "from": "ctl.transport.bpm"
       }
     ],
     "out": [
@@ -4107,6 +4340,13 @@
         "flow": "event",
         "type": "note",
         "fail": "zero"
+      },
+      {
+        "name": "at",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
       }
     ],
     "shipped": true
@@ -4219,7 +4459,12 @@
         "name": "shape",
         "flow": "value",
         "type": "text",
-        "default": "square"
+        "default": "square",
+        "choices": [
+          "square",
+          "wide",
+          "tall"
+        ]
       },
       {
         "name": "take",
@@ -4227,7 +4472,8 @@
         "type": "number",
         "default": 1,
         "min": 0,
-        "max": 16777215
+        "max": 16777215,
+        "step": 1
       },
       {
         "name": "model",
@@ -4392,7 +4638,12 @@
         "name": "shape",
         "flow": "value",
         "type": "text",
-        "default": "square"
+        "default": "square",
+        "choices": [
+          "square",
+          "wide",
+          "tall"
+        ]
       },
       {
         "name": "take",
@@ -4400,7 +4651,8 @@
         "type": "number",
         "default": 1,
         "min": 0,
-        "max": 16777215
+        "max": 16777215,
+        "step": 1
       },
       {
         "name": "model",
@@ -4520,7 +4772,12 @@
         "name": "shape",
         "flow": "value",
         "type": "text",
-        "default": "square"
+        "default": "square",
+        "choices": [
+          "square",
+          "wide",
+          "tall"
+        ]
       },
       {
         "name": "take",
@@ -4528,7 +4785,8 @@
         "type": "number",
         "default": 1,
         "min": 0,
-        "max": 16777215
+        "max": 16777215,
+        "step": 1
       },
       {
         "name": "negative",
@@ -4548,7 +4806,8 @@
         "type": "number",
         "default": 20,
         "min": 1,
-        "max": 150
+        "max": 150,
+        "step": 1
       },
       {
         "name": "cfg",
@@ -4594,7 +4853,8 @@
         "default": 512,
         "min": 64,
         "max": 4096,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       },
       {
         "name": "width",
@@ -4603,7 +4863,8 @@
         "default": 0,
         "min": 0,
         "max": 4096,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       },
       {
         "name": "height",
@@ -4612,7 +4873,8 @@
         "default": 0,
         "min": 0,
         "max": 4096,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       },
       {
         "name": "seed",
@@ -4620,7 +4882,8 @@
         "type": "number",
         "default": 1,
         "min": 0,
-        "max": 16777215
+        "max": 16777215,
+        "step": 1
       }
     ],
     "out": [
@@ -4760,7 +5023,8 @@
         "default": 64,
         "min": 1,
         "max": 4096,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       },
       {
         "name": "height",
@@ -4769,7 +5033,8 @@
         "default": 64,
         "min": 1,
         "max": 4096,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       },
       {
         "name": "blend",
@@ -4844,7 +5109,12 @@
         "name": "shape",
         "flow": "value",
         "type": "text",
-        "default": "square"
+        "default": "square",
+        "choices": [
+          "square",
+          "wide",
+          "tall"
+        ]
       },
       {
         "name": "take",
@@ -4852,7 +5122,8 @@
         "type": "number",
         "default": 1,
         "min": 0,
-        "max": 16777215
+        "max": 16777215,
+        "step": 1
       },
       {
         "name": "model",
@@ -4882,7 +5153,8 @@
         "default": 0,
         "min": 0,
         "max": 4096,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       },
       {
         "name": "height",
@@ -4891,7 +5163,8 @@
         "default": 0,
         "min": 0,
         "max": 4096,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       }
     ],
     "out": [
@@ -5037,7 +5310,8 @@
         "type": "number",
         "default": 1,
         "min": 1,
-        "max": 6
+        "max": 6,
+        "step": 1
       },
       {
         "name": "fade",
@@ -5074,7 +5348,8 @@
         "type": "number",
         "default": 1,
         "min": 0,
-        "max": 9999
+        "max": 9999,
+        "step": 1
       },
       {
         "name": "width",
@@ -5083,7 +5358,8 @@
         "default": 256,
         "min": 1,
         "max": 4096,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       },
       {
         "name": "height",
@@ -5092,7 +5368,8 @@
         "default": 256,
         "min": 1,
         "max": 4096,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       },
       {
         "name": "size",
@@ -5223,7 +5500,8 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 12
+        "max": 12,
+        "step": 1
       },
       {
         "name": "turn",
@@ -5246,7 +5524,8 @@
         "default": 640,
         "min": 16,
         "max": 2048,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       },
       {
         "name": "height",
@@ -5255,7 +5534,8 @@
         "default": 360,
         "min": 16,
         "max": 2048,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       }
     ],
     "out": [
@@ -5361,7 +5641,8 @@
         "default": 640,
         "min": 16,
         "max": 2048,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       },
       {
         "name": "height",
@@ -5370,7 +5651,8 @@
         "default": 360,
         "min": 16,
         "max": 2048,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       }
     ],
     "out": [
@@ -5504,7 +5786,8 @@
         "type": "number",
         "default": 2,
         "min": 0,
-        "max": 6
+        "max": 6,
+        "step": 1
       }
     ],
     "out": [
@@ -5539,7 +5822,11 @@
         "type": "number",
         "default": 0,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "sound",
@@ -5556,7 +5843,11 @@
         "type": "number",
         "default": 1,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       }
     ],
     "out": [
@@ -5571,6 +5862,10 @@
         "flow": "value",
         "type": "number",
         "default": 0,
+        "choices": [
+          "off",
+          "on"
+        ],
         "fail": "hold"
       },
       {
@@ -5613,6 +5908,10 @@
         "flow": "value",
         "type": "number",
         "default": 0,
+        "choices": [
+          "off",
+          "on"
+        ],
         "fail": "hold"
       },
       {
@@ -5641,7 +5940,11 @@
         "type": "number",
         "default": 1,
         "min": 0,
-        "max": 1
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
       },
       {
         "name": "side",
@@ -5650,7 +5953,8 @@
         "default": 1280,
         "min": 16,
         "max": 4096,
-        "unit": "px"
+        "unit": "px",
+        "step": 1
       }
     ],
     "out": [

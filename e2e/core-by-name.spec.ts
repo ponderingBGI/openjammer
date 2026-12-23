@@ -80,7 +80,7 @@ test('chords go before the instrument by their name, and when they go the cable 
     await expect(chord).toBeVisible();
     await page.waitForTimeout(600);
     await page.screenshot({ path: test.info().outputPath('chords.png') });
-    await expect(chord.getByRole('slider', { name: 'scale' })).toHaveAttribute('aria-valuetext', 'major');
+    await expect(chord.getByRole('tab', { name: 'Major' })).toHaveAttribute('aria-selected', 'true');
 
     await page.keyboard.press('Delete');
     await expect(chord).toHaveCount(0);

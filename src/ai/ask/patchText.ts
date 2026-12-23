@@ -17,7 +17,6 @@ import type { Position } from '../../engine/types';
 import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize, type CoreModel } from '../../core/projection';
 import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
-import { CHOICES } from '../../core/liveFaces';
 import { restSockets } from '../../core/restSockets';
 import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
@@ -50,7 +49,7 @@ const REMARKS: Record<string, string> = {
     'audio.compressor': 'makes up for the loudness it takes by itself, so put no gain behind it',
     'audio.tuner': 'only listens: wire the sound to tune into it beside where it goes already, and nothing out of it is needed',
     'note.sing': 'turns a hummed, sung or whistled melody into notes: wire audio.in into it and its notes into an instrument',
-    'ctl.cycle': 'keeps time with the song by itself: for a wobble, a swell or a duck on every beat wire its value to the number and set low and high to what that number should reach',
+    'ctl.cycle': 'keeps time with the song by itself: for a wobble, a swell or a duck on every beat wire its value to the number and set low and high to what that number should reach; sine is lowest on the beat',
     'text.lyrics': 'hands on the line that is sung now, in time with the song by itself: write lyrics="[1] first line\\n[3] second line" with the bar each starts in ([3.2] is its second beat, [0:12.5] a time in a recording), and wire line to the text of a picture.text',
     'picture.out': 'the screen: shows a picture to the person, here on the canvas',
     'video.out': 'hands a picture on to other programs, such as OBS or Resolume; to show one here use picture.out',
@@ -59,7 +58,7 @@ const REMARKS: Record<string, string> = {
 
 /** How to read a line of {@link printKinds}. */
 export const KINDS_LEGEND =
-    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value, a colour as #2a7bff. A wire joins an output and an input that carry the same; a number output can go to any number input. A sound wired into a number moves it by how loud the sound is, from what it is set to up to its most, notes wired into a colour give it another for each chord, and notes wired into a number set it by how high the key is, or, where it chooses among a few, by the white key: C the first, D the second. Notes wired into a trigger press it with each that begins, and a number does when it rises past 0.5: `keys.sustain` is the pedal, a `note.range` with one key is that key.';
+    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 synth keys, 1 piano]` a number that chooses, `name=0[0 off, 1 on]` a switch, `name=1[1..4 whole]` one that counts, `name:text` another value, a colour as #2a7bff. A wire joins an output and an input that carry the same; a number output can go to any number input. A sound wired into a number moves it by how loud the sound is, from what it is set to up to its most, notes wired into a colour give it another for each chord, and notes wired into a number set it by how high the key is, or, where it chooses among a few, by the white key: C the first, D the second. Notes wired into a trigger press it with each that begins, and a number does when it rises past 0.5: `keys.sustain` is the pedal, a `note.range` with one key is that key.';
 
 /** The first of a long list: a choice of models can have hundreds. */
 const few = (words: readonly string[]) => words.slice(0, 8).join(', ') + (words.length > 8 ? `, and ${words.length - 8} more` : '');
@@ -72,16 +71,16 @@ function workflowNotes({ comfyui }: Kind): string[] {
 }
 
 /** One port in a few characters: `audio~` a stream, `notes!note` events, `cutoff=1000[20..20000 Hz]` a number, `words:text` any other value. */
-function printPort({ id: kind, comfyui }: Kind, port: KindPort): string {
+function printPort({ comfyui }: Kind, port: KindPort): string {
     if (port.flow === 'stream') return `${port.name}~${port.type === 'audio' ? '' : port.type}`;
     if (port.flow === 'event') return `${port.name}!${port.type}`;
-    const words = comfyui?.choices?.[port.name];
+    const words = comfyui?.choices?.[port.name] ?? (port.type === 'text' ? port.choices : undefined);
     if (words?.length) return `${port.name}:${port.type}[one of ${few(words)}]`;
     if (port.type !== 'number') return `${port.name}:${port.type}`;
     const start = typeof port.default === 'number' ? `=${formatNumber(port.default)}` : '';
-    const choices = CHOICES[`${kind}.${port.name}`];
-    if (choices) return `${port.name}${start}[${choices.map((name, i) => `${i} ${name}`).join(', ')}]`;
-    const range = port.min !== undefined || port.max !== undefined ? `[${port.min ?? ''}..${port.max ?? ''}${port.unit ? ` ${port.unit}` : ''}]` : port.unit ? `[${port.unit}]` : '';
+    if (port.choices) return `${port.name}${start}[${port.choices.map((name, i) => `${i} ${name.replaceAll('_', ' ')}`).join(', ')}]`;
+    const whole = port.step === 1 ? ' whole' : '';
+    const range = port.min !== undefined || port.max !== undefined ? `[${port.min ?? ''}..${port.max ?? ''}${whole}${port.unit ? ` ${port.unit}` : ''}]` : port.unit ? `[${port.unit}]` : '';
     return `${port.name}${start}${range}`;
 }
 

@@ -32,7 +32,8 @@ for (const [width, height] of [[1440, 900], [1280, 720]] as const) {
             await expect(socket(page, 'synth', port)).toHaveCount(1);
             await expect(socket(page, 'synth', port)).toBeVisible();
         }
-        await expect(card(page, 'synth').getByRole('slider')).toHaveCount(6);
+        await expect(card(page, 'synth').getByRole('slider')).toHaveCount(5);
+        await expect(card(page, 'synth').getByRole('checkbox', { name: 'Sustain' })).toHaveCount(1);
     });
 }
 

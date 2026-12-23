@@ -1,6 +1,6 @@
 kind note.chord
 in  notes event note
-in  key   value default=0 min=0 max=11
-in  scale value default=0 min=0 max=1
-in  size  value default=0 min=0 max=2
+in  key   value default=0 min=0 max=11 choices=C,C_sharp,D,E_flat,E,F,F_sharp,G,A_flat,A,B_flat,B
+in  scale value default=0 min=0 max=1 choices=major,minor
+in  size  value default=0 min=0 max=2 choices=triad,seventh,ninth
 out notes event note

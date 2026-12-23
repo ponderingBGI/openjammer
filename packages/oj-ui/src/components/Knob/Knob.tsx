@@ -31,8 +31,6 @@ export interface KnobProps
     label: string;
     /** Formats the value for the readout under the label. Mono-Means-Exact. */
     format?: (v: number) => string;
-    /** Its value is a word that says more than its name does ("C", "minor"): it stands under the dial at rest too. */
-    says?: boolean;
     /** Live, per-frame while dragging — feeds the optimistic graph edit. */
     onChange: (v: number) => void;
     /** Fired once when the gesture ends — the undo boundary. */
@@ -92,7 +90,6 @@ export function Knob({
     log = false,
     label,
     format,
-    says = false,
     onChange,
     onCommit,
     dragRange = 150,
@@ -331,7 +328,7 @@ export function Knob({
         jumpTo(defaultValue, false);
     };
 
-    const classes = ['oj-knob-wrap', disabled && 'is-disabled', driven && 'is-driven', className, says && 'is-said']
+    const classes = ['oj-knob-wrap', disabled && 'is-disabled', driven && 'is-driven', className]
         .filter(Boolean)
         .join(' ');
 

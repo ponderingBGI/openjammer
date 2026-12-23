@@ -86,8 +86,8 @@
     grid-area: 1 / 1;
     transition: opacity var(--motion-fast);
 }
-.oj-knob-wrap:not(.is-said, :hover, :has(:focus-visible, .is-dragging)) .oj-knob__value,
-.oj-knob-wrap:is(.is-said, :hover, :has(:focus-visible, .is-dragging)) .oj-knob__label { opacity: 0; }
+.oj-knob-wrap:not(:hover, :has(:focus-visible, .is-dragging)) .oj-knob__value,
+.oj-knob-wrap:is(:hover, :has(:focus-visible, .is-dragging)) .oj-knob__label { opacity: 0; }
 
 /* Label + readout — micro mono, the exact-value voice. */
 .oj-knob__label,
@@ -100,6 +100,7 @@
 }
 
 .oj-knob__label {
+    white-space: nowrap;
     color: var(--text-muted);
     letter-spacing: var(--tracking-micro);
     text-transform: uppercase;

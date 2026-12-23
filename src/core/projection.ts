@@ -19,7 +19,7 @@
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
-import { CHOICES, VOICE_FAMILIES, folded, liveFaceOf, panelDraws, panelShows, voiceFamilyOf } from './liveFaces';
+import { VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
@@ -29,7 +29,8 @@ import { KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE } from '../components/params/par
 import type { ParamDecl } from '../engine/manifest';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
-import { formatNumber, parseConst, portWords, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
+import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
+import { isKey, leastWord, portWords } from './portWords';
 import { backstage, isSoundTrack, stripsAfter, throughCables, trackHearing, TRACK_KIND } from './backstage';
 import { jointsOf, tidyLines, wireLines } from './joins';
 import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
@@ -37,7 +38,7 @@ import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
 /** Which inputs a wire feeds, and from where, for every node at once: one pass over the wires. */
-function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
+export function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
     const all = new Map<string, Record<string, string>>();
     for (const [to, from] of model.patch.wires) {
         const [node, port] = splitRef(to);
@@ -120,27 +121,18 @@ export function connectionTypeOf(port: KindPort | undefined): ConnectionType {
     return port.flow === 'stream' ? 'audio' : 'control';
 }
 
-const title = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
-/** An output's name on its socket: a `keys.in`'s `row1` is "Row 1", as the old keyboard's was. */
-const outputTitle = (name: string) => title(name.replace(/^row(\d)$/, 'row $1'));
 
 /** Whether an input holds a number a face can turn. */
 export function isNumberInput(port: KindPort): boolean {
     return port.flow === 'value' && port.type === 'number';
 }
 
+/** Whether a face draws a number as a dial: it has two ends, and is no choice. */
+export const isDial = (port: KindPort): boolean => isNumberInput(port) && !port.choices && port.min !== undefined && port.max !== undefined;
+
 /** The trigger inputs a face offers a button for: event triggers that follow nothing. */
 export function triggerInputs(kind: Kind): KindPort[] {
     return kind.in.filter((port) => port.flow === 'event' && port.type === 'trigger' && !port.from);
-}
-
-/**
- * The number a face's button fires into a trigger input: 1, as the engine
- * gives when none is said, except where the number is a place. A transport's
- * `seek` goes to the beat it carries, so its button goes to the start.
- */
-export function triggerValue(kind: string, port: string): number | undefined {
-    return kind === 'ctl.transport' && port === 'seek' ? 0 : undefined;
 }
 
 /**
@@ -182,7 +174,7 @@ function portsOf(model: CoreModel, id: string): PortDefinition[] {
         // The timeline keeps a track's time, and its header arms it and sets its mix.
         if (kind.id === TRACK_KIND && isSoundTrack(model.patch, id)) {
             return kind.out.filter(({ name }) => name === 'audio' || (name === 'start' || name === 'stop' || name === 'recording') && readsOutput(model, `${id}.${name}`))
-                .map((port): PortDefinition => ({ id: port.name, name: outputTitle(port.name), type: connectionTypeOf(port), direction: 'output' }));
+                .map((port): PortDefinition => ({ id: port.name, name: portWords(port.name), type: connectionTypeOf(port), direction: 'output' }));
         }
         const outputs = kind.out
             // The Picture card shows a job's busy and progress as its wash and pill: their sockets only once read.
@@ -190,9 +182,9 @@ function portsOf(model: CoreModel, id: string): PortDefinition[] {
         return [
             ...kind.in.map((port): PortDefinition => {
                 const follows = followedOutput(model, id, port);
-                return { id: port.name, name: title(port.name), type: connectionTypeOf(port), direction: 'input', ...(follows ? { follows } : {}) };
+                return { id: port.name, name: portWords(port.name), type: connectionTypeOf(port), direction: 'input', ...(follows ? { follows } : {}) };
             }),
-            ...outputs.map((port): PortDefinition => ({ id: outputSocketId(port.name, inputs), name: outputTitle(port.name), type: connectionTypeOf(port), direction: 'output' })),
+            ...outputs.map((port): PortDefinition => ({ id: outputSocketId(port.name, inputs), name: portWords(port.name), type: connectionTypeOf(port), direction: 'output' })),
         ];
     }
     const ins = new Set<string>();
@@ -202,8 +194,8 @@ function portsOf(model: CoreModel, id: string): PortDefinition[] {
         if (splitRef(from)[0] === id) outs.add(splitRef(from)[1]);
     }
     return [
-        ...[...ins].map((name): PortDefinition => ({ id: name, name: title(name), type: 'universal', direction: 'input' })),
-        ...[...outs].map((name): PortDefinition => ({ id: outputSocketId(name, ins), name: title(name), type: 'universal', direction: 'output' })),
+        ...[...ins].map((name): PortDefinition => ({ id: name, name: portWords(name), type: 'universal', direction: 'input' })),
+        ...[...outs].map((name): PortDefinition => ({ id: outputSocketId(name, ins), name: portWords(name), type: 'universal', direction: 'output' })),
     ];
 }
 
@@ -243,8 +235,20 @@ export function kindParams(kind: Kind): ParamDecl[] {
         const fallback = typeof port.default === 'number' ? port.default : 0;
         const min = port.min ?? (port.max !== undefined ? Math.min(port.max - OPEN_RANGE, fallback) : -OPEN_RANGE);
         const max = port.max ?? Math.max(OPEN_RANGE, fallback, min + 1);
+        const least = leastWord(kind.id, port.name);
+        // From nothing to all of it, with no unit, is a part of a whole. A plugin says its own numbers its own way.
+        const reads = isKey(kind.id, port.name) ? 'key' as const : !kind.plugin && !port.unit && !port.step && !port.choices && port.min === 0 && port.max === 1 ? 'percent' as const : undefined;
         // `valueText` is a plugin's own fixed text, not a format; the unit is shown after the number.
-        return { id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)), ...(port.unit ? { suffix: port.unit } : {}), ...(CHOICES[`${kind.id}.${port.name}`] ? { choices: CHOICES[`${kind.id}.${port.name}`] } : {}), ...(kind.comfyui ? { shownAs: portWords(port.name) } : {}) };
+        return {
+            id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)),
+            ...(kind.plugin ? {} : { shownAs: portWords(port.name) }),
+            ...(port.unit ? { suffix: port.unit } : {}),
+            ...(port.step ? { step: port.step } : {}),
+            ...(port.choices ? { choices: port.choices } : {}),
+            ...(least ? { least } : {}),
+            ...(reads ? { reads } : {}),
+            ...(isDial(port) || port.choices ? {} : { open: true }),
+        };
     });
 }
 
@@ -266,19 +270,45 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
     return 'utility';
 }
 
-/** Names for kinds whose last word alone says too little (`in`, `out`). */
+/**
+ * The one name of each kind whose last word alone says too little, or says
+ * what another kind is called: the field offers it and its card has it.
+ */
 const KIND_NAMES: Readonly<Record<string, string>> = {
-    'audio.in': 'Sound in',
+    'audio.in': 'Microphone',
     'audio.out': 'Speaker',
-    'keys.in': 'Keys',
+    'audio.voice': 'Synth keys',
     'audio.poly': 'Synth',
-    'colour.hsv': 'HSV',
-    'ctl.lfo': 'LFO',
+    'audio.string': 'Guitar',
+    'audio.soundfont': 'SoundFont',
+    'audio.multiply': 'Ring mod',
+    'audio.subtract': 'Subtract sound',
+    'keys.in': 'Keys',
     'midi.in': 'MIDI in',
-    'picture.out': 'Picture out',
+    'note.range': 'Key range',
+    'ctl.lfo': 'LFO',
+    'ctl.scale': 'Number range',
+    'colour.hsv': 'HSV',
+    'colour.mix': 'Mix colours',
+    'colour.split': 'Split colour',
+    'text.join': 'Join text',
+    'text.number': 'Number as text',
+    'picture.average': 'Picture colour',
+    'picture.blend': 'Blend pictures',
+    'picture.crop': 'Crop picture',
     'picture.file': 'Photo',
+    'picture.fill': 'Plain picture',
+    'picture.mask': 'Picture mask',
+    'picture.out': 'Picture out',
+    'picture.pick': 'Switch pictures',
+    'picture.resize': 'Resize picture',
+    'picture.same': 'Compare pictures',
+    'picture.sheet': 'Picture sheet',
     'video.in': 'Video in',
     'video.out': 'Video out',
+    'dataset.add': 'Data set: add',
+    'dataset.sheet': 'Data set: sheet',
+    'lora.read': 'LoRA file',
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
@@ -288,7 +318,7 @@ function kindLabel(kind: string): string {
     // A group the group command made: `group.3` -> `Group 3`.
     if (/^group\.\d+$/.test(kind)) return `Group ${kind.slice('group.'.length)}`;
     const last = kind.split('.').pop() ?? kind;
-    return title(last);
+    return portWords(last);
 }
 
 /** The name a person reads for a kind: a plugin's own name, else {@link kindLabel}. */
@@ -378,7 +408,8 @@ export function paramsHeight(count: number): number {
 /** The height of the live outputs list under a face (`CoreOutputs`). */
 function outputsHeight(kind: Kind | undefined): number {
     // What a live panel shows itself has no readout (`PANEL_OUTPUTS`).
-    const shown = (kind?.out.filter((port) => port.flow === 'value' && !panelShows(kind.id, port.name)).length ?? 0) - (kind ? hiddenOutputCount(kind) : 0);
+    const mapped = kind?.id === 'midi.in' ? hiddenOutputCount(kind) : 0;
+    const shown = (kind?.out.filter((port) => port.flow === 'value' && !panelShows(kind.id, port.name) && !(kind.clock === 'job' && JOB_OUTPUTS.has(port.name))).length ?? 0) - mapped;
     // A picture output is a thumbnail, about 64 px tall (`CoreOutputs`).
     const pictures = kind?.out.filter((port) => port.flow === 'value' && port.type === 'picture').length ?? 0;
     return shown ? 14 + 22 * shown + 48 * pictures : 0;
@@ -399,9 +430,9 @@ function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
     const more = params ? kind.in.filter((port) => isPluginParam(port) && !params.has(port.name)).length : 0;
     const sockets = kind.in.length - more - drawn.size - hiddenInputCount(kind.id, wired, kind);
     const face = kind.in.filter((port) => onGenericFace(kind, port, params));
-    const dials = (inFold: boolean) => paramsHeight(face.filter((port) => isNumberInput(port) && folded(kind.id, port.name) === inFold).length);
+    const dials = (inFold: boolean) => paramsHeight(face.filter((port) => isDial(port) && folded(kind.id, port.name) === inFold).length);
     const triggers = face.filter((port) => port.flow === 'event').length;
-    const rows = face.filter((port) => !isNumberInput(port)).length - triggers;
+    const rows = face.filter((port) => !isDial(port)).length - triggers;
     // Trigger buttons wrap, about three to a row of a 200 px card.
     return 40 + 32 * Math.max(1, sockets, kind.out.length - hiddenOutputCount(kind)) + dials(false) + dials(true) + 36 * rows + 32 * Math.ceil(triggers / 3) + outputsHeight(kind) + 24;
 }
@@ -450,7 +481,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'note.steps': 545, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, 'text.lyrics': 379 };
+const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, 'text.lyrics': 379 };
 /** The cards that are wider than their dials, for the words on them. */
 const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277 };
 
@@ -475,7 +506,7 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
     if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
     // Up to six dials of a card at rest stand in one row, those it keeps folded left out; a plugin's are those its face shows.
     const face = kind?.plugin && pluginFaceParams(kind, shown?.in ?? [], {});
-    const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter((port) => (face ? face.has(port.name) : isNumberInput(port) && !panelDraws(kindId, port.name)));
+    const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter((port) => (face ? face.has(port.name) : isDial(port) && onGenericFace(kind!, port)));
     const out = numbers.filter((port) => !folded(kindId, port.name)).length;
     const dials = out + numbers.filter((port) => folded(kindId, port.name) && shown?.in.has(port.name)).length;
     const drawn = kind && shown ? faceInputs(kind) : new Set<string>();
@@ -533,7 +564,7 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
     if (kindId === 'picture.file') return { ...PHOTO_CARD };
     const live = liveFaceOf(kind, kindId);
     // The dial panel lays its dials in rows of three, about 78 px each; four stand in one row.
-    const dials = kind?.plugin ? pluginFaceParams(kind, [], {}).size : kind ? kind.in.filter(isNumberInput).length : 0;
+    const dials = kind?.plugin ? pluginFaceParams(kind, [], {}).size : kind ? kind.in.filter((port) => isDial(port) && !isSocketOnly(kindId, port.name)).length : 0;
     // A plugin's few stand in one row.
     const row = kind?.plugin && dials <= KNOBS_IN_A_ROW ? dials : Math.min(3, dials);
     return {
@@ -662,9 +693,11 @@ function projectNode(
     };
     if (pluginId) projected.pluginId = pluginId;
     const given = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id);
-    // A voice nobody named is called by what it plays, anything else by what it is, also a plugin that is not here.
-    const name = given || (chosenName(model.kinds, kind, id) ?? (node.kind === 'audio.voice' ? VOICE_FAMILIES[voiceFamilyOf(Number(data.family))] : pluginId && (kind ? cardName(kind) : kindLabel(node.kind))));
-    if (name) projected.name = name;
+    // A voice nobody named is called by what it plays, anything else by what it is, also a plugin that is not here;
+    // a card of an older face, which draws several kinds, by its kind.
+    const itself = pluginId ? (kind ? cardName(kind) : kindLabel(node.kind)) : face && kind ? kindTitle(kind) : undefined;
+    const name = given || (chosenName(model.kinds, kind, id) ?? (node.kind === 'audio.voice' ? VOICE_FAMILIES[voiceFamilyOf(Number(data.family))] : itself));
+    if (name && (given || pluginId || name !== getNodeDefinition(type).name)) projected.name = name;
     if (given) projected.named = true;
     return projected;
 }

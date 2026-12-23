@@ -1,6 +1,6 @@
 kind note.range
 in  notes event note
-in  low value default=0 min=0 max=127
-in  high value default=127 min=0 max=127
-in  transpose value default=0 min=-48 max=48 unit=semitones
+in  low value default=0 min=0 max=127 step=1
+in  high value default=127 min=0 max=127 step=1
+in  transpose value default=0 min=-48 max=48 unit=semitones step=1
 out notes event note

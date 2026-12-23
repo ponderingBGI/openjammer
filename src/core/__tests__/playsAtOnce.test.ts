@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
 import { goesOnAWire } from '../kindActions';
-import { joinLines, playsAtOnce } from '../playsAtOnce';
+import { firstSets, joinLines, playsAtOnce } from '../playsAtOnce';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -148,6 +148,63 @@ it('a sample, which waits to be started, goes to the speaker beside what plays',
     expect(add('audio.sample', [...START, 'node out2 audio.out'])).toBeNull();
 });
 
+describe('a sequencer', () => {
+    const PATTERN = 's1=57 s2=-1 s3=64 s4=60 s5=-1 s6=67 s7=64 s8=60 beats=0.25';
+
+    it('plays the instrument in hand, or the one that is chosen, with a pattern to begin with', () => {
+        expect(add('note.steps')).toEqual([`node steps note.steps ${PATTERN}`, 'wire steps.notes -> voice.notes']);
+        const two = [...START, 'node string audio.string'];
+        expect(add('note.steps', two, 'string')!.at(-1)).toBe('wire steps.notes -> string.notes');
+        expect(add('note.steps', two)).toEqual(add('note.steps'));
+        expect(add('note.steps', ['node voice audio.voice', 'node string audio.string'])).toBeNull();
+        expect(add('note.steps', ['node out audio.out'])).toBeNull();
+    });
+
+    it('plays a beat on drums, and takes them only where there is nothing else to play', () => {
+        expect(add('note.steps', ['node kit audio.drums'])).toEqual(['node steps note.steps s1=36 s2=42 s3=-1 s4=42 s5=38 s6=42 s7=36 s8=42 beats=0.25', 'wire steps.notes -> kit.notes']);
+        expect(add('note.steps', [...START, 'node kit audio.drums'])).toEqual(add('note.steps'));
+    });
+
+    it('has its pattern where it stays loose too', () => {
+        expect([...firstSets('note.steps')].map(([port, value]) => `${port}=${value}`).join(' ')).toBe(PATTERN);
+        expect(firstSets('note.arp').size).toBe(0);
+    });
+});
+
+describe('an arpeggiator', () => {
+    const between = (id = 'voice') => ['node arp note.arp', 'wire keys.notes -> arp.notes', `unwire ${id}.notes`, `wire arp.notes -> ${id}.notes`];
+
+    it('goes between the keyboard and the instrument, whichever of the two is chosen', () => {
+        for (const beside of [undefined, 'keys', 'voice', 'out']) expect(add('note.arp', START, beside), beside).toEqual(between());
+        const two = [...START, 'node string audio.string', 'node pads midi.in', 'wire pads.notes -> string.notes'];
+        expect(add('note.arp', two, 'voice')).toEqual(between());
+        expect(add('note.arp', two, 'pads')).toEqual(['node arp note.arp', 'wire pads.notes -> arp.notes', 'unwire string.notes', 'wire arp.notes -> string.notes']);
+        expect(add('note.arp', two.filter((line) => !line.includes('pads')))).toEqual(between());
+    });
+
+    it('takes the keyboard where a sequencer plays the instrument too, whose pattern stays as it is', () => {
+        const both = ['node keys keys.in', 'node steps note.steps', 'node voice audio.voice', 'node mix note.mix', 'wire keys.notes -> mix.a', 'wire steps.notes -> mix.b', 'wire mix.notes -> voice.notes'];
+        expect(add('note.arp', both)).toEqual(['node arp note.arp', 'wire keys.notes -> arp.notes', 'unwire mix.a', 'wire arp.notes -> mix.a']);
+        expect(add('note.arp', both, 'steps')).toContain('wire steps.notes -> arp.notes');
+    });
+
+    it('stays loose with nothing to play or nobody to play it', () => {
+        expect(add('note.arp', ['node keys keys.in'])).toBeNull();
+        expect(add('note.arp', ['node voice audio.voice'])).toBeNull();
+    });
+});
+
+describe('a recorder', () => {
+    it('listens beside the speaker to all that goes into it, or to the card that is chosen', () => {
+        expect(add('audio.recorder')).toEqual(['node recorder audio.recorder', 'wire voice.audio -> recorder.audio']);
+        const two = ['node a audio.sine', 'node b audio.sine', 'node mix audio.mix', 'node out audio.out', 'wire a.audio -> mix.a', 'wire b.audio -> mix.b', 'wire mix.audio -> out.audio'];
+        expect(add('audio.recorder', two)!.slice(1)).toEqual(['wire a.audio -> recorder.audio', 'wire b.audio -> recorder.audio']);
+        expect(add('audio.recorder', two, 'b')!.slice(1)).toEqual(['wire b.audio -> recorder.audio']);
+    });
+
+    it('stays loose where nothing goes into a speaker', () => expect(add('audio.recorder', ['node out audio.out'])).toBeNull());
+});
+
 it('leaves everything else loose, above all what would sound by itself', () => {
-    for (const kind of ['audio.sine', 'audio.mix', 'keys.in', 'audio.out', 'ctl.lfo', 'audio.click', 'ctl.transport']) expect(add(kind), kind).toBeNull();
+    for (const kind of ['audio.in', 'audio.sine', 'audio.mix', 'keys.in', 'audio.out', 'ctl.lfo', 'audio.click', 'ctl.transport']) expect(add(kind), kind).toBeNull();
 });

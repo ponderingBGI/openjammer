@@ -15,15 +15,22 @@ export interface ParamDecl {
     max: number;
     default: number;
     module?: string;
-    stepped?: boolean;
+    /** How far apart its values are: 1 for one that counts. */
+    step?: number;
+    /** What it chooses among: the place in the list is the value (`isSwitch` for off and on). */
+    choices?: readonly string[];
+    /** It has no least or no most: a number to type or to pull, not a dial. */
+    open?: boolean;
+    /** What its least value stands for ("all", "auto"). */
+    least?: string;
+    /** How its number is read, where it is no plain one: a part of a whole, or a key. */
+    reads?: 'percent' | 'key';
     automatable?: boolean;
     hidden?: boolean;
     readOnly?: boolean;
     valueText?: string;
     /** The unit shown after its value ("s", "Hz"), from a kind's `unit=`. */
     suffix?: string;
-    /** What each of its whole numbers from 0 stands for, where it chooses among a few. */
-    choices?: readonly string[];
     /** What the name is on a card, where it differs from `name`. */
     shownAs?: string;
 }

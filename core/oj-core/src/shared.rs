@@ -51,9 +51,12 @@ pub(crate) fn implied_where(
             if !follows(node, &input.name, kind) {
                 continue;
             }
-            let to = |w: &&Wire| w.to.node == node.id && w.to.port == input.name;
+            // Wired itself, or the input that takes its place is.
+            let wired = |w: &Wire| {
+                w.to.node == node.id && (w.to.port == input.name || w.to.port == input.unless)
+            };
             let set = node.sets.iter().any(|(p, _)| *p == input.name);
-            if set || patch.wires.iter().any(|w| to(&w)) {
+            if set || patch.wires.iter().any(wired) {
                 continue;
             }
             // Each source as its name and the output to wire from.

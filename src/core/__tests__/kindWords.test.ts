@@ -25,14 +25,14 @@ const enter = (words: string) => {
 describe('the words people have for things', () => {
     it.each([
         ['piano', 'Piano'], ['drums', 'Drums'], ['kick', 'Drums'], ['bass', 'Bass'], ['trumpet', 'Brass'], ['violin', 'Strings'],
-        ['mic', 'Sound in'], ['microphone', 'Sound in'], ['speaker', 'Speaker'], ['echo', 'Delay'], ['eq', 'Filter'], ['volume', 'Gain'],
+        ['mic', 'Microphone'], ['microphone', 'Microphone'], ['sound in', 'Microphone'], ['voice', 'Synth keys'], ['speaker', 'Speaker'], ['echo', 'Delay'], ['eq', 'Filter'], ['volume', 'Gain'],
         ['tempo', 'Transport'], ['sequencer', 'Steps'], ['arpeggiator', 'Arp'], ['hum', 'Sing'], ['keys', 'Keys'], ['synth', 'Synth'], ['reverb', 'Reverb'],
     ])('%s is %s', (words, title) => expect(enter(words)).toBe(title));
 
     it('offers a guitar in the ways there are to play one', () => {
         const ways = fittingCommands('guitar', buildPaletteCtx()).map(({ action }) => action.title);
         // To play one first, then to tune one.
-        expect(ways.slice(0, 2).sort()).toEqual(['Add Pluck', 'Add String']);
+        expect(ways.slice(0, 2).sort()).toEqual(['Add Guitar', 'Add Pluck']);
         expect(ways.slice(2)).toEqual(['Add Tuner']);
     });
 

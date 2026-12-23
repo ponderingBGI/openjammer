@@ -15,6 +15,7 @@ import type { Kind } from '../../../core/protocol';
 import shipped from '../../../core/__tests__/fixtures/kinds.json';
 import type { PluginManifest } from '../../../engine/manifest';
 import type { GraphNode } from '../../../engine/types';
+import { useGraphStore } from '../../../store/graphStore';
 import { closePatch, openPatch, settled, shown } from '../../../core/__tests__/corePatch';
 
 function makeNode(data: Record<string, unknown>): GraphNode {
@@ -63,22 +64,74 @@ describe('AutoParamPanel', () => {
         expect(isWholeParam(params.get('cfg')!)).toBe(false);
         expect(shown('cfg')).toBe('7.00');
         expect(shown('cfg', 7.5)).toBe('7.50');
-        expect(shown('strength')).toBe('0.60');
+        expect(shown('strength')).toBe('60%');
         // A whole input a patch set to a fraction shows the fraction.
-        expect(shown('wait', 2.5)).toBe('2.50 s');
+        expect(shown('wait', 2.5)).toBe('2.5 s');
         // A plugin's own text still wins, and a whole range with a fine slider keeps decimals.
         expect(formatParam({ id: 0, name: 'x', min: 0, max: 10, default: 5, valueText: 'five' }, 5)).toBe('five');
         expect(formatParam({ id: 0, name: 'x', min: 0, max: 10, default: 5 }, 5)).toBe('5.00');
-        expect(formatParam({ id: 0, name: 'x', min: 0, max: 10, default: 5, stepped: true }, 5)).toBe('5');
+        expect(formatParam({ id: 0, name: 'x', min: 0, max: 10, default: 5, step: 1 }, 5)).toBe('5');
     });
 
-    it('says the word a dial chooses, and holds at whole numbers', () => {
-        const scale = { id: 0, name: 'scale', min: 0, max: 1, default: 0, choices: ['major', 'minor'] };
-        expect([formatParam(scale, 0), formatParam(scale, 1)]).toEqual(['major', 'minor']);
-        render(<AutoParamPanel node={makeNode({ scale: 1 })} manifest={{ ...manifest, params: [scale] }} />);
-        const dial = screen.getByRole('slider', { name: 'scale' });
-        expect(dial.getAttribute('aria-valuetext')).toBe('minor');
-        expect(dial.closest('.is-said')).not.toBeNull();
+    it('reads a value in the unit it reads best in, and as a word where it is one', () => {
+        const read = (kind: string, name: string, value: number) => formatParam(kindParams((shipped as unknown as Kind[]).find(({ id }) => id === kind)!).find((param) => param.name === name)!, value);
+        expect([0.005, 0.25, 1.5].map((s) => read('audio.sampler', 'attack', s))).toEqual(['5 ms', '250 ms', '1.5 s']);
+        expect([440, 1200].map((hz) => read('audio.filter', 'cutoff', hz))).toEqual(['440 Hz', '1.2 kHz']);
+        expect([-5, 0, 7].map((st) => read('audio.voice', 'transpose', st))).toEqual(['-5 st', '0 st', '+7 st']);
+        expect([-0.3, 0, 0.3].map((pan) => read('audio.pan', 'pan', pan))).toEqual(['L 30', 'C', 'R 30']);
+        expect([0, 3].map((channel) => read('keys.in', 'channel', channel))).toEqual(['all', '3']);
+        expect(read('note.range', 'low', 60)).toBe('C4');
+        expect(read('audio.string', 'damping', 0.999)).toBe('0.9990');
+        expect(read('note.arp', 'octaves', 2.3)).toBe('2');
+    });
+
+    /** The panel of a node of a real kind. */
+    const panel = async (id: string, kindId: string, sets = '') => {
+        await openPatch([`node ${id} ${kindId}${sets}`]);
+        const kind = (shipped as unknown as Kind[]).find((one) => one.id === kindId)!;
+        const draw = () => <AutoParamPanel node={shown(id)} manifest={{ ...manifest, params: kindParams(kind) }} />;
+        const { rerender } = render(draw());
+        return { held: () => shown(id).data as Record<string, unknown>, again: () => rerender(draw()) };
+    };
+
+    it('is a switch for off and on, choices side by side, and a number where there are no ends', async () => {
+        const { held } = await panel('arp', 'note.arp');
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Hold' }));
+        fireEvent.click(screen.getByRole('tab', { name: 'Up and down' }));
+        await settled();
+        expect(held()).toMatchObject({ hold: 1, order: 2 });
+        // One press, one step back.
+        useGraphStore.getState().undo();
+        await settled();
+        expect(held()).toMatchObject({ hold: 1, order: 0 });
+        cleanup();
+        closePatch();
+        await panel('wave', 'ctl.cycle');
+        expect(screen.getAllByRole('slider').map((dial) => dial.getAttribute('aria-label'))).toEqual(['Beats', 'Tempo']);
+        fireEvent.click(screen.getByRole('button', { name: 'High: 1' }));
+        fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '2800' } });
+        fireEvent.keyDown(screen.getByRole('spinbutton'), { key: 'Enter' });
+        await settled();
+        expect((shown('wave').data as Record<string, unknown>).high).toBe(2800);
+        closePatch();
+    });
+
+    it('steps by one where the kind counts, by the keys and by the hand', async () => {
+        const { held, again } = await panel('arp', 'note.arp');
+        const octaves = screen.getByRole('slider', { name: 'Octaves' });
+        fireEvent.keyDown(octaves, { key: 'ArrowUp' });
+        await settled();
+        expect(held().octaves).toBe(2);
+        again();
+        fireEvent.pointerDown(octaves, { button: 0, pointerId: 1, clientY: 100 });
+        for (const y of [97, 80, 61]) {
+            fireEvent.pointerMove(window, { pointerId: 1, clientY: y });
+            await settled();
+            expect(Number.isInteger(held().octaves)).toBe(true);
+        }
+        fireEvent.pointerUp(window, { pointerId: 1 });
+        expect(held().octaves).toBe(3);
+        closePatch();
     });
 
     it('renders one slider per manifest param with its label + default', () => {
