@@ -2567,30 +2567,30 @@ mod tests {
         assert!(s.say(held, 0).ends_with("ok"));
         s.say("watch bass.notes", 0);
         assert_eq!(s.say("transport play", 0), "ok");
-        // How many keys the cable holds, some blocks on.
+        // Whether the cable holds the key, some blocks on.
         let held = |s: &mut Session| {
             for _ in 0..40 {
                 block(s);
             }
             let said = s.say("watch bass.notes", 0);
-            said.split([' ', '\n']).nth(2).unwrap().to_string()
+            said.split([' ', '\n']).any(|word| word == "60")
         };
-        assert_eq!(held(&mut s), "1");
+        assert!(held(&mut s));
         // The clip goes and comes back within one edit: its note sounds on.
         assert_eq!(s.say("hold", 0), "ok");
         let undo = s.say("song del c0", 0);
-        assert_eq!(held(&mut s), "1");
+        assert!(held(&mut s));
         for line in undo.lines().filter_map(|line| line.strip_prefix("undo ")) {
             assert!(s.say(&format!("song {line}"), 0).ends_with("ok"), "{line}");
         }
         assert_eq!(s.say("go", 0), "ok");
-        assert_eq!(held(&mut s), "1");
+        assert!(held(&mut s));
         // One that takes it out for good ends it when it is whole.
         assert_eq!(s.say("hold", 0), "ok");
         assert!(s.say("song del c0", 0).ends_with("ok"));
-        assert_eq!(held(&mut s), "1");
+        assert!(held(&mut s));
         assert_eq!(s.say("go", 0), "ok");
-        assert_eq!(held(&mut s), "0");
+        assert!(!held(&mut s));
     }
 
     #[test]
