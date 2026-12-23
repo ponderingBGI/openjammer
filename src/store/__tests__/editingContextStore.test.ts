@@ -76,6 +76,10 @@ describe('editingContextStore surface selection history', () => {
         expect(selection()).toMatchObject({ clipIds: [], noteIds: ['note-a'] });
         context.setSelection('arrangement', { clipIds: ['clip-b'] });
         expect(selection()).toMatchObject({ clipIds: ['clip-b'], noteIds: [] });
+        context.setSelection('arrangement', { trackIds: ['track-a'] });
+        expect(selection()).toMatchObject({ clipIds: [], trackIds: ['track-a'] });
+        context.setSelection('arrangement', { clipIds: ['clip-b'] });
+        expect(selection()).toMatchObject({ clipIds: ['clip-b'], trackIds: [] });
         // Choosing nothing of one kind lets nothing of another go.
         context.setSelection('arrangement', { noteIds: [] });
         expect(selection()).toMatchObject({ clipIds: ['clip-b'], noteIds: [] });

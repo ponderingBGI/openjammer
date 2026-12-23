@@ -78,6 +78,15 @@ describe('the commands that fit', () => {
         expect(fitting('take out')).toEqual([['Take out ComfyUI', true]]);
     });
 
+    it('are what can be added first, and what the app does after it', () => {
+        add('log', 'Toggle DevLog');
+        register({ id: 'delay', title: 'Add Delay', group: 'Nodes', targets: ['global', 'canvasPoint'], surfaces: ['palette', 'menu'], run });
+        expect(fitting('d').map(([title]) => title)).toEqual(['Add Delay', 'Toggle DevLog']);
+        // One's own habit goes before that.
+        pickCommand(fittingCommands('d', buildPaletteCtx())[1]!.action, buildPaletteCtx(), 'd');
+        expect(fitting('d').map(([title]) => title)).toEqual(['Toggle DevLog', 'Add Delay']);
+    });
+
     it('are none for a sentence', () => {
         expect(fitting('put a reverb after this')).toEqual([]);
         expect(fitting(' ')).toEqual([]);

@@ -5,7 +5,7 @@ use crate::blobs::{Lack, Store};
 use crate::kinds::Library;
 use crate::sandbox::Sandbox;
 use crate::{BLOCK, MAIN_RATE};
-use oj_core::{Beat, Engine, Program, MAIN};
+use oj_core::{Beat, Engine, Event, Program, MAIN};
 
 /// A program that is being run, and how far it has come.
 ///
@@ -78,11 +78,11 @@ impl Player {
         Some(self.engine.listen(node, out, notes)?.say())
     }
 
-    /// Give a trigger to an event input of the node with this id, on the
-    /// first frame of the next block. See [`Engine::fire`].
-    pub fn fire(&mut self, node: &str, input: usize, value: f32) -> bool {
+    /// Give an event to an input of the node with this id, on the first
+    /// frame of the next block. See [`Engine::give_event`].
+    pub fn give_event(&mut self, node: &str, input: usize, event: Event) -> bool {
         let at = self.engine.program().nodes.iter().position(|n| n == node);
-        at.is_some_and(|at| self.engine.fire(at as u32, input, value))
+        at.is_some_and(|at| self.engine.give_event(at as u32, input, event))
     }
 
     /// Give the engine the bytes of every `blob:` constant it has not been

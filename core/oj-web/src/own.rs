@@ -596,7 +596,7 @@ mod tests {
         s.run(crate::BLOCK);
         while s.stage().todo().is_some() {}
         assert_eq!(s.say("note g/keys cc 1 0.5", 3), "ok");
-        assert!(s.say("note g on 60", 3).contains("notes are played to"));
+        assert!(s.say("note g on 60", 3).contains("takes no notes"));
         assert!(s.say("note g/ghost on 60", 3).contains("there is no node"));
         taken(&mut s, "inside group.1 node lfo ctl.lfo");
         s.run(crate::BLOCK);

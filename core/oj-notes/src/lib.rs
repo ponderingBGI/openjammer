@@ -291,7 +291,8 @@ impl Play {
     }
 
     /// A key that starts or stops as one event on frame 0, as a host gives
-    /// a track a note to audition; `None` for anything else.
+    /// a track a note to audition, or an instrument one played by hand;
+    /// `None` for anything else.
     pub fn key_event(&self) -> Option<Event> {
         match *self {
             Play::On(c, key, v) => Some(voice(0, 0x9, c, key, v)),
@@ -301,8 +302,9 @@ impl Play {
     }
 }
 
-/// Why a `note` to a track that is not a key starting or stopping is refused.
-pub const TRACK_NOTES: &str = "a track sounds a key on or off: on <key> [<velocity>], off <key>";
+/// Why a `note` that is not a key starting or stopping is refused by a node
+/// that is no keyboard: a track, or an instrument played by hand.
+pub const KEYS_ONLY: &str = "only a keys.in or a midi.in takes this: here a key goes on or off, at once: on <key> [<velocity>], off <key>";
 
 /// When a note is to be heard.
 #[derive(Clone, Copy, Debug, PartialEq)]

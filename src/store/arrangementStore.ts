@@ -259,7 +259,7 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
         const id = store.mintId('clip');
         if (!known.has(source.id)) verbs.push({ kind: 'addSource', source });
         known.add(source.id);
-        verbs.push({ kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId: source.id, startTick, lengthTick, name: source.name } });
+        verbs.push({ kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId: source.id, startTick, lengthTick } });
         if (typeof on === 'string') startTick += lengthTick;
         return id;
     });

@@ -207,7 +207,7 @@ describe('chosen on the timeline', () => {
     });
 
     it('is told in words, and refused when there is nothing to do it to', () => {
-        expect(printChosen(song, { clipIds: [lead!.id!] }, kindOf)).toBe('lead, bars 1 to 2: the clip Lead');
+        expect(printChosen(song, { clipIds: [lead!.id!] }, kindOf)).toBe('lead, bars 1 to 2: the clip');
         expect(printChosen(song, riff, kindOf)).toBe('notes lead 1 C4:0.5 E4 G4!80 C5:2.5');
         expect(() => change('chosen +12', { noteIds: ['gone'] })).toThrow('not there any more');
         expect(() => change('chosen +70', riff)).toThrow('past the last key');

@@ -79,7 +79,7 @@ function besideNode(id: string, node: DOMRect, width: number, height: number): {
         { x, y: node.top - BESIDE - height, room: node.top - BESIDE - canvas.y },
         { x: node.right + BESIDE, y, room: node.right + BESIDE + width <= canvas.x + canvas.width ? ROOM : 0 },
         { x: node.left - BESIDE - width, y, room: node.left - BESIDE - width >= canvas.x ? ROOM : 0 },
-    ].filter(({ room }) => room >= height);
+    ].filter(({ room }) => room + BESIDE >= height);
     const free = sides.filter((side) => !cards.some((card) => side.x < card.right && card.left < side.x + width && side.y < card.bottom && card.top < side.y + height));
     return free.find(({ room }) => room >= ROOM) ?? free[0] ?? sides[0] ?? { x, y: Math.max(canvas.y + EDGE, node.top - BESIDE - height) };
 }

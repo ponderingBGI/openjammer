@@ -635,6 +635,81 @@ pub fn written<'a>(
     Some((kind, patch, local))
 }
 
+/// An input of a node that runs: the node as an engine names it, the kind
+/// the patch says it is of, and which of its inputs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InputAt {
+    pub node: String,
+    pub kind: String,
+    pub input: usize,
+}
+
+/// Every input that an event given to the input `name` of `node` reaches,
+/// which is of the kind `kind`: itself, or, of a kind made of a patch, each
+/// input inside that it leads to, however deep. Refused unless each takes
+/// events of the type `ty`.
+pub fn reached(
+    kinds: &Kinds,
+    node: &str,
+    kind: &str,
+    name: &str,
+    ty: &str,
+) -> Result<Vec<InputAt>, String> {
+    let mut open = vec![(node.to_string(), kind.to_string(), name.to_string())];
+    let mut reached = Vec::new();
+    while let Some((node, kind, name)) = open.pop() {
+        let spec = kinds
+            .get(&kind)
+            .ok_or_else(|| format!("kind '{kind}' is not known"))?;
+        let input = spec.ins.iter().position(|p| p.name == name);
+        let input = input.ok_or_else(|| {
+            let names: Vec<&str> = spec.ins.iter().map(|p| p.name.as_str()).collect();
+            format!(
+                "kind '{kind}' has no input '{name}' (it has: {})",
+                names.join(", ")
+            )
+        })?;
+        let found = &spec.ins[input];
+        if found.flow != Flow::Event || found.ty != ty {
+            return Err(format!(
+                "{node}.{name} is not a {ty} input: only an event {ty} input takes this"
+            ));
+        }
+        let Some(body) = &spec.patch else {
+            reached.push(InputAt { node, kind, input });
+            continue;
+        };
+        for inner in &found.inner {
+            if let Some(made) = body.node(&inner.node) {
+                let id = format!("{node}/{}", inner.node);
+                open.push((id, made.kind.clone(), inner.port.clone()));
+            }
+        }
+    }
+    match reached.is_empty() {
+        true => Err(format!("{node}.{name} leads to no node that runs")),
+        false => Ok(reached),
+    }
+}
+
+/// Every input that a note played to `node` reaches, which is of the kind
+/// `kind`: its one input that takes notes, followed as [`reached`] does.
+pub fn hears(kinds: &Kinds, node: &str, kind: &str) -> Result<Vec<InputAt>, String> {
+    let spec = kinds
+        .get(kind)
+        .ok_or_else(|| format!("kind '{kind}' is not known"))?;
+    let mut takes = (spec.ins.iter()).filter(|p| p.flow == Flow::Event && p.ty == "note");
+    match (takes.next(), takes.next()) {
+        (Some(one), None) => reached(kinds, node, kind, &one.name, "note"),
+        (None, _) => Err(format!(
+            "node '{node}' is of the kind '{kind}', which takes no notes"
+        )),
+        _ => Err(format!(
+            "node '{node}' is of the kind '{kind}', which takes notes in more than one place: play what is wired there"
+        )),
+    }
+}
+
 /// What one change inside a kind made of a patch did.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Changed {
@@ -1241,5 +1316,46 @@ wire lp.audio -> out.audio
             1,
             "{wires:?}"
         );
+    }
+
+    #[test]
+    fn a_note_reaches_what_takes_it_however_deep() {
+        let mut kinds = kinds();
+        for text in [
+            "kind audio.kit\nin tune value default=0\nin notes event note\nin hit event trigger\nout audio stream",
+            "kind note.mix\nin a event note\nin b event note\nout notes event note",
+        ] {
+            let spec = parse_kind(text).unwrap();
+            kinds.insert(spec.id.clone(), spec);
+        }
+        for (id, inner, node) in [("group.1", "kit", "audio.kit"), ("group.2", "g", "group.1")] {
+            let port = if id == "group.1" { "notes" } else { "keys" };
+            let mut spec = parse_kind(&format!(
+                "kind {id}\nin keys event note -> {inner}.{port}\nout audio stream <- {inner}.audio"
+            ))
+            .unwrap();
+            spec.patch = Some(Patch::parse(&format!("node {inner} {node}")).unwrap());
+            kinds.insert(id.to_string(), spec);
+        }
+        let to = |node: &str| InputAt {
+            node: node.to_string(),
+            kind: "audio.kit".to_string(),
+            input: 1,
+        };
+        assert_eq!(hears(&kinds, "k", "audio.kit").unwrap(), [to("k")]);
+        assert_eq!(
+            hears(&kinds, "outer", "group.2").unwrap(),
+            [to("outer/g/kit")]
+        );
+        let why = |kind: &str| hears(&kinds, "n", kind).unwrap_err();
+        assert!(why("ctl.lfo").contains("takes no notes"));
+        assert!(why("note.mix").contains("in more than one place"));
+        assert!(why("no.such").contains("not known"));
+        let fired = |name: &str| reached(&kinds, "k", "audio.kit", name, "trigger");
+        assert_eq!(fired("hit").unwrap()[0].input, 2);
+        assert!(fired("notes").unwrap_err().contains("not a trigger input"));
+        assert!(fired("nothing")
+            .unwrap_err()
+            .contains("has no input 'nothing'"));
     }
 }

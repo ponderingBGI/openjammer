@@ -269,6 +269,9 @@ fn compare(path: &Path) -> bool {
             prints.push(line.to_string());
         }
     }
+    // A page gives what its speakers take, held under full scale as a served
+    // patch is for its card; a render writes the samples as they are.
+    let card: Vec<f32> = host.samples.iter().map(|s| oj::sound::clip(*s)).collect();
     // The same numbers, not nearly the same: one engine, two places.
     let same = |a: &[f32], b: &[f32]| {
         a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
@@ -278,7 +281,7 @@ fn compare(path: &Path) -> bool {
     let late = host.latency as usize * host.channels;
     assert_eq!(samples.len(), host.samples.len(), "{name}");
     assert!(
-        same(&samples[late..], &host.samples[..samples.len() - late]),
+        same(&samples[late..], &card[..samples.len() - late]),
         "{name}: the samples differ"
     );
     let said: Vec<String> = host
@@ -462,7 +465,10 @@ fn a_page_watches_the_wave_and_the_notes_that_its_cables_carry() {
             loudest = loudest.max(sample.abs());
         }
     }
-    assert_eq!(page.say("watch keys.notes"), "value keys.notes 1 60\nok");
+    assert_eq!(
+        page.say("watch keys.notes"),
+        "value keys.notes 1 60 +60:102\nok"
+    );
     let said = page.say("watch synth.audio");
     let wave: Vec<f32> = said
         .lines()
@@ -477,7 +483,10 @@ fn a_page_watches_the_wave_and_the_notes_that_its_cables_carry() {
     assert!(wave[1..].iter().any(|point| point.abs() > 50.0), "{said}");
     assert_eq!(page.say("note keys off 60"), "ok");
     page.run(oj::BLOCK);
-    assert_eq!(page.say("watch keys.notes"), "value keys.notes 1\nok");
+    assert_eq!(
+        page.say("watch keys.notes"),
+        "value keys.notes 1 +60:102\nok"
+    );
 }
 
 #[test]

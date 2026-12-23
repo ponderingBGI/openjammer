@@ -328,7 +328,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     cursor: grab;
 }
 .arrangement-track__header.is-blank { cursor: default; }
-.arrangement-track.is-selected .arrangement-track__header { background: color-mix(in oklab, var(--accent-primary) 7%, var(--timeline-chrome-bg)); }
+/* Chosen here or by its card on the canvas: both wear more of the colour they share. */
+.arrangement-track:is(.is-selected, .is-card-chosen) .arrangement-track__header { background: color-mix(in oklab, var(--track-tint) 26%, var(--timeline-chrome-bg)); }
 
 /* Under held sounds the lanes part, and close again when they are taken away. */
 .arrangement-lanes.is-parting .arrangement-track { transition: margin-bottom var(--motion-fast); }

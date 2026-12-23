@@ -36,11 +36,24 @@
     gap: var(--space-md) var(--space-lg);
 }
 
+/* Three to a row, each row like the one above it: in a card's fold, which has the card's width, and where there are many. */
+.oj-node__folded .auto-param-panel__dials,
+.auto-param-panel__dials--many {
+    max-width: 228px;
+    margin-inline: auto;
+    gap: var(--space-md) 12px;
+}
+.oj-node__folded .auto-param-panel__dials .oj-knob-wrap,
+.auto-param-panel__dials--many .oj-knob-wrap {
+    width: 68px;
+}
+
 /* ---- The table ---------------------------------------------------------- */
 /* Full-bleed out of the NodeShell body padding (12px 14px), so the scroller and
    the footer meet the card edges the way a plugin window does. */
 .auto-param-panel--table {
-    width: 220px;
+    width: calc(100% + 28px);
+    min-width: 220px;
     margin: -12px -14px;
 }
 
@@ -55,6 +68,10 @@
 .auto-param-panel__scroll {
     /* The card's own padding, so its sockets stand in one line with the others. */
     padding: 2px 14px;
+}
+
+.auto-param-panel--dials .auto-param-panel__scroll {
+    padding-inline: 0;
 }
 
 /* Only a long table (LONG_TABLE) scrolls; a shorter one shows every row. */

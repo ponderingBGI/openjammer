@@ -71,9 +71,9 @@ import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
-import { attachCoreMixerLevels, busLines, dbFromGain, gainFromDb, mixChanged, mixLines, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
+import { attachCoreMixerLevels, busLines, mixChanged, mixLines, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
-import { setTrackParamSource, trackParamsChanged } from '../song/automation';
+import { dbFromGain, gainFromDb, setTrackParamSource, trackParamsChanged } from '../song/automation';
 import { settledOps } from './settledOps';
 
 /** The host kind that plays one track of the song. */
@@ -904,8 +904,8 @@ export function takenOutLines(patch: CoreDoc, layout: CoreDoc, gone: readonly st
     return [...lines, ...tidyLines(patch, lines)];
 }
 
-/** The room the card of an instrument made for a track takes: the widest is the kit's, the tallest the voice's. */
-const INSTRUMENT_CARD = { width: 338, height: 204 };
+/** The room the card of an instrument made for a track takes: the largest is the kit's. */
+const INSTRUMENT_CARD = { width: 302, height: 278 };
 
 /** How far cards that come in together stand under one another, up to how tall a column of them, before the next stands beside it. */
 const STACKED = 14;
@@ -1190,6 +1190,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     let loaded = false;
     /** Tracks whose nodes were asked for. */
     const asked = new Set<string>();
+    /** Those of them whose edit is not answered yet: until it is, the track plays what it was made for. */
+    const coming = new Set<string>();
     let status: CoreTransportStatus | null = null;
     let tempoSent: number | null = null;
     /** The transport was made for this song and has not said its time yet. */
@@ -1225,8 +1227,9 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
 
     /** Take in the engine's song, or wait for the open gesture to close. */
     const adopt = () => {
-        const arr = arrangementFromSong(session.song, context());
         const state = store.getState();
+        const arr = arrangementFromSong(session.song, context());
+        for (const track of arr.tracks) if (coming.has(songId(trackOf(track)))) track.ref = state.arrangement?.tracks.find((own) => trackOf(own) === trackOf(track))?.ref ?? track.ref;
         adopting = true;
         readingSong = true;
         try {
@@ -1295,7 +1298,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
      */
     /** What undoes a track's leaving of the patch, by its node, with the ones that left in the same step. */
     const wasThere = new Map<string, { with: readonly string[]; lines: string[] }>();
-    const patchEdit = (lines: string[] | (() => string[]), then?: (back: string[]) => void) => {
+    const patchEdit = (lines: string[] | (() => string[]), then?: (back: string[]) => void, done?: () => void) => {
         if (Array.isArray(lines) && !lines.length) return;
         const at = edits.queue();
         queue = queue.then(() => session.inTurn(async () => {
@@ -1303,6 +1306,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             const ops = typeof lines === 'function' ? lines() : lines;
             if (!ops.length) {
                 edits.answer(at);
+                done?.();
                 return;
             }
             // Asked a few ahead of their answers: a hundred tracks' nodes are 1,101 lines.
@@ -1312,6 +1316,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             if (disposed) return;
             if (why) useArrangementStore.setState({ transportError: why });
             else then?.(result.undo);
+            done?.();
         }));
     };
 
@@ -1398,14 +1403,17 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         });
         const askedBefore = new Set(asked);
         const made = trackPatchLines(arr, session.patch, askedBefore, names, session.kinds);
-        for (const id of made.tracks) asked.add(id);
+        for (const id of made.tracks) {
+            asked.add(id);
+            coming.add(id);
+        }
         // A change of a track's mix, or of a lane of its gain or pan, is heard through its strip.
         const mixed = before ? [...new Set([...mixChanged(before, arr), ...mixLanesChanged(before, arr)])].filter((id) => !made.tracks.includes(songId(id, names))) : [];
         // A track that begins the song with a sound is made first and gets the sound right after: by its turn it holds it, and needs no voice.
         const asItIsNow = (): Arrangement => {
             const now = store.getState().arrangement;
             const there = new Map(now?.tracks.map((track) => [trackOf(track), track]));
-            return { ...arr, sources: now?.sources ?? arr.sources, tracks: arr.tracks.map((track) => there.get(trackOf(track)) ?? track) };
+            return { ...arr, sources: now?.sources ?? arr.sources, tracks: arr.tracks.map((track) => ({ ...track, ...there.get(trackOf(track)), ref: track.ref, also: track.also, voice: track.voice })) };
         };
         // A new card stands under the instrument, which can be out of sight.
         const showCards = (back: string[]) => {
@@ -1428,6 +1436,9 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             meterSent = (arr.timeSignature ?? [4, 4]).join('/');
             // The loop as it is now: it may have been moved while the edit was on its way.
             if (store.getState().loopEnabled) loopTo(store.getState().arrangement ?? arr, node);
+        }, () => {
+            for (const id of made.tracks) coming.delete(id);
+            refreshBindings();
         });
         const sounding = tracksWithNewSound(arr, before);
         if (sounding.length) patchEdit(() => soundCardLines(session.patch, session.layout, sounding.map(nodeOf), session.kinds), showCards);
@@ -1521,15 +1532,15 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // keeps its own. Only the tracks are read: a song of forty thousand
         // notes is not read again for each op of the patch.
         const next = trackBindings(sent, session.patch, followedNames());
-        const refs = next.refs;
-        const changed = arr.tracks.some((track) => refs.has(track.id) && refs.get(track.id) !== track.ref)
+        const refOf = (track: ArrangementTrack) => (coming.has(songId(trackOf(track))) ? undefined : next.refs.get(track.id)) ?? track.ref;
+        const changed = arr.tracks.some((track) => refOf(track) !== track.ref)
             || next.graph.nodes.map((n) => `${n.ref}:${n.type}`).join() !== arr.graph.nodes.map((n) => `${n.ref}:${n.type}`).join();
         if (!changed) return;
         adopting = true;
         try {
             // A track whose ref stays is the same object: what shows it is not drawn again.
             const tracks = arr.tracks.map((track) => {
-                const ref = refs.get(track.id) ?? track.ref;
+                const ref = refOf(track);
                 return ref === track.ref ? track : { ...track, ref };
             });
             // A lane of a track's gain or pan is addressed by the track's ref, which follows its instrument.
@@ -1581,6 +1592,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             return;
         }
         asked.clear();
+        coming.clear();
         adopt();
         // The first song read is a document opened, which arms nothing: the
         // patch says what is armed.

@@ -17,6 +17,7 @@
 import { useEffect } from "react";
 import { registerAll } from "../../store/commandRegistry";
 import type { Action, Command } from "../../store/commandRegistry";
+import { useEditingContextStore } from "../../store/editingContextStore";
 import { useTrackLaneViewStore } from "../../store/trackLaneViewStore";
 import { quantizeChosenNotes, toggleDrumRows, toggleStepEntry } from "../PianoRoll/actions";
 import { askDesktopProjectOrSay, requestNewProject } from "../Shell/newProjectDialog";
@@ -25,6 +26,10 @@ import { inDesktopCore } from "../../core/coreSwitch";
 import { loadAskWork } from "../../ai/ask/loadWork";
 import { openAsk } from "./openAsk";
 import { songCommands } from "./songCommands";
+
+/** What needs something chosen is offered only once it is. */
+const hasChosenTime = () => useEditingContextStore.getState().viewports.arrangement.selection.timeRange !== null;
+const isInsideClip = () => useTrackLaneViewStore.getState().inside !== null;
 
 /**
  * App-action commands sourced from menus/keybindings where trivially available.
@@ -41,6 +46,9 @@ function buildAppCommands(): Array<Command | Action> {
       title: "Quantize selected notes",
       group: "Inside a clip",
       keywords: ["quantize", "notes", "grid", "tight"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      enabled: isInsideClip,
       run: quantizeChosenNotes,
     },
     {
@@ -50,7 +58,7 @@ function buildAppCommands(): Array<Command | Action> {
       keywords: ["drums", "kit", "keys", "rows", "names"],
       targets: ["global"],
       surfaces: ["palette"],
-      enabled: () => useTrackLaneViewStore.getState().inside !== null,
+      enabled: isInsideClip,
       run: toggleDrumRows,
     },
     {
@@ -60,7 +68,7 @@ function buildAppCommands(): Array<Command | Action> {
       keywords: ["step", "type", "notes", "letters"],
       targets: ["global"],
       surfaces: ["palette"],
-      enabled: () => useTrackLaneViewStore.getState().inside !== null,
+      enabled: isInsideClip,
       run: toggleStepEntry,
     },
     {
@@ -68,6 +76,9 @@ function buildAppCommands(): Array<Command | Action> {
       title: "Delete selected time",
       group: "Arrangement",
       keywords: ["delete", "time", "ripple", "close gap"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      enabled: hasChosenTime,
       run: () => {
         window.dispatchEvent(new CustomEvent("openjammer:time-prompt", { detail: { mode: "delete" } }));
       },
@@ -86,6 +97,9 @@ function buildAppCommands(): Array<Command | Action> {
       title: "Loop from time selection",
       group: "Arrangement",
       keywords: ["loop", "range", "selection"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      enabled: hasChosenTime,
       run: () => window.dispatchEvent(new CustomEvent("openjammer:loop-from-selection")),
     },
     {

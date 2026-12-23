@@ -35,7 +35,6 @@
 import { songId, type SongNames } from './coreSongNotes';
 import { playedBy } from './passes';
 import { splitRef, type CoreDoc, type Kind } from './protocol';
-import { TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../song/automation';
 import type { Arrangement } from '../song/types';
 import type { CoreSession } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
@@ -52,27 +51,8 @@ export const STRIP_GAIN_KIND = 'audio.gain';
 export const STRIP_GLIDE = 0.01;
 const TRACK_KIND = 'timeline.track';
 
-/** The most a track's gain may be in the song: four times (+12 dB). */
-const TRACK_GAIN_MAX = 4;
-
 /** The address of the whole patch's level among the timeline's levels. */
 export const MASTER_LEVEL = '__master__';
-
-/**
- * A track's gain in dB as the song keeps it: linear, from 0 to 4. The bottom
- * of the fader ({@link TRACK_GAIN_MIN_DB}) and below is silence.
- */
-export function gainFromDb(db: number): number {
-    if (!Number.isFinite(db) || db <= TRACK_GAIN_MIN_DB) return 0;
-    return Math.min(TRACK_GAIN_MAX, 10 ** (Math.min(TRACK_GAIN_MAX_DB, db) / 20));
-}
-
-/** The dB a linear gain of the song shows as on the fader, to a hundredth: silence is the fader's bottom. */
-export function dbFromGain(gain: number): number {
-    if (!Number.isFinite(gain) || gain <= 0) return TRACK_GAIN_MIN_DB;
-    const db = Math.round(2000 * Math.log10(gain)) / 100;
-    return Math.max(TRACK_GAIN_MIN_DB, Math.min(TRACK_GAIN_MAX_DB, db));
-}
 
 /**
  * The patch's wires read once, by where they come from, each in the patch's

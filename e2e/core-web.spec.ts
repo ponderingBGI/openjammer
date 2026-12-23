@@ -68,6 +68,7 @@ test('the first key pressed is a note, on the page\'s own engine; a change is he
     await page.screenshot({ path: testInfo.outputPath('playing.png') });
 
     // The synth's level down to nothing: the engine takes it and the page goes quiet.
+    await openCard(page, 'synth');
     const level = node('synth').getByRole('slider', { name: 'level' });
     await level.focus();
     await level.press('Home');
@@ -133,8 +134,9 @@ async function opened(page: Page) {
     for (const id of START) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
 }
 
-/** Turn the synth all the way down, from its slider. */
+/** Turn the synth all the way down, from its dial. */
 async function quieten(page: Page) {
+    await openCard(page, 'synth');
     const level = node(page, 'synth').getByRole('slider', { name: 'level' });
     await level.focus();
     await level.press('Home');
@@ -214,6 +216,7 @@ test('a second tab on the project opens it read only and changes nothing', async
     await expect(pill).toHaveText('Read only');
     await expect(pill).toHaveAccessibleDescription(/another tab/i);
     // An edit there is refused by its engine: the value stays, here and in the first tab.
+    await openCard(second, 'synth');
     const level = node(second, 'synth').getByRole('slider', { name: 'level' });
     await level.focus();
     await level.press('End');

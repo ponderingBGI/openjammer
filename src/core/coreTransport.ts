@@ -92,7 +92,7 @@ export function firstTransport(patch: CoreDoc): string | null {
 /**
  * Whether the patch goes on by itself: something in it starts a chain and is
  * not played by a hand. A keyboard into a synth is silent until a key is
- * pressed and a sample until it is started; an oscillator, a clock or a
+ * pressed, a drum kit until it is hit and a sample until it is started; an oscillator, a clock or a
  * microphone is not.
  */
 export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): boolean {
@@ -197,6 +197,7 @@ export function attachCoreTransport(session: CoreSession): () => void {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') choose();
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'kind') listen();
         }),
+        session.on('kinds', listen),
         session.on('transport', (node, rest) => {
             const view = useCoreTransport.getState();
             if (node !== view.node) return;

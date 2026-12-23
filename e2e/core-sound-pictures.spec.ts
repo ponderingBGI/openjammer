@@ -6,9 +6,9 @@ import { openCard } from './helpers/openCard';
 import { showCanvas } from './journeys/coreSupport';
 
 /**
- * An effect's card is a picture of what it does to a sound, and a bead in it is
- * where a hand takes hold (`src/components/Nodes/effects`). With a real mouse,
- * on the page's own engine.
+ * An instrument's card is a picture of a note of it, an effect's of what it does
+ * to a sound, and a bead in it is where a hand takes hold
+ * (`src/components/Nodes/drawn`). With a real mouse, on the page's own engine.
  */
 
 const STAGED = join(import.meta.dirname, '..', 'public', 'core-web', 'index.json');
@@ -26,7 +26,7 @@ const middle = async (page: Page, node: string, at = 0) => {
     return [box.x + box.width / 2, box.y + box.height / 2] as const;
 };
 
-async function withEffect(page: Page, kind: string): Promise<void> {
+async function withCard(page: Page, kind: string): Promise<void> {
     await page.goto('/?core=web');
     await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
     expect((await edit(page, [`node fx ${kind}`, 'node wobble ctl.lfo', 'layout node fx place x=700 y=420', 'layout node wobble place x=60 y=420'])).ok).toBe(true);
@@ -38,7 +38,7 @@ async function withEffect(page: Page, kind: string): Promise<void> {
 }
 
 test('a filter is turned by its curve: the bead stays under the hand, and one undo takes it back', async ({ page }) => {
-    await withEffect(page, 'audio.filter');
+    await withCard(page, 'audio.filter');
     const [x, y] = await middle(page, 'fx');
     const before = (await card(page, 'fx').boundingBox())!;
     await page.mouse.move(x, y);
@@ -60,7 +60,7 @@ test('a filter is turned by its curve: the bead stays under the hand, and one un
 });
 
 test('the second echo of a delay is how much comes back', async ({ page }) => {
-    await withEffect(page, 'audio.delay');
+    await withCard(page, 'audio.delay');
     const [x, y] = await middle(page, 'fx', 1);
     await page.mouse.move(x, y);
     await page.mouse.down();
@@ -71,7 +71,7 @@ test('the second echo of a delay is how much comes back', async ({ page }) => {
 });
 
 test('a press beside the beads is the card\'s: it opens, with the filter\'s ways as curves', async ({ page }) => {
-    await withEffect(page, 'audio.filter');
+    await withCard(page, 'audio.filter');
     await openCard(page, 'fx');
     const notch = card(page, 'fx').getByRole('tab', { name: 'Notch' });
     await notch.click();
@@ -80,11 +80,42 @@ test('a press beside the beads is the card\'s: it opens, with the filter\'s ways
 });
 
 test('what a cable turns moves in the picture, and its dial comes out with the cable', async ({ page }) => {
-    await withEffect(page, 'audio.filter');
+    await withCard(page, 'audio.filter');
     await expect(card(page, 'fx').getByRole('slider', { name: 'cutoff' })).toBeHidden();
     expect((await edit(page, ['node sweep ctl.scale low=200 high=8000', 'wire wobble.value -> sweep.value', 'wire sweep.value -> fx.cutoff'])).ok).toBe(true);
     await expect(card(page, 'fx').getByRole('slider', { name: 'cutoff' })).toBeVisible();
     await expect(card(page, 'fx').getByRole('slider', { name: 'resonance' })).toBeHidden();
     const seen = new Set<number>();
     await expect.poll(async () => seen.add(Math.round((await middle(page, 'fx'))[0])).size, { timeout: 10_000 }).toBeGreaterThan(4);
+});
+
+test('a synth is turned by its note: the peak is how fast it comes and how loud it is', async ({ page }) => {
+    await withCard(page, 'ctl.lfo');
+    const [x, y] = await middle(page, 'synth');
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 25, y + 12, { steps: 8 });
+    const [hx, hy] = await middle(page, 'synth');
+    expect(Math.abs(hx - (x + 25))).toBeLessThan(1.5);
+    expect(Math.abs(hy - (y + 12))).toBeLessThan(1.5);
+    await page.mouse.up();
+    await expect.poll(() => holds(page, 'synth', 'attack')).toBeGreaterThan(0.1);
+    expect(await holds(page, 'synth', 'level')).toBeLessThan(0.3);
+});
+
+test('a voice is turned to the next one in its picture, and is called by what it plays', async ({ page }) => {
+    await withCard(page, 'audio.voice');
+    const title = card(page, 'fx').locator('.oj-node__title');
+    await expect(title).toHaveText('Keys');
+    // Its name says what it plays, so nothing says it twice.
+    await expect(card(page, 'fx').getByRole('button', { name: /^Keys plays/ })).toBeHidden();
+    const line = () => card(page, 'fx').locator('[data-part="line"]').getAttribute('d');
+    const before = await line();
+    await card(page, 'fx').hover();
+    await card(page, 'fx').getByRole('button', { name: 'Keys: play Piano instead' }).click();
+    await expect(title).toHaveText('Piano');
+    await expect.poll(() => holds(page, 'fx', 'family')).toBe(1);
+    await expect.poll(line).not.toBe(before);
+    await page.keyboard.press('Control+z');
+    await expect(title).toHaveText('Keys');
 });

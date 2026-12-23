@@ -37,6 +37,20 @@ describe('a MIDI file let go on the timeline', () => {
         expect(notesOf(1)).toEqual([[1440, 38]]);
     });
 
+    it('has each part as loud beside the others as the file does, and all of them no louder than one', async () => {
+        const quiet = track([0, 0xb1, 7, 50], [0, 0xb1, 10, 0], [0, 0x91, 60, 100], [96, 0x81, 60, 0]);
+        await dropNotes([file('song.mid', BASS, quiet, DRUMS, DRUMS)], 0, {});
+        expect(song().tracks.map(({ gainDb, pan }) => [Math.round(gainDb!), pan])).toEqual([[-6, undefined], [-18, -1], [-6, undefined], [-6, undefined]]);
+    });
+
+    it('names a clip only when it is not named like its track', async () => {
+        await dropNotes([file('song.mid', BASS, DRUMS)], 0, {});
+        expect(song().tracks.map((item) => item.clips[0]!.name)).toEqual([undefined, undefined]);
+        useArrangementStore.getState().setArrangement(emptySong('Synth', 'synth'));
+        await dropNotes([file('song.mid', BASS)], 0, { on: 'track-1' });
+        expect(song().tracks[0]!.clips[0]!.name).toBe('Low end');
+    });
+
     it('is one step of undo, and comes back whole', async () => {
         await dropNotes([file('song.mid', CLOCK, BASS, DRUMS)], 0, {});
         expect(useHistoryStore.getState().entries).toHaveLength(1);

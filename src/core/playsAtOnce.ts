@@ -6,7 +6,8 @@
  *   or has chosen, else right before the speaker, so it is heard in what plays.
  * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
  *   and goes to the speaker beside what is there already: two cables in one
- *   socket add up (`joins.ts`).
+ *   socket add up (`joins.ts`). One that is played on its own card, a drum kit,
+ *   leaves the keyboard to what it plays.
  * - What changes notes (a chord for each key, an arpeggio) goes right before the
  *   instrument, behind its track: what is kept is what the hand did.
  * - A sound that waits to be started (a sample) goes to the speaker the same way.
@@ -18,7 +19,8 @@
 
 import { afterStrip, backstage } from './backstage';
 import { patchAfter } from './joins';
-import { handLines, isInstrument, playerOf } from './keyboardInHand';
+import { handLines, isInstrument, playerOf, plays } from './keyboardInHand';
+import { PLAYED_BY_HAND } from './liveFaces';
 import { effectOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
 import { connectLines, freeId, type CoreModel } from './projection';
 import { parseOp, type Kind } from './protocol';
@@ -101,10 +103,13 @@ function noteJoins(model: CoreModel, id: string, spec: Kind, beside: string | un
 }
 
 function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
-    const player = beside !== undefined && kindOf(model, beside)?.out.some(isNotes) ? beside : playerOf(model);
+    const chosen = beside !== undefined && kindOf(model, beside)?.out.some(isNotes) ? beside : undefined;
+    const keyboard = chosen ?? playerOf(model);
+    const byHand = PLAYED_BY_HAND.has(spec.id);
+    const player = byHand && !chosen && keyboard !== undefined && plays(model, keyboard) ? undefined : keyboard;
     const notes = player === undefined ? [] : handLines(model, player, id, true);
     // Played by nobody, it would only seem to work.
-    return notes.length ? [...notes, ...toSpeaker(model, id, spec)] : [];
+    return notes.length || byHand ? [...notes, ...toSpeaker(model, id, spec)] : [];
 }
 
 /** The cable that takes the sound of a new node to the speaker, beside what is heard there already. */

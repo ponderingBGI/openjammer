@@ -19,6 +19,7 @@ import { patchAfter } from './joins';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { songId } from './coreSongNotes';
+import { PLAYED_BY_HAND } from './liveFaces';
 import { isNotes, isSound, kindOf, notesInto, notesReach, only, playedBy, wiresOut } from './passes';
 import type { CoreModel } from './projection';
 import { splitRef, type Kind } from './protocol';
@@ -32,11 +33,13 @@ const players = (model: CoreModel): string[] => [...model.patch.nodes.keys()].fi
     return kind?.out.some(isNotes) && kind.in.every((port) => port.flow === 'value');
 });
 
+/** Whether a keyboard plays something. */
+export const plays = (model: CoreModel, player: string): boolean => [...model.patch.wires.values()].some((from) => splitRef(from)[0] === player);
+
 /** The only keyboard of this level, or the only one that plays something. */
 export function playerOf(model: CoreModel): string | undefined {
     const all = players(model);
-    const playing = new Set([...model.patch.wires.values()].map((from) => splitRef(from)[0]));
-    return only(all) ?? only(all.filter((node) => playing.has(node)));
+    return only(all) ?? only(all.filter((node) => plays(model, node)));
 }
 
 /** The cables `player` has into `instrument`, or into the track that plays it: as {@link joinOf} gives them, whatever is wired there now. */
@@ -65,8 +68,8 @@ function joins(model: CoreModel, player: string, instrument: string): string[] {
 export function handLines(model: CoreModel, player: string, instrument: string, beside = false): string[] {
     const outputs = new Set(kindOf(model, player)?.out.filter(isNotes).map((port) => `${player}.${port.name}`));
     // What only shows the notes, such as a colour for each chord, plays nothing.
-    const plays = (node: string) => kindOf(model, node)?.out.some((port) => isNotes(port) || isSound(port));
-    const heads = [...model.patch.wires].filter(([, from]) => outputs.has(from)).map(([to]) => splitRef(to)[0]).filter(plays);
+    const sounds = (node: string) => kindOf(model, node)?.out.some((port) => isNotes(port) || isSound(port));
+    const heads = [...model.patch.wires].filter(([, from]) => outputs.has(from)).map(([to]) => splitRef(to)[0]).filter(sounds);
     const mine = joins(model, player, instrument);
     const head = only(heads);
     if (!head) return beside ? mine : [];
@@ -85,18 +88,18 @@ export function handedOn(model: CoreModel, lines: readonly string[]): string[] {
     const player = lines.length ? playerOf(model) : undefined;
     if (!player) return [...lines];
     const after = { ...model, patch: patchAfter(model.patch, lines) };
-    const plays = ({ patch }: CoreModel) => [...patch.wires.values()].some((from) => splitRef(from)[0] === player);
     // A cable pulled out leaves its instrument: that is what was asked for.
     const lost = [...model.patch.nodes.keys()].some((node) => !after.patch.nodes.has(node) && isInstrument(kindOf(model, node)));
-    if (!lost || !after.patch.nodes.has(player) || !plays(model) || plays(after)) return [...lines];
+    if (!lost || !after.patch.nodes.has(player) || !plays(model, player) || plays(after, player)) return [...lines];
     const next = [...after.patch.nodes.keys()].filter((node) => isInstrument(kindOf(after, node))).at(-1);
     return next ? [...lines, ...handLines(after, player, next, true)] : [...lines];
 }
 
-/** The instrument that was just chosen: by its card alone, or by its track alone. */
+/** The instrument that was just chosen: by its track alone, or by its card alone, but for one that is played on the card itself. */
 function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: string }): string | undefined {
     const id = chosen.track === undefined ? chosen.node : only(playedBy(wiresOut(model.patch), songId(chosen.track)));
-    return id !== undefined && isInstrument(kindOf(model, id)) ? id : undefined;
+    const kind = id === undefined ? undefined : kindOf(model, id);
+    return isInstrument(kind) && (chosen.track !== undefined || !PLAYED_BY_HAND.has(kind!.id)) ? id : undefined;
 }
 
 /** The one track all of the clips `ids` lie on. */
