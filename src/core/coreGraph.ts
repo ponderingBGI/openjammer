@@ -50,6 +50,7 @@ import { fetchPlugin, morePluginActions, offeredPlugins, useMorePlugins } from '
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
+import { songEditsSent, songEditsWait } from './coreSongQueue';
 import { attachCoreSong, doubleTracks, takeOutTracks, TRACK_KIND } from './coreSong';
 import { installCoreKeys, setKeysModes, setKeysRows, useCoreKeys } from './coreKeys';
 import { KEYS_KIND, keptMode, keysModes, newKeysMode, rowsOf, rowsWith } from './keysModes';
@@ -969,6 +970,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * so that a read that never comes holds nothing up.
      */
     let readFirst = false;
+    /** The same for the song's edits: a track that goes takes its mix out of the patch, and what was taken back while it does could not be done again. */
+    let songFirst = false;
     const readBeforeMoving = (reads: string[]) => {
         readingFirst = true;
         readFirst = true;
@@ -997,6 +1000,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 only.done(false);
                 continue;
             }
+            if (verbs.length && !songFirst && songEditsWait()) {
+                readingFirst = true;
+                songFirst = true;
+                void songEditsSent().finally(() => {
+                    readingFirst = false;
+                    if (detached) return;
+                    moveHistoryWhenRecorded();
+                    schedule();
+                });
+                return;
+            }
             const reads = readFirst ? [] : verbs.flatMap((verb) => {
                 const noted = expected.get(verb);
                 return noted ? unreadSince(guardModel(), noted) : [];
@@ -1007,6 +1021,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             }
             waitingMoves.shift();
             readFirst = false;
+            songFirst = false;
             for (const verb of verbs) {
                 const noted = expected.get(verb);
                 const changed = noted ? changedSince(guardModel(), noted) : null;

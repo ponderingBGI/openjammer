@@ -13,6 +13,7 @@ import { create } from 'zustand';
 import { writeWav } from '../core/coreSamples';
 import { dropSounds, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
+import { useHistoryStore } from '../store/historyStore';
 import { laneOf, laneTrack, type OpenLane } from './beginSong';
 import { drawNotes, ownNotes, type OpResult } from './ops';
 import { lengthOfRound, roundAt, tickInSource } from './rounds';
@@ -351,7 +352,13 @@ export function keepPhrase(phrase: Phrase, on: string | OpenLane | undefined): v
     const { song, trackId, verbs } = laneTrack(on, mintId);
     const made = phraseEdit(song, trackId, phrase, timebase(song).ticksPerBar, performance.now(), mintId);
     if (!made.selectedNoteIds) return;
-    useArrangementStore.getState().apply([{ kind: 'compound', verbs: [...verbs, ...made.verbs] }]);
+    // One step under one name, whether or not a track came with it.
+    useHistoryStore.getState().begin('Keep what was played', 'arrangement');
+    try {
+        useArrangementStore.getState().apply([{ kind: 'compound', verbs: [...verbs, ...made.verbs] }]);
+    } finally {
+        useHistoryStore.getState().commit();
+    }
     useInk.getState().setKept(phrase.id, true, made.selectedNoteIds);
     chooseKept(phrase, made.selectedClipIds);
 }

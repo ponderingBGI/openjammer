@@ -1968,7 +1968,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     ];
     // An export waits for what is queued: the refusals among those edits, not older ones.
     const drainQueue = () => edits.wait(queue);
-    setSongQueue(drainQueue);
+    setSongQueue(drainQueue, undefined, () => edits.pending);
     if (session.status === 'live') {
         followPosition();
         syncRecording();
