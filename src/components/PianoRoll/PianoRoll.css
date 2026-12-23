@@ -80,6 +80,16 @@
 
 .piano-roll-note--draw { z-index: 1; background: color-mix(in oklab, var(--track-tint) 16%, transparent); box-shadow: none; opacity: var(--open); pointer-events: none; }
 .piano-roll-note--draw.is-sure { background: color-mix(in oklab, var(--track-tint) 45%, transparent); box-shadow: inset 0 0 0 1px var(--track-tint); }
+/* What is chosen, taken as one: only its grips take the hand. */
+.piano-roll__hand { position: absolute; z-index: 4; box-sizing: border-box; border: 1px solid color-mix(in oklab, var(--timeline-selection) 45%, transparent); border-radius: 6px; pointer-events: none; }
+.piano-roll__hand > i { position: absolute; pointer-events: auto; touch-action: none; cursor: ew-resize; }
+.piano-roll__hand > i::before { position: absolute; border-radius: 2px; background: var(--timeline-selection); content: ''; }
+.piano-roll__hand > [data-grip="stretch"] { top: 50%; right: -9px; width: 16px; height: min(28px, 100%); transform: translateY(-50%); }
+.piano-roll__hand > [data-grip="stretch"]::before { inset: 3px 6px; }
+/* Its leaning edge says what it does. */
+.piano-roll__hand > [data-grip="strum"] { bottom: -9px; left: -9px; width: 18px; height: 18px; }
+.piano-roll__hand > [data-grip="strum"]::before { inset: 3px 7px; transform: skewX(-24deg); }
+@media (pointer: coarse) { .piano-roll__hand > [data-grip="stretch"] { right: -20px; width: 32px; height: 44px; } .piano-roll__hand > [data-grip="stretch"]::before { inset: 10px 14px; } .piano-roll__hand > [data-grip="strum"] { bottom: -20px; left: -20px; width: 40px; height: 40px; } .piano-roll__hand > [data-grip="strum"]::before { inset: 14px 18px; } }
 /* Where the next letter puts one. */
 .piano-roll__step { position: absolute; z-index: 1; border-left: 2px solid var(--accent-primary); background: color-mix(in oklab, var(--accent-primary) 14%, transparent); pointer-events: none; }
 /* A marquee is a proposal, so it stays neutral until it becomes a selection. */
@@ -119,7 +129,7 @@
 }
 
 /* ── The song's key, beside the clip's name ────────────────────────────── */
-.piano-roll__name .piano-roll__key { width: auto; padding: 0 6px; border-radius: var(--radius-pill); font: 500 var(--text-xs)/16px var(--font-sans); }
+.piano-roll__name .piano-roll__key { width: auto; padding: 0 6px; border-radius: var(--radius-pill); font: 500 var(--text-sm)/16px var(--font-sans); }
 .piano-roll__name .piano-roll__key.is-set { color: var(--text-primary); }
 .piano-roll__name .piano-roll__key.is-kept { background: color-mix(in oklab, var(--track-tint) 38%, transparent); color: var(--text-primary); }
 .key-panel { position: fixed; z-index: var(--z-popover); }

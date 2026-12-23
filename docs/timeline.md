@@ -561,6 +561,12 @@ all that is chosen with it by as many, and a new one lands on the nearest of the
 the one note. `Shift+C` puts its lowest note on top, and once round it is where it was. A chord of
 another build is left alone.
 
+**Several notes are taken as one.** A frame stands round them (`HandFrame.tsx`). The grip at its end
+draws them apart or together in time, on the grid; the leaning one at its lower corner strums the
+chords in it, to the right from the lowest note, to the left from the highest, and they still end
+together. `U` chops notes along the grid, and `J` joins them: what is struck again and again becomes
+one note, and a tune is held from note to note. Chord, chop and join are in the ring too.
+
 **The other tracks show through**, faint and in their own colours, behind the notes (`GhostNotes.tsx`),
 but for drums, whose rows are no pitches. `Alt+V` sends them away.
 

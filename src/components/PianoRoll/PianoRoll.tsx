@@ -27,10 +27,11 @@ import { ClipSeams } from '../Arrangement/ClipSeams';
 import { abortOwnedPointerGestures, ownPointerGesture } from '../Arrangement/pointerGestureLifetime';
 import { CLIP_NAME_HEIGHT } from '../Arrangement/geometry';
 import { inKey, stepInKey, stepsBetween, toKey } from '../../music/key';
-import { auditionPianoRollNote, buildChords, cancelPianoRollAuditions, duplicateNotes, invertChords, quantizeChosenNotes, removeNotes, songKey, toggleStepEntry } from './actions';
+import { auditionPianoRollNote, cancelPianoRollAuditions, duplicateNotes, quantizeChosenNotes, removeNotes, songKey, toggleStepEntry } from './actions';
 import { capture, dragEdit } from './dragEdit';
 import { boxBetween, isBlackPitch, noteForce, pitchesShown, pitchName, resizeEdge, showPitches, type Box } from './geometry';
 import { GhostNotes } from './GhostNotes';
+import { HandFrame } from './HandFrame';
 import { KeyChip } from './KeyChip';
 import { useNoteKeys, type NoteEdits } from './useNoteKeys';
 import { useWheel, wheelPitches } from './useWheel';
@@ -375,8 +376,9 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     };
     const hover = (event: ReactPointerEvent) => {
         if (event.buttons || event.pointerType === 'touch') return;
-        const over = (event.target as Element).closest('.piano-roll-note');
-        const next = over || tool === 'erase' || tool === 'knife' ? null : cellOf(placeOf(event));
+        const over = (event.target as Element).closest('.piano-roll-note, .piano-roll__hand');
+        // With several notes chosen a press puts none there.
+        const next = over || (tool === 'select' && selectedIds.length > 1) || tool === 'erase' || tool === 'knife' ? null : cellOf(placeOf(event));
         if (next?.tick !== ghost?.tick || next?.pitch !== ghost?.pitch) setGhost(next);
     };
 
@@ -437,8 +439,6 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         velocity: (by) => { if (chosen.length) store().apply(setVelocity(store().arrangement!, selectedIds, { mode: 'delta', amount: by }).verbs); },
         lengthen: (by) => { if (chosen.length) store().apply(chosen.map(({ note }) => ({ kind: 'editNote' as const, noteId: note.id, patch: { durTick: Math.max(1, Math.round(note.durTick + by * cell)) } }))); },
         quantize: quantizeChosenNotes,
-        chord: buildChords,
-        invert: invertChords,
         ghosts: () => useEditingContextStore.setState({ ghostNotes: !ghostNotes }),
         step: (semitone) => {
             const { octave, positionTick, velocity } = stepEntry;
@@ -558,6 +558,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
                         onPointerMove={(event) => { if (!event.buttons) event.currentTarget.style.cursor = tool === 'select' && resizeEdge(placeOf(event).x - item.left, item.width) ? 'ew-resize' : ''; }}
                     />
                 ))}
+                {chosen.length > 1 && tool === 'select' && !marquee && <HandFrame arrangement={arrangement} clip={clip} notes={chosen} ppq={ppq} pxPerTick={pxPerTick} thick={thick} snap={snap} drums={drums} />}
                 {stepping && <i className="piano-roll__step" style={{ left: (stepEntry.positionTick - clip.startTick) * pxPerTick, top: (pitches.hi - stepEntry.pitch) * row, width: cell * pxPerTick, height: row }} />}
                 {marquee && <i className="piano-roll__marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
             </div>

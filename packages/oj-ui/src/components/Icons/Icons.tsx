@@ -226,6 +226,29 @@ export function IconChord(props: IconProps) {
         </Icon>
     );
 }
+/** One long note in even pieces. */
+export function IconChop(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M3 12h3" />
+            <path d="M10.5 12h3" />
+            <path d="M18 12h3" />
+            <path d="M8.25 7v10" />
+            <path d="M15.75 7v10" />
+        </Icon>
+    );
+}
+/** Two ends that come together. */
+export function IconJoin(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M3 12h7" />
+            <path d="M7 8.5l3.5 3.5L7 15.5" />
+            <path d="M21 12h-7" />
+            <path d="M17 8.5L13.5 12l3.5 3.5" />
+        </Icon>
+    );
+}
 export function IconOnGrid(props: IconProps) {
     return (
         <Icon {...props}>

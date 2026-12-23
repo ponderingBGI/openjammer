@@ -1,7 +1,7 @@
 import { announce } from '../../a11y/announce';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { chosenClips, stepBehind } from '../../song/editingActions';
-import { copyNotes, drawNotes, eraseNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes } from '../../song/ops';
+import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether } from '../../song/ops';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
@@ -127,17 +127,7 @@ export function removeNotes(noteIds: readonly string[]): void {
 /** What a song too young to have a key takes its chords from. */
 const NO_KEY: Key = { root: 0, mode: 'major' };
 
-/** The chosen notes that are struck together, the earliest first. Played by hand, they are a little apart. */
-function struckTogether({ notes, arrangement }: NotesInHand): (ArrangementNote & { id: string })[][] {
-    const near = (arrangement.ppq ?? 960) / 16;
-    const chords: (ArrangementNote & { id: string })[][] = [];
-    for (const note of [...notes].sort((a, b) => a.tick - b.tick)) {
-        const last = chords.at(-1);
-        if (last && note.tick - last[0]!.tick <= near) last.push(note);
-        else chords.push([note]);
-    }
-    return chords;
-}
+const chordsOf = ({ notes, arrangement }: NotesInHand) => struckTogether(notes, arrangement.ppq ?? 960);
 
 /** On each chosen note a chord of the song's key: a triad, then the seventh, the ninth, and the one note again. */
 export function buildChords(): void {
@@ -147,10 +137,10 @@ export function buildChords(): void {
     const { mintId, apply } = useArrangementStore.getState();
     const gone: string[] = [];
     const more: { tick: number; durTick: number; pitch: number; vel?: number }[] = [];
-    for (const held of struckTogether(hand)) {
+    for (const held of chordsOf(hand)) {
         const next = nextChord(held.map((note) => note.pitch), key);
         if (!next) continue;
-        const [root] = [...held].sort((a, b) => a.pitch - b.pitch);
+        const [root] = held;
         gone.push(...held.filter((note) => !next.includes(note.pitch)).map((note) => note.id));
         for (const pitch of next) if (!held.some((note) => note.pitch === pitch)) more.push({ tick: root!.tick, durTick: root!.durTick, pitch, vel: root!.vel });
     }
@@ -167,11 +157,25 @@ export function invertChords(): void {
     const hand = notesInHand();
     if (!hand || hand.drums) return;
     const key = songKey(hand.arrangement) ?? NO_KEY;
-    const to = new Map(struckTogether(hand).flatMap((held) => {
+    const to = new Map(chordsOf(hand).flatMap((held) => {
         const pitches = invertChord(held.map((note) => note.pitch), key);
         return held.flatMap((note) => (pitches.has(note.pitch) ? [[note.id, pitches.get(note.pitch)!] as const] : []));
     }));
     if (to.size) useArrangementStore.getState().apply(placeNotes(hand.arrangement, to).verbs);
+}
+
+/** The chosen notes in pieces as long as the square of the grid one sees. */
+export const choppedNotes = ({ arrangement, noteIds, cell }: NotesInHand): OpResult => chopNotes(arrangement, noteIds, cell, useArrangementStore.getState().mintId);
+
+export function chopChosenNotes(): void {
+    const hand = notesInHand();
+    if (hand && applyAndChoose(choppedNotes(hand))) announce('Notes chopped.');
+}
+
+/** What is struck again and again becomes one note, and a tune is held from note to note. */
+export function joinChosenNotes(): void {
+    const hand = notesInHand();
+    if (hand && applyAndChoose(joinNotes(hand.arrangement, hand.noteIds))) announce('Notes joined.');
 }
 
 /** Whether a cut at a tick of the song leaves something of a note on both sides that a hand can take. */

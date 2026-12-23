@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useBindingSet } from '../../keymap/useKeymap';
 import type { BindingEntry } from '../../keymap/types';
 import { useEditingContextStore } from '../../store/editingContextStore';
-import { toggleStepEntry } from './actions';
+import { buildChords, chopChosenNotes, invertChords, joinChosenNotes, toggleStepEntry } from './actions';
 
 /** What the keys do inside a clip. Amounts are in squares of the grid, semitones, or steps of 0 to 127. */
 export interface NoteEdits {
@@ -17,8 +17,6 @@ export interface NoteEdits {
     velocity: (by: number) => void;
     lengthen: (by: number) => void;
     quantize: () => void;
-    chord: () => void;
-    invert: () => void;
     ghosts: () => void;
     /** Step entry: a note `semitone` above the octave's C, nothing for a square, or a square back. */
     step: (semitone: number) => void;
@@ -47,8 +45,10 @@ const EDITS: Record<string, (edits: NoteEdits) => void> = {
     resizeShorter: (edits) => edits.lengthen(-1),
     resizeLonger: (edits) => edits.lengthen(1),
     quantize: (edits) => edits.quantize(),
-    chord: (edits) => edits.chord(),
-    invert: (edits) => edits.invert(),
+    chord: buildChords,
+    invert: invertChords,
+    chop: chopChosenNotes,
+    join: joinChosenNotes,
     ghosts: (edits) => edits.ghosts(),
     escape: (edits) => edits.escape(),
 };
