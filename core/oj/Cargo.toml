@@ -25,14 +25,14 @@ oj-comfy = { path = "../oj-comfy" }
 # the plugin path so that this crate keeps none.
 oj-wire = { path = "../oj-wire" }
 # The sandbox engine: the core's one heavy dependency, kept behind `sandbox.rs`.
-wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime"] }
+wasmtime = { version = "52", default-features = false, features = ["cranelift", "runtime"] }
 # Writes the modules `oj` compiles itself from a kind's `kind.sig`
 # (`sig.rs`): an encoder only, already in the tree through wasmtime.
 # Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
 wasm-encoder = { version = "0.263", default-features = false, features = ["std"] }
 # The ring between the engine thread and the sound card's callback: one
 # writer, one reader, no locks and no allocation once made.
-rtrb = "0.3.4"
+rtrb = "0.4.1"
 # Reads the PNG files `oj make key=@file.png` is given: inflate only, pure
 # Rust. The PNG itself is read in `png.rs`.
 miniz_oxide = "0.9"

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildMenuCtx, buildPaletteCtx } from '../../../store/actionContext';
 import { _resetForTests, register } from '../../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
+import { PASTE } from '../../Canvas/canvasVerbs';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
@@ -50,7 +51,7 @@ describe('the commands that fit', () => {
         expect(fitting('re')[0]).toEqual(['Add Recorder', true]);
     });
 
-    it('are a handful to add while nothing is typed: habits, then what most begin with, then the rest', () => {
+    it('are all there is to add while nothing is typed: habits, then what most begin with, then the rest', () => {
         const offer = (id: string, title: string) => register({ id, title, group: 'Nodes', targets: ['canvasPoint'], surfaces: ['palette', 'menu'], run });
         const ctx = buildMenuCtx({ point: { x: 0, y: 0 } });
         const first = () => firstCommands(ctx).map(({ action }) => action.title);
@@ -58,9 +59,12 @@ describe('the commands that fit', () => {
         for (const name of ['Click', 'Delay', 'Gain', 'Limiter', 'Pan']) offer(`node.add.core.audio.${name.toLowerCase()}`, `Add ${name}`);
         offer('node.add.core.audio.reverb', 'Add Reverb');
         offer('node.add.core.keys.in', 'Add Keys');
-        expect(first()).toEqual(['Add Keys', 'Add Reverb', 'Add Click', 'Add Delay', 'Add Gain']);
+        expect(first()).toEqual(['Add Keys', 'Add Reverb', 'Add Click', 'Add Delay', 'Add Gain', 'Add Limiter', 'Add Pan']);
         pickCommand(firstCommands(ctx)[3].action, ctx, '');
-        expect(first()).toEqual(['Add Delay', 'Add Keys', 'Add Reverb', 'Add Click', 'Add Gain']);
+        expect(first()).toEqual(['Add Delay', 'Add Keys', 'Add Reverb', 'Add Click', 'Add Gain', 'Add Limiter', 'Add Pan']);
+        // What was copied is what a hand comes back for.
+        offer(PASTE, 'Paste');
+        expect(first()[0]).toBe('Paste');
     });
 
     it('are run by saying the whole name, and only then', () => {

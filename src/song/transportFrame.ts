@@ -15,6 +15,9 @@ export interface TransportFrame {
     loop_on: boolean;
 }
 
+/** The `motion` of a song that counts in: it rolls, and stands where it will begin. */
+export const COUNTING_IN = 3;
+
 /** Whether a frame's `motion` says the song is moving. */
 export function isRollingMotion(motion: number): boolean {
     return motion === 1 || motion === 3 || motion === 4;

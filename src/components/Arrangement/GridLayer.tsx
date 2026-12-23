@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { Location } from '../../song/types';
-import type { GridUnit } from '../../store/editingContextStore';
+import { GRID_MIN_PX, gridTicks, type GridUnit } from '../../store/editingContextStore';
 import { crispLineX, getGridLadder } from '../../song/rulerMarks';
 
 interface GridLayerProps {
@@ -29,6 +29,9 @@ export function GridLayer(props: GridLayerProps) {
         const styles = getComputedStyle(canvas);
         const pxPerBar = props.pxPerTick * props.ticksPerBar;
         const ladder = getGridLadder(pxPerBar, props.beatsPerBar, props.gridUnit);
+        const ticksPerBeat = props.ticksPerBar / props.beatsPerBar;
+        // What a hand lands on is what is drawn: the same cell.
+        const cell = gridTicks(props.gridUnit, ticksPerBeat, props.ticksPerBar, props.pxPerTick);
         const firstBar = Math.max(0, Math.floor(props.scrollLeft / pxPerBar));
         const lastBar = Math.ceil((props.scrollLeft + props.width) / pxPerBar);
         const line = (x: number, color: string, width = 1) => {
@@ -51,11 +54,9 @@ export function GridLayer(props: GridLayerProps) {
                     line(barX + beat * pxPerBar / props.beatsPerBar, styles.getPropertyValue('--timeline-grid-beat'));
                 }
             }
-            if (ladder.drawSubdivisions) {
-                const divisions = props.gridUnit === '1/8t' ? 12 : props.gridUnit === '1/16' || props.gridUnit === 'adaptive' ? 16 : props.gridUnit === '1/8' ? 8 : 4;
-                for (let sub = 1; sub < divisions; sub++) {
-                    if (sub % (divisions / props.beatsPerBar) === 0) continue;
-                    line(barX + sub * pxPerBar / divisions, styles.getPropertyValue('--timeline-grid-sub'));
+            if (cell && cell * props.pxPerTick >= GRID_MIN_PX) {
+                for (let tick = cell; tick < props.ticksPerBar - 0.5; tick += cell) {
+                    if (!ladder.drawBeats || Math.abs(tick - Math.round(tick / ticksPerBeat) * ticksPerBeat) > 0.5) line(barX + tick * props.pxPerTick, styles.getPropertyValue('--timeline-grid-sub'));
                 }
             }
         }

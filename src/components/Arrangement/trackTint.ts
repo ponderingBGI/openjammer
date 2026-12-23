@@ -21,16 +21,15 @@ export const TRACK_TINTS = [
 
 /**
  * A track's tint: its own colour if it has one, otherwise a stable pick from
- * the palette. Derived from the id so the same track keeps the same colour
- * across reloads — a performer learns "the green lane is the bass" in one set,
+ * the palette. Derived from its instrument, so a lane keeps its colour when it
+ * becomes a track, and the same track keeps the same colour across reloads — a performer learns "the green lane is the bass" in one set,
  * and a colour that shuffled on load would unteach it every time.
  *
  * Shared by the lane, the clip and the drag ghost so all three agree.
  */
 export function trackTint(track: ArrangementTrack): string {
     if (track.color) return track.color;
-    const id = track.id ?? track.ref;
-    const index = [...id].reduce((sum, character) => sum + character.charCodeAt(0), 0) % TRACK_TINTS.length;
+    const index = [...track.ref].reduce((sum, character) => sum + character.charCodeAt(0), 0) % TRACK_TINTS.length;
     return TRACK_TINTS[index]!;
 }
 
