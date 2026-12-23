@@ -10,7 +10,7 @@ import type { ReactNode } from 'react';
 import { moreInputs, type FamilyGlyph, type Generator, type Shape } from '../../core/corePictures';
 import type { Kind } from '../../core/protocol';
 
-export const svg = (children: ReactNode, size = 14) => <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{children}</svg>;
+const svg = (children: ReactNode, size = 14) => <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{children}</svg>;
 
 export const FAMILY_GLYPHS: Readonly<Record<FamilyGlyph, ReactNode>> = {
     chat: svg(<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z" />),
@@ -51,6 +51,14 @@ export function hasMore(kind: Kind, generator: Generator, driven: Record<string,
 
 /** Open in Studio: a frame with its corners drawn out, the one glyph for "larger, alone". */
 export const STUDIO_GLYPH = svg(<><path d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10" /></>);
+
+/** What a workflow makes, before it made any: a film frame, a sound, lines of text. */
+export const VIDEO_GLYPH = svg(<><rect x="1.8" y="3" width="12.4" height="10" rx="1.5" /><path d="M6.7 6v4l3.4-2z" /></>, 28);
+export const SOUND_GLYPH = svg(<path d="M2 8h.01M4.4 6v4M6.8 3.5v9M9.2 5.5v5M11.6 4.5v7M14 8h.01" />, 28);
+export const TEXT_GLYPH = svg(<path d="M3 4.5h10M3 8h10M3 11.5h6" />, 28);
+
+/** A file that a card cannot show: a sheet with a folded corner. */
+export const FILE_GLYPH = svg(<><path d="M9.5 1.8H4.3a1 1 0 0 0-1 1v10.4a1 1 0 0 0 1 1h7.4a1 1 0 0 0 1-1V5z" /><path d="M9.5 1.8V5h3.2" /></>, 28);
 
 /** A plus: another of something. */
 export const PLUS_GLYPH = svg(<path d="M8 3.5v9M3.5 8h9" />);

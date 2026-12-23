@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { greetingText, type Greeting } from '../../../src/ai/doorWire';
 
 /** One key for every agent of this person: only their own account can read it. */
-export const KEY_FILE = join(homedir(), '.openjammer', 'door-key.pem');
+const KEY_FILE = join(homedir(), '.openjammer', 'door-key.pem');
 
 /** The key in `file`, made on first use. Where it cannot be kept it is new each time, and the person is asked each time. */
 export function doorKey(file = KEY_FILE): KeyObject {

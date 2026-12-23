@@ -7,7 +7,7 @@ import { CLIENT_INFO_META_KEY, Server, type CallToolResult, type Tool } from '@m
 import { ASK_TOOLS, type AskTool } from '../../../src/ai/ask/toolbox';
 import type { Answer, Pages } from './pages';
 
-export const INSTRUCTIONS = [
+const INSTRUCTIONS = [
     'Openjammer is a canvas for music and media that is open on this person\'s computer: nodes and wires that play while you change them.',
     'They are making something right now. Do what they asked, keep what they have, and do not stop the sound unless they want that.',
     'Look at the patch before you change it (`look`), and do a whole request in one `edit`. Every change shows on their canvas at once and is one step of their undo.',
@@ -39,7 +39,7 @@ function asTool({ name, description, parameters, reads }: AskTool): Tool {
     return { name, description, inputSchema: parameters, annotations: { readOnlyHint: !!reads, destructiveHint: false, openWorldHint: false } } as Tool;
 }
 
-export interface DoorServerOptions {
+interface DoorServerOptions {
     version: string;
     pages: Pages;
     /** The agent has said its name. */

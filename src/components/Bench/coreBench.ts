@@ -7,7 +7,7 @@
 import type { CorePlugin } from '../../core/coreLive';
 
 /** A card for a plugin node the core stopped (`stopped <node> "<why>"`). */
-export interface CoreBenchCard {
+interface CoreBenchCard {
     node: string;
     pluginName: string;
     instrument: boolean;

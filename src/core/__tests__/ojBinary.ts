@@ -24,7 +24,7 @@ export const OJ: string | undefined = ['target/debug/oj', 'target/release/oj']
     .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
 
 /** Whether a missing engine fails the run instead of skipping it. */
-export const OJ_REQUIRED = process.env.OJ_REQUIRED === '1';
+const OJ_REQUIRED = process.env.OJ_REQUIRED === '1';
 
 /**
  * Whether the caller must skip for want of an engine: `ready` says whether

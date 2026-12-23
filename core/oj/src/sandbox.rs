@@ -15,7 +15,7 @@ use crate::hash;
 use crate::kinds::Library;
 use oj_core::{Blob, Io, KindSpec, Program, Runner, Slot, Step};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -2841,11 +2841,21 @@ impl Sandbox {
                         if now != worked.folder {
                             return Err("the files of its kind changed after they were allowed: run the patch again".to_string());
                         }
+                        let helper = Library::helper().map(PathBuf::as_path);
+                        let comfy = match crate::comfy::is_worker(&worked.spec.worker) {
+                            true => Some(crate::comfy::command(helper)?),
+                            false => None,
+                        };
+                        // It reads itself and where the server is, too.
+                        let mut allowed = worked.allowed.clone();
+                        for word in comfy.iter().flatten().filter(|w| Path::new(w).is_absolute()) {
+                            allowed.read.push(PathBuf::from(word));
+                        }
                         Worker::start_for(
-                            Library::helper().map(PathBuf::as_path),
+                            helper,
                             &worked.dir,
-                            &worked.spec.worker,
-                            &worked.allowed,
+                            comfy.as_ref().unwrap_or(&worked.spec.worker),
+                            &allowed,
                             Launch {
                                 store: self.results.dir.as_deref(),
                                 resume: worked.spec.resume.then_some(&key),

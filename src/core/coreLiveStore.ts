@@ -14,16 +14,16 @@ import { parseAudioLine, parseInputLine, parseMissingLine, parseNote, routesOf, 
 import { keysOfHolds, nextHolds } from './keysModes';
 
 /** A take a recorder kept beside the patch, as `recorded` said it. */
-export interface CoreTake {
+interface CoreTake {
     /** The constant that names it, `blob:<hash>:<name>.wav`: set an input to it to keep it in the patch. */
     constant: string;
     seconds: number;
 }
 
 /** The newest takes a recorder said, kept for the face. */
-export const TAKES_KEPT = 8;
+const TAKES_KEPT = 8;
 
-export interface CoreLiveState {
+interface CoreLiveState {
     /** The device, or `null` when the patch is served without one (`audio off`) or not yet asked. */
     audio: CoreAudio | null;
     /** True once `audio` was answered on this connection. */

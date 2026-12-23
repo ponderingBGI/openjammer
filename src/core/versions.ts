@@ -106,7 +106,7 @@ function dayOf(time: number): string {
 }
 
 /** A name as it is kept: one line, no control characters, not too long; empty is no name. */
-export function cleanVersionName(name: string): string {
+function cleanVersionName(name: string): string {
     // eslint-disable-next-line no-control-regex
     return name.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim();
 }

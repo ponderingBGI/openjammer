@@ -36,7 +36,7 @@ export interface Ask extends AskWords {
 }
 
 /** Something said, that may turn out to be the name of a command. */
-export interface Said {
+interface Said {
     sound: Float32Array<ArrayBuffer>;
     about: Omit<AskWords, 'words' | 'spoken'>;
     /** Runs the command that has this name, and says which; undefined when none has. */

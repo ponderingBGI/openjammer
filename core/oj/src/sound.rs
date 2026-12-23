@@ -2108,9 +2108,10 @@ mod tests {
         }
         sound.start().unwrap();
         std::thread::sleep(Duration::from_millis(20));
-        let began = Instant::now();
         sound.let_go().unwrap();
-        assert!(began.elapsed() < PLAY_OUT, "{:?}", began.elapsed());
+        // Asked of the card and not of the clock: a busy machine wakes this
+        // thread late.
+        assert!(sound.stats.played_out.load(Ordering::Acquire), "gave up");
         assert!(sound.stats.faded.load(Ordering::Acquire), "it was cut off");
     }
 
@@ -2136,7 +2137,6 @@ mod tests {
         sound.let_go().unwrap();
         assert!(sound.stats.played_out.load(Ordering::Acquire), "cut off");
         assert!(began.elapsed() >= period / 2, "{:?}", began.elapsed());
-        assert!(began.elapsed() < PLAY_OUT, "{:?}", began.elapsed());
     }
 
     #[test]

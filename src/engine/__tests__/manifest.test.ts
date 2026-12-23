@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { nodeDefinitions } from '../registry';
 import { manifestFor, manifestFromDefinition, type PluginManifest } from '../manifest';
-import type { NodeType } from '../types';
+import { KNOWN_PLUGIN_IDS, type NodeType } from '../types';
 import { PRIMITIVE_KINDS } from '../../core/wire';
 
 /** What is wrong with a manifest's shape: names, closed sets and number ranges. */
@@ -31,6 +31,10 @@ describe('PluginManifest derivation', () => {
             const manifest = manifestFor(type);
             expect(shapeErrors(manifest)).toEqual([]);
         }
+    });
+
+    it('keeps the hand-written KNOWN_PLUGIN_IDS equal to the registry', () => {
+        expect([...KNOWN_PLUGIN_IDS].sort()).toEqual(Object.keys(nodeDefinitions).sort());
     });
 
     it('falls back to the inert Unknown manifest for stale runtime node types', () => {

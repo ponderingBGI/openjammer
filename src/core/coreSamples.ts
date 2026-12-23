@@ -24,7 +24,7 @@ export type SampleLoad =
     | { stage: 'refused'; name: string; reason: string };
 
 /** A WAV as `audio.sample` reads it. */
-export interface Wav {
+interface Wav {
     channels: number;
     rate: number;
     frames: number;

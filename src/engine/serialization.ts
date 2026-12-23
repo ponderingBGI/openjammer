@@ -140,9 +140,7 @@ export function importWorkflow(
     //   losslessly and its connections survive; `get()` returns the inert
     //   MISSING_DEFINITION so the app stays operable, the engine's
     //   `compile_resilient` degrades the node to a real passthrough, and a later
-    //   load re-binds it if the missing node/plugin reappears. (An unresolved node
-    //   is recomputable on demand via `isRegisteredPluginId`, so no persisted flag
-    //   is needed; the engine already labels its own degraded stubs.)
+    //   load re-binds it if the missing node/plugin reappears.
     // - SELF-HEALING (M5): when a node carries a pluginId that is not yet in the
     //   dynamic registry, RE-REGISTER a dynamic def from the serialized data so
     //   identity resolves after a fresh load (clears MISSING_DEFINITION).

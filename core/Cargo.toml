@@ -2,13 +2,23 @@
 # core's whole dependency budget, and nothing here depends on the app.
 [workspace]
 resolver = "2"
-members = ["oj-core", "oj", "oj-transport", "oj-notes", "oj-group", "oj-timeline", "oj-render", "oj-web", "oj-wire", "oj-hosting", "oj-hosting-probes", "oj-plughost", "oj-plugtest"]
+members = ["oj-core", "oj", "oj-transport", "oj-notes", "oj-group", "oj-timeline", "oj-render", "oj-web", "oj-wire", "oj-comfy", "oj-hosting", "oj-hosting-probes", "oj-plughost", "oj-plugtest"]
 
 [workspace.package]
 edition = "2021"
 version = "0.0.0"
 license = "AGPL-3.0-only"
 publish = false
+
+# Tests and debug builds compile kinds with Wasmtime's compiler all the time, and
+# unoptimised it takes many times as long. Libraries rarely change and CI caches
+# them, so they are always built optimised. Our own crates stay quick to build.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
 
 [profile.release]
 opt-level = 3

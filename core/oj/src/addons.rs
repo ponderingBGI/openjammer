@@ -15,6 +15,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+/// The add-on that brings a person's own ComfyUI.
+const COMFYUI: &str = "comfyui";
+
 /// What an `opens` line says: a file with this ending becomes a node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opens {
@@ -231,6 +234,8 @@ pub fn shipped() -> Result<&'static [Addon], String> {
 pub(crate) fn of(kind: &str, format: Option<&str>) -> Option<&'static str> {
     let brings = |addon: &&Addon| match format {
         Some(format) => addon.plugins.iter().any(|f| f == format),
+        // A workflow of the person's own ComfyUI comes with ComfyUI.
+        None if kind.starts_with(crate::comfy::PREFIX) => addon.id == COMFYUI,
         None => addon.kinds.iter().any(|k| k == kind),
     };
     let found = shipped().ok()?.iter().find(brings)?;
@@ -279,6 +284,11 @@ impl State {
     pub fn formats(&self) -> Result<Vec<&'static str>, String> {
         let on = shipped()?.iter().filter(|a| self.on(a));
         Ok(on.flat_map(|a| &a.plugins).map(String::as_str).collect())
+    }
+
+    /// Whether the workflows of the person's own ComfyUI are kinds here.
+    pub fn comfyui(&self) -> bool {
+        shipped().is_ok_and(|all| all.iter().any(|a| a.id == COMFYUI && self.on(a)))
     }
 
     /// Each add-on as one JSON object.

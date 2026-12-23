@@ -22,7 +22,7 @@ import * as nativeReadiness from './checks/native-readiness';
 import * as nodeRegistry from './checks/node-registry';
 import * as testCollection from './checks/test-collection';
 
-export interface RunOpts {
+interface RunOpts {
   fix?: boolean;
   fromFiles?: string[];
 }
@@ -34,7 +34,7 @@ interface CheckModule {
 }
 
 // The registry — ordered for a sensible full-run report.
-export const REGISTRY: CheckModule[] = [
+const REGISTRY: CheckModule[] = [
   versionSync,
   credentials,
   coiHeaders,
@@ -56,7 +56,7 @@ async function runOne(c: CheckModule, opts: RunOpts): Promise<CheckResult> {
  * runs. Unmatched paths contribute no checks. Returns a de-duplicated, registry-
  * ordered id list.
  */
-export function checksForFiles(paths: string[]): string[] {
+function checksForFiles(paths: string[]): string[] {
   const ids = new Set<string>();
   ids.add('credentials'); // always
 
@@ -104,7 +104,7 @@ export function checksForFiles(paths: string[]): string[] {
   return REGISTRY.filter((c) => ids.has(c.id)).map((c) => c.id);
 }
 
-export interface DoctorArgs {
+interface DoctorArgs {
   json: boolean;
   fix: boolean;
   check?: string; // single check id

@@ -1,7 +1,7 @@
 import type { Arrangement, ArrangementClip, ArrangementNote, Source } from '../types';
 import { seededRandom } from './prng';
 
-export const HUNDRED_TRACKS_SEED = 0x0f1e57;
+const HUNDRED_TRACKS_SEED = 0x0f1e57;
 const PPQ = 960;
 const BAR = PPQ * 4;
 const TRACKS = 100;

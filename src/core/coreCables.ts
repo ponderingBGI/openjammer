@@ -9,7 +9,7 @@
 import type { Connection } from '../engine/types';
 import type { CoreGraphBinding } from './coreGraph';
 import { parseLeadConnection, splitStoreId } from './coreGroups';
-import { corePortName } from './projection';
+import { corePortName } from './nodeKeys';
 import { bundleLines, moveRopeLines } from './cables';
 
 /** A bundle in hand: from a node's handle (`outputs`) or a cable being moved (`wires`). */

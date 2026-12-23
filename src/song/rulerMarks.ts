@@ -1,6 +1,6 @@
 import type { GridUnit } from '../store/editingContextStore';
 
-export interface GridLadder {
+interface GridLadder {
     barStride: number;
     labelStride: number;
     drawBeats: boolean;
