@@ -46,9 +46,9 @@ beliefs carry the whole project:
 - **Perception is the medium.** A musician feels latency in their fingers and hears a
   glitch before they read a spec. So the audio thread never blocks and editing never drops a
   sample. The aim is under 5 ms from key to sound, where the software disappears and only
-  the music is left. We are not there yet: the desktop app runs 10 ms ahead of the sound
-  card, further when the sound drops out, and 3 ms at the least. On the one laptop measured,
-  sound took 27 ms from its speaker to its microphone at 10 ms.
+  the music is left. The desktop app runs 5 ms ahead of the sound card, and further when the
+  sound drops out. On Linux it plays an interface you choose by name directly: on the one
+  measured, a MOTU M4, sound took 4.6 ms from its input through a simple patch to its output.
 - **A minimal core, made infinite by everyone.** The core stays small; *every*
   instrument, effect, AI-authored DSP node, and hosted plugin is community territory
   behind one shared contract. When in doubt, it's a plugin — and every user makes it
