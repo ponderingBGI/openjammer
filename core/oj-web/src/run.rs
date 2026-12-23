@@ -510,6 +510,20 @@ impl Stage {
         for (at, node) in program.nodes.iter().enumerate() {
             named.entry(node.as_str()).or_insert(at);
         }
+        // One that went into a group or came out of one plays on.
+        if let Some(going) = &mut self.going {
+            let plays = |kind: &str| kinds.get(kind).is_some_and(|spec| !spec.job);
+            let moved = oj_core::moved(going.engine.program(), &program, plays);
+            going.engine.rename(&moved);
+            for (from, to) in moved {
+                if let Some(state) = self.states.remove(&from) {
+                    self.states.insert(to.clone(), state);
+                }
+                if let Some(module) = self.failed.remove(&from) {
+                    self.failed.insert(to, module);
+                }
+            }
+        }
         // A node that is gone gives its state back, so that a node added
         // later under its id starts new and a long session does not grow.
         let modules = &mut self.modules.held;

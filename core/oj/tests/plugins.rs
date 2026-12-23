@@ -941,6 +941,37 @@ fn touching_a_control_while_learning_makes_it_a_port_the_patch_keeps() {
 }
 
 #[test]
+fn a_plugin_plays_on_with_its_editor_open_when_it_goes_into_a_group() {
+    let s = Scratch::new("grouped");
+    s.scan();
+    let patch = s.write(
+        "grouped.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode m {MANY}\nnode out audio.out\n\
+             wire osc.audio -> m.audio\nwire m.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    served.tell(&["editor-open", "m"]);
+    served.wait_for("plugins", "editor=open", Duration::from_secs(10));
+    let said = served.tell(&["group group.1 g m"]);
+    assert!(said.contains("undo del g"), "{said}");
+    let said = served.tell(&["plugins"]);
+    assert!(
+        said.contains("g/m") && said.contains("running") && said.contains("editor=open"),
+        "{said}"
+    );
+    let said = served.tell(&["ungroup g"]);
+    assert!(said.contains("undo "), "{said}");
+    let said = served.tell(&["plugins"]);
+    assert!(
+        !said.contains("g/m") && said.contains("running") && said.contains("editor=open"),
+        "{said}"
+    );
+}
+
+#[test]
 fn a_learn_taken_back_leaves_the_next_control_touched_in_more() {
     let s = Scratch::new("unlearn");
     s.scan();
