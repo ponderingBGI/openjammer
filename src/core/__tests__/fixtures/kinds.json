@@ -3549,6 +3549,42 @@
         "default": 0.8,
         "min": 0,
         "max": 1
+      },
+      {
+        "name": "beats",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 4,
+        "unit": "beats"
+      },
+      {
+        "name": "playing",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "from": "ctl.transport.playing"
+      },
+      {
+        "name": "position",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "unit": "beats",
+        "from": "ctl.transport.position"
+      },
+      {
+        "name": "bpm",
+        "flow": "value",
+        "type": "number",
+        "default": 120,
+        "min": 10,
+        "max": 999,
+        "unit": "BPM",
+        "from": "ctl.transport.bpm"
       }
     ],
     "out": [
@@ -3557,6 +3593,13 @@
         "flow": "event",
         "type": "note",
         "fail": "zero"
+      },
+      {
+        "name": "at",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
       }
     ],
     "shipped": true
