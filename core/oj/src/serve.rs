@@ -5169,6 +5169,10 @@ impl Service {
             READ_IN_PLACE,
         );
         self.stage.player.sandbox.plugins.drop_ahead();
+        if let Some(sound) = self.stage.sound.as_mut() {
+            sound.swapped();
+        }
+        self.stage.sides.swapped();
         self.stage.leave();
         swapped.map_err(|e| vec![e])?;
         self.running.clone_from(&self.specs);

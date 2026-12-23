@@ -34,6 +34,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use oj_core::level::Seam;
 pub use oj_core::level::{clip, KNEE};
 
 /// The name of the device that plays nothing.
@@ -966,6 +967,8 @@ pub struct Sound {
     /// The level the last block ended on: a mute or an unmute moves it
     /// over one block, so that it does not click.
     level: f32,
+    /// Where the patch before an edit goes over into the one after it.
+    seam: Seam,
     /// Until when the card counts as sounding: [`QUIET_AFTER`] past the
     /// moment the last loud block put on the ring plays out, as long as
     /// the ring it was put on is. Another card does not shorten it.
@@ -1104,6 +1107,7 @@ impl Sound {
             last_start: None,
             muted: false,
             level: 1.0,
+            seam: Seam::default(),
             quiet_at: None,
             changed: false,
         }
@@ -1467,6 +1471,12 @@ impl Sound {
         self.push_all(from, channels, frames, std::iter::empty());
     }
 
+    /// The next block comes from another engine than the last: what is heard
+    /// goes over from one into the other without a click.
+    pub fn swapped(&mut self) {
+        self.seam.changed();
+    }
+
     /// [`Sound::push`], with what other outputs of the same card play: the
     /// first of each two, from 0, and their sound, laid out as `from` is.
     pub fn push_all<'a>(
@@ -1487,6 +1497,7 @@ impl Sound {
                 lay_out_at(bus, channels, block, device, first);
             }
         }
+        (self.seam).pass(block, self.format.channels, self.format.rate as f32);
         if self.level != 1.0 || to != 1.0 {
             let step = (to - self.level) / frames as f32;
             for (n, frame) in block.chunks_mut(self.format.channels).enumerate() {
