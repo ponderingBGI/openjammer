@@ -4781,6 +4781,14 @@
         "max": 1
       },
       {
+        "name": "opacity",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
         "name": "x",
         "flow": "value",
         "type": "number",

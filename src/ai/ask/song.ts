@@ -6,6 +6,7 @@
 
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { CORE_SONG_LACKS } from '../../core/coreSongNotes';
+import { coreTrackParams, laneTrouble } from '../../core/coreAutomation';
 import { whyNoTrack } from '../../core/coreSong';
 import { songEditsSent } from '../../core/coreSongQueue';
 import { firstTransport } from '../../core/coreTransport';
@@ -49,6 +50,7 @@ import {
 import { useEditingContextStore, type GridUnit } from '../../store/editingContextStore';
 import { copySelection, cutSelection, duplicateSelectedRange, paste } from '../../song/editingActions';
 import { useClipboardStore } from '../../store/clipboardStore';
+import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { timebase } from '../../song/time';
 import { planMusic, type MusicOp, type PlannedMusic, type Players } from './music';
 import type { Found } from './runTool';
@@ -152,7 +154,25 @@ export function whyNoMusic(ops: readonly MusicOp[], after: CoreDoc, kinds: Reado
     return 'refused' in plan ? plan.refused : null;
 }
 
-const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: ChosenInSong): Players => ({ chosen, whyNot: (node) => whyNoTrack(patch, node, kinds), taken: (id) => patch.nodes.has(id) });
+const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: ChosenInSong): Players => ({
+    chosen,
+    whyNot: (node) => whyNoTrack(patch, node, kinds), taken: (id) => patch.nodes.has(id),
+    whyNoLane: (node, port, values) => whyNoLane(patch, kinds, node, port, values),
+    reaches: (track, node) => track.ref === node || coreTrackParams(patch, kinds, track).some(({ ref }) => ref.startsWith(`${node}.`)),
+});
+
+function whyNoLane(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, node: string, port: string, values: readonly number[]): string | null {
+    const ref = `${node}.${port}`;
+    const kind = kinds.get(patch.nodes.get(node)?.kind ?? '');
+    if (!kind) return `there is no node ${node} to move over time`;
+    const input = kind.in.find(({ name }) => name === port);
+    const numbers = kind.in.filter(({ flow, type }) => flow === 'value' && type === 'number').map(({ name }) => name);
+    if (!input || !numbers.includes(port)) return `${ref} is no number the song can move; of ${node} it moves ${numbers.join(', ') || 'none'}`;
+    const [least, most] = [input.min ?? -Infinity, input.max ?? Infinity];
+    if (values.some((value) => value < least || value > most)) return `${ref} goes from ${least} to ${most}`;
+    const why = laneTrouble(patch, kinds, ref);
+    return why && (patch.wires.has(ref) ? `${ref} has a wire, which wins over the timeline: unwire it first` : `${ref}: ${why}`);
+}
 
 /** Change the song by the lines of `music.ts`: all of them, or none. Done when the engine has it. */
 export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string, chosen?: ChosenInSong): Promise<Found> {
@@ -163,6 +183,7 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         plan = planMusic(useArrangementStore.getState().arrangement!, ops, playersOf(patch, kinds, chosen), store.mintId);
         if ('refused' in plan) return { ok: false, summary: plan.refused };
         const queued = plan.verbs.length > 0 && store.apply(plan.verbs).status === 'queued';
+        for (const [track, lane] of plan.lanes) useTrackLaneViewStore.getState().showAutomationLane(track, lane);
         if (plan.loop !== undefined) store.setLoopEnabled(plan.loop);
         return { ok: true, summary: [queued ? 'The music comes once they let go of what they are dragging.' : '', ...plan.said].filter(Boolean).join(' ') };
     });

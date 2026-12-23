@@ -112,6 +112,15 @@ describe('an edit an agent writes', () => {
         expect(ops(planned('set cut.shape "very tall"', { patch }))).toEqual(['set cut.shape "very tall"']);
     });
 
+    it('takes a colour as the web writes one, and leaves a comment and a text alone', () => {
+        const patch = [...PATCH, 'node words picture.text'];
+        expect(ops(planned('node sign picture.text colour=#fff back="#000000" text="#1 hit" # the sign\nset words.colour #FF0000\nset words.text #ff0000', { patch }))).toEqual([
+            'node sign picture.text colour=1,1,1 back=0,0,0 text="#1 hit"',
+            'set words.colour 1,0,0',
+            'set words.text "#ff0000"',
+        ]);
+    });
+
     it('names a stored file whole again', () => {
         const patch = [...PATCH, `node pad audio.sampler sample=blob:${HASH}:kick.wav`];
         expect(ops(planned(`node two audio.sampler sample=blob:${HASH.slice(0, 12)}:kick.wav`, { patch }))).toEqual([`node two audio.sampler sample=blob:${HASH}:kick.wav`]);

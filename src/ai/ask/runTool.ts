@@ -132,7 +132,7 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
     const held = song && chosen && ops.some((op) => op.op === 'chosen') ? heldOf(song, chosen).map(({ track }) => track.ref) : [];
     const written = await writeMusic(binding, ops, place.label ?? 'Ask', chosen);
     if (!written.ok) return { ...patch, ok: false, text: `${patch.changed ? 'The patch is changed, but the music: ' : ''}${written.summary}` };
-    const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : []));
+    const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : op.op === 'automate' ? [op.node] : []));
     return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...held, ...played])], changed: true };
 }
 
@@ -142,7 +142,7 @@ const titleOf = (id: string) => {
 };
 
 /** The music on the nodes by the names they got. */
-const renameNodes = (music: readonly MusicOp[], renamed?: ReadonlyMap<string, string>) => music.map((op) => (op.op === 'track' ? { ...op, to: renamed?.get(op.to) ?? op.to } : op));
+const renameNodes = (music: readonly MusicOp[], renamed?: ReadonlyMap<string, string>) => music.map((op) => (op.op === 'track' ? { ...op, to: renamed?.get(op.to) ?? op.to } : op.op === 'automate' ? { ...op, node: renamed?.get(op.node) ?? op.node } : op));
 
 /** The lines of an edit that are about the patch. Nothing is changed when `music` could not be written after them. */
 async function editPatch(binding: CoreGraphBinding, lines: string, music: readonly MusicOp[], place: ToolPlace): Promise<ToolAnswer & { renamed?: Map<string, string> }> {

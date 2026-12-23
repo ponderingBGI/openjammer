@@ -151,7 +151,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'video.in': new Set(['side']),
     'audio.reverb': new Set(['size', 'damping', 'mix']),
     'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),
-    'picture.text': new Set(['x', 'y', 'width', 'height', 'back']),
+    'picture.text': new Set(['opacity', 'x', 'y', 'width', 'height', 'back']),
 };
 
 /** Whether a kind's face keeps an input until its card is opened. */
