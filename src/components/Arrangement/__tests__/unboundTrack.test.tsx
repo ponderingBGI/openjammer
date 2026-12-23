@@ -36,7 +36,7 @@ function song(bound: boolean): Arrangement {
 function lane(bound: boolean) {
     const arrangement = song(bound);
     return render(
-        <TrackLaneView track={arrangement.tracks[0]!} arrangement={arrangement} pxPerTick={1} visibleStartTick={0} visibleEndTick={10_000} />,
+        <TrackLaneView track={arrangement.tracks[0]!} arrangement={arrangement} pxPerTick={1} visibleStartTick={0} visibleEndTick={10_000} laneHeight={72} openHeight={300} />,
     );
 }
 

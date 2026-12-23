@@ -20,7 +20,7 @@ export function useWheel(ref: RefObject<HTMLElement | null>, on: (event: WheelEv
  * makes their rows taller, round the hand. Sideways and with another key held it
  * is the timeline's.
  */
-export function wheelPitches(event: WheelEvent, { pitches, row, top, height, drums }: { pitches: PitchRange; row: number; top: number; height: number; drums: boolean }): void {
+export function wheelPitches(event: WheelEvent, { pitches, row, top, drums }: { pitches: PitchRange; row: number; top: number; drums: boolean }): void {
     const taller = (event.ctrlKey || event.metaKey) && event.shiftKey;
     if (!taller && (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY))) return;
     event.preventDefault();
@@ -28,7 +28,7 @@ export function wheelPitches(event: WheelEvent, { pitches, row, top, height, dru
     // With Shift some systems turn the wheel sideways.
     const px = (event.deltaY || event.deltaX) * (event.deltaMode === 1 ? 16 : 1);
     const next = taller
-        ? scalePitches(pitches, Math.exp(-px / 400), pitches.hi + 1 - (event.clientY - top) / row, height, drums)
+        ? scalePitches(pitches, Math.exp(-px / 400), pitches.hi + 1 - (event.clientY - top) / row, row * (pitches.hi - pitches.lo + 1), drums)
         : movePitches(pitches, -px / row);
     useTrackLaneViewStore.getState().lookInside({ pitches: next });
 }

@@ -91,7 +91,7 @@ describe('the field overlay pane is one clipped window onto the field', () => {
     beforeEach(() => {
         useArrangementStore.getState().setArrangement(buildPaperSketch());
         useHistoryStore.getState().clear();
-        useTrackLaneViewStore.setState({ expandedPianoRolls: {}, laneHeights: {}, headerWidth: HEADER_WIDTH, mixerOpen: false, automationLaneByTrack: {} });
+        useTrackLaneViewStore.setState({ laneHeights: {}, headerWidth: HEADER_WIDTH, mixerOpen: false, automationLaneByTrack: {} });
         useUiViewStore.getState().setSurface('arrangement');
         useEditingContextStore.getState().clearSelection('arrangement');
         useEditingContextStore.getState().setSnapIndicatorTick(null);
@@ -209,7 +209,7 @@ describe('the playhead line and its cap are written by one scroll-synchronous wr
     beforeEach(() => {
         useArrangementStore.getState().setArrangement(buildPaperSketch());
         useHistoryStore.getState().clear();
-        useTrackLaneViewStore.setState({ expandedPianoRolls: {}, laneHeights: {}, headerWidth: HEADER_WIDTH, mixerOpen: false, automationLaneByTrack: {} });
+        useTrackLaneViewStore.setState({ laneHeights: {}, headerWidth: HEADER_WIDTH, mixerOpen: false, automationLaneByTrack: {} });
         useUiViewStore.getState().setSurface('arrangement');
         act(() => { useArrangementStore.setState({ isPlaying: false, playheadTick: 0 }); });
     });

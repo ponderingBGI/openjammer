@@ -6,6 +6,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore } from '../../store/audioStore';
 import { emptySelection, useEditingContextStore, type ObjectSelection } from '../../store/editingContextStore';
 import { useKeybindingsStore, type KeyCombo } from '../../store/keybindingsStore';
+import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 
 function fakeSession(sent: string[]): CoreSession {
@@ -26,6 +27,7 @@ const choose = (selection: Partial<ObjectSelection>) => useEditingContextStore.s
 describe('the keys of the computer', () => {
     let off: (() => void) | null = null;
     afterEach(() => {
+        useTrackLaneViewStore.getState().leaveClip();
         off?.();
         off = null;
         useAudioStore.getState().setCurrentMode(1);
@@ -177,7 +179,8 @@ describe('the keys of the computer', () => {
         }
         choose({});
         expect(played()).toBe('a');
-        useUiViewStore.setState({ surface: 'pianoroll' });
+        // Inside a clip the letters are for its notes.
+        useTrackLaneViewStore.getState().enterClip('t', 'c');
         expect(played()).toBeNull();
         useArrangementStore.setState({ isRecording: true });
         expect(played()).toBe('a');

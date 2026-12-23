@@ -1,0 +1,267 @@
+/** What a hand does inside a clip: one gesture, one step of undo, and a click never shifts a note. */
+
+import { act, cleanup, fireEvent } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setSongTransportDriver, useArrangementStore } from '../../../store/arrangementStore';
+import { useEditingContextStore } from '../../../store/editingContextStore';
+import { useHistoryStore } from '../../../store/historyStore';
+import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
+import { by, chosen, click, drag, field, goInside, noteElement, noteOf, notes, on, place, pxPerTick, roll, rowHeight, stubBrowser, undoSteps } from './inside';
+
+beforeAll(stubBrowser);
+beforeEach(() => { goInside(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+const tool = (name: 'draw' | 'erase' | 'knife') => act(() => useEditingContextStore.getState().setViewport('arrangement', { tool: name }));
+const undo = () => act(() => useHistoryStore.getState().undo());
+/** As many pixels as a stretch of the song takes. */
+const px = (ticks: number) => ticks * pxPerTick();
+
+describe('a note in the hand', () => {
+    it('is chosen by a click and goes nowhere, however the hand shakes', () => {
+        drag(noteElement('e'), on('e'), [by(on('e'), 2, 1)]);
+        expect(chosen().noteIds).toEqual(['e']);
+        expect(noteOf('e')).toMatchObject({ tick: 1920, pitch: 52 });
+        expect(undoSteps()).toBe(0);
+    });
+
+    it('moves in time and pitch at once, on the grid, as one step', () => {
+        const from = on('e');
+        drag(noteElement('e'), from, [by(from, 30), by(from, px(960), -2 * rowHeight())]);
+        expect(noteOf('e')).toMatchObject({ tick: 2880, pitch: 54, durTick: 480 });
+        expect(undoSteps()).toBe(1);
+        undo();
+        expect(noteOf('e')).toMatchObject({ tick: 1920, pitch: 52 });
+    });
+
+    it('lands anywhere with Ctrl', () => {
+        const from = on('e');
+        const away = Math.round(px(333));
+        drag(noteElement('e'), from, [by(from, away)], { ctrlKey: true });
+        expect(noteOf('e')!.tick).toBeCloseTo(1920 + away / pxPerTick(), -1);
+        expect(noteOf('e')!.tick % 120).not.toBe(0);
+    });
+
+    it('takes along what was chosen with it', () => {
+        click(noteElement('c'), on('c'));
+        click(noteElement('e'), on('e'), { shiftKey: true });
+        const from = on('c');
+        drag(noteElement('c'), from, [by(from, px(960))]);
+        expect([noteOf('c')!.tick, noteOf('e')!.tick, noteOf('g')!.tick]).toEqual([960, 2880, 3840]);
+        // A click on one of them, and it alone is chosen; with Shift it alone is not.
+        click(noteElement('e'), on('e'));
+        expect(chosen().noteIds).toEqual(['e']);
+        click(noteElement('e'), on('e'), { shiftKey: true });
+        expect(chosen().noteIds).toEqual([]);
+    });
+
+    it('leaves a copy with Alt, and the copy is what is chosen', () => {
+        const from = on('c');
+        drag(noteElement('c'), from, [by(from, px(960))], { altKey: true });
+        expect(notes()).toHaveLength(4);
+        expect(noteOf('c')).toMatchObject({ tick: 0, pitch: 48 });
+        const [copy] = chosen().noteIds;
+        expect(copy).not.toBe('c');
+        expect(noteOf(copy!)).toMatchObject({ tick: 960, pitch: 48, durTick: 960 });
+        expect(undoSteps()).toBe(1);
+        undo();
+        expect(notes()).toHaveLength(3);
+        expect(chosen().noteIds).toEqual(['c']);
+    });
+
+    it('is longer or shorter by its ends', () => {
+        let from = on('c', 0.99);
+        drag(noteElement('c'), from, [by(from, px(480))]);
+        expect(noteOf('c')).toMatchObject({ tick: 0, durTick: 1440 });
+        from = on('g', 0.01);
+        drag(noteElement('g'), from, [by(from, px(480))]);
+        expect(noteOf('g')).toMatchObject({ tick: 4320, durTick: 480 });
+        expect(undoSteps()).toBe(2);
+    });
+
+    it.each(['cancel', 'Escape'] as const)('is back where it was when the drag ends with %s', (end) => {
+        const from = on('e');
+        drag(noteElement('e'), from, [by(from, px(960))], {}, end);
+        expect(noteOf('e')).toMatchObject({ tick: 1920, pitch: 52 });
+        expect(undoSteps()).toBe(0);
+    });
+});
+
+describe('the ground between the notes', () => {
+    it('gets a note by a double click, and loses it by another', () => {
+        act(() => { fireEvent.dblClick(field(), place(1000, 50)); });
+        const [drawn] = chosen().noteIds;
+        expect(noteOf(drawn!)).toMatchObject({ pitch: 50 });
+        // In the square of the grid the hand was in.
+        expect(noteOf(drawn!)!.tick).toBeLessThanOrEqual(1000);
+        expect(noteOf(drawn!)!.tick + noteOf(drawn!)!.durTick).toBeGreaterThan(1000);
+        act(() => { fireEvent.dblClick(noteElement(drawn!), on(drawn!)); });
+        expect(notes()).toHaveLength(3);
+        expect(undoSteps()).toBe(2);
+    });
+
+    it('gets a note as long as the hand goes with Ctrl or the pencil', () => {
+        drag(field(), place(5760, 50), [place(6000, 50), place(7200, 50)], { ctrlKey: true });
+        expect(noteOf(chosen().noteIds[0]!)).toMatchObject({ tick: 5760, durTick: 1440, pitch: 50 });
+        tool('draw');
+        // Backwards too.
+        drag(field(), place(3360, 58), [place(2400, 58)]);
+        expect(noteOf(chosen().noteIds[0]!)).toMatchObject({ tick: 2400, pitch: 58 });
+        expect(undoSteps()).toBe(2);
+    });
+
+    it('never puts a second note on one that is there: that one is chosen', () => {
+        tool('draw');
+        click(field(), place(1920, 52));
+        expect(notes()).toHaveLength(3);
+        expect(chosen().noteIds).toEqual(['e']);
+        expect(undoSteps()).toBe(0);
+    });
+
+    it('chooses what is under a frame, and more with Shift', () => {
+        const [a, b] = [place(1800, 53.5), place(2500, 50.5)];
+        drag(field(), a, [b]);
+        expect(chosen().noteIds).toEqual(['e']);
+        drag(field(), place(3700, 56.5), [place(4900, 53.6)], { shiftKey: true });
+        expect(chosen().noteIds).toEqual(['e', 'g']);
+        expect(chosen().timeRange, 'the lane below never sees the hand').toBeNull();
+        click(field(), place(3000, 60));
+        expect(chosen().noteIds).toEqual([]);
+        expect(undoSteps()).toBe(0);
+    });
+});
+
+describe('the eraser', () => {
+    it.each([['its own button', { button: 2 }], ['the tool', {}]] as const)('rubs out all a stroke goes over with %s, in one step', (_how, keys) => {
+        if (!('button' in keys)) tool('erase');
+        // Two places far apart, the way a quick hand is seen: what lies between them goes too.
+        drag(field(), place(-10, 48), [place(400, 48), place(4800, 55)], keys);
+        const left = notes().map((note) => note.id);
+        expect(left).not.toContain('c');
+        expect(left).not.toContain('g');
+        expect(undoSteps()).toBe(1);
+        undo();
+        expect(notes()).toHaveLength(3);
+    });
+
+    it('leaves nothing behind in the history when it went over nothing', () => {
+        tool('erase');
+        drag(field(), place(1200, 58), [place(1700, 58)]);
+        expect(notes()).toHaveLength(3);
+        expect(undoSteps()).toBe(0);
+    });
+});
+
+describe('the knife', () => {
+    beforeEach(() => tool('knife'));
+
+    it('cuts a note where the grid is, and the two are as long as the one was', () => {
+        click(noteElement('c'), on('c'));
+        const parts = notes().filter((note) => note.pitch === 48);
+        expect(parts.map((note) => [note.tick, note.durTick])).toEqual([[0, 480], [480, 480]]);
+        expect(chosen().noteIds).toEqual(parts.map((note) => note.id));
+        expect(undoSteps()).toBe(1);
+    });
+
+    it('leaves a note whole at its own edge, where a cut would only make a crumb', () => {
+        click(noteElement('c'), on('c', 0.005), { ctrlKey: true });
+        expect(notes()).toHaveLength(3);
+        expect(undoSteps()).toBe(0);
+    });
+
+    it('does not drag the note along', () => {
+        const from = on('c');
+        drag(noteElement('c'), from, [by(from, px(1920))]);
+        expect(notes().filter((note) => note.pitch === 48).map((note) => note.tick)).toEqual([0, 480]);
+        expect(undoSteps()).toBe(1);
+    });
+});
+
+const pitches = () => useTrackLaneViewStore.getState().openLanes.bass!.pitches!;
+
+describe('the wheel', () => {
+    const wheel = (init: WheelEventInit) => act(() => { fireEvent(roll(), new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init })); });
+
+    it('moves the pitches, and never touches a note', () => {
+        const before = rowHeight();
+        wheel({ deltaY: -40 });
+        const { lo, hi } = pitches();
+        wheel({ deltaY: 80 });
+        expect(pitches().lo).toBeLessThan(lo);
+        expect(pitches().hi - pitches().lo).toBeCloseTo(hi - lo);
+        expect(rowHeight()).toBeCloseTo(before);
+        expect(undoSteps()).toBe(0);
+    });
+
+    it('makes the rows taller or lower with Ctrl and Shift', () => {
+        wheel({ deltaY: 200, ctrlKey: true, shiftKey: true });
+        const low = rowHeight();
+        wheel({ deltaY: -100, ctrlKey: true, shiftKey: true });
+        expect(rowHeight()).toBeGreaterThan(low);
+    });
+
+    it('plays the chosen notes harder or softer with Alt: a turn of it is one step', () => {
+        vi.useFakeTimers();
+        click(noteElement('c'), on('c'));
+        for (let notch = 0; notch < 30; notch++) {
+            wheel({ deltaY: 1, altKey: true });
+            act(() => { vi.advanceTimersByTime(100); });
+        }
+        act(() => { vi.advanceTimersByTime(200); });
+        expect(noteOf('c')!.vel).toBe(66);
+        expect(undoSteps()).toBe(1);
+    });
+});
+
+describe('how hard a note was played', () => {
+    it('is pulled up and down by its stem, and all that is chosen goes along by as much', () => {
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, right: 800, bottom: 127, width: 800, height: 127, x: 0, y: 0, toJSON: () => ({}) });
+        act(() => useEditingContextStore.getState().setSelection('arrangement', { noteIds: ['c', 'e'] }));
+        const stem = document.querySelector('[data-velocity-of="c"]')!;
+        drag(stem, { clientX: 0, clientY: 31 }, [{ clientX: 0, clientY: 11 }]);
+        expect([noteOf('c')!.vel, noteOf('e')!.vel, noteOf('g')!.vel]).toEqual([116, 60, 96]);
+        expect(undoSteps()).toBe(1);
+        vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockRestore();
+    });
+});
+
+describe('the keys beside the notes', () => {
+    const key = (pitch: number) => document.querySelector<HTMLElement>(`[data-key="${pitch}"]`)!;
+
+    it('sound while they are held, and go up and down or wider under a hand that pulls them', () => {
+        const heard: [number, boolean][] = [];
+        setSongTransportDriver({ play: () => undefined, pause: () => undefined, seek: () => undefined, loop: () => undefined, lacks: () => '', audition: (_track: string, pitch: number, _velocity: number, down: boolean) => { heard.push([pitch, down]); } } as never);
+        const at = { clientX: 10, clientY: 100 };
+        const row = rowHeight();
+        const { hi } = pitches();
+        drag(key(52), at, [by(at, 0, 3 * row)]);
+        expect(heard).toEqual([[52, true], [52, false]]);
+        expect(pitches().hi).toBeCloseTo(hi + 3);
+        drag(key(52), at, [by(at, -60)]);
+        expect(rowHeight()).toBeLessThan(row);
+        expect(undoSteps()).toBe(0);
+        setSongTransportDriver(null);
+    });
+
+    it('light up with the notes as the song goes over them', async () => {
+        const frames = () => act(() => new Promise((done) => setTimeout(done, 50)));
+        act(() => useArrangementStore.setState({ isPlaying: true, playheadTick: 3900 }));
+        await frames();
+        expect(noteElement('c').classList.contains('is-sounding')).toBe(true);
+        expect(noteElement('e').classList.contains('is-sounding')).toBe(false);
+        expect(key(48).classList.contains('is-sounding')).toBe(true);
+        act(() => useArrangementStore.setState({ isPlaying: false }));
+        expect(document.querySelectorAll('.is-sounding')).toHaveLength(0);
+    });
+});
+
+describe('a kit', () => {
+    beforeEach(() => { goInside('drums', 'beat-1'); });
+
+    it('has rows with the names of its drums', () => {
+        const names = [...document.querySelectorAll('.piano-key')].map((key) => key.textContent);
+        expect(names).toContain('Snare');
+        expect(document.querySelector('[data-key="36"]')!.textContent).toBe('Kick');
+        expect(roll().classList.contains('is-drums')).toBe(true);
+    });
+});

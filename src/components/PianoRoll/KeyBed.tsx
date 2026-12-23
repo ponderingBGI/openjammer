@@ -25,7 +25,7 @@ export function KeyBed({ trackRef, pitches, top, row, height, drums, at, held }:
     held: readonly number[];
 }) {
     const ref = useRef<HTMLDivElement>(null);
-    useWheel(ref, (event) => wheelPitches(event, { pitches, row, top: ref.current!.getBoundingClientRect().top, height, drums }));
+    useWheel(ref, (event) => wheelPitches(event, { pitches, row, top: ref.current!.getBoundingClientRect().top, drums }));
     return (
         <div ref={ref} className={`piano-keys${drums ? ' is-drums' : ' oj-piano'}`} role="list" aria-label="Keys" style={{ top, height, opacity: at } as CSSProperties}>
             {pitchesShown(pitches).map((pitch) => (

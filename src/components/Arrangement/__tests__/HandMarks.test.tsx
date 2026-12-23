@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { HandMarks } from '../HandMarks';
+import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
+import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
+import { toggleStepEntry } from '../../PianoRoll/actions';
 
 const context = () => useEditingContextStore.getState();
 
@@ -12,6 +15,7 @@ describe('what the hand would do differently now', () => {
         context().setEditMode('slide');
         context().setGridUnit('adaptive');
         useEditingContextStore.setState({ snapMode: 'magnetic' });
+        useTrackLaneViewStore.getState().leaveClip();
     });
 
     it('is nothing while all is as it always is', () => {
@@ -37,7 +41,14 @@ describe('what the hand would do differently now', () => {
     });
 
     it('says when the letters put notes in, and gives them back', () => {
-        context().setStepEntry({ trackId: 'track-1' });
+        const { setArrangement } = useArrangementStore.getState();
+        setArrangement({
+            name: 'Song', tempoBpm: 120, ppq: 960, graph: { nodes: [], connections: [] },
+            sources: { midi: { id: 'midi', kind: 'midi', name: 'Bass', lengthTick: 3840, notes: [] } },
+            tracks: [{ id: 'track-1', ref: 'synth', clips: [{ id: 'clip-1', sourceId: 'midi', startTick: 0, lengthTick: 3840 }] }],
+        });
+        useTrackLaneViewStore.getState().enterClip('track-1', 'clip-1');
+        toggleStepEntry();
         render(<HandMarks />);
         fireEvent.click(screen.getByRole('button', { name: 'Letters put notes in. Turn it off' }));
         expect(context().stepEntry.trackId).toBeNull();
