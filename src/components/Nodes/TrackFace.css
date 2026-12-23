@@ -1,0 +1,31 @@
+/* A track of sound on the canvas: its wave fills the card, on its own colour, as its clips are in the timeline. */
+
+.track-face {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: -12px -14px;
+    padding-right: 14px;
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+    background: color-mix(in oklab, var(--track-tint, var(--timeline-clip-bg)) 14%, var(--timeline-clip-bg));
+}
+
+.track-face__wave {
+    position: relative;
+    flex: none;
+    overflow: hidden;
+    border-radius: 0 0 0 var(--radius-lg);
+    cursor: text;
+    touch-action: none;
+    transition: opacity var(--motion-fast);
+}
+
+/* Muted, or another track plays alone. */
+.track-face__wave[data-heard="false"] { opacity: .4; }
+
+.track-face__head {
+    position: absolute;
+    inset: 0 auto 0 -.75px;
+    width: 1.5px;
+    background: var(--accent-primary);
+}

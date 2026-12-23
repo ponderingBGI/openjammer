@@ -72,7 +72,6 @@ describe('Export in a page that runs its own engine', () => {
         // FLAC is written in the page too.
         fireEvent.click(within(screen.getByRole('tablist', { name: 'Export format' })).getByRole('tab', { name: 'FLAC' }));
         fireEvent.click(within(screen.getByRole('tablist', { name: 'Bit depth' })).getByRole('tab', { name: '16-bit' }));
-        expect(screen.getByText('Destination: your browser’s Downloads folder.')).toBeInTheDocument();
         cleanup();
         const job = await exportNow();
         expect(job.ask).toEqual({ length: 'song', tail: 'auto', rate: 48000, bits: '24', format: 'wav', name: 'Test song.wav' });

@@ -12,7 +12,7 @@ type ColorKey = keyof typeof light.color;
 type ThemeFile = { color: Record<ColorKey, { $value: string }> };
 const rgb = (value: string | Color): RGB => {
     const color = (typeof value === 'string' ? new Color(value) : value).to('srgb');
-    return color.coords.map((channel) => Math.max(0, Math.min(1, channel)) * 255) as RGB;
+    return color.coords.map((channel) => Math.max(0, Math.min(1, channel ?? 0)) * 255) as RGB;
 };
 const blend = (foreground: RGB, background: RGB, alpha: number): RGB => foreground.map((channel, index) => channel * alpha + background[index]! * (1 - alpha)) as RGB;
 const parse = (source: string, background: RGB): RGB => {

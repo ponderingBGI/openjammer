@@ -53,7 +53,7 @@ pub fn write(path: &Path, width: u32, height: u32, rgba: &[u8]) -> std::io::Resu
 }
 
 /// The CRC-32 a PNG chunk ends with, over its name and its body.
-pub(crate) fn crc(name: &[u8], body: &[u8]) -> u32 {
+pub fn crc(name: &[u8], body: &[u8]) -> u32 {
     let mut crc = !0u32;
     for byte in name.iter().chain(body.iter()) {
         crc ^= *byte as u32;
@@ -135,6 +135,31 @@ pub fn exif(bytes: &[u8]) -> Option<&[u8]> {
         match name {
             b"eXIf" => return Some(body),
             b"IDAT" | b"IEND" => return None,
+            _ => rest = rest.get(length.checked_add(12)?..)?,
+        }
+    }
+}
+
+/// What a PNG file says under `key` before its pixels (a `tEXt` chunk, or
+/// an `iTXt` one that is not compressed), when that is UTF-8. ComfyUI writes
+/// the workflow that made a picture there.
+pub fn said<'a>(bytes: &'a [u8], key: &str) -> Option<&'a str> {
+    let mut rest = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n")?;
+    loop {
+        let length = u32::from_be_bytes(rest.get(..4)?.try_into().ok()?) as usize;
+        let name = rest.get(4..8)?;
+        let body = rest.get(8..8usize.checked_add(length)?)?;
+        let text = body
+            .strip_prefix(key.as_bytes())
+            .and_then(|b| b.strip_prefix(b"\0"));
+        match (name, text) {
+            (b"IDAT" | b"IEND", _) => return None,
+            (b"tEXt", Some(text)) => return std::str::from_utf8(text).ok(),
+            // Not compressed, then a language and the key in it.
+            (b"iTXt", Some([0, _, text @ ..])) => {
+                let text = text.splitn(3, |b| *b == 0).nth(2)?;
+                return std::str::from_utf8(text).ok();
+            }
             _ => rest = rest.get(length.checked_add(12)?..)?,
         }
     }

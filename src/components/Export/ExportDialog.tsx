@@ -108,7 +108,8 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         const seconds = tickToSeconds(arrangement, lengthTicks) + (tailMode === 'fixed' ? Math.max(0, tailSeconds) : 0);
         const bytesPerSample = spec.bitDepth === '16' ? 2 : 3;
         const megabytes = Math.max(1, Math.round(seconds * sampleRate * 2 * bytesPerSample / 1_000_000));
-        return `${Math.ceil(lengthTicks / timebase(arrangement).ticksPerBar)} bars · ${formatPreflightDuration(seconds)} · ≈${megabytes} MB`;
+        const bars = Math.ceil(lengthTicks / timebase(arrangement).ticksPerBar);
+        return `${bars} ${bars === 1 ? 'bar' : 'bars'} · ${formatPreflightDuration(seconds)} · ≈${megabytes} MB`;
     }, [arrangement, sampleRate, spec.bitDepth, tailMode, tailSeconds]);
 
     /** While a render is in flight every control is frozen — the file is being written. */
@@ -135,7 +136,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
             setStats(statsOf(made, to ?? made.path));
             setSaved(to !== null);
             setDelivery('');
-            if (to) toast.success('Your song found its way onto the page.', { description: to });
+            if (to) toast.success(fileName, { description: to });
         } catch (caught) {
             if (run !== exportRun.current) return;
             setStats(statsOf(made, made.path));
@@ -189,7 +190,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
         try {
             downloadFile(outcome.file, fileName);
             setStats(statsOf(outcome.rendered, fileName));
-            toast.success('Your song found its way onto the page.', { description: `${fileName} downloaded` });
+            toast.success(fileName);
         } catch (caught) {
             setError(`The file was made, but the browser would not download it: ${caught instanceof Error ? caught.message : String(caught)}`);
             setStatus('error');
@@ -252,7 +253,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
             const why = await downloadRender(session, made, fileName);
             setStats(statsOf(made, why ? made.path : fileName));
             setDelivery(why ?? '');
-            if (!why) toast.success('Your song found its way onto the page.', { description: `${fileName} downloaded` });
+            if (!why) toast.success(fileName);
         }
         setProgressText('Export complete');
         setStatus('done');
@@ -282,10 +283,9 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     };
 
     return (
-        <Modal open={open} onClose={close} closeOnScrim={!busy} ariaLabel="Export song" align="top" size="md">
-            <PanelHeader title="Export song" onClose={busy ? undefined : close} />
+        <Modal open={open} onClose={close} closeOnScrim={!busy} ariaLabel="Export song as" align="top" size="md">
+            <PanelHeader title="Export song as" onClose={busy ? undefined : close} />
             <div className="export-dialog">
-                <p className="export-dialog__intro">Make a finished audio file from this arrangement.</p>
                 <div className="export-dialog__form">
                     <Field className="export-dialog__wide" label="Filename" htmlFor="export-filename">
                         <Input id="export-filename" value={filename} onChange={(event) => setFilename(event.target.value)} disabled={busy} />
@@ -330,14 +330,14 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                         />
                     </Field>
 
-                    <Field className="export-dialog__wide" label="Tail" description="How much of the ring-out to keep after the last note.">
+                    <Field className="export-dialog__wide" label="Tail">
                         <div className="export-dialog__tail">
                             <SegmentedControl
                                 aria-label="Export tail"
                                 value={tailMode}
                                 disabled={busy}
                                 onChange={setTailMode}
-                                options={[{ value: 'auto', label: 'Auto — listen for the ring-out' }, { value: 'fixed', label: 'Fixed' }]}
+                                options={[{ value: 'auto', label: 'Until it rings out' }, { value: 'fixed', label: 'Fixed' }]}
                             />
                             {tailMode === 'fixed' && (
                                 <ValueScrubber
@@ -356,9 +356,6 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                         </div>
                     </Field>
 
-                    {desktopCore ? (
-                        <p className="export-dialog__destination-note export-dialog__wide">Destination: you choose where to save the file once it is made.</p>
-                    ) : <p className="export-dialog__destination-note export-dialog__wide">Destination: your browser’s Downloads folder.</p>}
                 </div>
 
                 <div className="export-dialog__preflight" aria-label="Estimated export size">
@@ -378,7 +375,6 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                                 <Button variant="ghost" onClick={() => void stopOnCore()} disabled={renderId === null || stopping}>Stop export</Button>
                             )}
                         </div>
-                        <p className="export-dialog__cancel-note">The song plays on while it is written.</p>
                     </div>
                 )}
                 <div className="sr-only" aria-live="polite">{progressText}</div>
@@ -404,7 +400,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                                 <strong className="export-dialog__mono">{formatDuration(stats.frames, stats.sampleRate)}</strong>
                             </div>
                             <div className="export-stats__cell">
-                                <span>Peak (dBFS proxy)</span>
+                                <span>Peak</span>
                                 <StatusPill
                                     status={peakWarning(stats.maxSamplePeakDbfs) ? 'warn' : 'ok'}
                                     className="export-dialog__mono export-stats__value"

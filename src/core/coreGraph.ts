@@ -24,17 +24,19 @@
 import { toast } from 'sonner';
 import { getNodeDefinition } from '../engine/registry';
 import { registerDynamicPlugin } from '../engine/dynamicRegistry';
-import { registerAll } from '../store/commandRegistry';
+import { registerAll, type ActionCtx } from '../store/commandRegistry';
+import { planEdit, type PlannedEdit } from '../ai/ask/patchText';
 import type { NodeType, Position } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
-import { cardsAt, placeInSight } from '../utils/canvasInSight';
+import { cardsAt, placeInSight, placesOnCanvas } from '../utils/canvasInSight';
 import { roomOnCable } from '../utils/roomOnCable';
 import { stepBackFor } from '../utils/stepBack';
 import { logger } from '../utils/log';
+import type { PictureSource } from './corePictureFeed';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreInk } from './coreInk';
@@ -44,7 +46,7 @@ import { addonActions } from './addonActions';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
-import { attachCoreSong, TRACK_KIND } from './coreSong';
+import { attachCoreSong, doubleTracks, takeOutTracks, TRACK_KIND } from './coreSong';
 import { doorsNow, installCoreKeys, playedNode, setKeysInside, setKeysModes } from './coreKeys';
 import { KEYS_KIND, keysModes, newKeysMode, playsRowsAt } from './keysModes';
 import { CoreValueHub } from './coreValues';
@@ -57,6 +59,8 @@ import { attachCoreRemote } from './coreRemote';
 import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { useCoreLibraryPanel } from './coreLibraryPanel';
 import { goesOnAWire, kindActions } from './kindActions';
+import { playsAtOnce } from './playsAtOnce';
+import { instrumentActions } from './kindWords';
 import { corePortName } from './nodeKeys';
 import {
     addNodeLines,
@@ -69,7 +73,6 @@ import {
     freeName,
     genericDefinition,
     hasPlace,
-    positionOf,
     keepUnchanged,
     kindForNewNode,
     moveLines,
@@ -301,6 +304,11 @@ export interface CoreGraphBinding {
         options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void },
     ): Promise<CoreEditResult & { lines: string[]; noted?: Map<string, string> }>;
     /**
+     * Call the node `nodeId` (a store id) by `name`, or by none what it is
+     * called by itself. With `record: false` the step of undo is the caller's.
+     */
+    rename(nodeId: string, name: string, record: boolean): Promise<CoreEditResult & { lines: string[] }>;
+    /**
      * Take back one step of this page's history (`entry`), as any undo is
      * (held back when another page changed what it would take back), only
      * while it is the newest step; once the engine took it back it is gone
@@ -328,7 +336,7 @@ export interface CoreGraphBinding {
  */
 export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const store = useGraphStore;
-    const model = (): CoreModel => ({ kinds: session.kinds, patch: session.patch, layout: session.layout });
+    const model = (): CoreModel => ({ kinds: session.kinds, patch: session.patch, layout: session.layout, song: session.song });
     const overlay: CoreOverlay = emptyOverlay();
     /** The overlay of each level: `''` is the root's, a kind's id the one inside it. */
     const overlays = new Map<string, CoreOverlay>([['', overlay]]);
@@ -471,7 +479,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const unregister of registered.splice(0)) unregister();
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
         // One action per kind, offered on the canvas and found by name.
-        registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx?.point), isOn)));
+        registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx), isOn)));
+        if (session.kinds.has('audio.voice')) registered.push(registerAll(instrumentActions((kind, sets, ctx) => void addAndChoose(kind, ctx, sets))));
         registered.push(registerAll(groupActions()));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
     };
@@ -557,7 +566,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const spec = session.kinds.get(kind);
         return id && !others.length && spec && !parseLeadConnection(id) && connections.get(id)?.type === 'audio' && goesOnAWire(spec) ? id : null;
     };
-    const addAndChoose = async (kind: string, position?: Position) => {
+    /**
+     * Add a node of a kind and choose it, the visible answer to "which one is
+     * new": on the sound cable that is chosen, else joined to what is there
+     * where that is plain ({@link playsAtOnce}).
+     */
+    const addAndChoose = async (kind: string, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>) => {
         const wire = chosenWire(kind);
         if (wire) {
             const into = store.getState().connections.get(wire)?.targetNodeId ?? '';
@@ -570,13 +584,30 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (one && next) stepBackFor({ x: Math.min(one.x, next.x), y: Math.min(one.y, next.y), width: Math.max(one.x + one.width, next.x + next.width) - Math.min(one.x, next.x), height: Math.max(one.y + one.height, next.y + next.height) - Math.min(one.y, next.y) });
             return;
         }
-        const level = scope(viewed());
+        const holder = viewed();
+        const joined = await addJoined(kind, holder, ctx, sets);
+        const level = joined ? null : scope(holder);
         const size = level && nodeSize(level.model, kind);
-        const place = size ? placeInSight(size, viewed(), position) : position;
-        const id = await binding.addKind(kind, place);
-        if (id && size && place) stepBackFor({ ...place, ...size });
-        // Chosen, like an add from the old menu: the visible answer to "which one is new".
+        const place = size ? placeInSight(size, holder, ctx?.point) : ctx?.point;
+        const id = joined ?? await binding.addKind(kind, place, sets);
+        if (!joined && id && size && place) stepBackFor({ ...place, ...size });
         if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+    };
+    /** Add it with its cables in one step; null when it has none to be given. */
+    const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
+        const pointed = ctx?.node?.id ?? (ctx?.selectedIds.length === 1 ? ctx.selectedIds[0] : undefined);
+        const beside = pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
+        let planned: PlannedEdit | undefined;
+        const answer = await binding.applyEdit((model, claimed) => {
+            const lines = playsAtOnce(model, claimed, kind, sets, beside);
+            const plan = lines && planEdit(model, claimed, lines.join('\n'), placesOnCanvas(ctx?.point, holder));
+            planned = plan && !('refused' in plan) ? plan : undefined;
+            return planned?.lines ?? null;
+        }, `Add ${kind}`, { holder });
+        if (!planned || !answer.ok) return null;
+        bring(kind);
+        if (planned.room) stepBackFor(planned.room);
+        return holder ? `${holder}/${planned.added[0]}` : planned.added[0]!;
     };
 
     const offs = [
@@ -646,6 +677,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             else schedule();
         }),
         session.on('settled', drawEchoes),
+        // A track's card is called what the song calls it.
+        session.on('songRead', schedule),
+        session.on('song', (op) => { if (op.op === 'set' ? op.ref.endsWith('.name') : op.op === 'node' && op.kind === 'track') schedule(); }),
         session.on('inside', (_kind, line) => {
             if (/^(node|kind) /.test(line)) readGroups();
             schedule();
@@ -1088,12 +1122,35 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     let clip: (CoreClip & { from: string | null }) | null = null;
     let pastes = 0;
     /**
-     * Lines that place a node, preceded, when the layout holds no place yet for
-     * some nodes, by a place for each of those where it is seen: the first place
-     * written must not let the page lay the rest out again (`moveTo` in canvas.js).
+     * Lines that place, wire or delete a node, preceded, when the layout holds
+     * no place yet for some nodes, by a place for each of those where it is
+     * seen (`moveTo` in canvas.js). The page lays such nodes out along the
+     * wires, so without this the rest would stand elsewhere the next time the
+     * project is opened.
      */
-    const keepPlaces = (level: Scope, lines: string[]): string[] =>
-        lines.some((line) => line.startsWith('layout node ')) ? [...moveLines(level.model, overlayOf(levelOf(level)), new Map()), ...lines] : lines;
+    const keepPlaces = (level: Scope, lines: string[]): string[] => {
+        if (!lines.some((line) => /^(layout node|wire|unwire|del) /.test(line))) return lines;
+        const gone = new Set(lines.flatMap((line) => (line.startsWith('del ') ? [line.slice(4)] : [])));
+        const kept = moveLines(level.model, overlayOf(levelOf(level)), new Map()).filter((line) => !gone.has(line.split(' ', 3)[2]!));
+        return [...kept, ...lines];
+    };
+
+    /** Call a node by a name, which is the text of its place; by none, it is called what it is by itself. */
+    const rename = (nodeId: string, name: string, record: boolean) => new Promise<CoreEditResult & { lines: string[] }>((resolve) => {
+        const { holder, local } = splitStoreId(nodeId);
+        enqueue({
+            build: () => {
+                const level = scope(holder);
+                if (!level?.model.patch.nodes.has(local)) return [];
+                const places = hasPlace(level.model, local) ? [] : moveLines(level.model, overlayOf(levelOf(level)), new Map());
+                return scopedLines(level.kind, [...places, `layout set ${local}.text ${quoteText(name)}`]);
+            },
+            record,
+            batch: null,
+            label: 'Rename',
+            answered: (result, lines) => resolve({ ...result, lines }),
+        });
+    });
 
     /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
     const again = (from: CoreClip & { from?: string | null }, holder: string | null, dx: number, dy: number, label: string) => {
@@ -1168,7 +1225,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             lines.push(...dropLeadLines(model(), session.insides, kind, (side, port, lead) =>
                 gone.has(splitRef(lead)[0]) || leads.some((l) => l.side === side && l.port === port && (side === 'out' || l.lead === lead))));
         }
-        return [...lines, ...scopedLines(level.kind, deleteLines(level.model, nodes, wires))];
+        return [...lines, ...scopedLines(level.kind, keepPlaces(level, deleteLines(level.model, nodes, wires)))];
     };
 
     /** Store ids grouped by the holder they are inside. */
@@ -1242,22 +1299,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const key = levelOf(level);
             const fields = { ...(data as Record<string, unknown>) };
             const node = level.model.patch.nodes.get(local);
-            // A name is the text of the node's place.
             if (typeof fields.displayName === 'string' && node) {
-                const text = fields.displayName.trim();
+                void rename(nodeId, fields.displayName.trim(), options?.record !== false);
                 delete fields.displayName;
-                enqueue({
-                    build: () => {
-                        const now = scope(level.holder);
-                        if (!now) return [];
-                        const quoted = quoteText(text);
-                        if (hasPlace(now.model, local)) return scopedLines(now.kind, [`layout set ${local}.text ${quoted}`]);
-                        const at = positionOf(now.model, overlayOf(key), local);
-                        return scopedLines(now.kind, keepPlaces(now, [`layout node ${local} place x=${Math.round(at.x)} y=${Math.round(at.y)} text=${quoted}`]));
-                    },
-                    record: options?.record !== false,
-                    label: 'Rename',
-                });
                 if (!Object.keys(fields).length) return;
             }
             const shown = overlayOf(key);
@@ -1385,7 +1429,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const { lines } = cable(level, replaced ? undefined : replacingConnectionId?.slice(prefix.length));
                 // An input listens to one thing: a port of the group leading to it lets go of it.
                 if (kind) before.push(...dropLeadLines(model(), session.insides, kind, (side, _port, lead) => side === 'in' && lead === to));
-                return [...before, ...scopedLines(level.kind, lines)];
+                return [...before, ...scopedLines(level.kind, keepPlaces(level, lines))];
             };
             const level = scope(holder);
             const end = level && cable(level, replacingConnectionId?.slice(prefix.length)).end;
@@ -1407,10 +1451,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const panel = nodes.find((id) => isPanel(splitStoreId(id).local));
             if (panel) refuse(`This ${splitStoreId(panel).local === PANEL_IN ? 'inputs' : 'outputs'} panel cannot be removed.`, panel);
             store.setState({ selectedNodeIds: new Set(), selectedConnectionIds: new Set() });
-            const nodesBy = byHolder(nodes);
+            // A track goes with its card: the song takes both out.
+            const tracks = takeOutTracks(nodes);
+            const nodesBy = byHolder(nodes.filter((id) => !tracks.has(id)));
             const cablesBy = byHolder(inputs);
             const holders = new Set([...nodesBy.keys(), ...cablesBy.keys()]);
-            enqueue({ build: () => [...holders].flatMap((holder) => deleteAt(holder, nodesBy.get(holder) ?? [], cablesBy.get(holder) ?? [])), record: true, label: 'Delete' });
+            if (holders.size) enqueue({ build: () => [...holders].flatMap((holder) => deleteAt(holder, nodesBy.get(holder) ?? [], cablesBy.get(holder) ?? [])), record: true, label: 'Delete' });
         },
         clearGraph: () => refuse('clearing the whole patch from here is not offered on the core: delete what is chosen'),
         loadGraph: () => refuse('the patch is the file the engine serves: an old project cannot be loaded into it'),
@@ -1419,7 +1465,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const holder = chosen.length ? splitStoreId(chosen[0]!).holder : null;
             const level = scope(holder);
             if (!level) return;
-            const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id));
+            // A track is the song's: a second one is made there (`doubleTracks`).
+            const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id) && level.model.patch.nodes.get(id)?.kind !== TRACK_KIND);
             const taken = takeCopy(level.model, overlayOf(levelOf(level)), local);
             if (!taken) return;
             clip = { ...taken, from: level.kind };
@@ -1435,10 +1482,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
         duplicateSelected: () => {
             const chosen = [...store.getState().selectedNodeIds];
+            doubleTracks(chosen);
             const holder = chosen.length ? splitStoreId(chosen[0]!).holder : null;
             const level = scope(holder);
             if (!level) return;
-            const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id));
+            const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id) && level.model.patch.nodes.get(id)?.kind !== TRACK_KIND);
             const taken = takeCopy(level.model, overlayOf(levelOf(level)), local);
             if (taken) again(taken, holder, STEP, STEP, 'Duplicate');
         },
@@ -1719,6 +1767,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 });
             });
         },
+        rename,
         takeBackStep(entry) {
             return new Promise<boolean>((done) => {
                 if (detached) return done(false);
@@ -1778,11 +1827,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
  * is there at once, so a newer door can retarget it before the first
  * conversation got anywhere; `connected` settles when that one does.
  */
-export function openCoreMode(target: CoreTarget, socket?: SocketFactory): { binding: CoreGraphBinding; connected: Promise<void> } {
-    // An engine in this page (`socket` given) is this page's alone: it never
+export function openCoreMode(target: CoreTarget, page?: { socket: SocketFactory; pictures: PictureSource }): { binding: CoreGraphBinding; connected: Promise<void> } {
+    // An engine in this page (`page` given) is this page's alone: it never
     // reconnects to another door, and no other page can join it.
-    const inPage = socket !== undefined;
-    const session = new CoreSession({ url: target.url, word: target.word, ...(inPage ? { socket, reconnect: false } : {}) });
+    const inPage = page !== undefined;
+    const session = new CoreSession({ url: target.url, word: target.word, ...(page ? { socket: page.socket, pictures: page.pictures, reconnect: false } : {}) });
     const binding = attachCoreGraph(session);
     // Who else is on this engine: shown on the canvas and in the collaboration control.
     const leavePresence = attachCorePresence(session, {

@@ -22,7 +22,10 @@ export type { Theme, ThemeValues } from './types';
 export const themes: Theme[] = generatedThemes;
 
 const STORAGE_KEY = 'openjammer-theme';
-const DEFAULT_THEME_ID = 'light';
+const COMPUTER_IS_DARK = '(prefers-color-scheme: dark)';
+
+/** Until a theme is chosen, the app looks like the computer it runs on. */
+const computerThemeId = (): string => (globalThis.matchMedia?.(COMPUTER_IS_DARK).matches ? 'dark' : 'light');
 
 /** `bgPrimary` -> `bg-primary`. The color keys map 1:1 to `--kebab` CSS vars. */
 function camelToKebab(key: string): string {
@@ -45,17 +48,29 @@ export function getThemeById(id: string): Theme | undefined {
     return themes.find((t) => t.id === id);
 }
 
-export function getSavedThemeId(): string {
+function chosenThemeId(): string | undefined {
     try {
         const savedId = localStorage.getItem(STORAGE_KEY);
-        if (savedId && themes.some((t) => t.id === savedId)) {
-            return savedId;
-        }
-        return DEFAULT_THEME_ID;
+        return savedId && themes.some((t) => t.id === savedId) ? savedId : undefined;
     } catch (error) {
         console.error('Failed to read theme from localStorage:', error);
-        return DEFAULT_THEME_ID;
+        return undefined;
     }
+}
+
+/** The theme to show: the one the person chose, or the computer's. */
+export function getSavedThemeId(): string {
+    return chosenThemeId() ?? computerThemeId();
+}
+
+/** Go dark or light with the computer, for as long as no theme is chosen. */
+export function followComputerTheme(): void {
+    globalThis.matchMedia?.(COMPUTER_IS_DARK).addEventListener('change', () => {
+        if (chosenThemeId()) return;
+        const id = computerThemeId();
+        applyTheme(getThemeById(id)!);
+        window.dispatchEvent(new CustomEvent('openjammer:theme-change', { detail: id }));
+    });
 }
 
 export function saveThemeId(id: string): void {

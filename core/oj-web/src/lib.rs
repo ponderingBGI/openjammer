@@ -32,10 +32,16 @@
 //! | `own load` with such lines as its body, without `own` | the kinds they name are these; the others stay. What changed is said as `own` lines |
 //! | `module <kind> <memory bytes> <state bytes>` | `module <number>` for a kind's module the page instantiated |
 //! | `run <sample rate>` | the patch runs from now on, see [`Stage`] |
+//! | `run <sample rate> sound`, `run <sample rate> pictures` | the same, but this engine runs only the clocks that carry no picture, or only those that do: a page has one of each, see [`Half`] |
+//! | `parts` | `ok` when the patch has pictures for another engine to make |
+//! | `leave <hash>` | `ok` when only the engine of the pictures reads this blob: its bytes are not asked for here |
+//! | `photo` | the bytes of a photo file the page is to decode, at [`oj_bytes`]; none when there is none |
+//! | `photo <width> <height> <what was read>` with the pixels as its body, `photo unreadable` with why | the picture of the file last asked for |
 //! | `kinds` | a `kind <json>` line for every kind known, as `oj serve` says them |
 //! | `told` | `print <node> <text>`, `failed <reason>` and `problem <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
 //! | `watch <node>.<port>` | `value <port> <what the output holds now>` |
-//! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`] |
+//! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`]; `pixels <what> elsewhere` when another engine makes it |
+//! | `pixels <what> since <number>` | the same with a number after the size that tells this picture from others, or `pixels <what> same` while it is the one of that number |
 //! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |
 //! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 //! | `note <node> on <key> [<velocity>]`, `off <key>\|all`, `bend <amount>`, `cc <controller> <value>` or `midi <hex bytes>`, with `channel=` and `at=` as on `oj serve` | the note goes to a `keys.in` or `midi.in` node in the block of sound that holds its frame; nothing is stamped |
@@ -86,7 +92,7 @@ use std::cell::RefCell;
 mod own;
 mod render;
 mod run;
-pub use run::{Stage, Todo, BLOCK, MAIN_RATE};
+pub use run::{Half, Stage, Todo, BLOCK, MAIN_RATE};
 
 /// A patch or a layout, with its stamped ops once there is a peer name.
 #[derive(Default)]
@@ -289,12 +295,22 @@ impl Session {
     /// edit of the patch or of the kinds since the last block is taken in
     /// first, with the program the edit was checked with.
     pub fn run(&mut self, frames: usize) {
+        self.settle();
+        self.stage.run(frames);
+    }
+
+    /// Start the ticks another engine asks for, see [`Stage::tick`].
+    pub fn tick(&mut self, asked: &[u8]) -> bool {
+        self.settle();
+        self.stage.tick(asked)
+    }
+
+    fn settle(&mut self) {
         if self.stage.running() && (self.changed || self.stage.stale()) {
             self.changed = false;
             let program = self.program().ok();
             self.stage.edited(program, &self.kinds);
         }
-        self.stage.run(frames);
     }
 
     /// The patch or the kinds changed: what it compiles to is not known.
@@ -420,11 +436,17 @@ impl Session {
                 self.stage.note(&node, play, when, row).map_err(|why| vec![why])?;
                 Ok(Vec::new())
             }
-            ["run", rate] if !layout => {
+            ["run", rate, half @ ..] if !layout => {
+                let half = match half {
+                    [] => Half::Both,
+                    ["sound"] => Half::Sound,
+                    ["pictures"] => Half::Pictures,
+                    _ => return Err(vec!["expected: run <sample rate in Hz> [sound|pictures]".into()]),
+                };
                 let rate = rate.parse::<u32>().ok().filter(|rate| *rate > 0);
                 let rate = rate.ok_or_else(|| vec!["expected: run <sample rate in Hz>".to_string()])?;
                 let program = self.program()?;
-                self.stage.start(program, &self.kinds, rate);
+                self.stage.start(program, &self.kinds, rate, half);
                 self.changed = false;
                 Ok(Vec::new())
             }
@@ -478,6 +500,18 @@ impl Session {
                 Ok(vec![format!("time {done} {done} {}", self.stage.sample_rate())])
             }
             ["told"] if !layout => Ok(self.stage.told()),
+            ["parts"] if !layout => match self.stage.parts() {
+                true => Ok(Vec::new()),
+                false => Err(vec!["the patch has no pictures for another engine".into()]),
+            },
+            ["leave", hex] if !layout => match self.parse_hash(hex).map(|h| self.stage.leave(h))? {
+                true => Ok(Vec::new()),
+                false => Err(vec!["a node here reads it, or none".into()]),
+            },
+            ["photo"] if !layout => {
+                self.bytes = self.stage.photo_wanted();
+                Ok(Vec::new())
+            }
             ["missing"] if !layout => {
                 let mut lines = Vec::new();
                 for node in &self.main.patch.nodes {
@@ -511,6 +545,17 @@ impl Session {
             ["watch", port] if !layout => {
                 let now = self.stage.read(port).map_err(|why| vec![why])?;
                 Ok(vec![format!("value {port} {now}")])
+            }
+            ["pixels", what, "since", mark] if !layout => {
+                let mark = mark.parse().unwrap_or(0);
+                let shown = self.stage.picture_since(what, mark).map_err(|why| vec![why])?;
+                Ok(match shown {
+                    Some((width, height, mark)) => vec![format!("pixels {what} {width}x{height} {mark}")],
+                    None => vec![format!("pixels {what} same")],
+                })
+            }
+            ["pixels", what] if !layout && self.stage.picture_elsewhere(what) => {
+                Ok(vec![format!("pixels {what} elsewhere")])
             }
             ["pixels", what] if !layout => {
                 let (width, height) = self.stage.picture(what).map_err(|why| vec![why])?;
@@ -1004,6 +1049,7 @@ fn record_line((on, punch): (bool, Option<(f64, f64)>)) -> String {
 thread_local! {
     static SESSION: RefCell<Session> = RefCell::new(Session::new());
     static REQUEST: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static MESSAGE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static ANSWER: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
@@ -1031,6 +1077,10 @@ pub extern "C" fn oj_say(now: f64) -> usize {
             let hex = hex.trim().to_string();
             return Some(SESSION.with_borrow_mut(|session| session.give(&hex, body)));
         }
+        if let Some(said) = head.strip_prefix("photo ") {
+            let took = SESSION.with_borrow_mut(|s| s.stage.photo_read(said.trim(), body));
+            return Some(took.map_or_else(|why| format!("why {why}\nrefused"), |()| "ok".into()));
+        }
         let words: Vec<&str> = head.strip_prefix("sound ")?.split_whitespace().collect();
         Some(SESSION.with_borrow_mut(|session| {
             session.bytes.clear();
@@ -1053,6 +1103,50 @@ pub extern "C" fn oj_say(now: f64) -> usize {
 #[no_mangle]
 pub extern "C" fn oj_run(frames: usize) {
     SESSION.with_borrow_mut(|session| session.run(frames));
+}
+
+/// Words for the engine that makes the pictures, or none: the ticks that
+/// are due there. [`oj_message_len`] says how many bytes; they stay until
+/// the next of these four calls. See [`Stage::asks`].
+#[no_mangle]
+pub extern "C" fn oj_asks() -> *const u8 {
+    message(Stage::asks)
+}
+
+/// Start the ticks that the engine that sounds asks for, its words written
+/// at [`oj_request`]. Then ask [`oj_next`] until it says 0. 0 when the two
+/// do not hold the same patch. See [`Stage::tick`].
+#[no_mangle]
+pub extern "C" fn oj_tick() -> u32 {
+    let asked = REQUEST.with_borrow(Vec::clone);
+    SESSION.with_borrow_mut(|session| session.tick(&asked) as u32)
+}
+
+/// What the ticks gave, for the engine that sounds. See [`Stage::gives`].
+#[no_mangle]
+pub extern "C" fn oj_gives() -> *const u8 {
+    message(Stage::gives)
+}
+
+/// Take what the engine that makes the pictures gave, written at
+/// [`oj_request`]. See [`Stage::take`].
+#[no_mangle]
+pub extern "C" fn oj_take() {
+    REQUEST.with_borrow(|given| SESSION.with_borrow_mut(|session| session.stage.take(given)));
+}
+
+/// How many bytes the last [`oj_asks`] or [`oj_gives`] said.
+#[no_mangle]
+pub extern "C" fn oj_message_len() -> usize {
+    MESSAGE.with(std::cell::Cell::get)
+}
+
+fn message(say: impl FnOnce(&mut Stage) -> &[u8]) -> *const u8 {
+    SESSION.with_borrow_mut(|session| {
+        let said = say(&mut session.stage);
+        MESSAGE.set(said.len());
+        said.as_ptr()
+    })
 }
 
 /// What to do next for the block, or 0 when it is done: the address of six
@@ -1339,19 +1433,127 @@ mod tests {
         assert!(far.ends_with("refused"), "{far}");
     }
 
-    #[test]
-    fn a_picture_file_is_refused_in_a_page_with_one_clear_line() {
+    /// A photo on a screen, and the file's bytes and its hash.
+    fn photo(half: &str) -> (Session, Vec<u8>, String) {
         let mut s = Session::new();
         let manifest = include_str!("../../oj/host/picture.file/kind.oj");
         assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
-        assert_eq!(s.say("load\nnode photo picture.file", 0), "ok");
-        assert_eq!(s.say("run 48000", 0), "ok");
-        block(&mut s);
+        let screen = "kind picture.out\nin rate value default=30\nin picture value picture";
+        assert_eq!(s.say(&format!("kind\n{screen}"), 0), "ok");
+        let file = b"a photo".to_vec();
+        let hex = oj_core::hash::hex(&oj_core::hash::of(&file));
+        let patch = format!(
+            "node photo picture.file\nset photo.file blob:{hex}\nnode screen picture.out\n\
+             wire photo.picture -> screen.picture"
+        );
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert_eq!(s.say(&format!("run 48000{half}"), 0), "ok");
+        (s, file, hex)
+    }
+
+    fn play(s: &mut Session, blocks: usize) {
+        for _ in 0..blocks {
+            block(s);
+        }
+    }
+
+    /// The page asks for a file to decode and gives two pixels for it.
+    fn decode(s: &mut Session, file: &[u8]) {
+        assert_eq!(s.say("photo", 0), "ok");
+        assert_eq!(s.bytes, file);
+        s.stage().photo_read("2 1 made smaller", &[9; 8]).unwrap();
+        // Asked for once.
+        assert_eq!(s.say("photo", 0), "ok");
+        assert_eq!(s.bytes, b"");
+    }
+
+    #[test]
+    fn a_photo_is_decoded_by_the_page_and_one_it_cannot_read_leaves_the_last() {
+        let (mut s, file, hex) = photo("");
+        assert_eq!(s.give(&hex, &file), "ok");
+        play(&mut s, 10);
+        assert_eq!(s.say("pixels screen", 0), "pixels screen 0x0\nok");
+        decode(&mut s, &file);
+        play(&mut s, 10);
+        assert_eq!(s.say("pixels screen", 0), "pixels screen 2x1\nok");
+        assert_eq!(s.stage().pixels(), [9; 8]);
+        assert!(s.say("watch photo.said", 0).contains("made smaller"));
+        // Told apart from the ones before by its number.
+        assert_eq!(s.say("pixels screen since 0", 0), "pixels screen 2x1 1\nok");
+        assert_eq!(s.say("pixels screen since 1", 0), "pixels screen same\nok");
+        s.say("told", 0);
+
+        let other = b"no photo";
+        let hex = oj_core::hash::hex(&oj_core::hash::of(other));
+        assert_eq!(s.give(&hex, other), "ok");
+        assert!(s
+            .say(&format!("set photo.file blob:{hex}"), 0)
+            .ends_with("ok"));
+        play(&mut s, 10);
+        assert_eq!(s.say("photo", 0), "ok");
+        s.stage()
+            .photo_read("unreadable", b"not a picture")
+            .unwrap();
+        play(&mut s, 20);
         assert_eq!(
             s.say("told", 0),
-            "failed node 'photo' was silenced: a picture from a file is read by the engine on a \
-             computer: a page does not read picture files yet\nok"
+            "failed node 'photo' cannot read its file: not a picture\nok"
         );
+        assert_eq!(s.say("pixels screen", 0), "pixels screen 2x1\nok");
+    }
+
+    #[test]
+    fn two_engines_run_the_sound_and_the_pictures_of_one_patch() {
+        let (mut sound, file, hex) = photo(" sound");
+        let (mut pictures, ..) = photo(" pictures");
+        assert_eq!(sound.say("parts", 0), "ok");
+        assert_eq!(sound.say("pixels screen", 0), "pixels screen elsewhere\nok");
+        // The file is the other one's alone, and lacks here no more once it has it.
+        assert!(sound.say("missing", 0).contains(&hex));
+        assert_eq!(sound.say(&format!("leave {hex}"), 0), "ok");
+        assert_eq!(sound.say("missing", 0), "ok");
+        assert_eq!(pictures.give(&hex, &file), "ok");
+
+        // What is due is said, the other runs it, and what it gave comes back.
+        let turn = |sound: &mut Session, pictures: &mut Session| {
+            play(sound, 10);
+            let asked = sound.stage().asks().to_vec();
+            assert!(!asked.is_empty());
+            // Said once.
+            assert!(sound.stage().asks().is_empty());
+            let took = pictures.tick(&asked);
+            while pictures.stage().todo().is_some() {}
+            let gave = pictures.stage().gives().to_vec();
+            sound.stage().take(&gave);
+            took
+        };
+        assert!(turn(&mut sound, &mut pictures));
+        decode(&mut pictures, &file);
+        assert!(turn(&mut sound, &mut pictures));
+        assert_eq!(pictures.say("pixels screen", 0), "pixels screen 2x1\nok");
+        // Of the picture the one that sounds knows the size, and the text whole.
+        assert_eq!(
+            sound.say("watch photo.picture", 0),
+            "value photo.picture picture 2x1\nok"
+        );
+        assert_eq!(
+            sound.say("watch photo.said", 0),
+            pictures.say("watch photo.said", 0)
+        );
+
+        // An edit only one of them heard: the other does not run what it does not hold.
+        let more = "node more picture.file";
+        assert!(sound.say(more, 0).ends_with("ok"));
+        block(&mut sound);
+        assert!(!turn(&mut sound, &mut pictures));
+        assert!(pictures.say(more, 0).ends_with("ok"));
+        assert!(turn(&mut sound, &mut pictures));
+
+        // Without a picture there is nothing for the other to do.
+        assert_eq!(sound.say("load\n", 0), "ok");
+        play(&mut sound, 10);
+        assert!(sound.say("parts", 0).ends_with("refused"));
+        assert!(sound.stage().asks().is_empty());
     }
 
     #[test]

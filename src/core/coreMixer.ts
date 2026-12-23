@@ -328,15 +328,27 @@ export function busLines(patch: CoreDoc, node: string, start: string, taken: Set
     }
     const lines: string[] = [];
     for (const [from, targets] of fed) {
-        const pan = freeId(patch, `${node}-pan`, taken);
-        const gain = freeId(patch, `${node}-gain`, taken);
-        lines.push(`node ${pan} ${STRIP_PAN_KIND}`, `node ${gain} ${STRIP_GAIN_KIND} glide=${STRIP_GLIDE}`);
-        for (const to of targets) lines.push(`unwire ${to}`);
-        lines.push(`wire ${from} -> ${pan}.audio`, `wire ${pan}.audio -> ${gain}.audio`);
-        for (const to of targets) lines.push(`wire ${gain}.audio -> ${to}`);
-        lines.push(`wire ${node}.pan -> ${pan}.pan`, `wire ${node}.level -> ${gain}.gain`);
+        const { after, lines: strip } = mixLines(patch, node, from, taken);
+        lines.push(...targets.map((to) => `unwire ${to}`), ...strip, ...targets.map((to) => `wire ${after} -> ${to}`));
     }
     return lines;
+}
+
+/** The mix of the track node `node` on the sound `from`: a pan and a gain the node drives. What comes `after` it is heard at the track's level. */
+export function mixLines(patch: CoreDoc, node: string, from: string, taken: Set<string>): { after: string; lines: string[] } {
+    const pan = freeId(patch, `${node}-pan`, taken);
+    const gain = freeId(patch, `${node}-gain`, taken);
+    return {
+        after: `${gain}.audio`,
+        lines: [
+            `node ${pan} ${STRIP_PAN_KIND}`,
+            `node ${gain} ${STRIP_GAIN_KIND} glide=${STRIP_GLIDE}`,
+            `wire ${from} -> ${pan}.audio`,
+            `wire ${pan}.audio -> ${gain}.audio`,
+            `wire ${node}.pan -> ${pan}.pan`,
+            `wire ${node}.level -> ${gain}.gain`,
+        ],
+    };
 }
 
 /** The mix of a track as the arrangement holds it, as text: two that read the same are the same mix. */
@@ -411,7 +423,8 @@ function goesAlone(patch: CoreDoc, wires: Wires, node: string, kinds?: ReadonlyM
 /**
  * The outputs each track's meter reads, by the ids the timeline's levels are
  * keyed by (a track's `ref`, the instrument it shows, and its own id), from
- * the patch: its strips' outputs, or the output its sound reaches. The
+ * the patch: its strips' outputs, or the output its sound reaches, or the
+ * stream (`<node>.audio`) at the end of a strip that goes on with others. The
  * meter shows the loudest of them.
  */
 export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: SongNames, kinds?: ReadonlyMap<string, Kind>): Map<string, string[]> {
@@ -423,9 +436,9 @@ export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: So
         const node = songId(id, names);
         const strips = stripOutputsIn(patch, wires, node);
         const found = strips.length ? strips : [soundOutFrom(patch, soundStarts(patch, node, wires), undefined, wires)].filter((out): out is string => out !== null);
-        // A strip before a bus has no output of its own to meter: the bus is the others' too.
+        // A strip before a bus has no output of its own to meter, and the bus is the others' too: its own end says what it gives.
         const stage = strips.length ? null : ledTo(patch, wires, `${node}.level`, 'gain', STRIP_GAIN_KIND);
-        if (stage && !goesAlone(patch, wires, stage, kinds)) continue;
+        if (stage && !goesAlone(patch, wires, stage, kinds)) found.splice(0, Infinity, `${stage}.audio`);
         if (!found.length) continue;
         outs.set(track.ref, found);
         outs.set(id, found);
@@ -441,7 +454,8 @@ function patchOutputs(patch: CoreDoc): string[] {
 /**
  * Give the timeline's levels (the mixer's meters, the lanes' level beads and
  * the transport pill's master meter) from the engine: each `audio.out`'s
- * `peak_left` and `peak_right`, watched through the value hub, so they come
+ * `peak_left` and `peak_right`, and the end of each track's strip that goes on
+ * with others, watched through the value hub, so they come
  * at most 30 times a second and only while something shows them. A level is
  * the louder side's peak, keyed by the output's id, by the ids of the tracks
  * whose sound it is, and as {@link MASTER_LEVEL} the loudest output's.
@@ -451,15 +465,12 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
     const source: TimelineLevelSource = (deliver) => {
         let watched: Array<() => void> = [];
         let outs: string[] = [];
+        let streams: string[] = [];
         let byTrack = new Map<string, string[]>();
         let hub = useCoreRuntime.getState().hub;
-        const peak = (out: string) => {
-            const read = (side: string) => {
-                const value = Number(hub?.get(`${out}.peak_${side}`));
-                return Number.isFinite(value) ? value : 0;
-            };
-            return Math.max(read('left'), read('right'));
-        };
+        // A stream is said as its peak, and then its wave.
+        const read = (ref: string) => parseFloat(hub?.get(ref) ?? '') || 0;
+        const peak = (out: string) => Math.max(read(`${out}.peak_left`), read(`${out}.peak_right`));
         const give = () => {
             const levels = new Map<string, number>();
             let master = 0;
@@ -468,6 +479,7 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
                 levels.set(out, level);
                 master = Math.max(master, level);
             }
+            for (const stream of streams) levels.set(stream, read(stream));
             for (const [id, found] of byTrack) levels.set(id, Math.max(0, ...found.map((out) => levels.get(out) ?? 0)));
             levels.set(MASTER_LEVEL, master);
             deliver(levels);
@@ -489,12 +501,15 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
             hub = useCoreRuntime.getState().hub;
             const next = patchOutputs(session.patch);
             byTrack = meterOutputs(session.patch, useArrangementStore.getState().arrangement, undefined, session.kinds);
-            if (next.join('\n') !== outs.join('\n') || !watched.length) {
+            const ends = [...new Set([...byTrack.values()].flat())].filter((ref) => ref.includes('.'));
+            if (next.join('\n') !== outs.join('\n') || ends.join('\n') !== streams.join('\n') || !watched.length) {
                 for (const off of watched) off();
                 watched = [];
                 outs = next;
+                streams = ends;
                 if (hub) {
                     for (const out of outs) for (const side of ['left', 'right']) watched.push(hub.subscribe(`${out}.peak_${side}`, giveSoon));
+                    for (const stream of streams) watched.push(hub.subscribe(stream, giveSoon));
                 }
             }
             give();
@@ -518,11 +533,8 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
                 }
             }),
             useArrangementStore.subscribe((state, before) => {
-                if (state.arrangement?.tracks !== before.arrangement?.tracks) {
-                    byTrack = meterOutputs(session.patch, state.arrangement, undefined, session.kinds);
-                    // The engine says a level only when it changes: a track new to the map hears what is there now.
-                    give();
-                }
+                // The engine says a level only when it changes: a track new to the map hears what is there now.
+                if (state.arrangement?.tracks !== before.arrangement?.tracks) watch();
             }),
         ];
         return () => {

@@ -56,7 +56,7 @@ const GESTURE_CSS = readFileSync(resolve(process.cwd(), 'src/components/Arrangem
 const GHOST_CSS = readFileSync(resolve(process.cwd(), 'src/components/Arrangement/DragGhost.css'), 'utf8');
 const ROLL_CSS = readFileSync(resolve(process.cwd(), 'src/components/PianoRoll/PianoRoll.css'), 'utf8');
 
-/** `translate3d(-200px,-64px,0)` → `[-200, -64]`. */
+/** `translate3d(-200px, -64px, 0px)` → `[-200, -64]`. */
 function translation(element: HTMLElement): [number, number] {
     const match = /translate3d\(\s*(-?[\d.]+)px\s*,\s*(-?[\d.]+)(?:px)?/.exec(element.style.transform);
     expect(match, `${element.className} must carry a translate3d`).not.toBeNull();
@@ -140,38 +140,43 @@ describe('the field overlay pane is one clipped window onto the field', () => {
             useEditingContextStore.getState().setSnapIndicatorTick(1920);
             useEditingContextStore.getState().setClipDragPreview({ clipId, sourceTrackId: trackId, hoveredTrackId: '', x: 40, y: 300, width: 180, height: 64, copy: false, tick: 960, originTick: 1920, locked: false });
         });
-        // A marquee needs a real drag, and between two lines of the grid it lights the one it lands on.
+        // A stretch of time is drawn by a real drag, and between two lines of the grid it lights the one it lands on.
         const lane = container.querySelector<HTMLElement>('.arrangement-lane')!;
         lane.getBoundingClientRect = () => ({ x: 200, y: 200, left: 200, top: 200, right: 1280, bottom: 272, width: 1080, height: 72, toJSON: () => ({}) });
         fireEvent.pointerDown(lane, { button: 0, pointerId: 91, clientX: 400, clientY: 230 });
         fireEvent.pointerMove(window, { pointerId: 91, clientX: 524, clientY: 260 });
 
+        const held = (selector: string) => {
+            const element = container.querySelector(selector);
+            expect(element, `${selector} must render`).not.toBeNull();
+            expect(pane.contains(element!), `${selector} must live inside the clipped pane`).toBe(true);
+            expect(scroll.contains(element!), `${selector} must not be back inside the scroller`).toBe(false);
+        };
         for (const selector of [
             '.arrangement-playhead',
             '.arrangement-snap-indicator',
             '.arrangement-loop-wash',
             '.arrangement-range-selection',
-            '.arrangement-marquee',
             '[data-drag-ghost]',
             '.arrangement-drag-readout',
-        ]) {
-            const element = container.querySelector(selector);
-            expect(element, `${selector} must render`).not.toBeNull();
-            expect(pane.contains(element!), `${selector} must live inside the clipped pane`).toBe(true);
-            expect(scroll.contains(element!), `${selector} must not be back inside the scroller`).toBe(false);
-        }
+        ]) held(selector);
         fireEvent.pointerUp(window, { pointerId: 91, clientX: 524, clientY: 260 });
+        // With Alt it is a frame around clips.
+        fireEvent.pointerDown(lane, { button: 0, pointerId: 92, clientX: 400, clientY: 230, altKey: true });
+        fireEvent.pointerMove(window, { pointerId: 92, clientX: 524, clientY: 260, altKey: true });
+        held('.arrangement-marquee');
+        fireEvent.pointerUp(window, { pointerId: 92, clientX: 524, clientY: 260, altKey: true });
     });
 
     it('counter-translates by the live scroll, so a scrolled playhead lands OUTSIDE the pane rather than on the headers', () => {
         const { container, scroll } = mount();
         const origin = container.querySelector<HTMLElement>('.arrangement-field-overlay__origin')!;
         scrollField(scroll, 0, 0);
-        expect(origin.style.transform).toBe(`translate3d(${-HEADER_WIDTH}px,${-RULER_HEIGHT}px,0)`);
+        expect(origin.style.transform).toBe(`translate3d(${-HEADER_WIDTH}px, ${-RULER_HEIGHT}px, 0px)`);
 
         for (const scrollLeft of [60, 150, 199, 400]) {
             scrollField(scroll, scrollLeft, 40);
-            expect(origin.style.transform).toBe(`translate3d(${-HEADER_WIDTH - scrollLeft}px,${-RULER_HEIGHT - 40}px,0)`);
+            expect(origin.style.transform).toBe(`translate3d(${-HEADER_WIDTH - scrollLeft}px, ${-RULER_HEIGHT - 40}px, 0px)`);
             /*
              * The playhead sits at content x = headerWidth + tick·pxPerTick and
              * the origin is shifted by -(headerWidth + scrollLeft), so its x
@@ -261,7 +266,8 @@ describe('the playhead line and its cap are written by one scroll-synchronous wr
             const lineX = Number.parseFloat(pane.style.left) + translation(origin)[0] + HEADER_WIDTH + translation(line)[0];
             // cap: the ruler viewport's left + its tick, counter-scrolled itself
             const capX = HEADER_WIDTH + translation(cap)[0];
-            expect(lineX - capX, `scrollLeft ${scrollLeft}`).toBe(0);
+            // A style is read back with six digits: a hundredth of a pixel past 1,000.
+            expect(Math.abs(lineX - capX), `scrollLeft ${scrollLeft}`).toBeLessThan(0.011);
         }
     });
 });

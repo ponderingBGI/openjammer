@@ -4,6 +4,7 @@ import { CORE_KIND_KEY } from '../core/nodeKeys';
 import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import type { GraphNode } from '../engine/types';
+import { newTints } from '../components/Arrangement/trackTint';
 import { emptySong } from './emptySong';
 import type { Arrangement, ArrangementTrack } from './types';
 import type { Verb } from './verbs';
@@ -96,4 +97,25 @@ export function laneTrack(on: string | OpenLane | undefined, mintId: (prefix: st
     if (typeof on === 'string') return { song, trackId: on, verbs: [] };
     const track: ArrangementTrack = { id: mintId('track'), name: on.name, ref: on.instrument, ...(on.also.length ? { also: on.also } : {}), clips: [] };
     return { song: { ...song, tracks: [...song.tracks, track] }, trackId: track.id!, verbs: [{ kind: 'addTrack', index: song.tracks.length, track }] };
+}
+
+/** Whether sounds are at home on a track: it has some, or it is one that plays no instrument. */
+export function holdsSound(song: Pick<Arrangement, 'sources'>, track: ArrangementTrack): boolean {
+    const kinds = track.clips.map((clip) => song.sources?.[clip.sourceId]?.kind);
+    return kinds.includes('audio') || (!kinds.includes('midi') && track.ref === track.id);
+}
+
+/** A new track for each of the sounds `names`, called that, under the track `under`, or under them all. */
+export function soundTracks(names: readonly string[], mintId: (prefix: string) => string, under?: string): { trackIds: string[]; verbs: Verb[] } {
+    const first = !useArrangementStore.getState().arrangement?.tracks.length && !openLanes().length;
+    const { tracks } = beginSong();
+    const below = tracks.findIndex((track) => (track.id ?? track.ref) === under) + 1 || tracks.length;
+    const tints = newTints(tracks, names.length);
+    const made = names.map((name, at): { id: string; verb: Verb } => {
+        // With nothing to play on the canvas, the song begins with the sound's track and no empty one above it.
+        if (first && at === 0) return { id: tracks[0]!.id!, verb: { kind: 'setTrackName', trackId: tracks[0]!.id!, name } };
+        const id = mintId('track');
+        return { id, verb: { kind: 'addTrack', index: below + at - (first ? 1 : 0), track: { id, name, ref: id, color: tints[at], clips: [] } } };
+    });
+    return { trackIds: made.map(({ id }) => id), verbs: made.map(({ verb }) => verb) };
 }

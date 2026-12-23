@@ -45,6 +45,7 @@ import {
     type ServerLine,
 } from './protocol';
 import { parseRenderNews, type RenderNews } from './coreRenderNews';
+import type { PictureSource } from './corePictureFeed';
 import { parseJobNews, type JobNews } from './coreJobs';
 import {
     BLOB_PIECE,
@@ -136,6 +137,8 @@ export interface CoreSessionEvents {
     song: (op: CoreOp, line: string) => void;
     /** The song file was changed by something else and taken over (`song reloaded`): read it again. */
     songReloaded: () => void;
+    /** The song was read ({@link CoreSession.loadSong}). */
+    songRead: () => void;
     value: (ref: string, value: string) => void;
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
@@ -292,6 +295,8 @@ interface CoreSessionOptions {
     word: string;
     /** How to open a socket. Defaults to the global `WebSocket`. */
     socket?: SocketFactory;
+    /** Where the patch's pictures come from as they change, for an engine in this page. */
+    pictures?: PictureSource;
     /** Reconnect after the engine goes away (default true). */
     reconnect?: boolean;
     /** Longest wait between reconnect attempts, in ms (default 5000). */
@@ -364,7 +369,7 @@ export class CoreSession {
     private closedByUs = false;
     private everLive = false;
     private readonly listeners: Listeners = {
-        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), value: new Set(),
+        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
@@ -415,7 +420,11 @@ export class CoreSession {
     /** {@link toldOf} for every kind as it was when the kinds held now were heard. */
     private kindsHeard: { at: Map<string, { total: number; own: number }>; all: number; kindsAll: number } | null = null;
 
+    /** Where the patch's pictures come from as they change, for an engine in this page. */
+    readonly pictures?: PictureSource;
+
     constructor(options: CoreSessionOptions) {
+        this.pictures = options.pictures;
         this.url = options.url;
         this.word = options.word;
         this.reconnect = options.reconnect ?? true;
@@ -1115,6 +1124,7 @@ export class CoreSession {
             read = docFromLines(heard.lines.filter((l) => l.head === 'at').map((l) => l.rest));
             this.song = read;
             this.songCurrent = true;
+            this.emit('songRead');
         });
         return answer.ok ? read : null;
     }

@@ -11,6 +11,8 @@ import { RulerStack } from './RulerStack';
 import { rulerHeight } from './rulerHeight';
 import { HandMarks } from './HandMarks';
 import { GridLayer } from './GridLayer';
+import { useSoundDrop } from './useSoundDrop';
+import { SoundGhosts } from './SoundGhosts';
 import { TrackLaneView } from './TrackLaneView';
 import { PlayheadLayer } from './PlayheadLayer';
 import { useTimelineView } from './useTimelineView';
@@ -34,9 +36,11 @@ import { DragGhostLayer } from './DragGhost';
 import { MixerDrawer } from './MixerDrawer';
 import { AUTOMATION_LANE_HEIGHT } from './AutomationLaneView';
 import { chosenSpans } from '../PianoRoll/actions';
+import { boxBetween, type Box } from '../PianoRoll/geometry';
 import { copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, loopFromSelection, muteSelection, paste, splitSelectedRange, splitSelectionAt } from '../../song/editingActions';
 import { virtualizationWindow } from './geometry';
-import { abortOwnedPointerGestures, ownPointerGesture } from './pointerGestureLifetime';
+import { abortOwnedPointerGestures, ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
+import { scrollAtEdge } from './edgeScroll';
 
 function parseMusicalDuration(value: string, ticksPerBeat: number, ticksPerBar: number): number | null {
     const match = value.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*(bars?|beats?)?$/);
@@ -82,7 +86,8 @@ function leaveWithNothingChosen(): boolean {
 }
 
 export function ArrangementSurface({ active, visible = active, songNodeId }: { active: boolean; visible?: boolean; songNodeId: string | null }) {
-    const song = useArrangementStore((state) => state.arrangement);
+    /** A song that has no track, as one all of them were taken out of, is the empty timeline again. */
+    const song = useArrangementStore((state) => (state.arrangement?.tracks.length ? state.arrangement : null));
     /*
      * Before there is a song the timeline is already the one it will be: the
      * same ruler, the same grid, and the first track under the name of the
@@ -128,16 +133,16 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const { clipIds, noteIds } = viewport.selection;
     // What an edit or an undo leaves chosen is seen, unless the view is on its way with the music.
     useEffect(() => {
-        if (!(useArrangementStore.getState().isPlaying && useEditingContextStore.getState().followPlayhead)) live.current.bringIntoSight(chosenSpans());
+        const { followPlayhead, selectionHistoryBySurface: { arrangement: { depth } } } = useEditingContextStore.getState();
+        // While a frame is being drawn the view is the hand's.
+        if (!depth && !(useArrangementStore.getState().isPlaying && followPlayhead)) live.current.bringIntoSight(chosenSpans());
     }, [clipIds, noteIds]);
-    const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number; mode: 'object' | 'range' } | null>(null);
+    const [marquee, setMarquee] = useState<Box | null>(null);
     const [timePrompt, setTimePrompt] = useState<'insert' | 'delete' | null>(null);
     const [timeAmount, setTimeAmount] = useState('1 bar');
     const [timeScope, setTimeScope] = useState<'selected-tracks' | 'all'>('selected-tracks');
     const [timeError, setTimeError] = useState('');
-    const marqueeStart = useRef<{ x: number; y: number; clientX: number; clientY: number; pointerId: number; add: boolean; toggle: boolean; mode: 'object' | 'range'; tick: number; trackId: string; cleanup: () => void; element: HTMLElement } | null>(null);
-    const drawStart = useRef<{ pointerId: number; trackId: string; startTick: number; cleanup: () => void; element: HTMLElement } | null>(null);
-    const [drawGhost, setDrawGhost] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+    const [drawGhost, setDrawGhost] = useState<Box | null>(null);
     // From the canvas too: the hands are on the notes.
     useBindingSet(useMemo(() => ({
         id: 'timeline-ink',
@@ -246,7 +251,16 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     );
     const pinnedTrackIndices = dragActive ? arrangement.tracks.map((track, index) => track.clips.some((clip) => clip.id && activeClipDragIds.includes(clip.id)) ? index : -1).filter((index) => index >= 0) : [];
     const { offsets, visibleStartTick, visibleEndTick } = virtual;
-    const lanesEnd = offsets.at(-1)! + more.length * LANE_HEIGHT;
+    const { timeRange } = viewport.selection;
+    /** The lanes the chosen time is in, first and last of each stretch of them. */
+    const rangeLanes = trackIds.reduce<[number, number][]>((runs, id, at) => {
+        if (!timeRange?.trackIds.includes(id)) return runs;
+        const run = runs.at(-1);
+        if (run?.[1] === at - 1) run[1] = at; else runs.push([at, at]);
+        return runs;
+    }, []);
+    const sounds = useSoundDrop({ arrangement, offsets, pxPerTick: viewport.pxPerTick, headerWidth, ruler });
+    const lanesEnd = sounds.topOf(trackIds.length) + more.length * LANE_HEIGHT;
     // Lines through time run to the bottom of the dock, past the last track.
     const lineHeight = Math.max(lanesEnd, view.top + fieldHeight);
     const hasClips = arrangement.tracks.some((track) => track.clips.length > 0);
@@ -254,13 +268,14 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const lastLane = pinnedTrackIndices.length ? Math.max(virtual.lastLane, ...pinnedTrackIndices.map((index) => index + 1)) : virtual.lastLane;
 
     return (
-        <div ref={follow} className="arrangement-surface song-interior" data-surface-root="arrangement" data-keymap-surface="arrangement" data-song-node={songNodeId ?? 'song'} data-tool={viewport.tool} tabIndex={-1} role="region" aria-label="Arrangement" {...rightButton} hidden={!visible} inert={!active ? true : undefined} aria-hidden={!active} style={{ '--arrangement-header-width': `${headerWidth}px`, '--arrangement-ruler-height': `${ruler}px`, '--arrangement-field-width': `${field}px` } as CSSProperties}>
+        <div ref={follow} className="arrangement-surface song-interior" data-surface-root="arrangement" data-keymap-surface="arrangement" data-song-node={songNodeId ?? 'song'} data-tool={viewport.tool} data-several={viewport.selection.clipIds.length > 1 || undefined} tabIndex={-1} role="region" aria-label="Arrangement" {...rightButton} hidden={!visible} inert={!active ? true : undefined} aria-hidden={!active} style={{ '--arrangement-header-width': `${headerWidth}px`, '--arrangement-ruler-height': `${ruler}px`, '--arrangement-field-width': `${field}px` } as CSSProperties}>
             <TimelineNotices />
             <div className="arrangement-header-resize" role="separator" aria-orientation="vertical" aria-label="Resize track headers" tabIndex={0} style={{ left: headerWidth }} onPointerDown={(event) => { if (event.button !== 0) return; const startX = event.clientX; const before = headerWidth; const cleanup = ownPointerGesture(event.pointerId, { move(move) { useTrackLaneViewStore.getState().setHeaderWidth(before + move.clientX - startX); }, commit() { cleanup(); }, abort() { useTrackLaneViewStore.getState().setHeaderWidth(before); cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }} />
             <div
                 className="arrangement-scroll"
                 ref={scrollRef}
                 onScroll={onScroll}
+                {...sounds.hands}
             >
                 <div
                     className="arrangement-timeline-content"
@@ -278,104 +293,84 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         // The lane's own ground, and nothing else: a clip and the notes in an open one have hands of their own.
                         if (event.button !== 0 || !(event.target as HTMLElement).closest('.arrangement-lane') || (event.target as HTMLElement).closest('.arrangement-clip, .piano-roll')) return;
                         if (inside) return useTrackLaneViewStore.getState().leaveClip();
-                        const rect = event.currentTarget.getBoundingClientRect();
+                        const paper = event.currentTarget;
+                        /** Where a hand is on the paper, however far it has gone along since the press. */
+                        const placeOf = (at: Pick<PointerEvent, 'clientX' | 'clientY'>) => {
+                            const box = paper.getBoundingClientRect();
+                            return { x: at.clientX - box.left, y: at.clientY - box.top };
+                        };
+                        const from = placeOf(event);
                         const lane = (event.target as HTMLElement).closest<HTMLElement>('.arrangement-lane')!;
-                        const laneRect = lane.getBoundingClientRect();
                         const trackId = lane.closest<HTMLElement>('[data-track-id]')?.dataset.trackId ?? '';
                         const context = useEditingContextStore.getState();
                         const step = gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, viewport.pxPerTick);
                         const anchors = arrangement.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.startTick, clip.startTick + clip.lengthTick])).concat((arrangement.locations ?? []).flatMap((location) => [location.startTick, ...(location.endTick == null ? [] : [location.endTick])]));
                         /** Where a stretch ends: snapped, but where the hand is when snapping would shut it on its own start. */
-                        const tickAt = (clientX: number, start?: number) => {
-                            const rawTick = Math.max(0, (clientX - rect.left - headerWidth) / viewport.pxPerTick);
+                        const tickAt = (x: number, start?: number) => {
+                            const rawTick = Math.max(0, (x - headerWidth) / viewport.pxPerTick);
                             const result = snapTimeline({ rawTick, gridUnitTicks: step, anchorTicks: anchors, pxPerTick: viewport.pxPerTick, mode: context.snapMode, target: context.snapTarget });
                             const shut = result.tick === start;
                             context.setSnapIndicatorTick(shut ? null : result.indicatorTick);
                             return shut ? Math.round(rawTick) : result.tick;
                         };
-                        const tick = tickAt(event.clientX);
+                        const tick = tickAt(from.x);
+                        /** One drag from here: `show` what it makes so far, and `end` it, kept or not. */
+                        const drag = (show: (at: { x: number; y: number }) => void, end: (kept: boolean) => void) => {
+                            const finish = (kept: boolean) => { release(); context.setSnapIndicatorTick(null); end(kept); };
+                            const release = ownPointerGesture(event.pointerId, {
+                                move: (native) => show(placeOf(native)),
+                                commit: (native) => { show(placeOf(native)); finish(true); },
+                                abort: () => finish(false),
+                            }, 'arrangement', scrollAtEdge(event, 'xy'));
+                            try { paper.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
+                        };
                         if (context.viewports.arrangement.tool === 'draw') {
                             if (event.detail > 1) return;
-                            const pointerId = event.pointerId;
-                            const element = event.currentTarget;
-                            const move = (nativeEvent: PointerEvent) => {
-                                const start = drawStart.current;
-                                if (!start) return;
-                                const endTick = tickAt(nativeEvent.clientX, start.startTick);
-                                setDrawGhost({ x: headerWidth + Math.min(start.startTick, endTick) * viewport.pxPerTick, y: laneRect.top - rect.top, width: Math.max(2, Math.abs(endTick - start.startTick) * viewport.pxPerTick), height: laneRect.height });
+                            const { top, height } = lane.getBoundingClientRect();
+                            const y = top - paper.getBoundingClientRect().top;
+                            let [startTick, lengthTick] = [tick, tb.ticksPerBar];
+                            const show = (x: number) => {
+                                const dragged = Math.abs(x - from.x) >= POINTER_DRAG_THRESHOLD_PX;
+                                const endTick = dragged ? tickAt(x, tick) : tick + tb.ticksPerBar;
+                                [startTick, lengthTick] = [Math.min(tick, endTick), Math.max(1, Math.abs(endTick - tick))];
+                                setDrawGhost({ x: headerWidth + startTick * viewport.pxPerTick, y, width: Math.max(2, lengthTick * viewport.pxPerTick), height });
                             };
-                            const finish = (nativeEvent: PointerEvent, commit: boolean) => {
-                                const start = drawStart.current;
-                                if (!start) return;
-                                const endTick = tickAt(nativeEvent.clientX, start.startTick);
-                                const dragged = Math.abs(nativeEvent.clientX - event.clientX) >= 4;
-                                start.cleanup();
-                                drawStart.current = null;
+                            show(from.x);
+                            drag(({ x }) => show(x), (kept) => {
                                 setDrawGhost(null);
-                                context.setSnapIndicatorTick(null);
-                                if (!commit) return;
-                                const startTick = dragged ? Math.min(start.startTick, endTick) : start.startTick;
-                                const lengthTick = dragged ? Math.max(1, Math.abs(endTick - start.startTick)) : tb.ticksPerBar;
-                                const result = createClip(useArrangementStore.getState().arrangement!, start.trackId, startTick, lengthTick, useArrangementStore.getState().mintId);
+                                if (!kept) return;
+                                const result = createClip(useArrangementStore.getState().arrangement!, trackId, startTick, lengthTick, useArrangementStore.getState().mintId);
                                 useArrangementStore.getState().apply(result.verbs);
                                 context.setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
-                            };
-                            drawStart.current = { pointerId, trackId, startTick: tick, element, cleanup: () => undefined };
-                            drawStart.current.cleanup = ownPointerGesture(pointerId, { move, commit: (nativeEvent) => finish(nativeEvent, true), abort: (nativeEvent) => finish(nativeEvent ?? new PointerEvent('pointercancel', { pointerId }), false) }, 'arrangement');
-                            setDrawGhost({ x: headerWidth + tick * viewport.pxPerTick, y: laneRect.top - rect.top, width: Math.max(2, tb.ticksPerBar * viewport.pxPerTick), height: laneRect.height });
-                            try { element.setPointerCapture(pointerId); } catch { /* Window listeners own completion. */ }
+                            });
                             return;
                         }
-                        const mode = event.altKey ? 'object' : 'range';
-                        const exactExtend = event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
-                        const exactToggle = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey;
+                        const primary = event.ctrlKey || event.metaKey;
+                        const extend = event.shiftKey && !primary && !event.altKey;
+                        const { timeRange: before, clipIds: had } = context.viewports.arrangement.selection;
+                        const lanesIn = (box: { y: number; height: number }) => trackIds.filter((_, at) => ruler + offsets[at]! < box.y + box.height + 1 && ruler + offsets[at + 1]! > box.y - 1);
                         context.beginSelectionOp('arrangement');
-                        const pointerId = event.pointerId;
-                        const element = event.currentTarget;
-                        const move = (nativeEvent: PointerEvent) => {
-                            const start = marqueeStart.current;
-                            if (!start) return;
-                            const dx = nativeEvent.clientX - start.clientX;
-                            const dy = nativeEvent.clientY - start.clientY;
-                            if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
-                            if (start.mode === 'range') tickAt(nativeEvent.clientX, start.tick);
-                            setMarquee({ x: Math.min(start.x, start.x + dx), y: Math.min(start.y, start.y + dy), width: Math.abs(dx), height: Math.abs(dy), mode: start.mode });
-                        };
-                        const finish = (nativeEvent: PointerEvent, commit: boolean) => {
-                            const start = marqueeStart.current;
-                            if (!start) return;
-                            const dx = nativeEvent.clientX - start.clientX;
-                            const dy = nativeEvent.clientY - start.clientY;
-                            if (commit && start.mode === 'range') {
-                            const endTick = Math.hypot(dx, dy) < 4 ? start.tick : tickAt(nativeEvent.clientX, start.tick);
-                            const top = Math.min(start.clientY, nativeEvent.clientY);
-                            const bottom = Math.max(start.clientY, nativeEvent.clientY);
-                            const crossed = [...element.querySelectorAll<HTMLElement>('[data-track-id]')].filter((item) => { const itemRect = item.getBoundingClientRect(); return itemRect.top < bottom + 1 && itemRect.bottom > top - 1; }).map((item) => item.dataset.trackId!).filter(Boolean);
-                            const trackIds = crossed.length ? [...new Set(crossed)] : [start.trackId];
-                            const previous = context.viewports.arrangement.selection.timeRange;
-                            const fromTick = start.add && previous ? Math.min(previous.fromTick, start.tick, endTick) : Math.min(start.tick, endTick);
-                            const toTick = start.add && previous ? Math.max(previous.toTick, start.tick, endTick) : Math.max(start.tick, endTick);
-                            if (toTick > fromTick) context.setSelection('arrangement', { timeRange: { fromTick, toTick, trackIds: start.add && previous ? [...new Set([...previous.trackIds, ...trackIds])] : trackIds } });
-                            else if (!start.add) context.clearSelection('arrangement');
-                            } else if (commit && start.mode === 'object' && Math.hypot(dx, dy) >= 4) {
-                            const left = Math.min(start.clientX, nativeEvent.clientX);
-                            const top = Math.min(start.clientY, nativeEvent.clientY);
-                            const right = Math.max(start.clientX, nativeEvent.clientX);
-                            const bottom = Math.max(start.clientY, nativeEvent.clientY);
-                            const hits = [...element.querySelectorAll<HTMLElement>('[data-clip-id]')].filter((item) => { const itemRect = item.getBoundingClientRect(); return itemRect.left < right && itemRect.right > left && itemRect.top < bottom && itemRect.bottom > top; }).map((item) => item.dataset.clipId!);
-                            const current = context.viewports.arrangement.selection.clipIds;
-                            const clipIds = start.toggle ? [...new Set([...current.filter((id) => !hits.includes(id)), ...hits.filter((id) => !current.includes(id))])] : start.add ? [...new Set([...current, ...hits])] : hits;
-                            context.setSelection('arrangement', { clipIds });
-                            } else if (commit && !start.add) context.clearSelection('arrangement');
-                        start.cleanup();
-                        marqueeStart.current = null;
-                        setMarquee(null);
-                            context.setSnapIndicatorTick(null);
-                            if (commit) context.commitSelectionOp('arrangement'); else context.abortSelectionOp('arrangement');
-                        };
-                        marqueeStart.current = { x: event.clientX - rect.left, y: event.clientY - rect.top, clientX: event.clientX, clientY: event.clientY, pointerId, add: exactExtend, toggle: exactToggle, mode, tick, trackId, cleanup: () => undefined, element };
-                        marqueeStart.current.cleanup = ownPointerGesture(pointerId, { move, commit: (nativeEvent) => finish(nativeEvent, true), abort: (nativeEvent) => finish(nativeEvent ?? new PointerEvent('pointercancel', { pointerId }), false) }, 'arrangement');
-                        try { element.setPointerCapture(pointerId); } catch { /* Window listeners own completion. */ }
+                        drag((at) => {
+                            const box = boxBetween(from, at);
+                            const dragged = Math.hypot(box.width, box.height) >= POINTER_DRAG_THRESHOLD_PX;
+                            if (!dragged && !extend) return context.clearSelection('arrangement');
+                            const lanes = lanesIn(box);
+                            if (event.altKey) {
+                                // With Alt, the clips under a frame.
+                                setMarquee(box);
+                                const [fromTick, toTick] = [box.x, box.x + box.width].map((x) => (x - headerWidth) / viewport.pxPerTick) as [number, number];
+                                const clips = arrangement.tracks.filter((track) => lanes.includes(track.id ?? track.ref)).flatMap((track) => track.clips);
+                                const under = clips.filter((clip) => clip.startTick < toTick && clip.startTick + clip.lengthTick > fromTick).map((clip) => clip.id!);
+                                return context.setSelection('arrangement', { clipIds: [...new Set([...(event.shiftKey ? had : []), ...under])] });
+                            }
+                            // Without, a stretch of time in the lanes it crosses.
+                            const ends = [tick, dragged ? tickAt(at.x, tick) : tick, ...(extend && before ? [before.fromTick, before.toTick] : [])];
+                            const [fromTick, toTick] = [Math.min(...ends), Math.max(...ends)];
+                            if (toTick > fromTick) context.setSelection('arrangement', { timeRange: { fromTick, toTick, trackIds: [...new Set([...(extend && before ? before.trackIds : []), ...lanes])] } });
+                        }, (kept) => {
+                            setMarquee(null);
+                            if (kept) context.commitSelectionOp('arrangement'); else context.abortSelectionOp('arrangement');
+                        });
                     }}
                 >
                     <RulerStack
@@ -394,9 +389,10 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                     <div className="arrangement-grid-anchor" style={{ transform: `translate3d(${view.left}px,${view.top}px,0)`, '--lanes-end': `${Math.max(0, lanesEnd - view.top)}px` } as CSSProperties}>
                         <GridLayer width={field} height={fieldHeight} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} sections={sections} />
                     </div>
-                    <div className="arrangement-lanes" role="list" aria-label="Tracks" style={{ paddingTop: offsets[firstLane], height: lanesEnd }}>
-                        {arrangement.tracks.slice(firstLane, lastLane).map((track, offset) => <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={firstLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} blank={isBlank} lane={isBlank ? open[0] : undefined} keys={kept[firstLane + offset]} />)}
+                    <div className={`arrangement-lanes${sounds.parting ? ' is-parting' : ''}`} role="list" aria-label="Tracks" style={{ paddingTop: sounds.topOf(firstLane), height: lanesEnd }}>
+                        {arrangement.tracks.slice(firstLane, lastLane).map((track, offset) => <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={firstLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} blank={isBlank} lane={isBlank ? open[0] : undefined} keys={kept[firstLane + offset]} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[firstLane + offset + 1]} />)}
                         {more.map((lane, at) => <TrackLaneView key={lane.instrument} track={{ id: `lane:${lane.instrument}`, name: lane.name, ref: lane.instrument, clips: [] }} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={LANE_HEIGHT} openHeight={openHeight} blank lane={lane} keys={lane.keys} />)}
+                        <SoundGhosts ghosts={sounds.ghosts} pxPerTick={viewport.pxPerTick} barWidth={tb.ticksPerBar * viewport.pxPerTick} />
                     </div>
                 </div>
             </div>
@@ -410,14 +406,13 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             <div className="arrangement-field-overlay" data-field-overlay style={{ left: headerWidth, width: field, height: fieldHeight }}>
                 <div className="arrangement-field-overlay__origin" ref={originRef}>
                     {loop?.endTick != null && <div className={`arrangement-loop-wash${loopEnabled ? ' is-on' : ''}`} aria-hidden="true" style={{ left: headerWidth + loop.startTick * viewport.pxPerTick, width: (loop.endTick - loop.startTick) * viewport.pxPerTick, height: lineHeight }} />}
-                    {viewport.selection.timeRange && <div className="arrangement-range-selection" aria-label={`Time selection ${Math.round(viewport.selection.timeRange.fromTick)} to ${Math.round(viewport.selection.timeRange.toTick)}`} style={{ left: headerWidth + viewport.selection.timeRange.fromTick * viewport.pxPerTick, width: (viewport.selection.timeRange.toTick - viewport.selection.timeRange.fromTick) * viewport.pxPerTick, height: offsets.at(-1) }}>
+                    {timeRange && rangeLanes.map(([first, last], at) => <div key={first} className="arrangement-range-selection" aria-label={at === 0 ? `Time selection ${Math.round(timeRange.fromTick)} to ${Math.round(timeRange.toTick)}` : undefined} style={{ left: headerWidth + timeRange.fromTick * viewport.pxPerTick, width: (timeRange.toTick - timeRange.fromTick) * viewport.pxPerTick, marginTop: offsets[first], height: offsets[last + 1]! - offsets[first]! }}>
                         {/* A range names itself at both edges, so it is legible without measuring. */}
-                        <span>{formatBarBeat(tb, viewport.selection.timeRange.fromTick)}</span>
-                        <span>{formatBarBeat(tb, viewport.selection.timeRange.toTick)}</span>
-                    </div>}
+                        {at === 0 && <><span>{formatBarBeat(tb, timeRange.fromTick)}</span><span>{formatBarBeat(tb, timeRange.toTick)}</span></>}
+                    </div>)}
                     {snapIndicatorTick !== null && <div className="arrangement-snap-indicator" aria-hidden="true" style={{ transform: `translate3d(${headerWidth + snapIndicatorTick * viewport.pxPerTick}px,0,0)`, height: lineHeight }} />}
                     <PlayheadLayer pxPerTick={viewport.pxPerTick} scrollRef={scrollRef} height={lineHeight} within={entered ? { from: entered.startTick, to: entered.startTick + entered.lengthTick } : undefined} />
-                    {marquee && <div className={`arrangement-marquee${marquee.mode === 'range' ? ' is-range' : ''}`} aria-hidden="true" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
+                    {marquee && <div className="arrangement-marquee" aria-hidden="true" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
                     {drawGhost && <div className="arrangement-clip arrangement-clip--draw" data-draw-ghost aria-hidden="true" style={{ left: drawGhost.x, top: drawGhost.y, width: drawGhost.width, height: drawGhost.height }} />}
                 </div>
                 <div className="arrangement-field-overlay__surface">

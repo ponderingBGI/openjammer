@@ -81,6 +81,8 @@ export interface Action {
     group: string;
     /** Extra terms that should match the action but aren't shown as the title. */
     keywords?: string[];
+    /** Other names people have for it: said, they mean it as its title does. */
+    aka?: readonly string[];
     /** Stable key for frecency learning (defaults to `id` on normalisation). */
     frecencyKey?: string;
     /** Target kinds this action applies to (must intersect the context's). */
