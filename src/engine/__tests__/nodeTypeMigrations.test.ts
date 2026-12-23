@@ -86,6 +86,16 @@ describe('migrateLegacyInstrumentNode', () => {
         expect(migrated.data).toEqual({ instrumentId: 'gm-alto-sax' });
     });
 
+    it('gives a node that says no pitch the one its type had', () => {
+        const pitch = (type: string) => migrateLegacyInstrumentNode<{ type: string; data?: Record<string, unknown> }>({ type }).data!.offsets;
+        expect(pitch('cello')).toEqual({ 'input-1': -12 });
+        expect(pitch('electricCello')).toEqual({ 'input-1': -12 });
+        expect(pitch('violin')).toEqual({ 'input-1': 12 });
+        // These were not moved, and neither is `instrument`.
+        expect(pitch('piano')).toBeUndefined();
+        expect(pitch('saxophone')).toBeUndefined();
+    });
+
     it('is idempotent and leaves every other node BY REFERENCE (a healthy doc allocates nothing)', () => {
         const once = migrateLegacyInstrumentNode({ type: 'piano', data: {} });
         const twice = migrateLegacyInstrumentNode(once);
