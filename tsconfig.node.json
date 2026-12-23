@@ -21,7 +21,8 @@
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true,
-    "noUncheckedSideEffectImports": true
+    "noUncheckedSideEffectImports": true,
+    "resolveJsonModule": true
   },
-  "include": ["src/vite-env.d.ts", "*.config.ts", "scripts", "e2e", "e2e-native"]
+  "include": ["src/vite-env.d.ts", "*.config.ts", "scripts", "packages/oj-door/src", "e2e", "e2e-native"]
 }

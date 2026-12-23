@@ -18,9 +18,9 @@
 
 import { useEffect, useMemo, type RefObject } from 'react';
 import { create } from 'zustand';
-import type { CoreSession } from './CoreSession';
+import type { CoreAnswer, CoreSession } from './CoreSession';
 import type { CoreGraphBinding } from './coreGraph';
-import { toggleCoreSound, useCoreLive } from './coreLiveStore';
+import { holdCoreSound, toggleCoreSound, useCoreLive } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
 import { useCoreValue } from './useCoreValue';
 import { PLAYABLE_KINDS } from './coreKeys';
@@ -222,22 +222,37 @@ export function toggleCoreTransport(session: CoreSession | null): void {
         toggleCoreSound(session);
         return;
     }
-    const node = view.node;
     const play = !transportRolling(view);
     const song = songTransportDriven() ? useArrangementStore.getState() : null;
     if (play && song && stopReturnsToOrigin(song)) {
         song.stop();
         return;
     }
-    if (!play && song?.arrangement) useArrangementStore.setState({ returnToOriginArmed: true });
-    if (play && useCoreLive.getState().audio?.muted) toggleCoreSound(session);
-    const request = ++askedFor;
-    useCoreTransport.setState({ asked: play });
-    void session.transport(play ? 'play' : 'pause', node).then((answer) => {
-        if (request !== askedFor) return;
-        answeredFor = request;
-        if (!answer.ok && useCoreTransport.getState().node === node) useCoreTransport.setState({ asked: null });
-    });
+    void rollCoreTransport(session, play);
+}
+
+/**
+ * Play, or pause where it is: the state that is asked for, whatever it is
+ * now, so asking twice changes nothing. Without a transport it is the sound
+ * that is given back or held. Resolves to the engine's answer.
+ */
+export async function rollCoreTransport(session: CoreSession, play: boolean): Promise<CoreAnswer> {
+    const view = useCoreTransport.getState();
+    const node = view.node;
+    if (!node) return holdCoreSound(session, !play);
+    const sound = play && useCoreLive.getState().audio?.muted ? holdCoreSound(session, false) : null;
+    if (transportRolling(view) !== play) {
+        if (!play && songTransportDriven() && useArrangementStore.getState().arrangement) useArrangementStore.setState({ returnToOriginArmed: true });
+        const request = ++askedFor;
+        useCoreTransport.setState({ asked: play });
+        const answer = await session.transport(play ? 'play' : 'pause', node);
+        if (request === askedFor) {
+            answeredFor = request;
+            if (!answer.ok && useCoreTransport.getState().node === node) useCoreTransport.setState({ asked: null });
+        }
+        if (!answer.ok) return answer;
+    }
+    return (await sound) ?? { ok: true, lines: [], reasons: [] };
 }
 
 /** Go back to the start, playing or not: the pill's return-to-start. */

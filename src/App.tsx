@@ -33,7 +33,7 @@ const ArrangementSurface = lazy(() =>
 const PianoRollSurfaceHost = lazy(() =>
     import('./components/PianoRoll/PianoRollSurfaceHost').then((m) => ({ default: m.PianoRollSurfaceHost })),
 );
-import { CommandBarHost } from './components/CommandBar/CommandBarHost';
+import { AskHost } from './components/Ask/AskHost';
 import { DevLogPanel } from './components/DevLog/DevLogPanel';
 import { IssueReporter } from './components/IssueReporter/IssueReporter';
 import { AudioHealthPanel } from './components/AudioHealth/AudioHealthPanel';
@@ -274,8 +274,8 @@ function App() {
         </Suspense>
       )}
 
-      {/* Command Bar (Ctrl/Cmd+K) - host stays eager; heavy palette UI loads on demand. */}
-      <CommandBarHost />
+      {/* Asking on the canvas (Ctrl/Cmd+K, or the pebble); what carries an ask out loads on demand. */}
+      <AskHost />
 
       {/* One export surface shared by transport, Ctrl/Cmd+Shift+E, palette, and agent. */}
       <ExportHost />

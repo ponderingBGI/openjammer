@@ -1681,13 +1681,8 @@ test.describe('W6-E2E extras — redesign behaviours (core)', () => {
         await openCorePaperSketch(page);
         await zoomIn(page, 4);
         const cursor = await historyLength(page);
-        await bridge<void>(page, 'setAgentScript', [
-            { kind: 'tool-call', id: 'mid-gesture', call: { name: 'edit_timeline', args: { verbs: [{ kind: 'setTempo', tempoBpm: 111 }] } } },
-            { kind: 'result', summary: 'Set the tempo.' },
-        ]);
-
         await dragClip(page, clips(page).first(), 60, 0, { hold: true, dwell: 100 });
-        await bridge<void>(page, 'sendAgent', 'Set the tempo to 111 while I am dragging.');
+        await bridge<string>(page, 'ask', { words: 'Set the tempo to 111.', calls: [{ name: 'edit_song', args: { verbs: [{ kind: 'setTempo', tempoBpm: 111 }] } }], says: 'The tempo is 111.' });
         await page.waitForTimeout(300);
         expect(((await snapshot(page)) as { tempoBpm: number }).tempoBpm, 'the agent edit waits for the hand').not.toBe(111);
         expect(await historyLength(page)).toBe(cursor);

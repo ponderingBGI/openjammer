@@ -6,7 +6,7 @@
 // whole scripts/oj/__tests__ suite — including an SSOT drift guard — was silently
 // uncollected, hiding real config drift until it was un-blinded.)
 //
-// `bun run test` collects src/**, packages/oj-ui/src/** and scripts/oj/__tests__.
+// `bun run test` collects src/**, packages/*/src/** and scripts/oj/__tests__.
 // A test anywhere else is flagged here so it can never silently rot.
 
 import { resolve } from 'node:path';
@@ -21,6 +21,7 @@ export const name = 'Every test file is collected by a CI runner (no born-dead t
 const COVERED_PREFIXES = [
   'src/', // `bun run test`
   'packages/oj-ui/src/', // `bun run test`
+  'packages/oj-door/src/', // `bun run test`
   'scripts/oj/__tests__/', // `bun run test`
   'e2e/', // playwright — `bun run test:e2e`
   'e2e-native/', // bun test — ci.yml, "App on the core" (tauri-driver)

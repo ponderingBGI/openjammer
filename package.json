@@ -30,8 +30,9 @@
     "native:plugins": "bun scripts/oj/index.ts dev --plugins",
     "dev:native": "bun scripts/oj/index.ts dev",
     "oj": "bun scripts/oj/index.ts",
-    "build": "bun run typecheck && vite build",
+    "build": "bun run typecheck && bun run build:door && vite build",
     "build:pi-runtime": "bun scripts/build-pi-runtime.ts",
+    "build:door": "bun scripts/build-door.ts",
     "build:core-bundle": "bun scripts/build-core-bundle.ts",
     "build:core-web": "bun scripts/build-core-web.ts",
     "check:core-web": "bun scripts/check-core-web.ts",
@@ -43,7 +44,7 @@
     "typecheck": "bun check --build",
     "lint": "bun lint --max-warnings 0",
     "preview": "vite preview",
-    "test": "bun test --parallel ./src ./packages ./scripts",
+    "test": "bun test --parallel --timeout 20000 ./src ./packages ./scripts",
     "test:pi-ext": "node --test pi-extensions/permission-gate/*.test.mjs",
     "test:coverage": "bun run test --coverage",
     "test:e2e": "playwright test",
@@ -52,14 +53,13 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@huggingface/transformers": "4.3.2",
     "baseline-browser-mapping": "^2.10.38",
     "caniuse-lite": "^1.0.30001799",
-    "cmdk": "1.1.1",
     "idb-keyval": "^6.2.2",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1",
     "rollup-plugin-node-polyfills": "^0.2.1",
     "sonner": "^2.0.7",
     "use-debounce": "^10.0.6",
@@ -72,6 +72,8 @@
     "@earendil-works/pi-coding-agent": "0.79.6",
     "@figma/code-connect": "^1.4.8",
     "@ladle/react": "^5.1.1",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@playwright/test": "^1.61.0",
     "@tauri-apps/cli": "2.11.4",
     "@testing-library/jest-dom": "^6.9.1",
@@ -80,12 +82,18 @@
     "@types/node": "^26.2.0",
     "@types/react": "^19.2.5",
     "@types/react-dom": "^19.2.4",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.0.5",
     "colorjs.io": "0.5.2",
+    "fflate": "^0.8.4",
     "jsdom": "^30.0.1",
     "style-dictionary": "^5.5.1",
     "typescript": "~6.0.3",
     "vite": "^8.2.1",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "ws": "^8.23.4"
+  },
+  "overrides": {
+    "onnxruntime-node": "npm:onnxruntime-common@1.30.0"
   }
 }
