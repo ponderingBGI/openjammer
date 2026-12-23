@@ -1,6 +1,7 @@
 /**
  * CoreAudioChip — the sound, only when something is wrong with it: an engine
- * without a sound card, or one that gave the card silence, with how often.
+ * without a sound card, a card that went away, or one that was given silence,
+ * with how often.
  * Pressing it opens Audio health, which says what to do about it. The card,
  * its rate and its latency are said there and in the hint, not up here, where
  * a long name would be cut off.
@@ -11,7 +12,7 @@
 
 import { Hint, StatusPill } from '@openjammer/oj-ui';
 import { useCoreLive } from '../../core/coreLiveStore';
-import { describeAudio } from '../../core/coreLive';
+import { describeAudio, describeLosses } from '../../core/coreLive';
 import './CoreAudioChip.css';
 
 const openHealth = () => window.dispatchEvent(new CustomEvent('openjammer:toggle-audio-health'));
@@ -19,7 +20,7 @@ const openHealth = () => window.dispatchEvent(new CustomEvent('openjammer:toggle
 export function CoreAudioChip() {
     const audio = useCoreLive((state) => state.audio);
     const known = useCoreLive((state) => state.audioKnown);
-    if (!known || audio?.underruns === 0) return null;
+    if (!known || (audio?.underruns === 0 && !audio.losses)) return null;
 
     const sentence = audio
         ? describeAudio(audio)
@@ -28,7 +29,7 @@ export function CoreAudioChip() {
         <Hint hint={sentence}>
             <button type="button" className="oj-core-audio" aria-label={sentence} data-testid="core-audio" onClick={openHealth}>
                 <StatusPill status={audio ? 'warn' : 'idle'}>
-                    {audio ? `${audio.underruns} dropout${audio.underruns === 1 ? '' : 's'}` : 'No sound card'}
+                    {audio?.losses ? describeLosses(audio.losses).short : audio ? `${audio.underruns} dropout${audio.underruns === 1 ? '' : 's'}` : 'No sound card'}
                 </StatusPill>
             </button>
         </Hint>

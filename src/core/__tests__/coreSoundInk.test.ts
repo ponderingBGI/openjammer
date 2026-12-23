@@ -133,8 +133,8 @@ describe('what a microphone hears', () => {
         const [phrase] = useInk.getState().phrases;
         const lane = { keys: 'mic', instrument: 'mic', also: [], name: 'Mic' };
         // A second press while it is on its way does nothing.
-        keepPhrase(phrase!, lane);
-        keepPhrase(useInk.getState().phrases[0]!, lane);
+        void keepPhrase(phrase!, lane);
+        void keepPhrase(useInk.getState().phrases[0]!, lane);
         await vi.waitFor(() => expect(useInk.getState().phrases[0]).toMatchObject({ kept: true, keeping: false }));
         expect(files.map((file) => file.name)).toEqual(['Mic.wav']);
         const { tracks } = useArrangementStore.getState().arrangement!;

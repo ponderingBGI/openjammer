@@ -75,7 +75,7 @@ export const HINTS = {
     pluginLatency: { hint: 'Latency aligned', explain: 'The engine delays the paths beside it to match.' },
     pluginUnconfined: { hint: 'Unconfined', explain: 'This plugin’s host runs without confinement.' },
     recorderSaved: { hint: 'Saved to project', explain: 'Kept beside the patch, and in the library.' },
-    clipGain: { hint: 'Gain', explain: 'Drag up or down; Shift for fine steps; double-click for 0 dB.' },
+    clipGain: { hint: 'How loud', explain: 'Drag the line up or down; Shift for fine steps; double-click for 0 dB.' },
     clipFade: { hint: 'Fade', explain: 'Drag along the clip; double-click for the next curve.' },
     samplerRoot: { hint: 'Root note', explain: 'The key that plays the sample at its own pitch. Scroll a semitone, click to type a MIDI number; -1 leaves it to the file.' },
     samplerClip: { hint: 'Drag to copy', explain: 'Drag onto the canvas, a track or another sampler. Drop another file here to replace it.' },

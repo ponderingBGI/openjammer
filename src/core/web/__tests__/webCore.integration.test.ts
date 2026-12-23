@@ -142,9 +142,71 @@ describe.skipIf(skip)('the engine in a page', () => {
     it('holds what is too loud below full scale, as a sound card does', async () => {
         const { engine, session } = await start();
         expect(await session.edit(['set osc.level 1', 'node loud audio.gain gain=4', 'wire osc.audio -> loud.audio', 'unwire out.audio', 'wire loud.audio -> out.audio'])).toMatchObject({ ok: true });
+        await session.request('here');
         const loud = loudest(engine, 400);
         expect(loud).toBeGreaterThan(0.9);
         expect(loud).toBeLessThanOrEqual(1);
+    });
+
+    it('has a new transport running at the `go`, so a loop asked for next is taken', async () => {
+        const { session } = await start();
+        expect((await session.request('transport transport loop 0 4')).ok).toBe(false);
+        // Nothing is played in between, as when both come in one turn of the audio thread.
+        const made = session.edit(['node transport ctl.transport', 'layout node transport place x=0 y=0']);
+        const looped = made.then(() => session.request('transport transport loop 0 4'));
+        expect(await looped).toMatchObject({ ok: true });
+    });
+
+    it('goes silent without a click when the last speaker is taken away, and none comes with it when it is back', async () => {
+        const { engine, session } = await start();
+        const played = () => {
+            const { samples, channels } = engine.block(BLOCK)!;
+            return Array.from({ length: BLOCK }, (_, at) => (channels ? samples[at * channels]! : 0));
+        };
+        const sound = Array.from({ length: 100 }, played).flat();
+        const step = (of: number[]) => Math.max(...of.slice(1).map((s, at) => Math.abs(s - of[at]!)));
+        const plain = step(sound);
+        // Taken out where the wave is high.
+        while (Math.abs(sound.at(-1)!) < 0.1) sound.push(...played());
+        const { undo } = await session.edit(['del out']);
+        const first = engine.block(BLOCK)!;
+        expect(first.channels).toBe(1);
+        const gone = [sound.at(-1)!, ...first.samples, ...Array.from({ length: 40 }, played).flat()];
+        expect(step(gone)).toBeLessThan(plain * 2);
+        expect(gone.slice(-BLOCK)).toEqual(Array(BLOCK).fill(0));
+        await session.edit(undo);
+        const back = played();
+        expect(Math.abs(back[0]!)).toBeLessThan(0.02);
+    });
+
+    it('plays on as before until every line of an edit is in, and does not wait for good', async () => {
+        const { engine, hub, session } = await start();
+        for (const word of ['hold', 'unwire out.audio']) await session.request(word);
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        await session.request('wire osc.audio -> out.audio');
+        await session.request('go');
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        // One who never says `go` holds it for five seconds.
+        for (const word of ['hold', 'unwire out.audio']) await session.request(word);
+        hub.tick(4 * RATE, RATE);
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        hub.tick(RATE, RATE);
+        loudest(engine, 100);
+        expect(loudest(engine, 20)).toBe(0);
+        // What they change after that is there at their late `go`, for what is asked next.
+        await session.request('node late ctl.transport');
+        await session.request('go');
+        expect(await session.request('transport late loop 0 4')).toMatchObject({ ok: true });
+        // Nor does one who left.
+        await session.request('wire osc.audio -> out.audio');
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        await session.request('hold');
+        await session.request('unwire out.audio');
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        session.close();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        loudest(engine, 100);
+        expect(loudest(engine, 20)).toBe(0);
     });
 
     it('refuses an edit that would break the patch, and keeps playing', async () => {

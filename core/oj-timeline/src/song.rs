@@ -260,6 +260,9 @@ pub struct Note {
     pub key: u8,
     /// How hard, from just above 0 to 1.
     pub velocity: f32,
+    /// The gain of the clip it is in, from 0 to 4: what the track is
+    /// played at from here until a note of another clip begins.
+    pub gain: f32,
 }
 
 /// The shape of a clip's fade, by the names the old timeline gave them.
@@ -782,6 +785,7 @@ impl Song {
             let len = number(clip, "len", 3840.0);
             let at = number(clip, "at", 0.0);
             let start = number(clip, "start", 0.0);
+            let gain = number(clip, "gain", 1.0).clamp(0.0, 4.0) as f32;
             // Where clips of a higher layer on the same track lie: this one
             // is not heard there.
             let over: Vec<(f64, f64)> = clips
@@ -810,7 +814,7 @@ impl Song {
                             start: start.max(0.0),
                             from: at / ppq,
                             end: (at + len) / ppq,
-                            gain: number(clip, "gain", 1.0).clamp(0.0, 4.0) as f32,
+                            gain,
                             fade_in: fade("fade_in", "fade_in_curve"),
                             fade_out: fade("fade_out", "fade_out_curve"),
                             sound,
@@ -850,6 +854,7 @@ impl Song {
                         off: off / ppq,
                         key: number(note, "key", 60.0).round().clamp(0.0, 127.0) as u8,
                         velocity: (vel / 127.0) as f32,
+                        gain,
                     });
                 }
             }

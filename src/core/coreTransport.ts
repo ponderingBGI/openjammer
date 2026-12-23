@@ -30,7 +30,8 @@ import { TRANSPORT_KIND } from './backstage';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
-import { beginSong, openLanes } from '../song/beginSong';
+import { openLanes } from '../song/beginSong';
+import { playSong, showsInk } from '../song/playInk';
 
 export { TRANSPORT_KIND };
 
@@ -237,28 +238,28 @@ export function attachCoreTransport(session: CoreSession): () => void {
 
 /**
  * The transport's one gesture: the play button, and Space wherever the hands
- * are. With a song it plays from where the playhead was put, or stops and goes
- * back there. In a patch with a transport and something to play by hand it
- * begins a song on that transport, so that the playhead moves and what is
- * played over it lands in time; with nothing to play it plays the transport,
- * or pauses it where it is. With neither, a patch that sounds by itself is
- * held or given back, and an empty timeline starts to roll. The first play of
- * an engine started muted gives the card the patch too.
+ * are. With a song, or something played for one, it plays from where the
+ * playhead was put, or stops and goes back there. In a patch with a transport
+ * and something to play by hand it begins a song on that transport, so that
+ * the playhead moves and what is played over it lands in time; with nothing
+ * to play it plays the transport, or pauses it where it is. With neither, a
+ * patch that sounds by itself is held or given back, and an empty timeline
+ * starts to roll. The first play of an engine started muted gives the card
+ * the patch too.
  */
 export function toggleCoreTransport(session: CoreSession | null): void {
     const view = useCoreTransport.getState();
     const song = useArrangementStore.getState();
     const muted = useCoreLive.getState().audio?.muted;
-    if (songTransportDriven() && (song.arrangement || (view.node ? openLanes().length > 0 : !view.alone && muted === false))) {
+    if (songTransportDriven() && (song.arrangement || showsInk() || (view.node ? openLanes().length > 0 : !view.alone && muted === false))) {
         if (song.isPlaying && !transportAwaitingEngine(song)) {
             song.stop();
             return;
         }
         if (muted) toggleCoreSound(session);
-        beginSong();
         useEditingContextStore.setState({ followPlayhead: true });
         if (transportAwaitingEngine(song)) song.retryTransport();
-        else song.play();
+        else playSong();
         return;
     }
     if (!session || !view.node) {

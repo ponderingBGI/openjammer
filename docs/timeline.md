@@ -63,19 +63,29 @@ same dB scale as a speaker's meter, red at full scale. `oj render` plays the sam
 
 ### Clip gain and fades (on the core)
 
-A clip of sound shows, under the hand or when it alone is chosen, a square grip at each top corner of its
-sound and a line across it at its level. Drag a corner grip along the clip to fade it in or
-out; double-click it (or press Enter on it) for the next curve: Linear, Constant power, Fast,
-Slow and S-curve, the same curves the engine plays (`core/docs/timeline.md`, "Gain and fades"). Drag
-the line up or down for the clip's gain, from silence to +12 dB, with Shift for fine steps; it
-holds at 0 dB within half a dB, and a double-click brings it back there. While a drag runs, a
-pill in the clip's top right corner says the value. Each drag is one step of undo; the grips
-are sliders for the keyboard too (arrows, Home). The waveform is drawn at the clip's gain and
-the part a fade takes away is veiled, so the clip looks as it sounds. A locked clip shows its
-fades and keeps them. The engine plays them on the clip's own frames, whatever the tempo, and
-a gain changed while the clip plays slides to its new value instead of clicking. A clip of
-notes keeps a gain and fades (a split gives both halves a one-millisecond fade, as before) and
-plays its notes as they are. The gain envelope drawn inside a clip is not on the core yet.
+**Every clip has a line across it: how loud it is.** Drag the line up or down, from silence to
++12 dB, with Shift for fine steps; it is heard while it moves, and the clip looks as loud as it is.
+It stands by the law of a lane's level (`laneLevel.ts`), so 0 dB is a little above the middle, and
+holds the hand there. A double-click brings it back to 0 dB, and on a clip that is at 0 dB goes
+inside as anywhere on it. Pulled sideways the line lets go and the clip moves. With several clips
+chosen, all of them go along and keep their distance. The line is always there, faint; under the
+hand it is clear and says the level. For the keyboard it is a slider (arrows, Home). It is not drawn
+on a clip too small for it (`ClipView.tsx`, `useClipGesture.ts`).
+
+A clip of sound plays its gain on its own frames. **A clip of notes** is as loud as its line says
+whatever instrument plays it, since the line turns the track's whole sound and not how hard the notes
+are played: the track goes to a clip's gain with the clip's first note, a tail keeps the gain it began
+with until then, and what is played by hand while the song stands is not turned
+(`core/docs/timeline.md`, "Gain and fades").
+
+A clip of sound shows, under the hand or when it alone is chosen, a square grip at each top corner of
+its sound. Drag it along the clip to fade in or out; double-click it (or press Enter on it) for the
+next curve: Linear, Constant power, Fast, Slow and S-curve, the same curves the engine plays. While a
+drag runs, a pill in the clip's top right corner says the value. Each drag is one step of undo; the
+grips are sliders for the keyboard too. The part a fade takes away is veiled, so the clip looks as it
+sounds. A locked clip shows its line and fades and keeps them. A clip of notes keeps its fades (a split
+gives both halves a one-millisecond fade, as before) and plays its notes without them. The gain
+envelope drawn inside a clip is not on the core yet.
 
 **Sound files into the song.** Hold rows of the library, or sound files from the computer, over
 the timeline: the lanes part and a ghost lies where each will be. Over a track of sound they go
@@ -178,17 +188,28 @@ the canvas, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
-`src/song/ink.ts`, `src/core/coreInk.ts`, `src/components/Arrangement/InkView.tsx`.
+`src/song/ink.ts`, `src/song/playInk.ts`, `src/core/coreInk.ts`,
+`src/components/Arrangement/InkView.tsx`.
 
 There is no need to press Record. Whatever is played on a keyboard of the patch, or sung into a
 microphone, appears in its instrument's lane while it is played, as ink that is still wet: it is on
-the timeline, not in the song.
+the timeline, not in the song. **What is drawn is heard**: the song never plays past it.
 
+- **Play takes it along.** Every phrase the lanes show, and the song comes to, goes into it first,
+  each as one step of undo. A phrase that had no room at the playhead lies further on: Play begins
+  there, and Stop goes back to where the playhead was put.
+- **In a loop, each round is heard in the next.** What was played goes into the song just before the
+  loop comes round. A key still held ends with the round. One struck a moment before the end is the
+  first beat of the next round, played early, and stands on it.
+- **Only while the timeline is open.** What nobody sees is not put into the song, so on a stage,
+  with the canvas alone, a loop stays as it is under any solo.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
   or in the kit's own.
-- **Press it, or press `Enter`, and it is a clip.** One step of undo, and undone it is ink again.
+- **Press it, or press `Enter`, and it is a clip.** One step of undo.
   The clip is chosen, so "duplicate", "quantize" and the keys for clips are about it, and `Enter`
-  again goes inside, unless something was played since.
+  again goes inside, unless something was played since. Undone, it is out of sight and is not taken
+  along again; the arrows on the ink still find it.
+- **Inside an open clip** a note played looks like the clip's own from the moment its key goes up.
 - **Where it stands.** With the transport held, at the playhead, its first note first, or behind
   what is there already. While the song rolls, where it was heard. The view goes there with it,
   and again when it is kept, unless it is in sight or the view follows the music.
@@ -230,7 +251,7 @@ the lane of the microphone, an `audio.in`.
 - **The ruler.** Press to put the playhead there, drag along to scrub, drag up or down to zoom
   round the pointer, double-click for the whole song and again for where you were. The strip on
   its top edge is the loop: drag across it to loop a stretch, press the loop to turn it off or
-  on, drag its ends. Sections have a row above the bars once the song has one.
+  on, drag its ends. `L` loops what is chosen, or the whole song, and again turns it off and on. Sections have a row above the bars once the song has one.
 - **The corner** left of the ruler has the export once there are clips. What the
   hand would do differently now stands there too, only while it is so: a tool other than the
   hand, ripple, snapping turned off, a chosen grid. Press it and it is as before
@@ -514,8 +535,8 @@ scale, the same height, the clip chosen. All of it can be turned round at any mo
   with a kit has the names of its drums there instead, and its notes are hits. The clip opens on
   the pitches it uses.
 - **A note is its track's colour**, the fuller the harder it was played, with a rim that stands
-  3:1 off every ground it can lie on (`contrast.test.ts`). As it sounds it lights up, and its key
-  with it, from the timeline's one shared frame.
+  3:1 off every ground it can lie on (`contrast.test.ts`). As it sounds it is lit, flat, without
+  a glow, and its key goes down, from the timeline's one shared frame.
 - **The strip below** shows how hard each note was played. Draw over it to change it; with `Alt` a
   straight line from where you began.
 - **Playing.** Going in takes the playhead to the clip unless it is in it already. What is played
@@ -550,6 +571,10 @@ An enclosing surface contributes just the entries flagged `inherit: true` on the
 `Shift+Space`, `Ctrl+M`, `Escape` and `Q`, the zoom keys, the grid (`[`, `]`, `Alt+G`), the loop
 and the places in the song, and the tools `V B X K`. What changes clips is not among them, so
 Delete, the arrows and `Ctrl+D` can only mean the notes.
+
+With the hands on the canvas and the timeline in sight below it, the keys about the song itself
+answer too: the loop and its ends, the click, the start and the end, and playing what is chosen
+(`fromCanvas` on the entry). They come after the canvas' own keys and before the global ones.
 
 The keys for notes are one `surface: 'pianoroll'` set (`useNoteKeys.ts`). With notes chosen, the
 arrows move them, `Alt` with up and down goes by octaves, `Ctrl` with up and down plays them harder

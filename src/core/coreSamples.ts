@@ -15,6 +15,7 @@ import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type MissingBlob } from './coreLive';
 import { refreshMissing, useCoreLive } from './coreLiveStore';
+import { BLOB_DRAG_TYPE, isBlobConstant } from './nodeKeys';
 import { wavRoot } from './coreSampler';
 import { asStill } from './coreStills';
 
@@ -122,6 +123,23 @@ export function shapeOf(wav: Wav, bars = 64): Shape {
 
 /** The endings of the sound files a page can make a WAV of, for every place that takes one. */
 export const SOUND_FILE = /\.(wav|mp3|flac|og[ga]|opus|m4a|aac|aiff?|caf)$/i;
+
+/** Whether a file is a sound, by what the browser says of it or its ending: notes are none. */
+export const isSoundFile = (file: File): boolean => /^(audio|video)\/(?!(x-)?midi?$)/.test(file.type) || SOUND_FILE.test(file.name);
+
+export type SoundLetGo = { constant: string } | { file: File };
+
+/**
+ * The sound a drag let go on a card that plays one: a row of the library, or a
+ * file. Nothing for any other file, or for several: a card leaves those to the
+ * canvas under it, which knows what opens them (`dropFiles.ts`).
+ */
+export function soundLetGo(data: DataTransfer): SoundLetGo | null {
+    const constant = data.getData(BLOB_DRAG_TYPE);
+    if (constant && isBlobConstant(constant)) return { constant };
+    const [file, ...others] = data.files;
+    return file && !others.length && isSoundFile(file) ? { file } : null;
+}
 
 /** The same for a file picker. */
 export const SOUND_ACCEPT = 'audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff,.caf';
