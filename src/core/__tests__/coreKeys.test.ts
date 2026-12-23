@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { registerBindingSet } from '../../keymap/registry';
 import { installCoreKeys, keyForCode, labelForKey, modeNode, playedNode, rowKeyForCode, setKeysMode, setKeysModes, togglePlaying, useCoreKeys } from '../coreKeys';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore } from '../../store/audioStore';
+import { useUiViewStore } from '../../store/uiViewStore';
 
 function fakeSession(sent: string[]): CoreSession {
     return { note: async (line: string) => (sent.push(line), { ok: true, lines: [], reasons: [] }) } as unknown as CoreSession;
@@ -93,6 +95,26 @@ describe('the keys of the computer', () => {
         velocity = 1;
         press('KeyX');
         expect(sent).toEqual(['note keys on 48 0.5', 'note keys off 48', 'note keys on 50 1']);
+    });
+
+    it('the one keys.in of a patch plays with nothing chosen, unless the hands are in the timeline and it does not record', () => {
+        const kindOf = (id: string) => ({ a: 'keys.in', b: 'keys.in' } as Record<string, string>)[id];
+        const none = new Set<string>();
+        setKeysModes(new Map([['a', 2]]));
+        expect(playedNode(none, kindOf)).toBe('a');
+        try {
+            useUiViewStore.setState({ surface: 'arrangement' });
+            expect(playedNode(none, kindOf)).toBeNull();
+            useArrangementStore.setState({ isRecording: true });
+            expect(playedNode(none, kindOf)).toBe('a');
+        } finally {
+            useUiViewStore.setState({ surface: 'canvas' });
+            useArrangementStore.setState({ isRecording: false });
+        }
+        // Of two, neither is the one meant.
+        setKeysModes(new Map([['a', 2], ['b', 3]]));
+        expect(playedNode(none, kindOf)).toBeNull();
+        setKeysModes(new Map());
     });
 
     it('Play on a face wins over the choice, and Esc stops it', () => {

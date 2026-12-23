@@ -21,27 +21,10 @@ async function clickXpath(xpath: string, timeout = 15_000): Promise<void> {
     await browser.click(await browser.waitFor('xpath', xpath, timeout));
 }
 
+/** Put one of the two songs the app is shown with on the timeline, which is docked open from the start. */
 async function openStarter(name: 'Paper Sketch' | 'First Light'): Promise<void> {
-    // `#root` is static index.html, so it exists before React commits and before
-    // the keymap arbiter's window keydown listener attaches (a mount effect).
-    // PR #72's Linux lane hit exactly that gap: the Tab below was swallowed, the
-    // surface stayed on canvas, and the starter click failed with `element not
-    // interactable` because the arrangement layer still rendered `hidden`
-    // (locally reproduced under xvfb: one trusted Tab keydown recorded, surface
-    // unchanged). Wait for a React-rendered surface first, then require the Tab
-    // to have actually switched surfaces before touching the starter button,
-    // re-sending it only if the switch never landed.
-    await browser.waitFor('css selector', '[data-surface-root="canvas"]', 30_000);
-    for (let attempt = 0; ; attempt++) {
-        await browser.keys(['\uE004']); // Tab switches canvas -> arrangement.
-        try {
-            await browser.waitFor('css selector', '[data-surface-root="arrangement"]:not([hidden])', 2_000);
-            break;
-        } catch (error) {
-            if (attempt >= 4) throw error;
-        }
-    }
-    await clickXpath(`//button[contains(normalize-space(.), "Start from '${name}'")]`);
+    await browser.waitFor('css selector', '[data-surface-root="arrangement"]:not([hidden])', 30_000);
+    await browser.execute(`window.__openjammerE2E.setFixture('${name === 'First Light' ? 'firstLight' : 'paperSketch'}')`);
     await browser.waitFor('css selector', '.arrangement-track');
 }
 
@@ -62,37 +45,6 @@ async function startSession(): Promise<void> {
     // state — needs the app's mount-time listeners live, so wait for a
     // React-rendered surface before returning.
     await browser.waitFor('css selector', '[data-surface-root="canvas"]', 30_000);
-    await answerOnboarding();
-}
-
-/**
- * Pre-answer the first-run onboarding, as the browser suites' `bootApp` does.
- *
- * A fresh profile opens on the three-tap onboarding dialog, which is modal: it
- * keeps focus, so the Tab that `openStarter` sends never reaches the arrangement.
- * Skipping it is not neutral either, because finishing installs a preset rig and
- * starts it playing. So the answers are stored the way the app stores them and
- * the page is reloaded once; a profile that already holds answers (a restart in
- * the same profile, as N2's recovery does) is left alone.
- */
-async function answerOnboarding(): Promise<void> {
-    const seeded = await browser.execute<boolean>(
-        "if (localStorage.getItem('oj-onboarding-v1')) return false;"
-        + " localStorage.setItem('oj-onboarding-v1', JSON.stringify({ exp: 'pro', goal: 'jam', theme: 'light' }));"
-        + ' setTimeout(() => location.reload(), 0); return true;',
-    );
-    if (!seeded) return;
-    const deadline = Date.now() + 30_000;
-    for (;;) {
-        // The old document can still answer for a moment after the reload is
-        // queued, so wait for a canvas WITHOUT the dialog rather than any canvas.
-        const ready = await browser.execute<boolean>(
-            "return document.readyState === 'complete' && !!document.querySelector('[data-surface-root=\"canvas\"]') && !document.querySelector('[aria-labelledby=\"ob-question\"]');",
-        ).catch(() => false);
-        if (ready) return;
-        if (Date.now() > deadline) throw new Error('the app did not come back without the onboarding dialog after the reload');
-        await Bun.sleep(250);
-    }
 }
 
 /**
@@ -251,7 +203,7 @@ describe.skipIf(!enabled)('tauri-driver native journeys', () => {
         // By accessible name, inside the transport pill (looper cards say Record too).
         await clickXpath('//*[@role="group" and @aria-label="Transport"]//button[@aria-label="Record"]');
         await browser.invoke('native_e2e_reclog_begin');
-        await browser.keys(['\uE004', '2']); // return to canvas, then select computer keyboard 2
+        await browser.keys(['\uE004', '2']); // close the timeline: the hands are on the canvas; then select computer keyboard 2
         for (const [key, note] of [['a', 60], ['s', 62], ['d', 64], ['f', 65]] as const) {
             await browser.keys([key]);
             await browser.invoke('native_e2e_reclog_note', { note, velocity: 102, on: true });
@@ -301,7 +253,6 @@ describe.skipIf(!enabled)('tauri-driver native journeys', () => {
         await browser.execute("window.dispatchEvent(new CustomEvent('openjammer:toggle-devlog'))");
         await browser.waitFor('xpath', '//*[contains(normalize-space(.),"restored work after an unclean shutdown")]', 20_000);
         await browser.execute("window.dispatchEvent(new CustomEvent('openjammer:toggle-devlog'))");
-        await browser.keys(['\uE004']);
         const deadline = Date.now() + 15_000;
         let recovered = await snapshot();
         while (Date.now() < deadline) {

@@ -10,6 +10,7 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { restartPlugin } from '../../core/corePlugins';
 import { coreBenchCards, coreBenchCopy } from './coreBench';
+import { useFollowsDock } from '../Dock/dockMotion';
 import './Bench.css';
 
 function copy(card: PluginFaultCard): { title: string; message: string; action: string } {
@@ -31,6 +32,7 @@ function showNode(node: string): void {
 }
 
 function CoreBench() {
+    const follow = useFollowsDock<HTMLElement>();
     const plugins = useCoreLive((state) => state.plugins);
     const session = useCoreRuntime((state) => state.binding?.session);
     const ghost = useCanvasStore((state) => state.ghostMode);
@@ -41,9 +43,9 @@ function CoreBench() {
         return plugin ? { name: plugin.name, instrument: plugin.instrument } : undefined;
     });
     if (cards.length === 0) return null;
-    if (ghost) return <button className="plugin-bench__ghost" type="button" aria-label={`${cards.length} plugin reports`}>{cards.length}</button>;
+    if (ghost) return <button ref={follow} className="plugin-bench__ghost" type="button" aria-label={`${cards.length} plugin reports`}>{cards.length}</button>;
     const visible = all ? cards : cards.slice(0, 3);
-    return <aside className="plugin-bench" aria-label="Plugin reports">
+    return <aside ref={follow} className="plugin-bench" aria-label="Plugin reports">
         {visible.map((card) => {
             const words = coreBenchCopy(card);
             return <Banner
@@ -68,12 +70,13 @@ export function Bench() {
 }
 
 function OldBench() {
+    const follow = useFollowsDock<HTMLElement>();
     const cards = usePluginFaultCards();
     const ghost = useCanvasStore((state) => state.ghostMode);
     if (cards.length === 0) return null;
-    if (ghost) return <button className="plugin-bench__ghost" type="button" aria-label={`${cards.length} plugin reports`}>{cards.length}</button>;
+    if (ghost) return <button ref={follow} className="plugin-bench__ghost" type="button" aria-label={`${cards.length} plugin reports`}>{cards.length}</button>;
     const visible = cards.slice(0, 3);
-    return <aside className="plugin-bench" aria-label="Plugin reports">
+    return <aside ref={follow} className="plugin-bench" aria-label="Plugin reports">
         {visible.map((card) => { const words = copy(card); return <Banner key={card.id} tone="warning" title={words.title} message={words.message} actions={<><Button variant="primary" onClick={() => { setNodePluginLoadError(card.nodeId, false); try { getExecutor().resync(); } catch { /* no executor yet */ } dismissPluginFault(card.id); }}>{words.action}</Button><Button variant="ghost" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:toggle-devlog', { detail: { correlation: card.corr } }))}>Details</Button></>} />; })}
         {cards.length > 3 && <button type="button" className="plugin-bench__more" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:open-browser'))}>{cards.length - 3} more — open the Browser</button>}
         <span className="sr-only" aria-live="polite">{cards.at(-1)?.pluginName} bypassed — audio continues.</span>

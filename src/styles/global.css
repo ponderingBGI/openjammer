@@ -26,22 +26,15 @@ body,
     height: 100%;
 }
 
-/*
- * The stage starts below the topbar. The canvas takes the whole rest of the
- * window — the transport pill floats OVER it, which is the point. The ruled
- * surfaces additionally reserve the pill's lane; that reservation lives beside
- * them in `Arrangement/ArrangementSurface.css`.
- */
+/* The canvas is the whole window; everything else floats over it. */
 .surface-layer {
     position: fixed;
-    inset: var(--oj-topbar-height, 46px) 0 0 0;
-    transform-origin: center;
+    inset: 0;
 }
 
 /* `?chrome=0`: no top bar, so every surface starts at the window's top. */
 :root.oj-chromeless {
     --oj-topbar-height: 0px;
-    --oj-surface-top: 0px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -140,6 +133,11 @@ textarea:focus {
 :focus-visible {
     outline: 2px solid var(--accent-primary);
     outline-offset: 2px;
+}
+
+/* A place that has the hands is not a control: it draws no ring round the window. */
+[data-surface-root]:focus-visible {
+    outline: none;
 }
 
 /* Sonner inserts its theme sheet at runtime, so these semantic values need

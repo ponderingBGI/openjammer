@@ -121,15 +121,11 @@ cannot come (a take with no copy, a lane of a setting with no input, a microphon
 played through, a mix two tracks share before the output) is listed in the import report
 with why. The old Song node is the timeline itself, so it is not made as a node.
 
-## Entering and leaving the DAW
+## Opening and closing the timeline
 
-Add **Utility → Song** from the canvas, select it, then press **E** or use the node's
-interior action. The arrangement replaces the canvas without unmounting it. Press **Tab**
-to move between the Song interior and its parent canvas; focus, selection, and transport
-shortcuts follow the active surface. An empty Song names every way in: the compact
-**Paper Sketch**, the full 24-bar **First Light**, **Record something** (adds an armed
-track), **Draw a clip** (adds a track and arms the Draw tool), and a ghost link for a bare
-empty track.
+The timeline is docked below the canvas and is there from the start. **Tab** opens and closes
+it, or drag its edge ([shell.md](shell.md)). Before there is a song it is ruled paper: press
+for a clip a bar long, drag for a longer one, or press **Record** and play.
 
 **`E` in, `Q` out — in every mode, with the note row as the fall-through.** On the canvas
 those two keys collide with the computer-keyboard note row (`q w e r t y u i o p` is row 1),
@@ -145,8 +141,8 @@ to a focused keyboard node — was rejected because the row is played while look
 canvas with nothing focused; that would have cost real playing to buy one key. In config mode
 (mode 1) both keys still always belong to the canvas, since there is no note behind them.
 
-**The surface, top to bottom.** A 56px **sky band** carries the song's name and the `Tab`
-keycap on the left, the surface's own utilities on the right — edit mode (Slide / Ripple),
+**The surface, top to bottom.** A 56px **sky band** carries the song's name
+on the left, the surface's own utilities on the right — edit mode (Slide / Ripple),
 punch, mixer, export, timeline zoom — and reserves its middle for the ONE floating
 transport pill, which is identical here, on the canvas and in the piano roll. Everything
 about TIME lives in that pill (play, stop, return-to-start, record, bar.beat, tempo, loop,
@@ -172,7 +168,7 @@ compact** to 24px — that is the width the cluster actually starts *wrapping* a
 30px rows plus the 3px gap is 63px inside a 56px band, so compacting any later leaves the
 ruler's sections row painting over the bottom of the zoom chip (measured 2.2px of overflow
 across 1030–1177). Compacted, two rows are 24 + 3 + 24 = 51px and fit, and 1100–1180 goes
-back to a single row. **At ≤1024px** the `Tab` hint goes. **At ≤900px** the zoom chip
+back to a single row. **At ≤900px** the zoom chip
 leaves — the one control that is genuinely redundant, since `Ctrl+wheel`, bare `=`/`-` and
 `Ctrl+0` all still reach it. No arrangement utility is ever moved behind an overflow menu,
 because "which mode am I in" must be readable without a click.

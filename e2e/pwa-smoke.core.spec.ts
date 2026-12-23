@@ -38,7 +38,7 @@ test.describe('PWA shell on the core', () => {
         expect(hasSab, 'SharedArrayBuffer must be constructible under isolation').toBe(true);
         await expect(page.locator('#root')).not.toBeEmpty();
         await pageCoreReady(page);
-        // The shipped example is on the canvas: the bundle mounted the shell and the core's projection.
+        // The patch the app starts with is on the canvas: the bundle mounted the shell and the core's projection.
         await expect(page.locator('[data-canvas-node-root]').first()).toBeVisible();
         await expect(page.getByTestId('web-engine-pill')).toHaveCount(0);
         expect(pageErrors, 'no uncaught startup exceptions').toEqual([]);
@@ -58,10 +58,12 @@ test.describe('PWA shell on the core', () => {
         await pageCoreReady(page);
         const allowed = [...WARN_ALLOWLIST, ...(await noFilesWarnings(page))];
 
-        // The page's sound starts on a person's touch; the example plays at once.
+        // The page's sound starts on a person's touch, and the keys of the computer play.
         await touchPage(page);
         expect(await page.evaluate(() => (window as unknown as { __ojWebCore: { context: AudioContext } }).__ojWebCore.context.state)).toBe('running');
+        await page.keyboard.down('KeyZ');
         await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+        await page.keyboard.up('KeyZ');
         await expect(page.getByTestId('web-engine-pill')).toHaveCount(0);
 
         expect(pageErrors, 'no uncaught exceptions while starting audio').toEqual([]);

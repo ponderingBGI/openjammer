@@ -67,10 +67,8 @@ test('keys, the piano and a lost keyboard play and let go; key-to-sound latency 
     await expect(keysCard.locator('[data-core-live-panel="keys.in"]')).toBeVisible();
     await expect(page.locator('[data-canvas-node-root="synth"] [data-core-live-panel="audio.poly"]')).toBeVisible();
 
-    // Choose the keys node: the computer keys play it.
-    await keysCard.getByText('Choose it to play').waitFor();
-    await keysCard.locator('.oj-node__header, [data-node-header]').first().click();
-    await expect(keysCard.getByText(/Keys play/)).toBeVisible();
+    // It is the only keyboard: the keys of the computer play it with nothing chosen, and their letters are on it.
+    await expect(keysCard.locator('[data-core-key="48"]')).toContainText('Z');
     await page.screenshot({ path: testInfo.outputPath('keys.png') });
 
     // Twelve notes: for each, where the card is just before, then the key.

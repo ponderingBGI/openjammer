@@ -24,23 +24,23 @@ describe('words moved into hints stay reachable', () => {
     });
 
     it('a settings row keeps its label on sight and its explanation one hover away', () => {
-        render(<RowLabel words={HINTS.setDensity}>How much to show</RowLabel>);
-        const label = screen.getByText('How much to show');
+        render(<RowLabel words={HINTS.setClick}>Click level</RowLabel>);
+        const label = screen.getByText('Click level');
         expect(label.className).toContain('is-hinted');
         fireEvent.pointerEnter(label, { pointerType: 'mouse' });
-        expect(getHintState().target?.explain).toBe(HINTS.setDensity.explain);
-        expect(screen.getByText(HINTS.setDensity.explain!).className).toBe('sr-only');
+        expect(getHintState().target?.explain).toBe(HINTS.setClick.explain);
+        expect(screen.getByText(HINTS.setClick.explain!).className).toBe('sr-only');
     });
 
     it('a settings row says its explanation when the keyboard reaches its control, with no tab stop on the label', () => {
         render(
             <div className="oj-set-row">
                 <div className="oj-set-row__text">
-                    <RowLabel words={HINTS.setDensity}>How much to show</RowLabel>
+                    <RowLabel words={HINTS.setClick}>Click level</RowLabel>
                 </div>
                 <div className="oj-set-row__control">
                     <SegmentedControl
-                        aria-label="Interface density"
+                        aria-label="Click level choices"
                         value="some"
                         onChange={() => undefined}
                         options={[{ value: 'first', label: 'First time' }, { value: 'some', label: 'Dabbled' }]}
@@ -48,15 +48,15 @@ describe('words moved into hints stay reachable', () => {
                 </div>
             </div>,
         );
-        const label = screen.getByText('How much to show');
+        const label = screen.getByText('Click level');
         expect(label.hasAttribute('tabindex')).toBe(false);
         const choice = screen.getByRole('tab', { name: 'Dabbled' });
         tabTo(choice);
         expect(getHintState().target?.element).toBe(choice);
-        expect(getHintState().target?.explain).toBe(HINTS.setDensity.explain);
+        expect(getHintState().target?.explain).toBe(HINTS.setClick.explain);
         // Read once: the words are in the row for a screen reader, not described again on the control.
         expect(choice.hasAttribute('aria-describedby')).toBe(false);
-        expect(screen.getAllByText(HINTS.setDensity.explain!)).toHaveLength(1);
+        expect(screen.getAllByText(HINTS.setClick.explain!)).toHaveLength(1);
         choice.blur();
         expect(getHintState().target).toBeNull();
     });

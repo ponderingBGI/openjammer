@@ -126,11 +126,11 @@ describe('CoreFace', () => {
         expect(fire.mock.calls).toEqual([['clock.seek', 0], ['clock.pause', undefined]]);
     });
 
-    it('offers no dial for a driven input, and says where it is driven from and what it brings', () => {
+    it('offers no dial for a driven input, and says what the wire brings', () => {
         face('lp');
         expect(screen.queryByRole('slider', { name: /cutoff/i })).toBeNull();
         const driven = screen.getByRole('list', { name: 'Driven inputs' });
-        expect(within(driven).getByText('← sweep.value')).toBeTruthy();
+        expect(within(driven).getByText('cutoff')).toBeTruthy();
         act(() => {
             say('sweep.value', '1234.5');
             for (const flush of frames.splice(0)) flush();
@@ -141,7 +141,7 @@ describe('CoreFace', () => {
     it('keeps the dial of an input no wire drives', () => {
         face('sweep');
         expect(screen.getAllByRole('slider').length).toBeGreaterThanOrEqual(2);
-        expect(screen.getByText('← lfo.value')).toBeTruthy();
+        expect(within(screen.getByRole('list', { name: 'Driven inputs' })).getAllByRole('listitem')).toHaveLength(1);
     });
 
     it('edits a text input in place, written when the person is done', () => {

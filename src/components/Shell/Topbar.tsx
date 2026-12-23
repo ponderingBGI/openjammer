@@ -1,24 +1,16 @@
 /**
- * Topbar — the app's one piece of fixed chrome.
+ * Topbar: the few controls that are not the canvas, in its two top corners,
+ * with nothing behind them. The canvas runs on underneath.
  *
- * It replaces the floating toolbar pill, which was a small dense island of
- * unrelated things (menus, undo, a play button, a gear, a health dot, a project
- * name) hovering over the patch. Splitting it in two makes both halves honest:
- * everything about TIME went into the floating transport pill; everything about
- * the DOCUMENT and its STATE lives here, on a rule, out of the stage's way.
- *
- * Left is where you are: brand, the document menus, the breadcrumbs when you are
- * inside a node, and the surface switch. Right is how things are: undo/redo,
- * engine health, the project and offline chips, latency, collaboration, theme,
- * settings. Nothing in the right cluster is louder than the patch.
+ * Left is the project: the name of the app, which opens into the menus when a
+ * hand comes near, and the way out of a node when inside one. Right is what
+ * can be taken back, and anything that is wrong. What is fine says nothing.
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { Chip, IconButton } from '@openjammer/oj-ui';
 import { AppMenuBar } from './AppMenuBar';
 import { Breadcrumbs } from '../Toolbar/Breadcrumbs';
-import { SurfaceSwitcher } from './SurfaceSwitcher';
-import { ThemeToggle } from './ThemeToggle';
 import { LatencyChip } from './LatencyChip';
 import { CoreAudioChip } from '../CoreStatus/CoreAudioChip';
 import { inWebCore, isCoreMode } from '../../core/coreSwitch';
@@ -115,19 +107,14 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
     }, [isOnline]);
     const offlineFirstTime = !isOnline && !offlineTold;
 
-    // A mouse click on any control in here hands focus back to the stage, so bare
-    // `Tab` still switches surface afterwards; a keyboard activation keeps focus,
-    // so a player traversing the topbar stays where they are.
     return (
         <header className="oj-topbar" onClick={releaseChromeFocus}>
             <div className="oj-topbar__cluster oj-topbar__cluster--left">
-                <span className="oj-topbar__brand">OpenJammer</span>
-                <AppMenuBar />
+                <div className="oj-topbar__home">
+                    <button type="button" className="oj-topbar__brand">OpenJammer</button>
+                    <AppMenuBar />
+                </div>
                 <Breadcrumbs />
-            </div>
-
-            <div className="oj-topbar__cluster oj-topbar__cluster--centre">
-                <SurfaceSwitcher />
             </div>
 
             <div className="oj-topbar__cluster oj-topbar__cluster--right">
@@ -147,8 +134,6 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
                     disabled={!canRedo}
                     onClick={() => useHistoryStore.getState().redo()}
                 />
-
-                <span className="oj-topbar__rule oj-topbar__history" aria-hidden="true" />
 
                 {isCoreMode() ? (
                     <CoreAudioChip />
@@ -176,10 +161,7 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
                     </Chip>
                 )}
 
-                <span className="oj-topbar__rule" aria-hidden="true" />
-
                 <CollabControl />
-                <ThemeToggle />
                 <IconButton
                     label="Settings"
                     hint={HINTS.settings}

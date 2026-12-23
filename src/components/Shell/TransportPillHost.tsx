@@ -40,6 +40,8 @@ import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame
 import { useBindingSet } from '../../keymap/useKeymap';
 import { subscribeMasterSignal } from './masterSignal';
 import { parseBarBeat } from './barBeat';
+import { useFollowsDock } from '../Dock/dockMotion';
+import { recordNow } from '../../song/recordNow';
 import { releaseChromeFocus } from './chromeFocus';
 import { isTauri } from '../../audio/executor';
 import { isCoreMode } from '../../core/coreSwitch';
@@ -54,6 +56,11 @@ function useNoTransport(): PillTransport | null {
     return null;
 }
 
+/** Off the core the page's own sound can always be held. */
+function useAlone(): boolean {
+    return true;
+}
+
 export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => void }) {
     const surface = useUiViewStore((state) => state.surface);
     const arrangement = useArrangementStore((state) => state.arrangement);
@@ -66,7 +73,6 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
     const punchEnabled = useArrangementStore((state) => state.punchEnabled);
     const clickEnabled = useArrangementStore((state) => state.clickEnabled);
     const countInBars = useArrangementStore((state) => state.countInBars);
-    const armedTrackIds = useArrangementStore((state) => state.armedTrackIds);
     /**
      * Spec §7's second Stop. `stopReturnsToOrigin` is the SAME predicate
      * `transportStore.toggleGlobalPause` consults before it decides what this
@@ -100,9 +106,16 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
     const usePillTransport = clockParts?.usePillTransport ?? useNoTransport;
     const positionRef = useRef<HTMLSpanElement>(null);
     const coreClock = usePillTransport(positionRef);
+    const usePatchAlone = clockParts?.usePatchAlone ?? useAlone;
+    const alone = usePatchAlone();
 
     const meterRef = useRef<MeterHandle>(null);
-    const hostRef = useRef<HTMLDivElement>(null);
+    const hostRef = useRef<HTMLDivElement | null>(null);
+    const follow = useFollowsDock<HTMLDivElement>();
+    const attach = useCallback((element: HTMLDivElement | null) => {
+        hostRef.current = element;
+        follow(element);
+    }, [follow]);
 
     // The meter: ONE subscription, the app's ONE frame, one style write.
     useEffect(() => subscribeMasterSignal((level) => meterRef.current?.setSignal(level)), []);
@@ -279,6 +292,9 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
         ? (awaitingEngine ? `${transportError} Press Esc to stop.` : transportError)
         : undefined);
 
+    /** The sound is on, there is no song or transport, and only hands make the patch sound: nothing to start, nothing to hold. */
+    const nothingToPlay = core && !coreClock && !arrangement && !alone && Boolean(coreAudio && !coreAudio.muted);
+
     /**
      * The pulse is an explanation, not a decoration: it exists only because the
      * browser has not let sound through yet. Native unlocks on mount, so it never
@@ -315,15 +331,8 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
                       value: arrangement.tempoBpm,
                       onCommit: (bpm: number) => useArrangementStore.getState().setTempo(bpm),
                   }
-                : {
-                      // There is no global tempo without a song — `transportStore`
-                      // holds a pause flag, not a clock. Say so.
-                      value: 120,
-                      onCommit: () => undefined,
-                      disabled: true,
-                      disabledReason: core ? 'Add a Transport (ctl.transport) to set the tempo' : 'Add a Song node to set the tempo',
-                  },
-        [arrangement, core],
+                : undefined,
+        [arrangement],
     );
     const tempo = coreClock?.tempo ?? songTempo;
 
@@ -349,7 +358,7 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
     return (
         <div
             className="oj-transport-host"
-            ref={hostRef}
+            ref={attach}
             data-transport-fault={faultReason ? 'true' : undefined}
             onClick={releaseChromeFocus}
         >
@@ -357,25 +366,19 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
                 playing={rolling}
                 hints={TRANSPORT_WORDS}
                 faultReason={faultReason}
-                onPlayToggle={onPlayToggle}
+                onPlayToggle={nothingToPlay ? undefined : onPlayToggle}
                 playLabel={arrangement || coreClock ? 'Play' : 'Start sound'}
                 stopLabel={coreClock ? 'Pause' : arrangement ? 'Stop' : 'Hold all sound'}
                 returnArmed={returnArmed}
                 pulse={pulse}
                 onReturnToStart={coreClock ? coreClock.onReturnToStart : arrangement ? () => useArrangementStore.getState().returnToStart() : undefined}
-                record={
-                    arrangement
-                        ? {
-                              recording: isRecording && !recordStarting,
-                              disabled: armedTrackIds.length === 0 && !isRecording,
-                              disabledReason: 'Arm a track first — open the arrangement with Tab',
-                              outsidePunch,
-                              onToggle: () => {
-                                  if (!recordStarting) void useArrangementStore.getState().record();
-                              },
-                          }
-                        : undefined
-                }
+                record={{
+                    recording: isRecording && !recordStarting,
+                    outsidePunch,
+                    onToggle: () => {
+                        if (!recordStarting) recordNow();
+                    },
+                }}
                 position={position}
                 positionRef={positionRef}
                 tempo={tempo}

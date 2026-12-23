@@ -31,6 +31,10 @@
     min-width: 0;
 }
 
+.core-face__driven .core-face__value {
+    margin-left: auto;
+}
+
 .core-face__row .oj-input {
     flex: 1 1 auto;
     min-width: 0;
@@ -42,15 +46,6 @@
     flex: none;
     min-width: 5ch;
     color: var(--text-muted);
-}
-
-.core-face__from {
-    flex: 1 1 auto;
-    color: var(--text-secondary);
-    font-family: var(--font-mono);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 /* Fixed width for the same reason as the outputs: a changing value never resizes the card. */

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Chip, IconPunch, IconWarning, Kbd, ValueScrubber, Hint } from '@openjammer/oj-ui';
+import { Button, Chip, IconPunch, IconWarning, ValueScrubber, Hint } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
@@ -47,8 +47,7 @@ function Alert({ tone, children }: { tone: 'warning' | 'danger'; children: strin
  * the pill from ever covering a bar, so the pill's position rule can stay
  * identical on the canvas, the arrangement and the piano roll.
  *
- * Left is WHERE YOU ARE: the song's name and the `Tab` keycap that takes you
- * back to the canvas. Right is WHAT THIS SURFACE CAN DO — and only what is
+ * Left is the song's name. Right is WHAT THIS SURFACE CAN DO — and only what is
  * genuinely arrangement-scoped.
  *
  * **Undo / redo are deliberately absent.** They are document-scoped, they are
@@ -65,7 +64,7 @@ function Alert({ tone, children }: { tone: 'warning' | 'danger'; children: strin
  * Below the compaction width they shed their sentence and keep the glyph (see
  * {@link Alert}) — the band has 56px and a third row does not fit in it.
  */
-export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: () => void }) {
+export function SkyBand({ fieldWidth }: { fieldWidth: number }) {
     const arrangement = useArrangementStore((state) => state.arrangement);
     const punchEnabled = useArrangementStore((state) => state.punchEnabled);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
@@ -122,7 +121,6 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: (
         <div className="arrangement-sky" aria-label="Arrangement tools">
             <div className="arrangement-sky__identity">
                 <Hint hint={arrangement.name}><span className="arrangement-sky__name">{arrangement.name}</span></Hint>
-                <span className="arrangement-sky__hint"><Kbd>Tab</Kbd>canvas</span>
             </div>
             <div className="arrangement-sky__gap" aria-hidden="true" />
             <div className="arrangement-sky__utility">

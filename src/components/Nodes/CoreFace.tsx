@@ -45,11 +45,10 @@ import { HINTS } from '../../hints';
 import './CoreFace.css';
 
 const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { nodeId: string; port: KindPort; from: string; source: KindPort | undefined }) {
-    // Only a value can be watched; a stream or an event shows where it comes from.
+    // Only a value can be watched. Where it comes from is the wire, and the hint.
     const value = useCoreValue(source?.flow === 'value' ? from : null);
     return <li className="core-face__driven" data-driven-input={port.name}>
-        <span className="core-face__name">{port.name}</span>
-        <Hint hint={`${nodeId}.${port.name} is driven by ${from}`}><span className="core-face__from">← {from}</span></Hint>
+        <Hint hint={`From ${from}`}><span className="core-face__name">{port.name}</span></Hint>
         {source?.flow === 'value' && <output className="core-face__value" aria-label={`${nodeId} ${port.name} now`}>{readout(source, value)}</output>}
     </li>;
 });

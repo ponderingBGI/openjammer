@@ -37,7 +37,7 @@ const core = join(root, 'core');
 const out = join(root, 'public', 'core-web');
 const debug = process.argv.slice(2).includes('--debug');
 /** The patches a page can start a project from, the first the one a first project is; with the bytes they name. */
-const EXAMPLES = ['wobble', 'sampler', 'soundfont'];
+const EXAMPLES = ['start', 'wobble', 'sampler', 'soundfont'];
 
 function fail(message: string): never {
   console.error(`[core-web] ${message}`);

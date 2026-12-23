@@ -49,9 +49,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Every journey twice: the old engine's specs (`?core=old`, e2e/journeys/J*.spec.ts)
-  # and their versions on the engine in the page (`*.core.spec.ts`, the default
-  # page of a build that holds it), in the same shards, on all three browsers.
+  # Every journey on the engine in the page (`*.core.spec.ts`, the default page of
+  # a build that holds it), in shards, on all three browsers.
   journeys:
     name: Journeys (${{ matrix.engine }}, shard ${{ matrix.shard }}/3)
     needs: stage-core

@@ -586,7 +586,7 @@ Sizes are the primitive scale (`--text-*` in `packages/oj-tokens/tokens/primitiv
 
 | Role | Token | Face / weight | Where |
 |---|---|---|---|
-| **Display** | `--text-2xl` 30px | Outfit 700 | The onboarding question, Safe Mode. The only 30px on screen. |
+| **Display** | `--text-2xl` 30px | Outfit 700 | Safe Mode. The only 30px on screen. |
 | **Title** | `--text-xl` 22px | Outfit 600 | `PanelHeader` titles, panel and dialog headings. |
 | **Node title** | `--text-lg` 15px | Outfit 600 | `NodeShell` titles, the transport position readout (mono). |
 | **Body** | `--text-md` 14px | Outfit 500 | The default: buttons, menu items, inputs, list rows, toggle labels. |
@@ -906,25 +906,25 @@ do not restate them here.
 
 ### The Shell
 
-- **Topbar** — a 46px `--bg-node-header` band closed by one hairline: left = where you
-  are (brand, File/Edit/View, breadcrumbs), centre = which surface (a segmented control),
-  right = how things are (undo/redo, engine health pill, latency chip, project/offline chips,
-  collab, theme, settings). Chrome, and it behaves like chrome: it releases focus after a
-  pointer activation and keeps it after a keyboard one.
+- **One canvas** — it is the whole window and nothing replaces it. Chrome lies on it.
+- **The dock** — the timeline is an add-on docked below the canvas. One interruptible spring
+  (`src/motion/spring.ts`) moves the dock, the canvas behind it and everything that rides its
+  edge. Damping is 1 by default; it overshoots only when it was thrown.
+- **The top corners** — no band. Left = the project, right = what can be taken back and what is
+  wrong. It releases focus after a pointer activation and keeps it after a keyboard one.
 - **One transport pill** (`.oj-transport`) — 44px, `--radius-pill`, `--bg-node`,
-  `--shadow-overlay`, floating top-centre and **identical on every surface**. Zones are
+  `--shadow-overlay`, riding on the dock's edge. Zones are
   separated by hairlines, not gaps, and a zone appears only when it is *true* for the
   current document. The play button is a 32px accent circle; the meter is six
   `--accent-success` bars that turn `--accent-danger` and latch on clip.
 - **The meter and the position readout never re-render.** They are written straight onto
   the DOM from one shared animation frame via `--oj-meter-signal`. A rolling transport
   costs zero React renders.
-- **First run** is three questions over the **real studio**, blurred 5px and
-  non-interactive — a sneak peek, not a picture. Full-screen moments (onboarding, Safe
-  Mode) share one card language: brand row, 30px question, big option cards with mini
-  component glyphs.
+- **No first run.** The app opens on a patch that plays. Safe Mode is the only full-screen
+  moment.
+- **No shortcut on the chrome.** Keys are shown by the hover hint and the Explain mode only.
 
-Both are documented in full in **[docs/shell.md](docs/shell.md)**.
+The shell is documented in full in **[docs/shell.md](docs/shell.md)**.
 
 ---
 

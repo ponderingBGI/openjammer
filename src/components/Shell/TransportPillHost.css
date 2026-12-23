@@ -1,20 +1,16 @@
 /*
- * Where the one transport floats.
+ * Where the one transport floats: at the bottom, in the middle, just above the
+ * edge of a shut dock. When the dock rises its edge picks the transport up and
+ * carries it, into the band on top of the timeline that is kept free for it.
  *
- * Top-centre over the stage, 6px under the topbar rule — the SAME rule on every
- * surface, so a performer's eye never has to look for it twice. Ruled surfaces
- * reserve a sky band above their ruler so the pill never occludes a bar; that is
- * the surface's job, not the pill's.
- *
- * The wrapper is pointer-transparent so the canvas underneath still receives a
- * marquee drag that starts beside the pill; only the pill itself takes input.
+ * The wrapper lets the pointer through; only the pill itself takes it.
  */
 
 .oj-transport-host {
     position: fixed;
-    top: calc(var(--oj-topbar-height) + 6px);
+    bottom: 0;
     left: 50%;
-    transform: translateX(-50%);
+    transform: translate(-50%, calc(-1 * max(var(--oj-dock-rise) - 50px, var(--oj-dock-lip) + 14px)));
     z-index: var(--z-panel);
     pointer-events: none;
 }

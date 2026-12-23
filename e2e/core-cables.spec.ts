@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { showCanvas } from './journeys/coreSupport';
 import { OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 import { docFromLines } from '../src/core/protocol';
 
@@ -70,6 +71,7 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
     const card = (id: string) => page.locator(`[data-canvas-node-root="${id}"] > *`).first();
     const handle = (id: string) => page.locator(`[data-bundle-handle="${id}"]`);
     await expect(handle('keys')).toBeVisible({ timeout: 30_000 });
+    await showCanvas(page);
     await expect(page.getByText(/built without MIDI devices/)).toBeHidden({ timeout: 30_000 });
 
     // Another page makes the three voices a group, and adds a second node of it: the rows now cross its edge.
@@ -116,7 +118,8 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
         await page.evaluate((lines) => { for (const line of lines) (window as unknown as { __other: WebSocket }).__other.send(line); }, [`layout set mix.x ${at.x}`, `layout set mix.y ${at.y}`]);
         await expect.poll(async () => JSON.stringify(await mixIn.boundingBox())).not.toBe(was);
     };
-    for (let step = 0; step < 4; step++) {
+    // The paper may be drawn smaller than it is, so a step can fall short; the next goes on from there.
+    for (let step = 0; step < 12; step++) {
         const pill = (await count.boundingBox())!;
         const socket = middle((await mixIn.boundingBox())!);
         if (socket.x > pill.x + 2 && socket.x < pill.x + pill.width - 2 && socket.y > pill.y + 2 && socket.y < pill.y + pill.height - 2) break;

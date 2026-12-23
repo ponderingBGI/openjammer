@@ -1,24 +1,8 @@
 /**
- * W6-UI item 7 (a) — the hidden peer surface never holds the tab order.
- *
- * The app keeps all three surfaces MOUNTED so a switch is instant and no
- * scroll position is lost (`App.tsx`, `ArrangementSurface`, `PianoRollSurfaceHost`).
- * That is the right call for feel and a trap for the keyboard: two of the three
- * are off-screen at any moment, and an off-screen surface full of tabbable ports
- * and clips is a tab order a player can fall into and never get out of.
- *
- * Three things have to be true at once, and each is checked here:
- *   1. while it is not the active surface, a surface root is `inert` and
- *      `aria-hidden` — this is the state that matters during the 180ms
- *      transition, when it is still PAINTED;
- *   2. once the transition ends it is also `hidden`, i.e. `display: none`;
- *   3. every surface root declares the pair, not just the two that were easy —
- *      asserted against the source, because mounting the whole shell to prove a
- *      two-attribute contract would test the mount, not the contract.
- *
- * The arbiter half of the same fix (a `Tab` inside a surface walks controls
- * instead of swapping the surface out from under them) lives in
- * `src/keymap/__tests__/arbiter.test.ts`.
+ * A closed dock never holds the tab order. Its rooms stay mounted, so opening
+ * is instant and no scroll position is lost; while a room is not the one in
+ * use it is `inert` and `aria-hidden`, also while it is still on its way out,
+ * and `hidden` once it is gone. The canvas is always live, except under Studio.
  */
 
 import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -41,7 +25,7 @@ afterEach(cleanup);
 
 const source = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
-describe('the peer surface is out of the tab order', () => {
+describe('a closed dock is out of the tab order', () => {
     it('is inert and aria-hidden even while it is still PAINTED (mid-transition)', () => {
         useArrangementStore.getState().setArrangement(null);
         // `visible` without `active` is the transition-out window: on screen,
@@ -63,13 +47,8 @@ describe('the peer surface is out of the tab order', () => {
         expect(css, 'the surface sets display:flex, so [hidden] has to be re-asserted').toContain('.arrangement-surface[hidden] { display: none; }');
     });
 
-    /*
-     * The canvas layer is plain markup in `App.tsx` and the piano roll is its own
-     * host; both carry the same pair. A regex is the honest gate here — the
-     * alternative is mounting the entire application to read two attributes.
-     */
+    /* Asserted against the source: the two rooms carry the same pair. */
     it.each([
-        ['src/App.tsx', 'data-surface-root="canvas"'],
         ['src/components/PianoRoll/PianoRollSurfaceHost.tsx', 'data-surface-root="pianoroll"'],
         ['src/components/Arrangement/ArrangementSurface.tsx', 'data-surface-root="arrangement"'],
     ])('%s declares inert + aria-hidden on its surface root', (path, marker) => {

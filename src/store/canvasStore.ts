@@ -69,16 +69,18 @@ const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2;
 const DEFAULT_ZOOM = 1;
 
-/**
- * The band at the top of the canvas the floating transport pill sits in. A
- * fresh or fitted view starts the patch below it, so the pill never covers the
- * headers of the first row of nodes, whatever the window's width.
- */
-export const TRANSPORT_BAND = 56;
+/** Where a fresh view puts the patch's corner: clear of the controls in the top corners. */
+const HOME: Position = { x: 0, y: 56 };
+
+/** What the controls and the dock cover of the canvas, so a fitted view goes between them. */
+let covered = { top: HOME.y, bottom: 0 };
+export function setCanvasCovered(bottom: number): void {
+    covered = { ...covered, bottom };
+}
 
 export const useCanvasStore = create<CanvasStore>((set, get) => ({
     // Initial State
-    pan: { x: 0, y: TRANSPORT_BAND },
+    pan: { ...HOME },
     zoom: DEFAULT_ZOOM,
     canvasRect: { left: 0, top: 0, width: 0, height: 0 },
     isDragging: false,
@@ -120,7 +122,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         }
     },
 
-    resetView: () => set({ pan: { x: 0, y: TRANSPORT_BAND }, zoom: DEFAULT_ZOOM }),
+    resetView: () => set({ pan: { ...HOME }, zoom: DEFAULT_ZOOM }),
     setCanvasRect: (canvasRect) => set({ canvasRect }),
 
     // Interaction Actions
@@ -192,18 +194,18 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
 
     // Navigation
     fitToNodes: (bounds, viewportWidth, viewportHeight) => {
-        const padding = 100; // px padding around nodes
+        const padding = 40; // px padding around nodes
 
         // Calculate zoom to fit bounds
         const scaleX = viewportWidth / (bounds.width + padding * 2);
-        const usable = Math.max(1, viewportHeight - TRANSPORT_BAND);
+        const usable = Math.max(1, viewportHeight - covered.top - covered.bottom);
         const scaleY = usable / (bounds.height + padding * 2);
-        const newZoom = Math.min(Math.max(Math.min(scaleX, scaleY), MIN_ZOOM), MAX_ZOOM, 1.5);
+        const newZoom = Math.min(Math.max(Math.min(scaleX, scaleY), MIN_ZOOM), 1);
 
         // Calculate pan to center bounds
         const newPan = {
             x: (viewportWidth / 2) - (bounds.centerX * newZoom),
-            y: TRANSPORT_BAND + (usable / 2) - (bounds.centerY * newZoom)
+            y: covered.top + (usable / 2) - (bounds.centerY * newZoom)
         };
 
         set({ zoom: newZoom, pan: newPan });

@@ -19,7 +19,7 @@ import { CoreMIDIHost } from '../components/MIDI/CoreMIDIHost';
 import { dropOnCanvas } from './coreLibrary';
 import { dropPhotosOnCanvas, dropTakeOnCanvas } from './corePhotos';
 import { dropWorkflowsOnCanvas } from './coreWorkflows';
-import { toggleCoreTransport, usePillTransport } from './coreTransport';
+import { toggleCoreTransport, usePatchAlone, usePillTransport } from './coreTransport';
 import { bundleColour, bundleOutputs, cablesOf } from './cables';
 import { dropBundle, movable, ropeInHand } from './coreCables';
 import { BundleHandle } from '../components/Nodes/BundleHandle';
@@ -31,7 +31,7 @@ export { carryOldSongWhenLive } from './desktopOldSong';
 export { tauriBridge } from './desktopBridge';
 
 /** What the top pill and Space need of the patch's transport (`coreTransport.ts`). */
-const transport = { usePillTransport, toggleCoreTransport };
+const transport = { usePillTransport, usePatchAlone, toggleCoreTransport };
 
 /** The parts the always-loaded app shows on the core, handed over through `coreParts.ts`. */
 export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, CoreLibraryHost, CoreMIDIHost, dropOnCanvas, dropPhotosOnCanvas, dropTakeOnCanvas, dropWorkflowsOnCanvas, transport, cables: { cablesOf, bundleOutputs, bundleColour, dropBundle, movable, ropeInHand, BundleHandle } };

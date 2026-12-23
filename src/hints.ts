@@ -28,9 +28,12 @@ export const HINTS = {
     },
     offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
 
+    // ── The dock below the canvas ───────────────────────────────────────────
+    dock: { hint: 'Timeline', keys: 'Tab', explain: 'Pull it up or push it down. A quick throw opens or shuts it.' },
+
     // ── Transport pill ──────────────────────────────────────────────────────
     transportPlay: { hint: 'Play', explain: 'Starts and stops the transport.' },
-    transportRecord: { hint: 'Record', explain: 'Records onto the armed tracks, from the playhead.' },
+    transportRecord: { hint: 'Record', explain: 'Records what you play, from the playhead.' },
     transportReturn: { hint: 'Return to start', keys: 'Home' },
     transportLoop: { hint: 'Loop', explain: 'Plays the loop range over and over.' },
     transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
@@ -51,6 +54,9 @@ export const HINTS = {
     rollGrid: { hint: 'Quantize grid' },
     rollQuantize: { hint: 'Quantize', keys: 'Ctrl+Q', explain: 'Snaps the selected notes to the grid.' },
     clipCropped: { hint: 'Cropped' },
+
+    // ── Canvas ──────────────────────────────────────────────────────────────
+    addNode: { hint: 'Add a node', keys: 'Right click', explain: 'Right click anywhere on the canvas adds one there.' },
 
     // ── Nodes and library ───────────────────────────────────────────────────
     bundleHandle: { hint: 'Wire them all', explain: 'Drag onto a node: each goes to the input of its name, or to the next free one that takes it.' },
@@ -91,8 +97,6 @@ export const HINTS = {
     latencyHigh: { hint: 'Latency is high', explain: 'Press for the details.' },
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────
-    setDensity: { hint: 'How much to show', explain: 'What a fresh canvas shows. Nothing is removed.' },
-    setRedo: { hint: 'Ask the three questions again', explain: 'Asks the three questions again. Your patch stays; Ctrl+Z removes the new rig.' },
     setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },
     setInput: { hint: 'Input', explain: 'What Audio In nodes hear.' },
     setMic: { hint: 'Microphone', explain: 'Captures your mic into the engine.' },

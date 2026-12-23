@@ -9,7 +9,6 @@ import {
     type RefObject,
 } from 'react';
 import { Input } from '../Input/Input';
-import { Kbd } from '../Kbd/Kbd';
 import { Hint } from '../Hint/Hint';
 import type { HintEntry } from '../Hint/hintStore';
 import { TRANSPORT_HINTS, type TransportHints } from './transportHints';
@@ -70,8 +69,8 @@ export interface TransportPillProps extends Omit<HTMLAttributes<HTMLDivElement>,
     playing: boolean;
     /** Hover and explain words per part; missing parts use {@link TRANSPORT_HINTS}. */
     hints?: Partial<TransportHints>;
-    /** The one transport gesture. Must run synchronously — it is a user gesture. */
-    onPlayToggle: () => void;
+    /** The one transport gesture. Must run synchronously: it is a user gesture. Omit it to hide the button: there is nothing to play. */
+    onPlayToggle?: () => void;
     /** Verb for the play button's accessible name when stopped. Default "Play". */
     playLabel?: string;
     /** Verb when rolling. Default "Stop". */
@@ -112,7 +111,7 @@ export interface TransportPillProps extends Omit<HTMLAttributes<HTMLDivElement>,
     metronome?: TransportMetronome;
     /** The live meter — pass `<Meter ref={…} />`; the pill never drives it. */
     meter?: ReactNode;
-    /** Keycap hint at the tail, e.g. `space`. Omit when the key is not bound. */
+    /** The key that plays, e.g. `space`, shown in Play's hover hint. Omit when it is not bound. */
     hint?: string;
     /**
      * Why the transport is not doing what it was told — the engine's silence, a
@@ -470,13 +469,13 @@ export function TransportPill({
 
     const hasTime = Boolean(position || tempo);
     const hasState = Boolean(loop || metronome);
-    const hasSignal = Boolean(meter || hint);
+    const hasSignal = Boolean(meter);
 
     return (
         <div className={['oj-transport', className].filter(Boolean).join(' ')} role="group" aria-label="Transport" {...rest}>
             <div className="oj-transport__zone oj-transport__zone--transport">
                 {/* A fault is said in the bubble too: it is the warning the dot stands for. */}
-                <Hint
+                {onPlayToggle && <Hint
                     {...words.play}
                     hint={faultReason ? `${transportName}: ${faultReason}` : transportName}
                     keys={hint}
@@ -492,8 +491,8 @@ export function TransportPill({
                     >
                         {playing ? <StopGlyph /> : rewind ? <RewindGlyph /> : <PlayGlyph />}
                     </button>
-                </Hint>
-                {faultReason && (
+                </Hint>}
+                {onPlayToggle && faultReason && (
                     <span id={faultId} className="oj-transport__fault-reason">
                         {faultReason}
                     </span>
@@ -561,7 +560,6 @@ export function TransportPill({
             {hasSignal && (
                 <div className="oj-transport__zone oj-transport__zone--signal">
                     {meter}
-                    {hint && <Kbd className="oj-transport__hint">{hint}</Kbd>}
                 </div>
             )}
         </div>

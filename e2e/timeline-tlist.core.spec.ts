@@ -74,7 +74,6 @@ import {
     settleField,
     snapshot,
     songEndTick,
-    tabToOtherSurface,
     verbLogOf,
     visibleSurface,
     zoomIn,
@@ -847,18 +846,15 @@ test.describe('W6-E2E §7 — transport (core)', () => {
         await expect.poll(bpmNow).toBe(before);
     });
 
-    test('T29 — Record needs an arm', async ({ page }) => {
+    test('T29 — Record arms what it records into', async ({ page }) => {
         await openCorePaperSketch(page);
-        const record = page.locator('.oj-transport__record');
-
-        await expect(record).toBeDisabled();
-        await expect(record).toHaveAccessibleDescription(/arm a track first/i);
-        // The reason reaches a pointer too, in the one hint bubble.
-        await record.hover({ force: true });
-        await expect(page.locator('.oj-hint')).toContainText(/arm a track first/i);
-        await record.click({ force: true });
-
+        const armed = page.locator('.arrangement-track').first().getByRole('button', { name: /^(Arm|Disarm)/ });
+        await expect(armed).toHaveAttribute('aria-pressed', 'false');
+        // One press, with nothing armed: the first track takes the recording.
+        await page.locator('.oj-transport__record').click();
+        await expect(armed).toHaveAttribute('aria-pressed', 'true');
         await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(page.getByRole('alert')).toHaveCount(0);
     });
 });
 
@@ -908,13 +904,18 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
 
     test('T32 — Empty state paths', async ({ page }) => {
         await bootCore(page);
-        await tabToOtherSurface(page);
-        await expect(page.getByRole('heading', { name: 'An empty page.' })).toBeVisible();
-
-        for (const name of [/Start from .Paper Sketch./i, /Start from .First Light./i, /^Record something$/, /^Draw a clip$/]) {
-            await expect(page.getByRole('button', { name })).toBeVisible();
-        }
-        await expect(page.getByRole('button', { name: /Add an empty track/i })).toBeVisible();
+        const paper = page.getByTestId('empty-timeline');
+        await expect(paper).toBeVisible();
+        // A drag on the ruled paper is a clip, and starts the song.
+        const box = (await paper.boundingBox())!;
+        const bar = box.width / 16;
+        await page.mouse.move(box.x + bar * 2.5, box.y + 30);
+        await page.mouse.down();
+        await page.mouse.move(box.x + bar * 4.5, box.y + 30, { steps: 6 });
+        await page.mouse.up();
+        await expect(page.locator('.arrangement-track')).toHaveCount(1);
+        const [clip] = await flatClips(page);
+        expect(clip).toMatchObject({ startTick: 2 * 3840, lengthTick: 3 * 3840 });
     });
 });
 
@@ -1157,8 +1158,7 @@ test.describe('W6-E2E §1/§2 — teardown and transactions (core)', () => {
         await openCorePaperSketch(page);
         const arrangement = page.locator('[data-surface-root="arrangement"]');
 
-        await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
-        await page.waitForTimeout(300);
+        await showCanvas(page);
 
         await expect(arrangement).toBeHidden();
         await expect(arrangement).toHaveAttribute('inert');
@@ -1449,7 +1449,7 @@ test.describe('W6-E2E §3 — Erase and Knife (U11) (core)', () => {
          * over the whole page counts chrome the player cannot see or reach.
          */
         const strips = () => page.evaluate(() => {
-            const shown = document.querySelector('[data-surface-root]:not([hidden])');
+            const shown = document.querySelector('[data-surface-root]:not([data-surface-root="canvas"]):not([hidden])');
             return [...(shown?.querySelectorAll('[role="group"]') ?? [])]
                 .map((element) => element.getAttribute('aria-label') ?? '')
                 .filter((label) => label.startsWith('Tool'));

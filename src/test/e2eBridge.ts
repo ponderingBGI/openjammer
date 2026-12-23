@@ -1,4 +1,5 @@
 import { buildDenseEdit, buildFirstLight, buildHundredTracks, buildPathological } from '../song/fixtures';
+import { buildPaperSketchForCore } from '../song/songs/paperSketch';
 import type { Arrangement } from '../song/types';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useHistoryStore, type EditVerb } from '../store/historyStore';
@@ -13,7 +14,7 @@ import { useAudioStore } from '../store/audioStore';
 import { coreBinding, runCoreTool } from '../ai/coreTools';
 import type { AgentToolCall } from '../ai/types';
 
-type FixtureName = 'denseEdit' | 'firstLight' | 'hundredTracks' | 'pathological';
+type FixtureName = 'denseEdit' | 'firstLight' | 'hundredTracks' | 'paperSketch' | 'pathological';
 
 interface E2EBridge {
     setFixture(name: FixtureName): void;
@@ -61,7 +62,7 @@ export function installE2EBridge(): void {
             releaseKeyboardSignal(keyboardId, row, keyIndex);
         },
     });
-    const fixtures = { denseEdit: buildDenseEdit, firstLight: buildFirstLight, hundredTracks: buildHundredTracks, pathological: buildPathological };
+    const fixtures = { denseEdit: buildDenseEdit, firstLight: buildFirstLight, hundredTracks: buildHundredTracks, paperSketch: buildPaperSketchForCore, pathological: buildPathological };
     const bridge: E2EBridge = {
         setFixture(name) {
             useArrangementStore.getState().setArrangement(fixtures[name]());

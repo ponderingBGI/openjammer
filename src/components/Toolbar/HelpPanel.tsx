@@ -9,10 +9,7 @@
  * Point at nothing and it shows the keys. Both read the same entries
  * (`src/hints.ts`, through oj-ui's `Hint`).
  *
- * Its DEFAULT follows the persona the first run collected: a player who has
- * never done this gets it open, a player with years of it gets it out of the
- * way. An explicit choice always beats the default and is remembered — the
- * persona sets where you START, never where you must stay.
+ * It starts closed: the `?` in the corner opens it, and the choice is kept.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -20,7 +17,7 @@ import { Chip, Hint, IconButton, Kbd, setExplainMode, useHintState, useModalOpen
 import { HINTS } from '../../hints';
 import { inWebCore } from '../../core/coreSwitch';
 import { useAudioStore } from '../../store/audioStore';
-import { useOnboardingStore } from '../../store/onboardingStore';
+import { useFollowsDock } from '../Dock/dockMotion';
 import './HelpPanel.css';
 
 const HELP_DISMISSED_KEY = 'openjammer:help-dismissed';
@@ -44,30 +41,20 @@ const SHORTCUTS: { keys: string[]; label: string }[] = [
     { keys: ['Drag'], label: 'Box select' },
     { keys: ['Alt', 'Drag'], label: 'Pan the canvas' },
     { keys: ['Scroll'], label: 'Zoom' },
-    { keys: ['Tab'], label: 'Canvas / arrangement' },
+    { keys: ['Tab'], label: 'Timeline' },
     { keys: ['W'], label: 'Ghost mode' },
     { keys: ['Del'], label: 'Remove selected' },
     { keys: ['Ctrl+Z'], label: 'Undo' },
     { keys: ['Ctrl+K'], label: 'Ask the AI' },
 ];
 
-/** A beginner needs the first five; everything else is depth, not a wall. */
-const BEGINNER_COUNT = 5;
-
 export function HelpPanel() {
     const [choice, setChoice] = useState<boolean | null>(readChoice);
-    const persona = useOnboardingStore((state) => state.answers?.exp);
+    const follow = useFollowsDock<HTMLElement>();
     const currentMode = useAudioStore((s) => s.currentMode);
     const isModeUnassigned = useAudioStore((s) => s.isModeUnassigned);
 
-    /*
-     * The persona decides the DEFAULT; an explicit choice always wins.
-     *
-     * Only the beginner gets it open. It is a 268px card in the corner of the
-     * stage, and anyone who has done this before would rather see their patch —
-     * the `?` button is right there, and `?` opens it.
-     */
-    const isVisible = choice ?? persona === 'first';
+    const isVisible = choice ?? false;
     const { target } = useHintState();
     // A dialog's scrim would cover the panel, and while it is open no bubble
     // shows: so the panel rises over every dialog and stays the one place to read.
@@ -103,6 +90,7 @@ export function HelpPanel() {
         return (
             <Hint {...HINTS.explain}>
                 <button
+                    ref={follow}
                     type="button"
                     className={`oj-help__minimised${isModeUnassigned ? ' is-warning' : ''}`}
                     onClick={handleToggle}
@@ -115,8 +103,6 @@ export function HelpPanel() {
         );
     }
 
-    const shortcuts = persona === 'first' ? SHORTCUTS.slice(0, BEGINNER_COUNT) : SHORTCUTS;
-
     // The thing under the pointer, unless it is this panel's own close button.
     // A control that left the page (the "?" that opened this) explains nothing.
     // The page chip in the head is the exception: its words are what it is for.
@@ -125,6 +111,7 @@ export function HelpPanel() {
 
     return (
         <aside
+            ref={follow}
             className={`oj-help${isModeUnassigned ? ' is-warning' : ''}${overModal ? ' is-over-modal' : ''}`}
             aria-label="Explain"
         >
@@ -169,7 +156,7 @@ export function HelpPanel() {
                     </button>
                     {keysOpen && (
                         <ul id="oj-help-keys" className="oj-help__list" aria-label="Keys">
-                            {shortcuts.map((row) => (
+                            {SHORTCUTS.map((row) => (
                                 <li key={row.label}>
                                     <span className="oj-help__keys">
                                         {row.keys.map((key) => (
