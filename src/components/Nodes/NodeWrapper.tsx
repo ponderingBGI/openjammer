@@ -526,6 +526,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const displayDefinition = resolveNodeDefinition(node);
     const headerTitle =
         deviceName ??
+        node.name ??
         (node.pluginId !== undefined
             ? displayDefinition.name
             : node.type.charAt(0).toUpperCase() + node.type.slice(1));

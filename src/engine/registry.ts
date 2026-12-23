@@ -2,7 +2,7 @@
  * Node Registry - Defines all available node types and their default configurations
  */
 
-import type { NodeDefinition, NodeType, PortDefinition } from './types';
+import type { GraphNode, NodeDefinition, NodeType, PortDefinition } from './types';
 import { isPluginId } from './types';
 import { getDynamicPlugin, hasDynamicPlugin } from './dynamicRegistry';
 
@@ -841,6 +841,12 @@ export function resolveNodeDefinition(node: { type: NodeType; pluginId?: string 
         if (dynamic) return dynamic;
     }
     return get(node.type);
+}
+
+/** What a node is called wherever it is spoken of: by the name it was given, else by what it is. */
+export function nodeName(node: Pick<GraphNode, 'type' | 'pluginId' | 'name' | 'data'>): string {
+    const own = node.data.displayName;
+    return (typeof own === 'string' && own) || node.name || resolveNodeDefinition(node).name;
 }
 
 export function canConnect(

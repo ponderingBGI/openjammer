@@ -1,8 +1,10 @@
 /**
  * What the timeline works with and shows itself, so it is no card on the
  * canvas: the node each track plays through, whose face is its lane; the pan
- * and level a track's mix turns, whose face is its mixer strip; and the
- * transport that only tracks listen to, whose face is the transport pill. The
+ * and level a track's mix turns, whose face is its mixer strip; the metronome
+ * and its count-in; the transport that only those listen to, whose face is
+ * the transport pill; and what adds up two cables in one socket
+ * (`joins.ts`). The
  * patch is as it is; only the picture of it leaves them out, and draws what
  * goes through them as the one cable the hand made: keys to instrument,
  * instrument to speaker.
@@ -10,6 +12,7 @@
  * A track that plays nothing has its card, to be wired to an instrument.
  */
 
+import { jointsOf, wiresInto } from './joins';
 import { splitRef, type CoreDoc } from './protocol';
 
 /** The kind a track of the song plays through. */
@@ -27,9 +30,10 @@ export function backstage(patch: CoreDoc): Set<string> {
         else readers.set(source, [splitRef(to)[0]]);
         if (port === 'notes' || port === 'audio') plays.add(source);
     }
-    const hidden = new Set<string>();
+    const hidden = new Set<string>(jointsOf(patch).keys());
     for (const [id, node] of patch.nodes) {
         if (node.kind === TRACK_KIND ? plays.has(id) : isStrip(patch, id)) hidden.add(id);
+        if (node.kind === 'audio.click' && isMetronome(patch, id)) for (const one of [id, ...(readers.get(id) ?? [])]) hidden.add(one);
     }
     if (!hidden.size) return hidden;
     for (const [id, node] of patch.nodes) {
@@ -38,6 +42,14 @@ export function backstage(patch: CoreDoc): Set<string> {
         if (reads?.every((reader) => hidden.has(reader))) hidden.add(id);
     }
     return hidden;
+}
+
+/** Whether the click `id` is the song's metronome or its count-in: it keeps the transport's time, into an output of its own that the page mutes (`clickLines`). */
+function isMetronome(patch: CoreDoc, id: string): boolean {
+    const level = patch.wires.get(`${id}.level`);
+    if (patch.wires.has(`${id}.click`) || (level && !(level.endsWith('.counting') && patch.nodes.get(splitRef(level)[0])?.kind === TRANSPORT_KIND))) return false;
+    const outs = [...patch.wires].filter(([, from]) => splitRef(from)[0] === id).map(([to]) => patch.nodes.get(splitRef(to)[0]));
+    return outs.length > 0 && outs.every((out) => out?.kind === 'audio.out' && out.sets.has('mute'));
 }
 
 /** Whether `id` is a pan or a level that a track's mix turns. */
@@ -68,27 +80,39 @@ export interface ThroughCable {
 /**
  * The cables seen in place of what is hidden, each known by the wire that
  * goes when it is pulled out: what plays into a track, to what the track
- * plays (to a second instrument, only that one lets go); and a sound, to where it comes out of the track's mix.
+ * plays (to a second instrument, only that one lets go); a sound, to where it
+ * comes out of the track's mix; and each of those that add up in one input.
  */
 export function throughCables(patch: CoreDoc, hidden: ReadonlySet<string>): ThroughCable[] {
     const cables: ThroughCable[] = [];
     const drawn = new Set<string>();
-    for (const [to, by] of patch.wires) {
-        const [node, port] = splitRef(by);
-        if (!hidden.has(node) || hidden.has(splitRef(to)[0])) continue;
-        if (isStrip(patch, node)) {
-            let from = patch.wires.get(`${node}.audio`);
-            while (from && isStrip(patch, splitRef(from)[0])) from = patch.wires.get(`${splitRef(from)[0]}.audio`);
-            if (from && !hidden.has(splitRef(from)[0])) cables.push({ id: to, from, to });
-        } else if (port === 'notes') {
-            const from = patch.wires.get(`${node}.input`);
-            if (from && !hidden.has(splitRef(from)[0])) {
-                cables.push({ id: drawn.has(node) ? to : `${node}.input`, from, to, track: node });
+    const joints = jointsOf(patch);
+    /** The cables to `to` that end in the input `at` backstage; `id` is the wire that lets go of one alone there. */
+    const follow = (at: string, to: string, id: string, track?: string): void => {
+        for (const wire of wiresInto(patch, at, joints)) {
+            const [node, port] = splitRef(wire.from);
+            const known = wire.to === at ? id : wire.to;
+            if (!hidden.has(node)) cables.push({ id: known, from: wire.from, to, ...(track ? { track } : {}) });
+            else if (isStrip(patch, node)) follow(`${node}.audio`, to, known, track);
+            else if (port === 'notes' && !drawn.has(node)) {
                 drawn.add(node);
+                follow(`${node}.input`, to, `${node}.input`, node);
+            } else if (port === 'notes') {
+                const [first] = wiresInto(patch, `${node}.input`, joints);
+                if (first && !hidden.has(splitRef(first.from)[0])) cables.push({ id: known, from: first.from, to, track: node });
             }
         }
-    }
+    };
+    for (const [to, by] of patch.wires) if (hidden.has(splitRef(by)[0]) && !hidden.has(splitRef(to)[0])) follow(to, to, to);
     return cables;
+}
+
+/** Every cable as the canvas shows it, by its id: the input its wire ends in, which is backstage where something stands between the two ends. */
+export function seenCables(patch: CoreDoc): Map<string, { from: string; to: string }> {
+    const hidden = backstage(patch);
+    const seen = new Map([...patch.wires].map(([to, from]) => [to, { from, to }]));
+    for (const { id, from, to } of throughCables(patch, hidden)) seen.set(id, { from, to });
+    return seen;
 }
 
 /** Where a cable dropped on the input `to` goes: a track that plays that input takes what is played into it. */

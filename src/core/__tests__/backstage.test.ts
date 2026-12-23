@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Arrangement } from '../../song/types';
 import { afterStrip, backstage, throughCables, throughTrack } from '../backstage';
-import { trackPatchLines, untrackLines } from '../coreSong';
+import { clickLines, idleTransportLines, trackPatchLines, untrackLines } from '../coreSong';
 import { deleteLines, emptyOverlay, projectGraph } from '../projection';
 import { applyOp, docFromLines, parseOp, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
@@ -87,6 +87,17 @@ describe('the timeline behind the canvas', () => {
         expect(backstage(shared).has('beat')).toBe(false);
     });
 
+    it('keeps the metronome and its count-in off the canvas, but not a click the hand wired', () => {
+        const patch = track(docFromLines(PLAYED));
+        change(patch, clickLines(patch, 'transport', true));
+        expect([...patch.nodes.values()].filter(({ kind }) => kind === 'audio.click')).toHaveLength(2);
+        const left = [...patch.nodes.keys()].filter((id) => !backstage(patch).has(id));
+        expect(left).toEqual([...docFromLines(PLAYED).nodes.keys()]);
+
+        const own = docFromLines(['node tick audio.click', 'node out audio.out', 'wire tick.audio -> out.audio']);
+        expect(backstage(own).size).toBe(0);
+    });
+
     it('leaves the level of the speaker to the hand', () => {
         const patch = track(docFromLines(PLAYED));
         expect(patch.wires.has('out.volume')).toBe(false);
@@ -101,6 +112,16 @@ describe('the timeline behind the canvas', () => {
         // Only the clock stays, for the next track.
         expect([...patch.nodes.keys()].filter((id) => !nodes.has(id))).toEqual(['transport']);
         expect(untrackLines(patch, 'synth')).toEqual([]);
+    });
+
+    it('leaves no transport behind with the last track, but keeps one that has a place on the canvas or a listener', () => {
+        const patch = docFromLines(['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio']);
+        track(patch);
+        const nowhere = docFromLines([]);
+        const clock = [...patch.nodes].find(([, { kind }]) => kind === 'ctl.transport')![0];
+        expect(idleTransportLines(patch, nowhere, new Set(['t1']))).toEqual([`del ${clock}`]);
+        expect(idleTransportLines(patch, nowhere, new Set())).toEqual([]);
+        expect(idleTransportLines(patch, docFromLines([`node ${clock} place x=0 y=0`]), new Set(['t1']))).toEqual([]);
     });
 });
 

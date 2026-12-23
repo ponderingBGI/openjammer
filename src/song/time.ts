@@ -58,6 +58,9 @@ export function barToTick(tb: Timebase, bar: number): number {
     return (Math.max(1, Math.floor(bar)) - 1) * tb.ticksPerBar;
 }
 
+/** The start of the bar a tick is in. */
+export const barStart = (tb: Timebase, tick: number): number => Math.floor(tick / tb.ticksPerBar) * tb.ticksPerBar;
+
 /**
  * Human/agent-facing label for a tick: `"bar.beat"` (e.g. `"3.2"`), extended to
  * `"bar.beat.tick"` only when the position is mid-beat — never a raw tick count, so

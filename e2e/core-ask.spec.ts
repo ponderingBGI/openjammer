@@ -108,6 +108,41 @@ test('a name is a command: it adds the node without asking anybody', async ({ pa
     await landed(page, 'reverb');
 });
 
+test('an ask at the timeline opens just above it and is about the clip that is chosen there', async ({ page }) => {
+    const asked: Array<{ input: Array<{ content?: string }> }> = [];
+    await page.route('https://openrouter.ai/api/v1/responses', (route) => {
+        asked.push(route.request().postDataJSON() as (typeof asked)[number]);
+        return route.fulfill(
+            asked.length === 1
+                ? turn({ type: 'function_call', call_id: 'c1', name: 'edit', arguments: JSON.stringify({ lines: 'chosen +12' }) })
+                : turn({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'An octave higher.' }] }),
+        );
+    });
+    await page.goto('/?core=web');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const tool = (name: string, args: unknown) =>
+        page.evaluate(([name, args]) => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean; text: string }> } }).__openjammerE2E.agentTool(name, args), [name, args] as const);
+    expect(await tool('edit', { lines: 'track lead -> synth\nnotes lead 1 C4 E4 G4 C5' })).toMatchObject({ ok: true });
+
+    const clip = page.locator('.arrangement-clip').first();
+    await clip.click({ position: { x: 30, y: 8 } });
+    await page.keyboard.press('Control+k');
+    await field(page).fill('an octave higher');
+    const dock = (await page.locator('.oj-dock-edge').boundingBox())!;
+    await expect.poll(async () => {
+        const box = (await page.locator('.ask-field').boundingBox())!;
+        return box.y + box.height <= dock.y;
+    }).toBe(true);
+    await page.keyboard.press('Enter');
+    await page.getByLabel('A key from Claude, OpenAI or OpenRouter').fill('sk-or-v1-0123456789abcdef0123456789abcdef');
+    await expect(page.getByRole('status').filter({ hasText: 'An octave higher.' })).toBeVisible();
+    expect(asked[0]!.input[0]!.content).toContain('lead, bar 1: the clip Lead');
+    expect((await tool('look', { what: 'patch' })).text).toContain('notes lead 1 C5 E5 G5 C6');
+
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await tool('look', { what: 'patch' })).text).toContain('notes lead 1 C4 E4 G4 C5');
+});
+
 test('opened at a place, the empty field has all there is to add there, a handful first, and a word narrows it', async ({ page }) => {
     await page.goto('/?core=web');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });

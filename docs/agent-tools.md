@@ -24,11 +24,11 @@ There are two ways in, and one toolbox behind both.
 
 | Tool | What it is for |
 | --- | --- |
-| `edit` | change the patch: op lines, taken whole or refused whole |
+| `edit` | change the patch and write music on the timeline: lines, taken whole or refused whole |
 | `look` | read the patch, the kinds, one node (with how loud it is) or the sound card |
 | `transport` | play, stop, go to a place, set the tempo |
 | `devices` | the MIDI devices plugged in: what each control turns, join controls to dials, draw a device no one has drawn ([devices.md](devices.md)); a drawing is not part of undo |
-| `read_song`, `edit_song` | the timeline ([timeline.md](timeline.md)) |
+| `read_song`, `edit_song` | the clips of the timeline, by id and tick ([timeline.md](timeline.md)) |
 | `export_song` | render the song to a file beside the patch |
 | `settings` | read and change the sound card's settings and the theme; not part of undo |
 | `addons` | list the add-ons, add or remove one; not part of undo. Whether a file adds what it needs without asking stays the person's to say |
@@ -37,9 +37,32 @@ There are two ways in, and one toolbox behind both.
 `edit` speaks the engine's own language (`core/README.md`): `node`, `wire`,
 `unwire`, `set`, `unset`, `kind`, `del`. The page adds only what a person would
 expect (`patchText.ts`): a taken name becomes a free one, a wire into a taken
-input replaces the old one, and new nodes find a free place in sight, near what
+input adds up with what is there (sound, notes) or takes its place (a value, a
+picture), and new nodes find a free place in sight, near what
 they are wired to. The engine's refusal goes back to the agent in the engine's
 words.
+
+Music is in the same lines (`music.ts`), in bars and beats, and an agent reads
+the timeline in the lines that write it:
+
+What a person has chosen on the timeline comes with the ask, in words, and one
+line works on it: `chosen +12`, `chosen copy 9`, `chosen move 5 !-20`,
+`chosen snap 1/4`, `chosen del` (`src/ai/ask/chosen.ts`). It means what was
+chosen when they asked, whatever they choose while it works. An agent from
+outside reads what is chosen now at the end of `look patch`.
+
+```
+track beat -> drums
+notes beat 1 x4 kick:1 snare kick snare
+tempo 96
+loop 1 4
+```
+
+A track plays the `notes` input of the instrument it names. The nodes the
+timeline works with (the track itself, its pan and level, the transport) are
+backstage: they are not in the text, and a wire of the text goes through them.
+So is what adds two cables up in one input ([bundled-cables.md](bundled-cables.md)).
+The patch and the song are two steps of the person's undo.
 
 `write_node` writes `kinds/made.<name>/` through the desktop app's one write
 command. It names no path and allows nothing: the node plays once the person
