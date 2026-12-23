@@ -48,6 +48,7 @@ import { VoicePicker } from './CoreVoicePicker';
 import { SampleCrop } from './CoreSampleCrop';
 import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
+import { EffectPicture, FilterModes } from './effects/EffectPicture';
 import './RecorderNode.css';
 import './MicrophoneNode.css';
 import './SamplerNode.css';
@@ -635,6 +636,12 @@ export function CoreLivePanel({ kind, node, plugin = false, socket }: { kind: st
             return <LooperPanel node={node} />;
         case 'picture.out':
             return <PictureOutPanel node={node} />;
+        case 'audio.filter':
+            return <><EffectPicture node={node} kind={kind} /><FilterModes node={node} /></>;
+        case 'audio.distortion':
+        case 'audio.delay':
+        case 'audio.reverb':
+            return <EffectPicture node={node} kind={kind} />;
         default:
             return null;
     }

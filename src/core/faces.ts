@@ -20,7 +20,7 @@ import type { NodeType } from '../engine/types';
 export interface FaceBinding {
     /** The kind's value input. */
     port: string;
-    /** Where the face keeps it in `node.data`, e.g. `['params', 'frequency']`. */
+    /** Where the face keeps it in `node.data`, e.g. `['factor']`. */
     path: readonly string[];
     /** The face keeps a switch (`true`/`false`) where the input holds 1 or 0 (a mute). */
     boolean?: true;
@@ -33,13 +33,6 @@ export interface FaceEntry {
     kind: string;
     /** The old node type whose face draws it. */
     type: NodeType;
-    /** Fields the face reads that are fixed for this kind (e.g. `effectType`). */
-    fixed?: Readonly<Record<string, unknown>>;
-    /**
-     * When one face draws several kinds and lets the player switch between them
-     * (the effect type menu), the data field and value that pick THIS kind.
-     */
-    identity?: { path: readonly string[]; value: string };
     /** Number inputs the face edits. */
     bind: readonly FaceBinding[];
     /** What the face shows or lets you edit that the kind does not have, said plainly. */
@@ -55,32 +48,6 @@ export interface FaceEntry {
  * adding that old type from the menu makes.
  */
 export const FACE_TABLE: readonly FaceEntry[] = [
-    {
-        kind: 'audio.distortion', type: 'effect',
-        fixed: { effectType: 'distortion' }, identity: { path: ['effectType'], value: 'distortion' },
-        bind: [{ port: 'drive', path: ['params', 'amount'] }, { port: 'level', path: ['params', 'level'] }],
-    },
-    {
-        kind: 'audio.filter', type: 'effect',
-        fixed: { effectType: 'filter' }, identity: { path: ['effectType'], value: 'filter' },
-        bind: [{ port: 'cutoff', path: ['params', 'frequency'] }, { port: 'resonance', path: ['params', 'q'] }],
-        unbound: 'the filter mode (low, high, band, notch) has no control on this face',
-    },
-    {
-        kind: 'audio.reverb', type: 'effect',
-        fixed: { effectType: 'reverb' }, identity: { path: ['effectType'], value: 'reverb' },
-        bind: [{ port: 'mix', path: ['params', 'mix'] }],
-        unbound: 'size and damping have no control on this face',
-    },
-    {
-        kind: 'audio.delay', type: 'effect',
-        fixed: { effectType: 'delay' }, identity: { path: ['effectType'], value: 'delay' },
-        bind: [
-            { port: 'time', path: ['params', 'time'] },
-            { port: 'feedback', path: ['params', 'feedback'] },
-            { port: 'mix', path: ['params', 'mix'] },
-        ],
-    },
     { kind: 'audio.pan', type: 'pan', bind: [{ port: 'pan', path: ['pan'] }] },
     { kind: 'audio.width', type: 'width', bind: [{ port: 'width', path: ['width'] }] },
     {
@@ -154,6 +121,7 @@ export const OLD_TYPES_AS_PANEL: Readonly<Partial<Record<NodeType, string>>> = {
  * Adding one of these is refused with this reason.
  */
 export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<NodeType, string>>> = {
+    effect: 'each effect is a node of its own: a filter, a distortion, a delay, a reverb',
     container: 'a container is a group on the core: a kind made of a patch (Add Empty Node, or Group selection), not a node of one kind',
     'canvas-input': 'what a node holds inside it is not a node on the core; a group\'s ports are its Inputs and Outputs panels',
     'canvas-output': 'what a node holds inside it is not a node on the core; a group\'s ports are its Inputs and Outputs panels',
@@ -206,7 +174,7 @@ function writePath(data: Record<string, unknown>, path: readonly string[], value
 
 /** The face's `data` for a node, from the numbers its inputs hold. */
 export function faceData(entry: FaceEntry, number: (port: string) => number): Record<string, unknown> {
-    const data: Record<string, unknown> = structuredClone({ ...(entry.fixed ?? {}) });
+    const data: Record<string, unknown> = {};
     for (const binding of entry.bind) writePath(data, binding.path, binding.boolean ? number(binding.port) >= 0.5 : number(binding.port));
     return data;
 }
@@ -222,25 +190,13 @@ export function faceValues(entry: FaceEntry, data: Readonly<Record<string, unkno
     return values;
 }
 
-/**
- * Which kind a face's `data` asks for. A face that can switch identity (the
- * effect type menu) picks the row whose identity matches; otherwise the node
- * keeps the kind it has. `null` means the face asked for something no kind is.
- */
-export function kindForFaceData(current: FaceEntry, data: Readonly<Record<string, unknown>>): FaceEntry | null {
-    if (!current.identity) return current;
-    const wanted = readPath(data, current.identity.path);
-    if (wanted === current.identity.value) return current;
-    return facesForType(current.type).find((entry) => entry.identity && readPath(data, entry.identity.path) === entry.identity.value) ?? null;
-}
-
-/** The first top-level keys of a face's `data` that the table owns (bound or fixed). */
+/** The first top-level keys of a face's `data` that the table owns. */
 export function ownedKeys(entry: FaceEntry): Set<string> {
-    return new Set([...Object.keys(entry.fixed ?? {}), ...entry.bind.map((binding) => binding.path[0]!)]);
+    return new Set(entry.bind.map((binding) => binding.path[0]!));
 }
 
 /**
- * The fields of a bespoke face that a wire drives, as `params.frequency` →
+ * The fields of a bespoke face that a wire drives, as `factor` →
  * `lfo.value`. A face hides or marks its own control for these: the input
  * holds what the wire brings, and the constant its control would set is not
  * heard. Empty for a node that is not a core node with a face.

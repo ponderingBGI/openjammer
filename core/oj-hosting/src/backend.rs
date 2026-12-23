@@ -48,6 +48,78 @@ pub fn take_latency_rescan_request() -> bool {
 /// period in milliseconds).
 pub type MainThreadWaits = (Vec<(i32, u32)>, Vec<(u32, u32)>);
 
+/// The half of a plugin that belongs to the main thread: its editor, its
+/// timers, its state ([`HostedBackend::main_side`]). It is used while another
+/// thread runs blocks through the backend, so nothing done here, however
+/// long the plugin takes, holds up its sound. Made, used and dropped on the
+/// main thread, which is why it is not `Send`.
+pub trait MainSide {
+    /// Open the plugin's own editor in a floating window of its own, titled
+    /// `title`, and show it; an editor that is open already is shown again,
+    /// to bring it forward.
+    fn editor_open(&self, _title: &str) -> Result<(), String> {
+        Err("this plugin has no editor that this host can show".to_string())
+    }
+
+    /// Close the editor, if it is open.
+    fn editor_close(&self) {}
+
+    /// Whether the person closed the editor's window since this was last
+    /// asked. What is left of it is closed.
+    fn editor_was_closed(&self) -> bool {
+        false
+    }
+
+    /// The file descriptors the plugin asked to be told about (with what to
+    /// wait for: 1 read, 2 write, 4 error) and the timers it asked for (an id
+    /// and a period in milliseconds), for a host's main loop to wait on.
+    fn waits(&self) -> MainThreadWaits {
+        (Vec::new(), Vec::new())
+    }
+
+    /// Tell the plugin that a descriptor it asked about is ready.
+    fn on_fd(&self, _fd: i32, _flags: u32) {}
+
+    /// Tell the plugin that one of its timers is due.
+    fn on_timer(&self, _id: u32) {}
+
+    /// Do what the plugin asked to have done on the main thread. Whether it
+    /// also asked for [`HostedBackend::flush_params`].
+    fn idle(&self) -> bool {
+        false
+    }
+
+    /// The plugin's state, as [`HostedBackend::save_state`]: empty when it
+    /// has none, and why when it could not give the one it has.
+    fn save_state(&self) -> Result<Vec<u8>, String> {
+        Ok(Vec::new())
+    }
+
+    /// Whether the plugin said since this was last asked that its state
+    /// changed in a way its parameters' events do not tell: a preset, a
+    /// sample. What follows a state it was given does not count.
+    fn take_state_changed(&self) -> bool {
+        false
+    }
+
+    /// Whether the plugin said since this was last asked that it set its
+    /// parameters itself, with no event for each.
+    fn take_values_changed(&self) -> bool {
+        false
+    }
+
+    /// Each parameter's id and value now, and whether the value is another
+    /// than when this was last asked, or the plugin was last given a state.
+    fn values(&self) -> Vec<(u32, f64, bool)> {
+        Vec::new()
+    }
+}
+
+/// The main side of a backend that has nothing for the main thread to do.
+struct NoMainSide;
+
+impl MainSide for NoMainSide {}
+
 /// The live, backend-specific half of a hosted plugin. A [`crate::HostedPlugin`]
 /// owns one and forwards its calls to it. `process` is on the audio thread and MUST NOT allocate or lock — backends
 /// pre-allocate all scratch in [`HostedBackend::activate`].
@@ -152,40 +224,15 @@ pub trait HostedBackend: Send {
     /// many as `into` has room for; the rest wait for the next call.
     fn drain_param_gestures(&mut self, _into: &mut Vec<ParamGesture>) {}
 
-    /// Open the plugin's own editor in a floating window of its own, titled
-    /// `title`, and show it; an editor that is open already is shown again,
-    /// to bring it forward. `[main-thread]`.
-    fn editor_open(&mut self, _title: &str) -> Result<(), String> {
-        Err("this plugin has no editor that this host can show".to_string())
+    /// The plugin's main-thread half.
+    fn main_side(&self) -> Box<dyn MainSide> {
+        Box::new(NoMainSide)
     }
 
-    /// Close the editor, if it is open. `[main-thread]`.
-    fn editor_close(&mut self) {}
-
-    /// Whether the person closed the editor's window since this was last
-    /// asked. The host closes what is left of it. `[main-thread]`.
-    fn editor_was_closed(&mut self) -> bool {
-        false
-    }
-
-    /// The file descriptors the plugin asked to be told about (with what to
-    /// wait for: 1 read, 2 write, 4 error) and the timers it asked for (an id
-    /// and a period in milliseconds), for a host's main loop to wait on.
-    fn main_thread_waits(&self) -> MainThreadWaits {
-        (Vec::new(), Vec::new())
-    }
-
-    /// Tell the plugin that a descriptor it asked about is ready.
-    /// `[main-thread]`.
-    fn on_fd(&mut self, _fd: i32, _flags: u32) {}
-
-    /// Tell the plugin that one of its timers is due. `[main-thread]`.
-    fn on_timer(&mut self, _id: u32) {}
-
-    /// Do what the plugin asked to have done on the main thread: its
-    /// callback, and a flush of its parameters while it is not processing.
-    /// `[main-thread]`.
-    fn main_thread_idle(&mut self) {}
+    /// Hand the plugin the parameter values that wait for it, which it asked
+    /// for ([`MainSide::idle`]) while no blocks run. Does nothing while they
+    /// do: the next block hands them over.
+    fn flush_params(&mut self) {}
 
     /// OFF-RT: consume a coalesced params/ports descriptor refresh request.
     fn take_descriptor_rescan_request(&self) -> bool {
