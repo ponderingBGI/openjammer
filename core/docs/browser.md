@@ -36,7 +36,7 @@ say("layout tidy");                  // a place for every node
 | `merge`, with stamped ops after the first line (each may start with `stamped ` or `layout stamped `) | `op <op>` for each change, and `problem <reason>` lines if the patch does not compile now |
 | `log` | every stamped op as a `stamped <line>` |
 | `layout` before `load`, an op, `patch`, `check`, `merge`, `log` or `tidy` | the same for the layout, which lists as `at <op>` lines |
-| `group`, `ungroup`, `inside <kind>` and a change inside, as `oj serve` takes them | what `oj serve` answers; also, since no one else tells or writes it, what it would tell every client (`op`, `layout`, `inside`, `kinds changed`, `problem`), and what to keep (`stamped`, `layout stamped`, `own`) |
+| `ops <op>; <op>; ...`, `group`, `ungroup`, `inside <kind>` and a change inside, as `oj serve` takes them | what `oj serve` answers; also, since no one else tells or writes it, what it would tell every client (`op`, `layout`, `inside`, `kinds changed`, `problem`), and what to keep (`stamped`, `layout stamped`, `own`) |
 | `own` | the kinds of the project (its groups), as `own <kind>` and `own <kind> <change>` lines that make them from nothing |
 | `own load`, with those lines after the first line (without `own `) | the kinds they name are these, the others stay; `own` lines for those that changed, and a `problem` for a line that cannot be taken |
 | `own only`, with those lines after the first line | as `own load`, and the kinds they do not name go |

@@ -184,6 +184,10 @@ impl fmt::Display for Op {
     }
 }
 
+/// What one op did: what a `kind` op dropped, as `unset` and `unwire` ops, and
+/// the ops that undo it all, in the order to apply them.
+pub type Made = (Vec<Op>, Vec<Op>);
+
 /// A graph of nodes and wires.
 ///
 /// The patch checks structure only: ids exist, an input has one wire. Whether
@@ -283,6 +287,13 @@ impl Patch {
     /// them. On failure returns which op failed, counted from 0, and why,
     /// and the patch is as it was.
     pub fn apply_all(&mut self, ops: &[Op]) -> Result<Vec<Op>, (usize, Error)> {
+        let undos = self.apply_each(ops)?;
+        Ok(undos.into_iter().rev().flatten().collect())
+    }
+
+    /// [`Patch::apply_all`], with what undoes each op by itself, in the
+    /// order of the ops.
+    fn apply_each(&mut self, ops: &[Op]) -> Result<Vec<Vec<Op>>, (usize, Error)> {
         let mut batch = Batch::new(self);
         let mut undos = Vec::with_capacity(ops.len());
         for (at, op) in ops.iter().enumerate() {
@@ -295,7 +306,34 @@ impl Patch {
             }
         }
         batch.finish();
-        Ok(undos.into_iter().rev().flatten().collect())
+        Ok(undos)
+    }
+
+    /// Apply ops in order, all or none, knowing the kinds: for each op what
+    /// it dropped and what undoes it, as [`Patch::apply_with`] says them. On
+    /// failure returns which op failed, counted from 0, and why, and the
+    /// patch is as it was, its wires in their order too.
+    pub fn apply_all_with(
+        &mut self,
+        ops: &[Op],
+        kinds: &Kinds,
+    ) -> Result<Vec<Made>, (usize, Error)> {
+        if !ops.iter().any(|op| matches!(op, Op::Kind { .. })) {
+            let undos = self.apply_each(ops)?;
+            return Ok(undos.into_iter().map(|undo| (Vec::new(), undo)).collect());
+        }
+        let before = self.clone();
+        let mut made = Vec::with_capacity(ops.len());
+        for (at, op) in ops.iter().enumerate() {
+            match self.apply_with(op, kinds) {
+                Ok(done) => made.push(done),
+                Err(e) => {
+                    *self = before;
+                    return Err((at, e));
+                }
+            }
+        }
+        Ok(made)
     }
 
     /// The shortest list of ops that builds this patch: nodes, then wires.
