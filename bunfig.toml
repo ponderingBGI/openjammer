@@ -43,3 +43,10 @@ ignorePatterns = [
 "react-hooks/gating" = "error"
 "react-hooks/incompatible-library" = "error"
 "react-hooks/unsupported-syntax" = "error"
+# What only types can tell: an error of a promise nobody waits for is lost
+# without a word.
+"@typescript-eslint/no-floating-promises" = "error"
+"@typescript-eslint/no-misused-promises" = "error"
+"@typescript-eslint/await-thenable" = "error"
+"@typescript-eslint/no-for-in-array" = "error"
+"@typescript-eslint/no-implied-eval" = "error"

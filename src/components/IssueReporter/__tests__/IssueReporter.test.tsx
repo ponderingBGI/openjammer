@@ -122,7 +122,7 @@ describe('IssueReporter', () => {
     });
 
     it('says so when Copy cannot copy', async () => {
-        (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('denied'));
+        vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error('denied'));
         openReporter();
         await ready();
         fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
@@ -132,7 +132,7 @@ describe('IssueReporter', () => {
     it('sends a report too long for a link by the clipboard, copying before it opens the issue, and says so', async () => {
         for (let i = 0; i < 200; i++) useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'app', message: `event ${i} ${'x'.repeat(60)}` });
         const order: string[] = [];
-        (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockImplementation(async (text: string) => {
+        vi.mocked(navigator.clipboard.writeText).mockImplementation(async (text: string) => {
             order.push('copying');
             await new Promise((resolve) => setTimeout(resolve, 10));
             clipboard.push(text);
@@ -159,7 +159,7 @@ describe('IssueReporter', () => {
 
     it('when the long report cannot be copied, opens no empty issue: it says to copy it by hand and offers the issue', async () => {
         for (let i = 0; i < 200; i++) useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'app', message: `event ${i} ${'x'.repeat(60)}` });
-        (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('denied'));
+        vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error('denied'));
         const tab = Object.assign(fakeTab(), { close: vi.fn() });
         openTab(tab);
         openReporter();
@@ -176,7 +176,7 @@ describe('IssueReporter', () => {
     it('keeps a Send of an earlier opening out of the next one', async () => {
         for (let i = 0; i < 200; i++) useLogStore.getState().append({ level: 'Info', source: 'Ui', scope: 'app', message: `event ${i} ${'x'.repeat(60)}` });
         let finish: () => void = () => {};
-        (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockImplementationOnce(
+        vi.mocked(navigator.clipboard.writeText).mockImplementationOnce(
             (text: string) =>
                 new Promise<void>((resolve) => {
                     finish = () => {
@@ -209,7 +209,7 @@ describe('IssueReporter', () => {
         /** The next clipboard write waits until `settle` is called. */
         const holdNextCopy = () => {
             let settle: (ok: boolean) => void = () => {};
-            (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockImplementationOnce(
+            vi.mocked(navigator.clipboard.writeText).mockImplementationOnce(
                 () =>
                     new Promise<void>((resolve, reject) => {
                         settle = (ok) => (ok ? resolve() : reject(new Error('denied')));
@@ -299,7 +299,7 @@ describe('IssueReporter', () => {
 
         it('a blocked tab for a long report that could not be copied says to copy it, and offers the issue', async () => {
             longLog();
-            (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('denied'));
+            vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error('denied'));
             openTab(null);
             openReporter();
             await ready();
@@ -323,7 +323,7 @@ describe('IssueReporter', () => {
         it('a tab closed while the report was copied is not said to have opened', async () => {
             longLog();
             const tab = fakeTab();
-            (navigator.clipboard.writeText as ReturnType<typeof vi.fn>).mockImplementation(async (text: string) => {
+            vi.mocked(navigator.clipboard.writeText).mockImplementation(async (text: string) => {
                 tab.closed = true;
                 clipboard.push(text);
             });

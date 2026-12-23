@@ -10,7 +10,7 @@ import { CORE_AUDIO, connectAsPage as connect, diagnosticEngine } from '../../..
 import { useCoreRuntime } from '../../../core/coreRuntime';
 
 function open(): void {
-    act(() => window.dispatchEvent(new CustomEvent('openjammer:toggle-audio-health')));
+    act(() => { window.dispatchEvent(new CustomEvent('openjammer:toggle-audio-health')); });
 }
 
 const row = (label: string) => screen.getByText(label).closest('.ah-row') as HTMLElement;
