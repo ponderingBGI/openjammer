@@ -32,19 +32,24 @@ export const BELOW = 32;
 /**
  * The free place nearest to `at`; to the left counts double, because sound
  * goes to the right. With none anywhere near it is under what is there: a
- * card off the screen can be scrolled to, a buried one is lost.
+ * card off the screen can be scrolled to, a buried one is lost. A card that
+ * feeds another stays left of it, `before` its edge, where there is room.
  */
-export function freePlace(at: Position, size: CardSize, taken: readonly CardBox[], view?: SpawnBounds): Position {
+export function freePlace(at: Position, size: CardSize, taken: readonly CardBox[], view?: SpawnBounds, before = Infinity): Position {
     const covered = ({ x, y }: Position) => taken.find((other) => x < other.x + other.width + BESIDE && other.x < x + size.width + BESIDE && y < other.y + other.height + BELOW && other.y < y + size.height + BELOW);
     // When it fits nowhere whole, it sticks out as little as it can: to the right or below, where a patch goes on.
-    for (let out = 0; view && out < Math.max(size.width, size.height); out += STICKS_OUT) {
-        const seen = nearestFree(at, size, { left: view.left, top: view.top, right: view.right + out, bottom: view.bottom + out }, covered);
-        if (seen) return seen;
+    for (const end of new Set([before, Infinity])) {
+        for (let out = 0; view && out < Math.max(size.width, size.height); out += STICKS_OUT) {
+            const seen = nearestFree(at, size, { left: view.left, top: view.top, right: Math.min(view.right + out, end), bottom: view.bottom + out }, covered);
+            if (seen) return seen;
+        }
     }
     const place = { x: at.x, y: at.y };
     for (let other = covered(place); other; other = covered(place)) place.y = other.y + other.height + BELOW;
     return place;
 }
+
+const steps = (from: number, to: number) => Array.from({ length: Math.floor((to - from) / SEARCH_STEP) + 1 }, (_, i) => from + i * SEARCH_STEP);
 
 function nearestFree(at: Position, size: CardSize, view: SpawnBounds, covered: (at: Position) => unknown): Position | null {
     const right = view.right - EDGE - size.width;
@@ -55,8 +60,9 @@ function nearestFree(at: Position, size: CardSize, view: SpawnBounds, covered: (
     if (!covered(wish)) return wish;
     let best: Position | null = null;
     let least = Infinity;
-    for (let x = view.left + EDGE; x <= right; x += SEARCH_STEP) {
-        for (let y = view.top + EDGE; y <= bottom; y += SEARCH_STEP) {
+    // The wished column and row too, so that a card stands in line with its neighbour.
+    for (const x of [wish.x, ...steps(view.left + EDGE, right)]) {
+        for (const y of [wish.y, ...steps(view.top + EDGE, bottom)]) {
             const far = Math.max(x - at.x, (at.x - x) * 2) + Math.abs(y - at.y);
             if (far >= least || covered({ x, y })) continue;
             least = far;

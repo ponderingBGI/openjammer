@@ -260,7 +260,7 @@ const BESIDE = 70;
  * going from left to right, and land as one: right of what feeds them, else
  * left of what they feed, else where the person pointed, else under
  * everything. When that place is taken or out of sight, the nearest free one
- * in sight; and when there is none, down until they cover nothing.
+ * in sight, still left of what they feed where there is room; and when there is none, down until they cover nothing.
  *
  * What is on the canvas already stays where it is, but for two cases: put in
  * the middle of a wire, they push what comes after it to the right, as far as
@@ -321,7 +321,7 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
                 (placed.has(id) ? placed : pushed).set(id, box);
             }
         }
-        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], between ? undefined : place.view);
+        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], between ? undefined : place.view, heard.length ? undefined : next);
         for (const [id, spot] of spots) {
             const box = { ...spot, x: at.x + spot.x, y: at.y + spot.y };
             boxes.set(id, box);
