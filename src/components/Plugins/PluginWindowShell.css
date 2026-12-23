@@ -56,12 +56,6 @@
     flex-shrink: 0;
 }
 
-/* Unsaved state is the word in a warn StatusPill — never a dot. */
-.plugin-window-dirty {
-    margin-right: var(--space-xs);
-    font-size: var(--text-sm);
-}
-
 .plugin-window-menu {
     position: absolute;
     top: calc(var(--plugin-strip-h) - 2px);

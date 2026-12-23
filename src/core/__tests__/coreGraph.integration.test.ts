@@ -96,7 +96,7 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
     });
 
     it('adds a node, connects it and sets a value, each written to the patch file', async () => {
-        const id = store().addNode('effect', { x: 600, y: 80 }, null, { effectType: 'filter' });
+        const id = await binding.addKind('audio.filter', { x: 600, y: 80 });
         expect(id).toBe('filter');
         await settle();
         expect(patch().nodes.get('filter')!.kind).toBe('audio.filter');
@@ -111,10 +111,10 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(patch().wires.get('filter.audio')).toBe('osc.audio');
         expect(store().connections.get('filter.audio')!.type).toBe('audio');
 
-        store().updateNodeData('filter', { params: { frequency: 800, q: 0.707 } });
+        store().updateNodeData('filter', { cutoff: 800 });
         await settle();
         expect(patch().nodes.get('filter')!.sets.get('cutoff')).toBe('800');
-        expect(store().nodes.get('filter')!.data).toMatchObject({ params: { frequency: 800 } });
+        expect(store().nodes.get('filter')!.data).toMatchObject({ cutoff: 800 });
         expect(useHistoryStore.getState().entries).toHaveLength(3);
     });
 
@@ -180,20 +180,6 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         await settle();
         expect(patch().wires.get('filter.audio')).toBe('osc.audio');
         expect(patch().nodes.get('filter')!.sets.get('cutoff')).toBe('800');
-    });
-
-    it('swaps the effect type as one edit that keeps the node, its wire and its place', async () => {
-        store().updateNodeData('filter', { effectType: 'delay', params: { time: 0.3, feedback: 0.4, mix: 0.3 } });
-        await settle();
-        expect(patch().nodes.get('filter')!.kind).toBe('audio.delay');
-        expect(patch().nodes.get('filter')!.sets.get('time')).toBe('0.3');
-        expect(patch().wires.get('filter.audio')).toBe('osc.audio');
-        expect(store().nodes.get('filter')!.data).toMatchObject({ effectType: 'delay' });
-        useHistoryStore.getState().undo();
-        await settle();
-        expect(patch().nodes.get('filter')!.kind).toBe('audio.filter');
-        expect(patch().nodes.get('filter')!.sets.get('cutoff')).toBe('800');
-        expect(patch().wires.get('filter.audio')).toBe('osc.audio');
     });
 
     it('says why the engine refused, and leaves the file as it was', async () => {
@@ -310,7 +296,7 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
 
     it('drags an effect\'s output to the speaker: the effect feeds it, and its own input cable stays', async () => {
         // audio.filter hears `audio` and makes `audio`, and already has a cable in.
-        const fx = store().addNode('effect', { x: 600, y: 1500 }, null, { effectType: 'filter' });
+        const fx = (await binding.addKind('audio.filter', { x: 600, y: 1500 }))!;
         await settle();
         store().addConnection('osc', 'audio', fx, 'audio');
         await settle();

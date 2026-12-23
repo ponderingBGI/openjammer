@@ -14,8 +14,7 @@
  *   the kind already, or exposed then), and one takes it off again;
  * - a node whose plugin stopped says why where its dials are, with Restart;
  * - the footer says what is true of the plugin and nowhere else: how late its
- *   sound comes out (lined up by the engine), and whether it may hold
- *   settings that were not saved yet (Ctrl+S keeps them).
+ *   sound comes out (lined up by the engine).
  */
 
 import { useEffect, useState, type KeyboardEvent } from 'react';
@@ -133,7 +132,6 @@ function MoreList({ node, kind, driven }: { node: GraphNode; kind: Kind; driven:
 export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: Kind; driven: Record<string, string> }) {
     const plugin = useCoreLive((state) => state.plugins[node.id]);
     const learning = useCorePlugins((state) => state.learning[node.id] === true);
-    const unsaved = useCorePlugins((state) => state.unsaved[node.id] === true);
     const pinned = useCorePlugins((state) => state.pinned[node.id]);
     const dropped = useCorePlugins((state) => state.dropped[node.id]);
     const listed = useCorePlugins((state) => state.params[node.id]);
@@ -221,11 +219,6 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
                 {plugin?.latency ? <Hint {...HINTS.pluginLatency}><span>+{plugin.latency} smp aligned</span></Hint> : <span>{kind.plugin?.format.toUpperCase()}</span>}
                 {plugin && running && !plugin.confined && <Hint {...HINTS.pluginUnconfined}><span className="core-plugin-face__unconfined"> · unconfined</span></Hint>}
             </span>
-            {unsaved && (
-                <StatusPill status="warn" className="plugin-node-footer__unsaved" title="The plugin may hold settings not saved yet: Ctrl+S keeps them with the patch">
-                    Unsaved
-                </StatusPill>
-            )}
         </footer>
     </div>;
 }

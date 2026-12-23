@@ -1,0 +1,96 @@
+/* What an effect does to a sound, drawn, with beads to take hold of. */
+
+.effect-picture {
+    display: block;
+    width: 232px;
+    height: 104px;
+    border-radius: var(--radius-md);
+    background: var(--bg-canvas);
+    touch-action: none;
+}
+
+.effect-picture.is-near { cursor: grab; }
+.effect-picture.is-held { cursor: grabbing; }
+
+/* Lit by the sound that comes out (`--loud`, 0 to 1). */
+.effect-picture__body {
+    fill: var(--audio-connection);
+    fill-opacity: calc(0.18 + 0.5 * var(--loud, 0));
+}
+
+.effect-picture__line,
+.effect-picture__before {
+    fill: none;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+.effect-picture__line { stroke: var(--audio-connection); }
+/* The sound as it came in. */
+.effect-picture__before {
+    stroke: var(--border-strong);
+    stroke-width: 1;
+}
+
+/* Echoes are the sound itself, not the room it takes. */
+.effect-picture[data-effect-picture="audio.delay"] {
+    .effect-picture__body { fill-opacity: calc(0.65 + 0.35 * var(--loud, 0)); }
+    .effect-picture__line { stroke: var(--border-subtle); }
+}
+.effect-picture[data-effect-picture="audio.reverb"] .effect-picture__line { stroke-width: 1.2; }
+.effect-picture:is([data-effect-picture="audio.delay"], [data-effect-picture="audio.reverb"]) .effect-picture__before {
+    fill: var(--border-strong);
+    stroke: none;
+}
+
+.effect-picture__bead circle {
+    fill: var(--bg-node);
+    stroke: var(--audio-connection);
+    stroke-width: 2;
+    transition: scale var(--motion-spring), fill var(--motion-fast);
+}
+.effect-picture__bead.is-near circle { scale: 1.35; }
+.effect-picture.is-held .effect-picture__bead.is-near circle {
+    scale: 1.2;
+    fill: var(--audio-connection);
+}
+/* A cable has hold of it. */
+.effect-picture__bead.is-driven circle {
+    scale: 0.6;
+    fill: var(--audio-connection);
+}
+
+.effect-picture__reads {
+    fill: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    white-space: pre;
+    pointer-events: none;
+}
+
+.effect-picture__modes {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+}
+.effect-picture__modes .oj-seg {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+}
+.effect-picture__modes .oj-seg__btn {
+    flex: 1;
+    min-width: 0;
+    padding-inline: 0;
+}
+.effect-picture__modes path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+}
+.effect-picture__modes svg { display: block; }
+
+@media (prefers-reduced-motion: reduce) {
+    .effect-picture__bead circle { transition: none; }
+}

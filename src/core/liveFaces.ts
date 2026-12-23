@@ -29,6 +29,10 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.recorder': { extraHeight: 190, width: 220 },
     'audio.looper': { extraHeight: 150, width: 332 },
     'picture.out': { extraHeight: 130, width: 224 },
+    'audio.filter': { extraHeight: 160, width: 258 },
+    'audio.distortion': { extraHeight: 116, width: 258 },
+    'audio.delay': { extraHeight: 116, width: 258 },
+    'audio.reverb': { extraHeight: 116, width: 258 },
 };
 
 /** What every plugin kind (`clap.<id>`, `vst3.…`, `au.…`) adds to the generic card: its bar and footer (`CorePluginFace`). */
@@ -58,9 +62,10 @@ export const looperMute = (n: number) => `mute${n}`;
 /** The inputs of a sampler's eight zones: each a sample and its root. */
 const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat();
 
-/** The inputs a live panel draws as dials, each with its socket. */
+/** The inputs a live panel draws a control for, each with its socket. */
 export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
     'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
+    'audio.filter': ['mode'],
 };
 
 /**
@@ -70,7 +75,7 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * envelope as the old Sampler card drew them, a recorder's start and stop
  * and its gate by its Record button, a looper's mutes by its layers, a
  * sample's crop by the handles on its waveform, a device's map by the cables
- * from its controls.
+ * from its controls, a filter's mode by its curves.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['device', 'cc', 'map']),
@@ -79,6 +84,7 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['gate', 'start', 'stop']),
     'audio.looper': new Set(Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))),
     'audio.sample': new Set(['sample', 'start', 'end']),
+    'audio.filter': new Set(['mode']),
 };
 
 /** Whether a kind's live panel draws an input itself. */
@@ -109,7 +115,8 @@ export function panelShows(kind: string, port: string): boolean {
 /**
  * Inputs a kind's card keeps folded until it is opened: the ones a player
  * seldom turns, or that a wire usually sets, so the card is the instrument and
- * not its every setting. An instrument keeps three dials at most.
+ * not its every setting. An instrument keeps three dials at most. One with a
+ * cable of its own is out, so the cable is seen to end at what it turns.
  */
 const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['channel', 'cc']),
@@ -124,6 +131,11 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.sampler': new Set(['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']),
     // The picker names General MIDI's programs; a font of its own may keep presets in any bank.
     'audio.soundfont': new Set(['bank', 'preset', 'pedal', 'bend', 'range', 'transpose']),
+    // An effect is turned by its picture (`Nodes/effects`); the dials are there for the exact number.
+    'audio.filter': new Set(['cutoff', 'resonance']),
+    'audio.distortion': new Set(['drive', 'level']),
+    'audio.delay': new Set(['time', 'feedback', 'mix']),
+    'audio.reverb': new Set(['size', 'damping', 'mix']),
 };
 
 /** Whether a kind's face keeps an input until its card is opened. */
