@@ -23,18 +23,11 @@
  *   violin        -> gm-violin                (family `strings`)
  *   saxophone     -> gm-alto-sax              (family `reed`)
  *
- * This map lives HERE, once, and there is no second copy to drift. Do NOT trust a
- * hand-written seam list in this comment — it already rotted once (it claimed
- * "four seams" while the persisted CLIPBOARD went unmigrated). **Every caller of
- * `migrateLegacyInstrumentNode` IS the seam list; grep it.** The two known today:
- * `graphStore.loadGraph` (the door for project folders and crash recovery) and
- * `serialization.importWorkflow`.
- *
- * `store/__tests__/legacyInstrumentSeams.test.ts` drives a legacy node through
- * both and fails loudly if a WIRED seam regresses. Be honest about its limit: no
- * cheap test detects a NEW, third seam. The durable fix is architectural — make
- * `loadGraph` the single door every document walks through — and that is a
- * follow-up, not this migration.
+ * This map lives HERE, once, and there is no second copy to drift. Every caller of
+ * `migrateLegacyInstrumentNode` is a door old documents come in by: the importer
+ * (`core/importOld.ts` for the canvas, `song/project.ts` `readArrangement` for a
+ * song's own graph) is the one players use; `graphStore.loadGraph` and
+ * `serialization.importWorkflow` belong to the old node model.
  */
 
 /**
@@ -53,6 +46,14 @@ export const LEGACY_INSTRUMENT_ALIASES: Readonly<Record<string, string>> = {
     saxophone: 'gm-alto-sax',
 };
 
+/**
+ * The semitones a type was moved by when its node said nothing of it. The old
+ * store wrote them into every node of the canvas; a song's graph holds only what
+ * differs from the type, so there they are known from the type alone. `piano`
+ * and `saxophone` were not moved, as `instrument` is not.
+ */
+const LEGACY_OFFSETS: Readonly<Record<string, number>> = { cello: -12, electricCello: -12, violin: 12 };
+
 /** The one type every legacy alias becomes. */
 const INSTRUMENT_TYPE = 'instrument';
 
@@ -70,7 +71,7 @@ interface MigratableNode {
  * reference (so a healthy document allocates nothing and reloads byte-identical).
  * A legacy node comes back as a copy with `type: 'instrument'` and, when it does
  * not already carry a picker selection, `data.instrumentId` seeded from
- * {@link LEGACY_INSTRUMENT_ALIASES}. Everything else — `data.offsets`,
+ * {@link LEGACY_INSTRUMENT_ALIASES}, and the type's own pitch where it says none. Everything else — `data.offsets`,
  * `activeInputs`, the node's PERSISTED PORTS and therefore its cables — is
  * carried through untouched.
  */
@@ -79,6 +80,7 @@ export function migrateLegacyInstrumentNode<T extends MigratableNode>(node: T): 
     if (instrumentId === undefined) return node;
 
     const data = node.data ?? {};
+    const offset = LEGACY_OFFSETS[node.type];
     const hasSelection = typeof data.instrumentId === 'string' && data.instrumentId.length > 0;
 
     // The spread widens `type` to `string`, which is exactly the rewrite this
@@ -86,6 +88,10 @@ export function migrateLegacyInstrumentNode<T extends MigratableNode>(node: T): 
     return {
         ...node,
         type: INSTRUMENT_TYPE,
-        data: hasSelection ? data : { ...data, instrumentId },
+        data: {
+            ...(offset === undefined ? {} : { offsets: { 'input-1': offset } }),
+            ...data,
+            ...(hasSelection ? {} : { instrumentId }),
+        },
     } as T;
 }

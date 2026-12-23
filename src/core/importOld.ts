@@ -21,6 +21,7 @@
 import { INSTRUMENT_DEFINITIONS } from '../audio/instrumentCatalog';
 import { resolveVoiceFamily, type VoiceFamily } from '../audio/voiceFamily';
 import { getNodeDefinition } from '../engine/registry';
+import { migrateLegacyInstrumentNode } from '../engine/nodeTypeMigrations';
 import type { NodeType, Position } from '../engine/types';
 import { blobName, printBlobRef, quoteDevice, sha256Hex } from './coreLive';
 import { faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
@@ -213,7 +214,8 @@ function readNode(raw: unknown, index: number): OldNode {
     if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.type !== 'string') throw new Error(`node ${index + 1} has no id or type`);
     const at = isRecord(raw.position) ? raw.position : {};
     const coord = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? n : 0);
-    return {
+    // A type the old app itself had retired (a `piano`, a `cello`) comes as what it became.
+    return migrateLegacyInstrumentNode<OldNode>({
         id: raw.id,
         type: raw.type,
         position: { x: coord(at.x), y: coord(at.y) },
@@ -221,7 +223,7 @@ function readNode(raw: unknown, index: number): OldNode {
         ...(typeof raw.pluginId === 'string' ? { pluginId: raw.pluginId } : {}),
         ports: Array.isArray(raw.ports) ? raw.ports.filter(isRecord).map((p) => ({ id: String(p.id), name: typeof p.name === 'string' ? p.name : undefined, type: typeof p.type === 'string' ? p.type : undefined, direction: typeof p.direction === 'string' ? p.direction : undefined })) : [],
         ...(typeof raw.parentId === 'string' ? { parentId: raw.parentId } : {}),
-    };
+    });
 }
 
 function readWire(raw: unknown, index: number): OldWire {
