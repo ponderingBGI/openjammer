@@ -30,9 +30,8 @@
  * patch has and its transport come in.
  */
 
-import { getNodeDefinition } from '../engine/registry';
-import type { NodeType, Position } from '../engine/types';
-import { effectLoweringFor, manifestFor, type ParamDecl } from '../engine/manifest';
+import { oldNodeParams, oldNodeType } from '../engine/oldNodeTypes';
+import type { Position } from '../engine/types';
 import { readArrangement } from '../song/project';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AudioSource, AutomationLane, Location, MidiSource, Source } from '../song/types';
 import { blobName, printBlobRef, sha256Hex } from './coreLive';
@@ -204,14 +203,9 @@ export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Positio
     const unbound = new Set<string>();
     const ports = new Map<string, SongOldNode['ports']>();
     arr.graph.nodes.forEach((spec, index) => {
-        let definition: ReturnType<typeof getNodeDefinition> | undefined;
-        try {
-            definition = getNodeDefinition(spec.type as NodeType);
-        } catch {
-            definition = undefined;
-        }
-        const data = { ...(definition?.defaultData ?? {}), ...(spec.data ?? {}) } as Record<string, unknown>;
-        const nodePorts = definition?.defaultPorts.map((port) => ({ id: port.id, name: port.name, type: port.type, direction: port.direction })) ?? [];
+        const definition = oldNodeType(spec.type);
+        const data = { ...(definition?.data ?? {}), ...(spec.data ?? {}) } as Record<string, unknown>;
+        const nodePorts = definition?.ports.map((port) => ({ id: port.id, name: port.name, type: port.type, direction: port.direction })) ?? [];
         ports.set(spec.ref, nodePorts);
         if (spec.type === 'speaker') {
             speakers.set(spec.ref, data);
@@ -954,13 +948,7 @@ function mapLane(lane: AutomationLane, ctx: SongContext, own?: SongNewNode): Map
     if (!spec) return `it moved "${lane.ref}", which the song graph does not have`;
     const node = own ?? ctx.made.get(ctx.song.keys.get(lane.ref) ?? '');
     if (!node) return `the node it moved (${spec.type}) was not carried`;
-    let decls: ParamDecl[];
-    try {
-        decls = spec.type === 'effect' ? effectLoweringFor({ ...getNodeDefinition('effect' as NodeType).defaultData, ...(spec.data ?? {}) }).params : manifestFor(spec.type as NodeType).params;
-    } catch {
-        return `its node ${spec.type} has no parameters this importer knows`;
-    }
-    const decl = decls.find((item) => item.id === lane.param);
+    const decl = oldNodeParams(spec.type, spec.data).find((item) => item.id === lane.param);
     if (!decl) return `it moved parameter ${lane.param} of ${spec.type}, which that node does not have`;
     // A group plays as the nodes inside it: its own inputs are no lane's to move (`laneTrouble`).
     if (ctx.kinds.get(node.kind)?.patch) return `${node.id} is a group, and a lane cannot move an input of a group yet`;
