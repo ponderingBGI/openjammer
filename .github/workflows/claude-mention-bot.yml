@@ -68,7 +68,7 @@ jobs:
 
                **Code fixes/changes:**
                - Make the requested changes to the code
-               - Run quality checks: `npm run build && npm run lint && npm run test:run`
+               - Run quality checks: `bun run build && bun run lint && bun run test`
                - If checks pass, commit: `git add . && git commit -m "[skip ci] fix: <description>" && git push`
                - Reply to the comment with what you did
 
