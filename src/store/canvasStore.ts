@@ -55,15 +55,12 @@ interface CanvasStore {
     // Accept either (nodeId, portIds) or pre-built sources array
     startConnecting: (nodeIdOrSources: string | ConnectionSource[], portIds?: string | string[], pendingDisconnectId?: string) => void;
     stopConnecting: () => void;
-    clearPendingDisconnect: () => void;
-    getPendingDisconnect: () => string | null;
     setHoverTarget: (nodeId: string | null, portId?: string, portType?: 'audio' | 'control' | 'universal', portDirection?: 'input' | 'output') => void;
     toggleGhostMode: () => void;
     setOpenNode: (nodeId: string | null) => void;
 
     // Coordinate Transforms
     screenToCanvas: (screenPos: Position) => Position;
-    canvasToScreen: (canvasPos: Position) => Position;
 
     // Navigation
     fitToNodes: (bounds: NodeBounds, viewportWidth: number, viewportHeight: number) => void;
@@ -168,10 +165,6 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         pendingDisconnect: null
     }),
 
-    clearPendingDisconnect: () => set({ pendingDisconnect: null }),
-
-    getPendingDisconnect: () => get().pendingDisconnect,
-
     setHoverTarget: (nodeId, portId, portType, portDirection) => {
         if (nodeId === null) {
             set({ hoverTarget: null });
@@ -190,14 +183,6 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         return {
             x: (screenPos.x - canvasRect.left - pan.x) / zoom,
             y: (screenPos.y - canvasRect.top - pan.y) / zoom
-        };
-    },
-
-    canvasToScreen: (canvasPos) => {
-        const { pan, zoom, canvasRect } = get();
-        return {
-            x: canvasPos.x * zoom + pan.x + canvasRect.left,
-            y: canvasPos.y * zoom + pan.y + canvasRect.top
         };
     },
 

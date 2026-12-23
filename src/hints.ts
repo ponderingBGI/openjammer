@@ -274,8 +274,6 @@ export const HINTS = {
     reportReading: { hint: 'Reading the engine…' },
 } as const satisfies Record<string, HintEntry>;
 
-export type HintId = keyof typeof HINTS;
-
 /**
  * The inputs a generator keeps under More on the Picture card, by port name:
  * a few words each. A kind's input not named here shows its name alone.
