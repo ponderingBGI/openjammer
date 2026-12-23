@@ -1,0 +1,15 @@
+addon effects
+title Effects
+says  Filter, echo and shape a sound
+kind  audio.filter
+kind  audio.lowpass
+kind  audio.distortion
+kind  audio.delay
+kind  audio.reverb
+kind  audio.convolution
+kind  audio.pan
+kind  audio.width
+kind  audio.multiply
+kind  audio.subtract
+kind  audio.limiter
+kind  audio.sweep

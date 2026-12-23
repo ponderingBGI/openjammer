@@ -63,7 +63,7 @@ describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
         const patch = join(dir, 'song.oj');
         writeFileSync(patch, 'node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n');
         // Only its own folder is scanned (`OJ_CLAP_DIRS`), never the plugins installed on this computer.
-        const env = engineEnv({ HOME: join(dir, 'home'), OJ_PLUGINS: join(dir, 'index'), OJ_CLAP_DIRS: join(dir, 'clap'), OJ_PLUGHOST: HOST!, OJ_STORE: '', OJ_BLOBS: '' });
+        const env = engineEnv({ HOME: join(dir, 'home'), OJ_PLUGINS: join(dir, 'index'), OJ_CLAP_DIRS: join(dir, 'clap'), OJ_PLUGHOST: HOST!, OJ_ADDONS: join(dir, 'addons'), OJ_STORE: '', OJ_BLOBS: '' });
         delete env.DISPLAY;
         delete env.OJ_TRUST;
         engine = spawn(OJ!, ['serve', patch, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, env, stdio: 'ignore' });
@@ -88,6 +88,9 @@ describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
 
     it('scans when the Browser asks, and lists the plugins found with their families', async () => {
         expect([...session.kinds.keys()].some((id) => id.startsWith('clap.'))).toBe(false);
+        // The format is an add-on: nothing is looked for until it is on.
+        expect(await scanPlugins()).toBe(false);
+        expect((await session.request('addon add clap')).ok).toBe(true);
         expect(await scanPlugins()).toBe(true);
         const result = await until('the scan', () => !useCorePlugins.getState().scan.running && useCorePlugins.getState().scan.result, 60_000);
         expect(result).toMatchObject({ ok: true, kinds: 8, probed: 1, known: 0, leftOut: [] });

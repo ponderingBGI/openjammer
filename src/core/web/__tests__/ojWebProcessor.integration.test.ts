@@ -94,7 +94,7 @@ describe.skipIf(skip)('the engine in a page, on its audio thread', () => {
     it('plays, and once the engine traps it plays silence, says so once, and leaves nobody waiting', async () => {
         const processor = new Made!() as Processor & { far: MessagePort };
         const page = listen(processor.far);
-        processor.far.postMessage({ type: 'boot', engine: bundle.engine.slice(0), kinds: bundle.kinds, start: { patch: bundle.patch }, peer: 'page-test', readOnly: false, word: 'w', latencyMs: 0 });
+        processor.far.postMessage({ type: 'boot', engine: bundle.engine.slice(0), addons: bundle.addons, chosen: '', kinds: bundle.kinds, start: { patch: bundle.patch }, peer: 'page-test', readOnly: false, word: 'w', latencyMs: 0 });
         await page.next<{ type: string }>((m) => m.type === 'booted');
 
         // A client, as CoreSession talks to it.
@@ -104,6 +104,14 @@ describe.skipIf(skip)('the engine in a page, on its audio thread', () => {
         const client = listen(channel.port1);
         channel.port1.postMessage('hello oj 1 w');
         expect(await client.next<string>(() => true)).toBe('ok oj 1');
+
+        // Which add-ons are on is kept by the page, and heard of when another tab changed it.
+        channel.port1.postMessage('addon add synths');
+        expect(await page.next<{ type: string }>((m) => m.type === 'addons')).toEqual({ type: 'addons', chosen: 'add synths\n' });
+        expect(await client.next<string>(() => true)).toBe('addons changed');
+        expect(await client.next<string>(() => true)).toBe('ok');
+        processor.far.postMessage({ type: 'addons', chosen: '' });
+        expect(await client.next<string>(() => true)).toBe('addons changed');
 
         let out = block();
         processor.process([], out);
@@ -148,7 +156,7 @@ describe.skipIf(skip)('the engine in a page, on its audio thread', () => {
         const page = listen(processor.far);
         processor.far.postMessage({ type: 'snapshot', ask: 7 });
         expect(await page.next<{ ask?: number }>((m) => m.ask === 7)).toEqual({ type: 'snapshot', ask: 7, why: 'the engine is not up' });
-        processor.far.postMessage({ type: 'boot', engine: new ArrayBuffer(8), kinds: [], start: { patch: '' }, peer: 'page-test', readOnly: false, word: 'w', latencyMs: 0 });
+        processor.far.postMessage({ type: 'boot', engine: new ArrayBuffer(8), addons: [], chosen: '', kinds: [], start: { patch: '' }, peer: 'page-test', readOnly: false, word: 'w', latencyMs: 0 });
         const failed = await page.next<{ type: string; reasons: string[] }>((m) => m.type === 'failed');
         expect(failed.reasons).toHaveLength(1);
         const out = block();

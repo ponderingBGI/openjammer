@@ -9,6 +9,7 @@
  *   core-bundle/bin/openjammer-oj-<target triple>[.exe]          Tauri sidecar
  *   core-bundle/bin/openjammer-oj-plughost-<target triple>[.exe] Tauri sidecar
  *   core-bundle/share/kinds/<kind>/...                            resources: core/kinds
+ *   core-bundle/share/addons/<id>/addon.oj                       resources: core/addons
  *   core-bundle/share/prebuilt/{index,<kind>.wasm}                resources: core/prebuilt
  *   core-bundle/share/licenses/...                                resources: core/licenses
  *
@@ -178,6 +179,8 @@ cpSync(join(core, 'kinds'), join(share, 'kinds'), {
   recursive: true,
   filter: (path) => basename(path) !== '.cache' && !path.endsWith('.wasm'),
 });
+
+cpSync(join(core, 'addons'), join(share, 'addons'), { recursive: true });
 
 // The kinds built ahead of time, by an `oj` that runs here: the one just built
 // (a static musl `oj` runs on any Linux of its processor), or one built for

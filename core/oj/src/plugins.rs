@@ -829,6 +829,12 @@ fn ending(format: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a file's name ends as a plugin of `format` does.
+fn is_of(file: &Path, format: &str) -> bool {
+    let has = file.extension().zip(ending(format));
+    has.is_some_and(|(has, ending)| has.eq_ignore_ascii_case(ending))
+}
+
 /// The formats the host program hosts, as it says (`oj-plughost formats`).
 /// A host from before it could say hosts CLAP only; so is one that cannot be
 /// asked, whose probe then says why it cannot run.
@@ -876,13 +882,7 @@ fn candidates(
     }
     paths.sort();
     for path in paths {
-        let plugin = path.extension().is_some_and(|e| {
-            formats
-                .iter()
-                .filter_map(|f| ending(f))
-                .any(|ending| e.eq_ignore_ascii_case(ending))
-        });
-        if plugin {
+        if formats.iter().any(|f| is_of(&path, f)) {
             out.push(path.canonicalize().unwrap_or(path));
         } else if path.is_dir() && depth < 4 {
             candidates(&path, formats, depth + 1, out, unread);
@@ -988,6 +988,21 @@ struct Seen {
     /// The plugins the file holds that an earlier file won.
     others: Vec<String>,
     failed: Option<String>,
+}
+
+impl Seen {
+    /// The line that says so, for `file`.
+    fn line(&self, file: &Path) -> String {
+        let (stamp, file) = (&self.stamp, file.display());
+        match &self.failed {
+            Some(why) => format!("failed\t{stamp}\t{file}\t{why}\n"),
+            None => format!(
+                "ok\t{stamp}\t{file}\t{}\t{}\n",
+                self.kinds.join(" "),
+                self.others.join(" ")
+            ),
+        }
+    }
 }
 
 fn read_seen(index: &Path) -> BTreeMap<PathBuf, Seen> {
@@ -1223,16 +1238,19 @@ fn ended(status: &std::process::ExitStatus) -> String {
 /// A file that did not change since it was last probed is not probed again,
 /// and one that failed is not tried again until it changes.
 pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, String> {
-    scan_retrying(dirs, index, host, &|_| false)
+    scan_retrying(dirs, index, host, &FORMATS, &|_| false)
 }
 
 /// [`scan`], probing again the files that were left out for which `retry`
 /// is true, though they did not change: a person who fixed what made a
-/// plugin fail (a library it needed, a licence) says to try it again.
+/// plugin fail (a library it needed, a licence) says to try it again. Only
+/// plugins of the formats in `only` are looked for; what is known of the
+/// others stays as it is.
 pub fn scan_retrying(
     dirs: &[PathBuf],
     index: &Path,
     host: &Path,
+    only: &[&str],
     retry: &dyn Fn(&Path) -> bool,
 ) -> Result<Scanned, String> {
     // A probe loads the plugin's code, which Safe Mode holds back.
@@ -1260,7 +1278,8 @@ pub fn scan_retrying(
     let cannot = |e: std::io::Error| format!("{}: {e}", index.display());
     std::fs::create_dir_all(index).map_err(cannot)?;
     let seen = read_seen(index);
-    let formats = host_formats(host);
+    let mut formats = host_formats(host);
+    formats.retain(|f| only.contains(&f.as_str()));
     let mut files = Vec::new();
     let mut scanned = Scanned::default();
     for dir in dirs {
@@ -1269,6 +1288,13 @@ pub fn scan_retrying(
     files.dedup();
     let mut list = String::new();
     let mut keep: Vec<String> = Vec::new();
+    for (file, known) in &seen {
+        let mut left_out = FORMATS.iter().filter(|f| !only.contains(f));
+        if left_out.any(|f| is_of(file, f)) {
+            list.push_str(&known.line(file));
+            keep.extend(known.kinds.iter().cloned());
+        }
+    }
     for file in files {
         let now = stamp(&file);
         let display = file.display().to_string().replace(['\t', '\n'], " ");
@@ -1292,11 +1318,9 @@ pub fn scan_retrying(
                     }) =>
             {
                 scanned.known += 1;
+                list.push_str(&known.line(&file));
                 match &known.failed {
-                    Some(why) => {
-                        list.push_str(&format!("failed\t{now}\t{display}\t{why}\n"));
-                        scanned.quarantined.push((file.clone(), why.clone()));
-                    }
+                    Some(why) => scanned.quarantined.push((file.clone(), why.clone())),
                     None => {
                         for kind in &known.kinds {
                             let dir = index.join(kind);
@@ -1307,11 +1331,6 @@ pub fn scan_retrying(
                                 }
                             }
                         }
-                        list.push_str(&format!(
-                            "ok\t{now}\t{display}\t{}\t{}\n",
-                            known.kinds.join(" "),
-                            known.others.join(" ")
-                        ));
                     }
                 }
                 continue;
