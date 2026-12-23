@@ -6,7 +6,6 @@ describe('editingContextStore zoom', () => {
         viewports: {
             canvas: useEditingContextStore.getInitialState().viewports.canvas,
             arrangement: { ...useEditingContextStore.getInitialState().viewports.arrangement },
-            pianoroll: { ...useEditingContextStore.getInitialState().viewports.pianoroll },
         },
     }));
 
@@ -51,23 +50,35 @@ describe('timeline magnetic snap', () => {
 });
 
 describe('editingContextStore surface selection history', () => {
-    it('keeps arrangement and piano-roll depth, branches, undo, and redo independent', () => {
+    it('walks back and forth through what was chosen, the timeline\'s apart from the canvas\'s', () => {
         const context = useEditingContextStore.getState();
-        context.beginSelectionOpHistory('arrangement');
-        context.beginSelectionOpHistory('pianoroll');
-        context.beginSelectionOp('arrangement');
-        context.setSelection('arrangement', { clipIds: ['clip-a'] });
-        context.commitSelectionOp('arrangement');
-        context.beginSelectionOp('pianoroll');
-        context.setSelection('pianoroll', { noteIds: ['note-a'] });
-        context.commitSelectionOp('pianoroll');
+        const chosen = (surface: 'arrangement' | 'canvas') => useEditingContextStore.getState().viewports[surface].selection.clipIds;
+        for (const surface of ['arrangement', 'canvas'] as const) {
+            context.beginSelectionOpHistory(surface);
+            context.beginSelectionOp(surface);
+            context.setSelection(surface, { clipIds: [`of-${surface}`] });
+            context.commitSelectionOp(surface);
+        }
         context.undoSelection('arrangement');
-        expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds).toEqual([]);
-        expect(useEditingContextStore.getState().viewports.pianoroll.selection.noteIds).toEqual(['note-a']);
-        context.undoSelection('pianoroll');
+        expect(chosen('arrangement')).toEqual([]);
+        expect(chosen('canvas')).toEqual(['of-canvas']);
+        context.undoSelection('canvas');
         context.redoSelection('arrangement');
-        expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds).toEqual(['clip-a']);
-        expect(useEditingContextStore.getState().viewports.pianoroll.selection.noteIds).toEqual([]);
+        expect(chosen('arrangement')).toEqual(['of-arrangement']);
+        expect(chosen('canvas')).toEqual([]);
+    });
+
+    it('has one kind of thing chosen at a time: what Delete takes is what was chosen last', () => {
+        const context = useEditingContextStore.getState();
+        const selection = () => useEditingContextStore.getState().viewports.arrangement.selection;
+        context.setSelection('arrangement', { clipIds: ['clip-a'] });
+        context.setSelection('arrangement', { noteIds: ['note-a'] });
+        expect(selection()).toMatchObject({ clipIds: [], noteIds: ['note-a'] });
+        context.setSelection('arrangement', { clipIds: ['clip-b'] });
+        expect(selection()).toMatchObject({ clipIds: ['clip-b'], noteIds: [] });
+        // Choosing nothing of one kind lets nothing of another go.
+        context.setSelection('arrangement', { noteIds: [] });
+        expect(selection()).toMatchObject({ clipIds: ['clip-b'], noteIds: [] });
     });
 
     it('aborts to the exact pre-operation selection', () => {

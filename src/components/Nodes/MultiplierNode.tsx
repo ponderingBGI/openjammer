@@ -18,9 +18,10 @@ import { useCallback, useMemo } from 'react';
 import type { GraphNode, MultiplierNodeData } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
-import { Chip, ValueScrubber, Hint } from '@openjammer/oj-ui';
-import { drivenFacePaths, faceFieldBound } from '../../core/faces';
+import { ValueScrubber, Hint } from '@openjammer/oj-ui';
+import { drivenFacePaths, faceFieldBound, faceForKind } from '../../core/faces';
 import { useGestureBracket } from './nodeControls';
+import { PortDial } from './PortDial';
 import './MultiplierNode.css';
 
 interface MultiplierNodeProps {
@@ -76,14 +77,15 @@ export function MultiplierNode({ node }: MultiplierNodeProps) {
 
     const { ref } = useScrollCapture<HTMLDivElement>({
         onScroll: handleScroll,
-        enabled: !secondConnected,
+        enabled: !driven,
     });
 
+    const port = (typeof coreKind === 'string' && faceForKind(coreKind)?.bind[0]?.port) || 'factor';
     return (
         <div className="multiplier-node">
-            <Hint hint={
+            <PortDial node={node.id} port={port} from={drivenBy} value={factor}>{(dialled) => <Hint hint={
                     drivenBy
-                        ? `The multiplier is driven by ${drivenBy}`
+                        ? 'The cable sets the multiplier'
                         : noFactor
                             ? 'A sound times a sound: b is the multiplier'
                             : secondConnected
@@ -94,19 +96,15 @@ export function MultiplierNode({ node }: MultiplierNodeProps) {
                 className="multiplier-value"
                 onPointerLeave={gesture.end}
             >
+                {dialled.socket}
                 <ValueScrubber
-                    value={factor}
-                    display={noFactor ? '× b' : `× ${factor.toFixed(2)}`}
+                    value={dialled.value}
+                    display={noFactor ? '× b' : `× ${dialled.value.toFixed(2)}`}
                     editable={!driven}
                     disabled={driven}
                     onCommit={(next) => { setFactor(next); gesture.end(); }}
                 />
-            </div></Hint>
-            {driven && (
-                <div className="oj-node__meta multiplier-driven">
-                    <Chip>driven by {drivenBy ?? (noFactor ? 'b' : 'In 2')}</Chip>
-                </div>
-            )}
+            </div></Hint>}</PortDial>
         </div>
     );
 }

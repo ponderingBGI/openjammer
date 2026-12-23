@@ -11,9 +11,10 @@ import { keepPhrase, phraseWindow, useInk, wetPhrases, type Phrase } from '../..
 import type { OpenLane } from '../../song/beginSong';
 import type { ArrangementTrack } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
+import { pitchRows } from './geometry';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 
-export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight, range }: {
+export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight, pitches, below, inside }: {
     phrase: Phrase;
     /** The track it goes to, or the instrument that gets one with it. */
     on: string | OpenLane;
@@ -21,7 +22,10 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
     pxPerTick: number;
     ticksPerBar: number;
     laneHeight: number;
-    range: PitchRange;
+    pitches: PitchRange;
+    below: number;
+    /** The clip in its lane is open: there the notes that are kept can be taken, so only the wet ones themselves are pressed to keep them. */
+    inside: boolean;
 }) {
     const heldRef = useRef<HTMLDivElement>(null);
     /** Until when what is held has been drawn. */
@@ -42,9 +46,8 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
     }, [held, phrase, track, ticksPerBar, pxPerTick, to]);
 
     const height = laneHeight - 8;
-    const span = Math.max(1, range.hi - range.lo);
-    const room = Math.max(2, height - 24);
-    const thick = Math.max(3, Math.min(5, room / span));
+    const { top, row } = pitchRows(pitches, height, { below });
+    const thick = inside ? Math.max(2, row - 1) : Math.max(3, Math.min(5, row));
     const wet = useInk((state) => state.phrases);
     const { before, after } = useMemo(() => {
         const all = wetPhrases(wet, phrase.node);
@@ -54,7 +57,7 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
     const { look, wipe } = useInk.getState();
 
     return (
-        <div className="arrangement-ink" style={{ left: from * pxPerTick, width: (to - from) * pxPerTick, height }} data-testid="ink" onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+        <div className={`arrangement-ink${inside ? ' is-inside' : ''}`} style={{ left: from * pxPerTick, width: (to - from) * pxPerTick, height }} data-testid="ink" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { if (inside && (event.target as Element).closest('.arrangement-ink__notes')) keepPhrase(phrase, on); }} onDoubleClick={(event) => event.stopPropagation()}>
             <Hint {...HINTS.keepInk}>
                 <button type="button" className="arrangement-ink__keep" aria-label={`Keep the ${phrase.notes.length === 1 ? 'note' : `${phrase.notes.length} notes`} you played`} onClick={() => keepPhrase(phrase, on)} />
             </Hint>
@@ -65,7 +68,7 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
                         data-held={note.down ? note.tick : undefined}
                         style={{
                             left: (notesAt - from + note.tick) * pxPerTick,
-                            top: 20 + ((range.hi - note.pitch) / span) * room - thick / 2,
+                            top: top + (pitches.hi - note.pitch) * row + (row - thick) / 2,
                             width: note.down ? undefined : Math.max(2, note.durTick * pxPerTick),
                             height: thick,
                             opacity: 0.6 + 0.4 * (note.vel / 127),
