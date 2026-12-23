@@ -6,6 +6,7 @@
  * is installed by the desktop app, here one that answers as told.
  */
 
+import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const web = vi.hoisted(() => ({ on: false }));
@@ -321,17 +322,53 @@ describe('a plugin', () => {
     it('that is a folder is one plugin, however deep it came in, and goes with every file in it', async () => {
         const clap = addon('clap', true, '.clap', 'plugin');
         const vst3 = addon('vst3', false, '.vst3', 'plugin');
-        const { plugins, rest } = pluginsIn([at('0/new/Dexed.vst3/Contents/x86_64-linux/Dexed.so', 'code'), at('0/new/Dexed.vst3/moduleinfo.json', '{}'), at('0/new/read me.txt'), at('1/Dexed.vst3/a'), at('Kick.CLAP')], [clap, vst3]);
-        expect(plugins.map((plugin) => [plugin.file.name, plugin.addon.id, plugin.parts.map(({ path }) => path)])).toEqual([
+        const { plugins, rest } = pluginsIn([at('0/new/Dexed.vst3/Contents/x86_64-linux/Dexed.so', 'code'), at('0/new/Dexed.vst3/moduleinfo.json', '{}'), at('0/new/read me.txt'), at('1/Dexed.vst3/a'), at('Kick.CLAP'), at('kick.wav'), at('2/hat.wav')], [clap, vst3]);
+        expect(plugins.map(([plugin]) => [plugin.file.name, plugin.addon.id, plugin.parts.map(({ path }) => path)])).toEqual([
             ['Dexed.vst3', 'vst3', ['Dexed.vst3/Contents/x86_64-linux/Dexed.so', 'Dexed.vst3/moduleinfo.json']],
             ['Dexed.vst3', 'vst3', ['Dexed.vst3/a']],
             ['Kick.CLAP', 'clap', ['Kick.CLAP']],
         ]);
-        expect(rest.map(({ name }) => name)).toEqual(['read me.txt']);
-        const sent = await packed(plugins[0]!.parts);
+        // What lies beside a plugin is its own.
+        expect(rest.map(({ path }) => path)).toEqual(['kick.wav', '2/hat.wav']);
+        const sent = await packed(plugins[0]![0]!.parts);
         const length = new DataView(sent.buffer).getUint32(0, true);
         const text = new TextDecoder().decode(sent.subarray(4));
         expect(JSON.parse(text.slice(0, length))).toEqual([['Dexed.vst3/Contents/x86_64-linux/Dexed.so', 4], ['Dexed.vst3/moduleinfo.json', 2]]);
         expect(text.slice(length)).toBe('code{}');
+    });
+
+    it('that came in a zip, in several formats and for several systems, is installed as the first this computer takes', async () => {
+        const { edits } = engine();
+        const sent: string[] = [];
+        app((bytes) => {
+            const text = new TextDecoder().decode(bytes.subarray(4));
+            sent.push(text.slice(text.indexOf(']]') + 2));
+            if (text.endsWith('exe')) throw new Error('it is made for Windows');
+            return { said: 'yes', kinds: ['clap.org.surge'] };
+        });
+        const zip = zipSync({ 'Surge/Manual.pdf': strToU8('pages'), 'Surge/shot.png': strToU8('picture'), 'Surge/Windows/Surge.clap': strToU8('exe'), 'Surge/Linux/Surge.clap': strToU8('elf'), '__MACOSX/Surge/._Surge.clap': strToU8('shadow') });
+        await dropFiles([file('Surge-1.3.zip', zip.slice())], AT, null);
+        expect(sent).toEqual(['exe', 'elf']);
+        expect(edits.map(({ lines }) => lines[0])).toEqual([expect.stringMatching(/ clap\.org\.surge$/)]);
+        expect(asks()).toEqual([]);
+    });
+});
+
+describe('a zip', () => {
+    it('is what it holds, and says nothing of what goes with it', async () => {
+        const { edits } = engine();
+        const kick = new Uint8Array(writeWav([new Float32Array([0, 0.5])], 48000));
+        await dropFiles([file('Drums.zip', zipSync({ 'Drums/': new Uint8Array(), 'Drums/kick.wav': kick, 'Drums/hat.wav': kick, 'Drums/Licence.txt': strToU8('free') }).slice())], AT, null);
+        expect(edits).toHaveLength(1);
+        expect(edits[0]!.lines.filter((line) => line.startsWith('node ')).map((line) => line.split(':').at(-1))).toEqual(['kick.wav', 'hat.wav']);
+        expect(asks()).toEqual([]);
+    });
+
+    it('that cannot be read, or holds nothing to open, says so', async () => {
+        const { edits } = engine();
+        await dropFiles([file('torn.zip')], AT, null);
+        await dropFiles([file('notes.zip', zipSync({ 'notes.txt': strToU8('words') }).slice())], AT, null);
+        expect(asks()).toMatchObject([{ state: 'unknown', files: [{ name: 'torn.zip' }] }, { state: 'unknown', files: [{ name: 'notes.txt' }] }]);
+        expect(edits).toEqual([]);
     });
 });

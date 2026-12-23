@@ -3146,7 +3146,6 @@ impl Service {
     /// Read the ports the patch chose for a plugin kind again now, without
     /// waiting for the files to be seen to change, and run the patch on them.
     fn take_ports(&mut self, kind: &str) -> Result<(), Vec<String>> {
-        self.kinds_answer.forget();
         self.kinds_read = Some(Instant::now());
         let roots = kinds::roots(Some(&self.path), &self.extra);
         (self.library.take_ports(kind, &roots)).map_err(|e| vec![e])?;
@@ -3154,10 +3153,9 @@ impl Service {
         self.rebuild()
     }
 
-    /// Take kinds read off the engine's thread, without building the patch on
-    /// them yet.
+    /// Take kinds read off the engine's thread; [`Self::rebuild`] then runs the
+    /// patch on them.
     fn take_kinds(&mut self, library: Library) {
-        self.kinds_answer.forget();
         if crate::comfy::differ(&self.library, &library) {
             self.unsaid.push("kinds changed comfyui".to_string());
         }

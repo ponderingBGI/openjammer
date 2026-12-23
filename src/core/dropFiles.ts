@@ -6,9 +6,10 @@
  *
  * One way in for every file: its bytes are kept beside the patch (a sound as a
  * WAV the kinds read) and the node's input names them; a ComfyUI workflow is a
- * node of its own. Files dropped together are one step of undo per add-on.
- * A patch (`dropPatch.ts`) asks once for all it needs. A plugin (`dropPlugin.ts`)
- * is installed by the desktop app, which asks in the system's own dialog.
+ * node of its own. Files dropped together are one step of undo per add-on. A
+ * zip is the folder it holds (`unzipped.ts`). A patch (`dropPatch.ts`) asks once
+ * for all it needs. A plugin (`dropPlugin.ts`) is installed by the desktop app,
+ * which asks in the system's own dialog.
  */
 
 import { toast } from 'sonner';
@@ -19,6 +20,7 @@ import type { Position } from '../engine/types';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
 import { droppedFiles } from '../utils/droppedFiles';
+import { unzipped } from '../utils/unzipped';
 import { stepBackForCard } from '../utils/stepBack';
 import { addAddon, openerOf, setAlways, type Opener } from './addons';
 import type { CoreGraphBinding } from './coreGraph';
@@ -31,7 +33,7 @@ import { importWorkflow, OPENS_WORKFLOW } from './coreWorkflows';
 import { findPlugins } from './corePlugins';
 import { tauriBridge } from './desktopBridge';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
-import { installPlugin, pluginsIn, type DroppedPlugin } from './dropPlugin';
+import { cameIn, installPlugin, pluginsIn, type DroppedPlugin } from './dropPlugin';
 import { addNodeLines } from './projection';
 import { splitRef, type Addon } from './protocol';
 import { PHOTO_KIND } from './pictureRefs';
@@ -187,8 +189,8 @@ function patchTogether(dropped: DroppedPatch, addons: readonly Addon[], binding:
     };
 }
 
-function pluginTogether(plugin: DroppedPlugin): Together {
-    const { file } = plugin;
+function pluginTogether(as: DroppedPlugin[]): Together {
+    const { file } = as[0]!;
     return {
         files: [file],
         rows: 1,
@@ -197,7 +199,7 @@ function pluginTogether(plugin: DroppedPlugin): Together {
         place: async (binding, at, holder) => {
             // The system asks; meanwhile it stands where it was let go.
             const waits = put({ files: [file], needs: [], place: nothing, at, holder, state: 'adding' });
-            const kinds = await installPlugin(binding, plugin);
+            const kinds = await installPlugin(binding, as);
             dismissAsk(waits.id);
             if ('why' in kinds) return [{ file, why: kinds.why }];
             if (kinds.length === 1) {
@@ -215,7 +217,7 @@ function pluginTogether(plugin: DroppedPlugin): Together {
 export async function dropFiles(source: DataTransfer | readonly File[], at: Position, holder: string | null): Promise<void> {
     const binding = useCoreRuntime.getState().binding;
     if (!binding) return;
-    const dropped = Array.isArray(source) ? source.map((file: File) => ({ path: file.name, file })) : await droppedFiles(source as DataTransfer);
+    const dropped = await unzipped(Array.isArray(source) ? source.map((file: File) => ({ path: file.name, file })) : await droppedFiles(source as DataTransfer));
     // The state as the engine has it now, not as a page last heard it.
     const said = await binding.session.addons().catch((error: Error) => error);
     if (said instanceof Error) return sayFailed(dropped.map(({ file }) => ({ file, why: said.message })), at, holder);
@@ -223,8 +225,11 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
     const { plugins, rest } = pluginsIn(others, said.addons);
     const groups: Together[] = [...patches.map((patch) => patchTogether(patch, said.addons, binding)), ...plugins.map(pluginTogether)];
     const byInput = new Map<string, Together>();
-    for (const file of rest) {
-        const opener = await openerOf(file, said.addons);
+    const opened = await Promise.all(rest.map(async ({ path, file }) => ({ from: cameIn(path), file, opener: await openerOf(file, said.addons) })));
+    // Of a folder or a zip, what nothing opens is said only when nothing else of it is taken.
+    const useful = new Set(opened.flatMap(({ from, opener }) => (opener && from !== null ? from : [])));
+    for (const { from, file, opener } of opened) {
+        if (!opener && from !== null && useful.has(from)) continue;
         const key = opener?.opens.into ?? '';
         let group = byInput.get(key);
         if (!group) {
