@@ -1,6 +1,5 @@
 # justfile — the ONE command surface. CI workflows AND lefthook both call these
-# recipes; no merge-gating command is ever encoded twice. (Plan: docs/plans/07-reference-configs.md §5,
-# docs/plans/01-testing-and-reliability.md §T1, docs/plans/00-overview.md §F1.)
+# recipes; no merge-gating command is ever encoded twice.
 
 # The maintainer's primary box is Windows 11 / PowerShell. Without this, `just`
 # defaults to `sh` (absent on a fresh Windows dev box) and every recipe fails.

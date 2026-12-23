@@ -33,14 +33,6 @@ everything else is the way it is.
   published reliability contract, quarantine/Bench behavior, and the verified OSS matrix.
 - [TESTING.md](TESTING.md): the test lanes and how to run them.
 
-## Decision records
-
-The Ctrl+K / AI design history lives in
-[CTRL-K-AND-AI-DECISIONS.md](CTRL-K-AND-AI-DECISIONS.md) and
-[CTRL-K-AND-AI-PLAN.md](CTRL-K-AND-AI-PLAN.md). The latency and pipeline strategy notes
-(`GPU_LATENCY_STRATEGY.md`, `PIPELINE_PRERENDERING_STRATEGY.md`,
-`UNIFIED_PIPELINE_OPTIMIZATION_PLAN.md`) record how we chase the `<5ms` target.
-
 ---
 
 Working guidance for contributors and the AI agent lives at

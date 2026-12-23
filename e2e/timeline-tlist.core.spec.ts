@@ -41,9 +41,8 @@
  *    harness: T19b (canvas `E` eaten by the note row), T27 (no shipped path
  *    calls `stop()` twice), T39 (no `touch-action`, so Chromium cancels every
  *    touch drag) and X5b (a pointer gesture on a note clears the inline roll's
- *    note selection). All four are FIXED and live — findings F1-F4 in
- *    `plans/redesign-new-dna/W6-E2E-REPORT.md`, closed by lane W6-T, whose
- *    report records the root cause and the pinning unit test behind each.
+ *    note selection). All four are FIXED and live,
+ *    each pinned by a unit test.
  */
 
 import { expect, test, type Locator, type Page } from '@playwright/test';

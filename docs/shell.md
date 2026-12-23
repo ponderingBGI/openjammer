@@ -86,9 +86,8 @@ The topbar and the pill release focus after a pointer activation and keep it aft
   outputs cannot connect. Reach for an input.") rather than silently. Arming and landing
   dispatch the same pointer events the card already handles, so the keyboard route **is** the
   pointer route — ghost ports, instrument auto-expansion and the pending reconnect all behave
-  identically, and `addConnection` is reached down exactly one path. This also closes UI-017
-  (`plans/redesign-new-dna/03-canvas-app-reliability-audit.md:41`), whose keyboard route into
-  `startConnecting` failed on `button === 0`.
+  identically, and `addConnection` is reached down exactly one path. An earlier keyboard
+  route into `startConnecting` failed on `button === 0`; this one does not have that problem.
 
 One thing deliberately stays out of the tab order: a `KeyTile`'s socket. There the *tile* is
 the control and it names itself; a socket claiming `role="button"` inside it would nest one
