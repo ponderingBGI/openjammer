@@ -363,15 +363,27 @@ export function busLines(patch: CoreDoc, node: string, start: string, taken: Set
     }
     const lines: string[] = [];
     for (const [from, targets] of fed) {
-        const pan = freeId(patch, `${node}-pan`, taken);
-        const gain = freeId(patch, `${node}-gain`, taken);
-        lines.push(`node ${pan} ${STRIP_PAN_KIND}`, `node ${gain} ${STRIP_GAIN_KIND} glide=${STRIP_GLIDE}`);
-        for (const to of targets) lines.push(`unwire ${to}`);
-        lines.push(`wire ${from} -> ${pan}.audio`, `wire ${pan}.audio -> ${gain}.audio`);
-        for (const to of targets) lines.push(`wire ${gain}.audio -> ${to}`);
-        lines.push(`wire ${node}.pan -> ${pan}.pan`, `wire ${node}.level -> ${gain}.gain`);
+        const { after, lines: strip } = mixLines(patch, node, from, taken);
+        lines.push(...targets.map((to) => `unwire ${to}`), ...strip, ...targets.map((to) => `wire ${after} -> ${to}`));
     }
     return lines;
+}
+
+/** The mix of the track node `node` on the sound `from`: a pan and a gain the node drives. What comes `after` it is heard at the track's level. */
+export function mixLines(patch: CoreDoc, node: string, from: string, taken: Set<string>): { after: string; lines: string[] } {
+    const pan = freeId(patch, `${node}-pan`, taken);
+    const gain = freeId(patch, `${node}-gain`, taken);
+    return {
+        after: `${gain}.audio`,
+        lines: [
+            `node ${pan} ${STRIP_PAN_KIND}`,
+            `node ${gain} ${STRIP_GAIN_KIND} glide=${STRIP_GLIDE}`,
+            `wire ${from} -> ${pan}.audio`,
+            `wire ${pan}.audio -> ${gain}.audio`,
+            `wire ${node}.pan -> ${pan}.pan`,
+            `wire ${node}.level -> ${gain}.gain`,
+        ],
+    };
 }
 
 /** The mix of a track as the arrangement holds it, as text: two that read the same are the same mix. */

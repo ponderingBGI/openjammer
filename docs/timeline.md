@@ -60,12 +60,21 @@ a gain changed while the clip plays slides to its new value instead of clicking.
 notes keeps a gain and fades (a split gives both halves a one-millisecond fade, as before) and
 plays its notes as they are. The gain envelope drawn inside a clip is not on the core yet.
 
-**Sound files into the song.** Drop a row of the library, or sound files from the computer,
-on a lane: each becomes a clip where it lands (on the grid; several files one after the
-other), as long as the sound at the tempo there, and one step of undo. On an empty timeline it
-begins the song; let go below the lanes it gets a track of its own, called what the sound is. A
-track's sounds go through its mix into an `audio.out` (`<track>-sound`) that is no card on the
-canvas, as its lane shows it, and a track with only sounds gets a voice with its first notes. A file is kept beside
+**Sound files into the song.** Hold rows of the library, or sound files from the computer, over
+the timeline: the lanes part and a ghost lies where each will be. Over a track of sound they go
+on it, on the grid, one after the other. Anywhere else each gets a track of its own, called what
+the sound is, all from the same place, so a set of stems lies as it was mixed. Each clip is as
+long as the sound at the tempo there, and a drop is one step of undo. On an empty timeline it
+begins the song, and a file that is no sound goes to the canvas as its card.
+
+**A track of sound has a card** on the canvas (`src/components/Nodes/TrackFace.tsx`): its clips as
+one wave on the track's colour, with the playhead; a press or a drag on the wave moves the song
+there. It stands under the instrument, cabled through the track's mix into the speaker that is
+there, or into a new one, and its cable goes into an effect like any other. The track and its card
+are one thing: remove or duplicate either and the other follows, and undo brings a card back with
+its cables (`takeOutTracks`, `wasThere` in `src/core/coreSong.ts`). A track that plays an
+instrument has its lane for a face and no card; one with only sounds gets a voice with its first
+notes. A file is kept beside
 the patch as the library keeps one, made a WAV first when it is not one the engine reads; the
 engine reads its length and waveform from the bytes (`song sound <hash>`), and the same bytes
 are one source, whether recorded or dropped. Any other track added on the core
@@ -516,8 +525,8 @@ is the transport's `counting`. Recording from a pad or a key binding is not on t
 
 **Audio on the core.** **Record audio** on an empty song arms its track for sound: the
 page adds an `audio.in`, an `audio.recorder` (`<track>-rec`, `seconds=600`) whose `start`
-and `stop` come from the track's `start` and `stop` triggers, and an `audio.out`
-(`<track>-sound`) for the track's `audio` output; the track then shows the recorder as its
+and `stop` come from the track's `start` and `stop` triggers, and its mix into the speaker
+for the track's `audio` output; the track then shows the recorder as its
 ref. Each pass starts and stops the recorder on its exact frames, and the take becomes an
 `audio` source in the song (its bytes a blob beside the patch, its id from its content, its
 waveform peaks in the song) and a clip placed where the pass began, one step of undo like a

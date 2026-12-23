@@ -1,0 +1,98 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from './helpers/coreTest';
+import { activateCore, bootCore, loudness, needsPageCore } from './journeys/coreSupport';
+
+/**
+ * Sounds let go over the timeline: each has its track there and its card on the
+ * canvas, heard through the speaker, to be cabled into effects
+ * (`src/components/Nodes/TrackFace.tsx`). On the page's own engine.
+ */
+
+needsPageCore();
+
+type Core = { __ojCore: { session: { patch: { wires: Map<string, string> }; edit(lines: string[]): Promise<{ ok: boolean }> } } };
+const card = (page: Page, name: string) => page.locator('[data-canvas-node-root]').filter({ has: page.locator('.track-face') }).filter({ hasText: name });
+const wave = (page: Page, name: string) => card(page, name).getByRole('slider');
+const lanes = (page: Page) => page.locator('.arrangement-lane');
+/** What the engine has cabled, but for the time, in an order of its own. */
+const cabled = (page: Page) => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.wires].map(([to, from]) => `${from} -> ${to}`).sort());
+
+/** Let sounds go over the first lane of the timeline, as files from the desktop. */
+async function dropSounds(page: Page, names: string[]): Promise<void> {
+    await page.evaluate((names) => {
+        const lane = document.querySelector('.arrangement-lane')!;
+        const box = lane.getBoundingClientRect();
+        const dataTransfer = new DataTransfer();
+        names.forEach((name, at) => {
+            // Two seconds of a tone, 16 bits, one channel.
+            const rate = 48_000;
+            const frames = rate * 2;
+            const wav = new DataView(new ArrayBuffer(44 + frames * 2));
+            const words = (from: number, text: string) => [...text].forEach((letter, i) => wav.setUint8(from + i, letter.charCodeAt(0)));
+            words(0, 'RIFF'); wav.setUint32(4, 36 + frames * 2, true); words(8, 'WAVEfmt ');
+            wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+            wav.setUint32(24, rate, true); wav.setUint32(28, rate * 2, true); wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+            words(36, 'data'); wav.setUint32(40, frames * 2, true);
+            for (let i = 0; i < frames; i++) wav.setInt16(44 + i * 2, 12_000 * Math.sin((2 * Math.PI * 220 * (at + 1) * i) / rate), true);
+            dataTransfer.items.add(new File([wav.buffer], name, { type: 'audio/wav' }));
+        });
+        for (const type of ['dragenter', 'dragover', 'drop']) {
+            lane.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: box.left + 10, clientY: box.top + 20 }));
+        }
+    }, names);
+}
+
+test('on an empty project a sound begins the song, and gets a speaker', async ({ page }) => {
+    await activateCore(page);
+    await dropSounds(page, ['Loop.wav']);
+    await expect(card(page, 'Loop')).toBeVisible();
+    await expect(lanes(page)).toHaveCount(1);
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(2);
+    await page.keyboard.press('Space');
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+});
+
+test('each sound has its card, is heard, and is moved through by its wave', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await dropSounds(page, ['Drums.wav', 'Bass.wav']);
+    await expect(card(page, 'Drums')).toBeVisible();
+    await expect(card(page, 'Bass')).toBeVisible();
+    await expect(lanes(page)).toHaveCount(3);
+    // In line under one another, over nothing.
+    const [drums, bass] = [(await card(page, 'Drums').boundingBox())!, (await card(page, 'Bass').boundingBox())!];
+    expect(Math.abs(drums.x - bass.x)).toBeLessThan(1);
+    expect(bass.y).toBeGreaterThan(drums.y + drums.height);
+
+    await page.keyboard.press('Space');
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+    await page.keyboard.press('Space');
+
+    const box = (await wave(page, 'Bass').boundingBox())!;
+    const span = Number(await wave(page, 'Bass').getAttribute('aria-valuemax')) - Number(await wave(page, 'Bass').getAttribute('aria-valuemin'));
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    const middle = Number(await wave(page, 'Bass').getAttribute('aria-valuemin')) + span / 2;
+    await expect.poll(async () => Math.abs(Number(await wave(page, 'Bass').getAttribute('aria-valuenow')) - middle)).toBeLessThan(span / 50);
+});
+
+test('taken off the canvas a sound leaves the song too, and undo brings it back with its cables', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await dropSounds(page, ['Drums.wav', 'Bass.wav']);
+    await expect(card(page, 'Bass')).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['node hall audio.reverb', 'layout node hall place x=900 y=420'])).then(({ ok }) => ok)).toBe(true);
+    const hall = page.locator('[data-canvas-node-root="hall"]');
+    await expect(hall).toBeVisible();
+    await card(page, 'Drums').locator('[data-port-id="audio"]').first().dragTo(hall.locator('[data-port-id="audio"]').first());
+    await expect.poll(async () => (await cabled(page)).some((wire) => wire.endsWith('-> hall.audio'))).toBe(true);
+
+    const before = await cabled(page);
+    await card(page, 'Drums').locator('.oj-node__header').click();
+    await page.keyboard.press('Delete');
+    await expect(card(page, 'Drums')).toHaveCount(0);
+    await expect(lanes(page)).toHaveCount(2);
+    await expect.poll(async () => (await cabled(page)).some((wire) => wire.endsWith('-> hall.audio'))).toBe(false);
+
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(card(page, 'Drums')).toBeVisible();
+    await expect(lanes(page)).toHaveCount(3);
+    await expect.poll(() => cabled(page)).toEqual(before);
+});

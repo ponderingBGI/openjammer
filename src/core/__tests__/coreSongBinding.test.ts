@@ -17,7 +17,8 @@ import { trackParamsRevision } from '../../song/automation';
 import type { CoreAnswer, CoreSession } from '../CoreSession';
 import { attachCoreSong, songBeingRead } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
-import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitSongOps, type CoreDoc } from '../protocol';
+import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitSongOps, type CoreDoc, type Kind } from '../protocol';
+import shipped from './fixtures/kinds.json';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const OK: CoreAnswer = { ok: true, lines: [], reasons: [] };
@@ -25,6 +26,7 @@ const OK: CoreAnswer = { ok: true, lines: [], reasons: [] };
 /** A session whose answers come when the test gives them. */
 class HeldSession {
     status = 'live';
+    kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
     patch: CoreDoc = docFromLines(['node clock ctl.transport autoplay=0']);
     song: CoreDoc = emptyDoc();
     requests: Array<{ line: string; answer: (a: CoreAnswer) => void }> = [];
@@ -728,7 +730,7 @@ describe('tracks made one after the other before the patch answers', () => {
         await answered(session);
         const made = () => session.edits.flat();
         expect(made().filter((line) => / ctl\.transport/.test(line))).toHaveLength(1);
-        expect(session.patch.wires.get('track-2-sound-pan.audio')).toBe('track-2.audio');
+        expect([...session.patch.wires.values()]).toContain('track-2.audio');
         expect(session.patch.wires.get('track-2-voice.notes')).toBe('track-2.notes');
         expect(made().filter((line) => line === 'node track-2-voice audio.poly')).toHaveLength(1);
     });

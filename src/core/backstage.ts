@@ -1,16 +1,15 @@
 /**
  * What the timeline works with and shows itself, so it is no card on the
  * canvas: the node each track plays through, whose face is its lane; the pan
- * and level a track's mix turns, whose face is its mixer strip; the output
- * that only the sounds on a track go to; the metronome
- * and its count-in; the transport that only those listen to, whose face is
- * the transport pill; and what adds up two cables in one socket
- * (`joins.ts`). The
- * patch is as it is; only the picture of it leaves them out, and draws what
- * goes through them as the one cable the hand made: keys to instrument,
- * instrument to speaker.
+ * and level a track's mix turns, whose face is its mixer strip; the metronome
+ * and its count-in; the transport that only tracks and those listen to, whose
+ * face is the transport pill; and what adds up two cables in one socket
+ * (`joins.ts`). The patch is as it is; only the picture of it leaves them
+ * out, and draws what goes through them as the one cable the hand made: keys
+ * to instrument, instrument to speaker.
  *
- * A track that plays nothing has its card, to be wired to an instrument.
+ * A track of sound is an instrument of its own: it has a card, to be cabled
+ * into effects. So has a track that plays nothing, to be wired to an instrument.
  */
 
 import { jointsOf, wiresInto } from './joins';
@@ -23,24 +22,27 @@ export const TRANSPORT_KIND = 'ctl.transport';
 
 export function backstage(patch: CoreDoc): Set<string> {
     const plays = new Set<string>();
+    const sounds = new Set<string>();
     const readers = new Map<string, string[]>();
     for (const [to, from] of patch.wires) {
         const [source, port] = splitRef(from);
         const reads = readers.get(source);
         if (reads) reads.push(splitRef(to)[0]);
         else readers.set(source, [splitRef(to)[0]]);
-        if (port === 'notes' || port === 'audio') plays.add(source);
+        if (port === 'notes') plays.add(source);
+        else if (port === 'audio') sounds.add(source);
     }
     const hidden = new Set<string>(jointsOf(patch).keys());
     for (const [id, node] of patch.nodes) {
-        if (node.kind === TRACK_KIND ? plays.has(id) : isStrip(patch, id) || isSoundOut(patch, id)) hidden.add(id);
+        if (node.kind === TRACK_KIND ? plays.has(id) : isStrip(patch, id)) hidden.add(id);
         if (node.kind === 'audio.click' && isMetronome(patch, id)) for (const one of [id, ...(readers.get(id) ?? [])]) hidden.add(one);
     }
-    if (!hidden.size) return hidden;
+    if (!hidden.size && !sounds.size) return hidden;
+    const keepsTime = (reader: string) => hidden.has(reader) || (sounds.has(reader) && patch.nodes.get(reader)?.kind === TRACK_KIND);
     for (const [id, node] of patch.nodes) {
         if (node.kind !== TRANSPORT_KIND) continue;
         const reads = readers.get(id);
-        if (reads?.every((reader) => hidden.has(reader))) hidden.add(id);
+        if (reads?.every(keepsTime)) hidden.add(id);
     }
     return hidden;
 }
@@ -60,18 +62,11 @@ function isStrip(patch: CoreDoc, id: string): boolean {
     return turned !== undefined && patch.nodes.get(splitRef(turned)[0])?.kind === TRACK_KIND;
 }
 
-/** Whether `id` is the output that only the sounds on a track go to (on `track`, when it is named), at that track's level. */
-export function isSoundOut(patch: CoreDoc, id: string, track?: string): boolean {
-    if (patch.nodes.get(id)?.kind !== 'audio.out') return false;
-    let from = patch.wires.get(`${id}.audio`);
-    while (from && isStrip(patch, splitRef(from)[0])) from = patch.wires.get(`${splitRef(from)[0]}.audio`);
-    if (!from) return false;
-    const [node, port] = splitRef(from);
-    return port === 'audio' && patch.nodes.get(node)?.kind === TRACK_KIND
-        && (track === undefined || track === node)
-        && patch.wires.get(`${id}.volume`) === `${node}.gain`
-        // Nothing else is heard there.
-        && [...patch.wires.keys()].every((to) => !to.startsWith(`${id}.`) || ['audio', 'volume', 'mute'].includes(to.slice(id.length + 1)));
+/** Whether `id` is a track whose sounds are heard and that plays no instrument. */
+export function isSoundTrack(patch: CoreDoc, id: string): boolean {
+    if (patch.nodes.get(id)?.kind !== TRACK_KIND) return false;
+    const from = new Set(patch.wires.values());
+    return from.has(`${id}.audio`) && !from.has(`${id}.notes`);
 }
 
 /** The strips the sound of `id` goes into first: with it gone they carry nothing. */

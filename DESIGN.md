@@ -875,6 +875,10 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   a tail. What came in is `--border-strong`. A 13px paper bead with a 2px ring of the sound's
   colour is where a hand takes hold; it fills while it is held, and is small and full where a
   cable has hold of it. The fill is as strong as the sound that comes out is loud.
+- **Track face** (`.track-face`, `src/components/Nodes/TrackFace.tsx`) — a sound of the song on
+  the canvas: its wave in `--timeline-waveform-fill` on 14% of the track's colour, as its clips
+  are, with the playhead in `--accent-primary` and the socket at the end of the wave. At 40%
+  while it is not heard.
 - **Modal** (`.oj-modal`) — `--overlay-scrim` with a guarded 14px backdrop blur, an
   `--radius-xl` (20px) overlay card, and a 14px spring rise. Reduced motion *or* reduced
   transparency removes both the blur and the animation.

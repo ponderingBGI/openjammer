@@ -44,7 +44,7 @@ import { addonActions } from './addonActions';
 import { attachCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
-import { attachCoreSong, TRACK_KIND } from './coreSong';
+import { attachCoreSong, doubleTracks, takeOutTracks, TRACK_KIND } from './coreSong';
 import { doorsNow, installCoreKeys, playedNode, setKeysInside, setKeysModes } from './coreKeys';
 import { KEYS_KIND, keysModes, newKeysMode, playsRowsAt } from './keysModes';
 import { CoreValueHub } from './coreValues';
@@ -329,7 +329,7 @@ export interface CoreGraphBinding {
  */
 export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const store = useGraphStore;
-    const model = (): CoreModel => ({ kinds: session.kinds, patch: session.patch, layout: session.layout });
+    const model = (): CoreModel => ({ kinds: session.kinds, patch: session.patch, layout: session.layout, song: session.song });
     const overlay: CoreOverlay = emptyOverlay();
     /** The overlay of each level: `''` is the root's, a kind's id the one inside it. */
     const overlays = new Map<string, CoreOverlay>([['', overlay]]);
@@ -647,6 +647,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             else schedule();
         }),
         session.on('settled', drawEchoes),
+        // A track's card is called what the song calls it.
+        session.on('songRead', schedule),
+        session.on('song', (op) => { if (op.op === 'set' ? op.ref.endsWith('.name') : op.op === 'node' && op.kind === 'track') schedule(); }),
         session.on('inside', (_kind, line) => {
             if (/^(node|kind) /.test(line)) readGroups();
             schedule();
@@ -1411,10 +1414,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const panel = nodes.find((id) => isPanel(splitStoreId(id).local));
             if (panel) refuse(`This ${splitStoreId(panel).local === PANEL_IN ? 'inputs' : 'outputs'} panel cannot be removed.`, panel);
             store.setState({ selectedNodeIds: new Set(), selectedConnectionIds: new Set() });
-            const nodesBy = byHolder(nodes);
+            // A track goes with its card: the song takes both out.
+            const tracks = takeOutTracks(nodes);
+            const nodesBy = byHolder(nodes.filter((id) => !tracks.has(id)));
             const cablesBy = byHolder(inputs);
             const holders = new Set([...nodesBy.keys(), ...cablesBy.keys()]);
-            enqueue({ build: () => [...holders].flatMap((holder) => deleteAt(holder, nodesBy.get(holder) ?? [], cablesBy.get(holder) ?? [])), record: true, label: 'Delete' });
+            if (holders.size) enqueue({ build: () => [...holders].flatMap((holder) => deleteAt(holder, nodesBy.get(holder) ?? [], cablesBy.get(holder) ?? [])), record: true, label: 'Delete' });
         },
         clearGraph: () => refuse('clearing the whole patch from here is not offered on the core: delete what is chosen'),
         loadGraph: () => refuse('the patch is the file the engine serves: an old project cannot be loaded into it'),
@@ -1423,7 +1428,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const holder = chosen.length ? splitStoreId(chosen[0]!).holder : null;
             const level = scope(holder);
             if (!level) return;
-            const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id));
+            // A track is the song's: a second one is made there (`doubleTracks`).
+            const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id) && level.model.patch.nodes.get(id)?.kind !== TRACK_KIND);
             const taken = takeCopy(level.model, overlayOf(levelOf(level)), local);
             if (!taken) return;
             clip = { ...taken, from: level.kind };
@@ -1439,10 +1445,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
         duplicateSelected: () => {
             const chosen = [...store.getState().selectedNodeIds];
+            doubleTracks(chosen);
             const holder = chosen.length ? splitStoreId(chosen[0]!).holder : null;
             const level = scope(holder);
             if (!level) return;
-            const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id));
+            const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id) && level.model.patch.nodes.get(id)?.kind !== TRACK_KIND);
             const taken = takeCopy(level.model, overlayOf(levelOf(level)), local);
             if (taken) again(taken, holder, STEP, STEP, 'Duplicate');
         },

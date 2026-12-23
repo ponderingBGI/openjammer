@@ -196,11 +196,11 @@ describe('the mixer on the core', () => {
         expect(sharedOut(BUS, 'lead', 'out', kinds)).toBe(true);
         const edit = stripLines(BUS, 'lead', new Set(), kinds);
         expect(edit).toEqual({ lines: [
-            'node lead-pan audio.pan', 'node lead-gain audio.gain glide=0.01',
             'unwire bus.a',
+            'node lead-pan audio.pan', 'node lead-gain audio.gain glide=0.01',
             'wire lead-voice.audio -> lead-pan.audio', 'wire lead-pan.audio -> lead-gain.audio',
-            'wire lead-gain.audio -> bus.a',
             'wire lead.pan -> lead-pan.pan', 'wire lead.level -> lead-gain.gain',
+            'wire lead-gain.audio -> bus.a',
         ] });
         let patch = apply(BUS, edit.lines);
         // The bus is the other track's too: its output keeps its own volume, mute and input.

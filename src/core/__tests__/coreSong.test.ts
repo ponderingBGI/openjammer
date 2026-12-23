@@ -444,7 +444,7 @@ describe('recorded sound on the core', () => {
         expect(arrangementFromSong(bare, { patch: docFromLines([]) }).sources).toBeUndefined();
     });
 
-    it('arms a track for sound with a recorder fed by the input, and its own strip', () => {
+    it('arms a track for sound with a recorder fed by the input, and a mix of its own', () => {
         const lines = armAudioLines(PATCH, 'bass_5f1', true);
         expect(lines).toEqual([
             'node mic audio.in',
@@ -452,13 +452,14 @@ describe('recorded sound on the core', () => {
             'wire mic.audio -> bass_5f1-rec.audio',
             'wire bass_5f1.start -> bass_5f1-rec.start',
             'wire bass_5f1.stop -> bass_5f1-rec.stop',
-            'node bass_5f1-sound-pan audio.pan',
-            'node bass_5f1-sound audio.out',
-            'wire bass_5f1.audio -> bass_5f1-sound-pan.audio',
-            'wire bass_5f1-sound-pan.audio -> bass_5f1-sound.audio',
-            'wire bass_5f1.gain -> bass_5f1-sound.volume',
-            'wire bass_5f1.muted -> bass_5f1-sound.mute',
-            'wire bass_5f1.pan -> bass_5f1-sound-pan.pan',
+            'node out audio.out',
+            'node bass_5f1-pan audio.pan',
+            'node bass_5f1-gain audio.gain glide=0.01',
+            'wire bass_5f1.audio -> bass_5f1-pan.audio',
+            'wire bass_5f1-pan.audio -> bass_5f1-gain.audio',
+            'wire bass_5f1.pan -> bass_5f1-pan.pan',
+            'wire bass_5f1.level -> bass_5f1-gain.gain',
+            'wire bass_5f1-gain.audio -> out.audio',
             'set bass_5f1.arm 1',
         ]);
         const armed = apply(PATCH, lines);

@@ -129,27 +129,33 @@ describe('a track that holds only sounds', () => {
     const SOUND = { id: 'a', kind: 'audio' as const, name: 'Kick', assetId: 'a', frames: 1, sampleRate: 1, channels: 1 };
     const kick: Arrangement = { ...song(), sources: { a: SOUND }, tracks: [{ id: 'k', ref: 'k', clips: [{ id: 'c', sourceId: 'a', startTick: 0, lengthTick: 1 }] }] };
 
-    it('is heard, and puts no card on the canvas', () => {
+    it('is heard beside the instrument, and has a card of its own', () => {
         const patch = track(docFromLines(PLAYED));
         const before = cards(patch);
         change(patch, trackPatchLines(kick, patch, new Set(), undefined, KINDS).lines);
-        change(patch, soundLines(patch, 'k'));
-        expect(patch.wires.get('k-sound.audio')).toBe('k-sound-pan.audio');
+        change(patch, soundLines(patch, 'k', KINDS));
         expect(patch.nodes.has('k-voice')).toBe(false);
-        expect(cards(patch)).toEqual(before);
+        const song = docFromLines(['node song song', 'node k track name="Kick"']);
+        const after = projectGraph({ kinds: KINDS, patch, layout: docFromLines([]), song }, emptyOverlay());
+        expect([...after.nodes.keys()].sort()).toEqual([...before.nodes.keys(), 'k'].sort());
+        const card = after.nodes.get('k')!;
+        expect(card.name).toBe('Kick');
+        expect(card.ports.map((port) => port.id)).toEqual(['audio']);
+        expect([...after.connections.values()].filter((wire) => wire.sourceNodeId === 'k').map((wire) => wire.targetNodeId)).toEqual(['out']);
         // Heard already: nothing more to do.
-        expect(soundLines(patch, 'k')).toEqual([]);
+        expect(soundLines(patch, 'k', KINDS)).toEqual([]);
         change(patch, untrackLines(patch, 'k'));
         expect([...patch.nodes.keys()].filter((id) => id.startsWith('k-') || id === 'k')).toEqual([]);
+        expect(cards(patch)).toEqual(before);
     });
 
-    it('shows its output once something else is wired into it', () => {
-        const patch = docFromLines(PLAYED);
-        change(patch, trackPatchLines(kick, patch, new Set(['synth']), undefined, KINDS).lines);
-        change(patch, soundLines(patch, 'k'));
-        expect(backstage(patch).has('k-sound')).toBe(true);
-        change(patch, ['wire synth.audio -> k-sound.audio2']);
-        expect(backstage(patch).has('k-sound')).toBe(false);
+    it('goes backstage once it plays an instrument too: its lane is its face', () => {
+        const patch = track(docFromLines(PLAYED));
+        change(patch, trackPatchLines(kick, patch, new Set(), undefined, KINDS).lines);
+        change(patch, soundLines(patch, 'k', KINDS));
+        expect(backstage(patch).has('k')).toBe(false);
+        change(patch, ['node drums audio.poly', 'wire k.notes -> drums.notes']);
+        expect(backstage(patch).has('k')).toBe(true);
     });
 });
 

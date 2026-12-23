@@ -56,6 +56,9 @@ function carriesSound({ dataTransfer }: DragEvent): boolean {
 /** What a file is shows once it is let go: its name comes with it. */
 const isSound = (file: File): boolean => /^(audio|video)\//.test(file.type) || /\.(wav|mp3|flac|og[ga]|opus|m4a|aac|aiff?|caf)$/i.test(file.name);
 
+/** Whether a lane is a track of the song: one drawn on an empty timeline is not yet. */
+const inSong = (id: string | undefined): boolean => Boolean(useArrangementStore.getState().arrangement?.tracks.some((track) => (track.id ?? track.ref) === id));
+
 /** A file that is no sound is at home on the canvas, as the card that opens it. */
 function toCanvas(files: File[]): void {
     const level = useCanvasNavigationStore.getState().currentViewNodeId;
@@ -119,7 +122,9 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
         const row = ids.findIndex((id, at) => y < (held?.under === id ? topOf : above)(at + 1));
         const track = arrangement.tracks[row];
         if (!track) return { tick, lanes };
-        return holdsSound(arrangement, track) ? { tick, on: ids[row], lanes: 0 } : { tick, under: ids[row], lanes };
+        // The empty lane of a song not begun takes one sound; more of them begin it with a track each.
+        const takes = holdsSound(arrangement, track) && (lanes === 1 || inSong(ids[row]));
+        return takes ? { tick, on: ids[row], lanes: 0 } : { tick, under: ids[row], lanes };
     };
 
     const letGo = () => {
@@ -157,7 +162,7 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             const names = sounds.map((sound) => ('blob' in sound ? soundName({ blob, name: blob.split(':').slice(2).join(':') }) : soundName(sound)).replace(/\.[^.]+$/, ''));
             setParting(false);
             setArrivals((all) => [...all, { ...place, id, names }]);
-            void dropSounds(place.on ?? ((called) => soundTracks(called, useArrangementStore.getState().mintId, place.under)), place.tick, sounds).then(({ clipIds, problems }) => {
+            void dropSounds(inSong(place.on) ? place.on! : ((called) => soundTracks(called, useArrangementStore.getState().mintId, place.under)), place.tick, sounds).then(({ clipIds, problems }) => {
                 setArrivals((all) => all.filter((arrival) => arrival.id !== id));
                 if (problems.length) useArrangementStore.setState({ transportError: problems.join('; ') });
                 if (clipIds.length) useEditingContextStore.getState().setSelection('arrangement', { clipIds });

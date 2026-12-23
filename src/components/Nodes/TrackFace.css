@@ -1,0 +1,28 @@
+/* A track of sound on the canvas: its wave on its own colour, as its clips are in the timeline. */
+
+.track-face {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+}
+
+.track-face__wave {
+    position: relative;
+    flex: none;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklab, var(--track-tint, var(--timeline-clip-bg)) 14%, var(--timeline-clip-bg));
+    cursor: text;
+    touch-action: none;
+    transition: opacity var(--motion-fast);
+}
+
+/* Muted, or another track plays alone. */
+.track-face__wave[data-heard="false"] { opacity: .4; }
+
+.track-face__head {
+    position: absolute;
+    inset: 0 auto 0 -.75px;
+    width: 1.5px;
+    background: var(--accent-primary);
+}
