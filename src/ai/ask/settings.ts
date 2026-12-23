@@ -65,7 +65,11 @@ export async function changeSettings(binding: CoreGraphBinding, patch: AskSettin
         else refused.push('inputDevice: opening a sound input is the person\'s own choice (Settings, Audio); the agent may only turn it off');
     }
     if (patch.sampleRate !== undefined && patch.sampleRate !== audio?.rate) await move('rate', patch.sampleRate, 'sampleRate');
-    if (latency !== undefined && latency !== (audio?.askedMs ?? audio?.latencyMs)) await move('latency', latency, 'latencyMs');
+    if (latency !== undefined && latency !== (audio?.askedMs ?? audio?.latencyMs)) {
+        // Asked for by a person: it no longer finds itself.
+        useAudioStore.getState().setLowLatencyUserSet(true);
+        await move('latency', latency, 'latencyMs');
+    }
     if (patch.themeId !== undefined && patch.themeId !== getSavedThemeId()) {
         const theme = getThemeById(patch.themeId);
         if (theme) {

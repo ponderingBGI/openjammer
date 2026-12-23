@@ -45,7 +45,7 @@ const PluginsPanel = lazy(() =>
       default: module.PluginsPanel,
     })),
 );
-import { useCoreUsbLowLatencyDefault } from './hooks/useCoreUsbLowLatencyDefault';
+import { useCoreLatency } from './hooks/useCoreLatency';
 import { useAudioStore } from './store/audioStore';
 import { getSavedThemeId } from '@openjammer/oj-tokens';
 import { useUiViewStore, type DockRoom, type EditingSurfaceId } from './store/uiViewStore';
@@ -159,9 +159,9 @@ function App() {
   const [studioOpened, setStudioOpened] = useState(surface === 'studio');
   if (surface === 'studio' && !studioOpened) setStudioOpened(true);
 
-  // Default Low Latency Mode ON when a USB / pro audio interface is in use — a
-  // default, never an override, and never a mid-set restart (see the hook).
-  useCoreUsbLowLatencyDefault();
+  // Every sound card begins at Low latency and goes longer only when it drops
+  // out; what the player chose is never touched (see the hook).
+  useCoreLatency();
 
   useEffect(() => {
     const syncToastTheme = () => {

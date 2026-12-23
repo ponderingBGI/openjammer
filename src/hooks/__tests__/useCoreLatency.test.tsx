@@ -1,16 +1,16 @@
 /**
- * A4 on the core: a USB interface defaults the engine to Low latency, as the
- * old engine did, only as a default and only while nothing sounds.
+ * The latency finds itself: every card begins at Low latency while nothing
+ * sounds, goes longer when it keeps dropping out, and a choice is never touched.
  */
 
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { shouldDefaultToLowLatency, useCoreUsbLowLatencyDefault } from '../useCoreUsbLowLatencyDefault';
+import { Drops, beginsAt, mayShorten, useCoreLatency } from '../useCoreLatency';
 import { parseAudioLine, type CoreAudio } from '../../core/coreLive';
 import { useAudioStore } from '../../store/audioStore';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { ENGINE_LATENCY_MS, LOW_LATENCY_MS, _resetCoreAudioSettings, nextChoice, useCoreAudioSettings } from '../../core/coreAudioSettings';
+import { _resetCoreAudioSettings, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { CORE_AUDIO, connectAsPage, diagnosticEngine } from '../../core/__tests__/diagnosticEngine';
 
 const at = (changes: string): CoreAudio => {
@@ -23,6 +23,7 @@ const at = (changes: string): CoreAudio => {
 };
 
 beforeEach(() => {
+    localStorage.clear();
     useAudioStore.setState({ lowLatencyUserSet: false });
 });
 afterEach(() => {
@@ -32,55 +33,103 @@ afterEach(() => {
     useCoreLive.setState({ audio: null, audioKnown: false });
 });
 
-describe('the USB low-latency default on the core', () => {
-    it('is only a default, taken while nothing is heard', () => {
-        const quiet40 = at('latency_ms=40.0 asked_ms=40.0');
-        const none = new Set<string>();
-        expect(shouldDefaultToLowLatency(quiet40, false, null, none)).toBe(true);
-        expect(shouldDefaultToLowLatency(quiet40, true, null, none)).toBe(false);
-        expect(shouldDefaultToLowLatency(quiet40, false, { latencyMs: 20 }, none)).toBe(false);
-        expect(shouldDefaultToLowLatency(quiet40, false, null, new Set(['Scarlett 2i2 USB']))).toBe(false);
-        expect(shouldDefaultToLowLatency(at('latency_ms=40.0 asked_ms=40.0 sounding=yes'), false, null, none)).toBe(false);
-        expect(shouldDefaultToLowLatency(at('latency_ms=40.0 asked_ms=40.0 rolling=1'), false, null, none)).toBe(false);
-        expect(shouldDefaultToLowLatency(at('latency_ms=40.0 asked_ms=40.0 recording=1'), false, null, none)).toBe(false);
-        expect(shouldDefaultToLowLatency(at('latency_ms=10.0 asked_ms=10.0'), false, null, none)).toBe(false);
-        expect(shouldDefaultToLowLatency(at('device="Built-in Speakers" latency_ms=40.0 asked_ms=40.0'), false, null, none)).toBe(false);
-        expect(shouldDefaultToLowLatency(null, false, null, none)).toBe(false);
+const QUIET = 'latency_ms=40.0 asked_ms=40.0';
+const latencies = (engine: ReturnType<typeof diagnosticEngine>) =>
+    engine.heard.map((h) => h.line).filter((line) => line.startsWith('audio latency'));
+const settled = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 30)));
+
+describe('a card opened again at a shorter latency', () => {
+    it('waits until nothing is heard, recorded or rolling', () => {
+        expect(mayShorten(at(QUIET), 10)).toBe(true);
+        expect(mayShorten(at(`${QUIET} sounding=yes`), 10)).toBe(false);
+        expect(mayShorten(at(`${QUIET} rolling=1`), 10)).toBe(false);
+        expect(mayShorten(at(`${QUIET} recording=1`), 10)).toBe(false);
+        expect(mayShorten(at('latency_ms=10.7 asked_ms=10.0'), 10)).toBe(false);
+    });
+});
+
+describe('a card that drops out', () => {
+    const low = (underruns: number) => at(`latency_ms=10.7 asked_ms=10.0 underruns=${underruns}`);
+
+    it('goes one step longer after three drops close together, and not for one', () => {
+        const drops = new Drops();
+        // What it dropped before it was watched is not counted.
+        expect(drops.next(low(4), 0)).toBeNull();
+        expect(drops.next(low(5), 1000)).toBeNull();
+        expect(drops.next(low(5), 2000)).toBeNull();
+        expect(drops.next(low(9), 3000)).toBeNull();
+        expect(drops.next(low(10), 4000)).toBe(20);
     });
 
-    it('keeps an opt-out across launches: Low latency off and Balanced is a choice', () => {
-        // This launch the player turned Low latency off and applied Balanced
-        // (40 ms, the engine's default); the desktop app remembers the choice.
-        const remembered = nextChoice(nextChoice({ device: 'Scarlett 2i2 USB' }, 'latency', LOW_LATENCY_MS), 'latency', ENGINE_LATENCY_MS);
-        // Next launch: nothing chosen this session, nothing tried yet.
-        expect(shouldDefaultToLowLatency(at('latency_ms=40.0 asked_ms=40.0'), false, remembered, new Set())).toBe(false);
+    it('forgets drops far apart, and what another latency dropped', () => {
+        const drops = new Drops();
+        drops.next(low(0), 0);
+        for (let n = 1; n < 8; n++) expect(drops.next(low(n), n * 15_000)).toBeNull();
+        drops.next(at('latency_ms=20.0 asked_ms=20.0 underruns=7'), 200_000);
+        expect(drops.next(at('latency_ms=20.0 asked_ms=20.0 underruns=8'), 201_000)).toBeNull();
     });
 
-    it('asks the engine for Low latency once for a USB interface', async () => {
+    it('goes no longer than the engine starts with', () => {
+        const drops = new Drops();
+        const said = [0, 1, 2, 3].map((n) => drops.next(at(`${QUIET} underruns=${n}`), n * 1000));
+        expect(said).toEqual([null, null, null, null]);
+    });
+});
+
+describe('the latency that finds itself', () => {
+    it('asks for Low latency once, for a card of any name', async () => {
         const engine = diagnosticEngine();
         const session = await connectAsPage(engine);
-        useCoreLive.setState({ audio: at('latency_ms=40.0 asked_ms=40.0'), audioKnown: true });
-        const hook = renderHook(() => useCoreUsbLowLatencyDefault());
-        await waitFor(() => expect(engine.heard.map((h) => h.line)).toContain('audio latency 10'));
-        useCoreLive.setState({ audio: at('latency_ms=40.0 asked_ms=40.0 played=1') });
-        hook.rerender();
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(engine.heard.filter((h) => h.line.startsWith('audio latency')).length).toBe(1);
+        useCoreLive.setState({ audio: at(`device="PipeWire" ${QUIET}`), audioKnown: true });
+        renderHook(() => useCoreLatency());
+        await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 10']));
+        act(() => useCoreLive.setState({ audio: at(`device="PipeWire" ${QUIET} played=1`) }));
+        await settled();
+        expect(latencies(engine)).toEqual(['audio latency 10']);
+        session.close();
+    });
+
+    it('goes longer when the sound drops out, and begins there the next time', async () => {
+        const engine = diagnosticEngine();
+        const session = await connectAsPage(engine);
+        const playing = (underruns: number) => at(`latency_ms=10.7 asked_ms=10.0 sounding=yes underruns=${underruns}`);
+        const device = playing(0).device;
+        useCoreLive.setState({ audio: playing(0), audioKnown: true });
+        renderHook(() => useCoreLatency());
+        for (const n of [1, 2, 3]) act(() => useCoreLive.setState({ audio: playing(n) }));
+        await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 20']));
+        expect(beginsAt(device)).toBe(20);
+        // A week later the shortest is tried again.
+        expect(beginsAt(device, Date.now() + 8 * 24 * 60 * 60 * 1000)).toBe(10);
+        session.close();
+    });
+
+    it('never touches a latency the player chose, now or in an earlier launch', async () => {
+        const engine = diagnosticEngine();
+        const session = await connectAsPage(engine);
+        useCoreAudioSettings.setState({ remembered: { latencyMs: 40 } });
+        useCoreLive.setState({ audio: at(QUIET), audioKnown: true });
+        renderHook(() => useCoreLatency());
+        await settled();
+        act(() => {
+            useAudioStore.setState({ lowLatencyUserSet: true });
+            useCoreAudioSettings.setState({ remembered: null });
+        });
+        await settled();
+        expect(latencies(engine)).toEqual([]);
         session.close();
     });
 
     it('waits while another audio change is still being remembered', async () => {
         const engine = diagnosticEngine();
         const session = await connectAsPage(engine);
-        // The player just chose this USB output; its choice is still being written.
         useCoreAudioSettings.setState({ changing: 'device' });
-        useCoreLive.setState({ audio: at('latency_ms=40.0 asked_ms=40.0'), audioKnown: true });
-        renderHook(() => useCoreUsbLowLatencyDefault());
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        expect(engine.heard.map((h) => h.line)).not.toContain('audio latency 10');
-        // Once it is written, the default follows.
+        useCoreLive.setState({ audio: at(QUIET), audioKnown: true });
+        renderHook(() => useCoreLatency());
+        await settled();
+        expect(latencies(engine)).toEqual([]);
         act(() => useCoreAudioSettings.setState({ changing: null }));
-        await waitFor(() => expect(engine.heard.map((h) => h.line)).toContain('audio latency 10'));
+        await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 10']));
         session.close();
     });
 });
