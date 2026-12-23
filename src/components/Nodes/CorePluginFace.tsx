@@ -28,6 +28,7 @@ import { dropParam, exposeParam, hideParam, learnControl, isPluginParam, paramLa
 import type { CoreParam, CoreSession } from '../../core/CoreSession';
 import { useGraphStore } from '../../store/graphStore';
 import { sentence } from '../Bench/coreBench';
+import { CoreMissingPlugin } from './CoreMissingPlugin';
 import './CorePluginFace.css';
 
 const EMPTY: readonly CoreParam[] = [];
@@ -179,9 +180,11 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
             </StatusPill>
         )}
         {state === 'missing' && (
-            <Callout variant="info" title="Not on this computer" className="core-plugin-face__stopped">
-                Values and wires are kept. Install it, then look for plugins.
-            </Callout>
+            <CoreMissingPlugin node={node} kind={kind}>
+                <Callout variant="info" title="Not on this computer" className="core-plugin-face__stopped">
+                    Values and wires are kept. Install it, then look for plugins.
+                </Callout>
+            </CoreMissingPlugin>
         )}
         <div className="core-plugin-face__bar">
             <Button

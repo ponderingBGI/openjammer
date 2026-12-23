@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
+import { goesOnAWire } from '../kindActions';
 import { joinLines, playsAtOnce } from '../playsAtOnce';
 import { docFromLines, type Kind } from '../protocol';
 
@@ -81,6 +82,19 @@ describe('an instrument', () => {
     });
 
     it('stays loose when nothing plays it', () => expect(add('audio.string', ['node out audio.out'])).toBeNull());
+});
+
+it('a plugin is what it says it is, whatever else it takes in', () => {
+    const port = (name: string, flow: string, type: string) => ({ name, flow, type });
+    const plugin = (id: string, instrument: boolean) => KINDS.set(id, { id, in: [port('audio', 'stream', 'audio'), port('notes', 'event', 'note')], out: [port('audio', 'stream', 'audio')], plugin: { instrument } } as unknown as Kind);
+    plugin('clap.surge', true);
+    plugin('clap.vocoder', false);
+    expect(add('clap.surge')).toEqual(['node surge clap.surge', 'unwire voice.notes', 'wire keys.notes -> surge.notes', 'wire surge.audio -> out.audio']);
+    expect(add('clap.vocoder')).toEqual(['node vocoder clap.vocoder', 'wire voice.audio -> vocoder.audio', 'wire vocoder.audio -> out.audio']);
+    // A keyboard that brought a synth when it was plugged into an empty project is taken over from it whole.
+    const plugged = ['node box midi.in name="Box"', 'node synth audio.poly', 'node out audio.out', 'wire box.notes -> synth.notes', 'wire box.bend -> synth.bend', 'wire box.f1 -> synth.level', 'wire synth.audio -> out.audio'];
+    expect(add('clap.surge', plugged)).toEqual(['node surge clap.surge', 'unwire synth.notes', 'unwire synth.bend', 'unwire synth.level', 'wire box.notes -> surge.notes', 'wire surge.audio -> out.audio']);
+    expect(['clap.surge', 'clap.vocoder'].map((id) => goesOnAWire(KINDS.get(id)!))).toEqual([false, true]);
 });
 
 it('a sample, which waits to be started, goes to the speaker beside what plays', () => {

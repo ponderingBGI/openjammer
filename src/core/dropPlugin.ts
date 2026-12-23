@@ -81,21 +81,24 @@ export interface PluginsInstalled {
 /** The app's sentence; what follows it is for a log. */
 const sentence = (why: string) => why.split('\n')[0]!;
 
+/** The app's answer to an install: the kinds that came of it, and what it did not install, with why. */
+interface Said {
+    kinds: string[];
+    refused: Array<[name: string, why: string]>;
+}
+
 /**
- * Install dropped plugins after one yes for all of them, their formats with
- * them, and wait until the engine has their kinds. Of the ways a plugin came,
- * the app takes the first that can run here.
+ * Have the app install plugins, bring the add-on that plays their format, and
+ * wait until the engine has their kinds. `names` is what they are called when
+ * none of it works.
  */
-export async function installPlugins(binding: CoreGraphBinding, plugins: ReadonlyArray<readonly DroppedPlugin[]>, bridge: DesktopBridge): Promise<PluginsInstalled> {
-    const names = plugins.map(([first]) => first!.file.name);
+export async function installed(binding: CoreGraphBinding, asked: Promise<Said>, names: readonly string[], addons: readonly Addon[]): Promise<PluginsInstalled> {
     const none = (why: string): PluginsInstalled => ({ kinds: [], refused: names.map((name) => [name, sentence(why)]) });
-    const done = await packed(plugins)
-        .then((sent) => bridge.invoke<{ kinds: string[]; refused: Array<[string, string]> }>('core_install_plugins', sent))
-        .catch((error: unknown) => String(error instanceof Error ? error.message : error));
+    const done = await asked.catch((error: unknown) => String(error instanceof Error ? error.message : error));
     if (typeof done === 'string') return none(done);
     const refused = done.refused.map(([name, why]): [string, string] => [name, sentence(why)]);
     if (!done.kinds.length) return { kinds: [], refused };
-    for (const addon of new Set(plugins.flat().map((plugin) => plugin.addon))) {
+    for (const addon of addons) {
         if (addon.on || !done.kinds.some((id) => addon.plugins.some((format) => id.startsWith(`${format}.`)))) continue;
         const added = await addAddon(addon.id);
         if (!added.ok) return none(added.reasons[0] ?? 'the engine refused its format');
@@ -105,6 +108,12 @@ export async function installPlugins(binding: CoreGraphBinding, plugins: Readonl
     // A look that was under way already may have passed their place before they were there.
     if (found().length < done.kinds.length) await findPlugins();
     return found().length ? { kinds: found(), refused } : none('it is installed, but the engine does not find it');
+}
+
+/** Install dropped plugins after one yes for all of them. Of the ways a plugin came, the app takes the first that can run here. */
+export function installPlugins(binding: CoreGraphBinding, plugins: ReadonlyArray<readonly DroppedPlugin[]>, bridge: DesktopBridge): Promise<PluginsInstalled> {
+    const asked = packed(plugins).then((sent) => bridge.invoke<Said>('core_install_plugins', sent));
+    return installed(binding, asked, plugins.map(([first]) => first!.file.name), [...new Set(plugins.flat().map(({ addon }) => addon))]);
 }
 
 /** What finds these plugins in the one field: the maker they share, else how all their names begin, else the first of them. */
