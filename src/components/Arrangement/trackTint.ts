@@ -28,9 +28,26 @@ export const TRACK_TINTS = [
  * Shared by the lane, the clip and the drag ghost so all three agree.
  */
 export function trackTint(track: ArrangementTrack): string {
-    if (track.color) return track.color;
-    const index = [...track.ref].reduce((sum, character) => sum + character.charCodeAt(0), 0) % TRACK_TINTS.length;
-    return TRACK_TINTS[index]!;
+    return track.color || TRACK_TINTS[ownTint(track)]!;
+}
+
+const ownTint = (track: ArrangementTrack) => [...track.ref].reduce((sum, character) => sum + character.charCodeAt(0), 0) % TRACK_TINTS.length;
+
+/**
+ * Colours for `count` tracks that come into the song together: of the palette
+ * as it is painted now, those the song wears least, so that they are told
+ * apart. None where nothing is painted.
+ */
+export function newTints(tracks: readonly ArrangementTrack[], count: number): string[] {
+    if (typeof document === 'undefined') return [];
+    const palette = TRACK_TINTS.map((tint) => paintedHex(getComputedStyle(document.documentElement).getPropertyValue(tint.slice(4, -1)).trim()));
+    if (palette.includes(UNSET_SWATCH_HEX)) return [];
+    const worn = palette.map((hex, index) => tracks.filter((track) => (track.color ? track.color.toLowerCase() === hex : ownTint(track) === index)).length);
+    return Array.from({ length: count }, () => {
+        const least = worn.indexOf(Math.min(...worn));
+        worn[least]! += 1;
+        return palette[least]!;
+    });
 }
 
 /**
@@ -66,7 +83,11 @@ const EXPLICIT_HEX = /^#[0-9a-f]{6}$/i;
 export function trackTintHex(track: ArrangementTrack, lane: Element | null): string {
     if (track.color && EXPLICIT_HEX.test(track.color)) return track.color;
     if (!lane || typeof document === 'undefined') return UNSET_SWATCH_HEX;
-    const raw = getComputedStyle(lane).getPropertyValue('--track-tint').trim();
+    return paintedHex(getComputedStyle(lane).getPropertyValue('--track-tint').trim());
+}
+
+/** A colour as CSS writes it, as the hex it is painted in. */
+function paintedHex(raw: string): string {
     if (EXPLICIT_HEX.test(raw)) return raw.toLowerCase();
     const canvas = document.createElement('canvas');
     canvas.width = 1;

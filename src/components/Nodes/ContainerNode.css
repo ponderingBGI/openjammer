@@ -9,23 +9,6 @@
     width: 220px;
 }
 
-/* The renameable title sits in the header, in the header's own voice — the
-   EditableLabel inherits it rather than declaring a second one. */
-.container-title {
-    display: block;
-    min-width: 0;
-}
-/* The name stands where every card's name stands; the field grows around it. */
-.container-title .oj-editable-label { margin: -9px -13px; }
-
-.container-title .oj-editable-label__text,
-.container-title .oj-input {
-    font-family: inherit;
-    font-size: inherit;
-    font-weight: inherit;
-    line-height: 1.2;
-}
-
 .container-empty {
     justify-content: center;
 }

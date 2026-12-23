@@ -6,11 +6,13 @@ import { trackRecordInput, trackRecordKind } from '../../song/recording';
 import { trackIsBound } from '../../song/trackBinding';
 import { inWebCore } from '../../core/coreSwitch';
 import { songId } from '../../core/coreSongNotes';
+import { renameTrack } from '../../core/names';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { NameField } from '../Nodes/NameField';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { registerTimelineLevelWriter } from './timelineSignalLevels';
 import { trackTintHex, UNSET_SWATCH_HEX } from './trackTint';
@@ -95,7 +97,7 @@ export function TrackHeader({ track, arrangement, laneHeight, automationLaneId, 
     const name = track.name ?? track.ref;
     const armed = useArrangementStore((state) => state.armedTrackIds.includes(trackId));
     const isRecording = useArrangementStore((state) => state.isRecording);
-    const [draft, setDraft] = useState<string | null>(null);
+    const [naming, setNaming] = useState(false);
     const headerRef = useRef<HTMLDivElement>(null);
     const levelRef = useRef<HTMLSpanElement>(null);
     // Straight onto the element: a rolling song renders nothing here.
@@ -108,11 +110,6 @@ export function TrackHeader({ track, arrangement, laneHeight, automationLaneId, 
     const recordKind = trackRecordKind(arrangement, track);
     const canArm = !(recordKind === 'audio' && inWebCore() && !armed);
 
-    const rename = () => {
-        const next = draft?.trim();
-        if (next && next !== name) useArrangementStore.getState().apply({ kind: 'setTrackName', trackId, name: next });
-        setDraft(null);
-    };
     const toggleAutomation = () => {
         const view = useTrackLaneViewStore.getState();
         if (automationLaneId) return view.showAutomationLane(trackId, null);
@@ -139,9 +136,9 @@ export function TrackHeader({ track, arrangement, laneHeight, automationLaneId, 
                 <span ref={levelRef} className="arrangement-track__level" aria-hidden="true" />
                 {!blank && <input type="color" aria-label={`Colour for ${name}`} value={swatchHex} onPointerDown={resolveSwatch} onFocus={resolveSwatch} onChange={(event) => useArrangementStore.getState().apply({ kind: 'setTrackColor', trackId, color: event.target.value })} />}
             </span>
-            {draft !== null
-                ? <input className="arrangement-track__rename" aria-label={`Rename ${name}`} autoFocus value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') rename(); else if (event.key === 'Escape') setDraft(null); }} onBlur={rename} />
-                : <span className="arrangement-track__name" onDoubleClick={() => { if (!blank) setDraft(name); }}>{name}</span>}
+            <span className="arrangement-track__name" onDoubleClick={() => { if (!blank) setNaming(true); }}>
+                {naming ? <NameField name={name} onName={(next) => { setNaming(false); void renameTrack(trackId, next); }} onLeave={() => setNaming(false)} /> : name}
+            </span>
             {!blank && <div className="arrangement-track__controls">
                 {bound ? (
                     <>

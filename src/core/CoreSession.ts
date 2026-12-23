@@ -137,6 +137,8 @@ export interface CoreSessionEvents {
     song: (op: CoreOp, line: string) => void;
     /** The song file was changed by something else and taken over (`song reloaded`): read it again. */
     songReloaded: () => void;
+    /** The song was read ({@link CoreSession.loadSong}). */
+    songRead: () => void;
     value: (ref: string, value: string) => void;
     failed: (reason: string) => void;
     print: (node: string, text: string) => void;
@@ -367,7 +369,7 @@ export class CoreSession {
     private closedByUs = false;
     private everLive = false;
     private readonly listeners: Listeners = {
-        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), value: new Set(),
+        status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
@@ -1126,6 +1128,7 @@ export class CoreSession {
             read = docFromLines(heard.lines.filter((l) => l.head === 'at').map((l) => l.rest));
             this.song = read;
             this.songCurrent = true;
+            this.emit('songRead');
         });
         return answer.ok ? read : null;
     }

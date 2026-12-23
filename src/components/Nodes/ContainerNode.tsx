@@ -7,13 +7,13 @@
  * key are the same door.
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { GraphNode } from '../../engine/types';
-import { useGraphStore } from '../../store/graphStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { useIsAgentPending } from '../../store/askStore';
-import { Chip, EditableLabel, NodeShell, PortRow } from '@openjammer/oj-ui';
+import { Chip, NodeShell, PortRow } from '@openjammer/oj-ui';
+import { CardTitle } from './CardTitle';
 import { NodeFeedback } from './NodeFeedback';
 import { Porthole } from './Porthole';
 import { useNodeRefusal } from './nodeControls';
@@ -59,14 +59,10 @@ export function ContainerNode({
     hasConnection,
     dials,
 }: ContainerNodeProps) {
-    const updateNodeData = useGraphStore((s) => s.updateNodeData);
-    const beginGesture = useGraphStore((s) => s.beginGesture);
-    const endGesture = useGraphStore((s) => s.endGesture);
     const enterNode = useCanvasNavigationStore((s) => s.enterNode);
     const flashNode = useUIFeedbackStore((s) => s.flashNode);
     const isRefusing = useNodeRefusal(node.id);
     const isAgentPending = useIsAgentPending(node.id);
-    const [editing, setEditing] = useState(false);
     // On the core, a group's outputs are picked up as one from a handle under them (`docs/bundled-cables.md`).
     const coreKindId = (node.data as Record<string, unknown>)[CORE_KIND_KEY];
     const coreKind = useCoreRuntime((s) => (typeof coreKindId === 'string' ? s.binding?.session.kinds.get(coreKindId) : undefined));
@@ -82,14 +78,6 @@ export function ContainerNode({
         const special = new Set(node.specialNodes ?? []);
         return (node.childIds ?? []).filter((id) => !special.has(id)).length;
     }, [node.childIds, node.specialNodes]);
-
-    const rename = useCallback((next: string) => {
-        setEditing(false);
-        if (!next || next === displayName) return;
-        beginGesture();
-        updateNodeData(node.id, { displayName: next });
-        endGesture();
-    }, [beginGesture, displayName, endGesture, node.id, updateNodeData]);
 
     /**
      * The same door `E` opens, and the same refusal when there is nothing behind
@@ -142,31 +130,7 @@ export function ContainerNode({
         <NodeShell
             className={`schematic-node container-node${isRefusing ? ' deletion-attempted' : ''}${isHoveredWithConnections ? ' hover-connecting' : ''}`}
             style={style}
-            title={
-                <span
-                    className="container-title"
-                    /* While the field is open, the header must stop being a drag
-                       handle — otherwise clicking to place the caret drags the
-                       node. Resting, the title still selects like any header. */
-                    onMouseDown={(e) => { if (editing) e.stopPropagation(); }}
-                    onDoubleClick={(e) => { e.stopPropagation(); setEditing(true); }}
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !editing) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setEditing(true);
-                        }
-                    }}
-                >
-                    <EditableLabel
-                        value={displayName}
-                        editing={editing}
-                        placeholder="Untitled"
-                        onCommit={rename}
-                        onCancel={() => setEditing(false)}
-                    />
-                </span>
-            }
+            title={<CardTitle nodeId={node.id} name={displayName} />}
             selected={!!isSelected}
             dragging={!!isDragging}
             agentPending={isAgentPending}

@@ -1,0 +1,62 @@
+/**
+ * The projects a person can go to from this one, for the File menu and the
+ * field: those opened lately, and in the page the examples to begin from.
+ */
+
+import { useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
+import { desktopProjects, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
+import { useWebProject } from '../../core/web/webProjectStore';
+
+export interface OtherProject {
+    id: string;
+    name: string;
+    open: () => void;
+}
+
+/** What the desktop app remembers of the projects it served; null elsewhere, and until it answers. */
+export function useDesktopProjects(): DesktopProjects | null {
+    const desktop = inDesktopCore();
+    const served = useCoreRuntime((s) => s.engine?.patch);
+    // The app records a project as recent when it runs (before it says so), so the list is read again then.
+    const state = useCoreRuntime((s) => s.engine?.state);
+    const [list, setList] = useState<DesktopProjects | null>(null);
+    useEffect(() => {
+        if (!desktop) return;
+        let live = true;
+        desktopProjects()
+            .then((next) => { if (live) setList(next); })
+            .catch(() => { if (live) setList(null); });
+        return () => { live = false; };
+    }, [desktop, served, state]);
+    return list;
+}
+
+/** The projects opened lately, the last first, without the one that is open. */
+export function useOtherProjects(): OtherProject[] {
+    const desktop = useDesktopProjects();
+    const served = useCoreRuntime((s) => s.engine?.patch);
+    const recent = useWebProject((s) => s.recent);
+    const actions = useWebProject((s) => s.actions);
+    return useMemo(() => {
+        if (inWebCore()) return actions ? recent.map(({ id, name }) => ({ id, name, open: () => { actions.open(id).catch((err: unknown) => console.warn(`[core] ${name} did not open:`, err)); } })) : [];
+        return (desktop?.recent ?? []).filter(({ patch }) => patch !== served).map(({ name, patch }) => ({
+            id: patch,
+            name,
+            open: () => { openRecentDesktopProject(patch).catch((err: unknown) => toast.error('The project could not be opened', { description: err instanceof Error ? err.message : String(err) })); },
+        }));
+    }, [desktop, served, recent, actions]);
+}
+
+/** The examples a new project can begin from. */
+export function useExamples(): OtherProject[] {
+    const examples = useWebProject((s) => s.examples);
+    const actions = useWebProject((s) => s.actions);
+    return useMemo(() => (inWebCore() && actions ? examples : []).map((id) => ({
+        id,
+        name: id[0]!.toUpperCase() + id.slice(1),
+        open: () => { actions!.createFrom(id).catch((err: unknown) => console.warn(`[core] the example ${id} did not open:`, err)); },
+    })), [examples, actions]);
+}

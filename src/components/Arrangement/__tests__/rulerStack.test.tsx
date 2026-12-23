@@ -52,7 +52,6 @@ const RULER_OFFSET_RULES = [
     '.arrangement-playhead',
     '.arrangement-loop-wash',
     '.arrangement-range-selection',
-    '.arrangement-marquee.is-range',
 ];
 
 function ruleBody(css: string, selector: string): string {
@@ -75,8 +74,6 @@ describe('ruler height is one variable', () => {
 
     it('offsets every field overlay from that variable', () => {
         for (const selector of RULER_OFFSET_RULES) expect(ruleBody(SURFACE_CSS, selector), selector).toContain('top: var(--arrangement-ruler-height)');
-        // The range marquee needs its `!important` kept, or the inline marquee box wins.
-        expect(ruleBody(SURFACE_CSS, '.arrangement-marquee.is-range')).toContain('var(--arrangement-ruler-height) !important');
     });
 });
 

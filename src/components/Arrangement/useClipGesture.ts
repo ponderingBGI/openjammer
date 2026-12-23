@@ -4,23 +4,20 @@ import { deleteClips, duplicateClips, moveClips, slipClips, splitAt, trimClip } 
 import type { Verb } from '../../song/verbs';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { timebase } from '../../song/time';
-import { autoScrollDelta, autoScrollFrames, clipEdgeZone, type DragAxis } from './dragController';
-import { createRafPreview, ownPointerGesture, thresholdAxis } from './pointerGestureLifetime';
+import { scrollAtEdge } from './edgeScroll';
+import { clipEdgeZone, createRafPreview, ownPointerGesture, thresholdAxis, type GestureAxis } from './pointerGestureLifetime';
 
 interface Gesture {
     previewBase: Arrangement;
     pointerId: number;
     startX: number;
     startY: number;
-    lastX: number;
-    lastY: number;
     originalScrollLeft: number;
     copy: boolean;
     slip: boolean;
     edge: 'start' | 'end' | null;
-    axis: DragAxis | null;
+    axis: GestureAxis | null;
     active: boolean;
     selectedIds: string[];
     relativeOffset: number;
@@ -28,14 +25,11 @@ interface Gesture {
     step: number;
     candidates: number[];
     scroll: HTMLElement | null;
-    frame: number | null;
     copyTemplates?: Extract<Verb, { kind: 'addClip' }>[];
     cleanup?: () => void;
     finalVerbs?: Verb[];
     pointerType: string;
-    lastMotionAt: number;
     previewFrame: ReturnType<typeof createRafPreview<PointerEvent>>;
-    lastEvent: PointerEvent;
 }
 
 export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick: number, width: number, height: number, onClickSelect: (event: React.PointerEvent, phase: 'press' | 'release') => void) {
@@ -43,16 +37,10 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
     const mounted = useRef(true);
     const [dragging, setDragging] = useState<'move' | 'trim' | null>(null);
 
-    const stopAutoScroll = () => {
-        if (gesture.current?.frame != null) cancelAnimationFrame(gesture.current.frame);
-        if (gesture.current) gesture.current.frame = null;
-    };
-
     const finish = (commit: boolean) => {
         if (commit) gesture.current?.previewFrame.flush();
         else gesture.current?.previewFrame.cancel();
         const finalVerbs = gesture.current?.finalVerbs;
-        stopAutoScroll();
         gesture.current?.cleanup?.();
         const active = gesture.current?.active;
         gesture.current = null;
@@ -76,8 +64,6 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         const g = gesture.current;
         const arrangement = useArrangementStore.getState().arrangement;
         if (!g || !arrangement) return;
-        g.lastX = event.clientX;
-        g.lastY = event.clientY;
         const dx = event.clientX - g.startX + ((g.scroll?.scrollLeft ?? 0) - g.originalScrollLeft);
         const dy = event.clientY - g.startY;
         if (!g.active) {
@@ -214,31 +200,6 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         useEditingContextStore.getState().setSelection('arrangement', { clipIds: [] });
     };
 
-    const startAutoScroll = () => {
-        // The speed is per 60 Hz frame, and kept per unit of time: a browser that paints fewer
-        // frames (or more, on a 120 Hz screen) scrolls as far in the same time.
-        let last = performance.now();
-        const tick = () => {
-            const g = gesture.current;
-            if (!g) return;
-            const now = performance.now();
-            const frames = autoScrollFrames(now - last);
-            last = now;
-            if (g.active && g.scroll) {
-                const rect = g.scroll.getBoundingClientRect();
-                const x = autoScrollDelta(g.lastX, rect.left + useTrackLaneViewStore.getState().headerWidth, rect.right) * frames;
-                const y = autoScrollDelta(g.lastY, rect.top + 64, rect.bottom) * frames;
-                if (x || y) {
-                    g.scroll.scrollLeft += x;
-                    g.scroll.scrollTop += y;
-                    g.previewFrame.schedule(g.lastEvent);
-                }
-            }
-            g.frame = performance.now() - g.lastMotionAt < 400 ? requestAnimationFrame(tick) : null;
-        };
-        if (gesture.current) gesture.current.frame = requestAnimationFrame(tick);
-    };
-
     return {
         dragging,
         onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -265,7 +226,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
                     },
                     commit: () => finishEraseStroke(true),
                     abort: () => finishEraseStroke(false),
-                }, 'arrangement');
+                }, 'arrangement', scrollAtEdge(event, 'xy'));
                 try { element.setPointerCapture(pointerId); } catch { /* Window listeners own completion. */ }
                 addErased(clip.id);
                 return;
@@ -316,26 +277,16 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
             // silently becoming a duplicate with snapping inverted.
             const copy = event.altKey && !event.shiftKey && !slip;
             const previewFrame = createRafPreview<PointerEvent>(preview);
-            gesture.current = { previewBase: arrangement, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, originalScrollLeft: scroll?.scrollLeft ?? 0, copy, slip, edge: slip ? null : edge, axis: null, active: false, selectedIds, relativeOffset: held - nearest, step, candidates, scroll, frame: null, pointerType: event.pointerType, lastMotionAt: performance.now(), previewFrame, lastEvent: event.nativeEvent };
+            gesture.current = { previewBase: arrangement, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originalScrollLeft: scroll?.scrollLeft ?? 0, copy, slip, edge: slip ? null : edge, axis: null, active: false, selectedIds, relativeOffset: held - nearest, step, candidates, scroll, pointerType: event.pointerType, previewFrame };
             useEditingContextStore.setState({ followPlayhead: false });
             const releasePointer = ownPointerGesture(event.pointerId, {
-                move: (nativeEvent) => {
-                    const current = gesture.current;
-                    if (!current) return;
-                    current.lastX = nativeEvent.clientX;
-                    current.lastY = nativeEvent.clientY;
-                    current.lastEvent = nativeEvent;
-                    current.lastMotionAt = performance.now();
-                    current.previewFrame.schedule(nativeEvent);
-                    if (current.frame == null) startAutoScroll();
-                },
+                move: (nativeEvent) => gesture.current?.previewFrame.schedule(nativeEvent),
                 commit: () => { if (gesture.current) finish(true); },
                 abort: () => { if (gesture.current) finish(false); },
-            });
+            }, 'arrangement', scrollAtEdge(event, 'xy'));
             gesture.current.cleanup = releasePointer;
             try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
             useArrangementStore.getState().beginGesture(slip ? 'Slip clip contents' : edge ? `Trim clip ${edge}` : copy ? 'Duplicate clips' : 'Move clips');
-            startAutoScroll();
         },
         onPointerCancel: () => { if (eraseStroke.current) finishEraseStroke(false); if (gesture.current) finish(false); },
         deleteSelection: () => {
