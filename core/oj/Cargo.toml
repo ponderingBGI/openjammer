@@ -16,6 +16,11 @@ oj-group = { path = "../oj-group" }
 # The timeline, a first-party plugin kept out of the core: songs beside
 # patches, and the tracks that play them (`timeline.track`).
 oj-timeline = { path = "../oj-timeline" }
+# Reads sound files: a song of `audio.player`, the sounds of a timeline, what
+# a ComfyUI made and `--input-file`.
+oj-sound = { path = "../oj-sound" }
+# `audio.player`, which a page runs too.
+oj-player = { path = "../oj-player" }
 # What a render is asked for, when it ends and how it is written, shared
 # with the engine in a page.
 oj-render = { path = "../oj-render" }
@@ -42,10 +47,6 @@ miniz_oxide = "0.9"
 # 0.5.17 refuses a whole photo that only lacks its end marker, and other
 # programs show those.
 zune-jpeg = { version = "=0.5.15", default-features = false, features = ["std"] }
-# Reads the FLAC files a ComfyUI makes, and holds the encoder of `oj render`
-# to a decoder written by someone else in the tests. Apache-2.0, no
-# dependencies.
-claxon = "0.4.3"
 # Reads a ComfyUI workflow a person drops, as data only (`comfyui.rs`):
 # bounded in depth, already in the tree (oj-hosting). MIT OR Apache-2.0.
 serde_json = "1.0.150"
@@ -85,6 +86,9 @@ seccompiler = "0.5"
 libc = "0.2"
 
 [dev-dependencies]
+# Holds the FLAC encoder of `oj render` to a decoder written by someone else.
+# Apache-2.0, no dependencies.
+claxon = "0.4.3"
 # Gzips the page's engine as a server would send it, to hold it to its
 # budget (`tests/web.rs`). MIT OR Apache-2.0, pure Rust.
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }

@@ -251,10 +251,9 @@ impl Session {
         if oj_core::hash::of(bytes) != hash {
             return Err(vec![format!("the bytes are not the ones blob {hex} names")]);
         }
-        let kept = oj_timeline::host::kept(hash, "", bytes)
-            .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
         let sound = oj_timeline::host::decode(bytes)
             .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
+        let kept = oj_timeline::host::kept_of(hash, "", &sound);
         self.bytes = sound.samples.iter().flat_map(|s| s.to_le_bytes()).collect();
         Ok(vec![format!(
             "sound {hex} frames={} rate={} channels={} peaks={}",
@@ -767,8 +766,7 @@ impl Session {
             "sound {hex} frames={} rate={} channels={} peaks={}",
             kept.frames,
             kept.rate,
-            // More than two channels: the first two are played.
-            kept.channels.min(2),
+            kept.channels,
             Const::Text(kept.peaks)
         )])
     }
@@ -2822,7 +2820,7 @@ mod tests {
             .unwrap();
         assert_eq!(file.len(), bytes);
         assert_eq!(file.len(), 44 + 24_000 * 2 * 2);
-        let sound = oj_timeline::wav::parse(&file).unwrap();
+        let sound = oj_sound::decode(&file, 2).unwrap();
         assert_eq!(sound.samples.len(), 48_000);
         assert!(
             sound.samples.iter().any(|s| s.abs() > 0.1),

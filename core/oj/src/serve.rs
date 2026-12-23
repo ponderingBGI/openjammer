@@ -8630,8 +8630,7 @@ fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
         "sound {hex} frames={} rate={} channels={} peaks={}",
         kept.frames,
         kept.rate,
-        // More than two channels: the first two are played.
-        kept.channels.min(2),
+        kept.channels,
         Const::Text(kept.peaks)
     )])
 }

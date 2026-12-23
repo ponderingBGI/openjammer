@@ -21,6 +21,10 @@ oj-group = { path = "../oj-group" }
 # plays them. Its journal of takes writes files, which a page has none of:
 # it is not used here.
 oj-timeline = { path = "../oj-timeline" }
+# Reads sound files, in a worker of the page, off its audio thread.
+oj-sound = { path = "../oj-sound" }
+# A whole song played in time, `audio.player`, run here as the `oj` host runs it.
+oj-player = { path = "../oj-player" }
 # What a render is asked for, when it ends and how its file is written, as
 # `oj render` does: a page exports the same file as the computer.
 oj-render = { path = "../oj-render" }
