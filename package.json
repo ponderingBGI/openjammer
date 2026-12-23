@@ -1,6 +1,7 @@
 {
   "name": "openjammer",
   "version": "0.0.0",
+  "packageManager": "bun@1.4.5",
   "description": "Browser-based node-driven music creation tool for live performance",
   "license": "AGPL-3.0-only",
   "author": "OpenJammer Contributors",
