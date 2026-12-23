@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { registerBindingSet } from '../../keymap/registry';
-import { doorsNow, installCoreKeys, keyForCode, labelForKey, modeNode, playedNode, rowKeyForCode, setKeysInside, setKeysMode, setKeysModes, togglePlaying, useCoreKeys } from '../coreKeys';
+import { doorsNow, installCoreKeys, keyForCode, labelForKey, modeNode, playedNode, pressPedal, releasePedal, rowKeyForCode, setKeysInside, setKeysMode, setKeysModes, togglePlaying, useCoreKeys } from '../coreKeys';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore } from '../../store/audioStore';
 import { emptySelection, useEditingContextStore, type ObjectSelection } from '../../store/editingContextStore';
@@ -127,6 +127,12 @@ describe('the keys of the computer', () => {
         expect([on('Space'), on('Enter'), on('Escape')]).toEqual([false, false, false]);
         expect(useAudioStore.getState().currentMode).toBe(2);
         expect(on('KeyZ')).toBe(true);
+        // Its Space comes up on the button too while a pointer holds the pedal, and the pedal stays down.
+        pressPedal('keys', 'pointer');
+        const up = new KeyboardEvent('keyup', { code: 'Space', bubbles: true, cancelable: true });
+        add.dispatchEvent(up);
+        expect([up.defaultPrevented, useCoreKeys.getState().pedal]).toEqual([false, 'keys']);
+        releasePedal('pointer');
         ask.remove();
     });
 

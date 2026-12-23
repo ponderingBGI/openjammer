@@ -141,7 +141,7 @@ export interface KindWorkflow {
 
 /** What `kinds` says of a plugin kind. */
 export interface KindPlugin {
-    /** `clap`, `vst3` or `au`: the Browser shows it as a chip. */
+    /** `clap`, `vst3` or `au`. */
     format: string;
     id: string;
     name: string;

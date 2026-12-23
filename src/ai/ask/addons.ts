@@ -38,5 +38,7 @@ export async function changeAddons(binding: CoreGraphBinding, args: Record<strin
     if (remove) return { ok: true, summary: `${addon.title} is out. What uses it plays on.` };
     if (!addon.plugins.length) return { ok: true, summary: `${addon.title} is in.` };
     const scan = await session.scan();
-    return { ok: true, summary: `${addon.title} is in. ${scan.ok ? 'The plugins on this computer are being looked for: in a moment `look` at the kinds lists them.' : `The plugins could not be looked for: ${scan.reasons.join('; ')}`}` };
+    // The page looks by itself once a format comes in, so a scan may be running by now.
+    const looking = scan.ok || scan.reasons.some((why) => why.includes('a scan is running'));
+    return { ok: true, summary: `${addon.title} is in. ${looking ? 'The plugins on this computer are being looked for: in a moment `look` at the kinds lists them.' : `The plugins could not be looked for: ${scan.reasons.join('; ')}`}` };
 }
