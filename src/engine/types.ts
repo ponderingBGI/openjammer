@@ -409,39 +409,6 @@ export interface SamplerNodeData extends NodeData {
     rows?: SamplerRow[];
 }
 
-export interface MIDILearnedMapping {
-    type: 'note' | 'cc' | 'pitchBend';
-    channel: number;
-    noteOrCC: number;  // Note number or CC number
-}
-
-/**
- * Stable device signature for MIDI device identification across sessions/machines.
- * Unlike deviceId which is volatile, this persists and enables auto-reconnection.
- */
-export interface MIDIDeviceSignature {
-    presetId: string;      // e.g., "arturia-minilab-3", "generic"
-    deviceName: string;    // Auto-generated or user-customized: "MiniLab 3", "MiniLab 3 2"
-}
-
-export interface MIDIInputNodeData extends NodeData {
-    // Volatile - set at runtime, cleared on save
-    deviceId: string | null;           // Selected MIDI input device ID (runtime only)
-    isConnected: boolean;              // Whether device is currently connected
-
-    // Stable - persisted across sessions for auto-reconnection
-    deviceSignature: MIDIDeviceSignature | null;  // Stable identifier for device matching
-    presetId: string;                  // Preset ID (e.g., "arturia-minilab-3" or "generic")
-
-    // MIDI channel configuration
-    activeChannel: number;             // 0 = omni (all channels), 1-16 for specific
-
-    // MIDI Learn state
-    midiLearnMode: boolean;
-    learnTarget: string | null;        // Port ID being learned
-    learnedMappings: Record<string, MIDILearnedMapping>;
-}
-
 // ============================================================================
 // Node Definition
 // ============================================================================

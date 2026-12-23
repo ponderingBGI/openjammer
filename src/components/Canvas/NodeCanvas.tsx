@@ -19,7 +19,6 @@ import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
 import { Cable, CableBundle, Hint, type CableBundleWire } from '@openjammer/oj-ui';
 import { dropTargetAt, useBundleDrag } from './bundleDrag';
-import { useMIDIStore } from '../../store/midiStore';
 import { useAudioClipStore } from '../../store/audioClipStore';
 import { useLibraryStore, getSampleFile } from '../../store/libraryStore';
 import { createClipFromSample, generateWaveformPeaksAsync } from '../../utils/clipUtils';
@@ -83,9 +82,6 @@ export function NodeCanvas() {
     /** The card the open menu belongs to, or null for the empty-canvas menu. */
     const [contextTarget, setContextTarget] = useState<ContextMenuTarget | null>(null);
     const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
-
-    // MIDI browser - open via store, CoreMIDIHost handles rendering
-    const openMIDIBrowser = useMIDIStore((s) => s.openBrowser);
 
     // Right-click drag state (for pan vs context menu)
     const [rightClickStart, setRightClickStart] = useState<Position | null>(null);
@@ -331,12 +327,6 @@ export function NodeCanvas() {
     useEffect(() => {
         verbsRef.current = canvasVerbs;
     }, [canvasVerbs]);
-
-    // Handle opening MIDI browser (when 'Midi' is selected from context menu)
-    // CoreMIDIHost handles the browser rendering and device selection
-    const handleOpenMIDIBrowser = useCallback(() => {
-        openMIDIBrowser();
-    }, [openMIDIBrowser]);
 
     // Handle mouse down (start panning or box selection)
     const handleMouseDown = useCallback((e: React.MouseEvent) => {
@@ -749,26 +739,20 @@ export function NodeCanvas() {
             if (actionId === 'canvas.escape') {
                 e.preventDefault();
 
-                // Priority 1: Close MIDI browser
-                if (useMIDIStore.getState().isBrowserOpen) {
-                    useMIDIStore.getState().closeBrowser();
-                    return;
-                }
-
-                // Priority 2: Close waveform editor
+                // Priority 1: Close waveform editor
                 if (useAudioClipStore.getState().editingClipId) {
                     useAudioClipStore.getState().closeEditor();
                     return;
                 }
 
-                // Priority 3: Close context menu
+                // Priority 2: Close context menu
                 if (contextMenu) {
                     setContextMenu(null);
                     setContextTarget(null);
                     return;
                 }
 
-                // Priority 4: Cancel box selection
+                // Priority 3: Cancel box selection
                 if (selectionBox) {
                     setSelectionBox(null);
                     return;
@@ -790,21 +774,21 @@ export function NodeCanvas() {
                     return;
                 }
 
-                // Priority 6: Clear clip selection
+                // Priority 5: Clear clip selection
                 const clipStore = useAudioClipStore.getState();
                 if (clipStore.selectedClipIds.size > 0) {
                     clipStore.clearClipSelection();
                     return;
                 }
 
-                // Priority 7: Clear node/connection selection
+                // Priority 6: Clear node/connection selection
                 const graphState = useGraphStore.getState();
                 if (graphState.selectedNodeIds.size > 0 || graphState.selectedConnectionIds.size > 0) {
                     clearSelection();
                     return;
                 }
 
-                // Priority 8: Exit current node level (like Q key)
+                // Priority 7: Exit current node level (like Q key)
                 if (currentViewNodeId !== null) {
                     exitToParent();
                     return;
@@ -1867,7 +1851,6 @@ export function NodeCanvas() {
                     target={contextTarget}
                     verbs={canvasVerbs}
                     onClose={() => { setContextMenu(null); setContextTarget(null); }}
-                    onOpenMIDIBrowser={handleOpenMIDIBrowser}
                 />
             )}
 

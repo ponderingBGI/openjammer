@@ -176,28 +176,6 @@ describe('ContextMenu (M4)', () => {
         );
     });
 
-    it('opens the MIDI browser instead of running the action for the MIDI item', () => {
-        const midiRun = vi.fn();
-        const onOpenMIDIBrowser = vi.fn();
-        const onClose = vi.fn();
-        register(makeNodeAdd('node.add.midi', 'Add Midi', 'Input', midiRun));
-
-        render(
-            <ContextMenu
-                position={POSITION}
-                onClose={onClose}
-                onOpenMIDIBrowser={onOpenMIDIBrowser}
-            />,
-        );
-
-        fireEvent.click(screen.getByText('Add Midi'));
-
-        // The browser opened; the add action did NOT run; the menu closed.
-        expect(onOpenMIDIBrowser).toHaveBeenCalledOnce();
-        expect(midiRun).not.toHaveBeenCalled();
-        expect(onClose).toHaveBeenCalled();
-    });
-
     it('keeps keyboard a11y: Escape closes the menu', () => {
         const onClose = vi.fn();
         register(makeNodeAdd('node.add.looper', 'Add Looper', 'Routing'));

@@ -33,6 +33,8 @@ import {
     type MeterHandle,
 } from '@openjammer/oj-ui';
 import { useGestureBracket } from './nodeControls';
+import { PortDial } from './PortDial';
+import { drivenFacePaths } from '../../core/faces';
 import { inWebCore } from '../../core/coreSwitch';
 import { CoreRoutePicker, CoreRouteAway, CoreRouteDelay } from './CoreSpeakerRoute';
 import { splitStoreId } from '../../core/coreGroups';
@@ -152,17 +154,17 @@ export const SpeakerNode = memo(function SpeakerNode({
         >
             {/* The instrument half of the card: one dial, one meter, one number. */}
             <div className="speaker-stage" onMouseDown={(e) => e.stopPropagation()}>
-                <Knob
+                <PortDial node={node.id} port="volume" from={drivenFacePaths(node.data as Record<string, unknown>).get('volume')} value={volume}>{(now, turn) => <Knob
                     label="LEVEL"
-                    value={volume}
+                    value={now}
                     min={0}
                     max={1}
                     defaultValue={1}
                     disabled={isMuted}
                     format={(v) => `${Math.round(v * 100)}%`}
-                    onChange={handleLevelChange}
+                    onChange={turn ?? handleLevelChange}
                     onCommit={level.end}
-                />
+                />}</PortDial>
                 <div className="speaker-readout">
                     <Meter
                         ref={meterRef}

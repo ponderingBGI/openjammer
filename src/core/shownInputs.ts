@@ -1,6 +1,6 @@
 /**
  * Inputs a core node's card shows as sockets only while they are of use, by
- * kind: what `shownOutputs` (`coreControllers.ts`) does for a `midi.in`'s
+ * kind: what a device's card (`DeviceFace.tsx`) does for a `midi.in`'s
  * mapped outputs and `pluginFaceParams` for a plugin's parameters, for the
  * inputs of a built-in kind whose number of useful inputs follows what the
  * engine says (a looper's mute of a layer it does not have), or whose card
@@ -13,7 +13,7 @@
  * (`NodeWrapper.tsx`). A hidden input is still the kind's: it can be set,
  * and the live panel may draw it as a control of its own.
  *
- * Outputs have the same rule in `coreControllers.ts` (`OUTPUTS_WHEN_WIRED`):
+ * Outputs have the same rule in `shownOutputs.ts` (`OUTPUTS_WHEN_WIRED`):
  * a `keys.in`'s rows show once wired, or while a wire from an input is
  * dragged.
  */

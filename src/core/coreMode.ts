@@ -1,9 +1,8 @@
 /**
  * Everything that runs only on the core (`?core=1`), as one chunk `main.tsx`
  * loads with `import()` when the switch is on: the session and its graph
- * binding, the interface parts only a served patch shows (its library, and
- * the MIDI devices the engine opens), and the top pill's
- * hold on the patch's transport. A page without the switch never downloads
+ * binding, the interface parts only a served patch shows (its library), and
+ * the top pill's hold on the patch's transport. A page without the switch never downloads
  * any of it.
  */
 
@@ -15,7 +14,6 @@ import { CorePictureCard } from '../components/Nodes/CorePictureCard';
 import { CorePhotoCard } from '../components/Nodes/CorePhotoCard';
 import { CoreNodePill, CoreWrittenSource } from '../components/Nodes/CoreWritten';
 import { CoreLibraryHost } from '../components/Library/CoreLibraryPanel';
-import { CoreMIDIHost } from '../components/MIDI/CoreMIDIHost';
 import { dropOnCanvas } from './coreLibrary';
 import { dropPhotosOnCanvas, dropTakeOnCanvas } from './corePhotos';
 import { dropWorkflowsOnCanvas } from './coreWorkflows';
@@ -34,6 +32,6 @@ export { tauriBridge } from './desktopBridge';
 const transport = { usePillTransport, usePatchAlone, toggleCoreTransport };
 
 /** The parts the always-loaded app shows on the core, handed over through `coreParts.ts`. */
-export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, CoreLibraryHost, CoreMIDIHost, dropOnCanvas, dropPhotosOnCanvas, dropTakeOnCanvas, dropWorkflowsOnCanvas, transport, cables: { cablesOf, bundleOutputs, bundleColour, dropBundle, movable, ropeInHand, BundleHandle } };
+export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, CoreLibraryHost, dropOnCanvas, dropPhotosOnCanvas, dropTakeOnCanvas, dropWorkflowsOnCanvas, transport, cables: { cablesOf, bundleOutputs, bundleColour, dropBundle, movable, ropeInHand, BundleHandle } };
 
 export type CoreParts = typeof CORE_PARTS;

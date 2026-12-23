@@ -23,10 +23,6 @@
  *   - UI-004 — the root panel AND every submenu are measured, flipped and
  *     clamped inside the viewport (recomputed on resize).
  *
- * The MIDI special-case is preserved: selecting the "Add Midi" action
- * (`node.add.midi`) opens the device browser via `onOpenMIDIBrowser` instead of
- * spawning a node directly.
- *
  * UX-1C adds the two things the audit found missing (HA-26): the EDIT VERBS —
  * copy, paste, duplicate, select all, delete — which until now had no pointer
  * route anywhere in the application, and a NODE menu, because right-click on a
@@ -87,16 +83,12 @@ interface ContextMenuProps {
     /** Screen-space point where the menu opens (the right-click position). */
     position: Position;
     onClose: () => void;
-    /** MIDI special-case: open the device browser instead of adding a node. */
-    onOpenMIDIBrowser?: () => void;
     /** The card under the pointer, if any — turns this into the NODE menu. */
     target?: ContextMenuTarget | null;
     /** The canvas's own edit verbs (HA-26). Absent = add-only menu. */
     verbs?: CanvasVerbs;
 }
 
-/** The action id of the MIDI add, special-cased to open the device browser. */
-const MIDI_ADD_ID = 'node.add.midi';
 
 /** Breathing room kept between any menu panel and the viewport edge. */
 const VIEWPORT_PAD = 8;
@@ -162,7 +154,7 @@ function groupByCategory(actions: readonly Action[]): MenuCategoryModel[] {
     return ordered;
 }
 
-export function ContextMenu({ position, onClose, onOpenMIDIBrowser, target, verbs }: ContextMenuProps) {
+export function ContextMenu({ position, onClose, target, verbs }: ContextMenuProps) {
     // The fixed-position host; the oj-ui `Menu` panel is its only child, so the
     // component keeps its own positioning without oj-ui needing a ref API.
     const hostRef = useRef<HTMLDivElement>(null);
@@ -387,19 +379,13 @@ export function ContextMenu({ position, onClose, onOpenMIDIBrowser, target, verb
 
     const handleSelect = useCallback(
         (action: Action) => {
-            // MIDI special-case: open the device browser instead of adding directly.
-            if (action.id === MIDI_ADD_ID && onOpenMIDIBrowser) {
-                onOpenMIDIBrowser();
-                onClose();
-                return;
-            }
             // Rebuild the ctx at select time (mutation discipline: re-read stores).
             const menuCtx = buildMenuCtx({ point: screenToCanvas(position) });
             action.run(menuCtx);
             // Defer the close a frame so React finishes the graph update first.
             requestAnimationFrame(() => onClose());
         },
-        [onClose, onOpenMIDIBrowser, position, screenToCanvas],
+        [onClose, position, screenToCanvas],
     );
 
     /** Run one edit verb and close, the way selecting an action does. */

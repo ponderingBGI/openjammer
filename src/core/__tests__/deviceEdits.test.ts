@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+import shipped from './fixtures/kinds.json';
+import type { Control } from '../../midi/devices';
+import { arriveLines, controlWire } from '../deviceEdits';
+import { emptyOverlay, type CoreModel } from '../projection';
+import { docFromLines, type Kind } from '../protocol';
+
+const KINDS = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));
+const model = (patch: string[], layout: string[] = []): CoreModel => ({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines(layout) });
+const controls: Control[] = [['knob', '1', '74'], ['knob', '2', '71'], ['fader', '1', '82'], ['keys', '', 'keys48-72']];
+const FACE = { name: 'Box', height: 50, controls };
+const START = ['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio'];
+const PLACES = ['node keys place x=0 y=0', 'node synth place x=400 y=0', 'node out place x=800 y=0'];
+const arrive = (at: CoreModel, chosen: string[] = [], face: typeof FACE | null = FACE) => arriveLines(at, emptyOverlay(), 'Box MIDI', face, new Set(chosen), new Set());
+
+describe('a device that is plugged in', () => {
+    it('takes the seat of the computer\'s keys, with loudness on a fader and every dial where it was', () => {
+        const { node, lines } = arrive(model(START, PLACES))!;
+        expect(node).toBe('keys');
+        expect(lines.slice(0, 2)).toEqual(['kind keys midi.in', 'set keys.name "Box MIDI"']);
+        expect(lines).toContain('wire keys.f1 -> synth.level');
+        expect(lines).toContain('wire keys.k1 -> synth.attack');
+        expect(lines.find((line) => line.startsWith('set keys.map'))).toMatch(/k1=74:0\.001\.\.5x~0\.005 .*f1=82~/);
+    });
+
+    it('is there already when a node hears it, and gives a midi.in that hears anything its name', () => {
+        expect(arrive(model(['node m midi.in name="Box"']))).toBeNull();
+        expect(arrive(model(['node m midi.in']))).toMatchObject({ node: 'm', lines: ['set m.name "Box MIDI"'] });
+    });
+
+    it('gets a card of its own beside an instrument nothing plays, and wires what is not wired', () => {
+        const patch = [...START, 'node lead audio.poly', 'node m midi.in name="Other"', 'wire m.notes -> synth.sustain'].filter((line) => !line.includes('synth.sustain'));
+        const { node, lines } = arrive(model(patch, [...PLACES, 'node lead place x=400 y=500', 'node m place x=0 y=900']))!;
+        expect(lines.some((line) => line.startsWith(`node ${node} midi.in name="Box MIDI"`))).toBe(true);
+        expect(lines).toContain(`wire ${node}.notes -> lead.notes`);
+        expect(lines.some((line) => line.includes('-> synth.'))).toBe(false);
+    });
+
+    it('comes without controls when nobody knows it yet', () => {
+        expect(arrive(model(START, PLACES), [], null)!.lines).toEqual(['kind keys midi.in', 'set keys.name "Box MIDI"']);
+    });
+
+    it('is moved left when it is wider than the keys it takes over from', () => {
+        const wide = { ...FACE, controls: [...controls.slice(0, 3), ['keys', '', 'keys21-108'] as Control] };
+        expect(arrive(model(START, PLACES), [], wide)!.lines[0]).toMatch(/^layout set keys\.x -\d+$/);
+    });
+});
+
+describe('a cable from a control', () => {
+    it('writes the range of the input, and as far as the dial of a face goes', () => {
+        const at = model(['node m midi.in name="Box"', 'node f audio.filter', 'node out audio.out']);
+        expect(controlWire(at, controls, -1, 'm.k1', 'f.cutoff')).toEqual({ from: 'm.k1', lines: ['set m.map "k1=74:20..20000x~1000"'] });
+        expect(controlWire(at, controls, -1, 'm.k1', 'out.volume').lines).toEqual(['set m.map "k1=74~1"']);
+        // What is made for the input needs no map.
+        expect(controlWire(at, controls, -1, 'm.notes', 'f.cutoff')).toEqual({ from: 'm.notes', lines: [] });
+    });
+});

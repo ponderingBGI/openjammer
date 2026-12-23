@@ -454,7 +454,7 @@ test('in a browser that cannot move a file, a sample is still kept whole', async
     await expect(node(page, 'smp').locator('[data-sample-state]')).toHaveAttribute('data-sample-state', 'loaded');
 });
 
-test('the page asks for MIDI only on a click, passes it on to a midi.in, and shows no devices of its own', async ({ page }) => {
+test('the page asks for MIDI only on a click, and then the device takes the midi.in and plays', async ({ page }) => {
     // A browser with one MIDI device; every ask is counted.
     await page.addInitScript(() => {
         const input = { name: 'Test Keys', onmidimessage: null as null | ((event: { data: Uint8Array }) => void) };
@@ -474,23 +474,19 @@ test('the page asks for MIDI only on a click, passes it on to a midi.in, and sho
     await expect(node(page, 'm')).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as { __midiAsked: number }).__midiAsked)).toBe(0);
 
-    // No device of the page's own to choose: no device row, no device browser.
-    await expect(node(page, 'm').locator('.core-controller__device')).toHaveCount(0);
-    await expect(node(page, 'm').getByRole('button', { name: 'Choose…' })).toHaveCount(0);
-    // Nor a control for the inputs that would choose one.
+    // No device of the page's own to choose: no control for the inputs that would choose one.
     await openCard(page, 'm');
     await expect(node(page, 'm').getByRole('slider', { name: /^device/i })).toHaveCount(0);
     await expect(node(page, 'm').getByRole('slider', { name: /^cc/i })).toHaveCount(1);
     await expect(node(page, 'm').getByRole('textbox', { name: /name/i })).toHaveCount(0);
-    await expect(node(page, 'm').getByRole('textbox', { name: /map/i })).toHaveCount(1);
+    await expect(node(page, 'm').getByRole('textbox', { name: /map/i })).toHaveCount(0);
     await expect(node(page, 'inp').getByText('No input')).toBeVisible();
     await expect(node(page, 'out')).toBeVisible();
     await expect(node(page, 'out').getByLabel('output device')).toHaveCount(0);
 
     await node(page, 'm').getByRole('button', { name: 'MIDI' }).click();
-    const pill = node(page, 'm').getByTestId('core-midi-pill');
-    await expect(pill).toHaveText('MIDI 1');
-    await expect(pill).toHaveAccessibleDescription(/MIDI from Test Keys/);
+    // Asked once, and nothing is left to press.
+    await expect(node(page, 'm').getByRole('button', { name: 'MIDI' })).toHaveCount(0);
     expect(await page.evaluate(() => (window as unknown as { __midiAsked: number }).__midiAsked)).toBe(1);
 
     // Controller 74 at full from the device: the node's first knob reads it once the sound runs.
@@ -501,6 +497,9 @@ test('the page asks for MIDI only on a click, passes it on to a midi.in, and sho
         return answer.lines.find((l) => l.head === 'value')?.rest ?? null;
     });
     await expect.poll(knob).toBe('m.k1 1');
+    // The card is the device now: its name, and the knob that was turned.
+    await expect(node(page, 'm').getByText('Test Keys')).toBeVisible();
+    await expect(node(page, 'm').locator('[data-device] [data-control]')).toHaveCount(1);
 
     // Settings, Audio: the browser's sound, nothing to choose.
     await page.getByRole('button', { name: 'Settings' }).click();

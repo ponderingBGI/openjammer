@@ -21,7 +21,7 @@ import { useAudioStore } from '../store/audioStore';
 import { useEngineHealthStore } from '../store/engineHealthStore';
 import { useGraphStore } from '../store/graphStore';
 import type { LogEntry } from '../store/logStore';
-import { useMIDIStore } from '../store/midiStore';
+import { useDevices } from '../midi/deviceStore';
 import { pluginFaultCards } from '../store/pluginFaultStore';
 import { useUpdatePreferences } from '../store/updatePreferencesStore';
 import { gatherDiagnostics } from './diagnostics';
@@ -340,7 +340,7 @@ export function gatherReportFacts(input: GatherInput): ReportFacts {
             roundTripMs: m.estimatedRoundTrip,
             bufferFrames: m.bufferFrames,
         };
-        facts.browserMidi = [...useMIDIStore.getState().inputs.values()].filter((d) => d.state === 'connected').map((d) => d.name);
+        facts.browserMidi = [...useDevices.getState().here];
     }
     return facts;
 }

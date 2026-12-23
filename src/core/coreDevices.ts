@@ -1,0 +1,346 @@
+/**
+ * MIDI devices on the core: plug one in and it is on the canvas, playing.
+ *
+ * On the desktop the engine opens the inputs of the computer and says what
+ * comes and goes (`midi here|opened|closed`) and what is touched (`heard`). A
+ * page asks the browser for its devices and passes on what they send. Either
+ * way a device reaches the patch here:
+ *
+ * - One the library knows arrives as it is plugged in; any other, and one that
+ *   was there before the app opened, arrives at the first touch, so that opening
+ *   a song changes nothing by itself. The note that brought it is played.
+ * - Arriving is one edit (`deviceEdits.ts`), so one undo sends it away again,
+ *   and it stays away until it is plugged in anew.
+ * - A control no one knows is learned as it is touched (`midi/learn.ts`).
+ * - Where a hand left a knob is written into the map once it rests, so a song
+ *   sounds the same when it is opened again. That is playing, not editing:
+ *   it is in no undo.
+ */
+
+import { isMappedOutput, messageFor, outputsOf, readMap, valueOf, writeMap, type Entry } from '../midi/controls';
+import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPorts, readMessage, readSource, type Control, type Heard } from '../midi/devices';
+import { deviceKey, faceFor, heldDial, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
+import { touched, type Sent } from '../midi/learn';
+import { logger } from '../utils/log';
+import { revealCard } from '../components/Canvas/levelBounds';
+import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
+import { useGraphStore } from '../store/graphStore';
+import type { CoreGraphBinding } from './coreGraph';
+import { scopeOf, splitStoreId } from './coreGroups';
+import { midiLine } from './coreLive';
+import { useCoreRuntime } from './coreRuntime';
+import { inWebCore } from './coreSwitch';
+import { arriveLines, textOf } from './deviceEdits';
+import { emptyOverlay, type CoreModel } from './projection';
+import { quoteText, type CoreDoc } from './protocol';
+
+const log = logger('midi');
+
+/** Ports of one device open one after another: the best of them is chosen once they all have. */
+const TOGETHER_MS = 250;
+/** How long a knob rests before where it stands is written into the patch. */
+const RESTS_MS = 900;
+/** How deep groups inside groups are looked into for a `midi.in`. */
+const MOST_DEPTH = 8;
+
+/** Every `midi.in` of the patch, inside the groups that are read too, by store id. */
+function midiNodes(binding: CoreGraphBinding): Array<{ id: string; name: string; map: string; any: boolean }> {
+    const found: Array<{ id: string; name: string; map: string; any: boolean }> = [];
+    const look = (doc: CoreDoc, prefix: string, depth: number) => {
+        for (const [local, node] of doc.nodes) {
+            if (node.kind === 'midi.in') {
+                const model = { patch: doc } as CoreModel;
+                const name = textOf(model, local, 'name');
+                found.push({ id: `${prefix}${local}`, name, map: textOf(model, local, 'map'), any: name === '' && !node.sets.has('device') });
+            }
+            const inside = depth < MOST_DEPTH ? binding.session.insides.get(node.kind) : undefined;
+            if (inside) look(inside.patch, `${prefix}${local}/`, depth + 1);
+        }
+    };
+    look(binding.session.patch, '', 0);
+    return found;
+}
+
+interface Access {
+    inputs: Map<string, { name: string | null; state?: string; onmidimessage: ((event: { data: Uint8Array | null }) => void) | null }>;
+    onstatechange: ((event: unknown) => void) | null;
+}
+
+/** The browser's MIDI, once it was allowed: one for the page, whatever is attached to it. */
+let access: Access | null = null;
+/** Whether it was given without a person being asked: its devices were there before. */
+let quiet = false;
+
+/**
+ * Ask the browser for its MIDI devices. Quiet where it was allowed before;
+ * with `ask` false nothing is asked that a person would have to answer.
+ */
+export async function openWebMidi(ask = true): Promise<void> {
+    if (access) return;
+    const request = (navigator as Navigator & { requestMIDIAccess?: () => Promise<unknown> }).requestMIDIAccess;
+    if (!request) {
+        useDevices.setState({ access: 'none' });
+        return;
+    }
+    if (!ask) {
+        const allowed = await navigator.permissions?.query({ name: 'midi' as PermissionName }).then((status) => status.state === 'granted', () => false);
+        if (!allowed) return;
+    }
+    try {
+        access = (await request.call(navigator)) as Access;
+    } catch (error) {
+        log.info(`the browser did not give its MIDI devices: ${error instanceof Error ? error.message : String(error)}`);
+        useDevices.setState({ access: 'refused' });
+        return;
+    }
+    quiet = !ask;
+    useDevices.setState({ access: 'on' });
+}
+
+/** Turn what a device's control turns, from the screen: the message its hand would have sent, to that node alone. */
+function turnControl(node: string, entry: Entry, value: number): void {
+    const bytes = messageFor(entry, value);
+    const line = bytes && midiLine(node, bytes);
+    if (line) void useCoreRuntime.getState().binding?.session.note(line);
+}
+
+/** Bring this computer's MIDI devices to a patch. Returns the function that lets them go. */
+export function attachDevices(binding: CoreGraphBinding): () => void {
+    const session = binding.session;
+    const web = inWebCore();
+    let alive = true;
+    const offs: Array<() => void> = [];
+    /** Ports a device has arrived by since it was plugged in: taken back, it stays away. */
+    const arrived = new Set<string>();
+    /** Ports on their way into the patch, with the notes held on them since. */
+    const coming = new Map<string, Map<number, number[]>>();
+    const sent = new Map<string, Sent>();
+    const fresh = new Set<string>();
+    let settle: ReturnType<typeof setTimeout> | null = null;
+
+    const setHere = (here: readonly string[]) => useDevices.setState({ here: [...new Set(here)] });
+
+    const arrive = async (port: string) => {
+        if (arrived.has(port) || coming.has(port) || session.status !== 'live') return;
+        if (midiNodes(binding).some(({ name }) => nameMatches(name, port))) return;
+        const held = new Map<number, number[]>();
+        coming.set(port, held);
+        arrived.add(port);
+        const name = keptName(port);
+        const face = faceFor(useDevices.getState(), name);
+        let node: string | null = null;
+        const answer = await binding.applyEdit((model, reserved) => {
+            const { nodes, selectedNodeIds } = useGraphStore.getState();
+            // Where the cards are on screen: some have no place in the song yet.
+            const overlay = { ...emptyOverlay(), positions: new Map([...nodes].filter(([id]) => splitStoreId(id).holder === null).map(([id, { position }]) => [id, position])) };
+            const made = arriveLines(model, overlay, name, face, selectedNodeIds, reserved);
+            node = made?.node ?? null;
+            return made?.lines ?? null;
+        }, `Plug in ${face?.name ?? name}`, { together: true });
+        coming.delete(port);
+        if (!alive) return;
+        if (!answer.ok) {
+            // It may be only this once (a line another page's edit crossed): the next touch tries again.
+            arrived.delete(port);
+            log.warn(`${name} could not be put into the patch: ${answer.reasons.join('; ')}`);
+            return;
+        }
+        if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) revealCard(node);
+        // The keys that brought it are still down: they sound now.
+        if (node) for (const bytes of held.values()) void session.note(midiLine(node, bytes)!);
+    };
+
+    const came = (port: string) => {
+        const { here } = useDevices.getState();
+        setHere([...here, port]);
+        arrived.delete(port);
+        fresh.add(port);
+        if (settle !== null) clearTimeout(settle);
+        settle = setTimeout(() => {
+            settle = null;
+            const ports = [...fresh];
+            fresh.clear();
+            void loadLibrary().then((library) => {
+                if (!alive) return;
+                for (const each of playedPorts(library, ports)) if (deviceOf(library, each)) void arrive(each);
+            });
+        }, TOGETHER_MS);
+    };
+
+    const went = (port: string) => {
+        setHere(useDevices.getState().here.filter((name) => name !== port));
+        fresh.delete(port);
+        arrived.delete(port);
+        sent.delete(port);
+    };
+
+    /** Knobs turned and not yet written: by node, by output, what they give. */
+    const turned = new Map<string, Map<string, number>>();
+    let resting: ReturnType<typeof setTimeout> | null = null;
+    const writeTurned = () => {
+        resting = null;
+        for (const [id, values] of turned) {
+            const { holder, local } = splitStoreId(id);
+            void binding.applyEdit((model) => {
+                const map = readMap(textOf(model, local, 'map'));
+                for (const [output, value] of values) {
+                    const entry = map.get(output);
+                    if (entry && entry.start !== null) map.set(output, { ...entry, start: value });
+                }
+                const written = writeMap(map);
+                return written && written !== textOf(model, local, 'map') ? [`set ${local}.map ${quoteText(written)}`] : null;
+            }, 'Turn', { record: false, holder });
+        }
+        turned.clear();
+    };
+    const turn = (id: string, map: string, heard: Heard) => {
+        for (const [output, entry] of readMap(map)) {
+            const source = readSource(entry.source);
+            if (entry.start === null || !source || !hears(source, heard)) continue;
+            // An endless knob's value is the engine's to know: what it last said, where it is watched.
+            const value = valueOf(entry, heard) ?? Number(binding.hub.get(`${id}.${output}`));
+            if (!Number.isFinite(value)) continue;
+            turned.set(id, (turned.get(id) ?? new Map<string, number>()).set(output, value));
+        }
+        if (!turned.size) return;
+        if (resting !== null) clearTimeout(resting);
+        resting = setTimeout(writeTurned, RESTS_MS);
+    };
+
+    /** How often a control moved while one dial was held: a brush past a knob is no wish. */
+    let moved = { dial: null as ReturnType<typeof heldDial>, control: -1, times: 0 };
+    /** Hold a dial on the screen and move a control: that control turns it from now on. */
+    const join = (id: string, map: string, heard: Heard): void => {
+        const dial = heldDial();
+        const { local, holder } = splitStoreId(id);
+        if (!dial || splitStoreId(dial.node).holder !== holder) return;
+        const level = scopeOf(binding.model(), session.insides, holder);
+        const controls = level ? controlsOf(level.model, local) : [];
+        const control = controlFor(controls, heard);
+        if (!level || control < 0 || controls[control]![0] === 'keys') return;
+        moved = moved.dial === dial && moved.control === control ? { ...moved, times: moved.times + 1 } : { dial, control, times: 1 };
+        if (moved.times !== 3) return;
+        const outputs = outputsOf(controls, readMap(map), control)[control]!;
+        const now = level.model.patch.wires.get(`${splitStoreId(dial.node).local}.${dial.port}`);
+        if (!outputs.length || outputs.some((output) => now === `${local}.${output}`)) return;
+        useDevices.setState((state) => ({ first: { ...state.first, [id]: control } }));
+        useGraphStore.getState().addConnection(id, outputs[0]!, dial.node, dial.port);
+    };
+
+    const heardFrom = (port: string, bytes: number[]) => {
+        const heard = readMessage(bytes);
+        if (!heard) return;
+        const nodes = midiNodes(binding).filter(({ name, any }) => any || nameMatches(name, port));
+        if (web) for (const { id } of nodes) void session.note(midiLine(id, bytes)!);
+        const state = useDevices.getState();
+        const named = nodes.filter(({ any }) => !any);
+        if (state.library.length && (named.length || playedPorts(state.library, state.here).includes(port))) {
+            const key = deviceKey(state.library, port);
+            const had = state.learned[key] ?? [];
+            if (!sent.has(port)) sent.set(port, new Map());
+            const now = touched(deviceOf(state.library, port), namesIn(port).whole, had, sent.get(port)!, heard);
+            if (now !== had) keepLearned(key, now);
+            if (!named.length) {
+                if (!arrived.has(port) && !(heard.what === 'note' && heard.raw === 0)) void arrive(port);
+                const held = coming.get(port);
+                if (held && heard.what === 'note') {
+                    if (heard.raw) held.set(heard.number, bytes);
+                    else held.delete(heard.number);
+                }
+            }
+        }
+        if (heard.what !== 'note') for (const { id, map } of named) {
+            join(id, map, heard);
+            turn(id, map, heard);
+        }
+        tellHeard(port, heard);
+    };
+
+    void loadLibrary().catch((error: unknown) => log.warn(`the device library could not be read: ${String(error)}`));
+
+    if (web) {
+        let known = new Set<string>();
+        const listen = () => {
+            if (!access) return;
+            const now = new Set<string>();
+            for (const input of access.inputs.values()) {
+                if (input.state === 'disconnected' || !input.name) continue;
+                const name = input.name;
+                now.add(name);
+                input.onmidimessage = (event) => {
+                    if (event.data) heardFrom(name, [...event.data]);
+                };
+            }
+            // Those there when MIDI was allowed by a press arrive too: the press asked for them.
+            for (const name of now) if (!known.has(name)) came(name);
+            for (const name of known) if (!now.has(name)) went(name);
+            known = now;
+        };
+        const start = (before: boolean) => {
+            if (!access) return;
+            // Devices that were here before this patch opened wait for a hand; a person who was asked for them wants them now.
+            if (before) {
+                known = new Set([...access.inputs.values()].flatMap(({ name, state }) => (name && state !== 'disconnected' ? [name] : [])));
+                setHere([...known]);
+            }
+            access.onstatechange = () => listen();
+            listen();
+        };
+        const onAccess = useDevices.subscribe((state, before) => {
+            if (state.access === 'on' && before.access !== 'on') start(quiet);
+        });
+        offs.push(onAccess, () => {
+            if (!access) return;
+            access.onstatechange = null;
+            for (const input of access.inputs.values()) input.onmidimessage = null;
+        });
+        if (access) start(true);
+        else void openWebMidi(false);
+    } else {
+        useDevices.setState({ access: 'engine' });
+        const hear = async () => {
+            const answer = await session.request('hear on');
+            if (!answer.ok || !alive) return;
+            const inputs = await session.midiInputs();
+            if (alive && inputs) setHere([...useDevices.getState().here, ...inputs.map(({ name }) => name)]);
+        };
+        offs.push(
+            session.on('midi', (how, name) => {
+                if (how === 'opened') came(name);
+                else if (how === 'here') setHere([...useDevices.getState().here, name]);
+                else went(name);
+            }),
+            session.on('heard', heardFrom),
+            session.on('status', (status) => {
+                if (status === 'live') void hear();
+                else setHere([]);
+            }),
+        );
+        if (session.status === 'live') void hear();
+    }
+
+    return () => {
+        alive = false;
+        if (settle !== null) clearTimeout(settle);
+        if (resting !== null) clearTimeout(resting);
+        for (const off of offs) off();
+        setHere([]);
+    };
+}
+
+/** The controls a `midi.in` of a level has: what the library and touching it said of the device it hears. */
+export function controlsOf(model: CoreModel, id: string): readonly Control[] {
+    return faceFor(useDevices.getState(), textOf(model, id, 'name'))?.controls ?? [];
+}
+
+/** What turns an input when a control of a device does, read off the wire into it: `null` where none does. */
+export function turnedBy(binding: CoreGraphBinding, node: string, from: string): { from: string; turn: (value: number) => void } | null {
+    const { holder } = splitStoreId(node);
+    const at = from.lastIndexOf('.');
+    const [local, output] = [from.slice(0, at), from.slice(at + 1)];
+    const level = scopeOf(binding.model(), binding.session.insides, holder);
+    const source = level?.model.patch.nodes.get(local);
+    if (!level || !isMappedOutput(source?.kind, output)) return null;
+    const entry = readMap(textOf(level.model, local, 'map')).get(output);
+    return entry ? { from: `${level.prefix}${from}`, turn: (value) => turnControl(`${level.prefix}${local}`, entry, value) } : null;
+}

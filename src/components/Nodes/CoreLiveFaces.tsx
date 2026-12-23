@@ -22,7 +22,7 @@ import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, looperMute } from '../../core/liveFaces';
 import type { GraphNode } from '../../engine/types';
-import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY, ROW_CODES, ROW_BASES, capOf, pressPedal, releasePedal } from '../../core/coreKeys';
+import { pressKey, releaseKey, togglePlaying, useCoreKeys, ROW_CODES, ROW_BASES, capOf, pressPedal, releasePedal } from '../../core/coreKeys';
 import { ROW_OUTPUTS } from '../../core/keysModes';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -37,7 +37,12 @@ import { useAudioStore } from '../../store/audioStore';
 import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
 import { changeAudio, listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { formatDb, meterScale } from '../../utils/meterScale';
-import { ControllerPanel } from './CoreControllerPanel';
+import { Piano } from './Piano';
+import { pointerVelocity } from './pointerVelocity';
+import { DeviceFace, type Socket } from './DeviceFace';
+import { useDeviceFace } from './useDeviceFace';
+import { openWebMidi } from '../../core/coreDevices';
+import { useDevices } from '../../midi/deviceStore';
 import { SamplerPanel } from './CoreSamplerPanel';
 import { VoicePicker } from './CoreVoicePicker';
 import { SampleCrop } from './CoreSampleCrop';
@@ -47,73 +52,6 @@ import './RecorderNode.css';
 import './MicrophoneNode.css';
 import './SamplerNode.css';
 import './CoreLiveFaces.css';
-
-const BLACK = new Set([1, 3, 6, 8, 10]);
-
-/** How hard a pointer plays a key: lower on the key is louder, as on a pad, the only touch a pointer has. */
-function pointerVelocity(event: ReactPointerEvent): number {
-    const box = (event.currentTarget as Element).getBoundingClientRect();
-    const depth = box.height > 0 ? (event.clientY - box.top) / box.height : 0.8;
-    return Math.max(0.2, Math.min(1, 0.3 + depth * 0.7)) || KEY_VELOCITY;
-}
-
-/**
- * Two octaves of piano from the octave the computer keys play. Pressing a key
- * plays it until the pointer lets go or leaves. While the keys of the computer
- * play this node, the letter on a key is the one that plays it.
- */
-const Piano = memo(function Piano({ node, live }: { node: string; live: boolean }) {
-    const octave = useCoreKeys((state) => state.octave);
-    const held = useHeld(node);
-    const pointerKeys = useRef(new Map<number, number>());
-    const low = 48 + 12 * octave;
-    const keys = Array.from({ length: 25 }, (_, i) => low + i);
-    const down = (key: number) => (event: ReactPointerEvent) => {
-        event.stopPropagation();
-        event.preventDefault();
-        (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
-        pointerKeys.current.set(event.pointerId, key);
-        pressKey(node, key, pointerVelocity(event));
-    };
-    // Keys still held when the face goes (the canvas hid, or the node went)
-    // are let go: no pointer will lift them here.
-    useEffect(() => {
-        const held = pointerKeys.current;
-        return () => {
-            for (const key of held.values()) releaseKey(node, key);
-            held.clear();
-        };
-    }, [node]);
-    const up = (event: ReactPointerEvent) => {
-        const key = pointerKeys.current.get(event.pointerId);
-        if (key === undefined) return;
-        pointerKeys.current.delete(event.pointerId);
-        releaseKey(node, key);
-    };
-    const whites = keys.filter((key) => !BLACK.has(key % 12));
-    return <div className="core-piano" role="group" aria-label={`${node} piano`} onMouseDown={(event) => event.stopPropagation()}>
-        {keys.map((key) => {
-            const black = BLACK.has(key % 12);
-            const index = whites.filter((white) => white < key).length;
-            return <KeyTile
-                key={key}
-                variant={black ? 'black' : 'white'}
-                className="core-piano__key"
-                style={{ '--core-piano-at': black ? index - 0.3 : index } as React.CSSProperties}
-                active={held.has(key)}
-                aria-pressed={held.has(key)}
-                aria-label={noteName(key)}
-                hint={live ? labelForKey(key, octave) : undefined}
-                tabIndex={-1}
-                onPointerDown={down(key)}
-                onPointerUp={up}
-                onPointerCancel={up}
-                onLostPointerCapture={up}
-                data-core-key={key}
-            />;
-        })}
-    </div>;
-});
 
 /**
  * The old keyboard's three rows, drawn as they lie on the computer: what a
@@ -218,40 +156,37 @@ function useRowsWired(node: string): boolean {
     });
 }
 
-/** `keys.in` and `midi.in`: Play with the computer keys, pass on Web MIDI, and the piano. */
-export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
+/**
+ * `keys.in` and `midi.in`: a piano, or the device it hears as it is. Where a
+ * device takes the keyboard's seat its card grows into the device: the keys
+ * stay under the hands and the knobs come up above them.
+ */
+export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: string; socket?: Socket }) {
     const playing = useCoreKeys((state) => state.playing === node.id);
     const live = useCoreKeys((state) => state.played === node.id);
     const keyboards = useCoreKeys((state) => state.modes.size);
     const octave = useCoreKeys((state) => state.octave);
-    const midi = useCoreKeys((state) => state.midi[node.id]);
-    const midiProblem = useCoreKeys((state) => state.midiProblem[node.id]);
+    const access = useDevices((state) => state.access);
     // Its number key (`keysModes.ts`), and whether that mode is the one on.
-    const number = useCoreKeys((state) => (kind === 'keys.in' ? state.modes.get(node.id) : undefined));
+    const number = useCoreKeys((state) => state.modes.get(node.id));
     const mode = useAudioStore((state) => state.currentMode);
     const moded = number !== undefined && mode === number;
     const rows = useRowsWired(node.id) && kind === 'keys.in';
+    const device = useDeviceFace(node);
     // Which number plays it is asked in the middle of playing, so it is on the face; with one keyboard there is nothing to ask.
-    const numbered = number !== undefined && keyboards > 1;
-    // MIDI is what a `midi.in` is for; on a keyboard it is one more thing it can do.
-    const midiButton = <Button
-        variant={midi ? 'primary' : 'secondary'}
-        aria-pressed={Boolean(midi)}
-        title={midi ? 'Stop passing on the browser’s MIDI devices' : 'Pass what the browser’s MIDI devices play to this node'}
-        onClick={() => void toggleWebMidi(node.id)}
-    >
-        MIDI
-    </Button>;
-    const midiPill = <MidiPill midi={midi} problem={midiProblem} />;
+    // A device is played by its own keys: it needs no number.
+    const numbered = number !== undefined && keyboards > 1 && !device;
+    // A page has to ask for the devices once; where that was allowed, or on the desktop, there is nothing to press.
+    const ask = (access === 'unasked' || access === 'refused') && <Button variant="secondary" onClick={() => void openWebMidi()} {...HINTS.allowMidi}>MIDI</Button>;
+    const none = access === 'none' && <StatusPill status="idle" hint={HINTS.noMidi.hint} data-testid="core-midi-pill">No MIDI</StatusPill>;
     // Said, not shown: the letters on the keys show it.
     const state = live ? `The keys of the computer play it, octave ${octave}` : '';
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
-        {(numbered || kind === 'midi.in' || midiProblem) && <div className="core-play__bar">
+        {(numbered || (kind === 'midi.in' && (ask || none))) && <div className="core-play__bar">
             {numbered && <Hint {...HINTS.keysMode} keys={String(number)}>
                 <Kbd custom={moded} className={`core-play__mode${moded ? ' is-on' : ''}`} aria-label={`${node.id} number key ${number}`} data-core-keys-mode={number}>{number}</Kbd>
             </Hint>}
-            {kind === 'midi.in' && midiButton}
-            {(kind === 'midi.in' || midiProblem) && midiPill}
+            {kind === 'midi.in' && (ask || none)}
         </div>}
         <NodeFold><div className="core-play__bar">
             <Button
@@ -262,21 +197,11 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
             >
                 Play
             </Button>
-            {kind !== 'midi.in' && midiButton}
-            {kind !== 'midi.in' && !midiProblem && midiPill}
+            {kind !== 'midi.in' && ask}
             <output className="sr-only" aria-live="polite">{state}</output>
         </div></NodeFold>
-        {kind === 'midi.in' && <ControllerPanel node={node} />}
-        {rows ? <RowKeys node={node.id} /> : <Piano node={node.id} live={live} />}
+        {device ? <DeviceFace node={node} device={device} socket={socket} /> : rows ? <RowKeys node={node.id} /> : <Piano node={node.id} live={live} />}
     </div>;
-}
-
-/** Whether the browser's MIDI reaches the node: a pill, the devices or the reason in its hint. */
-function MidiPill({ midi, problem }: { midi: readonly string[] | undefined; problem: string | undefined }) {
-    if (problem) return <StatusPill status="bad" hint={problem} data-testid="core-midi-pill">No MIDI</StatusPill>;
-    if (!midi) return null;
-    const names = midi.length ? `MIDI from ${midi.join(', ')}` : 'MIDI is on; no device is plugged in';
-    return <StatusPill status={midi.length ? 'ok' : 'idle'} hint={names} data-testid="core-midi-pill">{midi.length ? `MIDI ${midi.length}` : 'MIDI'}</StatusPill>;
 }
 
 /** How many voices an instrument kind holds at once, where its README says. */
@@ -685,13 +610,13 @@ export function SamplePanel({ node }: { node: GraphNode }) {
 }
 
 /** The live panel for a kind, or nothing when it has none. */
-export function CoreLivePanel({ kind, node, plugin = false }: { kind: string; node: GraphNode; plugin?: boolean }) {
+export function CoreLivePanel({ kind, node, plugin = false, socket }: { kind: string; node: GraphNode; plugin?: boolean; socket?: Socket }) {
     // A plugin node has no panel above its dials: what it needs is part of its face (`CorePluginFace`).
     if (plugin) return null;
     switch (kind) {
         case 'keys.in':
         case 'midi.in':
-            return <PlayPanel node={node} kind={kind} />;
+            return <PlayPanel node={node} kind={kind} socket={socket} />;
         case 'audio.poly':
         case 'audio.string':
             return <VoicesPanel node={node} kind={kind} />;
