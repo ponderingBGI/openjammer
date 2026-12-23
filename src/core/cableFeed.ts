@@ -12,13 +12,25 @@ import type { CoreValueHub } from './coreValues';
 import { CORE_KIND_KEY, corePortName } from './projection';
 import { splitRef, type KindPort } from './protocol';
 
+/** What a note output says: how many notes began, the keys held now, and the last ones that began with how hard each was struck (0 to 1). */
+export function readNotes(said: string): { count: number; held: number[]; began: { key: number; velocity: number }[] } {
+    const [count, ...rest] = said.split(' ');
+    const began = rest.filter((word) => word.startsWith('+')).map((word) => {
+        const [key, hard] = word.slice(1).split(':');
+        return { key: Number(key), velocity: Number(hard) / 127 };
+    });
+    return { count: Number(count) || 0, held: rest.filter((word) => !word.startsWith('+')).map(Number), began };
+}
+
 /** Read a value the engine said of an output. */
 export function readCable(port: Pick<KindPort, 'flow' | 'type'>, said: string): CableReading {
     if (port.flow === 'value') return { carries: 'value', value: said };
-    const numbers = said.split(' ').map(Number);
-    const first = numbers[0] || 0;
-    if (port.flow === 'stream') return { carries: 'sound', peak: first, wave: numbers.slice(1).map((point) => point / 99) };
-    return { carries: 'notes', count: first, held: numbers.length - 1 };
+    if (port.flow === 'event') {
+        const { count, held } = readNotes(said);
+        return { carries: 'notes', count, held: held.length };
+    }
+    const [peak, ...wave] = said.split(' ').map(Number);
+    return { carries: 'sound', peak: peak || 0, wave: wave.map((point) => point / 99) };
 }
 
 const feeds = new WeakMap<CoreValueHub, Map<string, CableFeed>>();

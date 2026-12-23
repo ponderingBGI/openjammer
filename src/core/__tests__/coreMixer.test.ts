@@ -7,7 +7,8 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Arrangement } from '../../song/types';
-import { dbFromGain, gainFromDb, meterOutputs, mixChanged, onlyLevelsMoved, sharedOut, stripLines } from '../coreMixer';
+import { meterOutputs, mixChanged, onlyLevelsMoved, sharedOut, stripLines } from '../coreMixer';
+import { dbFromGain, gainFromDb } from '../../song/automation';
 import { applyOp, cloneDoc, docFromLines, parseOp, splitRef, type CoreDoc, type Kind, type KindPort } from '../protocol';
 import { trackPatchLines } from '../coreSong';
 import { setSongNames } from '../coreSongNotes';

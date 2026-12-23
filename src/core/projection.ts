@@ -19,13 +19,13 @@
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
-import { folded, liveFaceOf, panelShows } from './liveFaces';
+import { VOICE_FAMILIES, folded, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
 import { pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
-import { KNOB_LIMIT, LONG_TABLE } from '../components/params/paramModel';
+import { KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE } from '../components/params/paramModel';
 import type { ParamDecl } from '../engine/manifest';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
@@ -467,7 +467,7 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
         return groupCard(dials.length, Math.max([...shown.in].filter((name) => !dials.includes(name)).length, shown.out.size));
     }
     if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
-    // The dials of a card at rest stand in one row; a plugin's are those its face shows.
+    // Up to six dials of a card at rest stand in one row, those it keeps folded left out; a plugin's are those its face shows.
     const face = kind?.plugin && pluginFaceParams(kind, shown?.in ?? [], {});
     const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter((port) => (face ? face.has(port.name) : isNumberInput(port)));
     const out = numbers.filter((port) => !folded(kindId, port.name)).length;
@@ -475,7 +475,7 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
     const drawn = kind && shown ? faceInputs(kind) : new Set<string>();
     const rows = Math.max(1, [...shown?.in ?? []].filter((port) => !drawn.has(port)).length, shown?.out.size ?? 0);
     return {
-        width: dials > 3 && dials <= KNOB_LIMIT ? Math.max(width, 32 + 78 * dials) : width,
+        width: dials > 3 && dials <= KNOBS_IN_A_ROW ? Math.max(width, 32 + 78 * dials) : width,
         height: Math.min(height, TALL_AT_REST[kindId] ?? 240) + SOCKET_ROW * (rows - 1) + (dials && !out ? KNOB_ROW : 0) + (numbers.some((port) => shown?.in.has(port.name)) ? DIAL_SOCKET : 0),
     };
 }
@@ -639,7 +639,8 @@ function projectNode(
     };
     if (pluginId) projected.pluginId = pluginId;
     const given = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id);
-    const name = given || chosenName(model.kinds, kind, id);
+    // A voice nobody named is called by what it plays.
+    const name = given || (chosenName(model.kinds, kind, id) ?? (node.kind === 'audio.voice' ? VOICE_FAMILIES[voiceFamilyOf(Number(data.family))] : undefined));
     if (name) projected.name = name;
     if (given) projected.named = true;
     return projected;

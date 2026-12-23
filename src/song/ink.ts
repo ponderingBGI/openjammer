@@ -274,7 +274,7 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
         const layer = heardLayer(track, from, to);
         verbs.push(
             { kind: 'addSource', source: { id: sourceId, kind: 'midi', name, notes: written, lengthTick: to - from } },
-            { kind: 'addClip', trackId, clip: { id: clipId, sourceId, startTick: from, lengthTick: to - from, name, ...(layer ? { layerIndex: layer } : {}) } },
+            { kind: 'addClip', trackId, clip: { id: clipId, sourceId, startTick: from, lengthTick: to - from, ...(layer ? { layerIndex: layer } : {}) } },
         );
         selectedClipIds.push(clipId);
     }

@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { ArrangementClip, Source } from '../../song/types';
 import { hexPeaksWindow } from '../../utils/audioMetadata';
 import type { PitchRange } from '../../store/trackLaneViewStore';
-import { clipBarSpan, clipGeometry } from './geometry';
+import { clipBarSpan, clipGeometry, NAMED_LANE } from './geometry';
 import { paintClipCanvas } from './clipPaint';
 import { WaveformCanvas } from '@openjammer/oj-ui';
 import { useClipGesture } from './useClipGesture';
 import { clipEdgeZone } from './pointerGestureLifetime';
 import type { Timebase } from '../../song/time';
+import { clipName } from '../../song/clipName';
 import { ClipShapeView } from './ClipShapeView';
 
 export function ClipView({
@@ -24,6 +25,7 @@ export function ClipView({
     trackId,
     onEnter,
     beside = false,
+    above,
     below,
     timebase,
 }: {
@@ -43,7 +45,8 @@ export function ClipView({
     onEnter?: (atTick: number) => void;
     /** The clip next to it in the lane is open: it stands back, and a press goes into it. */
     beside?: boolean;
-    /** What stands below the notes of the lane while a clip in it is open. */
+    /** What stands above the notes of the lane, the strip of a name, and below them while a clip in it is open. */
+    above: number;
     below?: number;
     timebase: Timebase;
 }) {
@@ -59,11 +62,13 @@ export function ClipView({
     }, [source, clip.lengthTick, clip.sourceStart, timebase.ppq, timebase.tempoBpm]);
     useEffect(() => {
         const canvas = canvasRef.current;
-        if (canvas && source.kind === 'midi') paintClipCanvas(canvas, source, clip, geometry.width, height, range, below);
-    }, [source, clip, geometry.width, height, range, below]);
+        if (canvas && source.kind === 'midi') paintClipCanvas(canvas, source, clip, geometry.width, height, range, { above, below });
+    }, [source, clip, geometry.width, height, range, above, below]);
     const noteCount = source.kind === 'midi' ? source.notes.length : 0;
     const { startBar, endBar } = clipBarSpan(timebase, clip.startTick, clip.lengthTick);
-    const named = geometry.width >= 36 && laneHeight >= 30;
+    // A stopped plugin is said in the strip of the name.
+    const name = clipName(clip, source, trackName) ?? (faulted ? trackName : undefined);
+    const named = name !== undefined && geometry.width >= 36 && laneHeight >= NAMED_LANE;
     const zone = clipEdgeZone(geometry.width);
     const enter = (event: React.MouseEvent) => onEnter?.(clip.startTick + (event.clientX - event.currentTarget.getBoundingClientRect().left) / pxPerTick);
     // A clip of sound is played at its gain, through its fades: they are drawn and edited over it.
@@ -82,12 +87,12 @@ export function ClipView({
             data-clip-id={clip.id}
             aria-label={`${trackName} — bars ${startBar} to ${endBar}, ${noteCount} notes${clip.mute ? ', muted' : ''}`}
         >
-            {named && <span className="arrangement-clip__name">{faulted && <i className="arrangement-clip__fault" aria-hidden="true">⚠</i>}<span>{clip.name ?? source.name}</span></span>}
+            {named && <span className="arrangement-clip__name">{faulted && <i className="arrangement-clip__fault" aria-hidden="true">⚠</i>}<span>{name}</span></span>}
             {takeCount > 1 && <span className="arrangement-clip__take" aria-label={`${takeCount} stacked takes`}>×{takeCount}</span>}
-            {source.kind === 'midi' ? <canvas ref={canvasRef} className="arrangement-clip__canvas" role="img" aria-label={`midi content for ${clip.name ?? source.name}`} /> : <WaveformCanvas peaks={peaks} width={geometry.width} height={Math.max(1, height - (named ? 18 : 0))} gain={clip.gain} className="arrangement-clip__waveform" label={`audio content for ${clip.name ?? source.name}`} />}
+            {source.kind === 'midi' ? <canvas ref={canvasRef} className="arrangement-clip__canvas" role="img" aria-label={`midi content for ${name ?? trackName}`} /> : <WaveformCanvas peaks={peaks} width={geometry.width} height={Math.max(1, height - (named ? 18 : 0))} gain={clip.gain} className="arrangement-clip__waveform" label={`audio content for ${clip.name ?? source.name}`} />}
             {!clip.locked && !beside && <><span className="arrangement-clip__edge is-left" style={{ width: zone }} /><span className="arrangement-clip__edge is-right" style={{ width: zone }} /></>}
         </button>
-        {shaped && gesture.dragging !== 'move' && <ClipShapeView clip={clip} left={geometry.left} width={geometry.width} height={height} top={named ? 18 : 0} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={clip.name ?? source.name} />}
+        {shaped && gesture.dragging !== 'move' && <ClipShapeView clip={clip} left={geometry.left} width={geometry.width} height={height} top={named ? 18 : 0} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={name ?? trackName} />}
         </>
     );
 }

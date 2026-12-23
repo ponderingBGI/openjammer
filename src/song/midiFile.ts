@@ -4,8 +4,10 @@
  * file's first tempo and meter come with it.
  *
  * What the song has no place for is heard as well as notes can say it: a note
- * the pedal holds is as long as it sounded. Bends, other controllers and
- * later tempos are left out. A file cut short gives what is there.
+ * the pedal holds is as long as it sounded. How loud a part is in the mix and
+ * where it stands are taken as they are when it begins, and one that fades in
+ * from nothing is there from the start. Bends, other
+ * controllers and later tempos are left out. A file cut short gives what is there.
  */
 
 import type { ArrangementNote } from './types';
@@ -17,6 +19,10 @@ export interface MidiPart {
     program: number;
     /** On the tenth channel, where the keys are drums. */
     drums: boolean;
+    /** How loud it is in the mix, where the file says it: 1 is what General MIDI begins with. */
+    gain?: number;
+    /** Where it stands, where the file says it: -1 is left, 1 is right. */
+    pan?: number;
     notes: ArrangementNote[];
 }
 
@@ -28,6 +34,11 @@ export interface MidiFile {
 
 const DRUM_CHANNEL = 9;
 const PEDAL = 64;
+const VOLUME = 7;
+const PAN = 10;
+const EXPRESSION = 11;
+/** A channel's volume when the file says none. */
+const VOLUME_AT_FIRST = 100;
 
 /** Text of the file: UTF-8 as today's programs write it, or else the Latin letters of older ones. */
 function text(bytes: Uint8Array): string {
@@ -76,6 +87,15 @@ interface Channel {
     /** The notes that sound, by key: where each is in the part, and whether only the pedal holds it. */
     sounding: Map<number, { note: ArrangementNote; let: boolean }>;
     pedal: boolean;
+    /** The mix controllers the file set before the first note. */
+    mix: Map<number, number>;
+}
+
+/** The mix controllers of a channel as a track's: the two that are loudness multiply, each as its square (General MIDI's 40 log). */
+function mixOf(mix: ReadonlyMap<number, number>): Pick<MidiPart, 'gain' | 'pan'> {
+    const pan = mix.get(PAN);
+    const loud = ((mix.get(VOLUME) ?? VOLUME_AT_FIRST) * (mix.get(EXPRESSION) ?? 127)) / (VOLUME_AT_FIRST * 127);
+    return { ...(loud !== 1 ? { gain: loud ** 2 } : {}), ...(pan !== undefined && pan !== 64 ? { pan: Math.max(-1, (pan - 64) / 63) } : {}) };
 }
 
 /** Read a MIDI file into notes of `ppq` ticks a beat. Throws, in words for the player, when it is none. */
@@ -106,7 +126,7 @@ export function readMidiFile(file: Uint8Array, ppq = 960): MidiFile {
         const now = () => Math.round((ticks * ppq) / perBeat);
         const channelOf = (number: number): Channel => {
             let channel = channels.get(number);
-            if (!channel) channels.set(number, channel = { part: { program: 0, drums: number === DRUM_CHANNEL, notes: [] }, sounding: new Map(), pedal: false });
+            if (!channel) channels.set(number, channel = { part: { program: 0, drums: number === DRUM_CHANNEL, notes: [] }, sounding: new Map(), pedal: false, mix: new Map() });
             return channel;
         };
         const end = (channel: Channel, pitch: number) => {
@@ -151,11 +171,12 @@ export function readMidiFile(file: Uint8Array, ppq = 960): MidiFile {
             } else if (does === 0xb0 && one === PEDAL) {
                 channel.pedal = two >= 64;
                 if (!channel.pedal) for (const [pitch, held] of [...channel.sounding]) if (held.let) end(channel, pitch);
-            } else if (does === 0xc0 && !channel.part.notes.length) channel.part.program = one;
+            } else if (does === 0xb0 && !channel.part.notes.length && (one === PAN || (two && (one === VOLUME || one === EXPRESSION)))) channel.mix.set(one, two);
+            else if (does === 0xc0 && !channel.part.notes.length) channel.part.program = one;
         }
         // What nothing ended goes to where the track does.
         for (const channel of channels.values()) for (const pitch of [...channel.sounding.keys()]) end(channel, pitch);
-        const played = [...channels].sort(([a], [b]) => a - b).map(([, { part }]) => part).filter((part) => part.notes.length);
+        const played = [...channels].sort(([a], [b]) => a - b).map(([, { part, mix }]) => ({ ...part, ...mixOf(mix) })).filter((part) => part.notes.length);
         // With several instruments in one track its name is the song's, not theirs.
         if (played.length === 1 && called) played[0]!.name = called;
         parts.push(...played);

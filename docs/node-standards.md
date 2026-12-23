@@ -26,7 +26,8 @@ So good ports make a good card. Give each input a range, a unit and a default th
 |---|---|
 | a panel above the dials (a keyboard, a list of takes) | `LIVE_FACES` in `src/core/liveFaces.ts`, drawn in `CoreLiveFaces.tsx` |
 | to fold away inputs that are seldom turned | `FOLDED_INPUTS` in the same file |
-| a picture of what an effect does to the sound, with beads to turn it by | a `Drawing` in `src/components/Nodes/effects/drawings.ts` |
+| a picture of a note of an instrument, or of what an effect does to the sound, with beads to turn it by | a `Drawing` in `src/components/Nodes/drawn/` (`note.ts`, `effects.ts`), and the inputs its beads turn in `PICTURED_INPUTS` (`src/core/liveFaces.ts`) |
+| something that is played where it stands, as the drum kit is | `pressKey` and `releaseKey` with the node's own id (`src/core/coreKeys.ts`): the engine takes a note straight to an instrument. `useStruck` (`src/core/useStruck.ts`) says what anything else plays on it |
 | one of the older hand-made faces (multiplier, speaker) | a row in `FACE_TABLE`, `src/core/faces.ts` |
 
 `src/engine/registry.ts` holds the ten cards the canvas draws. Every kind without a face of its own is one of them, `effect`, and takes its name and dials from the kind. A new kind does not go there. `bun run oj doctor --check node-registry` checks that the ten agree with `NodeWrapper.tsx`. The other node types of the old app are in `src/engine/oldNodeTypes.ts`, which only the importer and old songs read. Nothing there may change: an old song's wires and lanes go by its port names and parameter numbers.

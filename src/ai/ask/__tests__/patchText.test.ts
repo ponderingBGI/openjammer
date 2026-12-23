@@ -259,16 +259,16 @@ describe('where new nodes go', () => {
     });
 
     it('with room for the dials and sockets the edit\'s own cables bring out', () => {
-        const patch = ['node synth audio.poly', 'node out audio.out', 'wire synth.audio -> out.audio'];
+        const patch = ['node arp note.arp', 'node synth audio.poly', 'wire arp.notes -> synth.notes'];
         const size = { width: 262, height: 172 };
-        const place = { placeOf: (id: string) => ({ synth: { x: 0, y: 0 }, out: { x: 332, y: 0 } })[id], sizeOf: () => size };
+        const place = { placeOf: (id: string) => ({ arp: { x: 0, y: 0 }, synth: { x: 332, y: 0 } })[id], sizeOf: () => size };
         const gap = (lines: string) => {
             const made = planEdit(model(patch), new Set(), `${lines}\ntidy`, place);
             if ('refused' in made) throw new Error(made.refused);
-            return placeOf(made, 'out').x - placeOf(made, 'synth').x;
+            return placeOf(made, 'synth').x - placeOf(made, 'arp').x;
         };
-        // Its bend is folded away until a cable of its own goes there: a fourth dial in the row.
-        expect(gap('node lfo ctl.lfo\nwire lfo.value -> synth.bend') - gap('node lfo ctl.lfo')).toBeGreaterThanOrEqual(78);
+        // Its gate is folded away until a cable of its own goes there: a fourth dial in the row.
+        expect(gap('node lfo ctl.lfo\nwire lfo.value -> arp.gate') - gap('node lfo ctl.lfo')).toBeGreaterThanOrEqual(78);
         // A keyboard with three places to go to shows three sockets, one under the other.
         const keys = planEdit(model(['node keys keys.in', 'node a audio.poly', 'node b audio.poly', 'node lone audio.sine']), new Set(), 'wire keys.notes -> a.notes\nwire keys.bend -> b.bend\ntidy', { placeOf: () => ({ x: 0, y: 0 }), sizeOf: () => ({ width: 300, height: 169 }) });
         if ('refused' in keys) throw new Error(keys.refused);

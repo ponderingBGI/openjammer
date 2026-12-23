@@ -13,20 +13,12 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Hint, Input, Menu, MenuCategory, MenuItem } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
-import { DRUM_BANK, isCurrent, soundfontName, soundfontNumberOf, soundfontRows, voiceFamilyOf, voiceRows, type PickerGroup } from '../../core/coreInstruments';
-import { VOICE_FAMILIES } from '../../core/liveFaces';
+import { isCurrent, soundfontRows, voiceRows, type PickerGroup } from '../../core/coreInstruments';
+import { playVoice } from '../../core/names';
 import { useModalKeymap } from '../../keymap/useKeymap';
 import { useGraphStore } from '../../store/graphStore';
+import { playedBy, playedName, type Playing } from './playedBy';
 import './CoreVoicePicker.css';
-
-const numberIn = (data: Record<string, unknown>, port: string) => (typeof data[port] === 'number' && Number.isFinite(data[port]) ? data[port] as number : 0);
-
-/** What a node plays, read as its kind reads its inputs (`voiceFamilyOf`, `soundfontNumberOf`). */
-function playedBy(kind: 'audio.voice' | 'audio.soundfont', data: Record<string, unknown>): Record<string, number> {
-    return kind === 'audio.voice'
-        ? { family: voiceFamilyOf(numberIn(data, 'family')) }
-        : { bank: soundfontNumberOf(numberIn(data, 'bank'), DRUM_BANK), preset: soundfontNumberOf(numberIn(data, 'preset'), 127) };
-}
 
 /** What the picker lists, said in its hover hint. */
 const ABOUT = {
@@ -35,14 +27,14 @@ const ABOUT = {
 } as const;
 
 /** The picker of a voice or a SoundFont node. */
-export function VoicePicker({ node, kind }: { node: GraphNode; kind: 'audio.voice' | 'audio.soundfont' }) {
+export function VoicePicker({ node, kind }: { node: GraphNode; kind: Playing }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const data = node.data as Record<string, unknown>;
     const driven = (data.coreDriven ?? {}) as Record<string, string>;
     const ports = kind === 'audio.voice' ? ['family'] : ['bank', 'preset'];
     const wired = ports.filter((port) => port in driven);
-    const values = playedBy(kind, data);
-    const name = kind === 'audio.voice' ? VOICE_FAMILIES[values.family!] ?? `family ${values.family}` : soundfontName(values.bank!, values.preset!);
+    const values = playedBy(node, kind);
+    const name = playedName(node, kind);
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
     const searchRef = useRef<HTMLInputElement>(null);
@@ -77,7 +69,8 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: 'audio.voic
         buttonRef.current?.focus();
     };
     const choose = (sets: Readonly<Record<string, number>>) => {
-        updateNodeData<NodeData>(node.id, { ...sets });
+        if (sets.family === undefined) updateNodeData<NodeData>(node.id, { ...sets });
+        else void playVoice(node.id, sets.family);
         closeHere();
     };
     const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {

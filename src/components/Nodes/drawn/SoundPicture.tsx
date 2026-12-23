@@ -1,6 +1,6 @@
 /**
- * An effect as what it does to a sound (`drawings.ts`), with beads to take hold
- * of. A bead goes exactly where the hand goes. What a cable or a device's
+ * An instrument or an effect as a picture of its sound (`drawing.ts`), with beads
+ * to take hold of. A bead goes exactly where the hand goes. What a cable or a device's
  * control turns moves here by itself, and what changes in any other way, by a
  * dial or an undo, goes there on a spring. It is lit by the sound that comes
  * out, as loud as that is.
@@ -18,8 +18,9 @@ import { useGraphStore } from '../../../store/graphStore';
 import { useGestureBracket } from '../nodeControls';
 import { useSocket } from '../sockets';
 import { useDialled } from '../useDialled';
-import { EFFECT_DRAWINGS, HEIGHT, WIDTH, type Drawing, type Paths, type Point, type Sound, type Values } from './drawings';
-import './EffectPicture.css';
+import { HEIGHT, MOST_PORTS, WIDTH, type Drawing, type Paths, type Point, type Sound, type Values } from './drawing';
+import { DRAWINGS } from './drawings';
+import './SoundPicture.css';
 
 /** How near a bead a press takes hold of it. */
 const REACH = 24;
@@ -41,16 +42,15 @@ interface Hold {
     lastY: number;
 }
 
-export function EffectPicture({ node, kind }: { node: GraphNode; kind: string }) {
-    const drawing = EFFECT_DRAWINGS[kind]!;
+export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) {
+    const drawing = DRAWINGS[kind]!;
     const data = node.data as Record<string, unknown>;
-    const from = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
-    const [a, b, c] = drawing.ports;
-    const one = useDialled(node.id, from[a!], Number(data[a!] ?? 0));
-    const two = useDialled(node.id, from[b!], Number(data[b!] ?? 0));
-    const three = useDialled(node.id, c ? from[c] : undefined, Number((c && data[c]) ?? 0));
-    const values: Values = useMemo(() => ({ [a!]: one.value, [b!]: two.value, ...(c ? { [c]: three.value } : {}) }), [a, b, c, one.value, two.value, three.value]);
-    const turners = { [a!]: one, [b!]: two, ...(c ? { [c]: three } : {}) };
+    const turners = useTurners(node.id, drawing.ports, data);
+    const held = drawing.ports.map((port) => turners[port]!.value).join(' ');
+    const values: Values = useMemo(() => {
+        const numbers = held.split(' ').map(Number);
+        return Object.fromEntries(drawing.ports.map((port, i) => [port, numbers[i]!]));
+    }, [drawing, held]);
 
     const spec = useCoreRuntime((state) => state.binding?.session.kinds.get(kind));
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
@@ -60,7 +60,7 @@ export function EffectPicture({ node, kind }: { node: GraphNode; kind: string })
     const hold = useRef<Hold | null>(null);
     /** The bead the hand is at. */
     const [near, setNear] = useState<number | null>(null);
-    const [held, setHeld] = useState(false);
+    const [inHand, setInHand] = useState(false);
 
     const sound = useRef<Sound | undefined>(undefined);
     const pose = useMemo(() => new Pose((at) => draw(svgRef.current, drawing, at, sound.current)), [drawing]);
@@ -129,7 +129,7 @@ export function EffectPicture({ node, kind }: { node: GraphNode; kind: string })
         const [x, y] = bead.at(drawing.pose(values));
         hold.current = { pointer: event.pointerId, bead: index, x, y, lastX: at[0], lastY: at[1] };
         setNear(index);
-        setHeld(true);
+        setInHand(true);
         holdDial(node.id, (bead.x ?? bead.y)!.port);
     };
     const move = (event: PointerEvent<SVGSVGElement>) => {
@@ -149,7 +149,7 @@ export function EffectPicture({ node, kind }: { node: GraphNode; kind: string })
     const letGo = () => {
         if (!hold.current) return;
         hold.current = null;
-        setHeld(false);
+        setInHand(false);
         end();
     };
     /** The press was the bead's, so the card neither moves nor opens with it. */
@@ -167,11 +167,11 @@ export function EffectPicture({ node, kind }: { node: GraphNode; kind: string })
 
     return <svg
         ref={svgRef}
-        className={`effect-picture${held ? ' is-held' : near !== null ? ' is-near' : ''}`}
+        className={`sound-picture${inHand ? ' is-held' : near !== null ? ' is-near' : ''}`}
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         role="img"
         aria-label={drawing.beads.map((bead) => bead.reads(values)).join(', ')}
-        data-effect-picture={kind}
+        data-sound-picture={kind}
         onPointerDown={press}
         onPointerMove={move}
         onPointerUp={letGo}
@@ -182,10 +182,22 @@ export function EffectPicture({ node, kind }: { node: GraphNode; kind: string })
         onClick={keep}
         onDoubleClick={startOver}
     >
-        {PARTS.map((part) => <path key={part} className={`effect-picture__${part}`} data-part={part} />)}
-        {drawing.beads.map((_, i) => <g key={i} data-bead={i} className={`effect-picture__bead${near === i ? ' is-near' : ''}${loose(i) ? '' : ' is-driven'}`}><circle r="5.5" /></g>)}
-        {near !== null && <text className="effect-picture__reads" {...clearOf(drawing.beads[near]!.at(drawing.pose(values)))}>{drawing.beads[near]!.reads(values)}</text>}
+        {PARTS.map((part) => <path key={part} className={`sound-picture__${part}`} data-part={part} />)}
+        {drawing.beads.map((_, i) => <g key={i} data-bead={i} className={`sound-picture__bead${near === i ? ' is-near' : ''}${loose(i) ? '' : ' is-driven'}`}><circle r="5.5" /></g>)}
+        {near !== null && <text className="sound-picture__reads" {...clearOf(drawing.beads[near]!.at(drawing.pose(values)))}>{drawing.beads[near]!.reads(values)}</text>}
     </svg>;
+}
+
+/** Who turns each input of a picture, and what it holds. */
+function useTurners(node: string, ports: readonly string[], data: Record<string, unknown>): Readonly<Record<string, ReturnType<typeof useDialled>>> {
+    const from = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
+    const of = (port: string | undefined): [string, string | undefined, number] => [node, port && from[port], Number((port && data[port]) ?? 0)];
+    // As many as a picture has at most: a hook is asked for the same number of times however many this one has.
+    const all: { length: typeof MOST_PORTS } & readonly ReturnType<typeof useDialled>[] = [
+        useDialled(...of(ports[0])), useDialled(...of(ports[1])), useDialled(...of(ports[2])),
+        useDialled(...of(ports[3])), useDialled(...of(ports[4])), useDialled(...of(ports[5])),
+    ];
+    return Object.fromEntries(ports.map((port, i) => [port, all[i]!]));
 }
 
 /** The upper right corner, or the left one while the bead is there. */
@@ -216,7 +228,7 @@ export function FilterModes({ node }: { node: GraphNode }) {
     const { tucked } = useNodeRest();
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     return <NodeFold shown={Boolean(from) && !tucked?.('mode')}>
-        <div className="effect-picture__modes" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="sound-picture__modes" onMouseDown={(event) => event.stopPropagation()}>
             {socket}
             <SegmentedControl
                 aria-label={`${node.id} mode`}

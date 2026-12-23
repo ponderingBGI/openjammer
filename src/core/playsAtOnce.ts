@@ -5,7 +5,9 @@
  * - An effect (one sound in, one out) goes behind the card the person points at
  *   or has chosen, else right before the speaker, so it is heard in what plays.
  * - An instrument (notes in, sound out) hears the keyboard, and goes to the
- *   speaker beside what is there already.
+ *   speaker beside what is there already. One that is played on its own card, a
+ *   drum kit, leaves the keyboard to what it plays: nobody wants a drum with
+ *   every note of the synth.
  * - A sound that waits to be started (a sample) goes to the speaker the same way.
  *
  * Only where there is one answer: with two speakers or two keyboards and none of
@@ -16,6 +18,7 @@
 import { backstage } from './backstage';
 import { joinOf } from './cables';
 import { patchAfter } from './joins';
+import { PLAYED_BY_HAND } from './liveFaces';
 import { connectLines, freeId, type CoreModel } from './projection';
 import { splitRef, type Kind, type KindPort } from './protocol';
 
@@ -61,8 +64,8 @@ const isInstrument = (kind: Kind) => kind.in.some(isNotes) && kind.out.some(isSo
 /** Makes a sound, and nothing else, only when it is told to, by a trigger that nothing gives it by itself. */
 const waits = (kind: Kind) => kind.out.length > 0 && kind.out.every(isSound) && kind.in.some((port) => port.flow === 'event' && !port.from) && !kind.in.some((port) => isSound(port) || isNotes(port));
 
-/** Whether a kind of sound is silent while nothing is wired into it: an instrument, a sample that waits. An effect may play on what it holds, as a looper does. */
-export const silentAlone = (kind: Kind | undefined): boolean => Boolean(kind && (isInstrument(kind) || waits(kind)));
+/** Whether a kind of sound is silent while nothing is wired into it: an instrument, a sample that waits, an effect. One that is told what to do, a looper, may play on what it holds. */
+export const silentAlone = (kind: Kind | undefined): boolean => Boolean(kind && (isInstrument(kind) || waits(kind) || (kind.in.some(isSound) && !kind.in.some((port) => port.flow === 'event'))));
 
 function effectCables(model: CoreModel, id: string, spec: Kind, beside: string | undefined): Cable[] {
     const { from, to } = soundAt(model, beside);
@@ -86,10 +89,13 @@ function soundAt(model: CoreModel, beside: string | undefined): { from?: string;
 }
 
 function instrumentCables(model: CoreModel, id: string, spec: Kind, beside: string | undefined): Cable[] {
-    const player = beside !== undefined && kindOf(model, beside)?.out.some(isNotes) ? beside : playerOf(model);
+    const chosen = beside !== undefined && kindOf(model, beside)?.out.some(isNotes) ? beside : undefined;
+    const keyboard = chosen ?? playerOf(model);
+    const byHand = PLAYED_BY_HAND.has(spec.id);
+    const player = byHand && !chosen && keyboard !== undefined && plays(model, keyboard) ? undefined : keyboard;
     const notes = player === undefined ? [] : joinOf(kindOf(model, player), spec, () => true).map(([output, input]): Cable => [`${player}.${output}`, `${id}.${input}`]);
     // Played by nobody, it would only seem to work.
-    return notes.length ? [...notes, ...toSpeaker(model, id, spec)] : [];
+    return notes.length || byHand ? [...notes, ...toSpeaker(model, id, spec)] : [];
 }
 
 /** The cable that takes the sound of a new node to the speaker, beside what is heard there already. */
@@ -106,9 +112,10 @@ function playerOf(model: CoreModel): string | undefined {
         const kind = kindOf(model, node);
         return kind?.out.some(isNotes) && kind.in.every((port) => port.flow === 'value');
     });
-    const playing = new Set([...model.patch.wires.values()].map((from) => splitRef(from)[0]));
-    return only(players) ?? only(players.filter((node) => playing.has(node)));
+    return only(players) ?? only(players.filter((node) => plays(model, node)));
 }
+
+const plays = (model: CoreModel, player: string): boolean => [...model.patch.wires.values()].some((from) => splitRef(from)[0] === player);
 
 /** The sound input of the only speaker of this level: the metronome's own is on no canvas. */
 function speakerIn(model: CoreModel): string | undefined {

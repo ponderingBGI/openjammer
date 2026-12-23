@@ -14,6 +14,7 @@ import { announce } from '../../a11y/announce';
 import { HINTS } from '../../hints';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, MidiSource } from '../../song/types';
 import { copyNotes, drawNotes, eraseNotes, moveNotes, noteDragFloor, resizeNotes, setVelocity, splitNotes, transposeNotes } from '../../song/ops';
+import { clipName } from '../../song/clipName';
 import { copySelection, cutSelection, paste } from '../../song/editingActions';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -414,7 +415,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
             ref={rootRef}
             className={`piano-roll${drums ? ' is-drums' : ''}`}
             style={{ left: clip.startTick * pxPerTick, width: Math.max(1, clip.lengthTick * pxPerTick), height, '--open': at } as CSSProperties}
-            aria-label={`${clip.name ?? source.name}, ${source.notes.length === 1 ? 'one note' : `${source.notes.length} notes`}`}
+            aria-label={`${clip.name ?? track.name ?? track.ref}, ${source.notes.length === 1 ? 'one note' : `${source.notes.length} notes`}`}
             tabIndex={-1}
             inert={!active}
             data-tool={tool}
@@ -423,7 +424,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         >
             <header className="piano-roll__name" style={{ height: CLIP_NAME_HEIGHT }} onPointerDown={(event) => event.stopPropagation()}>
                 <span>
-                    {clip.name ?? source.name}
+                    {clipName(clip, source, track.name ?? track.ref)}
                     <Hint {...HINTS.leaveClip}><button type="button" aria-label="Out of the clip" onClick={() => useTrackLaneViewStore.getState().leaveClip()}><IconClose size={11} /></button></Hint>
                 </span>
             </header>
