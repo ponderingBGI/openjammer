@@ -193,6 +193,13 @@ fn looped(wav: &Wav, p: &Ports) -> (usize, usize) {
 }
 
 pub fn process(state: &mut State, p: &Ports) {
+    // Nothing sounds and nothing starts: silence, for next to no work.
+    if p.events(IN_NOTES).is_empty() && state.voices.iter().all(|v| v.stage == IDLE) {
+        for channel in 0..p.channels(OUT_AUDIO) {
+            p.output_channel(OUT_AUDIO, channel).fill(0.0);
+        }
+        return;
+    }
     let zone_ports = [
         IN_ZONE1, IN_ZONE2, IN_ZONE3, IN_ZONE4, IN_ZONE5, IN_ZONE6, IN_ZONE7, IN_ZONE8,
     ];

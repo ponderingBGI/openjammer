@@ -25,6 +25,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { useCoreValue } from './useCoreValue';
 import { PLAYABLE_KINDS } from './coreKeys';
 import { formatNumber, splitRef, type CoreDoc, type Kind } from './protocol';
+import { silentAlone } from './playsAtOnce';
 import { TRANSPORT_KIND } from './backstage';
 import { songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
@@ -91,7 +92,7 @@ export function firstTransport(patch: CoreDoc): string | null {
 /**
  * Whether the patch goes on by itself: something in it starts a chain and is
  * not played by a hand. A keyboard into a synth is silent until a key is
- * pressed, and so is a drum kit with no cable in; an oscillator, a clock or a
+ * pressed, a drum kit until it is hit and a sample until it is started; an oscillator, a clock or a
  * microphone is not.
  */
 export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): boolean {
@@ -101,9 +102,10 @@ export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>)
         fed.add(splitRef(to)[0]);
         feeding.add(splitRef(from)[0]);
     }
-    /** Whether a node with nothing in it stays silent: a hand plays it, or it makes something of notes or sound. */
-    const waits = (kind = '') => PLAYABLE_KINDS.has(kind) || kinds.get(kind)?.in.some(({ type }) => type === 'note' || type === 'audio');
-    return [...feeding].some((id) => !fed.has(id) && !waits(patch.nodes.get(id)?.kind));
+    return [...feeding].some((id) => {
+        const kind = patch.nodes.get(id)?.kind ?? '';
+        return !fed.has(id) && !PLAYABLE_KINDS.has(kind) && !silentAlone(kinds.get(kind));
+    });
 }
 
 /** `bar.beat`, as the old pill shows a song's position. */

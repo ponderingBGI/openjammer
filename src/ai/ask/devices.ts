@@ -109,7 +109,7 @@ export async function runDevices(binding: CoreGraphBinding, args: Record<string,
     const answer = await binding.applyEdit((model) => {
         lines = joinLines(model, node.id, faceFor(useDevices.getState(), node.name)?.controls ?? [], joins);
         return 'refused' in lines ? null : lines;
-    }, label);
+    }, label, { quiet: true });
     if ('refused' in lines) return no(`Nothing was joined: ${(lines as { refused: string }).refused}`);
     if (!answer.ok) return no(`Nothing was joined: ${answer.reasons.join('; ') || 'the engine refused it'}`);
     return { ok: true, text: 'Joined.', touched: [node.id, ...joins.map(({ to }) => to.slice(0, to.lastIndexOf('.')))], changed: true };

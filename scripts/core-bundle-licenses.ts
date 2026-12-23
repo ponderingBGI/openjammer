@@ -6,6 +6,7 @@
  * `share/licenses/` reaches every installer that carries the core:
  *
  *   licenses/LICENSE, LICENSE-EXCEPTION.md, THIRD-PARTY-LICENSES.md   this repository's, verbatim
+ *   licenses/live-video/...              the notices of what `oj-video` is built with on macOS and Windows
  *   licenses/JUCE/...                    with JUCE: the texts of the JUCE tree that was compiled
  *
  * The JUCE texts are the ones `THIRD-PARTY-LICENSES.md` (part B) lists: JUCE's
@@ -19,6 +20,12 @@ import { join } from 'node:path';
 
 /** This repository's licence files, copied verbatim to the top of `licenses/`. */
 export const REPO_LICENSE_FILES = ['LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY-LICENSES.md'] as const;
+
+/** The notices of Syphon and Spout, as `from` in this repository and `to` in `licenses/live-video/`. */
+export const LIVE_VIDEO_LICENSE_FILES = [
+  { from: 'core/oj-video/vendor/Syphon/License.txt', to: 'Syphon-License.txt' },
+  { from: 'core/oj-video/vendor/Spout-LICENSE.txt', to: 'Spout-LICENSE.txt' },
+] as const;
 
 /** One licence text from the JUCE tree: where it is in the tree, and its name in `licenses/JUCE/`. */
 interface JuceLicenseFile {
@@ -139,6 +146,10 @@ export function stageLicenses(options: { repoRoot: string; share: string; juce?:
     if (existsSync(from)) copies.push([from, join(dir, name)]);
     else missing.push(from);
   }
+  for (const { from, to } of LIVE_VIDEO_LICENSE_FILES) {
+    if (existsSync(join(repoRoot, from))) copies.push([join(repoRoot, from), join(dir, 'live-video', to)]);
+    else missing.push(join(repoRoot, from));
+  }
   if (juce) {
     for (const file of JUCE_LICENSE_FILES) {
       const from = findInJuceTree(juce.source, file.from);
@@ -149,7 +160,7 @@ export function stageLicenses(options: { repoRoot: string; share: string; juce?:
   if (missing.length > 0) {
     throw new Error(`licence text(s) not found, the bundle would ship without them:\n  ${missing.join('\n  ')}`);
   }
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(join(dir, 'live-video'), { recursive: true });
   if (juce) mkdirSync(join(dir, 'JUCE'), { recursive: true });
   for (const [from, to] of copies) copyFileSync(from, to);
   if (juce) {

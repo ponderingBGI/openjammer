@@ -36,11 +36,16 @@ pub fn process(state: &mut State, p: &Ports) {
             voice.held = 0;
         }
     }
+    // Nothing sounds and nothing starts: silence, for next to no work.
+    let events = p.events(IN_NOTES);
+    if events.is_empty() && state.voices.iter().all(|v| v.down == 0 && v.loudness <= 0.0) {
+        p.output(OUT_AUDIO).fill(0.0);
+        return;
+    }
     let mut steps = [0.0f32; VOICES];
     for (step, voice) in steps.iter_mut().zip(state.voices.iter()) {
         *step = key_hz(voice.key as f32 + bend) / rate;
     }
-    let events = p.events(IN_NOTES);
     let mut next = 0;
     for (frame, out) in p.output(OUT_AUDIO).iter_mut().enumerate() {
         // Notes take effect on their own frame, not at the block's start.

@@ -59,7 +59,7 @@ const REMARKS: Record<string, string> = {
 
 /** How to read a line of {@link printKinds}. */
 export const KINDS_LEGEND =
-    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input. A sound wired into a number moves it by how loud the sound is, from what it is set to up to its most, notes wired into a colour give it another for each chord, and notes wired into a number set it by how high the key is, or, where it chooses among a few, by the white key: C the first, D the second.';
+    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input. A sound wired into a number moves it by how loud the sound is, from what it is set to up to its most, notes wired into a colour give it another for each chord, and notes wired into a number set it by how high the key is, or, where it chooses among a few, by the white key: C the first, D the second. Notes wired into a trigger press it with each that begins, and a number does when it rises past 0.5: `keys.sustain` is the pedal, a `note.range` with one key is that key.';
 
 /** The first of a long list: a choice of models can have hundreds. */
 const few = (words: readonly string[]) => words.slice(0, 8).join(', ') + (words.length > 8 ? `, and ${words.length - 8} more` : '');
@@ -317,7 +317,7 @@ const BESIDE = 70;
  * What is on the canvas already stays where it is, but for two cases: put in
  * the middle of a wire, they push what comes after it to the right, as far as
  * they need, so that the sound still reads from left to right; and a node that
- * grew with its new kind pushes away what it would lie on.
+ * grew with its new kind or cables pushes away what it would lie on.
  */
 function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], place: EditPlace): { placed: Map<string, CardBox>; pushed: Map<string, CardBox> } {
     const boxes = new Map<string, CardBox>();
@@ -329,7 +329,10 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         const at = model.patch.nodes.has(id) ? place.placeOf(id) : undefined;
         if (!at) continue;
         boxes.set(id, { ...at, ...sizeOf(id) });
-        if (model.patch.nodes.get(id)!.kind !== kind) grown.push(id);
+        const was = place.sizeOf?.(id);
+        const now = boxes.get(id)!;
+        // By its new kind, or by what its new cables bring out on it.
+        if (model.patch.nodes.get(id)!.kind !== kind || (was && (now.width > was.width || now.height > was.height))) grown.push(id);
     }
     for (const id of grown) {
         const box = boxes.get(id)!;

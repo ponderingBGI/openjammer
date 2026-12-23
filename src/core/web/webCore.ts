@@ -152,6 +152,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     };
     // The patch's pictures are made in a worker of their own, once it has any.
     const pictures = new WebPictures(engineBytes, kindsKept, (hash) => desk.bytes(hash));
+    pictures.named = (names) => node.port.postMessage({ type: 'videos', names });
     // The sounds the song plays go to the engine decoded, off the audio thread.
     const decoding = new Set<string>();
     const decodeFor = async (hashes: Iterable<string>) => {

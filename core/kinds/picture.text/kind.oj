@@ -1,0 +1,13 @@
+kind picture.text
+limit time 1
+in  behind value picture
+in  text   value text default="Hello"
+in  colour value colour default=1,1,1
+in  back   value colour default=0.003,0.003,0.006
+in  size   value default=0.9 min=0 max=1
+in  glow   value default=0 min=0 max=1
+in  x      value default=0.5 min=0 max=1
+in  y      value default=0.5 min=0 max=1
+in  width  value default=640 min=16 max=2048 unit=px
+in  height value default=360 min=16 max=2048 unit=px
+out picture value picture

@@ -60,7 +60,8 @@ export function ClipRoll({ clip, left, height, until, pxPerTick, selected, name,
         const { arrangement, isGestureOpen } = useArrangementStore.getState();
         if (event.button !== 0 || !arrangement || isGestureOpen()) return;
         event.stopPropagation();
-        const lane = event.currentTarget.closest('.arrangement-lane')!;
+        const roll = event.currentTarget;
+        const lane = roll.closest('.arrangement-lane')!;
         const tickAt = (clientX: number) => (clientX - lane.getBoundingClientRect().left) / pxPerTick;
         const held = end - tickAt(event.clientX);
         const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
@@ -79,6 +80,8 @@ export function ClipRoll({ clip, left, height, until, pxPerTick, selected, name,
             },
             end: ({ dragged, kept }) => {
                 show(false);
+                // The keys are the song's again: Space plays it, Enter keeps what was played.
+                roll.blur();
                 if (!kept) return;
                 if (dragged) say();
                 else step(1);
@@ -86,8 +89,7 @@ export function ClipRoll({ clip, left, height, until, pxPerTick, selected, name,
         });
     };
     const key = (event: KeyboardEvent) => {
-        // Not Space: that plays, also with the hand still on the roll.
-        const by = event.key === 'ArrowRight' || event.key === 'Enter' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+        const by = event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
         if (!by) return;
         event.preventDefault();
         event.stopPropagation();

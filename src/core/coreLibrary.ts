@@ -22,7 +22,7 @@ import { useLibraryStore, type LibraryItem } from '../store/libraryStore';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, sha256Hex, type StoredBlob } from './coreLive';
-import { asWav, shapeOf, type Shape } from './coreSamples';
+import { asWav, shapeOf, SOUND_FILE, type Shape } from './coreSamples';
 import { scopeOf, splitStoreId } from './coreGroups';
 import { isBlobConstant } from './nodeKeys';
 
@@ -150,9 +150,6 @@ export const addedShape = (hash: string): Shape | undefined => addedShapes.get(h
 
 /** What became of one file added to the library. */
 type AddResult = { file: string; hash: string } | { file: string; why: string };
-
-/** The endings of the sound files a page can make a WAV of. */
-const SOUND_FILE = /\.(wav|mp3|ogg|flac|aiff?|m4a)$/i;
 
 /**
  * Add files to the library: each sound file as the kinds read it (a WAV of

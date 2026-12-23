@@ -9,6 +9,14 @@
     width: 220px;
 }
 
+/* Two dials to a row, however long their names are. */
+.container-node .auto-param-panel__dials {
+    gap: var(--space-md) 8px;
+}
+.container-node .oj-knob-wrap {
+    width: 76px;
+}
+
 .container-empty {
     justify-content: center;
 }

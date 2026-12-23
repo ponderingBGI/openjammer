@@ -516,6 +516,11 @@ pub fn process(state: &mut State, p: &Ports) {
             state.drawing.family = 0;
         }
     }
+    // Nothing sounds and nothing starts: silence, for next to no work.
+    if p.events(IN_NOTES).is_empty() && state.voices.iter().all(|v| v.stage == IDLE) {
+        p.output(OUT_AUDIO).fill(0.0);
+        return;
+    }
     let rate = p.sample_rate;
     let attack = step_for(p.value(IN_ATTACK), rate);
     let sustain = p.value(IN_SUSTAIN);

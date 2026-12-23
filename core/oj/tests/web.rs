@@ -465,7 +465,10 @@ fn a_page_watches_the_wave_and_the_notes_that_its_cables_carry() {
             loudest = loudest.max(sample.abs());
         }
     }
-    assert_eq!(page.say("watch keys.notes"), "value keys.notes 1 60 +60:102\nok");
+    assert_eq!(
+        page.say("watch keys.notes"),
+        "value keys.notes 1 60 +60:102\nok"
+    );
     let said = page.say("watch synth.audio");
     let wave: Vec<f32> = said
         .lines()
@@ -480,7 +483,10 @@ fn a_page_watches_the_wave_and_the_notes_that_its_cables_carry() {
     assert!(wave[1..].iter().any(|point| point.abs() > 50.0), "{said}");
     assert_eq!(page.say("note keys off 60"), "ok");
     page.run(oj::BLOCK);
-    assert_eq!(page.say("watch keys.notes"), "value keys.notes 1 +60:102\nok");
+    assert_eq!(
+        page.say("watch keys.notes"),
+        "value keys.notes 1 +60:102\nok"
+    );
 }
 
 #[test]
