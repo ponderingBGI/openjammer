@@ -477,7 +477,7 @@ test('the page asks for MIDI only on a click, and then the device takes the midi
     // No device of the page's own to choose: no control for the inputs that would choose one.
     await openCard(page, 'm');
     await expect(node(page, 'm').getByRole('slider', { name: /^device/i })).toHaveCount(0);
-    await expect(node(page, 'm').getByRole('slider', { name: /^cc/i })).toHaveCount(1);
+    await expect(node(page, 'm').getByRole('slider', { name: /^channel/i })).toHaveCount(1);
     await expect(node(page, 'm').getByRole('textbox', { name: /name/i })).toHaveCount(0);
     await expect(node(page, 'm').getByRole('textbox', { name: /map/i })).toHaveCount(0);
     await expect(node(page, 'inp').getByText('No input')).toBeVisible();

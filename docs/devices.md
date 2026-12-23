@@ -6,7 +6,7 @@ Plug a device in and play. Nothing is chosen, mapped or confirmed.
 - **It turns something at once.** Its first fader takes the instrument's loudness and its knobs the other dials, each at the value the dial has. Nothing sounds different until a hand moves one.
 - **The card is the device.** Every control is where it is on the real one, lights as it is moved, and is where its cable starts.
 - **Hold a dial, move a control.** That control turns that dial from now on. The dial then moves with the hand on the device, and turning it on screen turns the same thing. This works for every dial of an input (`PortDial.tsx`).
-- **A device nobody knows is learned by playing it** (`src/midi/learn.ts`): a knob goes through values, a button jumps from end to end, an endless knob repeats a small step. What was learned is kept on this computer.
+- **A device nobody knows is learned by playing it** (`src/midi/learn.ts`): a knob goes through values, a button jumps from end to end, an endless knob repeats a small step. What was learned is kept on this computer, and a knob that was found takes a dial still free, as a known one does.
 
 ## Where things are
 

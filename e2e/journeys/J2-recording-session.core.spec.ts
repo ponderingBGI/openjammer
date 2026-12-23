@@ -53,8 +53,8 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
     await showCanvas(page);
     const keys = page.locator('[data-canvas-node-root="keys"]');
     await keys.getByRole('button', { name: 'MIDI' }).click();
-    await expect(keys.getByTestId('core-midi-pill')).toHaveText('MIDI 1');
-    await expect(keys.getByTestId('core-midi-pill')).toHaveAccessibleDescription(/E2E Keys/);
+    // The card is the device now.
+    await expect(keys.getByText('E2E Keys')).toBeVisible();
     await showArrangement(page);
 
     // Armed, the track takes the midi.in as its input.

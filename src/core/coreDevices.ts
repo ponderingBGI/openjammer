@@ -9,6 +9,7 @@
  * - One the library knows arrives as it is plugged in; any other, and one that
  *   was there before the app opened, arrives at the first touch, so that opening
  *   a song changes nothing by itself. The note that brought it is played.
+ *   Those there when a person allows a page its devices arrive then.
  * - Arriving is one edit (`deviceEdits.ts`), so one undo sends it away again,
  *   and it stays away until it is plugged in anew.
  * - A control no one knows is learned as it is touched (`midi/learn.ts`).
@@ -28,9 +29,10 @@ import { useGraphStore } from '../store/graphStore';
 import type { CoreGraphBinding } from './coreGraph';
 import { scopeOf, splitStoreId } from './coreGroups';
 import { midiLine } from './coreLive';
+import { showPlayed } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
 import { inWebCore } from './coreSwitch';
-import { arriveLines, textOf } from './deviceEdits';
+import { arriveLines, takeDials, textOf } from './deviceEdits';
 import { emptyOverlay, type CoreModel } from './projection';
 import { quoteText, type CoreDoc } from './protocol';
 
@@ -116,7 +118,18 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     const coming = new Map<string, Map<number, number[]>>();
     const sent = new Map<string, Sent>();
     const fresh = new Set<string>();
+    /** Whether a person just asked for the devices there are: then unknown ones arrive too. */
+    let asked = false;
     let settle: ReturnType<typeof setTimeout> | null = null;
+
+    /** In a page, which passes on what a device sends: the keys down on each, with where they went. */
+    const down = new Map<string, Map<number, { bytes: number[]; nodes: string[] }>>();
+    const pass = (id: string, bytes: number[]) => {
+        void session.note(midiLine(id, bytes)!);
+        const heard = readMessage(bytes);
+        // The engine tells everyone but the page that played.
+        if (heard?.what === 'note') showPlayed(id, { what: heard.raw ? 'on' : 'off', key: heard.number });
+    };
 
     const setHere = (here: readonly string[]) => useDevices.setState({ here: [...new Set(here)] });
 
@@ -147,7 +160,13 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         }
         if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) revealCard(node);
         // The keys that brought it are still down: they sound now.
-        if (node) for (const bytes of held.values()) void session.note(midiLine(node, bytes)!);
+        if (node) for (const [key, bytes] of held) {
+            if (!web) void session.note(midiLine(node, bytes)!);
+            else {
+                pass(node, bytes);
+                down.get(port)?.get(key)?.nodes.push(node);
+            }
+        }
     };
 
     const came = (port: string) => {
@@ -159,15 +178,20 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         settle = setTimeout(() => {
             settle = null;
             const ports = [...fresh];
+            const every = asked;
             fresh.clear();
+            asked = false;
             void loadLibrary().then((library) => {
                 if (!alive) return;
-                for (const each of playedPorts(library, ports)) if (deviceOf(library, each)) void arrive(each);
+                for (const each of playedPorts(library, ports)) if (every || deviceOf(library, each)) void arrive(each);
             });
         }, TOGETHER_MS);
     };
 
     const went = (port: string) => {
+        // Pulled out with keys down: they are let go, as the engine does for its own devices.
+        for (const { bytes, nodes } of down.get(port)?.values() ?? []) for (const id of nodes) pass(id, [bytes[0]!, bytes[1]!, 0]);
+        down.delete(port);
         setHere(useDevices.getState().here.filter((name) => name !== port));
         fresh.delete(port);
         arrived.delete(port);
@@ -227,11 +251,38 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         useGraphStore.getState().addConnection(id, outputs[0]!, dial.node, dial.port);
     };
 
+    /** Devices no one drew, with controls found since they came: like a known one's, those take the dials still free. */
+    const learning = new Set<string>();
+    let offering: ReturnType<typeof setTimeout> | null = null;
+    const offerDials = () => {
+        offering = null;
+        const state = useDevices.getState();
+        for (const port of learning) {
+            if (deviceOf(state.library, port)?.height !== undefined) continue;
+            for (const { id } of midiNodes(binding).filter(({ name }) => nameMatches(name, port))) {
+                const { holder, local } = splitStoreId(id);
+                void binding.applyEdit((model) => {
+                    const lines = takeDials(model, local, controlsOf(model, local));
+                    return lines.length ? lines : null;
+                }, 'Connect', { together: true, holder });
+            }
+        }
+        learning.clear();
+    };
+
     const heardFrom = (port: string, bytes: number[]) => {
         const heard = readMessage(bytes);
         if (!heard) return;
         const nodes = midiNodes(binding).filter(({ name, any }) => any || nameMatches(name, port));
-        if (web) for (const { id } of nodes) void session.note(midiLine(id, bytes)!);
+        if (web) {
+            for (const { id } of nodes) pass(id, bytes);
+            if (heard.what === 'note') {
+                const keys = down.get(port) ?? new Map<number, { bytes: number[]; nodes: string[] }>();
+                down.set(port, keys);
+                if (heard.raw) keys.set(heard.number, { bytes, nodes: nodes.map(({ id }) => id) });
+                else keys.delete(heard.number);
+            }
+        }
         const state = useDevices.getState();
         const named = nodes.filter(({ any }) => !any);
         if (state.library.length && (named.length || playedPorts(state.library, state.here).includes(port))) {
@@ -239,7 +290,12 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             const had = state.learned[key] ?? [];
             if (!sent.has(port)) sent.set(port, new Map());
             const now = touched(deviceOf(state.library, port), namesIn(port).whole, had, sent.get(port)!, heard);
-            if (now !== had) keepLearned(key, now);
+            if (now !== had) {
+                keepLearned(key, now);
+                learning.add(port);
+                if (offering !== null) clearTimeout(offering);
+                offering = setTimeout(offerDials, RESTS_MS);
+            }
             if (!named.length) {
                 if (!arrived.has(port) && !(heard.what === 'note' && heard.raw === 0)) void arrive(port);
                 const held = coming.get(port);
@@ -282,7 +338,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             if (before) {
                 known = new Set([...access.inputs.values()].flatMap(({ name, state }) => (name && state !== 'disconnected' ? [name] : [])));
                 setHere([...known]);
-            }
+            } else asked = true;
             access.onstatechange = () => listen();
             listen();
         };
@@ -323,6 +379,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         alive = false;
         if (settle !== null) clearTimeout(settle);
         if (resting !== null) clearTimeout(resting);
+        if (offering !== null) clearTimeout(offering);
         for (const off of offs) off();
         setHere([]);
     };

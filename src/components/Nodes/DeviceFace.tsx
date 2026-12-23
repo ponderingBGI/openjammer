@@ -40,6 +40,7 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
     const map = (node.data as Record<string, unknown>).map;
     const entries = useMemo(() => readMap(typeof map === 'string' ? map : ''), [map]);
     const outputs = useMemo(() => outputsOf(device.controls, entries, first), [device.controls, entries, first]);
+    const pads = useMemo(() => new Set(device.controls.filter(([type]) => type === 'pad').map((control) => readSource(control[2])!.number)), [device.controls]);
     const face = useRef<HTMLDivElement>(null);
     const { width, height } = drawnSize(device);
 
@@ -119,7 +120,7 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
                 const style = place([x, y, w, h], device.height);
                 if (type === 'keys') {
                     const { number, to } = readSource(source)!;
-                    return <div key={source} className="device__keys" style={style}><Piano node={node.id} live={false} range={[number, to]} /></div>;
+                    return <div key={source} className="device__keys" style={style}><Piano node={node.id} live={false} range={[number, to]} pads={pads} /></div>;
                 }
                 const [main, ...more] = outputs[index] ?? [];
                 const from = main ? socket?.(main) : undefined;

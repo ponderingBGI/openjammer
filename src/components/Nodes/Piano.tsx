@@ -15,14 +15,14 @@ const BLACK = new Set([1, 3, 6, 8, 10]);
  * plays it until the pointer lets go or leaves. While the keys of the computer
  * play this node, the letter on a key is the one that plays it.
  */
-export const Piano = memo(function Piano({ node, live, range }: { node: string; live: boolean; range?: readonly [low: number, high: number] }) {
+export const Piano = memo(function Piano({ node, live, range, pads }: { node: string; live: boolean; range?: readonly [low: number, high: number]; pads?: ReadonlySet<number> }) {
     const octave = useCoreKeys((state) => state.octave);
     const held = useHeld(node);
     const pointerKeys = useRef(new Map<number, number>());
     const [low, high] = range ?? [48 + 12 * octave, 72 + 12 * octave];
     const keys = Array.from({ length: high - low + 1 }, (_, i) => low + i);
-    // A device moved up or down by octaves lights the key a hand is on.
-    const lit = range ? new Set([...held].map((key) => (key < low ? key + 12 * Math.ceil((low - key) / 12) : key > high ? key - 12 * Math.ceil((key - high) / 12) : key))) : held;
+    // A device moved up or down by octaves lights the key a hand is on; its pads (`pads`) light themselves.
+    const lit = range ? new Set([...held].filter((key) => !pads?.has(key) || (key >= low && key <= high)).map((key) => (key < low ? key + 12 * Math.ceil((low - key) / 12) : key > high ? key - 12 * Math.ceil((key - high) / 12) : key))) : held;
     const down = (key: number) => (event: ReactPointerEvent) => {
         event.stopPropagation();
         event.preventDefault();

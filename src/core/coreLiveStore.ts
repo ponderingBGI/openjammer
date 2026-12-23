@@ -10,7 +10,7 @@
 
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
-import { parseAudioLine, parseInputLine, parseMissingLine, parseNote, routesOf, type CoreAudio, type CoreInput, type CorePlugin, type CoreRoute, type MissingBlob } from './coreLive';
+import { parseAudioLine, parseInputLine, parseMissingLine, parseNote, routesOf, type CoreAudio, type CoreInput, type CoreNote, type CorePlugin, type CoreRoute, type MissingBlob } from './coreLive';
 import { keysOfHolds, nextHolds } from './keysModes';
 
 /** A take a recorder kept beside the patch, as `recorded` said it. */
@@ -52,6 +52,19 @@ export const useCoreLive = create<CoreLiveState>(() => EMPTY);
 
 /** How often the sound card's counts are read while the page shows them. */
 export const AUDIO_POLL_MS = 2000;
+
+/** Light the keys of a note that reached a node by another way than this page's own keys. */
+export function showPlayed(node: string, note: CoreNote): void {
+    if (note.what !== 'on' && note.what !== 'off' && note.what !== 'all') return;
+    const { heldByOthers, holdsByOthers } = useCoreLive.getState();
+    const holds = holdsByOthers[node] ?? [];
+    const next = nextHolds(holds, note.what, note.key, note.row);
+    if (next === holds) return;
+    useCoreLive.setState({
+        heldByOthers: { ...heldByOthers, [node]: keysOfHolds(next) },
+        holdsByOthers: { ...holdsByOthers, [node]: next },
+    });
+}
 
 /**
  * Follow one session. Returns the function that stops following and clears
@@ -136,16 +149,7 @@ export function attachCoreLive(session: CoreSession): () => void {
         }),
         session.on('played', (node, words) => {
             const note = parseNote(words.split(/\s+/));
-            if (!note) return;
-            if (note.what !== 'on' && note.what !== 'off' && note.what !== 'all') return;
-            const { heldByOthers, holdsByOthers } = useCoreLive.getState();
-            const holds = holdsByOthers[node] ?? [];
-            const next = nextHolds(holds, note.what, note.key, note.row);
-            if (next === holds) return;
-            useCoreLive.setState({
-                heldByOthers: { ...heldByOthers, [node]: keysOfHolds(next) },
-                holdsByOthers: { ...holdsByOthers, [node]: next },
-            });
+            if (note) showPlayed(node, note);
         }),
     ];
     if (session.status === 'live') {

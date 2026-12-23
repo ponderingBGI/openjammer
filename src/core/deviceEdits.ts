@@ -87,6 +87,12 @@ function dialLines(model: CoreModel, source: string, map: ReturnType<typeof read
     return lines.length ? [`set ${source}.map ${quoteText(writeMap(map))}`, ...lines] : [];
 }
 
+/** The dials of the one instrument a device plays, taken by the controls it has that turn nothing yet. */
+export function takeDials(model: CoreModel, id: string, controls: readonly Control[]): string[] {
+    const plays = [...new Set([...model.patch.wires].filter(([to, from]) => from === `${id}.notes` && splitRef(to)[1] === 'notes').map(([to]) => splitRef(to)[0]))];
+    return plays.length === 1 ? dialLines(model, id, readMap(textOf(model, id, 'map')), controls, plays[0]!) : [];
+}
+
 /** Whether a kind is played: notes go into it. */
 const played = (kind: Kind | undefined) => kind?.in.some((port) => port.name === 'notes' && port.flow === 'event') ?? false;
 
@@ -126,11 +132,7 @@ export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string
     const devices = nodes.filter(([, node]) => node.kind === MIDI).map(([id]) => id);
     const named = quoteText(name);
     if (devices.some((id) => nameMatches(textOf(model, id, 'name'), name))) return null;
-    const keep = (id: string) => {
-        const map = readMap(textOf(model, id, 'map'));
-        const plays = [...new Set([...model.patch.wires].filter(([to, from]) => from === `${id}.notes` && splitRef(to)[1] === 'notes').map(([to]) => splitRef(to)[0]))];
-        return plays.length === 1 ? dialLines(model, id, map, controls, plays[0]!) : [];
-    };
+    const keep = (id: string) => takeDials(model, id, controls);
     const open = devices.find((id) => textOf(model, id, 'name') === '' && numberOf(model, undefined, id, 'device') === 0 && ![...model.patch.wires.keys()].includes(`${id}.name`));
     if (open) return { node: open, lines: [`set ${open}.name ${named}`, ...keep(open)] };
     const keyboards = nodes.filter(([, node]) => node.kind === KEYS).map(([id]) => id);

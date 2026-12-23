@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
 import type { Control } from '../../midi/devices';
-import { arriveLines, controlWire } from '../deviceEdits';
+import { arriveLines, controlWire, takeDials } from '../deviceEdits';
 import { emptyOverlay, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 
@@ -53,5 +53,14 @@ describe('a cable from a control', () => {
         expect(controlWire(at, controls, -1, 'm.k1', 'out.volume').lines).toEqual(['set m.map "k1=74~1"']);
         // What is made for the input needs no map.
         expect(controlWire(at, controls, -1, 'm.notes', 'f.cutoff')).toEqual({ from: 'm.notes', lines: [] });
+    });
+});
+
+describe('a control found on a device nobody drew', () => {
+    it('takes a dial that is still free, and leaves what turns something alone', () => {
+        const patch = ['node m midi.in name="Box" map="k1=20:0.001..5x~0.005"', 'node synth audio.poly', 'wire m.notes -> synth.notes', 'wire m.k1 -> synth.attack'];
+        const lines = takeDials(model(patch), 'm', [['knob', '', '20'], ['knob', '', '21']]);
+        expect(lines).toEqual([expect.stringMatching(/^set m\.map "k1=20:0\.001\.\.5x~0\.005 k2=21~/), 'wire m.k2 -> synth.level']);
+        expect(takeDials(model(patch), 'm', [['knob', '', '20']])).toEqual([]);
     });
 });
