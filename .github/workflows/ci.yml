@@ -390,14 +390,36 @@ jobs:
         shell: bash
         run: bash scripts/ci/render-twice.sh
 
-  macos-native:
-    name: macOS engine + audio gate (arm64)
+  arm64-native:
+    name: Engine on arm64 + audio gate (Linux)
     needs: changes
     # The engine on arm64: it builds and runs a kind there, and its sound does
-    # not depend on the run. It stays on the free standard M1 runner —
-    # `-large`/`-xlarge` macOS runners BILL even on public repos.
+    # not depend on the run. The machine is free for a public repository, and
+    # there are many of them.
     if: needs.changes.outputs.native == 'true'
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Rust (stable)
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-workspaces: core -> target
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup toolchain install || rustup show
+          rustup target list --installed
+      - name: Build the engine and render the same sound twice (device-free)
+        run: bash scripts/ci/render-twice.sh
+
+  macos-native:
+    name: macOS engine + audio gate
+    needs: changes
+    # The same on macOS, on an Intel machine: GitHub's arm64 Macs are so short
+    # that a job waits up to an hour for one and is then cancelled. It is a free
+    # standard runner — `-large`/`-xlarge` macOS runners BILL even on public repos.
+    if: needs.changes.outputs.native == 'true'
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Rust (stable)
@@ -445,7 +467,7 @@ jobs:
     # job that watched the others kept one busy for as long as they ran, and
     # GitHub gives this repository only so many. `always()`, because a skipped
     # required check would count as passed.
-    needs: [changes, core, app-core, shell, web, windows-native, macos-native, doctor]
+    needs: [changes, core, app-core, shell, web, windows-native, arm64-native, macos-native, doctor]
     if: always()
     runs-on: ubuntu-latest
     permissions:

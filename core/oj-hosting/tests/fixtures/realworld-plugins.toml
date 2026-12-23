@@ -22,7 +22,7 @@ plugin_file = "ChowMultiTool.clap"
 # An effect is deterministic on a fixed build. We compare an eight-window
 # normalized RMS signature with a tolerance, not raw floats.
 assertion = "fingerprint"
-fingerprint = []
+fingerprint = [0.047217, 0.047219, 0.047220, 0.047221, 0.047222, 0.047222, 0.047223, 0.047224]
 tolerance = 0.0005
 
 [[plugin]]
