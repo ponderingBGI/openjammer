@@ -148,6 +148,35 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(loud).toBeLessThanOrEqual(1);
     });
 
+    it('has a new transport running at the `go`, so a loop asked for next is taken', async () => {
+        const { session } = await start();
+        expect((await session.request('transport transport loop 0 4')).ok).toBe(false);
+        // Nothing is played in between, as when both come in one turn of the audio thread.
+        const made = session.edit(['node transport ctl.transport', 'layout node transport place x=0 y=0']);
+        const looped = made.then(() => session.request('transport transport loop 0 4'));
+        expect(await looped).toMatchObject({ ok: true });
+    });
+
+    it('goes silent without a click when the last speaker is taken away, and none comes with it when it is back', async () => {
+        const { engine, session } = await start();
+        const played = () => {
+            const { samples, channels } = engine.block(BLOCK)!;
+            return Array.from({ length: BLOCK }, (_, at) => (channels ? samples[at * channels]! : 0));
+        };
+        const sound = Array.from({ length: 100 }, played).flat();
+        const step = (of: number[]) => Math.max(...of.slice(1).map((s, at) => Math.abs(s - of[at]!)));
+        const plain = step(sound);
+        // Taken out where the wave is high.
+        while (Math.abs(sound.at(-1)!) < 0.1) sound.push(...played());
+        const { undo } = await session.edit(['del out']);
+        const gone = [sound.at(-1)!, ...Array.from({ length: 40 }, played).flat()];
+        expect(step(gone)).toBeLessThan(plain * 2);
+        expect(gone.slice(-BLOCK)).toEqual(Array(BLOCK).fill(0));
+        await session.edit(undo);
+        const back = played();
+        expect(Math.abs(back[0]!)).toBeLessThan(0.02);
+    });
+
     it('plays on as before until every line of an edit is in, and does not wait for good', async () => {
         const { engine, hub, session } = await start();
         for (const word of ['hold', 'unwire out.audio']) await session.request(word);

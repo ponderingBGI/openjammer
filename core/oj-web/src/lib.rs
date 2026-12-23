@@ -483,7 +483,10 @@ impl Session {
                 Ok(Vec::new())
             }
             ["go"] if !layout => {
+                // Now, and not at the next block: what is asked next, a play or
+                // a loop of a new transport, finds it running.
                 self.held = false;
+                self.settle();
                 Ok(Vec::new())
             }
             ["kinds"] if !layout => Ok(self.kinds_json()),

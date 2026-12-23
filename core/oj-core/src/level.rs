@@ -278,6 +278,14 @@ pub const SEAM_SECONDS: f32 = 0.01;
 /// mended. Below, it is the sound going on, or a step nobody hears in it.
 const TORN: f32 = 1.5;
 
+/// A sound louder than this counts as this loud at the seam: a patch that ran
+/// away towards infinity leaves nothing here that stays.
+const LOUDEST: f32 = 4.0;
+
+/// The same, against how rough it is as a rule: a cut in a saw is no larger
+/// than the saw's own edge, and still heard.
+const TORN_AS_A_RULE: f32 = 8.0;
+
 /// How many channels a seam mends. A card with more hears the others as they
 /// are.
 const SIDES: usize = 8;
@@ -304,8 +312,10 @@ pub struct Seam {
 struct Side {
     /// The last two samples given, the newest first.
     last: [f32; 2],
-    /// How far the sound lately strayed from going straight on.
+    /// How far the sound lately strayed from going straight on: at most, and
+    /// as a rule. A saw does so by far, but once in a wave.
     rough: f32,
+    rule: f32,
     /// The step that dies away, and how much of its time is left, from 1 to 0.
     step: f32,
     left: f32,
@@ -315,6 +325,11 @@ impl Seam {
     /// The next block comes from another engine.
     pub fn changed(&mut self) {
         self.changed = true;
+    }
+
+    /// How many channels the last block had.
+    pub fn wide(&self) -> usize {
+        self.had
     }
 
     /// Pass on a block, the frames of its `wide` channels side by side.
@@ -356,8 +371,9 @@ impl Side {
 
     /// Lay the step to `first`, the first sample of the new sound, over it.
     fn mend(&mut self, first: f32) {
+        let first = held(first);
         let torn = self.ahead() - (first + self.over());
-        if torn.abs() > self.rough * TORN + 1e-4 {
+        if torn.abs() > (self.rough * TORN).min(self.rule * TORN_AS_A_RULE) + 1e-4 {
             self.step = self.ahead() - first;
             self.left = 1.0;
         }
@@ -371,10 +387,19 @@ impl Side {
             self.left = (self.left - pace).max(0.0);
         }
         // Forgotten in about the time of a low note's wave.
-        self.rough = (self.rough * 0.998).max((out - self.ahead()).abs());
-        self.last = [out, self.last[0]];
+        let strayed = (held(out) - self.ahead()).abs();
+        self.rough = (self.rough * 0.998).max(strayed);
+        self.rule += (strayed - self.rule) * 0.002;
+        self.last = [held(out), self.last[0]];
         out
     }
+}
+
+fn held(sample: f32) -> f32 {
+    if sample.is_nan() {
+        return 0.0;
+    }
+    sample.clamp(-LOUDEST, LOUDEST)
 }
 
 /// One sample, held to full scale. What is not a finite number becomes
@@ -495,6 +520,38 @@ mod tests {
         let mut block = [0.0, 0.0, 0.9, 0.9, 0.0, 0.0];
         seam.pass(&mut block, 1, 48_000.0);
         assert_eq!(block, [0.0, 0.0, 0.9, 0.9, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_saw_that_is_pulled_out_goes_over_into_silence() {
+        for wave in [218, 436, 873] {
+            let saw = |at: usize| (at % wave) as f32 / wave as f32 - 0.5;
+            // Cut anywhere in its wave but at its own edge.
+            for cut in (wave / 8..wave).step_by(wave / 7) {
+                let before: alloc::vec::Vec<f32> = (0..wave * 12 + cut).map(saw).collect();
+                let heard = across(&before, &[0.0; 960], 1);
+                let last = before[before.len() - 1];
+                let first = heard[before.len()];
+                assert!((first - last).abs() < 0.1, "{wave} {cut}: {last} {first}");
+                assert_eq!(heard[before.len() + 481..], [0.0; 479]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_level_that_ran_away_leaves_nothing_behind() {
+        let loud = [f32::MAX, f32::MIN, f32::INFINITY, 1e30].repeat(16);
+        let mut seam = Seam::default();
+        seam.pass(&mut loud.clone(), 1, 48_000.0);
+        // Seconds later an edit is mended as ever.
+        for _ in 0..200 {
+            seam.pass(&mut [0.5; 128], 1, 48_000.0);
+        }
+        seam.changed();
+        let mut after = [0.0; 960];
+        seam.pass(&mut after, 1, 48_000.0);
+        assert!((after[0] - 0.5).abs() < 0.01, "{}", after[0]);
+        assert_eq!(after[481..], [0.0; 479]);
     }
 
     #[test]

@@ -19,7 +19,7 @@ import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, A
 import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
 import type { ChosenInSong } from '../../song/chosen';
-import { NAME_LINE } from './patchText';
+import { NAME_LINE, withoutRemark } from './patchText';
 import { CHOSEN_LINE, heldOf, planChosen, type ChosenOp, type Held } from './chosen';
 
 /** The keys of the drums, as `audio.drums` plays them (`core/kinds/audio.drums`). */
@@ -102,7 +102,7 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
         if (word === 'del' && song?.tracks.some((track) => songId(nameOf(track)) === id)) {
             ops.push({ op: 'del', track: id! });
         } else if (word === 'name') {
-            const name = NAME_LINE.exec(line.trim())?.[2] ?? '';
+            const name = NAME_LINE.exec(withoutRemark(line).trim())?.[2] ?? '';
             // A track the edit itself makes: called so once it is there, and a node of that id beside it too.
             if (name && newTracks.has(id!)) {
                 names.push({ op: 'name', track: id!, name });
@@ -285,8 +285,10 @@ export interface PlannedMusic {
     then?: { play: true; from?: number } | { play: false } | { record: string; countIn: 0 | 1 | 2 };
     /** The metronome switched on or off. */
     click?: boolean;
-    /** What the song moves now, by track: the lane to open under it, or null to close the one that is gone. */
-    lanes: Map<string, string | null>;
+    /** What the song moves now, by track: the lane to open under it. */
+    lanes: Map<string, string>;
+    /** The lanes that are gone: one that is open closes. */
+    gone: string[];
     /** The ids its tracks have, by the words the edit has for them. */
     tracks: Map<string, string>;
     /** What was done, for the agent. */
@@ -303,7 +305,7 @@ const isCalled = (track: ArrangementTrack, word: string) => songId(nameOf(track)
 /** The verbs for the music of an edit, or why it cannot be done. Nothing is changed here. */
 export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: Players, mint: (prefix: string) => string): PlannedMusic | { refused: string } {
     let now = song;
-    const plan: PlannedMusic = { verbs: [], lanes: new Map(), tracks: new Map(), said: [] };
+    const plan: PlannedMusic = { verbs: [], lanes: new Map(), gone: [], tracks: new Map(), said: [] };
     const put = (...verbs: Verb[]) => {
         now = applyVerbs(now, verbs).next;
         plan.verbs.push(...verbs);
@@ -445,10 +447,8 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         if (!holder) return `the song has no track yet, and one has to hold what moves ${ref}: add the track of what plays with it`;
         if (!points.length && !old.length) return `nothing on the timeline moves ${ref}`;
         put(...old.map(({ lane }): Verb => ({ kind: 'removeAutomationLane', laneId: lane.id! })));
-        if (!points.length) {
-            for (const { track } of old) plan.lanes.set(nameOf(track), null);
-            return null;
-        }
+        plan.gone.push(...old.map(({ lane }) => lane.id!));
+        if (!points.length) return null;
         const placed = points.map(({ bar, beat, value }) => ({ tick: Math.round(barToTick(tb, bar) + (beat - 1) * tb.ticksPerBeat), value })).sort((a, b) => a.tick - b.tick);
         const lane: AutomationLane = { id: mint('lane'), ref, param: 0, points: placed, ...(steps ? {} : { interp: 'Linear' as const }) };
         put({ kind: 'addAutomationLane', trackId: nameOf(holder), index: now.tracks.find((track) => nameOf(track) === nameOf(holder))!.automation?.length ?? 0, lane });

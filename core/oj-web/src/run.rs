@@ -225,6 +225,8 @@ pub struct Stage {
     card: Vec<f32>,
     /// Where the sound of the program before an edit goes over into the new one's.
     seam: oj_core::level::Seam,
+    /// How many frames the last block of sound had.
+    length: usize,
     /// The fader and the meter of each `audio.out` node.
     outlets: BTreeMap<String, oj_core::level::Outlet>,
     /// What the page's input took for the next block: for each frame one
@@ -903,6 +905,7 @@ impl Stage {
                 self.timeline.begin_block();
                 self.heard.clear();
                 self.heard.resize(frames * going.channels, 0.0);
+                self.length = frames;
             }
             self.at = Some((clock, frames, 0));
             return true;
@@ -1419,7 +1422,12 @@ impl Stage {
     pub fn card(&mut self) -> &[f32] {
         self.card.clear();
         self.card.extend_from_slice(&self.heard);
-        let wide = self.going.as_ref().map_or(1, |going| going.channels);
+        let mut wide = self.going.as_ref().map_or(1, |going| going.channels);
+        // A patch whose last output went is silent, but not from one sample to the next.
+        if wide == 0 {
+            wide = self.seam.wide();
+            self.card.resize(self.length * wide, 0.0);
+        }
         (self.seam).pass(&mut self.card, wide, self.sample_rate as f32);
         for sample in &mut self.card {
             *sample = oj_core::level::clip(*sample);

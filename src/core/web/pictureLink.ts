@@ -39,6 +39,10 @@ export class PictureLink implements Engine {
     private look = 2;
     /** Bytes only pictures are made of, for a worker that is on its way. */
     private kept: { hash: string; bytes: Uint8Array }[] = [];
+    /** An edit is half made (`hold`): the patch is not what plays, so the worker is given none before it is whole. */
+    private holds = false;
+    /** What waits for that. */
+    private later: (() => void) | null = null;
 
     constructor(engine: GuardedEngine, rate: number, start: () => void, told: (lines: string[]) => void) {
         this.engine = engine;
@@ -52,6 +56,12 @@ export class PictureLink implements Engine {
         if (!ELSE.test(text) && answer.endsWith('ok')) {
             this.look = 2;
             this.port?.postMessage({ say: text });
+            if (text === 'hold' || text === 'go') this.holds = text === 'hold';
+            const { later } = this;
+            if (later && !this.holds) {
+                this.later = null;
+                later();
+            }
         }
         return answer;
     }
@@ -74,6 +84,10 @@ export class PictureLink implements Engine {
 
     /** The worker is up, at the other end of `port`. */
     connect(port: Port): void {
+        if (this.holds) {
+            this.later = () => this.connect(port);
+            return;
+        }
         this.port = port;
         port.onmessage = (event) => this.hear(event.data);
         this.sync();
@@ -83,6 +97,7 @@ export class PictureLink implements Engine {
     /** The worker stopped, or did not start: the sound goes on, and the next edit asks for another. */
     ended(why: string): void {
         this.port = null;
+        this.later = null;
         this.asked = false;
         this.told([`failed the pictures stopped: ${why}`]);
     }
@@ -102,6 +117,10 @@ export class PictureLink implements Engine {
 
     /** The whole patch: at the start, and should the worker's ever be another. */
     private sync(): void {
+        if (this.holds) {
+            this.later = () => this.sync();
+            return;
+        }
         const { patch, own } = snapshotOf(this.engine);
         this.port?.postMessage({ patch, own, rate: this.rate });
         this.waits = false;

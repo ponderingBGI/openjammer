@@ -86,7 +86,7 @@ import {
 } from './projection';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
-import { isOpLine, isSmallEdit, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
+import { isOpLine, linesAhead, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, keepOnly, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
     dropLeadLines,
@@ -161,7 +161,7 @@ interface Item {
     started?: boolean;
     /** Called once the engine has answered the item. */
     after?: (ok: boolean) => void;
-    /** Send the lines at once, so they land between the same two blocks (`CoreSession.edit`): as said, or as `isSmallEdit` has it. */
+    /** Send the lines at once, so they land between the same two blocks (`CoreSession.edit`). */
     together?: boolean;
     /** The node a refusal of it is about, when its lines cannot say: a node inside a group, whose lines name its kind, not its holder. */
     node?: string;
@@ -768,7 +768,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     asked = item.each || item.history ? item.build() : tidied(item.build());
                     item.lines = asked;
                     if (item.each) return editEach(item, asked, item.each);
-                    if (asked.length) return session.edit(asked, (line, undo) => taken(item, line, undo), { together: item.together ?? isSmallEdit(asked) });
+                    if (asked.length) return session.edit(asked, (line, undo) => taken(item, line, undo), { together: item.together, ahead: linesAhead(asked) });
                     const nowhere = item.nowhere?.();
                     return nowhere ? { ok: false, undo: [], reasons: [nowhere] } : { ok: true, undo: [], reasons: [] };
                 });
