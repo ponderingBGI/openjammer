@@ -19,8 +19,8 @@ permissions:
   id-token: write # OIDC authentication with CodSpeed
 
 concurrency:
-  # Per-PR-head-SHA so a mid-build push can't drop this run (see ci.yml).
-  group: codspeed-${{ github.workflow }}-${{ github.event.pull_request.head.sha || github.ref }}
+  # One run per pull request (see ci.yml).
+  group: codspeed-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
