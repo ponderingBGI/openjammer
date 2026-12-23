@@ -82,5 +82,3 @@ export function buildHundredTracks(seed = HUNDRED_TRACKS_SEED): Arrangement {
         tracks,
     };
 }
-
-export default buildHundredTracks;

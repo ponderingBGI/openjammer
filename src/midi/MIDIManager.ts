@@ -4,14 +4,12 @@
  */
 
 import { parseMIDIMessage } from './MIDIMessageParser';
-import { getPresetRegistry } from './MIDIDevicePresets';
 import type {
-  MIDIDeviceInfo,
-  MIDIDevicePreset,
-  MIDIEventCallback,
-  MIDIDeviceCallback,
-  MIDIManagerConfig,
-  MIDISubscription,
+    MIDIDeviceInfo,
+    MIDIEventCallback,
+    MIDIDeviceCallback,
+    MIDIManagerConfig,
+    MIDISubscription,
 } from './types';
 
 class MIDIManager {
@@ -160,40 +158,6 @@ class MIDIManager {
       });
     });
     return devices;
-  }
-
-  /**
-   * Get a specific device by ID
-   */
-  getDeviceById(id: string): MIDIDeviceInfo | null {
-    if (!this.access) return null;
-
-    const input = this.access.inputs.get(id);
-    if (input) {
-      return this.midiInputToDeviceInfo(input);
-    }
-
-    const output = this.access.outputs.get(id);
-    if (output) {
-      return {
-        id: output.id,
-        name: output.name ?? 'Unknown Device',
-        manufacturer: output.manufacturer ?? 'Unknown',
-        state: output.state as 'connected' | 'disconnected',
-        type: 'output',
-        version: output.version ?? undefined,
-      };
-    }
-
-    return null;
-  }
-
-  /**
-   * Try to identify a device using preset registry
-   */
-  identifyDevice(device: MIDIDeviceInfo): MIDIDevicePreset | null {
-    const registry = getPresetRegistry();
-    return registry.matchDevice(device.name);
   }
 
   /**

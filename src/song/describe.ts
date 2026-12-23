@@ -5,7 +5,7 @@
 // names entities by their stable id + musical bar.beat (never raw ticks), so the
 // summary the agent reads and the verbs it emits speak the same coordinates. Pure.
 
-import { midiToNote } from '../music/note';
+import { noteLabel } from '../components/controls/noteNames';
 import { arrangementLengthTicks, formatBarBeat, timebase, type Timebase } from './time';
 import type { Arrangement, ArrangementNote, ArrangementTrack } from './types';
 import { addressableTrackParams } from './automation';
@@ -64,7 +64,7 @@ function describeTrack(arr: Arrangement, tb: Timebase, track: ArrangementTrack, 
     const clipWord = track.clips.length === 1 ? 'clip' : 'clips';
     const body = ext
         ? `${track.clips.length} ${clipWord}, ${ext.count} notes, ` +
-          `${midiToNote(ext.lo)}–${midiToNote(ext.hi)}, ` +
+          `${noteLabel(ext.lo)}–${noteLabel(ext.hi)}, ` +
           `bars ${formatBarBeat(tb, ext.first)}–${formatBarBeat(tb, ext.last)}`
         : `${track.clips.length} ${clipWord}, empty`;
     const clips = track.clips

@@ -148,14 +148,3 @@ export async function generateWaveformFromFileAsync(
     return null;
   }
 }
-
-/**
- * Terminate the worker (call on app shutdown)
- */
-export function terminateWaveformWorker(): void {
-  if (worker) {
-    worker.terminate();
-    worker = null;
-    pendingRequests.clear();
-  }
-}

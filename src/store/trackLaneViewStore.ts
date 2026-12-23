@@ -33,7 +33,6 @@ interface TrackLaneViewStore {
     setLaneHeight: (trackId: string, height: number) => void;
     setAllLaneHeights: (trackIds: readonly string[], height: number) => void;
     setHeaderWidth: (width: number) => void;
-    resetPitchRanges: () => void;
     togglePianoRoll: (trackId: string, clipId: string) => void;
     closePianoRoll: (trackId: string) => void;
     showAutomationLane: (trackId: string, laneId: string | null) => void;
@@ -65,7 +64,6 @@ export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
         return { laneHeights };
     }),
     setHeaderWidth: (headerWidth) => set({ headerWidth: Math.max(160, Math.min(320, headerWidth)) }),
-    resetPitchRanges: () => set({ pitchRanges: {} }),
     togglePianoRoll: (trackId, clipId) => set((state) => {
         const open = state.expandedPianoRolls[trackId] === clipId;
         const expandedPianoRolls = { ...state.expandedPianoRolls };

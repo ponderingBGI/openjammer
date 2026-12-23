@@ -245,5 +245,3 @@ export const BundlePortGroup = memo(function BundlePortGroup({
         </div>
     );
 });
-
-export default BundlePortGroup;

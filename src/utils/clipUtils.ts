@@ -91,37 +91,6 @@ export function createClipFromSample(
     };
 }
 
-/**
- * Create an AudioClip from an imported AudioBuffer
- *
- * This is used for audio imported directly (not from library or looper).
- */
-export function createClipFromBuffer(
-    buffer: AudioBuffer,
-    sampleId: string,
-    sampleName: string
-): AudioClip {
-    const now = Date.now();
-    const waveformPeaks = generateWaveformPeaks(buffer, 64);
-
-    return {
-        id: `clip-${now}-${Math.random().toString(36).substr(2, 9)}`,
-        sampleId,
-        sampleName,
-        startFrame: 0,
-        endFrame: -1,
-        durationSeconds: buffer.duration,
-        sampleRate: buffer.sampleRate,
-        waveformPeaks,
-        position: null,
-        width: 120,
-        height: 40,
-        sourceType: 'imported',
-        createdAt: now,
-        lastModifiedAt: now,
-    };
-}
-
 // ============================================================================
 // Audio Loading
 // ============================================================================
@@ -216,23 +185,6 @@ export async function loadClipAudio(
     return croppedBuffer;
 }
 
-/**
- * Get playback parameters for a clip (for use with AudioBufferSourceNode.start())
- *
- * Returns offset and duration in seconds for non-destructive playback.
- */
-export function getClipPlaybackParams(clip: AudioClip): { offset: number; duration: number } {
-    const startSeconds = clip.startFrame / clip.sampleRate;
-    const endSeconds = clip.endFrame === -1
-        ? clip.durationSeconds + startSeconds // Original duration
-        : clip.endFrame / clip.sampleRate;
-
-    return {
-        offset: startSeconds,
-        duration: endSeconds - startSeconds,
-    };
-}
-
 // ============================================================================
 // Waveform Processing
 // ============================================================================
@@ -268,110 +220,4 @@ export function downsampleWaveform(data: number[], targetPoints: number): number
     }
 
     return result;
-}
-
-/**
- * Generate waveform peaks from an AudioBuffer
- *
- * Analyzes the first channel and returns normalized peak values.
- */
-export function generateWaveformPeaks(buffer: AudioBuffer, numPoints: number): number[] {
-    const channelData = buffer.getChannelData(0);
-    const segmentSize = Math.floor(channelData.length / numPoints);
-    const peaks: number[] = [];
-
-    for (let i = 0; i < numPoints; i++) {
-        const start = i * segmentSize;
-        const end = Math.min(start + segmentSize, channelData.length);
-
-        let maxAbs = 0;
-        for (let j = start; j < end; j++) {
-            const abs = Math.abs(channelData[j]);
-            if (abs > maxAbs) maxAbs = abs;
-        }
-        peaks.push(maxAbs);
-    }
-
-    return peaks;
-}
-
-/**
- * Update waveform peaks for a cropped clip
- *
- * Recalculates waveform data based on the new crop region.
- */
-export function updateClipWaveformForCrop(
-    originalPeaks: number[],
-    startFrame: number,
-    endFrame: number,
-    totalFrames: number,
-    targetPoints: number
-): number[] {
-    // Calculate which portion of the original waveform is visible
-    const startRatio = startFrame / totalFrames;
-    const endRatio = endFrame === -1 ? 1 : endFrame / totalFrames;
-
-    const startIndex = Math.floor(startRatio * originalPeaks.length);
-    const endIndex = Math.ceil(endRatio * originalPeaks.length);
-
-    // Extract the visible portion
-    const visiblePeaks = originalPeaks.slice(startIndex, endIndex);
-
-    // Resample to target points
-    return downsampleWaveform(visiblePeaks, targetPoints);
-}
-
-// ============================================================================
-// Clip Dimensions
-// ============================================================================
-
-/**
- * Calculate clip width based on duration
- *
- * Clips get wider for longer audio (with min/max bounds).
- */
-export function calculateClipWidth(durationSeconds: number): number {
-    const minWidth = 80;
-    const maxWidth = 200;
-    const baseWidth = 120;
-
-    // Scale width: 1s = baseWidth, 10s = maxWidth
-    const scale = Math.log10(Math.max(durationSeconds, 0.1) + 1);
-    const width = baseWidth + (scale * 40);
-
-    return Math.min(Math.max(width, minWidth), maxWidth);
-}
-
-// ============================================================================
-// Validation
-// ============================================================================
-
-/**
- * Check if a clip references a valid item in the library
- */
-export function isClipValid(clip: AudioClip): boolean {
-    const store = useLibraryStore.getState();
-    return clip.sampleId in store.items;
-}
-
-/**
- * Validate and repair clip crop region
- *
- * Ensures startFrame < endFrame and both are within bounds.
- */
-export function validateCropRegion(
-    startFrame: number,
-    endFrame: number,
-    totalFrames: number
-): { startFrame: number; endFrame: number } {
-    let validStart = Math.max(0, Math.floor(startFrame));
-    let validEnd = endFrame === -1 ? -1 : Math.min(totalFrames, Math.floor(endFrame));
-
-    // Ensure start < end
-    if (validEnd !== -1 && validStart >= validEnd) {
-        validStart = 0;
-        validEnd = -1;
-    }
-
-    return { startFrame: validStart, endFrame: validEnd };
 }
