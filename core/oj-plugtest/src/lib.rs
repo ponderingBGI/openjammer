@@ -742,6 +742,16 @@ impl Main<'_> {
     }
 }
 
+impl Main<'_> {
+    /// The preset plugin's editor is a large one: 600 ms to make, and to
+    /// let go of.
+    fn take_long(&self) {
+        if self.shared.which == Which::Preset {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        }
+    }
+}
+
 impl PluginGuiImpl for Main<'_> {
     fn is_api_supported(&self, configuration: GuiConfiguration) -> bool {
         self.has_editor()
@@ -760,6 +770,7 @@ impl PluginGuiImpl for Main<'_> {
         if !self.is_api_supported(configuration) || self.editor.borrow().is_some() {
             return Err(PluginError::Message("cannot make this editor"));
         }
+        self.take_long();
         // A real window when a display can be reached; none, as a stub,
         // when not.
         let window = x11::Xlib::load()
@@ -780,6 +791,7 @@ impl PluginGuiImpl for Main<'_> {
     fn destroy(&self) {
         let editor = self.editor.take();
         if let Some(editor) = editor {
+            self.take_long();
             if let (Some(timer), Some(ext)) = (editor.timer, self.host.get_extension::<HostTimer>())
             {
                 let _ = ext.unregister_timer(&self.host, timer);

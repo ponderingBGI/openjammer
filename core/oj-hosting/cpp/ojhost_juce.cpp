@@ -647,9 +647,8 @@ void ojhost_queue_param (OjPlugin* plugin, uint32_t index, float value) {
     // block, through its lock-free queue, and to its editor later on the
     // message thread. An AU's JUCE sets at once with AudioUnitSetParameter,
     // under the instance's own lock (JUCE 8.0.4 `AUInstanceParameter::
-    // setValue`), which JUCE holds only around one such call; oj-plughost
-    // makes every call into a plugin under one mutex of its own, so its
-    // main thread never holds that lock while a block runs.
+    // setValue`), which JUCE holds only around one such call: an open
+    // editor that reads a value then can make this wait for that one read.
     params[(int) index]->setValue (value);
     if (plugin->gestures) plugin->gestures->heard ((int) index, value);
 }

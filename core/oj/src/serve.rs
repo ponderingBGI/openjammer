@@ -800,6 +800,9 @@ enum Wait {
     Live(u64),
     /// `addon ...`, answered once it is written down, or could not be.
     Addon(u64),
+    /// `editor-open <node>` (true) or `editor-close <node>`, answered once
+    /// the plugin that runs as this instance has done it, or could not.
+    Editor(u32, bool),
 }
 
 /// A `fetch` the fetching thread answers: for whom, which, and the bytes.
@@ -1281,6 +1284,8 @@ const TAKES_PATIENCE: Duration = Duration::from_secs(5);
 /// hold, and one that is about to change its rate does.
 const STATES_PATIENCE: Duration = Duration::from_secs(5);
 const RATE_STATES_PATIENCE: Duration = Duration::from_secs(2);
+/// How long a client waits for a plugin's editor to open or close.
+const EDITOR_PATIENCE: Duration = Duration::from_secs(30);
 
 /// Open the card `settings` name for a service that starts. With
 /// `lenient` (`--or-default`) it is started at once, before its ring is
@@ -2403,9 +2408,18 @@ impl Service {
                     self.unkept.changed(&edit.node, now);
                     continue;
                 }
+                Edited::Opened => {
+                    self.unkept.opened(&edit.node);
+                    self.editor_said(&edit.node, true, Ok(()));
+                    continue;
+                }
+                Edited::NotOpened(why) => {
+                    self.editor_said(&edit.node, true, Err(why));
+                    continue;
+                }
                 Edited::Closed => {
                     self.unkept.closed(&edit.node);
-                    self.tell_all(&format!("editor {} closed", edit.node));
+                    self.editor_said(&edit.node, false, Ok(()));
                     // A control held as the editor closed is let go of.
                     for ((node, _), e) in self.editing.iter_mut() {
                         if *node == edit.node {
@@ -2628,6 +2642,73 @@ impl Service {
                 }
             };
             self.tell_all(&format!("edited {node} {undo}"));
+        }
+    }
+
+    /// Ask for a plugin's editor to open or close: `client` is answered by
+    /// [`Service::editor_said`].
+    fn ask_editor(&mut self, client: u64, node: &str, open: bool) -> Result<(), String> {
+        let instance = self.player.sandbox.plugins.ask_editor(node, open)?;
+        if let Some(found) = self.clients.get_mut(&client) {
+            found.waiting.push_back(Waiting {
+                what: Wait::Editor(instance, open),
+                wanted: None,
+                since: Instant::now(),
+                answer: None,
+                held: Vec::new(),
+            });
+        }
+        Ok(())
+    }
+
+    /// A plugin's editor opened or closed, or did not open: every client
+    /// hears of a change, and the one that asked for it is answered.
+    fn editor_said(&mut self, node: &str, open: bool, came: Result<(), String>) {
+        let instance = self.player.sandbox.plugins.instance(node);
+        let asked = instance.map(|instance| Wait::Editor(instance, open));
+        // Two may have asked: the plugin answers the first one first.
+        let client = (self.clients.iter())
+            .flat_map(|(client, c)| c.waiting.iter().map(move |w| (*client, w)))
+            .filter(|(_, w)| w.answer.is_none() && Some(w.what) == asked)
+            .min_by_key(|(_, w)| w.since)
+            .map(|(client, _)| client);
+        let lines = match came {
+            Ok(()) => {
+                let line = format!("editor {node} {}", if open { "open" } else { "closed" });
+                self.tell_all_but(client, &Message::one(line.clone()));
+                vec![line, "ok".to_string()]
+            }
+            Err(why) => refusal(vec![why]),
+        };
+        if let Some(client) = client {
+            self.answer_wait(client, |w| Some(*w) == asked, lines);
+        }
+    }
+
+    /// Answer whoever waits for the editor of a plugin that has ended, or
+    /// that has not done it in [`EDITOR_PATIENCE`]: the plugin itself is left
+    /// alone, since it may well play on.
+    fn give_up_editors(&mut self) {
+        let plugins = &self.player.sandbox.plugins;
+        let mut late = Vec::new();
+        for (client, c) in &self.clients {
+            for wait in c.waiting.iter().filter(|w| w.answer.is_none()) {
+                let Wait::Editor(instance, _) = wait.what else {
+                    continue;
+                };
+                if !plugins.runs(instance) {
+                    late.push((*client, wait.what, "its plugin has ended".to_string()));
+                } else if wait.since.elapsed() > EDITOR_PATIENCE {
+                    let why = format!(
+                        "the plugin has not done it in {} seconds",
+                        EDITOR_PATIENCE.as_secs()
+                    );
+                    late.push((*client, wait.what, why));
+                }
+            }
+        }
+        for (client, what, why) in late {
+            self.answer_wait(client, |w| *w == what, refusal(vec![why]));
         }
     }
 
@@ -3323,6 +3404,7 @@ impl Service {
                 self.tell_all(&line);
             }
             self.take_edits();
+            self.give_up_editors();
             self.keep_states();
             // What the transports did: a change of motion or place at once,
             // one of tempo alone as often as a watched value.
@@ -4650,6 +4732,9 @@ impl Service {
                     format!("why what the press came to is not said here: {why}"),
                     "refused".to_string(),
                 ],
+                Wait::Editor(..) => refusal(vec![format!(
+                    "whether the editor opened or closed is not said here: {why}"
+                )]),
                 Wait::Live(_) | Wait::Addon(_) => vec![
                     format!("why whether it was written down is not said here: {why}"),
                     "refused".to_string(),
@@ -6197,22 +6282,13 @@ impl Service {
                 .map(|()| Vec::new())
                 .map_err(|e| vec![e]),
             ["save", node] => self.save_plugin(node),
-            ["editor-open", node] => match self.player.sandbox.plugins.editor_open(node) {
-                Ok(()) => {
-                    self.unkept.opened(node);
-                    self.tell_all(&format!("editor {node} open"));
-                    Ok(Vec::new())
+            [ask @ ("editor-open" | "editor-close"), node] => {
+                match self.ask_editor(client, node, *ask == "editor-open") {
+                    // Answered once the plugin has done it.
+                    Ok(()) => return,
+                    Err(e) => Err(vec![e]),
                 }
-                Err(e) => Err(vec![e]),
-            },
-            ["editor-close", node] => match self.player.sandbox.plugins.editor_close(node) {
-                Ok(()) => {
-                    self.unkept.closed(node);
-                    self.tell_all(&format!("editor {node} closed"));
-                    Ok(Vec::new())
-                }
-                Err(e) => Err(vec![e]),
-            },
+            }
             ["here", ..] => {
                 let rest = line.trim_start().strip_prefix("here").unwrap_or("");
                 self.here(client, rest.trim(), at)

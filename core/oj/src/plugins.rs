@@ -1727,7 +1727,11 @@ pub enum Edited {
     Value(Param, f64),
     /// The person let go.
     End(Param),
-    /// The person closed the editor's window.
+    /// The editor's window is open, as asked for.
+    Opened,
+    /// The editor did not open, and why.
+    NotOpened(String),
+    /// The editor's window is closed: the person closed it, or a client did.
     Closed,
     /// The plugin said its state changed, beyond its parameters: a preset, a
     /// sample.
@@ -2135,42 +2139,30 @@ impl Hosts {
         Ok(())
     }
 
-    /// Open a running node's plugin editor, in a window of its own.
-    pub fn editor_open(&mut self, node: &str) -> Result<(), String> {
-        let (process, instance) = self.running(node)?;
-        let title = format!("{node} - {}", self.nodes[node].plugin.title());
-        let said = format!(
-            "editor-open\t{instance}\t{}\n",
-            title.replace(['\t', '\n'], " ")
-        );
-        let process = self.processes.get_mut(&process).ok_or("no host")?;
-        match process.ask(said.as_bytes(), OPEN_PATIENCE)? {
-            Answer::Line(f) if f.first().map(String::as_str) == Some("ok") => {
-                if let Some(n) = self.nodes.get_mut(node) {
-                    n.editor = true;
-                }
-                Ok(())
+    /// Ask for a running node's plugin editor to open, in a window of its
+    /// own, or to close, and go on: a large editor takes half a second to
+    /// open, and the sound cannot wait for it. What came of it is said by
+    /// [`Hosts::take_edits`]. Returns the instance asked.
+    pub fn ask_editor(&mut self, node: &str, open: bool) -> Result<u32, String> {
+        let (file, instance) = self.running(node)?;
+        let said = match open {
+            true => {
+                let title = format!("{node} - {}", self.nodes[node].plugin.title());
+                format!(
+                    "editor-open\t{instance}\t{}\n",
+                    title.replace(['\t', '\n'], " ")
+                )
             }
-            Answer::Line(f) => Err(format!(
-                "node '{node}': {}",
-                f.get(2).cloned().unwrap_or_default()
-            )),
-            Answer::Bytes(..) => Err("the plugin host said something it should not".to_string()),
-        }
+            false => format!("editor-close\t{instance}\n"),
+        };
+        let process = self.processes.get_mut(&file).ok_or("no host")?;
+        process.say(said.as_bytes())?;
+        Ok(instance)
     }
 
-    /// Close a node's plugin editor.
-    pub fn editor_close(&mut self, node: &str) -> Result<(), String> {
-        let (process, instance) = self.running(node)?;
-        let process = self.processes.get_mut(&process).ok_or("no host")?;
-        process.ask(
-            format!("editor-close\t{instance}\n").as_bytes(),
-            OPEN_PATIENCE,
-        )?;
-        if let Some(n) = self.nodes.get_mut(node) {
-            n.editor = false;
-        }
-        Ok(())
+    /// Whether a plugin still runs as this instance.
+    pub fn runs(&self, instance: u32) -> bool {
+        (self.nodes.values()).any(|n| n.instance == instance && n.status == Status::Running)
     }
 
     /// The plugin file and instance of a node that is running.
@@ -2246,6 +2238,13 @@ impl Hosts {
                         Some((param, _)) => Edited::End(param),
                         None => continue,
                     },
+                    ["editor", _, "open"] => {
+                        n.editor = true;
+                        Edited::Opened
+                    }
+                    ["editor", _, "failed", why] => {
+                        Edited::NotOpened(format!("node '{node}': {why}"))
+                    }
                     ["editor", _, "closed"] => {
                         n.editor = false;
                         Edited::Closed

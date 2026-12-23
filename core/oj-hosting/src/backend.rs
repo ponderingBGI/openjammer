@@ -48,9 +48,70 @@ pub fn take_latency_rescan_request() -> bool {
 /// period in milliseconds).
 pub type MainThreadWaits = (Vec<(i32, u32)>, Vec<(u32, u32)>);
 
-/// Gives a plugin's state as it is now ([`HostedBackend::state_giver`]). Made,
-/// called and dropped on the main thread, which is why it is not `Send`.
-pub type StateGiver = Box<dyn Fn() -> Vec<u8>>;
+/// The half of a plugin that belongs to the main thread: its editor, its
+/// timers, its state ([`HostedBackend::main_side`]). It is used while another
+/// thread runs blocks through the backend, so nothing done here, however
+/// long the plugin takes, holds up its sound. Made, used and dropped on the
+/// main thread, which is why it is not `Send`.
+pub trait MainSide {
+    /// Open the plugin's own editor in a floating window of its own, titled
+    /// `title`, and show it; an editor that is open already is shown again,
+    /// to bring it forward.
+    fn editor_open(&self, _title: &str) -> Result<(), String> {
+        Err("this plugin has no editor that this host can show".to_string())
+    }
+
+    /// Close the editor, if it is open.
+    fn editor_close(&self) {}
+
+    /// Whether the person closed the editor's window since this was last
+    /// asked. What is left of it is closed.
+    fn editor_was_closed(&self) -> bool {
+        false
+    }
+
+    /// The file descriptors the plugin asked to be told about (with what to
+    /// wait for: 1 read, 2 write, 4 error) and the timers it asked for (an id
+    /// and a period in milliseconds), for a host's main loop to wait on.
+    fn waits(&self) -> MainThreadWaits {
+        (Vec::new(), Vec::new())
+    }
+
+    /// Tell the plugin that a descriptor it asked about is ready.
+    fn on_fd(&self, _fd: i32, _flags: u32) {}
+
+    /// Tell the plugin that one of its timers is due.
+    fn on_timer(&self, _id: u32) {}
+
+    /// Do what the plugin asked to have done on the main thread. Whether it
+    /// also asked for [`HostedBackend::flush_params`].
+    fn idle(&self) -> bool {
+        false
+    }
+
+    /// The plugin's state, as [`HostedBackend::save_state`].
+    fn save_state(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    /// Whether the plugin said since this was last asked that its state
+    /// changed in a way its parameters' events do not tell: a preset, a
+    /// sample. What follows a state it was given does not count.
+    fn take_state_changed(&self) -> bool {
+        false
+    }
+
+    /// The parameters whose values the plugin set itself and only said that
+    /// they changed, with no event for each: their ids and values now.
+    fn take_changed_values(&self) -> Vec<(u32, f64)> {
+        Vec::new()
+    }
+}
+
+/// The main side of a backend that has nothing for the main thread to do.
+struct NoMainSide;
+
+impl MainSide for NoMainSide {}
 
 /// The live, backend-specific half of a hosted plugin. A [`crate::HostedPlugin`]
 /// owns one and forwards its calls to it. `process` is on the audio thread and MUST NOT allocate or lock — backends
@@ -156,40 +217,15 @@ pub trait HostedBackend: Send {
     /// many as `into` has room for; the rest wait for the next call.
     fn drain_param_gestures(&mut self, _into: &mut Vec<ParamGesture>) {}
 
-    /// Open the plugin's own editor in a floating window of its own, titled
-    /// `title`, and show it; an editor that is open already is shown again,
-    /// to bring it forward. `[main-thread]`.
-    fn editor_open(&mut self, _title: &str) -> Result<(), String> {
-        Err("this plugin has no editor that this host can show".to_string())
+    /// The plugin's main-thread half.
+    fn main_side(&self) -> Box<dyn MainSide> {
+        Box::new(NoMainSide)
     }
 
-    /// Close the editor, if it is open. `[main-thread]`.
-    fn editor_close(&mut self) {}
-
-    /// Whether the person closed the editor's window since this was last
-    /// asked. The host closes what is left of it. `[main-thread]`.
-    fn editor_was_closed(&mut self) -> bool {
-        false
-    }
-
-    /// The file descriptors the plugin asked to be told about (with what to
-    /// wait for: 1 read, 2 write, 4 error) and the timers it asked for (an id
-    /// and a period in milliseconds), for a host's main loop to wait on.
-    fn main_thread_waits(&self) -> MainThreadWaits {
-        (Vec::new(), Vec::new())
-    }
-
-    /// Tell the plugin that a descriptor it asked about is ready.
-    /// `[main-thread]`.
-    fn on_fd(&mut self, _fd: i32, _flags: u32) {}
-
-    /// Tell the plugin that one of its timers is due. `[main-thread]`.
-    fn on_timer(&mut self, _id: u32) {}
-
-    /// Do what the plugin asked to have done on the main thread: its
-    /// callback, and a flush of its parameters while it is not processing.
-    /// `[main-thread]`.
-    fn main_thread_idle(&mut self) {}
+    /// Hand the plugin the parameter values that wait for it, which it asked
+    /// for ([`MainSide::idle`]) while no blocks run. Does nothing while they
+    /// do: the next block hands them over.
+    fn flush_params(&mut self) {}
 
     /// OFF-RT: consume a coalesced params/ports descriptor refresh request.
     fn take_descriptor_rescan_request(&self) -> bool {
@@ -202,29 +238,6 @@ pub trait HostedBackend: Send {
     /// Default empty (a backend with no state surface). MAY allocate; never on the
     /// audio thread.
     fn save_state(&self) -> Vec<u8> {
-        Vec::new()
-    }
-
-    /// A way to ask for the state, as [`HostedBackend::save_state`] does,
-    /// that needs no hold of this backend: the main thread may ask while
-    /// another thread runs blocks, so a plugin that is slow to say its state
-    /// holds up no sound. `None` when the backend has no such way.
-    fn state_giver(&self) -> Option<StateGiver> {
-        None
-    }
-
-    /// Whether the plugin said since this was last asked that its state
-    /// changed in a way its parameters' events do not tell: a preset, a
-    /// sample. What follows a state it was given does not count.
-    /// `[main-thread]`.
-    fn take_state_changed(&mut self) -> bool {
-        false
-    }
-
-    /// The parameters whose values the plugin set itself and only said that
-    /// they changed, with no event for each: their ids and values now.
-    /// `[main-thread]`.
-    fn take_changed_values(&mut self) -> Vec<(u32, f64)> {
         Vec::new()
     }
 

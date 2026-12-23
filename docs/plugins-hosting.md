@@ -21,7 +21,7 @@ A page in a browser hosts no plugins.
 - **Its latency is made up for**, so the mix stays in time.
 - On Linux 6.2 or newer the host process is also confined: it reads only the system and the plugin's own folder and opens no network connection.
 
-Editors open in a window of their own.
+Editors open in a window of their own, and the sound plays on while they do.
 
 ## The plugins tested every night
 

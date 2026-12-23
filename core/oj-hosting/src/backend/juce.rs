@@ -21,7 +21,7 @@ use std::path::Path;
 use std::ptr;
 use std::sync::Arc;
 
-use super::{EditorBackend, HostedBackend, HostedEvent, ParamGesture, StateGiver};
+use super::{EditorBackend, HostedBackend, HostedEvent, MainSide, ParamGesture};
 use crate::descriptor::{
     juce_features, juce_uid, HostedAudioPort, HostedParam, PluginDescriptor, PluginFormat,
     PortCounts,
@@ -431,12 +431,12 @@ impl Drop for JuceEditor {
     }
 }
 
-/// A loaded plugin, unloaded once the backend and each [`StateGiver`] it
+/// A loaded plugin, unloaded once the backend and each [`MainSide`] it
 /// handed out are gone. Used and dropped on the message thread.
 struct Loaded(*mut OjPlugin);
 
 impl Loaded {
-    fn save_state(&self) -> Vec<u8> {
+    fn state(&self) -> Vec<u8> {
         let mut len: usize = 0;
         // SAFETY: a live plugin and a length slot; the buffer is freed below.
         // It reads nothing that a block writes on our side, and JUCE has the
@@ -450,6 +450,31 @@ impl Loaded {
         // SAFETY: freed once, by the allocator that made it.
         unsafe { ojhost_free_state(data, len) };
         bytes
+    }
+}
+
+impl MainSide for Arc<Loaded> {
+    fn editor_open(&self, title: &str) -> Result<(), String> {
+        editor_open(self.0, title)
+    }
+
+    fn editor_close(&self) {
+        // SAFETY: a live plugin.
+        unsafe { ojhost_editor_close(self.0) };
+    }
+
+    fn editor_was_closed(&self) -> bool {
+        // SAFETY: a live plugin.
+        unsafe { ojhost_editor_was_closed(self.0) != 0 }
+    }
+
+    fn save_state(&self) -> Vec<u8> {
+        self.state()
+    }
+
+    fn take_state_changed(&self) -> bool {
+        // SAFETY: a live plugin.
+        unsafe { ojhost_take_state_changed(self.0) != 0 }
     }
 }
 
@@ -678,32 +703,12 @@ impl HostedBackend for JuceBackend {
         self.take(into, room);
     }
 
-    fn editor_open(&mut self, title: &str) -> Result<(), String> {
-        editor_open(self.plugin, title)
-    }
-
-    fn editor_close(&mut self) {
-        // SAFETY: a live plugin.
-        unsafe { ojhost_editor_close(self.plugin) };
-    }
-
-    fn editor_was_closed(&mut self) -> bool {
-        // SAFETY: a live plugin.
-        unsafe { ojhost_editor_was_closed(self.plugin) != 0 }
-    }
-
     fn save_state(&self) -> Vec<u8> {
-        self.loaded.save_state()
+        self.loaded.state()
     }
 
-    fn state_giver(&self) -> Option<StateGiver> {
-        let loaded = Arc::clone(&self.loaded);
-        Some(Box::new(move || loaded.save_state()))
-    }
-
-    fn take_state_changed(&mut self) -> bool {
-        // SAFETY: a live plugin.
-        unsafe { ojhost_take_state_changed(self.plugin) != 0 }
+    fn main_side(&self) -> Box<dyn MainSide> {
+        Box::new(Arc::clone(&self.loaded))
     }
 
     fn restore_state(&mut self, blob: &[u8]) {

@@ -1906,9 +1906,10 @@ fn a_preset_picked_in_a_plugin_is_kept_by_itself_and_costs_no_block() {
     let s = Scratch::new("preset");
     s.scan();
     let patch = preset_patch(&s);
-    // The plugin takes 600 ms to say its 8 MB of state. A block that waited
-    // for it would be late after 200 ms, and an engine that did would leave
-    // the card without sound after 300.
+    // The plugin takes 600 ms to say its 8 MB of state, and as long to open
+    // its editor and to close it. A block that waited for it would be late
+    // after 200 ms, and an engine that did would leave the card without sound
+    // after 300.
     let mut served = Serving::start_with(
         &s,
         &patch,
@@ -1925,8 +1926,17 @@ fn a_preset_picked_in_a_plugin_is_kept_by_itself_and_costs_no_block() {
         (count(&audio, "underruns"), late.unwrap_or(0))
     };
     let before = sound();
-    let said = served.tell(&["editor-open", "p"]);
-    assert!(said.trim_end().ends_with("ok"), "{said}");
+    // Whoever asks for the editor is answered once it is open; the engine
+    // hears everyone else meanwhile.
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| served.tell(&["editor-open", "p"]));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(served.tell(&["plugins"]).contains("editor=closed"));
+        assert!(!asked.is_finished());
+        let said = asked.join().unwrap();
+        assert!(said.trim_end().ends_with("ok"), "{said}");
+    });
+    assert!(served.tell(&["plugins"]).contains("editor=open"));
     let heard = listener.until("op set p.state blob:", Duration::from_secs(20));
     // The value it moved is set too: the patch's values go over a state.
     assert!(
@@ -1936,6 +1946,9 @@ fn a_preset_picked_in_a_plugin_is_kept_by_itself_and_costs_no_block() {
     // Kept once, and not given back: nothing changes any more.
     let after = listener.during(Duration::from_millis(2500));
     assert!(after.iter().all(|l| !l.starts_with("op ")), "{after:#?}");
+    let said = served.tell(&["editor-close", "p"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    assert!(served.tell(&["plugins"]).contains("editor=closed"));
     assert_eq!(sound(), before, "underruns, late blocks");
     let text = std::fs::read_to_string(&patch).unwrap();
     let state = named_state(&patch, &text);
