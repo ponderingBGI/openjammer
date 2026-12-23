@@ -134,6 +134,9 @@ interface CoreTransportView {
     alone: boolean;
 }
 
+/** How many times a transport the engine does not know yet is asked for again. */
+const ASKED_AGAIN = 20;
+
 const EMPTY: CoreTransportView = { node: null, status: null, asked: null, alone: false };
 
 /** The last play or pause this page asked for, and the last of them the engine answered. */
@@ -155,13 +158,18 @@ export function attachCoreTransport(session: CoreSession): () => void {
     let alive = true;
     /** Status lines heard for the pill's transport: a read answered after one is older than it. */
     let heard = 0;
-    const read = async (node: string) => {
-        if (session.status !== 'live') return;
+    const read = async (node: string, tries = ASKED_AGAIN) => {
+        if (!alive || session.status !== 'live') return;
         const before = heard;
         const answer = await session.transport('', node);
         // The session tells its own answer's line as news too, and that
         // or any newer line has set the status already.
-        if (!alive || !answer.ok || heard !== before || useCoreTransport.getState().node !== node) return;
+        if (!alive || heard !== before || useCoreTransport.getState().node !== node) return;
+        // A transport just made is not known before the patch it is in plays, a moment later.
+        if (!answer.ok) {
+            if (tries > 0) setTimeout(() => void read(node, tries - 1), 100);
+            return;
+        }
         const line = answer.lines.find((l) => l.head === 'transport');
         const status = line ? parseTransportLine(line.rest) : null;
         if (status?.node === node) useCoreTransport.setState({ status });

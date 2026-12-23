@@ -911,9 +911,10 @@ function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], {
     const inColumn = Math.floor(COLUMN / (height + STACKED));
     const rows = Math.min(inColumn, placeless.length);
     const block = { width: width + apart * (Math.ceil(placeless.length / inColumn) - 1), height: rows * (height + STACKED) - STACKED };
-    // Right under the row the speaker stands in, or the nearest free place from there.
-    const row = [speaker, ...stand].filter((card) => card.y < speaker.y + speaker.height && speaker.y <= card.y + card.height);
-    const at = freePlace({ x: x + width - block.width, y: Math.max(...row.map((card) => card.y + card.height)) + BELOW }, block, stand);
+    // Right under the row the speaker stands in, or the nearest free place from there. The first cards of all begin that row.
+    const row = stand.filter((card) => card.y < speaker.y + speaker.height && speaker.y <= card.y + card.height);
+    const y = row.length ? Math.max(...row.map((card) => card.y + card.height)) + BELOW : speaker.y;
+    const at = freePlace({ x: x + width - block.width, y }, block, stand);
     return placeless.map((node, index) => {
         const column = Math.floor(index / inColumn);
         return `layout node ${node} place x=${Math.round(at.x + block.width - width - apart * column)} y=${Math.round(at.y + (index % inColumn) * (height + STACKED))}`;
@@ -1338,13 +1339,12 @@ export function attachCoreSong(session: CoreSession): () => void {
         if (returning.length) patchEdit(() => {
             const kept = wasThere.get(returning[0]!);
             for (const id of returning) wasThere.delete(id);
-            return kept && kept.with.length === returning.length && kept.with.every((id) => returning.includes(id)) && fits(session.patch, kept.lines) ? kept.lines : [];
-        }, (back) => {
-            // The transport that came back with them went at another tempo, when the same step had changed that.
-            const node = transportNode();
-            if (!node || !back.includes(`del ${node}`)) return;
-            void session.transport(`tempo ${formatNumber(arr.tempoBpm)}`, node);
-            void session.transport(`meter ${(arr.timeSignature ?? [4, 4]).join('/')}`, node);
+            if (!kept || kept.with.length !== returning.length || !kept.with.every((id) => returning.includes(id)) || !fits(session.patch, kept.lines)) return [];
+            // The transport that comes back with them went at another tempo, when the same step had changed that.
+            const { tempoBpm, timeSignature } = store.getState().arrangement ?? arr;
+            const [perBar, unit] = timeSignature ?? [4, 4];
+            const transport = kept.lines.find((line) => line.startsWith('node ') && line.split(' ')[2] === TRANSPORT_KIND)?.split(' ')[1];
+            return transport ? [...kept.lines, `set ${transport}.bpm ${formatNumber(tempoBpm)}`, `set ${transport}.per_bar ${int(perBar)}`, `set ${transport}.unit ${int(unit)}`] : kept.lines;
         });
         const askedBefore = new Set(asked);
         const made = trackPatchLines(arr, session.patch, askedBefore, names, session.kinds);
@@ -1796,8 +1796,8 @@ export function attachCoreSong(session: CoreSession): () => void {
         }),
         session.on('op', (op, _line, echoOfEdit) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') positionDue = true;
-            // The next transport was told no loop yet.
-            if (op.op === 'del' && !transportNode()) loopSent = null;
+            // The next transport was told nothing yet, and said nothing.
+            if (op.op === 'del' && !transportNode()) loopSent = tempoSent = meterSent = status = null;
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') wiringDue = true;
             patchOps.op(echoOfEdit);
         }),

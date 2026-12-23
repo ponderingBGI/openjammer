@@ -67,6 +67,15 @@ the sound is, all from the same place, so a set of stems lies as it was mixed. E
 long as the sound at the tempo there, and a drop is one step of undo. On an empty timeline it
 begins the song, and a file that is no sound goes to the canvas as its card.
 
+**A MIDI file into the song** (`src/song/midiFile.ts`, `src/song/dropNotes.ts`). It is held and let
+go like a sound. Each part becomes a track of its own, called as the file calls it, with an
+instrument made for it on the canvas: the voice nearest to the sound the file asks for, and the
+drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
+that instrument. The file's tempo and meter are taken by a song that has no clips yet; any other
+song keeps its own. All of it is one step of undo, and the instruments made for it go and come
+back with their tracks, unless a keyboard plays them by then (`instrumentLines`, `takenOutLines`
+in `src/core/coreSong.ts`).
+
 **A track of sound has a card** on the canvas (`src/components/Nodes/TrackFace.tsx`): its clips as
 one wave on the track's colour, with the playhead; a press or a drag on the wave moves the song
 there. It stands under the instrument, cabled through the track's mix into the speaker that is

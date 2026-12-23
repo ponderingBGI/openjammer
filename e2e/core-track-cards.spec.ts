@@ -17,6 +17,29 @@ const lanes = (page: Page) => page.locator('.arrangement-lane');
 /** What the engine has cabled, but for the time, in an order of its own. */
 const cabled = (page: Page) => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.wires].map(([to, from]) => `${from} -> ${to}`).sort());
 
+/** Let a MIDI file go there: eight notes on a bass, and eight on the drums, at 90 beats a minute. */
+async function dropMidi(page: Page): Promise<void> {
+    await page.evaluate(() => {
+        const long = (value: number) => [value >>> 24, (value >> 16) & 255, (value >> 8) & 255, value & 255];
+        const track = (...events: number[][]) => {
+            const bytes = [...events.flat(), 0, 0xff, 0x2f, 0];
+            return [0x4d, 0x54, 0x72, 0x6b, ...long(bytes.length), ...bytes];
+        };
+        const eight = (channel: number, pitch: number) => Array.from({ length: 8 }, () => [[0, 0x90 | channel, pitch, 110], [96, 0x80 | channel, pitch, 0]]).flat();
+        const file = new Uint8Array([
+            0x4d, 0x54, 0x68, 0x64, ...long(6), 0, 1, 0, 3, 0, 96,
+            ...track([0, 0xff, 0x51, 3, 0x0a, 0x2c, 0x2b]), ...track([0, 0xc0, 33], ...eight(0, 40)), ...track(...eight(9, 38)),
+        ]);
+        const lane = document.querySelector('.arrangement-lane')!;
+        const box = lane.getBoundingClientRect();
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File([file], 'Groove.mid', { type: 'audio/midi' }));
+        for (const type of ['dragenter', 'dragover', 'drop']) {
+            lane.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: box.left + 2, clientY: box.top + 20 }));
+        }
+    });
+}
+
 /** Let sounds go over the first lane of the timeline, as files from the desktop. */
 async function dropSounds(page: Page, names: string[]): Promise<void> {
     await page.evaluate((names) => {
@@ -95,4 +118,31 @@ test('taken off the canvas a sound leaves the song too, and undo brings it back 
     await expect(card(page, 'Drums')).toBeVisible();
     await expect(lanes(page)).toHaveCount(3);
     await expect.poll(() => cabled(page)).toEqual(before);
+});
+
+test('the parts of a MIDI file come with their instruments, are heard, and go and come back as one step', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    const before = await cabled(page);
+    await dropMidi(page);
+    const instrument = (id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
+    await expect(instrument('bass')).toBeVisible();
+    await expect(instrument('drums')).toBeVisible();
+    await expect(page.locator('.arrangement-track__name')).toHaveText(['Bass', 'Drums']);
+    const tempo = () => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('transport')?.sets.get('bpm'));
+    expect(Number(await tempo())).toBeCloseTo(90, 1);
+    const made = await cabled(page);
+
+    // Each lane is as loud as its own part, though they share the speaker.
+    await page.keyboard.press('Space');
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+    const levels = page.locator('.arrangement-track__level');
+    for (const lane of [0, 1]) await expect.poll(() => levels.nth(lane).evaluate((strip) => strip.getBoundingClientRect().height)).toBeGreaterThan(1);
+    await page.keyboard.press('Space');
+
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => cabled(page)).toEqual(before);
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(3);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect.poll(() => cabled(page)).toEqual(made);
+    await expect.poll(async () => Number(await tempo())).toBeCloseTo(90, 1);
 });
