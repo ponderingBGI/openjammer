@@ -1,0 +1,37 @@
+# How `cargo nextest run` runs the tests: one per processor core, each in a
+# process of its own.
+
+[test-groups]
+alone = { max-threads = 1 }
+
+# These load the computer or count underruns: nothing else runs meanwhile.
+# They call `quiet::alone()` (`oj/tests/quiet/mod.rs`), which fails for a test
+# that is not in this list.
+[[profile.default.overrides]]
+filter = '''
+binary(notes) & (
+    test(=a_burst_of_a_thousand_notes_is_all_taken_without_an_underrun)
+    | test(=a_device_pulled_out_with_a_key_down_lets_it_go)
+    | test(=a_device_pulled_out_with_its_pedal_down_lifts_it)
+    | test(=a_flood_of_requests_does_not_starve_the_sound)
+    | test(=a_key_up_reaches_the_node_its_key_down_did_when_what_it_hears_changed)
+    | test(=a_page_that_does_not_read_is_let_go_and_so_are_its_keys)
+    | test(=a_release_of_more_keys_than_a_block_holds_lets_every_one_go)
+    | test(=a_voice_is_one_key_on_one_channel_and_a_stolen_one_starts_quiet)
+)
+| binary(render) & (
+    test(=a_served_patch_plays_on_while_a_large_render_is_fetched)
+    | test(=a_served_patch_plays_on_while_a_large_sound_is_read_for_the_song)
+    | test(=a_served_patch_plays_on_while_it_renders)
+    | test(=the_fetches_of_a_client_that_left_are_not_read)
+)
+| binary(sound) & (
+    test(=a_played_patch_is_heard_as_it_renders_in_time_and_stops_when_told)
+    | test(=a_served_patch_hears_its_input_in_time_and_passes_every_sample)
+    | test(=a_served_patch_slow_to_start_loses_nothing_of_its_input)
+    | test(=an_edit_while_playing_leaves_no_gap_in_the_sound)
+    | test(=an_engine_that_is_too_slow_plays_silence_and_says_so_once_a_second)
+)
+'''
+test-group = "alone"
+threads-required = "num-test-threads"
