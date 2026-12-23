@@ -10,6 +10,7 @@ kind  picture.blend
 kind  picture.pick
 kind  picture.shape
 kind  picture.text
+kind  text.lyrics
 kind  picture.fill
 kind  picture.plasma
 kind  picture.average
@@ -18,3 +19,4 @@ kind  picture.same
 opens .png picture.file.file
 opens .jpg picture.file.file
 opens .jpeg picture.file.file
+opens .lrc text.lyrics.lyrics

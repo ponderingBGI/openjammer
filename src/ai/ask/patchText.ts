@@ -54,6 +54,7 @@ const REMARKS: Record<string, string> = {
     'note.arp': 'plays the chord that is held one key at a time, in time with the song by itself: put it between the keys and the instrument',
     'note.sing': 'turns a hummed, sung or whistled melody into notes: wire audio.in into it and its notes into an instrument',
     'ctl.cycle': 'keeps time with the song by itself: for a wobble, a swell or a duck on every beat wire its value to the number and set low and high to what that number should reach',
+    'text.lyrics': 'hands on the line that is sung now, in time with the song by itself: write lyrics="[1] first line\\n[3] second line" with the bar each starts in ([3.2] is its second beat, [0:12.5] a time in a recording), and wire line to the text of a picture.text',
     'picture.pick': 'switches between pictures: wire each into a to f, and the notes of the keys into pick so that C, D, E choose one',
 };
 

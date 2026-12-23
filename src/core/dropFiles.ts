@@ -40,7 +40,7 @@ import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { dropInSong, OPENS_SONG } from './dropSong';
 import { cameIn, installPlugins, pluginsIn, wordsFor, type DroppedPlugin } from './dropPlugin';
 import { addNodeLines } from './projection';
-import { splitRef, type Addon } from './protocol';
+import { quoteText, splitRef, type Addon } from './protocol';
 
 /** A file that was not taken, with why. */
 interface NotTaken {
@@ -91,7 +91,10 @@ interface Becomes {
     set: string;
 }
 
-/** Keep a file's bytes for the input its opener names, or say why not. */
+/** The longest text an input takes from a file: a song's words are a few thousand characters. */
+const TEXT_MAX = 256 * 1024;
+
+/** Keep a file's bytes for the input its opener names, or write its text into one that takes a text, or say why not. */
 async function becomes(binding: CoreGraphBinding, file: File, into: string): Promise<Becomes | { why: string }> {
     if (into === OPENS_WORKFLOW) {
         const taken = await importWorkflow(binding.session, file);
@@ -99,6 +102,11 @@ async function becomes(binding: CoreGraphBinding, file: File, into: string): Pro
     }
     const [kind, port] = splitRef(into);
     if (file.size > BLOB_MAX) return { why: 'larger than 256 MiB' };
+    if (binding.session.kinds.get(kind)?.in.some(({ name, type }) => name === port && type === 'text')) {
+        if (file.size > TEXT_MAX) return { why: 'larger than 256 KiB' };
+        const text = await file.text().catch(() => null);
+        return text === null ? { why: 'the file could not be read' } : { kind, set: `${port}=${quoteText(text.replace(/\r\n?/g, '\n').trim())}` };
+    }
     const raw = await file.arrayBuffer().then((buffer) => new Uint8Array(buffer), () => null);
     if (!raw) return { why: 'the file could not be read' };
     const made = WAV_KINDS.has(kind) ? await asWav(raw, file.name) : { bytes: raw, name: blobName(file.name) };

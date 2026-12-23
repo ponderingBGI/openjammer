@@ -5,7 +5,7 @@
  * `audio.string`: the keys sounding, and a voice's family), `audio.sample`
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
- * `video.in` and `video.out` (the live picture, and where from or as what),
+ * `text.lyrics` (the words, with the line that is sung), `video.in` and `video.out` (the live picture, and where from or as what),
  * and `audio.looper` (where the loop is, and a mute for each layer). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
@@ -50,6 +50,7 @@ import { VoicePicker } from './CoreVoicePicker';
 import { SampleCrop } from './CoreSampleCrop';
 import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
+import { LyricsPanel } from './CoreLyrics';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
 import { EffectPicture, FilterModes } from './effects/EffectPicture';
 import './RecorderNode.css';
@@ -640,6 +641,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <LooperPanel node={node} />;
         case 'picture.out':
             return <PictureOutPanel node={node} />;
+        case 'text.lyrics':
+            return <LyricsPanel node={node} />;
         case 'video.in':
             return <VideoInPanel node={node} sockets={sockets} />;
         case 'video.out':

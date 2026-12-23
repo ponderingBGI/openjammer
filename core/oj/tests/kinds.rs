@@ -736,3 +736,39 @@ fn an_output_turns_down_mutes_without_a_click_and_meters_what_it_gives() {
         "{peak} {rms}"
     );
 }
+
+#[test]
+fn text_lyrics_gives_the_line_that_is_sung() {
+    let scratch = Scratch::new("lyrics");
+    // A bar lasts a second.
+    let patch = scratch.0.join("song.oj");
+    std::fs::write(&patch, "node clock ctl.transport bpm=240\nnode words text.lyrics bars=1 lyrics=\"[Verse]\\nHello\\n\\n[ar: me]\\n99 red balloons\\n\
+         [4.3] [quietly] the side\\n[0:05][0:07]la la\\nend\"\nnode say ctl.print\nwire words.line -> say.text\n",
+    )
+    .unwrap();
+    let ran = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .arg("render")
+        .arg(&patch)
+        .args(["--seconds", "10"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let said: Vec<_> = (said.lines())
+        .filter_map(|line| {
+            line.split_once(" s  say: ")
+                .map(|(at, words)| (at, words.trim()))
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("0.000", "Hello"),
+            ("1.000", ""),
+            ("2.000", "99 red balloons"),
+            ("3.500", "the side"),
+            ("5.000", "la la"),
+            ("8.000", "end"),
+            ("9.000", ""),
+        ]
+    );
+}

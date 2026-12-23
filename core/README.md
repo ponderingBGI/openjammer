@@ -354,6 +354,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `picture.fill`, `picture.plasma`, `picture.average`, `picture.blend` | pictures, described above |
 | `picture.pick` | one of up to six pictures, chosen by a number or by the white keys, with a fade between them |
 | `picture.shape` | a circle, or a shape of 3 to 12 sides, over a picture or a colour, with a size a sound can move |
+| `text.lyrics` | the line of a song's words that is sung now, by bars or by the times of a `.lrc` file, from the patch's `ctl.transport` with no wire |
 | `picture.text` | words over a picture or a colour, as large as they fit, with a neon glow a sound can move |
 | `picture.sheet`, `picture.same` | put references side by side, check a picture for a pixel copy |
 | `picture.crop`, `picture.resize`, `picture.mask` | keep a rectangle, change the size, draw a box or ellipse as a greyscale mask |

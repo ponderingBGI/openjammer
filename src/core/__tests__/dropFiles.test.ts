@@ -39,6 +39,7 @@ function engine(answer: (line: string) => CoreAnswer = () => ok) {
     const addons = [
         addon('samples', true, '.wav', 'audio.sample.sample'),
         addon('pictures', false, '.png', 'picture.file.file'),
+        addon('words', true, '.lrc', 'text.lyrics.lyrics'),
         addon('soundfonts', false, '.sf2', 'audio.soundfont.font'),
         addon('clap', false, '.clap', 'plugin', { kinds: [], plugins: ['clap'] }),
         addon('synths', false, '.none', 'audio.saw.none'),
@@ -103,6 +104,14 @@ describe('a file whose add-on is on', () => {
         expect(edits).toEqual([{ holder: 'g', lines: [expect.stringMatching(/^node sample audio\.sample sample=blob:[0-9a-f]{64}:kick\.wav$/), 'layout node sample place x=100 y=50'] }]);
         expect(asks()).toEqual([]);
         expect(asked).toEqual([]);
+    });
+});
+
+describe('a file of text', () => {
+    it('is written into the node that takes it', async () => {
+        const { edits } = engine();
+        await dropFiles([new File(['\uFEFF[00:01.00]Say "hi"\r\n[00:03.50]again\r\n'], 'song.lrc')], AT, null);
+        expect(edits[0]!.lines[0]).toBe('node lyrics text.lyrics lyrics="[00:01.00]Say \\"hi\\"\\n[00:03.50]again"');
     });
 });
 
