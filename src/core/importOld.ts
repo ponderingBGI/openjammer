@@ -211,6 +211,9 @@ export function readOldProject(json: unknown): OldProject {
     throw new Error('the file holds no nodes and connections of an OpenJammer workflow or project');
 }
 
+/** What an old port or wire carries. The app's first week called notes and numbers `technical`. */
+const carried = (type: string): string => (type === 'technical' ? 'control' : type);
+
 function readNode(raw: unknown, index: number): OldNode {
     if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.type !== 'string') throw new Error(`node ${index + 1} has no id or type`);
     const at = isRecord(raw.position) ? raw.position : {};
@@ -222,7 +225,7 @@ function readNode(raw: unknown, index: number): OldNode {
         position: { x: coord(at.x), y: coord(at.y) },
         data: isRecord(raw.data) ? raw.data : {},
         ...(typeof raw.pluginId === 'string' ? { pluginId: raw.pluginId } : {}),
-        ports: Array.isArray(raw.ports) ? raw.ports.filter(isRecord).map((p) => ({ id: String(p.id), name: typeof p.name === 'string' ? p.name : undefined, type: typeof p.type === 'string' ? p.type : undefined, direction: typeof p.direction === 'string' ? p.direction : undefined })) : [],
+        ports: Array.isArray(raw.ports) ? raw.ports.filter(isRecord).map((p) => ({ id: String(p.id), name: typeof p.name === 'string' ? p.name : undefined, type: typeof p.type === 'string' ? carried(p.type) : undefined, direction: typeof p.direction === 'string' ? p.direction : undefined })) : [],
         ...(typeof raw.parentId === 'string' ? { parentId: raw.parentId } : {}),
     });
 }
@@ -235,7 +238,7 @@ function readWire(raw: unknown, index: number): OldWire {
         sourcePortId: text('sourcePortId'),
         targetNodeId: text('targetNodeId'),
         targetPortId: text('targetPortId'),
-        ...(typeof raw.type === 'string' ? { type: raw.type } : {}),
+        ...(typeof raw.type === 'string' ? { type: carried(raw.type) } : {}),
     };
 }
 
