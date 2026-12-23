@@ -5,7 +5,7 @@
 //! Any other device asks for sound on a thread of its own, and between that
 //! and the engine lies a ring, one for what is played and one for what is
 //! heard. Here there is neither. The card's own buffer holds a few turns of
-//! 16 to 64 frames, and once a turn the engine wakes, takes what the card
+//! 32 or 64 frames, and once a turn the engine wakes, takes what the card
 //! heard, makes the patch for just that many frames and gives them back
 //! before the rest has played. What goes in comes out one buffer later, and
 //! every turn the same, since both sides start together and run on the one
@@ -65,14 +65,11 @@ type Opens = Box<dyn Fn(&Plan) -> Result<Box<dyn Lines>, String> + Send>;
 /// on a card with periods of `least` to `most` frames.
 fn sizes(rate: u32, latency_ms: f32, (least, most): (usize, usize)) -> (usize, usize, usize) {
     let latency = (f64::from(latency_ms) * f64::from(rate) / 1000.0).max(1.0);
-    // A third of it, but no less than 16 frames at 48 kHz: with two turns
-    // still to play the engine has twice the time a turn takes.
-    let shortest = (rate as usize * 16 / 48_000).max(16).next_power_of_two();
+    // A third of it, so that two turns are still to play while one is made,
+    // but no less than 32 frames: on a real card (MOTU M4) two turns of 32
+    // held for minutes under load, and three of 16 did not.
     let third = (latency / 3.0) as usize;
-    let turn = (shortest..=BLOCK)
-        .rev()
-        .find(|turn| turn.is_power_of_two() && *turn <= third)
-        .unwrap_or(shortest.min(BLOCK));
+    let turn = if third < BLOCK { BLOCK / 2 } else { BLOCK };
     let period = turn.clamp(least.max(1), most.max(1));
     let turns = (latency / turn as f64).round() as usize;
     // Past a whole period of the card there is always a turn to spare.
@@ -322,8 +319,13 @@ pub(crate) mod alsa_card {
     use alsa::poll::{pollfd, Descriptors, Flags};
     use alsa::{Direction, ValueOr};
     use std::collections::HashMap;
-    use std::sync::Mutex;
+    use std::io::{BufRead, BufReader};
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{mpsc, Arc, Mutex, Weak};
     use std::time::{Duration, Instant};
+
+    /// How long the sound server has to let a card go.
+    const LETS_GO_WITHIN: Duration = Duration::from_secs(1);
 
     const EAGAIN: i32 = 11;
     const EBUSY: i32 = 16;
@@ -352,7 +354,7 @@ pub(crate) mod alsa_card {
         let key = (id.to_string(), side == Direction::Capture, rate);
         let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
         let said = said.get_or_insert_default();
-        match ask(id, side, rate) {
+        match patiently(|| ask(id, side, rate)) {
             Ok(can) => {
                 said.insert(key, can);
                 Ok(can)
@@ -410,9 +412,8 @@ pub(crate) mod alsa_card {
         rate: Option<u32>,
         latency_ms: f32,
     ) -> Option<Result<Box<dyn Sink>, String>> {
-        if !id.starts_with("plughw:") {
-            return None;
-        }
+        let number = id.strip_prefix("plughw:CARD=")?.split(',').next()?;
+        let reserved = Reserved::card(number);
         let rates = rate.map_or(vec![48_000, 44_100, 96_000], |rate| vec![rate]);
         let mut found = None;
         for rate in rates {
@@ -441,7 +442,8 @@ pub(crate) mod alsa_card {
         };
         let id = id.to_string();
         let opens = Box::new(move |plan: &Plan| {
-            Card::open(&id, plan)
+            let _kept = &reserved;
+            patiently(|| Card::open(&id, plan))
                 .map(|card| Box::new(card) as Box<dyn Lines>)
                 .map_err(|e| match e.errno() {
                     EBUSY => "it is in use by another program".to_string(),
@@ -450,6 +452,76 @@ pub(crate) mod alsa_card {
         });
         let direct = Direct::new(name.to_string(), input, plan, opens);
         Some(Ok(Box::new(direct)))
+    }
+
+    /// Open what the sound server is letting go of just now.
+    fn patiently<T>(open: impl Fn() -> alsa::Result<T>) -> alsa::Result<T> {
+        let until = Instant::now() + LETS_GO_WITHIN;
+        loop {
+            match open() {
+                Err(e) if e.errno() == EBUSY && Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                done => return done,
+            }
+        }
+    }
+
+    /// A card the computer's sound server leaves to this program for as long
+    /// as this is kept: other programs then play on another card, and get
+    /// this one back afterwards. PipeWire has a program of its own to ask
+    /// for that, and without it the card is opened if it is free.
+    struct Reserved(Child);
+
+    impl Reserved {
+        fn card(number: &str) -> Option<Arc<Reserved>> {
+            static KEPT: Mutex<Vec<(String, Weak<Reserved>)>> = Mutex::new(Vec::new());
+            let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+            kept.retain(|(_, reserved)| reserved.strong_count() > 0);
+            let known = kept.iter().find(|(of, _)| of == number);
+            if let Some(reserved) = known.and_then(|(_, reserved)| reserved.upgrade()) {
+                return Some(reserved);
+            }
+            let reserved = Arc::new(Reserved::ask(&format!("Audio{number}"))?);
+            kept.push((number.to_string(), Arc::downgrade(&reserved)));
+            Some(reserved)
+        }
+
+        fn ask(name: &str) -> Option<Reserved> {
+            // However this program ends, its end of `cat` is closed, and the
+            // card is given back.
+            let asks = r#"pw-reserve -r -n "$0" -a OpenJammer -p 20 & exec >/dev/null; cat; kill $!"#;
+            let child = Command::new("sh")
+                .args(["-c", asks, name])
+                // The libraries an AppImage brings are not the system's.
+                .env_remove("LD_LIBRARY_PATH")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn();
+            let mut reserved = Reserved(child.ok()?);
+            let says = reserved.0.stdout.take()?;
+            let (tell, told) = mpsc::channel();
+            let reads = move || {
+                for line in BufReader::new(says).lines().map_while(Result::ok) {
+                    if line.contains("reserve acquired") {
+                        let _ = tell.send(());
+                    }
+                }
+            };
+            std::thread::Builder::new()
+                .name("oj card reserved".into())
+                .spawn(reads)
+                .ok()?;
+            told.recv_timeout(LETS_GO_WITHIN).ok().map(|()| reserved)
+        }
+    }
+
+    impl Drop for Reserved {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            let _ = self.0.wait();
+        }
     }
 
     struct Card {
@@ -714,7 +786,7 @@ mod tests {
     #[test]
     fn what_a_card_hears_is_played_one_buffer_later() {
         for (latency, turn, frames) in
-            [(1.0, 16, 48), (1.34, 16, 64), (2.0, 32, 96), (5.0, 64, 256)]
+            [(1.0, 32, 64), (2.0, 32, 96), (3.0, 32, 160), (5.0, 64, 256)]
         {
             let (mut sound, clock, ahead) = card(latency);
             assert_eq!((sound.turn(), ahead), (turn, frames), "{latency} ms");
