@@ -8,7 +8,7 @@
  */
 
 import type { CoreInside } from '../../core/CoreSession';
-import { dropLeadLines, freeGroupKind, freePortName, isGroupKind, kindAfter, leadInLines, leadOutLines, PANEL_IN, PANEL_OUT, portLine, scopedLines, scopeOf, splitStoreId, type Scope } from '../../core/coreGroups';
+import { dropLeadLines, freeGroupKind, freePortName, isGroupKind, kindAfter, leadInLines, leadOutLines, PANEL_IN, PANEL_OUT, portLine, portUses, scopedLines, scopeOf, splitStoreId, type Scope } from '../../core/coreGroups';
 import type { Position } from '../../engine/types';
 import { patchAfter, withJoints } from '../../core/joins';
 import { freeName, type CoreModel } from '../../core/projection';
@@ -300,7 +300,7 @@ function planFresh(now: Planned, lines: readonly string[], fresh: ReadonlySet<st
 
 /**
  * Puts nodes of `patch` into the group `id` of the kind `kindId`, as the
- * engine does (`group` in `core/oj-group`): each wire that crosses its side
+ * engine does (`group` in `core/oj-group`): what is wired across its side
  * becomes a port, named after the input or output it leads to.
  */
 function putTogether(now: Planned, patch: { nodes: Map<string, CoreNode>; wires: Map<string, string> }, kindId: string, id: string, members: readonly string[]): void {
@@ -317,7 +317,21 @@ function putTogether(now: Planned, patch: { nodes: Map<string, CoreNode>; wires:
     const wires = [...patch.wires];
     const crossing = (into: boolean) => wires.filter(([to, from]) => isIn(to) === into && isIn(from) !== into).sort();
     for (const [to, from] of wires) if (isIn(to) || isIn(from)) patch.wires.delete(to);
-    for (const [to, from] of crossing(true)) patch.wires.set(port('in', to), from);
+    // One cable into several inputs that are alike in all but their name is one input of the group.
+    const ins = new Map<string, string>();
+    for (const [to, from] of crossing(true)) {
+        const [node, name] = splitRef(to);
+        const spec = now.root.kinds.get(inside.nodes.get(node)!.kind)?.in.find((one) => one.name === name);
+        const alike = spec && `${from} ${portLine('in', '', spec, [], inside.nodes.get(node)!.sets.get(name))}`;
+        const same = kind.in.find((one) => one.name === ins.get(alike ?? ''));
+        if (same) {
+            kind = kindAfter(kind, portLine('in', same.name, same, [...same.inside!, to]));
+            continue;
+        }
+        const made = port('in', to);
+        patch.wires.set(made, from);
+        if (alike) ins.set(alike, splitRef(made)[1]);
+    }
     const outs = new Map<string, string>();
     for (const [to, from] of crossing(false).sort(([, a], [, b]) => (a < b ? -1 : Number(a > b)))) {
         if (!outs.has(from)) outs.set(from, port('out', from));
@@ -407,9 +421,13 @@ function planInside(now: Planned, holder: string, lines: readonly string[], plac
             continue;
         }
         const fresh = kind()[side].some(({ name }) => name === port) ? undefined : port;
+        // An input listens to one thing: it leaves the port it followed, and a new port of its own takes along what is wired in there.
+        const old = side === 'in' && kind().in.find(({ name, inside }) => name !== port && inside?.includes(lead!));
+        const taken = old && fresh !== undefined ? portUses(now.root, now.insides, id, 'in', old.name, port).after : [];
+        if (old) letGo((at, name, one) => at === 'in' && name === old.name && one === lead);
         const make = side === 'in' ? leadInLines(level(), kind(), port, lead!, undefined, fresh) : leadOutLines(level(), kind(), port, lead!, fresh);
         if ('refused' in make) return make;
-        now.say(make);
+        now.say([...make, ...taken]);
         touched.add(splitRef(lead!)[0]);
     }
     return { ...planned, touched: [...touched] };
