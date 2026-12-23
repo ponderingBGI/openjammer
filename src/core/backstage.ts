@@ -107,6 +107,14 @@ export function throughCables(patch: CoreDoc, hidden: ReadonlySet<string>): Thro
     return cables;
 }
 
+/** Every cable as the canvas shows it, by its id: the input its wire ends in, which is backstage where something stands between the two ends. */
+export function seenCables(patch: CoreDoc): Map<string, { from: string; to: string }> {
+    const hidden = backstage(patch);
+    const seen = new Map([...patch.wires].map(([to, from]) => [to, { from, to }]));
+    for (const { id, from, to } of throughCables(patch, hidden)) seen.set(id, { from, to });
+    return seen;
+}
+
 /** Where a cable dropped on the input `to` goes: a track that plays that input takes what is played into it. */
 export function throughTrack(patch: CoreDoc, to: string): string {
     const by = patch.wires.get(to);

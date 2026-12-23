@@ -16,6 +16,7 @@ import { getConnectionBundleCount } from '../../utils/portSync';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { CardRing, type OpenRing } from './CardRing';
 import { cardTools } from './cardTools';
+import { useGlide } from './glide';
 import { goInside } from './goInside';
 import { openAsk } from '../Ask/openAsk';
 import { nodeOnScreen } from '../Ask/onScreen';
@@ -110,11 +111,12 @@ export function NodeCanvas() {
     const allConnections = useGraphStore((s) => s.connections);
 
     // Determine which nodes/connections to render based on current view
-    const nodes = useMemo(() => {
+    const placed = useMemo(() => {
         const nodeArray = getNodesAtLevel(currentViewNodeId);
         return new Map(nodeArray.map(n => [n.id, n]));
         // eslint-disable-next-line react-hooks/exhaustive-deps -- allNodes is the reactivity trigger: getNodesAtLevel reads the store via get(), so this memo must recompute when the nodes Map identity changes
     }, [currentViewNodeId, getNodesAtLevel, allNodes]);
+    const nodes = useGlide(placed, useCanvasStore((s) => s.isDragging));
 
     const connections = useMemo(() => {
         const connArray = getConnectionsAtLevel(currentViewNodeId);
