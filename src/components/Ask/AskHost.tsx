@@ -193,7 +193,7 @@ export function AskHost() {
         ),
     );
 
-    // With the field open, its key is still its key: held again, it listens again.
+    // With the field open, its key is still its key: held again, it listens again. Where it asks who pays, it starts anew.
     const isOpen = open !== null;
     useEffect(() => {
         if (!isOpen || !combo) return;
@@ -201,11 +201,16 @@ export function AskHost() {
             if (!matchesKeyCombo(event, combo)) return;
             event.preventDefault();
             event.stopPropagation();
-            if (!event.repeat) press(event.code);
+            if (event.repeat) return;
+            if (!document.querySelector('.ask-field textarea')) {
+                useAskStore.getState().drop();
+                openAt(pointer.current);
+            }
+            press(event.code);
         };
         window.addEventListener('keydown', again, true);
         return () => window.removeEventListener('keydown', again, true);
-    }, [isOpen, combo, press]);
+    }, [isOpen, combo, press, openAt]);
 
     // Other places in the app that open it (`openAsk`).
     useEffect(() => {

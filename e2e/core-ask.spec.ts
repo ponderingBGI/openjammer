@@ -47,6 +47,23 @@ async function landed(page: Page, id: string): Promise<void> {
         .toEqual({ inSight: true, covered: [] });
 }
 
+test('the key of the field starts anew where it asks who pays', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type('make it sound like rain on a tin roof');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: 'Sign in with OpenRouter' })).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+k');
+    const field = page.getByRole('combobox', { name: 'Say what you want' });
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('');
+    // A letter is typed, and no shortcut.
+    await page.keyboard.type('reverb');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('[data-canvas-node-root="reverb"]')).toBeVisible();
+});
+
 test('an ask waits for an account in its own field, works while the person goes on, and is one undo', async ({ page }) => {
     const asked: Array<{ input: Array<{ content?: string; output?: string }> }> = [];
     let answer!: () => void;
