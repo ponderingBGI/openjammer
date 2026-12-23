@@ -14,7 +14,7 @@
  */
 
 import { listen, getInvoke } from './tauri';
-import { applyToolCall, applyGetSignal, WRITE_NOT_HERE, type DspNodeRegistrar } from './tools';
+import { applyToolCall, applyGetSignal, WRITE_NOT_HERE } from './tools';
 import { createGraphStoreApi } from './graphAdapter';
 import { createPlanEnv } from './planAdapter';
 import { createEnvPort } from './envAdapter';
@@ -71,12 +71,6 @@ const READ_TOOLS = new Set<AgentToolName>([
     'describe_arrangement',
 ]);
 
-/** Reads never register a node; a no-op registrar satisfies the signature. */
-const NOOP_REGISTRAR: DspNodeRegistrar = {
-    registerDspNode: () => () => {},
-    registerCodeNode: () => () => {},
-};
-
 interface BridgeCall {
     reqId: number;
     name: string;
@@ -130,7 +124,6 @@ export async function startBridgeListener(): Promise<(() => void) | null> {
                 const applied = applyToolCall(
                     call,
                     createGraphStoreApi(),
-                    NOOP_REGISTRAR,
                     createPlanEnv(),
                     createEnvPort(),
                     createArrangementPort(),

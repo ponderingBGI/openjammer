@@ -25,7 +25,6 @@ import {
     followRust,
     installRustFromApp,
     installRustFromSettings,
-    NO_ENGINE_STARTED,
     removeRustFromApp,
     RUST_OVER_LINK,
     rustStateFromApp,
@@ -154,15 +153,6 @@ describe('following the app’s engine', () => {
         const page = fakeOpen();
         await followDesktopEngine(app.bridge, { open: page.open });
         expect(useCoreRuntime.getState()).toMatchObject({ status: 'closed', detail: expect.stringContaining('the IPC channel closed') });
-    });
-
-    it('says how to start it again when the app was started without its engine (OPENJAMMER_CORE=0, --no-core)', async () => {
-        // What the app answers when it built no engine for its page: the command's state is not managed.
-        const app = fakeApp(new Error('state not managed for field `state` on command `core_engine_status`. You must call `.manage()` before using this command'));
-        const page = fakeOpen();
-        await followDesktopEngine(app.bridge, { open: page.open });
-        expect(useCoreRuntime.getState()).toMatchObject({ status: 'closed', detail: NO_ENGINE_STARTED });
-        expect(page.open).not.toHaveBeenCalled();
     });
 
     it('stops listening when asked', async () => {

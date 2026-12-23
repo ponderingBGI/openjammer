@@ -356,19 +356,6 @@ export default function register(pi: ExtensionAPI): void {
     });
 
     registerGraphTool(pi, {
-        name: 'author_code_node',
-        label: 'Author OpenJammer Code Node',
-        description: 'Author a new DSP code node for OpenJammer. Use only when built-in nodes cannot do the job.',
-        promptSnippet: 'Author a source-code DSP node for OpenJammer when no built-in node fits',
-        parameters: Type.Object({
-            name: Type.String(),
-            source: Type.String(),
-            lang: Type.Optional(Type.String()),
-            description: Type.Optional(Type.String()),
-        }),
-    });
-
-    registerGraphTool(pi, {
         name: 'write_node',
         label: 'Write OpenJammer Node',
         description: WRITE_NODE_DESCRIPTION,

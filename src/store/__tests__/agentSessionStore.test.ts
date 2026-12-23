@@ -8,7 +8,6 @@
  *   - edits apply LIVE and are reverted with plain graph-store undo (Ctrl+Z),
  *   - an `error` keeps what was built (a held note over a glitch),
  *   - a `session` event captures the active id,
- *   - `author_dsp_node` registers an addable command + open dynamic plugin,
  *   - `/new` clears the conversation,
  *   - the conversation persists to localStorage.
  */
@@ -20,13 +19,9 @@ import {
     type AssistantEntry,
 } from '../agentSessionStore';
 import { useGraphStore } from '../graphStore';
-import { getCommand, _resetForTests as resetCommands } from '../commandRegistry';
+import { _resetForTests as resetCommands } from '../commandRegistry';
 import { MockAgentBackend } from '../../ai/MockAgentBackend';
-import {
-    dspPluginIdFor,
-    hasDynamicPlugin,
-    _resetDynamicRegistryForTests,
-} from '../../engine/dynamicRegistry';
+import { _resetDynamicRegistryForTests } from '../../engine/dynamicRegistry';
 import type { AgentEvent } from '../../ai/types';
 import type { NodeType } from '../../engine/types';
 import { useHistoryStore } from '../historyStore';
@@ -199,23 +194,6 @@ describe('agentSessionStore chat', () => {
         // The batch lands as a single action chip.
         expect(lastAssistant().actions).toHaveLength(1);
         expect(lastAssistant().actions[0].name).toBe('batch_apply');
-    });
-
-    it('author_dsp_node registers an addable command + open dynamic plugin (no reject; it stays)', async () => {
-        const faustSource = 'process = _ : *(0.7);';
-        const pluginId = dspPluginIdFor(faustSource);
-        const script: AgentEvent[] = [
-            {
-                kind: 'tool-call',
-                id: 't1',
-                call: { name: 'author_dsp_node', args: { name: 'Tremolo', faustSource, compiled: false } },
-            },
-            { kind: 'result', summary: 'Authored Tremolo.' },
-        ];
-        await useAgentSessionStore.getState().send(new MockAgentBackend({ script }), { prompt: 'tremolo' });
-
-        expect(getCommand('ai.dsp.tremolo')).toBeDefined();
-        expect(hasDynamicPlugin(pluginId)).toBe(true);
     });
 
     it('newSession() clears the conversation', async () => {

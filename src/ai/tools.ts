@@ -13,13 +13,6 @@
  * `undo()` closure. Batch/plan tools use those closures internally for
  * all-or-nothing rollback, while normal live edits also enter the graph history
  * so the player can revert with plain Ctrl+Z.
- *
- * The DSP-authoring tool (`author_dsp_node`) is the one tool that does NOT add a
- * node directly: it registers a command-palette entry for the authored DSP node
- * and records the Faust source in the agent session. `NodeType` is a closed
- * union owned by the read-only engine lane, so an authored DSP node is surfaced
- * as a reversible `effect` node carrying its Faust source in `data` until the
- * native ojfaust path promotes it to a first-class plugin id.
  */
 
 import type { GraphStoreApi } from './graphAdapter';
@@ -30,8 +23,6 @@ import type {
     AddConnectionArgs,
     AddNodeArgs,
     AgentToolCall,
-    AuthorCodeNodeArgs,
-    AuthorDspNodeArgs,
     BatchApplyArgs,
     EditTimelineArgs,
     EmitPlanArgs,
@@ -96,14 +87,6 @@ export const TOOL_CATALOGUE: readonly ToolDescriptor[] = [
     {
         name: 'remove_connection',
         description: 'Remove the connection with the given `connectionId`.',
-    },
-    {
-        name: 'author_code_node',
-        description:
-            'author a brand-new DSP node from Faust source — PREFER reusing/stitching ' +
-            'existing nodes first. On desktop this compiles the source to a .wasm + a ' +
-            'validated manifest and registers a first-class node with its real params; ' +
-            'in the browser the source is stored. Reversible by deleting the node.',
     },
     {
         name: 'write_node',
@@ -317,34 +300,6 @@ export interface ConnectionSummary {
     targetPortId: string;
 }
 
-/** Hook the DSP-authoring tool calls into a registrar (the session store). */
-export interface DspNodeRegistrar {
-    /**
-     * Register an authored DSP node so it appears in the command palette and is
-     * persisted in the agent session. Returns an unregister function used as the
-     * `undo` for `author_dsp_node`.
-     *
-     * M6: `args` may now carry the real manifest `params` + `wasmHash` so the
-     * registered dynamic plugin renders the node's true controls in
-     * `AutoParamPanel` (both fields are optional + back-compat).
-     */
-    registerDspNode(args: AuthorDspNodeArgs): () => void;
-
-    /**
-     * Register a BRAND-NEW DSP code node from source (M6, `author_code_node`).
-     *
-     * The implementation authors it: native (Tauri) compiles `source` via
-     * `author_wasm_node` to a `.wasm` + validated manifest and registers a
-     * first-class `ai.wasm.<hash>` dynamic plugin with the REAL params; browser /
-     * no-Tauri stores the source like `author_dsp_node` (`ai.dsp.<sourceHash>`).
-     * Returns an unregister used as the reversible `undo`.
-     *
-     * Optional for back-compat: a registrar that predates M6 only implements
-     * {@link registerDspNode}, and {@link applyAuthorCodeNode} adapts to it.
-     */
-    registerCodeNode?(args: AuthorCodeNodeArgs): () => void;
-}
-
 const NO_OP = (): void => {};
 
 /**
@@ -530,7 +485,7 @@ export interface ArrangementToolPort {
  * Apply a single {@link AgentToolCall} against the graph store, returning a
  * reversible {@link AppliedToolResult}.
  *
- * `store` and `registrar` are injected (not imported) so this stays pure and
+ * `store` is injected (not imported) so this stays pure and
  * unit-testable with a fake store — no Zustand, no React, no DOM required.
  * `planEnv` (D3, M7) supplies the registry lookups the plan tools need; it is
  * OPTIONAL so the verb-only callers from M0–M6 are unchanged. `arrangement` (the
@@ -540,7 +495,6 @@ export interface ArrangementToolPort {
 export function applyToolCall(
     call: AgentToolCall,
     store: GraphStoreApi,
-    registrar: DspNodeRegistrar,
     planEnv?: PlanEnv,
     env?: AgentEnvPort,
     arrangement?: ArrangementToolPort,
@@ -556,10 +510,6 @@ export function applyToolCall(
             return applyAddConnection(call.args, store);
         case 'remove_connection':
             return applyRemoveConnection(call.args, store);
-        case 'author_dsp_node':
-            return applyAuthorDspNode(call.args, registrar);
-        case 'author_code_node':
-            return applyAuthorCodeNode(call.args, registrar);
         // READS (M3): side-effect-free; undo is a no-op.
         case 'get_graph':
             return applyGetGraph(store);
@@ -569,12 +519,12 @@ export function applyToolCall(
             return applyFindNodes(call.args, store);
         // BATCH (M3): one reversible frame, all-or-nothing.
         case 'batch_apply':
-            return applyBatch(call.args, store, registrar, planEnv, env, arrangement);
+            return applyBatch(call.args, store, planEnv, env, arrangement);
         // PLAN (M7): pure validation + the one-frame plan apply.
         case 'validate_plan':
             return applyValidatePlan(call.args, planEnv);
         case 'emit_plan':
-            return applyEmitPlan(call.args, store, registrar, planEnv, env, arrangement);
+            return applyEmitPlan(call.args, store, planEnv, env, arrangement);
         // TIMELINE: read the song summary; author it with reversible verbs.
         case 'describe_arrangement':
             return applyDescribeArrangement(arrangement);
@@ -716,49 +666,6 @@ function applyRemoveConnection(
     };
 }
 
-function applyAuthorDspNode(
-    args: AuthorDspNodeArgs,
-    registrar: DspNodeRegistrar,
-): AppliedToolResult {
-    const unregister = registrar.registerDspNode(args);
-    const state = args.compiled ? 'compiled' : 'stored (compile when libfaust available)';
-    return {
-        ok: true,
-        summary: `Authored DSP node "${args.name}" — ${state}.`,
-        undo: once(unregister),
-    };
-}
-
-/**
- * `author_code_node` (M6): author a brand-new DSP code node from `source`.
- *
- * Routes through {@link DspNodeRegistrar.registerCodeNode} when the registrar
- * supports it (native authors Faust→`.wasm` + a validated manifest and registers
- * an `ai.wasm.<hash>` dynamic plugin with the REAL params). A registrar predating
- * M6 (only {@link DspNodeRegistrar.registerDspNode}) is adapted by mapping the
- * code-node args onto the stored-source path — so `author_code_node` is
- * back-compatible with `author_dsp_node` and never silently drops a node.
- */
-function applyAuthorCodeNode(
-    args: AuthorCodeNodeArgs,
-    registrar: DspNodeRegistrar,
-): AppliedToolResult {
-    const lang = args.lang ?? 'faust';
-    const unregister = registrar.registerCodeNode
-        ? registrar.registerCodeNode({ ...args, lang })
-        : registrar.registerDspNode({
-              name: args.name,
-              faustSource: args.source,
-              description: args.description,
-              compiled: false,
-          });
-    return {
-        ok: true,
-        summary: `Authored code node "${args.name}" (${lang}).`,
-        undo: once(unregister),
-    };
-}
-
 // ============================================================================
 // Reads (M3) — side-effect-free; undo is a NO_OP
 // ============================================================================
@@ -848,7 +755,6 @@ function applyFindNodes(args: FindNodesArgs, store: GraphStoreApi): AppliedToolR
 function applyBatch(
     args: BatchApplyArgs,
     store: GraphStoreApi,
-    registrar: DspNodeRegistrar,
     planEnv?: PlanEnv,
     env?: AgentEnvPort,
     arrangement?: ArrangementToolPort,
@@ -873,7 +779,7 @@ function applyBatch(
             break;
         }
 
-        const res = applyToolCall(sub, store, registrar, planEnv, env, arrangement);
+        const res = applyToolCall(sub, store, planEnv, env, arrangement);
         status.push({ index: i, name: sub.name, ok: res.ok, summary: res.summary });
         if (res.ok) {
             subUndos.push(res.undo);
@@ -965,7 +871,6 @@ function applyValidatePlan(args: ValidatePlanArgs, planEnv?: PlanEnv): AppliedTo
 function applyEmitPlan(
     args: EmitPlanArgs,
     store: GraphStoreApi,
-    registrar: DspNodeRegistrar,
     planEnv?: PlanEnv,
     env?: AgentEnvPort,
     arrangement?: ArrangementToolPort,
@@ -989,7 +894,7 @@ function applyEmitPlan(
     let index = 0;
 
     const runSub = (call: AgentToolCall, name: AgentToolCall['name']): AppliedToolResult => {
-        const res = applyToolCall(call, store, registrar, planEnv, env, arrangement);
+        const res = applyToolCall(call, store, planEnv, env, arrangement);
         status.push({ index: index++, name, ok: res.ok, summary: res.summary });
         if (res.ok) subUndos.push(res.undo);
         else failed = true;

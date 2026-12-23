@@ -7,7 +7,7 @@ import { skipWithoutOj } from '../src/core/__tests__/ojBinary';
 import { TauriWebDriver, waitForDriver } from './webdriver';
 
 /**
- * The desktop app on the new core (its default, or `--core PATCH`): it serves the patch with
+ * The desktop app and its engine: it serves the last project, or the one `--core PATCH` names, with
  * `oj serve`, the page shows it, a crashed engine is started again and the page
  * follows it to the new door by itself, and a killed app leaves no engine behind.
  *
@@ -154,37 +154,30 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
         await browser.quit();
     }, 240_000);
 
-    test('opens on the core by default, on the default project; OPENJAMMER_CORE=0 starts no engine, and the page says so', async () => {
+    test('opens on the default project, made for a first run; closing the app ends its engine', async () => {
         const home = await mkdtemp(join(tmpdir(), 'openjammer-core-default-'));
         // A desktop names its Documents folder in user-dirs.dirs. Without that file the system's
         // documents folder is the home folder itself, and the project is made at ~/OpenJammer.
         await mkdir(join(home, 'config'), { recursive: true });
         await mkdir(join(home, 'Documents'), { recursive: true });
         await writeFile(join(home, 'config', 'user-dirs.dirs'), 'XDG_DOCUMENTS_DIR="$HOME/Documents"\n');
-        // The runner's own choice of engine is not the default this test is about.
-        const { OPENJAMMER_CORE: _runnerChoice, ...base } = process.env;
-        const launch = async (env: Record<string, string>, args: string[] = []) => {
-            await endDriver(browser, driver);
-            driver = Bun.spawn(['tauri-driver'], {
-                cwd: root,
-                env: {
-                    ...base,
-                    OJ_DEV_SKIP_PI: '1',
-                    OPENJAMMER_CORE_DEVICE: 'null',
-                    // A new person: their own home, so Documents is theirs.
-                    HOME: home,
-                    XDG_DATA_HOME: join(home, 'data'),
-                    XDG_CONFIG_HOME: join(home, 'config'),
-                    ...env,
-                },
-                stdout: 'inherit', stderr: 'inherit',
-            });
-            await waitForDriver();
-            await browser.start(binary, undefined, args);
-        };
+        await endDriver(browser, driver);
+        driver = Bun.spawn(['tauri-driver'], {
+            cwd: root,
+            env: {
+                ...process.env,
+                OJ_DEV_SKIP_PI: '1',
+                OPENJAMMER_CORE_DEVICE: 'null',
+                // A new person: their own home, so Documents is theirs.
+                HOME: home,
+                XDG_DATA_HOME: join(home, 'data'),
+                XDG_CONFIG_HOME: join(home, 'config'),
+            },
+            stdout: 'inherit', stderr: 'inherit',
+        });
         try {
-            // No flag, no environment: the core, serving the default project, made for a first run.
-            await launch({});
+            await waitForDriver();
+            await browser.start(binary, undefined, []);
             const served = await until('the engine', async () => {
                 const now = await browser.invoke<Status>('core_engine_status');
                 return now.state === 'running' ? now : undefined;
@@ -192,18 +185,9 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
             expect(served.patch).toBe(join(home, 'Documents', 'OpenJammer', 'Untitled', 'Untitled.oj'));
             expect(await browser.execute<string>('return location.href')).toContain('core=1&desktop=1');
             const pid = served.pid!;
-            // No way back: the app builds the old backend, which no page reaches any more, and
-            // no engine of the core. The page follows the app's engine and says it was not started.
-            const saysNoEngine = async () => ((await browser.execute<string>('return document.body.innerText')).includes('started without its engine') ? true : undefined);
-            await launch({ OPENJAMMER_CORE: '0' });
-            await until('the page to say the app started no engine', saysNoEngine);
-            expect(await browser.execute<string>('return location.href')).not.toContain('core=');
-            await expect(browser.invoke<Status>('core_engine_status')).rejects.toThrow();
-            await until('the first engine to go', () => (alive(pid) ? undefined : true), 10_000);
-            // `--no-core` says the same.
-            await launch({}, ['--no-core']);
-            await until('the page to say the app started no engine', saysNoEngine);
-            await expect(browser.invoke<Status>('core_engine_status')).rejects.toThrow();
+            await endDriver(browser, driver);
+            driver = null;
+            await until('the engine to go', () => (alive(pid) ? undefined : true), 10_000);
         } finally {
             await browser.quit();
             await rm(home, { recursive: true, force: true });
