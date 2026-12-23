@@ -1062,6 +1062,38 @@ fn flat_run(clip: &str, more: &str, settings: Settings) -> Run {
     run
 }
 
+#[test]
+fn an_audio_clip_with_a_round_plays_its_sound_from_its_start_on_the_frame_of_each() {
+    // At 120 BPM a beat is 24,000 frames. A clip from beat 1 to 3.5 plays the
+    // first beat of a sound that counts its frames, from half a beat into it.
+    let clip = "at=960 len=2400 round=960 into=480 start=100 fade_in=480";
+    let mut run = flat_run(clip, "", settings(120.0));
+    let samples: Vec<f32> = (0..100_000).map(|frame| frame as f32).collect();
+    let sound = Sound {
+        samples: samples.into(),
+        channels: 1,
+        rate: RATE as f32,
+    };
+    run.conductor.give_sound([0xef; 32], sound);
+    run.play(96_000, 64);
+    let left: Vec<f32> = run.sound.iter().map(|s| s.0).collect();
+    assert_eq!(left[23_999], 0.0);
+    // The clip's fade in starts where the clip does, silent, and not where the round would have.
+    assert_eq!(left[24_000], 0.0);
+    assert!(
+        (left[30_000] - 0.5 * 18_100.0).abs() < 1.0,
+        "{}",
+        left[30_000]
+    );
+    // Then each beat from the sound's frame 100, with nothing of the one before it.
+    assert_eq!(left[35_999], 24_099.0 * (11_999.0 / 12_000.0));
+    for beat in [36_000, 60_000] {
+        assert_eq!((left[beat], left[beat + 1]), (100.0, 101.0));
+        assert_eq!(left[beat + 23_999], 24_099.0);
+    }
+    assert_eq!(left[84_000], 0.0);
+}
+
 fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-6
 }

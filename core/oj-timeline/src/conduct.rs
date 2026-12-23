@@ -109,17 +109,18 @@ struct Segment {
     at: u32,
     /// How many frames of the block it lasts.
     frames: u32,
-    /// The frames of the patch from its clip's beginning to `at`.
+    /// The frames of the patch from its origin (where its clip begins, or
+    /// this round of one that repeats) to `at`.
     offset: f64,
-    /// The frame of the sound heard at the clip's beginning.
+    /// The frame of the sound heard at its origin.
     start: f64,
     sound: [u8; 32],
     /// The clip's gain.
     gain: f32,
-    /// The frames of the patch from the clip's beginning to the end of its
-    /// fade in (0 for none), and its curve.
-    fade_in: (f64, Curve),
-    /// The frames of the patch from the clip's beginning to where its fade
+    /// The frames of the patch from its origin to where the clip begins and
+    /// to the end of its fade in (the same for none), and its curve.
+    fade_in: (f64, f64, Curve),
+    /// The frames of the patch from its origin to where the clip's fade
     /// out begins and to its end, and its curve.
     fade_out: (f64, f64, Curve),
     /// Which clip it is of, for its gain to move smoothly when it changes.
@@ -127,13 +128,13 @@ struct Segment {
 }
 
 impl Segment {
-    /// The gain of the frame `p` frames of the patch after the clip's
-    /// beginning, fades and all, before its own gain.
+    /// The gain of the frame `p` frames of the patch after its origin,
+    /// fades and all, before the clip's own gain.
     fn fade(&self, p: f64) -> f32 {
         let mut g = 1.0;
-        let (rise, curve) = self.fade_in;
-        if p < rise {
-            g *= curve.gain((p / rise) as f32);
+        let (from, to, curve) = self.fade_in;
+        if p < to && to > from {
+            g *= curve.gain(((p - from) / (to - from)) as f32);
         }
         let (from, to, curve) = self.fade_out;
         if p >= from && to > from {
@@ -1339,7 +1340,8 @@ impl Follower for Conductor {
                 let origin = map.frame_at(audio.origin);
                 let since = |beat: f64| (map.frame_at(beat) - origin) as f64;
                 let end = since(audio.end);
-                let fade_in = (since(audio.origin + audio.fade_in.0), audio.fade_in.1);
+                let begin = since(audio.from);
+                let fade_in = (begin, since(audio.from + audio.fade_in.0), audio.fade_in.1);
                 let fade_out = (since(audio.end - audio.fade_out.0), end, audio.fade_out.1);
                 for (first, last) in pieces {
                     if last <= first || player.segments.len() == SEGMENTS {
