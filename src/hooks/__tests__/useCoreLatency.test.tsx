@@ -131,7 +131,7 @@ describe('the latency that finds itself', () => {
         await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 10']));
         expect(beginsAt(device)).toBe(10);
         // A week later the shortest is tried again.
-        expect(beginsAt(device, Date.now() + 8 * 24 * 60 * 60 * 1000)).toBe(5);
+        expect(beginsAt(device, false, Date.now() + 8 * 24 * 60 * 60 * 1000)).toBe(5);
         session.close();
     });
 
@@ -149,6 +149,18 @@ describe('the latency that finds itself', () => {
         await settled();
         expect(latencies(engine)).toEqual([]);
         session.close();
+    });
+
+    it('begins a card that is played directly at two turns, and goes longer from there', async () => {
+        const engine = diagnosticEngine();
+        const session = await connectAsPage(engine);
+        useCoreLive.setState({ audio: { ...at(QUIET), direct: true }, audioKnown: true });
+        renderHook(() => useCoreLatency());
+        await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 1.3']));
+        session.close();
+        const drops = new Drops();
+        const short = (underruns: number) => at(`latency_ms=1.3 asked_ms=1.3 underruns=${underruns}`);
+        expect([0, 1, 2, 3].map((n) => drops.next(short(n), n * 6000)).at(-1)).toBe(2);
     });
 
     it('waits while another audio change is still being remembered', async () => {

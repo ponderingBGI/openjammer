@@ -33,6 +33,8 @@ export interface CoreAudio {
     heldMs: number;
     /** Whether the card is given silence while the patch runs on. */
     muted: boolean;
+    /** Whether the engine plays the card itself, with nothing in between: such a card can run at a few turns of sound. */
+    direct: boolean;
     /**
      * Whether the patch is in use: sound reached the card in the last two
      * seconds. `null` from an engine that does not say.
@@ -80,6 +82,7 @@ export function parseAudioLine(rest: string): CoreAudio | null {
         heldMs: number('held_ms'),
         // An engine from before muting has no such field, and always plays.
         muted: s.get('muted') === 'yes',
+        direct: s.get('direct') === 'yes',
         sounding: s.has('sounding') ? s.get('sounding') === 'yes' : null,
         recording: number('recording'),
         rolling: number('rolling'),

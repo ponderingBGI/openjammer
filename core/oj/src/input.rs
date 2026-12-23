@@ -385,7 +385,9 @@ impl Input {
     pub fn of(name: String, format: Format, settings: &Settings) -> Input {
         let mut input = Input::new(Box::new(OfCard(name, format)), format.rate, format.period);
         input.settings = settings.clone();
-        input.smooth = format.period as f64;
+        // What it hears is in the block made next: the way through is as long
+        // as the card's buffer, which the output says.
+        input.smooth = 0.0;
         input.of_card = true;
         input
     }

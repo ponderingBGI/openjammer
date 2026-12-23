@@ -3,12 +3,12 @@ import { useAudioStore } from '../store/audioStore';
 import { inDesktopCore, inWebCore } from '../core/coreSwitch';
 import { useCoreLive } from '../core/coreLiveStore';
 import { useCoreRuntime } from '../core/coreRuntime';
-import { BUFFER_MS, ENGINE_LATENCY_MS, LOW_LATENCY_MS, changeAudio, loadRemembered, rememberFound, useCoreAudioSettings, type AudioChoice } from '../core/coreAudioSettings';
+import { BUFFER_MS, DIRECT_LATENCY_MS, ENGINE_LATENCY_MS, LOW_LATENCY_MS, changeAudio, loadRemembered, rememberFound, useCoreAudioSettings, type AudioChoice } from '../core/coreAudioSettings';
 import type { CoreAudio } from '../core/coreLive';
 import type { CoreSession } from '../core/CoreSession';
 
 /** The latencies a sound card is tried at, from the shortest: the next one when it drops out. */
-const STEPS = [LOW_LATENCY_MS, 10, BUFFER_MS.interactive, ENGINE_LATENCY_MS];
+const STEPS = [DIRECT_LATENCY_MS, 2, LOW_LATENCY_MS, 10, BUFFER_MS.interactive, ENGINE_LATENCY_MS];
 
 /** This many moments of silence within this long are a card that cannot keep up; one alone is a hiccup. */
 const DROPS = 3;
@@ -32,10 +32,10 @@ function found(): Found {
     }
 }
 
-/** The latency a device begins at: the one it was last found to need, else the shortest. */
-export function beginsAt(device: string, now = Date.now()): number {
+/** The latency a device begins at: the one it was last found to need, else the shortest of its sort. */
+export function beginsAt(device: string, direct = false, now = Date.now()): number {
     const was = found()[device];
-    return was && STEPS.includes(was.ms) && now - was.at < KEPT_MS ? was.ms : LOW_LATENCY_MS;
+    return was && STEPS.includes(was.ms) && now - was.at < KEPT_MS ? was.ms : direct ? DIRECT_LATENCY_MS : LOW_LATENCY_MS;
 }
 
 function keep(device: string, ms: number): void {
@@ -123,7 +123,7 @@ export function useCoreLatency(): void {
             void move(session, longer);
             return;
         }
-        const begins = beginsAt(audio.device);
+        const begins = beginsAt(audio.device, audio.direct);
         if (askedOf(audio) === begins) void rememberFound(begins);
         if (tried.current.has(audio.device) || !mayShorten(audio, begins)) return;
         tried.current.add(audio.device);

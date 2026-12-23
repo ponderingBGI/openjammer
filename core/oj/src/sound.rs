@@ -1614,7 +1614,7 @@ impl Sound {
         format!(
             "audio device={:?} rate={} channels={} period={} ahead={} latency_ms={:.1} \
              asked_ms={:.1} played={played} underruns={underruns} silent={silent} longest={longest} \
-             held_ms={:.1} muted={}",
+             held_ms={:.1} muted={} direct={}",
             self.sink.name(),
             f.rate,
             f.channels,
@@ -1624,6 +1624,7 @@ impl Sound {
             self.settings.latency_ms,
             self.held.as_secs_f64() * 1000.0,
             if self.muted { "yes" } else { "no" },
+            if self.by_hand { "yes" } else { "no" },
         )
     }
 

@@ -490,7 +490,8 @@ pub(crate) mod alsa_card {
         fn ask(name: &str) -> Option<Reserved> {
             // However this program ends, its end of `cat` is closed, and the
             // card is given back.
-            let asks = r#"pw-reserve -r -n "$0" -a OpenJammer -p 20 & exec >/dev/null; cat; kill $!"#;
+            let asks =
+                r#"pw-reserve -r -n "$0" -a OpenJammer -p 20 & exec >/dev/null; cat; kill $!"#;
             let child = Command::new("sh")
                 .args(["-c", asks, name])
                 // The libraries an AppImage brings are not the system's.
