@@ -281,7 +281,8 @@ jobs:
           set -o pipefail
           files=(src/core/__tests__/*.integration.test.ts src/core/web/__tests__/*.integration.test.ts)
           log="${RUNNER_TEMP}/core-integration.log"
-          bun test "${files[@]}" 2>&1 | tee "$log"
+          # --parallel also gives each file a process state of its own.
+          bun test --parallel "${files[@]}" 2>&1 | tee "$log"
           if grep -qE '^[[:space:]]*[1-9][0-9]* (skip|todo)' "$log" \
             || ! grep -qE '^[[:space:]]*[1-9][0-9]* pass' "$log" \
             || ! grep -qF "across ${#files[@]} files" "$log"; then
