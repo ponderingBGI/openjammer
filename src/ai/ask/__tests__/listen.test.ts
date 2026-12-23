@@ -6,7 +6,7 @@ import type { CoreGraphBinding } from '../../../core/coreGraph';
 import { useCoreLive } from '../../../core/coreLiveStore';
 import { docFromLines, type Kind } from '../../../core/protocol';
 import { useLogStore } from '../../../store/logStore';
-import { lookAtNode } from '../listen';
+import { lookAtNode, unseen } from '../listen';
 
 const patch = docFromLines(['node out audio.out', 'node synth audio.sine']);
 const kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -37,6 +37,22 @@ describe('the engine\'s lines about a node', () => {
         expect((other.data as { recentLogs: unknown[] }).recentLogs).toEqual([]);
         const own = await lookAtNode(binding, 'synth');
         expect((own.data as { recentLogs: Array<{ message: string }> }).recentLogs.map((l) => l.message)).toEqual(['stopped: timed out']);
+    });
+});
+
+describe('whether a picture is seen', () => {
+    const screen = docFromLines(['node fill picture.fill', 'node screen picture.out', 'node bare picture.out', 'wire fill.picture -> screen.picture']);
+    const answering = (answer: { ok: boolean; lines: Array<{ head: string; rest: string }>; reasons: string[] }) =>
+        ({ model: () => ({ kinds, patch: screen, layout: docFromLines([]) }), session: { patch: screen, request: async () => answer } }) as unknown as CoreGraphBinding;
+
+    it('is what the engine can show of it, at the node that makes it and at the screen', async () => {
+        const shown = answering({ ok: true, lines: [{ head: 'pixels', rest: 'fill.picture 8x8 AAAA' }], reasons: [] });
+        for (const id of ['fill', 'screen']) expect((await lookAtNode(shown, id)).summary).toBe(`${id} shows a picture.`);
+        expect((await lookAtNode(shown, 'bare')).summary).toContain('no picture is wired to it');
+        expect(await unseen(shown, ['fill', 'screen', 'bare'])).toBe('');
+        const refused = answering({ ok: false, lines: [], reasons: ['not in a page'] });
+        expect((await lookAtNode(refused, 'screen')).summary).toContain('empty frame: not in a page');
+        expect(await unseen(refused, ['fill', 'screen', 'bare'])).toContain('screen shows no picture here');
     });
 });
 

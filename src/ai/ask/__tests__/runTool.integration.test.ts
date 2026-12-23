@@ -179,6 +179,53 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await until('the person\'s value taken back', () => patchNow().nodes.get('osc')?.sets.get('freq') === '220');
     }, 30_000);
 
+    it('puts nodes together into one, works inside it, gives it a port, and takes it apart', async () => {
+        await edit('node lp audio.lowpass cutoff=700', 'wire osc.audio -> lp.audio', 'wire lp.audio -> out.audio');
+        history().clear();
+        expect(await edit('group tone osc lp', 'name tone Warm tone')).toMatchObject({ ok: true, text: 'Done.', touched: ['tone'] });
+        await binding.idle();
+        expect([...patchNow().nodes.keys()].sort()).toEqual(['clock', 'out', 'tone']);
+        expect(patchNow().wires.get('out.audio')).toBe('tone.audio');
+        expect(useGraphStore.getState().nodes.get('tone')?.data.displayName).toBe('Warm tone');
+        expect(history().entries).toHaveLength(1);
+        await until('the inside read', () => useGraphStore.getState().nodes.has('tone/lp') || undefined);
+        expect((await tool('look', { what: 'patch' })).text).toMatch(/# inside tone\n(?:.*\n)*node tone\/lp audio\.lowpass cutoff=700\n(?:.*\n)*wire tone\/osc\.audio -> tone\/lp\.audio\nwire tone\/lp\.audio -> tone\/:outputs\.audio/);
+
+        // A port made inside is wired outside in the same edit, and it is one step of undo.
+        const made = await edit(
+            'node tone/echo audio.delay time=0.2', 'wire tone/lp.audio -> tone/echo.audio', 'wire tone/echo.audio -> tone/:outputs.audio', 'set tone/osc.freq 110',
+            'wire tone/:inputs.dark -> tone/lp.cutoff', 'node wob ctl.lfo rate=2', 'wire wob.value -> tone.dark',
+        );
+        expect(made).toMatchObject({ ok: true, text: 'Done.' });
+        expect(made.touched).toEqual(expect.arrayContaining(['tone/echo', 'tone/lp', 'tone/osc', 'wob', 'tone']));
+        await binding.idle();
+        expect(history().entries).toHaveLength(2);
+        expect(patchNow().wires.get('tone.dark')).toBe('wob.value');
+        await until('the inside read again', () => useGraphStore.getState().nodes.has('tone/echo') || undefined);
+        const now = (await tool('look', { what: 'patch' })).text;
+        for (const line of ['node tone/osc audio.sine freq=110', 'wire tone/echo.audio -> tone/:outputs.audio', 'wire tone/:inputs.dark -> tone/lp.cutoff']) expect(now).toContain(line);
+        expect(await edit('set tone/lp.cutoff 300')).toMatchObject({ ok: false, text: expect.stringContaining('set tone.dark') });
+        expect(await tool('look', { what: 'node', of: 'tone/echo' })).toMatchObject({ ok: true, text: expect.stringContaining('tone/lp.audio') });
+
+        // Letting go of the port lets go of what is wired to it.
+        expect(await edit('del tone/lp', 'wire tone/osc.audio -> tone/echo.audio')).toMatchObject({ ok: true });
+        await binding.idle();
+        expect(patchNow().wires.has('tone.dark')).toBe(false);
+        expect((await edit('node tone/lost audio.sine')).text).toContain('reaches no output of its group: tone/lost');
+        expect(await edit('wire wob.value -> tone/osc.freq')).toMatchObject({ ok: false, text: expect.stringContaining('tone/:inputs.<port>') });
+        expect(await edit('node nope/x audio.sine')).toMatchObject({ ok: false, text: expect.stringContaining('there is no group nope') });
+
+        expect(await edit('ungroup tone')).toMatchObject({ ok: true });
+        await binding.idle();
+        expect(patchNow().nodes.has('echo')).toBe(true);
+        for (let steps = history().entries.length; steps > 0; steps--) {
+            history().undo();
+            await binding.idle();
+        }
+        await until('all of it taken back', () => patchNow().nodes.get('osc')?.sets.get('freq') === '220' && !patchNow().nodes.has('tone'));
+        await edit('del lp', 'wire osc.audio -> out.audio');
+    }, 60_000);
+
     it('says how a node is wired and how loud it is', async () => {
         await given(['node wob ctl.lfo rate=3']);
         // The meters say what the last thirtieth of a second held: read until the sine is heard.
