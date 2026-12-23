@@ -123,3 +123,49 @@ test('a card that has its cables is moved about and joins nothing', async ({ pag
     await page.mouse.up();
     expect(await wires(page)).toEqual(before);
 });
+
+test('a cable pulled out and let go on paper is out, and a miss takes nothing out', async ({ page }) => {
+    await open(page);
+    const before = await wires(page);
+    const cables = page.locator('.oj-cable.oj-cable--audio');
+    const socket = (await card(page, 'out').locator('[data-port-id]').first().boundingBox())!;
+    const [x, y] = [socket.x + socket.width / 2, socket.y + socket.height / 2];
+    const pull = async (to: [number, number]) => {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(...to, { steps: 8 });
+        await expect(page.locator('.oj-cable.is-temp')).toHaveCount(1);
+        await page.mouse.up();
+        await expect(page.locator('.oj-cable.is-temp')).toHaveCount(0);
+    };
+
+    // Beside its socket, and on another card: it goes back in.
+    await pull([x - 30, y]);
+    const synth = (await card(page, 'synth').locator('> *').first().boundingBox())!;
+    await pull([synth.x + synth.width / 2, synth.y + 14]);
+    await expect(cables).toHaveCount(1);
+    expect(await wires(page)).toEqual(before);
+
+    await pull([x - 120, y - 150]);
+    await expect(cables).toHaveCount(0);
+    await expect.poll(() => wires(page)).toEqual(before.filter((wire) => !wire.endsWith('-> out.audio')));
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => wires(page)).toEqual(before);
+    await expect(cables).toHaveCount(1);
+
+    // The keyboard's cable is three wires and one cable to the eye: all of it comes out, and back in.
+    const notes = page.locator('.oj-bundle:not(.is-temp)');
+    await expect(notes).toHaveCount(1);
+    const input = (await card(page, 'synth').locator('[data-port-id]').first().boundingBox())!;
+    await page.mouse.move(input.x + input.width / 2, input.y + input.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(input.x - 60, input.y + 200, { steps: 8 });
+    await expect(page.locator('.oj-bundle.is-temp')).toHaveCount(1);
+    await expect(notes).toHaveCount(0);
+    await page.mouse.up();
+    await expect.poll(() => wires(page)).toEqual(['synth.audio -> out.audio']);
+    await expect(notes).toHaveCount(0);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => wires(page)).toEqual(before);
+    await expect(notes).toHaveCount(1);
+});
