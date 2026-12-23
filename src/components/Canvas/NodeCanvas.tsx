@@ -3,6 +3,7 @@
  */
 
 import { useCallback, useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
+import { flushSync } from 'react-dom';
 import type { Position, Connection, GraphNode } from '../../engine/types';
 import { useGraphStore, getNodeDimensions, type NodeBounds } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
@@ -26,6 +27,7 @@ import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
 import { Hint, type CableBundleWire } from '@openjammer/oj-ui';
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
+import { nearestCable } from './nearestCable';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import type { CableFeed } from './cableSignal';
@@ -1285,6 +1287,27 @@ export function NodeCanvas() {
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: getPortPosition reads an untracked cache
     }, [getPortPosition, feedsOf, sharedSockets, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, portLayoutVersion, bundleInHand, loose]);
 
+    /*
+     * Where cables lie over each other, the one nearest to the pointer is drawn
+     * last, so that what lights up, what a click chooses and what a pull takes
+     * is the one that is pointed at.
+     */
+    const [raised, setRaised] = useState<string | null>(null);
+    const raiseNearest = useCallback((event: React.MouseEvent) => {
+        if (event.buttons) return;
+        const nearest = nearestCable(event.clientX, event.clientY);
+        // At once: a press may follow in the same frame.
+        if (nearest !== undefined && nearest !== raised) flushSync(() => setRaised(nearest));
+    }, [raised]);
+    const renderCables = () => {
+        const all = cableLayout
+            ? [...cableLayout.single.map((wire) => ({ key: wire.id, drawn: renderConnection(wire) })), ...cableLayout.ropes.map((rope) => ({ key: rope.key, drawn: renderRope(rope) }))]
+            : Array.from(connections.values(), (wire) => ({ key: wire.id, drawn: renderConnection(wire) }));
+        const top = raised === null ? -1 : all.findIndex(({ key }) => key === raised);
+        if (top >= 0) all.push(...all.splice(top, 1));
+        return all.map(({ key, drawn }) => drawn && <g key={key} data-cable={key}>{drawn}</g>);
+    };
+
     // The bundle in hand: from its sockets (a cable being moved) or its handle, to the pointer.
     const bundlePointer = useBundleDrag((s) => s.pointer);
     const bundleAnchor = useBundleDrag((s) => s.anchor);
@@ -1694,10 +1717,8 @@ export function NodeCanvas() {
                 >
                     {/* Connections Layer */}
                     <div className="connections-layer">
-                        <svg>
-                            {cableLayout
-                                ? <>{cableLayout.single.map(renderConnection)}{cableLayout.ropes.map(renderRope)}</>
-                                : Array.from(connections.values()).map(renderConnection)}
+                        <svg onMouseMove={raiseNearest}>
+                            {renderCables()}
                             {renderTempConnection()}
                             {renderBundleInHand()}
                             {renderReach()}

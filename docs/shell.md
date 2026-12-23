@@ -179,7 +179,9 @@ same name. Never another number, because that is somebody's dial.
 
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
-side by side in its socket (`sharedSocket.ts`), so each can be seen and taken on its own.
+side by side in its socket (`sharedSocket.ts`), so each can be seen and taken on its own. Where
+cables lie over each other, the one whose line is nearest to the pointer lights up and is taken
+(`nearestCable.ts`).
 
 ---
 
