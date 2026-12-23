@@ -235,26 +235,7 @@
     &:hover .oj-port-row__label { opacity: 1; }
 }
 
-/* ---- Degraded / bypassed states -------------------------------------- */
-
-.oj-node.is-bypassed {
-    background: var(--bg-tertiary);
-}
-
-.oj-node.is-bypassed .oj-node__title {
-    text-decoration: line-through;
-}
-
-.oj-node.is-bypassed .oj-node__content::after {
-    content: '';
-    position: absolute;
-    right: 0;
-    left: 0;
-    top: 50%;
-    height: 1px;
-    background: var(--border-strong);
-    pointer-events: none;
-}
+/* ---- Degraded state -------------------------------------- */
 
 .oj-node.is-watchdog-bypassed {
     border-color: var(--accent-warning);

@@ -40,14 +40,15 @@ impl Player {
             sandbox,
             sample_rate,
         };
-        player.start_plugins();
+        player.start_plugins(true);
         Ok(player)
     }
 
     /// Open the plugins that are not open yet and line the paths up with
-    /// their latencies, before their first block.
-    fn start_plugins(&mut self) {
-        self.sandbox.plugins.start(self.sample_rate as f32);
+    /// their latencies, before their first block with `wait`, and else as
+    /// each is open.
+    fn start_plugins(&mut self, wait: bool) {
+        self.sandbox.plugins.start(self.sample_rate as f32, wait);
         self.line_up();
     }
 
@@ -223,7 +224,7 @@ impl Player {
         // given again: each as often as it was let go of.
         self.sandbox.left.give(&mut self.engine);
         stock(self);
-        self.start_plugins();
+        self.start_plugins(!self.sandbox.plugins.live);
         // A clock that is new has not run yet: like at the start, it runs
         // once for no frames so that its rate is known.
         for clock in fresh {
@@ -250,7 +251,7 @@ impl Player {
         self.engine.set_sample_rate(sample_rate as f32);
         self.beat.set_sample_rate(sample_rate);
         self.sandbox.plugins.restart_all();
-        self.start_plugins();
+        self.start_plugins(true);
     }
 
     /// Run one audio block of `frames` frames, at most [`BLOCK`], and then

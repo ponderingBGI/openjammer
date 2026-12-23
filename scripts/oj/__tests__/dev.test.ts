@@ -2,7 +2,7 @@
 
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { coreBuildCommand, coreJuceBuildCommand, parseNativeDevOptions, releaseCoreEnv } from '../dev';
+import { coreBuildCommand, coreJuceBuildCommand, coreVideoBuildCommand, parseNativeDevOptions, releaseCoreEnv } from '../dev';
 
 test('--all and --plugins build the JUCE plugin host, and are not handed to Tauri', () => {
   expect(parseNativeDevOptions([])).toEqual({ passthrough: [], juce: false });
@@ -31,6 +31,14 @@ test('bun native --all builds the core plugin host with JUCE, apart from the cor
   expect(cmd[cmd.indexOf('--features') + 1]).toBe('oj-plughost/juce');
   // The lightweight default stays without it.
   expect(coreBuildCommand().join(' ')).not.toContain('juce');
+});
+
+test('bun native builds live video apart from the core, which plays without it', () => {
+  const cmd = coreVideoBuildCommand();
+  expect(cmd[cmd.indexOf('--target-dir') + 1]).toMatch(/core[\\/]target$/);
+  expect(cmd[cmd.indexOf('-p') + 1]).toBe('oj-video');
+  expect(cmd[cmd.indexOf('--features') + 1]).toBe('oj-video/pipewire');
+  expect(coreBuildCommand()).not.toContain('oj-video');
 });
 
 test('a release app is pointed at the core bun native built', () => {

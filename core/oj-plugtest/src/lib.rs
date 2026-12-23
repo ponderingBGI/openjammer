@@ -698,6 +698,7 @@ impl PluginStateImpl for Main<'_> {
         let mut text = String::new();
         input.read_to_string(&mut text)?;
         self.shared.given.fetch_add(1, Ordering::Relaxed);
+        self.take_long();
         let mut words = text.split_whitespace();
         if words.next() != Some("ojtest1") {
             return Err(PluginError::Message("not a state of this plugin"));
@@ -717,6 +718,11 @@ impl PluginStateImpl for Main<'_> {
                 "shape" => shared
                     .shape
                     .store(value.parse().unwrap_or(0), Ordering::Relaxed),
+                // A large one takes its time.
+                "takes" => {
+                    let ms = value.parse().unwrap_or(0);
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                }
                 "played" => shared
                     .played
                     .store(value.parse().unwrap_or(0), Ordering::Relaxed),
@@ -743,8 +749,8 @@ impl Main<'_> {
 }
 
 impl Main<'_> {
-    /// The preset plugin's editor is a large one: 600 ms to make, and to
-    /// let go of.
+    /// The preset plugin is a large one: 600 ms to take a state, to make its
+    /// editor, and to let go of it.
     fn take_long(&self) {
         if self.shared.which == Which::Preset {
             std::thread::sleep(std::time::Duration::from_millis(600));

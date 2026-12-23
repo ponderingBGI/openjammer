@@ -11,16 +11,16 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { currentPortName } from '../../../engine/portVocabulary';
-import { nodeDefinitions } from '../../../engine/registry';
+import { OLD_NODE_TYPES } from '../../../engine/oldNodeTypes';
 
 /** The words this vocabulary retired, as PORT LABELS. */
 const RETIRED = ['Audio In', 'Audio Out', 'AUDIO IN', 'AUDIO OUT', 'AUDIO', 'INPUT', 'OUTPUT', 'Input', 'Output', 'Audio'];
 
-describe('the registry, which old songs are matched against', () => {
-    it.each(Object.values(nodeDefinitions).map((definition) => [definition.type, definition] as const))('%s calls its generic ports In and Out', (_type, definition) => {
-        for (const port of definition.defaultPorts) {
+describe('the old node types, which old songs are matched against', () => {
+    it.each(Object.entries(OLD_NODE_TYPES))('%s calls its generic ports In and Out', (type, definition) => {
+        for (const port of definition.ports) {
             if (!['audio-in', 'audio-out', 'in', 'out'].includes(port.id)) continue;
-            expect(['In', 'Out'], `${definition.type}.${port.id} = "${port.name}"`).toContain(port.name);
+            expect(['In', 'Out'], `${type}.${port.id} = "${port.name}"`).toContain(port.name);
         }
     });
 });

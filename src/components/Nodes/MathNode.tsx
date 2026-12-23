@@ -1,8 +1,7 @@
 /**
  * Math Node — the Add / Subtract pair.
  *
- * Two universal inputs, one universal output. The ports show the rainbow until
- * something types them, then take the wire colour they resolved to.
+ * Two inputs, one output, in the colour of what the kind carries: sounds or numbers.
  *
  * The OPERATION is a control, not an identity you have to delete and re-add:
  * `add` and `subtract` declare identical ports, so flipping between them is one
@@ -65,10 +64,6 @@ export function MathNode({
     const isAgentPending = useIsAgentPending(node.id);
     const isAdd = node.type === 'add';
 
-    // The resolved type for port colouring (stored in node data). A universal
-    // port shows the rainbow until typed; once resolved it takes that wire colour.
-    const resolvedType = node.data.resolvedType as 'audio' | 'control' | null;
-
     const setOperation = useCallback((next: 'add' | 'subtract') => {
         if (next === node.type) return;
         beginGesture();
@@ -81,10 +76,9 @@ export function MathNode({
             key={port.id}
             side={side}
             // On the core a port is typed by its kind (a sound mix, a number sum).
-            kind={port.type === 'universal' ? 'universal' : port.type}
+            kind={port.type}
             label={port.name}
             connected={!!hasConnection?.(port.id)}
-            {...(resolvedType && port.type === 'universal' ? { resolvedKind: resolvedType } : {})}
             data-node-id={node.id}
             data-port-id={port.id}
             data-port-type={port.type}

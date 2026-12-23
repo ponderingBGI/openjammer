@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { midiBytes, track } from '../src/song/__tests__/midiBytes';
 import { activateCore, needsPageCore } from './journeys/coreSupport';
 
 /**
@@ -24,13 +25,14 @@ const nodes = (page: Page) => page.evaluate(() => window.__ojCore!.session.patch
 /** Ask the engine something, as a terminal or an agent would. */
 const tell = (page: Page, line: string) => page.evaluate(async (said) => { await window.__ojCore!.session.request(said); }, line);
 
-async function drop(page: Page, name: string, at: { x: number; y: number }, bytes = piano) {
-    await page.evaluate(({ name, bytes, at }) => {
+/** Let a file go at a point of the canvas, or in the middle of what `on` finds. */
+async function drop(page: Page, name: string, at: { x: number; y: number }, bytes = piano, on = '.node-canvas') {
+    await page.evaluate(({ name, bytes, at, on }) => {
         const dataTransfer = new DataTransfer();
         dataTransfer.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], name));
-        const canvas = document.querySelector('.node-canvas')!;
-        for (const type of ['dragover', 'drop']) canvas.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: at.x, clientY: at.y }));
-    }, { name, bytes, at });
+        const target = document.querySelector(on)!;
+        for (const type of ['dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: at.x, clientY: at.y }));
+    }, { name, bytes, at, on });
 }
 
 test('a dropped file asks for its add-on once, and never again after Always', async ({ page }) => {
@@ -134,4 +136,35 @@ test('a right-click finds a node by its name and brings its add-on, and on a cho
     await page.keyboard.press('Control+z');
     await expect.poll(wiring).toEqual({ reverb: undefined, fed: false, feeds: false });
     expect(await places()).not.toEqual(roomy);
+});
+
+test('a MIDI file goes into the song: onto the instrument it is let go on, else on tracks of its own', async ({ page }) => {
+    await activateCore(page);
+    const bass = track([0, 0xc0, 33], [0, 0x90, 36, 100], [96, 0x80, 36, 0]);
+    const drums = track([0, 0x99, 38, 90], [24, 0x89, 38, 0]);
+    const midi = (...parts: number[][]) => Buffer.from(midiBytes(parts)).toString('base64');
+    const clips = page.locator('.arrangement-clip');
+    await page.evaluate(async () => { await window.__ojCore!.session.edit(['node hands keys.in', 'node tune audio.poly', 'wire hands.notes -> tune.notes']); });
+    const card = '[data-canvas-node-root="tune"]';
+    await expect(page.locator(card)).toBeVisible();
+    const before = await nodes(page);
+
+    // The synth plays it: a track for it, and no other instrument.
+    await drop(page, 'riff.mid', { x: 420, y: 200 }, midi(bass), card);
+    await expect(clips).toHaveCount(1);
+    await expect(page.locator('.addon-ask')).toHaveCount(0);
+    expect(await page.evaluate(() => [...window.__ojCore!.session.patch.nodes.values()].filter(({ kind }) => kind === 'audio.voice').length)).toBe(0);
+
+    // Two parts bring an instrument each; without the timeline it is asked for first.
+    await tell(page, 'addon remove timeline');
+    await expect(page.locator('.oj-dock-edge')).toHaveCount(0);
+    await drop(page, 'song.mid', { x: 420, y: 60 }, midi(bass, drums));
+    await page.locator('.addon-ask').getByRole('button', { name: 'Add' }).click();
+    await expect(clips).toHaveCount(3);
+    await expect(page.locator('.addon-ask')).toHaveCount(0);
+    await expect.poll(() => nodes(page)).toBeGreaterThan(before + 1);
+
+    // One step back takes the whole file out again.
+    await page.keyboard.press('Control+z');
+    await expect(clips).toHaveCount(1);
 });

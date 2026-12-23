@@ -20,8 +20,8 @@ import { announce } from '../../a11y/announce';
 // happen to be imported below would mean a harmless reorder of that list
 // silently restyles the canvas. So the cascade is pinned here instead, above
 // every component import, in the exact order these blocks had inside the former
-// single SchematicNodes.css. `SchematicBase.css` is first (it also pulls
-// `_sockets.css`) because every family may override its single-class rules.
+// single SchematicNodes.css. `SchematicBase.css` is first because every family
+// may override its single-class rules.
 import './SchematicBase.css';
 import './SpeakerNode.css';
 import './MicrophoneNode.css';
@@ -41,8 +41,7 @@ import { useCardLane } from '../Arrangement/cardLanes';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
-import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
-import { getInvoke, isTauri } from '../../ai/tauri';
+import { getDynamicPlugin } from '../../engine/dynamicRegistry';
 import { Jack, NodeFrame, NodeShell, PortRow, Hint, StatusPill, NodeRestContext } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from '../../core/nodeKeys';
 import { outputShownAtRest } from '../../core/shownOutputs';
@@ -59,6 +58,8 @@ import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
 
 /** The host kind that reads a photo kept beside the patch (`core/pictureRefs.ts`): its card is the picture alone. */
 const PHOTO_KIND = 'picture.file';
+/** Live video: their picture is their card, with the output sockets on its edge. */
+const VIDEO_KINDS: ReadonlySet<string> = new Set(['video.in', 'video.out']);
 const TRACK_KIND = 'timeline.track';
 import { faceInputs, groupDials } from '../../core/faceInputs';
 import { useCoreLive } from '../../core/coreLiveStore';
@@ -82,11 +83,10 @@ const SCHEMATIC_TYPES = [
 const NONE: ReadonlySet<string> = new Set();
 
 /** The ends of a group, seen from inside: their sockets are all they are. */
-const ALWAYS_OPEN: ReadonlySet<string> = new Set(['input-panel', 'output-panel', 'canvas-input', 'canvas-output']);
+const ALWAYS_OPEN: ReadonlySet<string> = new Set(['input-panel', 'output-panel']);
 
 export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps) {
     const [isDragging, setIsDragging] = useState(false);
-    const [pluginWindowOpen, setPluginWindowOpen] = useState(false);
     const dragStart = useRef<Position>({ x: 0, y: 0 });
     const nodeStarts = useRef<Map<string, Position>>(new Map());
 
@@ -202,9 +202,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             if (conn.targetNodeId === node.id) note('in', conn.targetPortId, conn.sourceNodeId);
         });
         const [ins, outs] = (['in', 'out'] as const).map((side) => {
-            const values = new Set(coreKind?.[side].filter((port) => port.flow === 'value').map((port) => port.name));
+            const kindPorts = new Map(coreKind?.[side].map((port) => [port.name, port]));
             const ports = node.ports.filter((port) => port.direction === (side === 'in' ? 'input' : 'output'));
-            return restSockets(side, ports.map(({ id }) => ({ id, value: values.has(id) })), ends[side]);
+            return restSockets(side, ports.map(({ id }) => ({ id, value: kindPorts.get(id)?.flow === 'value', picture: kindPorts.get(id)?.type === 'picture' })), ends[side]);
         }) as [ReturnType<typeof restSockets>, ReturnType<typeof restSockets>];
         return {
             tucked: (portId: string) => !ins.shown.has(portId) && !outs.shown.has(portId),
@@ -384,13 +384,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
 
     /** What makes a socket the canvas's: what it carries, whether a cable is in it, and the gestures. */
     function socketProps(port: GraphNode['ports'][number], side: 'input' | 'output') {
-        // Universal ports (e.g. the Multiplier's in/out) render violet and adopt
-        // the resolved wire color once typed; audio is blue, everything else grey.
+        // A port of no known type renders violet; audio is teal, everything else grey.
         const portKind = port.type === 'audio' ? 'audio' : port.type === 'universal' ? 'universal' : 'control';
-        const resolved =
-            (node.data as { resolvedType?: 'audio' | 'control' | null }).resolvedType ??
-            port.resolvedType ??
-            undefined;
         /*
          * An input that FOLLOWS another node's output with no wire (a core
          * metronome's click, a looper's beat, both from the patch's transport)
@@ -405,7 +400,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             : undefined;
         return {
             kind: portKind,
-            ...(port.type === 'universal' && resolved ? { resolvedKind: resolved } : {}),
             ...(followsText ? { title: followsText, 'aria-label': followsText, 'data-port-follows': follows } : {}),
             connected: hasConnection(port.id) || Boolean(follows),
             'data-node-id': node.id,
@@ -490,13 +484,14 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const onCoreCard = coreKind && node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) && getDynamicPlugin(node.pluginId) && coreParts();
     const pictureGenerator = onCoreCard ? generatorOf(coreKind) : null;
     const photo = onCoreCard && coreKind.id === PHOTO_KIND;
+    const video = onCoreCard && VIDEO_KINDS.has(coreKind.id);
     // A track of sound: the timeline keeps its time, so its card has no clock to wire.
     const soundTrack = onCoreCard && coreKind.id === TRACK_KIND && !node.ports.some((port) => port.id === 'clock');
     const isSlot = (portId: string) => pictureGenerator !== null && pictureGenerator.images.some((port) => port.name === portId);
     // The words' socket sits at the field's left edge: the field says the input, wired or typed, once.
     const onField = (portId: string) => pictureGenerator !== null && (portId === pictureGenerator.prompt?.name || pictureGenerator.files.some((port) => port.name === portId));
     const inputPorts = node.ports.filter(p => p.direction === 'input' && !drawn.has(p.id) && onFace(p.id) && !isSlot(p.id) && !onField(p.id));
-    const onPictureRow = (portId: string) => (pictureGenerator !== null && [pictureGenerator.made.name, pictureGenerator.said?.name].includes(corePortName(portId))) || Boolean(photo) || (Boolean(soundTrack) && portId === 'audio');
+    const onPictureRow = (portId: string) => (pictureGenerator !== null && [pictureGenerator.made.name, pictureGenerator.said?.name].includes(corePortName(portId))) || Boolean(photo) || Boolean(video) || (Boolean(soundTrack) && portId === 'audio');
     // An output a kind shows only once wired (a `keys.in`'s rows) shows too while a wire from an input is in
     // hand, since it could end there; a wire from an output could not, so it does not grow the card.
     const wireFromInput = isConnecting && Boolean(connectingFrom?.length) && connectingFrom!.every((from) =>
@@ -536,8 +531,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const coreHeld = corePlugin?.state === 'held';
     const coreStopped = corePlugin?.state === 'stopped' || corePlugin?.state === 'missing' || coreHeld;
     const pluginDegraded = (node.data as { pluginLoadError?: boolean }).pluginLoadError === true || (coreStopped && !coreHeld);
-    const hostedDescriptor = (node.data as Record<string, unknown>)[HOSTED_PLUGIN_DESCRIPTOR_KEY] as HostedPluginDescriptor | undefined;
-    const bypassed = (node.data as Record<string, unknown>).pluginBypassed === true || (node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed';
     const degradedWhy = hosted && corePlugin
         ? corePlugin.state === 'missing'
             ? `${hosted.name} is not on this computer: the node keeps its values and ${hosted.instrument ? 'is silent' : 'lets its sound through'}.`
@@ -591,16 +584,17 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             const own = new Set([...[...generator.images, ...generator.files].map((port) => port.name), generator.prompt?.name ?? '']);
             return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={manifestForDynamic(node.pluginId, dynamic)} sockets={sockets} promptSocket={fieldSocket(generator.prompt?.name)} fileSockets={fileSockets} socket={slotSocket} /><CoreDrivenList node={node} kind={coreKind} skip={own} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
         }
+        // On a Photo and on live video one socket stands at rest, the picture's, centred on the frame. What the engine
+        // said of it is its hint; that socket shows once a wire takes it, and while the card is pointed at or
+        // focused, to start one.
+        const frameSockets = () => node.ports.filter((port) => port.direction === 'output').map((port) => {
+            const socket = renderPort({ ...port, hideExternalLabel: true }, 'output');
+            if (port.id === 'picture') return socket;
+            return <span key={port.id} className="core-photo-card__more-socket" data-socket-at-rest={hasConnection(port.id) ? 'shown' : 'hidden'}>{socket}</span>;
+        });
         // A Photo: the picture alone, its sockets on the frame's edge.
         if (dynamic && photo) {
-            // One socket at rest, the picture, centred on the frame. What the engine said of the file is its hint;
-            // its socket shows once a wire takes it, and while the card is pointed at or focused, to start one.
-            const sockets = node.ports.filter((port) => port.direction === 'output').map((port) => {
-                const socket = renderPort({ ...port, hideExternalLabel: true }, 'output');
-                if (port.id === 'picture') return socket;
-                return <span key={port.id} className="core-photo-card__more-socket" data-socket-at-rest={hasConnection(port.id) ? 'shown' : 'hidden'}>{socket}</span>;
-            });
-            return <><core.CorePhotoCard node={node} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /></>;
+            return <><core.CorePhotoCard node={node} sockets={frameSockets()} /><CoreDrivenList node={node} kind={coreKind} /></>;
         }
         if (dynamic && soundTrack) {
             const sockets = node.ports.filter((port) => onPictureRow(port.id)).map((port) => renderPort({ ...port, hideExternalLabel: true }, 'output'));
@@ -610,7 +604,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             return <core.CoreWrittenSource node={node} kind={coreKind} />;
         }
         if (dynamic && node.pluginId) {
-            return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} socket={controlSocket} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
+            return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} socket={controlSocket} sockets={video ? frameSockets() : undefined} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
         }
         return <>{renderFace()}<CoreDrivenList node={node} kind={coreKind} skip={drawn} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
     };
@@ -714,7 +708,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             data-canvas-node-root={node.id}
             position={node.position}
             dragging={isDragging}
-            className={`node ${node.type}${bypassed ? ' is-bypassed' : ''}${(node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed' || coreStopped ? ' is-watchdog-bypassed' : ''}${pluginWindowOpen || corePlugin?.editor ? ' is-window-open' : ''}`}
+            className={`node ${node.type}${coreStopped ? ' is-watchdog-bypassed' : ''}${corePlugin?.editor ? ' is-window-open' : ''}`}
             data-plugin-state={corePlugin?.state}
             onDoubleClick={hosted ? (event) => {
                 // A double-click on the card opens the plugin's own editor, or brings it
@@ -745,7 +739,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                     disabled={corePlugin !== undefined && corePlugin.state !== 'running'}
                     onMouseDown={(event) => event.stopPropagation()}
                     onClick={(event) => { event.stopPropagation(); void toggleEditor(node.id); }}
-                ><span aria-hidden="true">↗</span></button></Hint> : hostedDescriptor?.has_gui ? <button type="button" className="oj-node__window" aria-label={`${pluginWindowOpen ? 'Close' : 'Open'} ${hostedDescriptor.name} window`} aria-pressed={pluginWindowOpen} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); if (!isTauri()) return; if (pluginWindowOpen) void getInvoke()?.('plugin_window_shell_close', { label: `plugin-${node.id.replace(/[^a-zA-Z0-9]/g, '-')}` }); else void getInvoke()?.('plugin_window_shell_open', { nodeId: node.id, projectId: 'current', pluginName: hostedDescriptor.name, owner: headerTitle, hasGui: hostedDescriptor.has_gui }); setPluginWindowOpen(!pluginWindowOpen); }}><span aria-hidden="true">↗</span></button> : undefined}
+                ><span aria-hidden="true">↗</span></button></Hint> : undefined}
                 </>}
                 selected={isSelected}
                 dragging={isDragging}

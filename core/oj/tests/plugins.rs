@@ -252,6 +252,89 @@ fn indexed(s: &Scratch, id: &str) -> bool {
 }
 
 #[test]
+fn installing_a_plugin_tries_it_first_and_replaces_only_when_told() {
+    let s = Scratch::new("install");
+    let own = s.0.join("own");
+    let dirs = own.display().to_string();
+    let env = [("OJ_CLAP_DIRS", dirs.as_str())];
+    let from = s.path("clap/oj-test.clap");
+    let to = own.join("oj-test.clap");
+    let listed = || -> Vec<_> {
+        let entries = std::fs::read_dir(&own).into_iter().flatten().flatten();
+        entries.map(|e| e.file_name()).collect()
+    };
+
+    let (ok, said) = s.oj_with(&["plugins", "install", &from, "--show", "--json"], &env);
+    assert!(ok && said.contains("\"there\":\"none\""), "{said}");
+    assert!(!own.exists(), "--show writes nothing");
+
+    let (ok, said) = s.oj_with(&["plugins", "install", &from, "--json"], &env);
+    assert!(ok && said.contains("\"clap.org.openjammer."), "{said}");
+    assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&from).unwrap());
+    assert_eq!(listed(), ["oj-test.clap"], "nothing else is left there");
+    let (ok, said) = s.oj_with(&["plugins", "scan"], &env);
+    assert!(ok && said.contains("clap.org.openjammer."), "{said}");
+
+    // The same one again is no change.
+    let (ok, said) = s.oj_with(&["plugins", "install", &from, "--json"], &env);
+    assert!(ok && said.contains("\"there\":\"same\""), "{said}");
+
+    // One that does not load never takes the place of one that does.
+    std::fs::create_dir_all(s.0.join("bad")).unwrap();
+    let bad = s.write("bad/oj-test.clap", "no plugin");
+    let (ok, said) = s.oj_with(&["plugins", "install", &bad], &env);
+    assert!(!ok && said.contains("--replace"), "{said}");
+    let (ok, _) = s.oj_with(&["plugins", "install", &bad, "--replace"], &env);
+    assert!(!ok);
+    assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&from).unwrap());
+    assert_eq!(listed(), ["oj-test.clap"]);
+
+    // Another version is replaced when told so.
+    std::fs::write(&to, "an older one").unwrap();
+    let (ok, said) = s.oj_with(&["plugins", "install", &from, "--replace"], &env);
+    assert!(ok, "{said}");
+    assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&from).unwrap());
+    assert_eq!(listed(), ["oj-test.clap"]);
+
+    // One for another system is refused before anyone is asked about it.
+    let (other, first): (_, &[u8]) = match cfg!(windows) {
+        true => ("Linux", b"\x7fELF"),
+        false => ("Windows", b"MZ\0\0"),
+    };
+    std::fs::write(&bad, first).unwrap();
+    let (ok, said) = s.oj_with(&["plugins", "install", &bad, "--show"], &env);
+    assert!(!ok && said.contains(&format!("made for {other}")), "{said}");
+
+    let text = s.write("notes.txt", "no plugin");
+    let (ok, said) = s.oj_with(&["plugins", "install", &text], &env);
+    assert!(!ok && said.contains("no plugin"), "{said}");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_folder_named_as_a_clap_is_one_that_holds_it() {
+    let s = Scratch::new("install-folder");
+    std::fs::create_dir_all(s.0.join("new/Test.clap")).unwrap();
+    std::fs::copy(&built().1, s.0.join("new/Test.clap/Test.clap")).unwrap();
+    let own = s.path("own");
+    let env = [("OJ_CLAP_DIRS", own.as_str())];
+    let (ok, said) = s.oj_with(&["plugins", "install", &s.path("new/Test.clap")], &env);
+    assert!(ok && said.contains("clap.org.openjammer."), "{said}");
+    let (ok, said) = s.oj_with(&["plugins", "scan"], &env);
+    assert!(ok && said.contains("clap.org.openjammer."), "{said}");
+}
+
+#[test]
+fn installing_in_the_locked_mode_loads_and_writes_nothing() {
+    let s = Scratch::new("install-locked");
+    let own = s.path("own");
+    let env = [("OJ_CLAP_DIRS", own.as_str()), ("OJ_TRUST", "locked")];
+    let (ok, said) = s.oj_with(&["plugins", "install", &s.path("clap/oj-test.clap")], &env);
+    assert!(!ok && said.contains("locked"), "{said}");
+    assert!(!Path::new(&own).exists());
+}
+
+#[test]
 fn a_scan_that_cannot_read_a_folder_keeps_the_kinds_it_did_not_see() {
     let s = Scratch::new("unread");
     s.scan();
@@ -1511,6 +1594,11 @@ impl<'a> Serving<'a> {
 
     fn stop(&mut self) {
         self.tell(&["stop"]);
+        self.ended();
+    }
+
+    /// Wait until the engine, told to stop, has.
+    fn ended(&mut self) {
         let began = Instant::now();
         while self.child.try_wait().unwrap().is_none() {
             assert!(began.elapsed().as_secs() < 30, "the engine did not stop");
@@ -1747,7 +1835,7 @@ fn a_served_patch_lines_up_a_plugin_latency_too() {
 /// A client of a served patch that hears everything the engine tells.
 struct Listener {
     heard: std::sync::mpsc::Receiver<String>,
-    _write: Box<dyn std::io::Write + Send>,
+    write: Box<dyn std::io::Write + Send>,
 }
 
 impl Listener {
@@ -1763,10 +1851,7 @@ impl Listener {
                 }
             }
         });
-        Listener {
-            heard,
-            _write: write,
-        }
+        Listener { heard, write }
     }
 
     /// Every line heard until one holds `word`, that one included.
@@ -2046,6 +2131,71 @@ fn a_preset_is_kept_in_its_turn_and_never_over_what_came_after_it() {
 }
 
 #[test]
+fn a_plugin_that_takes_long_leaves_the_rest_of_the_patch_playing() {
+    let s = Scratch::new("takes-long");
+    s.scan();
+    let patch = s.write(
+        "long.oj",
+        "node osc audio.sine freq=440\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let served = Serving::start_with(&s, &patch, &["--latency", "300"], &[]);
+    let underruns = || count(&served.tell(&["audio"]), "underruns");
+    let before = underruns();
+    // It is put in, given one state and then another, and starts anew with
+    // that: each takes it 600 ms, twice as long as the sound is ahead.
+    let said = served.tell(&["node", "p", PRESET]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    for value in ["0.5", "0.75"] {
+        let file = s.write(
+            "a.state",
+            &format!("ojtest1 value={value} shape=1 played=0"),
+        );
+        let (ok, said) = s.oj(&["blob", "add", &patch, &file, "p.state"]);
+        assert!(ok, "{said}");
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+    assert_eq!(underruns(), before);
+    served.tell(&["restart", "p"]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(underruns(), before);
+    // It has taken the last of them.
+    served.tell(&["save", "p"]);
+    let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
+    assert!(
+        state.starts_with("ojtest1 value=0.75 shape=1 played=0 given=1"),
+        "{state}"
+    );
+}
+
+#[test]
+fn a_key_let_go_while_a_plugin_takes_a_state_is_let_go() {
+    let s = Scratch::new("let-go");
+    s.scan();
+    let patch = s.write(
+        "keys.oj",
+        &format!(
+            "node k keys.in\nnode t {TONE} level=0.5\nnode out audio.out\n\
+             wire k.notes -> t.notes\nwire t.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    served.tell(&["note", "k", "on", "69"]);
+    served.wait_for("audio", "sounding=yes", Duration::from_secs(5));
+    let state = s.write("slow.state", "ojtest1 value=0.5 shape=1 takes=800");
+    let (ok, said) = s.oj(&["blob", "add", &patch, &state, "t.state"]);
+    assert!(ok, "{said}");
+    std::thread::sleep(Duration::from_millis(300));
+    served.tell(&["note", "k", "off", "69"]);
+    served.wait_for("audio", "sounding=no", Duration::from_secs(20));
+    // It plays on: the next key is heard.
+    served.tell(&["note", "k", "on", "57"]);
+    served.wait_for("audio", "sounding=yes", Duration::from_secs(5));
+}
+
+#[test]
 fn a_plugin_is_kept_when_the_engine_ends_and_only_what_stayed_is() {
     let s = Scratch::new("preset-stop");
     s.scan();
@@ -2209,6 +2359,94 @@ fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
     // The bytes are the patch's to keep, though only the kind names them.
     let (ok, said) = s.oj(&["blob", "gc", &patch]);
     assert!(ok && said.contains("0 file(s) removed"), "{said}");
+}
+
+#[test]
+fn a_kept_preset_outlives_an_engine_that_ends_while_its_plugin_opens() {
+    let s = Scratch::new("ends-opening");
+    s.scan();
+    let patch = s.write(
+        "p.oj",
+        &format!(
+            "node osc audio.sine\nnode p {PRESET}\nnode out audio.out\n\
+             wire osc.audio -> p.audio\nwire p.audio -> out.audio\n"
+        ),
+    );
+    let mut served = Serving::start_with(
+        &s,
+        &patch,
+        &["--latency", "300"],
+        &[("OJ_PLUGIN_DEADLINE_MS", "200")],
+    );
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    served.tell(&["editor-open", "p"]);
+    listener.until("op set p.state blob:", Duration::from_secs(20));
+    let kept = |patch: &str| named_state(patch, &std::fs::read_to_string(patch).unwrap());
+    let before = kept(&patch);
+    assert!(before.contains(" shape=1 "), "{before}");
+    // It starts anew, an edit has it open while the patch plays on, and the
+    // engine ends before its next block: what it holds then is its default.
+    let mut listener = listener;
+    let said = b"restart p\nnode more audio.sine\nstop\n";
+    listener.write.write_all(said).unwrap();
+    listener.write.flush().unwrap();
+    served.ended();
+    let after = kept(&patch);
+    assert!(after.contains(" shape=1 "), "{after}");
+}
+
+#[test]
+fn a_state_named_as_the_engine_ends_is_not_undone_by_the_one_before_it() {
+    let s = Scratch::new("ends-given");
+    s.scan();
+    let patch = preset_patch(&s);
+    let mut served = Serving::start_with(
+        &s,
+        &patch,
+        &["--latency", "300"],
+        &[("OJ_PLUGIN_DEADLINE_MS", "200")],
+    );
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let mut listener = Listener::join(&patch);
+    served.tell(&["editor-open", "p"]);
+    listener.until("op set p.state blob:", Duration::from_secs(20));
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let line = (text.lines())
+        .find(|l| l.contains("p.state blob:"))
+        .unwrap();
+    let picked = line.to_string();
+    // The plugin is still taking one state when the picked one is named
+    // again, and gets no block to take that in.
+    let other = s.write("other.state", "ojtest1 value=0.75 shape=0 ");
+    let (ok, said) = s.oj(&["blob", "add", &patch, &other, "p.state"]);
+    assert!(ok, "{said}");
+    std::thread::sleep(Duration::from_millis(150));
+    let said = format!("{picked}\nstop\n");
+    listener.write.write_all(said.as_bytes()).unwrap();
+    listener.write.flush().unwrap();
+    served.ended();
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let after = named_state(&patch, &text);
+    assert!(after.starts_with("ojtest1 value=0.25 "), "{after}");
+}
+
+#[test]
+fn a_patch_starts_once_its_plugins_have_their_states() {
+    let s = Scratch::new("starts-given");
+    s.scan();
+    let patch = s.write(
+        "slow.oj",
+        &format!("node t {TONE}\nnode out audio.out\nwire t.audio -> out.audio\n"),
+    );
+    let state = s.write("slow.state", "ojtest1 value=0.5 shape=1 takes=3000");
+    let (ok, said) = s.oj(&["blob", "add", &patch, &state, "t.state"]);
+    assert!(ok, "{said}");
+    let began = Instant::now();
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let took = began.elapsed();
+    assert!(took >= Duration::from_secs(3), "it started after {took:?}");
 }
 
 /// A display no X server is on: no socket for it in the file system, none

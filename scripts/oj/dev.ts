@@ -1,7 +1,7 @@
 // scripts/oj/dev.ts — the one-command native dev loop.
 //
-//   oj dev            run the native app (builds core/'s `oj` and plugin host
-//                     first): Vite HMR, one terminal, unified logs, clean
+//   oj dev            run the native app (builds core/'s `oj`, plugin host and
+//                     live video first): Vite HMR, one terminal, unified logs, clean
 //                     Ctrl+C. The plugin host opens CLAP plugins.
 //   oj dev --all      also build the plugin host with JUCE, for VST3 and AU, as
 //                     the installers ship it (alias --plugins).
@@ -79,6 +79,16 @@ export async function dev(rawArgs: string[]): Promise<number> {
         process.stdout.write('[core] the JUCE build failed — continuing with CLAP plugins only.\n');
       }
     }
+    // Live video needs PipeWire's and clang's headers: without them the app runs, and says it has none.
+    if (coreCode === 0 && process.platform === 'linux') {
+      process.stdout.write('[core] building oj-video (live video)…\n');
+      const videoCode = await spawnInherited(coreVideoBuildCommand(), {
+        notFoundHint: 'is Rust installed? run `bun run oj setup`.',
+      });
+      if (videoCode !== 0) {
+        process.stdout.write('[core] live video did not build — continuing without it; `bun run oj setup` installs what it needs.\n');
+      }
+    }
     // A release app does not look in core/target (it is not a development
     // build there): name the core just built for it.
     Object.assign(process.env, releaseCoreEnv(opts.passthrough, process.env, existsSync));
@@ -136,6 +146,17 @@ export function coreJuceBuildCommand(): string[] {
     '--target-dir', join(ROOT, 'core', 'target'),
     '-p', 'oj-plughost',
     '--features', 'oj-plughost/juce',
+  ];
+}
+
+/** The program live video runs in, on Linux through PipeWire. */
+export function coreVideoBuildCommand(): string[] {
+  return [
+    'cargo', 'build',
+    '--manifest-path', join(ROOT, 'core', 'Cargo.toml'),
+    '--target-dir', join(ROOT, 'core', 'target'),
+    '-p', 'oj-video',
+    '--features', 'oj-video/pipewire',
   ];
 }
 

@@ -116,8 +116,9 @@ oj: run Openjammer patches
                                          and no worker program: plugin nodes
                                          play as stubs, worker jobs fail
   oj devices                           list the devices a patch can play on, the
-                                         sound inputs audio.in can hear, and the
-                                         MIDI inputs a midi.in node can take
+                                         sound inputs audio.in can hear, the MIDI
+                                         inputs a midi.in node can take and the
+                                         live video a video.in node can
   oj canvas <patch>                    print the link that opens the canvas of a
                                          patch served with --ws: a page that shows
                                          the patch as it runs, and edits it
@@ -161,6 +162,12 @@ oj: run Openjammer patches
                                          in a process of its own, and make a kind
                                          of each: clap.<plugin id>, and with a JUCE
                                          host vst3.<maker>.<name> (au. on macOS)
+  oj plugins install <file> [--replace] [--show] [--json]
+                                       put a plugin in your own folder of its
+                                         format, once it loaded in a process of
+                                         its own, and say its kinds; --replace
+                                         also in place of another version, --show
+                                         only says where it goes and what is there
   oj plugins                           list the plugins found, as kinds
   oj plugins keep <patch>              keep the manifests of the plugins a patch
                                          uses in <patch>.plugins, so that it opens
@@ -184,8 +191,10 @@ struct Args {
     json: bool,
     /// `oj make --plan`.
     plan: bool,
-    /// `oj grant --show`: say, allow nothing.
+    /// `oj grant --show`: say, allow nothing. `oj plugins install --show`.
     show: bool,
+    /// `oj plugins install --replace`: also in place of another version.
+    replace: bool,
     /// `oj grant --revoke`: take a kind's grants back.
     revoke: bool,
     /// `oj grant --version HASH`: the version that was shown.
@@ -229,6 +238,7 @@ fn parse_args() -> Result<Args, String> {
         json: false,
         plan: false,
         show: false,
+        replace: false,
         revoke: false,
         version: None,
         clocks: false,
@@ -318,6 +328,7 @@ fn parse_args() -> Result<Args, String> {
             "--json" => args.json = true,
             "--plan" => args.plan = true,
             "--show" => args.show = true,
+            "--replace" => args.replace = true,
             "--revoke" => args.revoke = true,
             "--version" => args.version = Some(value("--version")?),
             "--clocks" => args.clocks = true,
@@ -429,6 +440,9 @@ fn main() -> ExitCode {
             for line in oj::midi::devices() {
                 println!("{line}");
             }
+            for line in oj::video::devices() {
+                println!("{line}");
+            }
             Ok(())
         }
         // The link holds the word of the door: it is printed for whoever
@@ -453,6 +467,7 @@ fn main() -> ExitCode {
         ["workflow", "add", patch, file] => workflow_add(Path::new(patch), Path::new(file)),
         ["comfyui", "scan"] => comfyui_scan(),
         ["plugins", "scan"] => plugins_scan(&args),
+        ["plugins", "install", file] => plugins_install(Path::new(file), &args),
         ["plugins"] => list_plugins(),
         ["plugins", "keep", patch] => plugins_keep(Path::new(patch), &args),
         ["bench"] => bench(1000, &args),
@@ -1077,6 +1092,36 @@ fn plugins_scan(args: &Args) -> Outcome {
         scanned.known,
         index.display()
     );
+    Ok(())
+}
+
+/// Install a plugin, or say where it would go.
+fn plugins_install(file: &Path, args: &Args) -> Outcome {
+    use oj_core::json::quote;
+    let host = oj::plugins::host_program().map_err(|e| vec![e])?;
+    let plugin = oj::install::look(file, &host).map_err(|e| vec![e])?;
+    let kinds = match args.show {
+        true => None,
+        false => Some(oj::install::install(&plugin, &host, args.replace).map_err(|e| vec![e])?),
+    };
+    let to = plugin.to.display().to_string();
+    if args.json {
+        let kinds = kinds.map_or(String::new(), |kinds| {
+            let kinds: Vec<String> = kinds.iter().map(|k| quote(k)).collect();
+            format!(",\"kinds\":[{}]", kinds.join(","))
+        });
+        println!(
+            "{{\"format\":{},\"to\":{},\"there\":{}{kinds}}}",
+            quote(plugin.format),
+            quote(&to),
+            quote(plugin.there.word())
+        );
+        return Ok(());
+    }
+    match kinds {
+        None => println!("{to}: {} there", plugin.there.word()),
+        Some(kinds) => println!("{to}: {}. Find it with oj plugins scan", kinds.join(" ")),
+    }
     Ok(())
 }
 
