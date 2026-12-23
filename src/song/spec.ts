@@ -2,6 +2,7 @@
 //
 // The graph half of an Arrangement.
 
+import { migrateLegacyInstrumentNode } from '../engine/nodeTypeMigrations';
 import { getNodeDefinition } from '../engine/registry';
 import { currentPortName } from '../engine/portVocabulary';
 import type { Connection, GraphNode, NodeType, PortDefinition } from '../engine/types';
@@ -42,6 +43,17 @@ function resolvePort(
         : (candidates.find((p) => p.type === 'audio') ?? candidates[0]);
     if (!port) throw new Error(`node "${ref}" has no ${direction} port named "${portName}"`);
     return { nodeId: ref!, port };
+}
+
+/**
+ * A saved graph with the instrument types the old app retired (`piano`, `cello`)
+ * as what they became. Before {@link migrateSpecPortNames}: a retired type has no
+ * ports to find the wires' names in. The same graph back when it has none.
+ */
+export function migrateSpecNodeTypes(spec: GraphSpec): GraphSpec {
+    if (!Array.isArray(spec.nodes)) return spec;
+    const nodes = spec.nodes.map((node) => migrateLegacyInstrumentNode(node));
+    return nodes.some((node, index) => node !== spec.nodes[index]) ? { ...spec, nodes } : spec;
 }
 
 /**
