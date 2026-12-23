@@ -871,11 +871,14 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   clip or a note, around the hand. A 46px band of `--text-primary` with its glyphs in `--bg-node`: the one thing
   on the canvas that is ink and not paper, so it stands off anything it lies on. An accent bead
   rolls to the tool that is meant.
-- **Effect picture** (`.effect-picture`, `src/components/Nodes/effects/`) — what an effect does
-  to a sound, drawn on `--bg-canvas` in the colour of sound: a filter's curve, a bent wave, echoes,
-  a tail. What came in is `--border-strong`. A 13px paper bead with a 2px ring of the sound's
+- **Sound picture** (`.sound-picture`, `src/components/Nodes/drawn/`) — what a card does with
+  sound, drawn on `--bg-canvas` in the colour of sound. An instrument is one note of it: it
+  rises, falls to what it holds and dies away, and the wave inside is what it is made of. An
+  effect is what becomes of a sound: a filter's curve, a bent wave, echoes, a tail; there, what
+  came in is `--border-strong`. A 13px paper bead with a 2px ring of the sound's
   colour is where a hand takes hold; it fills while it is held, and is small and full where a
-  cable has hold of it. The fill is as strong as the sound that comes out is loud.
+  cable has hold of it. The fill is as strong as the sound that comes out is loud. What a bead
+  turns has its dial in the fold, for the exact number.
 - **Track face** (`.track-face`, `src/components/Nodes/TrackFace.tsx`) — a sound of the song on
   the canvas: its wave in `--timeline-waveform-fill` on 14% of the track's colour, as its clips
   are, with the playhead in `--accent-primary` and the socket at the end of the wave. At 40%

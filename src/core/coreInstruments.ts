@@ -131,11 +131,6 @@ export function soundfontName(bank: number, preset: number): string {
     return `Bank ${bank}, preset ${preset}`;
 }
 
-/** The family an `audio.voice` plays for a `family` value, as the kind reads it: rounded, wrapped round the sixteen. */
-export function voiceFamilyOf(value: number): number {
-    return Number.isFinite(value) ? Math.max(0, Math.trunc(value + 0.5)) % VOICE_FAMILIES.length : 0;
-}
-
 /** The bank or preset an `audio.soundfont` plays for a value, as the kind reads it: cut to a whole number, within its range. */
 export function soundfontNumberOf(value: number, max: number): number {
     return Number.isFinite(value) ? Math.min(max, Math.max(0, Math.trunc(value))) : 0;

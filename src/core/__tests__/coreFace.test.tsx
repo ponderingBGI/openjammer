@@ -73,7 +73,7 @@ beforeEach(() => {
     };
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
     useCoreRuntime.setState({ hub, binding: { session, model: () => model } as never, status: 'live' });
-    useGraphStore.setState({ updateNodeData });
+    useGraphStore.setState({ updateNodeData, nodes });
 });
 
 afterEach(() => {

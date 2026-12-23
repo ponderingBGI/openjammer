@@ -1,25 +1,37 @@
 import { describe, expect, it } from 'vitest';
 import shipped from '../../../../core/__tests__/fixtures/kinds.json';
 import type { Kind } from '../../../../core/protocol';
-import { EFFECT_DRAWINGS, HEIGHT, WIDTH, type Values } from '../drawings';
+import { HEIGHT, WIDTH, type Values } from '../drawing';
+import { DRAWINGS } from '../drawings';
+import { EFFECTS } from '../effects';
+import { folded, pictured } from '../../../../core/liveFaces';
 
 const kindOf = (id: string) => (shipped as Kind[]).find((kind) => kind.id === id)!;
 const portOf = (id: string, port: string) => kindOf(id).in.find((one) => one.name === port)!;
 /** The inputs as a new node has them, but for `sets`. */
-const values = (id: string, sets: Values = {}): Values => ({ ...Object.fromEntries(EFFECT_DRAWINGS[id]!.ports.map((port) => [port, Number(portOf(id, port).default)])), ...sets });
-/** Every corner of what an effect can be set to, and how it starts. */
+const values = (id: string, sets: Values = {}): Values => ({ ...Object.fromEntries(DRAWINGS[id]!.ports.map((port) => [port, Number(portOf(id, port).default)])), ...sets });
+/** Every corner of what a card can be set to, and how it starts. */
 function corners(id: string): Values[] {
-    const ends = EFFECT_DRAWINGS[id]!.ports.map((port) => [portOf(id, port).min!, portOf(id, port).max!].map((value) => [port, value] as const));
+    const ends = DRAWINGS[id]!.ports.map((port) => [portOf(id, port).min!, portOf(id, port).max!].map((value) => [port, value] as const));
     const all = ends.reduce<(readonly [string, number])[][]>((sets, two) => sets.flatMap((set) => two.map((one) => [...set, one])), [[]]);
     return [values(id), ...all.map((set) => Object.fromEntries(set))];
 }
 
-describe.each(Object.keys(EFFECT_DRAWINGS))('the drawing of %s', (id) => {
-    const drawing = EFFECT_DRAWINGS[id]!;
+describe.each(Object.keys(DRAWINGS))('the drawing of %s', (id) => {
+    const drawing = DRAWINGS[id]!;
 
-    it('shows every number the kind has', () => {
+    it('shows numbers of the kind, an effect all it has', () => {
         const numbers = kindOf(id).in.filter((port) => port.flow === 'value' && port.type === 'number').map((port) => port.name);
-        expect([...drawing.ports].sort()).toEqual(numbers.sort());
+        expect(numbers).toEqual(expect.arrayContaining([...drawing.ports]));
+        if (id in EFFECTS) expect(drawing.ports).toHaveLength(numbers.length);
+    });
+
+    it('has the dials of what its beads turn in the fold, and only of what it shows', () => {
+        const turned = drawing.beads.flatMap((bead) => [bead.x?.port, bead.y?.port]).filter((port) => port !== undefined);
+        const said = kindOf(id).in.map((port) => port.name).filter((port) => pictured(id, port));
+        expect(said).toEqual(expect.arrayContaining(turned));
+        expect(drawing.ports).toEqual(expect.arrayContaining(said));
+        for (const port of turned) expect(folded(id, port)).toBe(true);
     });
 
     it('is whole at every end of every input, with its beads in sight', () => {
@@ -51,7 +63,7 @@ describe.each(Object.keys(EFFECT_DRAWINGS))('the drawing of %s', (id) => {
 });
 
 describe('the filter', () => {
-    const filter = EFFECT_DRAWINGS['audio.filter']!;
+    const filter = DRAWINGS['audio.filter']!;
     /** How high the curve is at each place, from its line. */
     const heights = (sets: Values) => {
         const points = filter.paths(filter.pose(values('audio.filter', sets))).line.slice(1).split('L').map((point) => point.split(' ').map(Number));
@@ -78,18 +90,34 @@ describe('the filter', () => {
 });
 
 it('a delay with no feedback has one echo', () => {
-    const delay = EFFECT_DRAWINGS['audio.delay']!;
+    const delay = DRAWINGS['audio.delay']!;
     const heard = (sets: Values) => delay.paths(delay.pose(values('audio.delay', sets))).body.split('Z').filter((one) => !/^M\S+ 52L.* 52L/.test(one) && one).length;
     expect(heard({ feedback: 0 })).toBe(1);
     expect(heard({ feedback: 0.9 })).toBeGreaterThan(5);
 });
 
 it('a distortion that sounds is the sound itself, as high as it is loud', () => {
-    const distortion = EFFECT_DRAWINGS['audio.distortion']!;
+    const distortion = DRAWINGS['audio.distortion']!;
     const pose = distortion.pose(values('audio.distortion'));
     const lowest = (peak: number) => Math.min(...distortion.paths(pose, { peak, wave: [0, 1, 0, -1] }).line.slice(1).split('L').map((point) => Number(point.split(' ')[1])));
     expect(lowest(1)).toBeCloseTo(distortion.beads[0]!.at(pose)[1], 1);
     expect(lowest(0.5)).toBeGreaterThan(lowest(1));
     // Silence is no sound to draw.
     expect(distortion.paths(pose, { peak: 0, wave: [] })).toEqual(distortion.paths(pose));
+});
+
+describe('a note', () => {
+    const { pose, beads } = DRAWINGS['audio.poly']!;
+    const peak = (sets: Values) => beads[0]!.at(pose(values('audio.poly', sets)));
+
+    it('stands higher the louder it is, and rises later the slower it is', () => {
+        expect(peak({ level: 0.8 })[1]).toBeLessThan(peak({ level: 0.2 })[1]);
+        expect(peak({ attack: 2 })[0]).toBeGreaterThan(peak({ attack: 0.01 })[0]);
+    });
+
+    it('is another wave for another voice', () => {
+        const { pose, paths } = DRAWINGS['audio.voice']!;
+        const waves = new Set(Array.from({ length: 16 }, (_, family) => paths(pose(values('audio.voice', { family }))).line));
+        expect(waves.size).toBe(16);
+    });
 });

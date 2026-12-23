@@ -166,11 +166,11 @@ describe('the face table', () => {
         expect(follows([...base, 'node p ctl.pulse', 'wire p.tick -> loop.beat'], 'loop', 'beat')).toBeUndefined();
     });
 
-    it('calls a node what somebody named it, and by its kind when the name says no more', () => {
+    it('calls a node what somebody named it, and by its kind, or what it plays, when the name says no more', () => {
         const nodes = ['bass audio.voice', 'bell-2 audio.voice', 'voice2 audio.voice', 'poly audio.voice', 'lp audio.lowpass', 'gen_ref picture.file', 'track-1-voice audio.voice', 'slow-wobble ctl.lfo', 'out audio.out'];
         const { nodes: cards } = projectGraph(model(nodes.map((node) => `node ${node}`)), emptyOverlay());
         expect(Object.fromEntries([...cards].map(([id, card]) => [id, card.name]))).toEqual({
-            bass: 'Bass', 'bell-2': 'Bell 2', voice2: undefined, poly: undefined, lp: undefined, gen_ref: undefined, 'track-1-voice': undefined, 'slow-wobble': 'Slow wobble', out: undefined,
+            bass: 'Bass', 'bell-2': 'Bell 2', voice2: 'Keys', poly: 'Keys', lp: undefined, gen_ref: undefined, 'track-1-voice': 'Keys', 'slow-wobble': 'Slow wobble', out: undefined,
         });
         const zed: Kind = { id: 'clap.zed', dir: null, in: [], out: [], plugin: { format: 'clap', id: 'zed', name: 'Zed', vendor: 'Acme', instrument: true, installed: true } };
         const hosted = projectGraph({ ...model(['node bass clap.zed']), kinds: new Map([[zed.id, zed]]) }, emptyOverlay());

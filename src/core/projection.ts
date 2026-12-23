@@ -19,7 +19,7 @@
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
-import { folded, liveFaceOf, panelShows } from './liveFaces';
+import { VOICE_FAMILIES, folded, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
@@ -614,7 +614,8 @@ function projectNode(
     };
     if (pluginId) projected.pluginId = pluginId;
     const given = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id);
-    const name = given || chosenName(model.kinds, kind, id);
+    // A voice nobody named is called by what it plays.
+    const name = given || (chosenName(model.kinds, kind, id) ?? (node.kind === 'audio.voice' ? VOICE_FAMILIES[voiceFamilyOf(Number(data.family))] : undefined));
     if (name) projected.name = name;
     if (given) projected.named = true;
     return projected;

@@ -19,11 +19,11 @@ interface LiveFace {
 export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'keys.in': { extraHeight: 150, width: 300 },
     'midi.in': { extraHeight: 300, width: 300 },
-    'audio.poly': { extraHeight: 40 },
-    'audio.voice': { extraHeight: 80 },
+    'audio.poly': { extraHeight: 116, width: 258 },
+    'audio.voice': { extraHeight: 116, width: 258 },
     'audio.sampler': { extraHeight: 560, width: 280 },
     'audio.soundfont': { extraHeight: 80 },
-    'audio.string': { extraHeight: 40 },
+    'audio.string': { extraHeight: 116, width: 258 },
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 170, width: 220 },
     'audio.recorder': { extraHeight: 190, width: 220 },
@@ -45,7 +45,12 @@ export function liveFaceOf(kind: Kind | undefined, id: string | undefined): Live
 }
 
 /** The families of `audio.voice`, by the number its `family` input takes (`kinds/audio.voice/README.md`). */
-export const VOICE_FAMILIES = ['Keys', 'Piano', 'E-piano', 'Organ', 'Mallet', 'Bell', 'Pluck', 'Bass', 'Strings', 'Brass', 'Reed', 'Flute', 'Lead', 'Pad', 'Percussion', 'World'] as const;
+export const VOICE_FAMILIES = ['Keys', 'Piano', 'Electric piano', 'Organ', 'Mallet', 'Bell', 'Pluck', 'Bass', 'Strings', 'Brass', 'Reed', 'Flute', 'Lead', 'Pad', 'Percussion', 'World'] as const;
+
+/** The family an `audio.voice` plays for a `family` value, as the kind reads it: rounded, wrapped round the sixteen. */
+export function voiceFamilyOf(value: number): number {
+    return Number.isFinite(value) ? Math.max(0, Math.trunc(value + 0.5)) % VOICE_FAMILIES.length : 0;
+}
 
 /** What the `state` output of `audio.looper` says, by its number (`kinds/audio.looper/README.md`). */
 export const LOOPER_STATES = ['Empty', 'Waiting for the beat', 'Recording', 'Playing', 'Recording a layer', 'Stopped', 'Paused'] as const;
@@ -126,19 +131,33 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'ctl.cycle': new Set(['position', 'bpm']),
     'note.arp': new Set(['gate', 'hold', 'position', 'bpm']),
     'audio.poly': new Set(['bend', 'range', 'sustain']),
-    'audio.voice': new Set(['transpose', 'decay', 'sustain', 'pedal', 'bend', 'range']),
-    'audio.string': new Set(['transpose', 'attack', 'pedal']),
+    'audio.voice': new Set(['transpose', 'pedal', 'bend', 'range']),
+    'audio.string': new Set(['transpose', 'release', 'pedal']),
     'audio.sampler': new Set(['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']),
     // The picker names General MIDI's programs; a font of its own may keep presets in any bank.
     'audio.soundfont': new Set(['bank', 'preset', 'pedal', 'bend', 'range', 'transpose']),
-    // An effect is turned by its picture (`Nodes/effects`); the dials are there for the exact number.
+};
+
+/**
+ * Inputs that a card's picture shows (`Nodes/drawn`), turned by its beads. Their
+ * dials are in the fold, for the exact number.
+ */
+const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    'audio.poly': new Set(['attack', 'release', 'level']),
+    'audio.voice': new Set(['attack', 'decay', 'sustain', 'release', 'level']),
+    'audio.string': new Set(['damping', 'attack', 'level']),
     'audio.filter': new Set(['cutoff', 'resonance']),
     'audio.distortion': new Set(['drive', 'level']),
     'audio.delay': new Set(['time', 'feedback', 'mix']),
     'audio.reverb': new Set(['size', 'damping', 'mix']),
 };
 
+/** Whether an input is seen in a kind's picture. */
+export function pictured(kind: string, port: string): boolean {
+    return PICTURED_INPUTS[kind]?.has(port) ?? false;
+}
+
 /** Whether a kind's face keeps an input until its card is opened. */
 export function folded(kind: string, port: string): boolean {
-    return FOLDED_INPUTS[kind]?.has(port) ?? false;
+    return pictured(kind, port) || (FOLDED_INPUTS[kind]?.has(port) ?? false);
 }
