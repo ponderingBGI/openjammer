@@ -1164,13 +1164,13 @@ export function NodeCanvas() {
      * sight, and none of it renders: `LiveCable` draws it.
      */
     const engineRuns = useCoreRuntime((s) => s.hub !== null);
-    const feedsOf = useCallback((wires: readonly Pick<Connection, 'sourceNodeId' | 'sourcePortId'>[], start: Position, end: Position): CableFeed[] => {
-        const parts = engineRuns ? coreParts()?.cables : null;
+    const feedsOf = useCallback((wires: readonly Pick<Connection, 'sourceNodeId' | 'sourcePortId'>[], start: Position, end: Position): CableFeed[] | null => {
         const margin = 80;
         const [left, right] = [Math.min(start.x, end.x), Math.max(start.x, end.x)].map((x) => x * zoom + pan.x);
         const [top, bottom] = [Math.min(start.y, end.y), Math.max(start.y, end.y)].map((y) => y * zoom + pan.y);
-        if (!parts || right! < -margin || bottom! < -margin || left! > canvasRect.width + margin || top! > canvasRect.height + margin) return [];
-        return [...new Set(wires.flatMap((wire) => parts.cableFeed(allNodes, allConnections, wire) ?? []))];
+        if (right! < -margin || bottom! < -margin || left! > canvasRect.width + margin || top! > canvasRect.height + margin) return null;
+        const parts = engineRuns ? coreParts()?.cables : null;
+        return !parts ? [] : [...new Set(wires.flatMap((wire) => parts.cableFeed(allNodes, allConnections, wire) ?? []))];
     }, [engineRuns, allNodes, allConnections, zoom, pan, canvasRect]);
 
     // The cable a hand has taken out of its input: the hand draws it.

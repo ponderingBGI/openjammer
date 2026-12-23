@@ -110,6 +110,29 @@ describe('CableMotion', () => {
         expect(look().line).toBe(cablePath({ x: 0, y: 500 }, { x: 300, y: 500 }));
     });
 
+    it('hangs at once when it comes in a crowd, as when a song opens, and out of sight', () => {
+        const first = cable();
+        first.motion.to(A, B);
+        run(1000);
+        const place = (i: number) => [{ x: 0, y: i * 10 }, { x: 300, y: i * 10 }] as const;
+        const crowd = Array.from({ length: 40 }, (_, i) => {
+            const come = cable();
+            come.motion.to(...place(i));
+            return come;
+        });
+        expect(crowd[0]!.look().line).not.toBe(cablePath(...place(0)));
+        expect(crowd[39]!.look().line).toBe(cablePath(...place(39)));
+        run(5000);
+        const hidden = cable();
+        hidden.motion.to(A, B, false);
+        expect(hidden.look().line).toBe(cablePath(A, B));
+        run(100);
+        hidden.motion.to(A, FAR, false);
+        expect(hidden.look().line).toBe(cablePath(A, FAR));
+        run(100);
+        expect(run(500)).toBe(0);
+    });
+
     it('is moved by what it carries, only seen and not pressed there, and lets go of its outputs', () => {
         const notes = feed();
         const { motion, look } = cable();

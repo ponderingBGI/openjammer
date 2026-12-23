@@ -7,7 +7,7 @@ import type { CableFeed } from './cableSignal';
 
 const NONE: readonly CableFeed[] = [];
 
-function useCableMotion(start: CablePoint, end: CablePoint, feeds: readonly CableFeed[]): RefObject<CableHandle | null> {
+function useCableMotion(start: CablePoint, end: CablePoint, feeds: readonly CableFeed[] | null): RefObject<CableHandle | null> {
     const cable = useRef<CableHandle>(null);
     const motion = useRef<CableMotion | null>(null);
     useLayoutEffect(() => {
@@ -17,15 +17,15 @@ function useCableMotion(start: CablePoint, end: CablePoint, feeds: readonly Cabl
     }, []);
     // Told of every render, before it is painted: it takes a render that changed nothing for what it is.
     useLayoutEffect(() => {
-        motion.current?.follow(feeds);
-        motion.current?.to(start, end);
+        motion.current?.follow(feeds ?? NONE);
+        motion.current?.to(start, end, feeds !== null);
     });
     return cable;
 }
 
 interface Carries {
-    /** The outputs whose signals it carries; none when it is out of sight. */
-    feeds?: readonly CableFeed[];
+    /** The outputs whose signals it carries; null when it is out of sight, where it hangs still. */
+    feeds?: readonly CableFeed[] | null;
 }
 
 export function LiveCable({ feeds = NONE, ...cable }: Omit<CableProps, 'ref'> & Carries) {

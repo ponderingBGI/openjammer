@@ -6,7 +6,7 @@
  * The rope is its curve's two control points, each on a spring of its own: a
  * pull at one end is seen there first, and the two together swing as a rope
  * does. With reduced motion a cable hangs still and only its weight and light
- * say what it carries.
+ * say what it carries. One that is out of sight hangs still too.
  */
 
 import { cableHang, cablePath, cablePoint, type CableHang, type CableLook, type CablePoint } from '@openjammer/oj-ui';
@@ -25,6 +25,8 @@ const STILL = 0.5;
 /** Pixels between two points of a drawn wave, and the most points it has: the engine measures 64. */
 const STEP = 5;
 const MOST_POINTS = 110;
+/** Cables that come together fall into place up to this many; a song that opens brings hundreds, and they hang at once. */
+const CROWD = 12;
 
 /** A tenth of a pixel is enough, and a short number is quick to write and to read. */
 const tenth = (at: number) => Math.round(at * 10) / 10;
@@ -40,6 +42,9 @@ const moving = new Set<CableMotion>();
 const hanging = new Map<CableMotion, number>();
 let frame: number | null = null;
 let last = 0;
+/** How many cables have come without half a second's pause between them, and when the last one did. */
+let crowd = 0;
+let lastCame = -Infinity;
 
 const seconds = () => performance.now() / 1000;
 
@@ -47,7 +52,8 @@ function tick(): void {
     const now = seconds();
     const passed = Math.min(0.064, Math.max(0, now - last));
     last = now;
-    for (const cable of [...moving]) if (!cable.step(now, passed)) moving.delete(cable);
+    const calm = prefersReducedMotion();
+    for (const cable of [...moving]) if (!cable.step(now, passed, calm)) moving.delete(cable);
     frame = moving.size ? requestAnimationFrame(tick) : null;
 }
 
@@ -67,23 +73,27 @@ export class CableMotion {
     /** Until its first frame a cable may still be told its real sockets: it only now came. */
     private came = false;
     private comesFrom: CableHang | null = null;
+    private drawn: CableLook | null = null;
     private readonly draw: (look: CableLook) => void;
 
     constructor(draw: (look: CableLook) => void) {
         this.draw = draw;
     }
 
-    /** Hang between these two sockets. */
-    to(start: CablePoint, end: CablePoint): void {
+    /** Hang between these two sockets. Out of sight nobody sees it swing, so it does not. */
+    to(start: CablePoint, end: CablePoint, inSight = true): void {
         const [from, until] = [this.start, this.end];
         if (from && until && close(from, start, 1e-6) && close(until, end, 1e-6)) return;
         this.start = start;
         this.end = end;
+        this.drawn = null;
         const calm = prefersReducedMotion();
+        const swings = inSight && !calm;
+        if (!swings) this.rest();
         if (!from || !until || !this.came) {
-            if (!calm) this.arrive(start, end);
+            if (swings) this.arrive(start, end);
             hanging.set(this, seconds());
-        } else if (!calm && !(close(from, start, STILL) && close(until, end, STILL))) {
+        } else if (swings && !(close(from, start, STILL) && close(until, end, STILL))) {
             const before = cableHang(from, until);
             const after = cableHang(start, end);
             for (const point of ['a', 'b'] as const) {
@@ -91,8 +101,10 @@ export class CableMotion {
             }
         }
         // Now, not on the next frame: a cable never leaves its socket.
-        this.show(seconds());
-        this.wake();
+        this.show(seconds(), calm);
+        // Nobody sees it, and nothing is in it: it needs no frame of its own.
+        if (!inSight && !this.signals.length) this.came = true;
+        else this.wake();
     }
 
     /** Follow these outputs, and no others. */
@@ -118,7 +130,7 @@ export class CableMotion {
     }
 
     /** One frame. Whether there is more to come. */
-    step(now: number, passed: number): boolean {
+    step(now: number, passed: number, calm: boolean): boolean {
         this.came = true;
         let still = true;
         for (const point of [this.swings.a, this.swings.b]) {
@@ -130,7 +142,7 @@ export class CableMotion {
             }
         }
         for (const signal of this.signals) if (!signal.settle(now)) still = false;
-        this.show(now);
+        this.show(now, calm);
         return !still;
     }
 
@@ -141,6 +153,10 @@ export class CableMotion {
         frame = requestAnimationFrame(tick);
     }
 
+    private rest(): void {
+        for (const point of [this.swings.a, this.swings.b]) for (const axis of AXES) point[axis] = swing();
+    }
+
     private push(at: Swing, by: number): void {
         at.off = Math.max(-FURTHEST, Math.min(FURTHEST, at.off + by));
     }
@@ -148,12 +164,17 @@ export class CableMotion {
     /** A cable that takes another's place goes on swinging; one that comes to others that hang here falls into place. */
     private arrive(start: CablePoint, end: CablePoint): void {
         const now = seconds();
+        // Told its sockets again before its first frame, it is not another one.
+        if (!hanging.has(this)) {
+            crowd = now - lastCame > 0.5 ? 1 : crowd + 1;
+            lastCame = now;
+        }
         const hand = letGo && now - letGo.at < LET_GO_FOR ? letGo : null;
         const turned = hand !== null && !close(hand.start, start, 8) && close(hand.start, end, 8);
         if (hand && (turned || close(hand.start, start, 8))) {
             this.comesFrom = turned ? { a: hand.hang.b, b: hand.hang.a } : hand.hang;
             letGo = null;
-        } else if (!this.comesFrom && [...hanging.values()].some((since) => now - since > 0.5)) {
+        } else if (!this.comesFrom && crowd <= CROWD && [...hanging.values()].some((since) => now - since > 0.5)) {
             const third = (axis: 'x' | 'y', part: number) => start[axis] + (end[axis] - start[axis]) * part;
             this.comesFrom = { a: { x: third('x', 1 / 3), y: third('y', 1 / 3) }, b: { x: third('x', 2 / 3), y: third('y', 2 / 3) } };
         }
@@ -173,15 +194,18 @@ export class CableMotion {
         return { a: { x: rest.a.x + a.x.off, y: rest.a.y + a.y.off }, b: { x: rest.b.x + b.x.off, y: rest.b.y + b.y.off } };
     }
 
-    private show(now: number): void {
+    private show(now: number, calm: boolean): void {
         const { start, end } = this;
         if (!start || !end) return;
         const hang = this.hang();
         const line = cablePath(start, end, hang);
-        const calm = prefersReducedMotion();
         const signal = Math.max(0, ...this.signals.map((of) => (calm ? of.steadyLevel(now) : of.level(now))));
         const out = calm ? [] : this.signals.filter((of) => of.out);
-        this.draw({ line, wire: out.length ? wavePath(start, end, hang, out, now) : line, signal, middle: cablePoint(start, end, hang, 0.5) });
+        const wire = out.length ? wavePath(start, end, hang, out, now) : line;
+        const { drawn } = this;
+        if (drawn && drawn.line === line && drawn.wire === wire && drawn.signal === signal) return;
+        this.drawn = { line, wire, signal, middle: cablePoint(start, end, hang, 0.5) };
+        this.draw(this.drawn);
     }
 }
 
