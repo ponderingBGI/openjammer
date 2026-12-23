@@ -62,7 +62,7 @@ jobs:
     # reproducible Linux runtime. J7 also uses the container's ordinary eth0
     # interface, exposed by the explicit preview host in playwright.config.ts.
     container:
-      image: mcr.microsoft.com/playwright@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a # v1.61.0-noble
+      image: mcr.microsoft.com/playwright@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 # v1.66.1-noble
       # Root only for the one step that installs a sound server; every other
       # step runs as the image's pwuser, as before.
       options: --user root
