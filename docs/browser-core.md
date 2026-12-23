@@ -13,6 +13,8 @@ Plan step A13: Openjammer keeps playing in a browser with no desktop app, on the
 
 What a served engine does and `oj-web` does not: write files (patch, layout, log, song, recorder takes, blobs, renders: a page's render is a download), sound takes, sound devices and MIDI devices by name, plugins (CLAP, VST3, AU), kinds run by a worker program, presence (`who`, `here`), sync with another engine, and building kinds from source. A page has no `rustc`, so every kind it runs is built ahead of time.
 
+What `oj-web` does and a served engine does not yet: `hold` and `go`. An edit is many lines, and the audio thread may play a block between two of them; from `hold` to `go` what played before plays on, and then the whole edit is heard at once. A client that leaves, or holds for more than five seconds, holds no longer. `oj serve` answers both with `unknown request`, which changes nothing.
+
 ## Design
 
 **Transport.** `CoreSession` already takes a socket factory. In a page its sockets are `MessagePort`s (`src/core/web/portSocket.ts`), and on the other end a door (`webDoor.ts`) speaks the lines `oj serve` speaks: greeting with a word, one request a line, `ok` or `refused`, and the events a served engine tells every client (`op`, `layout`, `value`, `print`, `failed`, `problem`, `audio muted|unmuted|changed`). So one adapter, `coreGraph.ts` and everything above it, serves an engine on the computer and the engine in the page. What the door cannot do it refuses with a reason (`the engine in this page does not do 'song' yet`), as a served engine refuses what it cannot do, so each part of the interface says so where it is.
