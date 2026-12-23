@@ -174,11 +174,13 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         // The meters say what the last thirtieth of a second held: read until the sine is heard.
         const end = Date.now() + 10_000;
         let out = await tool('look', { what: 'node', of: 'out' });
-        while (!out.text.includes('it is making sound') && Date.now() < end) {
+        while (!(Number(read(out).peak) > 0.01) && Date.now() < end) {
             await wait(100);
             out = await tool('look', { what: 'node', of: 'out' });
         }
         expect(read(out).peak).toBeGreaterThan(0.01);
+        // This engine plays into a sound card that is held.
+        expect(out.text).toContain('The sound is stopped');
         const osc = await tool('look', { what: 'node', of: 'osc' });
         expect(osc.text).toContain('(at out, the audio.out it reaches)');
         expect(read(osc)).toMatchObject({ kind: 'audio.sine', wiredOut: ['audio -> out.audio'], failed: false });

@@ -1,7 +1,7 @@
 import { useCanvasStore } from '../store/canvasStore';
 import { getNodeDimensions, useGraphStore } from '../store/graphStore';
 import type { Position } from '../engine/types';
-import { freePlace, measureRenderedCards, type CardSize, type SpawnBounds } from './spawnPlacement';
+import { freePlace, measureRenderedCards, type CardBox, type CardSize, type SpawnBounds } from './spawnPlacement';
 
 /** The size every card on the canvas is really drawn at, in canvas units, by node id. */
 export function cardsOnScreen() {
@@ -24,6 +24,15 @@ export function canvasInSight(): SpawnBounds | undefined {
     return { left: start.x, top: start.y, right: end.x, bottom: end.y };
 }
 
+/** What the pebble and a slip above it take of the corner, on the screen. */
+const CORNER = { width: 240, height: 130 };
+
+/** The corner where the pebble rests: a card under it could not be used. */
+export function pebbleCorner(view: SpawnBounds | undefined): CardBox[] {
+    const zoom = useCanvasStore.getState().zoom || 1;
+    return view ? [{ x: view.left, y: view.bottom - CORNER.height / zoom, width: CORNER.width / zoom, height: CORNER.height / zoom }] : [];
+}
+
 /**
  * Where a new card of this size goes on a level of the canvas: where the
  * person points, else in the middle of what they see, or the nearest place
@@ -36,5 +45,5 @@ export function placeInSight(size: CardSize, level: string | null, at?: Position
         .filter((node) => (node.parentId ?? null) === level)
         .map((node) => ({ ...node.position, ...(byId.get(node.id) ?? getNodeDimensions(node)) }));
     const middle = view ? { x: (view.left + view.right - size.width) / 2, y: (view.top + view.bottom - size.height) / 2 } : { x: 200, y: 200 };
-    return freePlace(at ?? middle, size, taken, view);
+    return freePlace(at ?? middle, size, [...taken, ...pebbleCorner(view)], view);
 }
