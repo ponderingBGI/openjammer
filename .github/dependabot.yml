@@ -50,6 +50,11 @@ updates:
     schedule:
       interval: "weekly"
     rebase-strategy: "disabled"
+    ignore:
+      # Version 2 no longer reads our `*.figma.tsx` files: they have to become
+      # templates first.
+      - dependency-name: "@figma/code-connect"
+        update-types: ["version-update:semver-major"]
     groups:
       interface:
         patterns:

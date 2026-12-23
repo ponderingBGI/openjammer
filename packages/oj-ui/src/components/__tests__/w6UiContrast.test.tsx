@@ -30,7 +30,7 @@ type ColorKey = keyof typeof light.color;
 type ThemeFile = { color: Record<ColorKey, { $value: string }> };
 
 const rgb = (value: string): RGB =>
-    new Color(value).to('srgb').coords.map((channel) => Math.max(0, Math.min(1, channel)) * 255) as RGB;
+    new Color(value).to('srgb').coords.map((channel) => Math.max(0, Math.min(1, channel ?? 0)) * 255) as RGB;
 const luminance = ([r, g, b]: RGB) =>
     [r, g, b]
         .map((channel) => channel / 255)
