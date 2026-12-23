@@ -20,9 +20,9 @@
 
 import { INSTRUMENT_DEFINITIONS } from '../audio/instrumentCatalog';
 import { resolveVoiceFamily, type VoiceFamily } from '../audio/voiceFamily';
-import { getNodeDefinition } from '../engine/registry';
+import { oldNodeType, type OldNodeType } from '../engine/oldNodeTypes';
 import { migrateLegacyInstrumentNode } from '../engine/nodeTypeMigrations';
-import type { NodeType, Position } from '../engine/types';
+import type { Position } from '../engine/types';
 import { blobName, printBlobRef, quoteDevice, sha256Hex } from './coreLive';
 import { OLD_EFFECTS } from './oldEffects';
 import { faceValues, facesForType, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
@@ -290,13 +290,8 @@ function effectWithoutId(node: OldNode): 'hosted' | 'agent' | undefined {
 function oldName(node: OldNode): string {
     // What the agent called the effect it wrote.
     if (typeof node.data.aiDspName === 'string' && node.data.aiDspName) return node.data.aiDspName;
-    try {
-        const definition = getNodeDefinition(node.type as NodeType);
-        if (definition && definition.type === node.type) return definition.name;
-    } catch {
-        // An unknown type: the type is the best name there is.
-    }
-    return node.type;
+    // Of an unknown type, the type is the best name there is.
+    return oldNodeType(node.type)?.name ?? node.type;
 }
 
 /** The name of an id a person reads: a kind's own word (`delay`), a family (`epiano`), never a random old id. */
@@ -959,7 +954,7 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
         return { why: `the engine has no kind ${String(node.data[CORE_KIND_KEY])}` };
     }
 
-    const type = node.type as NodeType;
+    const type = node.type as OldNodeType;
     const data = node.data;
     switch (type) {
         case 'keyboard':

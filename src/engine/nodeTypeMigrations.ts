@@ -3,8 +3,8 @@
  *
  * The registry once carried five fixed-voice instrument types — `piano`,
  * `cello`, `electricCello`, `violin`, `saxophone` — that were byte-for-byte
- * aliases of the generic `instrument` node: the same `PrimitiveKind`
- * (`Sampler`), the same internal structure, the same rules for
+ * aliases of the generic `instrument` node: the same sampler
+ * underneath, the same internal structure, the same rules for
  * its ports and notes, the same faceplate. They
  * differed only by a `defaultData.offsets` integer and by which keyword
  * `resolveVoiceFamily` happened to hit on the TYPE STRING — both of which the

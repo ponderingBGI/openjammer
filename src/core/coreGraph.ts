@@ -22,7 +22,6 @@
  */
 
 import { toast } from 'sonner';
-import { getNodeDefinition } from '../engine/registry';
 import { registerDynamicPlugin } from '../engine/dynamicRegistry';
 import { registerAll, type ActionCtx } from '../store/commandRegistry';
 import { planEdit, type PlannedEdit } from '../ai/ask/patchText';
@@ -56,8 +55,6 @@ import { useDevices } from '../midi/deviceStore';
 import { inDesktopCore, inWebCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
-import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
-import { useCoreLibraryPanel } from './coreLibraryPanel';
 import { goesOnAWire, kindActions } from './kindActions';
 import { playsAtOnce } from './playsAtOnce';
 import { instrumentActions } from './kindWords';
@@ -74,7 +71,6 @@ import {
     genericDefinition,
     hasPlace,
     keepUnchanged,
-    kindForNewNode,
     moveLines,
     nodeSize,
     takeCopy,
@@ -115,9 +111,8 @@ const ECHOES_DRAWN_EVERY_MS = 250;
 
 /** The store actions this binding replaces while attached. */
 const REPLACED = [
-    'addNode', 'removeNode', 'updateNodePosition', 'moveNodes', 'updateNodeData', 'updateNodePorts', 'renamePort',
-    'updateNodeType', 'setNodePluginId', 'addConnection',
-    'reconnectConnection', 'removeConnection', 'deleteSelected', 'clearGraph', 'loadGraph', 'copySelected',
+    'addNode', 'moveNodes', 'updateNodeData', 'renamePort', 'updateNodeType', 'addConnection',
+    'reconnectConnection', 'removeConnection', 'deleteSelected', 'copySelected',
     'pasteClipboard', 'duplicateSelected', 'beginGesture', 'endGesture',
 ] as const;
 
@@ -1245,54 +1240,24 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
 
     const replacement: Replaced = {
-        addNode: (type: NodeType, position: Position, parentId: string | null = null) => {
+        addNode: (_type: 'container', position: Position, parentId: string | null = null) => {
             const level = scope(parentId);
             if (!level) {
                 refuse('the inside of this group is not read yet: try again in a moment');
                 return '';
             }
-            if (type === 'container') {
-                // The old Empty Node: an empty group, made a kind of its own.
-                if (level.kind !== null) {
-                    refuse('a new group is made at the top of the patch: inside a group, add one that exists from the Groups menu');
-                    return '';
-                }
-                const kind = freeGroupKind(session.kinds, reservedKinds);
-                const id = freeName(level.model, 'group', reserved);
-                reservedKinds.add(kind);
-                reserved.add(id);
-                enqueue({ build: () => [`group ${kind} ${id}`, `layout node ${id} place x=${Math.round(position.x)} y=${Math.round(position.y)}`], record: true, label: 'Add Empty Node' });
-                return id;
-            }
-            if (OLD_TYPES_AS_PANEL[type]) {
-                // The library on the core is the project's, not a node of the patch: adding one opens it.
-                useCoreLibraryPanel.getState().show();
+            // An empty group, made a kind of its own.
+            if (level.kind !== null) {
+                refuse('a new group is made at the top of the patch: inside a group, add one that exists from the Groups menu');
                 return '';
             }
-            const picked = kindForNewNode(type);
-            if ('refused' in picked) {
-                refuse(OLD_TYPES_WITHOUT_KIND[type] ? `${getNodeDefinition(type).name}: ${OLD_TYPES_WITHOUT_KIND[type]}` : picked.refused);
-                return '';
-            }
-            const claimed = reservedOf(levelOf(level));
-            const { id, lines } = addNodeLines(level.model, picked.kind, position, new Map(Object.entries(picked.start ?? {})), claimed, new Map(Object.entries(picked.startTexts ?? {})));
-            claimed.add(id);
-            // A keyboard's number is the lowest free one when its edit is asked
-            // for, past any added before the engine answered (`keysModes.ts`).
-            const numbered = (): string[] => {
-                if (picked.kind !== KEYS_KIND) return lines;
-                const fresh = scope(parentId)?.model ?? level.model;
-                return lines.map((line) => (line.startsWith(`layout node ${id} place `) ? line.replace(/ key=\d+$/, ` key=${newKeysMode(fresh)}`) : line));
-            };
-            enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, numbered())), record: true, label: `Add ${getNodeDefinition(type).name}` });
-            return `${level.prefix}${id}`;
+            const kind = freeGroupKind(session.kinds, reservedKinds);
+            const id = freeName(level.model, 'group', reserved);
+            reservedKinds.add(kind);
+            reserved.add(id);
+            enqueue({ build: () => [`group ${kind} ${id}`, `layout node ${id} place x=${Math.round(position.x)} y=${Math.round(position.y)}`], record: true, label: 'Add Empty Node' });
+            return id;
         },
-        removeNode: (nodeId: string) => {
-            const { holder, local } = splitStoreId(nodeId);
-            if (isPanel(local)) return refuse(`This ${local === PANEL_IN ? 'inputs' : 'outputs'} panel cannot be removed.`, nodeId);
-            enqueue({ build: () => deleteAt(holder, [local], []), record: true, label: 'Delete' });
-        },
-        updateNodePosition: (nodeId: string, position: Position) => moveNodes(new Map([[nodeId, position]])),
         moveNodes,
         updateNodeData: (nodeId, data, options) => {
             const found = where(nodeId);
@@ -1336,7 +1301,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 label: swap ? 'Change node' : 'Set value',
             });
         },
-        updateNodePorts: () => refuse('ports are fixed by a kind on the core'),
         renamePort: (nodeId: string, portId: string, name: string) => {
             const { holder, local } = splitStoreId(nodeId);
             const level = isPanel(local) ? scope(holder) : null;
@@ -1366,7 +1330,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if ('refused' in lines) return refuse(lines.refused, nodeId);
             enqueue({ build: () => scopedLines(found.level.kind, lines), record: true, label: 'Change node' });
         },
-        setNodePluginId: () => refuse('a node is its kind on the core'),
         addConnection: (sourceNodeId, sourcePortId, targetNodeId, targetPortId, replacingConnectionId) => {
             const source = splitStoreId(sourceNodeId);
             const target = splitStoreId(targetNodeId);
@@ -1461,8 +1424,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const holders = new Set([...nodesBy.keys(), ...cablesBy.keys()]);
             if (holders.size) enqueue({ build: () => [...holders].flatMap((holder) => deleteAt(holder, nodesBy.get(holder) ?? [], cablesBy.get(holder) ?? [])), record: true, label: 'Delete' });
         },
-        clearGraph: () => refuse('clearing the whole patch from here is not offered on the core: delete what is chosen'),
-        loadGraph: () => refuse('the patch is the file the engine serves: an old project cannot be loaded into it'),
         copySelected: () => {
             const chosen = [...store.getState().selectedNodeIds];
             const holder = chosen.length ? splitStoreId(chosen[0]!).holder : null;
@@ -1475,8 +1436,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             clip = { ...taken, from: level.kind };
             pastes = 0;
         },
-        pasteClipboard: (position, sourceClipboard) => {
-            if (sourceClipboard) return refuse('a copy made on the old engine cannot be pasted into a patch the core serves');
+        pasteClipboard: (position) => {
             if (!clip) return;
             // At the point asked for, by the copy's top left; else a step further each time.
             pastes++;
@@ -1541,7 +1501,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             for (const [port, constant] of constants) lines[0] += ` ${port}=${constant}`;
             claimed.add(id);
             bring(kind);
-            enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, lines)), record: true, label: `Add ${kind}` });
+            // A keyboard's number is the lowest free one when its edit is asked
+            // for, past any added before the engine answered (`keysModes.ts`).
+            const numbered = (): string[] => {
+                if (kind !== KEYS_KIND) return lines;
+                const fresh = scope(holder)?.model ?? level.model;
+                return lines.map((line) => (line.startsWith(`layout node ${id} place `) ? line.replace(/ key=\d+$/, ` key=${newKeysMode(fresh)}`) : line));
+            };
+            enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, numbered())), record: true, label: `Add ${kind}` });
             await this.idle();
             // A detach lets go of everyone waiting: what they waited for is no longer this binding's to hand out.
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;

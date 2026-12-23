@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { Input, Knob, ParamRow, Hint, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { ParamDecl, PluginManifest } from '../../engine/manifest';
-import { HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { useGraphStore } from '../../store/graphStore';
 import { CORE_DRIVEN_KEY } from '../../core/nodeKeys';
 import { PortDial } from '../Nodes/PortDial';
@@ -44,7 +43,6 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
     const endGesture = useGraphStore((state) => state.endGesture);
     const data = node.data as Record<string, unknown>;
     const driven = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
-    const descriptor = data[HOSTED_PLUGIN_DESCRIPTOR_KEY] as HostedPluginDescriptor | undefined;
     const pinned = Array.isArray(data.pinnedParams) ? data.pinnedParams.filter((id): id is number => typeof id === 'number') : [];
     const touched = Array.isArray(data.touchedParams) ? data.touchedParams.filter((id): id is number => typeof id === 'number') : [];
     const [query, setQuery] = useState('');
@@ -94,10 +92,9 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
 
     // A handful of parameters is an instrument FACE — real dials, sitting inside
     // the node's own body padding. Above KNOB_LIMIT it is a TABLE, and a table
-    // wants the full width of the card, its own scroller and a footer, so it
+    // wants the full width of the card, and its own scroller, so it
     // bleeds out to the card edges instead.
     return <div className={rows ? 'auto-param-panel auto-param-panel--rows' : asKnobs ? 'auto-param-panel auto-param-panel--dials' : 'auto-param-panel auto-param-panel--table'}>
-        {descriptor && <div className="auto-param-panel__window"><span>{descriptor.vendor}</span></div>}
         {(long || query !== '') && <Input aria-label="Filter parameters" placeholder="filter parameters" value={query} onChange={(event) => setQuery(event.target.value)} />}
         <div className={long ? 'auto-param-panel__scroll auto-param-panel__scroll--long' : 'auto-param-panel__scroll'}>
             {long && <section className="auto-param-panel__pinned"><h3>Pinned</h3>{shownPinned.length ? shownPinned.map((param) => row(param, true)) : <p>⌐ pin the ones you play — click a name</p>}</section>}
@@ -109,6 +106,5 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
             </section>)}
             {manifest.params.length === 0 && <p className="auto-param-panel__empty">No parameters</p>}
         </div>
-        {descriptor && <footer className="plugin-node-footer"><button type="button" aria-label={`Bypass ${descriptor.name}`} aria-pressed={data.pluginBypassed === true} onClick={() => updateNodeData<NodeData>(node.id, { pluginBypassed: data.pluginBypassed !== true })}>⊸</button>{descriptor.latency_samples > 0 && <Hint hint={`Delay-compensated at the master.`}><span>+{descriptor.latency_samples} smp aligned</span></Hint>}</footer>}
     </div>;
 }

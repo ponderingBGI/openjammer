@@ -110,7 +110,6 @@ export function ContainerNode({
             kind={port.type === 'audio' ? 'audio' : port.type === 'universal' ? 'universal' : 'control'}
             label={port.name}
             connected={!!hasConnection?.(port.id)}
-            {...(port.type === 'universal' && port.resolvedType ? { resolvedKind: port.resolvedType } : {})}
             data-node-id={node.id}
             data-port-id={port.id}
             data-port-type={port.type}
