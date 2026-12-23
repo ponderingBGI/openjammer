@@ -11,7 +11,8 @@ import { RulerStack } from './RulerStack';
 import { rulerHeight } from './rulerHeight';
 import { HandMarks } from './HandMarks';
 import { GridLayer } from './GridLayer';
-import { carriesSound, dropSounds } from './soundDrop';
+import { useSoundDrop } from './useSoundDrop';
+import { SoundGhosts } from './SoundGhosts';
 import { TrackLaneView } from './TrackLaneView';
 import { PlayheadLayer } from './PlayheadLayer';
 import { useTimelineView } from './useTimelineView';
@@ -24,7 +25,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { toggleTransport } from '../../core/toggleTransport';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { emptySong } from '../../song/emptySong';
-import { keysOfTrack, openLanes, soundTrack } from '../../song/beginSong';
+import { keysOfTrack, openLanes } from '../../song/beginSong';
 import { keepLatest, shownPhrase, useInk } from '../../song/ink';
 import { useShallow } from 'zustand/react/shallow';
 import { HINTS } from '../../hints';
@@ -119,8 +120,6 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
     // Ref'd for the key bindings, which are registered once and not on every zoom.
     const isBlank = song === null;
-    /** A sound held over the ground below the lanes, where it gets a track of its own. */
-    const [soundBelow, setSoundBelow] = useState(false);
     const fitAll = () => fit(arrangement.tracks.some((track) => track.clips.length) ? lengthTicks : FIRST_BARS * tb.ticksPerBar);
     const live = useRef({ field, fitAll, glideTo, zoomStep, bringIntoSight });
     useEffect(() => { live.current = { field, fitAll, glideTo, zoomStep, bringIntoSight }; });
@@ -249,7 +248,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     );
     const pinnedTrackIndices = dragActive ? arrangement.tracks.map((track, index) => track.clips.some((clip) => clip.id && activeClipDragIds.includes(clip.id)) ? index : -1).filter((index) => index >= 0) : [];
     const { offsets, visibleStartTick, visibleEndTick } = virtual;
-    const lanesEnd = offsets.at(-1)! + more.length * LANE_HEIGHT;
+    const sounds = useSoundDrop({ arrangement, offsets, pxPerTick: viewport.pxPerTick, headerWidth, ruler });
+    const lanesEnd = sounds.topOf(trackIds.length) + more.length * LANE_HEIGHT;
     // Lines through time run to the bottom of the dock, past the last track.
     const lineHeight = Math.max(lanesEnd, view.top + fieldHeight);
     const hasClips = arrangement.tracks.some((track) => track.clips.length > 0);
@@ -264,20 +264,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                 className="arrangement-scroll"
                 ref={scrollRef}
                 onScroll={onScroll}
-                onDragOver={(event) => {
-                    // A lane has taken it already, and shows so itself.
-                    if (event.defaultPrevented || !carriesSound(event)) { setSoundBelow(false); return; }
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = 'copy';
-                    setSoundBelow(true);
-                }}
-                onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSoundBelow(false); }}
-                onDrop={(event) => {
-                    setSoundBelow(false);
-                    if (event.defaultPrevented || !carriesSound(event)) return;
-                    const x = event.clientX - event.currentTarget.getBoundingClientRect().left + event.currentTarget.scrollLeft - headerWidth;
-                    dropSounds(event, x, (name) => soundTrack(name, useArrangementStore.getState().mintId), arrangement, viewport.pxPerTick);
-                }}
+                {...sounds.hands}
             >
                 <div
                     className="arrangement-timeline-content"
@@ -411,10 +398,10 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                     <div className="arrangement-grid-anchor" style={{ transform: `translate3d(${view.left}px,${view.top}px,0)`, '--lanes-end': `${Math.max(0, lanesEnd - view.top)}px` } as CSSProperties}>
                         <GridLayer width={field} height={fieldHeight} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} sections={sections} />
                     </div>
-                    <div className="arrangement-lanes" role="list" aria-label="Tracks" style={{ paddingTop: offsets[firstLane], height: lanesEnd }}>
-                        {arrangement.tracks.slice(firstLane, lastLane).map((track, offset) => <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={firstLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} blank={isBlank} lane={isBlank ? open[0] : undefined} keys={kept[firstLane + offset]} />)}
+                    <div className={`arrangement-lanes${sounds.parting ? ' is-parting' : ''}`} role="list" aria-label="Tracks" style={{ paddingTop: sounds.topOf(firstLane), height: lanesEnd }}>
+                        {arrangement.tracks.slice(firstLane, lastLane).map((track, offset) => <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={firstLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} blank={isBlank} lane={isBlank ? open[0] : undefined} keys={kept[firstLane + offset]} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[firstLane + offset + 1]} />)}
                         {more.map((lane, at) => <TrackLaneView key={lane.instrument} track={{ id: `lane:${lane.instrument}`, name: lane.name, ref: lane.instrument, clips: [] }} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={LANE_HEIGHT} openHeight={openHeight} blank lane={lane} keys={lane.keys} />)}
-                        {soundBelow && <div className="arrangement-lane-to-be" aria-hidden="true" style={{ left: view.left + headerWidth, width: field }} />}
+                        <SoundGhosts ghosts={sounds.ghosts} pxPerTick={viewport.pxPerTick} barWidth={tb.ticksPerBar * viewport.pxPerTick} />
                     </div>
                 </div>
             </div>

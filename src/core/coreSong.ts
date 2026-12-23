@@ -47,7 +47,7 @@
  * envelope in a clip): see `CORE_SONG_LACKS`.
  */
 
-import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver } from '../store/arrangementStore';
+import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver, type SoundDrop } from '../store/arrangementStore';
 import { buildTempoMap, tickToSample } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreSession } from './CoreSession';
@@ -966,9 +966,6 @@ export function soundSource(facts: SoundFacts, file: string, name: string): Audi
     if (facts.peaks) source.peaks = facts.peaks;
     return source;
 }
-
-/** What is dropped on a track: a row of the library (its `blob:` constant) or a file from the computer. */
-export type SoundDrop = { blob: string; name?: string } | { file: File };
 
 /**
  * Make a dropped sound a source the song can play: a file is kept beside the

@@ -330,16 +330,31 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track__header.is-blank { cursor: default; }
 .arrangement-track.is-selected .arrangement-track__header { background: color-mix(in oklab, var(--accent-primary) 7%, var(--timeline-chrome-bg)); }
 
-/* Carried up or down, it is off the page; the others make room. */
-/* Where the track of a sound held below the others will be. */
-.arrangement-lane-to-be {
+/* Under held sounds the lanes part, and close again when they are taken away. */
+.arrangement-lanes.is-parting .arrangement-track { transition: margin-bottom var(--motion-fast); }
+.arrangement-sound-ghost {
     position: absolute;
-    top: 100%;
-    height: 72px;
-    outline: 1.5px solid var(--timeline-selection);
-    outline-offset: -2px;
+    z-index: 5;
+    top: 0;
+    left: var(--arrangement-header-width);
+    box-sizing: border-box;
+    border-left: 2px solid var(--timeline-selection);
+    border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+    background: color-mix(in oklab, var(--timeline-selection) 12%, transparent);
+    mask-image: linear-gradient(to right, #000 45%, transparent);
+    animation: arrangement-sound-ghost-in var(--motion-fast);
+    transition: transform var(--motion-fast);
     pointer-events: none;
 }
+.arrangement-sound-ghost svg { position: absolute; inset: 8px 0; width: 100%; height: calc(100% - 16px); }
+.arrangement-sound-ghost path { fill: color-mix(in oklab, var(--timeline-selection) 46%, transparent); }
+.arrangement-sound-ghost span { position: absolute; top: 3px; left: 8px; color: var(--text-primary); font-size: var(--text-xs); white-space: nowrap; }
+.arrangement-sound-ghost.is-coming svg { top: 20px; height: calc(100% - 24px); animation: arrangement-sound-coming 1.4s ease-in-out infinite alternate; }
+@keyframes arrangement-sound-ghost-in { from { opacity: 0; } }
+@keyframes arrangement-sound-coming { to { opacity: .4; } }
+@media (prefers-reduced-motion: reduce) { .arrangement-sound-ghost, .arrangement-sound-ghost.is-coming svg { animation: none; } }
+
+/* Carried up or down, it is off the page; the others make room. */
 .arrangement-lanes.is-sorting .arrangement-track { transition: transform var(--motion-fast); }
 .arrangement-lanes .arrangement-track.is-carried { z-index: 6; transition: none; box-shadow: var(--shadow-overlay); }
 .arrangement-track.is-carried .arrangement-track__header { cursor: grabbing; }
