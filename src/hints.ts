@@ -251,7 +251,7 @@ export const HINTS = {
         hint: 'In a browser',
         explain: 'A page has no sound card, input, plugin or network kind, records no sound, and learns no control. The desktop app has them.',
     },
-    pageNoInput: { hint: 'No input in a page', explain: 'A page hears no sound card. The desktop app does.' },
+    pageNoInput: { hint: 'Needs the desktop app', explain: 'A page hears no sound card. The desktop app does.' },
     pageRename: { hint: 'Rename', explain: 'The project in this browser. Every edit is kept as you make it, with its versions.' },
     pageVersions: { hint: 'Versions', explain: 'Every edit is kept. Choose a version to go back to it, or to name it.' },
     pageReadOnly: { hint: 'Open in another tab', explain: 'Another tab has this project open: edit it there.' },
@@ -261,7 +261,7 @@ export const HINTS = {
     pageReload: { hint: 'Reload', explain: 'This page and its engine are of different builds. A reload brings both of one build.' },
     pageOldSong: { hint: 'Bring in the old song', explain: 'As a new project. The old one is left as it is.' },
     pageOutput: { hint: 'This browser', explain: 'A page plays on the system’s sound output: choose it in the system’s sound settings.' },
-    pageNoRecord: { hint: 'No sound takes in a page', explain: 'A page hears no input, so it records notes only. The desktop app records sound.' },
+    pageNoRecord: { hint: 'Needs the desktop app', explain: 'A page hears no input, so it records notes only. The desktop app records sound.' },
 
     // ── Dialogs ─────────────────────────────────────────────────────────────
     dialogRetry: { hint: 'Load again', explain: 'This dialog did not load. Everything else still runs.' },
