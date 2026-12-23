@@ -16,7 +16,6 @@
 import { useRef, useState, type DragEvent } from 'react';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { holdsSound, openLanes, soundTracks } from '../../song/beginSong';
-import { broughtIn } from '../../song/broughtIn';
 import { dropNotes, isMidiFile } from '../../song/dropNotes';
 import { timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
@@ -140,6 +139,11 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
     };
 
     /** What came in is chosen, and what could not says why. */
+    const told = ({ clipIds, problems }: { clipIds: string[]; problems: string[] }) => {
+        if (problems.length) useArrangementStore.setState({ transportError: problems.join('; ') });
+        if (clipIds.length) useEditingContextStore.getState().setSelection('arrangement', { clipIds });
+    };
+
     const hands = {
         onDragOver(event: DragEvent<HTMLElement>) {
             if (event.defaultPrevented || !carriesSound(event)) return;
@@ -169,7 +173,7 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
                 // The lane of an instrument that is in no track yet.
                 const lane = on !== undefined && !inSong(on) ? openLanes()[0] : on;
                 setParting(false);
-                void dropNotes(notes, tick, { ...(lane ? { on: lane } : {}), ...(under ? { under } : {}) }).then(broughtIn);
+                void dropNotes(notes, tick, { ...(lane ? { on: lane } : {}), ...(under ? { under } : {}) }).then(told);
             }
             if (!sounds.length) return;
             const place = placeAt(event, sounds.length, false);
@@ -180,7 +184,7 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             setArrivals((all) => [...all, { ...place, id, names }]);
             void dropSounds(inSong(place.on) ? place.on! : ((called) => soundTracks(called, useArrangementStore.getState().mintId, place.under)), place.tick, sounds).then(({ clipIds, problems }) => {
                 setArrivals((all) => all.filter((arrival) => arrival.id !== id));
-                broughtIn({ clipIds, problems });
+                told({ clipIds, problems });
             });
         },
     };

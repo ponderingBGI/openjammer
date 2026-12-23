@@ -6,7 +6,7 @@ import { bootCore, needsPageCore } from './journeys/coreSupport';
 
 needsPageCore();
 
-const pill = (page: Page, name: string | RegExp) => page.getByRole('group', { name: 'Transport' }).getByRole('button', { name });
+const pill = (page: Page, name: string) => page.getByRole('group', { name: 'Transport' }).getByRole('button', { name, exact: true });
 
 async function byName(page: Page, words: string, title = words): Promise<void> {
     await page.keyboard.press('ControlOrMeta+k');
@@ -40,16 +40,21 @@ test('the first tempo of a project stays, and the song plays, stops, clicks and 
     await expect(pill(page, 'Play')).toBeVisible();
 });
 
-test('a MIDI file opened by name goes into the song, its part with an instrument', async ({ page }) => {
+test('a file is opened by name, as the card that plays it', async ({ page }) => {
     await bootCore(page, { project: 'example' });
-    const long = (value: number) => [value >>> 24, (value >> 16) & 255, (value >> 8) & 255, value & 255];
-    const events = [0, 0xc0, 33, 0, 0x90, 40, 110, 96, 0x80, 40, 0, 0, 0xff, 0x2f, 0];
-    const buffer = Buffer.from([0x4d, 0x54, 0x68, 0x64, ...long(6), 0, 0, 0, 1, 0, 96, 0x4d, 0x54, 0x72, 0x6b, ...long(events.length), ...events]);
+    const wav = Buffer.alloc(44 + 9_600);
+    wav.write('RIFF', 0); wav.writeUInt32LE(36 + 9_600, 4); wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(48_000, 24); wav.writeUInt32LE(96_000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+    wav.write('data', 36); wav.writeUInt32LE(9_600, 40);
+    const cards = page.locator('[data-canvas-node-root]');
+    const before = await cards.count();
     const chosen = page.waitForEvent('filechooser');
     await byName(page, 'import', 'Open file');
-    await (await chosen).setFiles({ name: 'Walk.mid', mimeType: 'audio/midi', buffer });
-    await expect(page.locator('.arrangement-lane').filter({ hasText: 'Walk' }).locator('.arrangement-clip')).toHaveCount(1);
-    await expect(page.locator('[data-canvas-node-root]').filter({ hasText: 'Walk' })).toBeVisible();
+    await (await chosen).setFiles({ name: 'Kick.wav', mimeType: 'audio/wav', buffer: wav });
+    // What plays a sample comes in with the first one, once the person says so.
+    await page.locator('.addon-ask').filter({ hasText: 'Kick.wav' }).getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(cards).toHaveCount(before + 1);
     await page.keyboard.press('ControlOrMeta+z');
-    await expect(page.locator('.arrangement-lane').filter({ hasText: 'Walk' })).toHaveCount(0);
+    await expect(cards).toHaveCount(before);
 });

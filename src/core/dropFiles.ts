@@ -8,8 +8,7 @@
  * WAV the kinds read) and the node's input names them; a ComfyUI workflow is a
  * node of its own, and a picture ComfyUI made is its workflow with that picture
  * made already, or just a picture when ComfyUI is closed. Files dropped together are one step of undo per add-on.
- * A patch (`dropPatch.ts`) asks once for all it needs. A MIDI file is no node:
- * its parts go into the song, from the start (`song/dropNotes.ts`).
+ * A patch (`dropPatch.ts`) asks once for all it needs.
  */
 
 import { toast } from 'sonner';
@@ -18,8 +17,6 @@ import { showWhole } from '../components/Canvas/showWhole';
 import type { Position } from '../engine/types';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
-import { dropNotes, isMidiFile } from '../song/dropNotes';
-import { broughtIn } from '../song/broughtIn';
 import { droppedFiles } from '../utils/droppedFiles';
 import { addAddon, COMFY_PICTURE, openerOf, setAlways, type Opener } from './addons';
 import type { CoreGraphBinding } from './coreGraph';
@@ -193,11 +190,7 @@ function patchTogether(dropped: DroppedPatch, addons: readonly Addon[], binding:
 export async function dropFiles(source: DataTransfer | readonly File[], at: Position, holder: string | null): Promise<void> {
     const binding = useCoreRuntime.getState().binding;
     if (!binding) return;
-    const all = Array.isArray(source) ? source.map((file: File) => ({ path: file.name, file })) : await droppedFiles(source as DataTransfer);
-    const notes = all.map(({ file }) => file).filter(isMidiFile);
-    const dropped = all.filter(({ file }) => !isMidiFile(file));
-    if (notes.length) broughtIn(await dropNotes(notes, 0, {}));
-    if (!dropped.length) return;
+    const dropped = Array.isArray(source) ? source.map((file: File) => ({ path: file.name, file })) : await droppedFiles(source as DataTransfer);
     // The state as the engine has it now, not as a page last heard it.
     const said = await binding.session.addons().catch((error: Error) => error);
     if (said instanceof Error) return sayFailed(dropped.map(({ file }) => ({ file, why: said.message })), at, holder);
