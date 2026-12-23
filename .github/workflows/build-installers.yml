@@ -22,8 +22,12 @@ jobs:
           # An Intel machine: GitHub's arm64 Macs are too short to wait for.
           - platform: macos-26-intel
             triple: "aarch64-apple-darwin"
-          - platform: ubuntu-latest
+          # Not `ubuntu-latest`: what is built there asks for the glibc of the
+          # newest Ubuntu and does not start on an older one. `glibc` is this
+          # image's, the oldest the installers support (scripts/ci/glibc.sh).
+          - platform: ubuntu-24.04
             triple: "x86_64-unknown-linux-gnu"
+            glibc: "2.39"
           - platform: windows-latest
             triple: "x86_64-pc-windows-msvc"
     runs-on: ${{ matrix.platform }}
@@ -34,7 +38,7 @@ jobs:
       # images carry both (Xcode, Visual Studio with CMake); Linux installs
       # them here with the libraries JUCE's host links.
       - name: Linux desktop + JUCE build deps
-        if: matrix.platform == 'ubuntu-latest'
+        if: matrix.glibc
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -68,7 +72,7 @@ jobs:
         with:
           prefix-key: v2-rust
           # The builds canary.yml saved. This one saves none: 10 GB is all there is.
-          key: ${{ matrix.triple }}
+          key: ${{ matrix.triple }}${{ matrix.glibc && format('-glibc{0}', matrix.glibc) }}
           save-if: false
           workspaces: |
             . -> target
@@ -114,6 +118,10 @@ jobs:
           # pinned JUCE bundles, never a local one with another licence.
           OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
         run: bun run tauri build --config src-tauri/tauri.core.conf.json --target ${{ matrix.triple }}
+
+      - name: Whether the Linux packages start on the oldest system we support
+        if: matrix.glibc
+        run: scripts/ci/glibc.sh ${{ matrix.glibc }} target/${{ matrix.triple }}/release/bundle
 
       - name: Upload installers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

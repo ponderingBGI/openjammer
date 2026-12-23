@@ -1,4 +1,4 @@
-import type { ArrangementClip, ArrangementNote } from '../../song/types';
+import type { ArrangementNote } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
 
 /** The strip below the notes: how hard each was played. */
@@ -215,14 +215,6 @@ export function clipTimeView(
         ? clip.startTick - (seen - clip.lengthTick) / 2
         : Math.max(clip.startTick - beside, Math.min(clip.startTick + clip.lengthTick + beside - seen, (atTick ?? clip.startTick) - seen / 2));
     return { leftTick: Math.max(0, leftTick), pxPerTick };
-}
-
-/** What of a note its clip lets through, in ticks of the song; `null` when that is nothing. */
-export function noteInSong(note: ArrangementNote, clip: ArrangementClip): { tick: number; endTick: number } | null {
-    const start = clip.sourceStart ?? 0;
-    const from = Math.max(start, note.tick);
-    const to = Math.min(start + clip.lengthTick, note.tick + note.durTick);
-    return to <= from ? null : { tick: clip.startTick + from - start, endTick: clip.startTick + to - start };
 }
 
 export interface Box { x: number; y: number; width: number; height: number }
