@@ -84,10 +84,6 @@ export const SpeakerNode = memo(function SpeakerNode({
 
     const meterRef = useRef<MeterHandle>(null);
     const readoutRef = useRef<HTMLSpanElement>(null);
-    const mutedRef = useRef(isMuted);
-    // The frame writer reads this; keeping it in sync in an effect (not during
-    // render) is what lets the meter stay outside React entirely.
-    useEffect(() => { mutedRef.current = isMuted; }, [isMuted]);
 
     // The engine routes the patch's own speakers: one inside a group plays where the group does.
     const routable = !inWebCore() && splitStoreId(node.id).holder === null;
@@ -99,7 +95,7 @@ export const SpeakerNode = memo(function SpeakerNode({
     useEffect(() => {
         let lastText = '';
         return registerTimelineLevelWriter((levels) => {
-            const raw = mutedRef.current ? 0 : (levels.get(node.id) ?? 0);
+            const raw = isMuted ? 0 : (levels.get(node.id) ?? 0);
             meterRef.current?.setSignal(meterScale(raw));
             const text = formatDb(raw);
             if (text !== lastText && readoutRef.current) {
@@ -107,7 +103,7 @@ export const SpeakerNode = memo(function SpeakerNode({
                 readoutRef.current.textContent = text;
             }
         });
-    }, [node.id]);
+    }, [node.id, isMuted]);
 
     // Mute is one reversible step (REV-1); the face table carries it to the engine (`core/faces.ts`).
     const handleMuteToggle = useCallback(() => {

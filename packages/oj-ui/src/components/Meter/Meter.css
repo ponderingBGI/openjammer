@@ -2,7 +2,7 @@
  * Meter — New DNA (handoff `.meter`).
  *
  * Bars scale from ONE custom property the owner writes per animation frame:
- * `--oj-meter-signal` (0..1). Each bar carries its own `--oj-meter-k` so the row
+ * `--oj-meter-signal` (0..1). Each fill carries its own `--oj-meter-k` so the row
  * arches slightly and reads as a meter rather than a progress bar.
  *
  * The 60ms linear transition is deliberate and is NOT decoration — it is the
@@ -13,6 +13,7 @@
  */
 
 .oj-meter {
+    position: relative;
     display: inline-flex;
     align-items: flex-end;
     gap: 2.5px;
@@ -23,16 +24,27 @@
 /* The track: always there, so silence reads as a quiet meter rather than a
    dashed rule someone forgot to finish. */
 .oj-meter__bar {
-    position: relative;
     width: var(--oj-meter-bar-width, 3.5px);
     height: 100%;
     border-radius: 2px;
     background: var(--bg-tertiary);
-    overflow: hidden;
+}
+
+/* What moves with the sound: all fills at once, so a meter is one animation
+   and not one for each of its bars. A set of a hundred outputs has a thousand
+   bars, thirty times a second. */
+.oj-meter__level {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    gap: 2.5px;
+    transform-origin: bottom;
+    transform: scaleY(var(--oj-meter-signal, 0));
+    transition: transform 60ms linear;
 }
 
 /*
- * The fill: the only thing that moves with the sound.
+ * One bar's fill, as high as its place in the arch.
  *
  * `--success-ink`, not `--accent-success`. The lit bar is the READOUT — the
  * meaning-carrying mark — so WCAG 1.4.11's 3:1 applies against the bed it is
@@ -41,13 +53,12 @@
  * the three states still read as three: bed, lit, and the danger latch.
  */
 .oj-meter__fill {
-    position: absolute;
-    inset: 0;
+    width: var(--oj-meter-bar-width, 3.5px);
     border-radius: 2px;
     background: var(--success-ink);
     transform-origin: bottom;
-    transform: scaleY(calc(var(--oj-meter-signal, 0) * var(--oj-meter-k, 1)));
-    transition: transform 60ms linear, background-color var(--motion-fast);
+    transform: scaleY(var(--oj-meter-k, 1));
+    transition: background-color var(--motion-fast);
 }
 
 .oj-meter.is-clipping .oj-meter__fill {

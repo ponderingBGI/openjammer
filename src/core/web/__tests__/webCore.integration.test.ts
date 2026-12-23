@@ -164,6 +164,7 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(loudest(engine, 20)).toBe(0);
         // Nor does one who left.
         await session.request('wire osc.audio -> out.audio');
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
         await session.request('hold');
         await session.request('unwire out.audio');
         expect(loudest(engine, 100)).toBeGreaterThan(0.05);
