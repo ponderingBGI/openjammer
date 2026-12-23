@@ -322,6 +322,18 @@ function trackName(song: CoreDoc | undefined, id: string): string | undefined {
     return name?.type === 'text' ? name.value : undefined;
 }
 
+/** The name a person gave a node: the text of its place. */
+export function givenName(layout: CoreDoc, id: string): string | undefined {
+    const text = layout.nodes.get(id)?.sets.get('text');
+    if (text === undefined) return undefined;
+    try {
+        const value = parseConst(text);
+        return value.type === 'text' && value.value ? value.value : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 /** The definition a generic face is registered with: `AutoParamPanel` over the kind's number inputs. */
 export function genericDefinition(kind: Kind): NodeDefinition {
     const params = kindParams(kind);
@@ -601,7 +613,7 @@ function projectNode(
         specialNodes: [],
     };
     if (pluginId) projected.pluginId = pluginId;
-    const name = (node.kind === TRACK_KIND && trackName(model.song, id)) || chosenName(model.kinds, kind, id);
+    const name = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id) || chosenName(model.kinds, kind, id);
     if (name) projected.name = name;
     return projected;
 }

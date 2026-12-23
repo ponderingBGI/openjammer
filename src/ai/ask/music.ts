@@ -17,6 +17,7 @@ import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } 
 import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
 import type { ChosenInSong } from '../../song/chosen';
+import { NAME_LINE } from './patchText';
 import { CHOSEN_LINE, heldOf, planChosen, type ChosenOp, type Held } from './chosen';
 
 /** The keys of the drums, as `audio.drums` plays them (`core/kinds/audio.drums`). */
@@ -74,12 +75,13 @@ export type MusicOp =
     | { op: 'record'; track: string; countIn: 0 | 1 | 2 }
     | { op: 'click'; on: boolean }
     | { op: 'del'; track: string }
+    | { op: 'name'; track: string; name: string }
     | ChosenOp;
 
 const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'click', 'chosen']);
 
 /** An edit's lines, those about the music read and the rest left for the patch, or why one is none. */
-export function splitMusic(text: string, song: Arrangement | null): { ops: MusicOp[]; rest: string } | { refused: string } {
+export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined): { ops: MusicOp[]; rest: string } | { refused: string } {
     const ops: MusicOp[] = [];
     const rest: string[] = [];
     for (const [i, line] of text.split('\n').entries()) {
@@ -88,6 +90,13 @@ export function splitMusic(text: string, song: Arrangement | null): { ops: Music
         // A track is a node of the patch too, but it is the song that holds it.
         if (word === 'del' && song?.tracks.some((track) => songId(nameOf(track)) === id)) {
             ops.push({ op: 'del', track: id! });
+        } else if (word === 'name') {
+            const name = NAME_LINE.exec(line.trim())?.[2] ?? '';
+            // A track called after its instrument goes on being called after it.
+            const own = (name && song?.tracks.filter((track) => track.id !== undefined && songId(track.id) === id)) || [];
+            const tracks = own.length ? own : (song?.tracks.filter((track) => track.ref === id && track.name !== undefined && track.name === titleOf(id!)) ?? []);
+            ops.push(...tracks.map((track) => ({ op: 'name' as const, track: songId(nameOf(track)), name })));
+            if (!own.length) rest.push(line);
         } else if (WORDS.has(word!)) {
             const op = parseMusic(line.replace(/\s#.*$/, ''));
             if (typeof op === 'string') return { refused: `line ${i + 1}, ${line.trim()}: ${op}` };
@@ -339,6 +348,12 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                     const refused = write(track, notes, span);
                     if (refused) return { refused };
                 }
+                break;
+            }
+            case 'name': {
+                const track = find(op.track);
+                if (!track) return lacks(op.track);
+                put({ kind: 'setTrackName', trackId: nameOf(track), name: op.name });
                 break;
             }
             case 'del': {

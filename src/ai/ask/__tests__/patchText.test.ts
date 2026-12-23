@@ -119,6 +119,15 @@ describe('an edit an agent writes', () => {
         expect(ops(planned('kind lp audio.filter', { patch }))).toEqual(['kind lp audio.filter']);
     });
 
+    it('names a node by the words a person says, which it then reads back', () => {
+        const made = planned('name osc Moon light');
+        expect(ops(made)).toEqual([]);
+        expect(made.lines).toEqual(['layout node osc place x=0 y=0', 'layout node out place x=600 y=0', 'layout set osc.text "Moon light"']);
+        expect(made.touched).toEqual(['osc']);
+        expect(printPatch({ ...model(), layout: docFromLines(['node osc place x=0 y=0 text="Moon light"']) })).toContain('node osc audio.sine freq=220 # called Moon light');
+        expect(plan('name ghost Boo')).toEqual({ refused: 'there is no node ghost' });
+    });
+
     it('asks for nothing when it is so already', () => {
         expect(planned('wire osc.audio -> out.audio').lines).toEqual([]);
     });

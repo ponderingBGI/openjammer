@@ -129,6 +129,15 @@ describe('music lines', () => {
         expect('refused' in made && made.refused).toContain(why);
     });
 
+    it('name a track, and with its instrument the track that was called after it', () => {
+        const { song } = write('track beat -> drums');
+        const named = (line: string, title: string) => splitMusic(line, { ...song, tracks: [{ ...song.tracks[0]!, id: 't', ref: 'synth', name: 'Synth' }] }, () => title);
+        expect(named('name t Lead', 'Synth')).toEqual({ ops: [{ op: 'name', track: 't', name: 'Lead' }], rest: '' });
+        expect(named('name synth Moon light', 'Synth')).toEqual({ ops: [{ op: 'name', track: 't', name: 'Moon light' }], rest: 'name synth Moon light' });
+        expect(named('name synth Moon light', 'Bell')).toEqual({ ops: [], rest: 'name synth Moon light' });
+        expect(named('name t', 'Synth')).toEqual({ ops: [], rest: 'name t' });
+    });
+
     it('take a drum by any of its names, and a key by its number', () => {
         expect(parseMusic('notes a 1 Kick 36 C2')).toMatchObject({ struck: [{ keys: [36] }, { keys: [36] }, { keys: [36] }] });
     });
