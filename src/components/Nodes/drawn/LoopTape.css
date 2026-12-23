@@ -22,7 +22,7 @@
 }
 .loop-tape__length,
 .loop-tape__clock {
-    font-size: 26px;
+    font-size: var(--text-2xl);
     font-weight: 600;
     line-height: 34px;
 }
@@ -60,7 +60,7 @@
 .loop-tape__type {
     width: 88px;
     height: 32px;
-    font-size: 20px;
+    font-size: var(--text-xl);
     text-align: center;
 }
 .loop-tape__clear.oj-icon-btn {
@@ -233,6 +233,10 @@
     border-color: var(--accent-danger);
     box-shadow: var(--shadow-overlay), 0 0 0 2px var(--accent-danger);
 }
+
+/* The time stands between the two sound sockets, and needs the room of their
+   names: their colour says that they are sound. */
+.oj-node:has(.loop-tape) .oj-port-row:first-child .oj-port-row__label { display: none; }
 
 /* Said to a screen reader; the tape shows it. */
 .loop-tape__says {
