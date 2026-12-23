@@ -62,7 +62,9 @@ function joins(model: CoreModel, player: string, instrument: string): string[] {
     };
     const kind = kindOf(model, instrument);
     const free = (input: string) => !wires.has(`${instrument}.${input}`) || trackOf(input) !== undefined;
-    return joinOf(kindOf(model, player), kind, free).map(([output, input]) => {
+    // What is set on it, no cable takes away: the pedal of pads is down.
+    const set = nodes.get(instrument)?.sets;
+    return joinOf(kindOf(model, player), kind, free).filter(([, input]) => !set?.has(input)).map(([output, input]) => {
         const track = trackOf(input);
         return `wire ${player}.${output} -> ${track ? `${track}.input` : `${instrument}.${input}`}`;
     });

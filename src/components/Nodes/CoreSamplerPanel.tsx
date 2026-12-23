@@ -17,13 +17,16 @@
  * - **The key map** is what the old Sampler Visual answered, "which key does
  *   what": the keyboard, each key shaded by the zone it plays and each root
  *   marked by its zone's number, the keys sounding lit.
+ * - **The pads** (`drawn/SamplePads.tsx`): sounds on keys that lie side by side are hit
+ *   on the card. The rest of the card is then in its fold, without what does
+ *   nothing for a pad. An input with a cable is always there.
  * - **The dials** are gain (`level`) and the envelope, as the old card's.
  *
  * Every change is an edit of the patch, one step of undo, as on any face.
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { Button, Callout, Hint, IconButton, IconClose, Input, Knob, List, ListRow, Menu, MenuItem, ValueScrubber, WaveformView } from '@openjammer/oj-ui';
+import { Button, Callout, Hint, IconButton, IconClose, Input, Knob, List, ListRow, Menu, MenuItem, NodeFold, ValueScrubber, WaveformView } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import type { GraphNode, NodeData } from '../../engine/types';
 import { parseBlobRef } from '../../core/coreLive';
@@ -32,7 +35,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { loadBlob, sampleInfoOf, sampleProblem, SOUND_ACCEPT, type SampleInfo, type SampleLoad } from '../../core/coreSamples';
 import { constantOf as libraryConstant, libraryRows, loadOnNode, syncCoreLibrary, type CoreLibraryRow } from '../../core/coreLibrary';
 import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
-import { freeZone, listedZones, rootPort, zoneForKey, zonePort, zonesOf, type Zone } from '../../core/coreSampler';
+import { freePad, freeZone, listedZones, padsOf, rootPort, zoneForKey, zonePort, zonesOf, type Zone } from '../../core/coreSampler';
 import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
 import { useLibraryStore } from '../../store/libraryStore';
 import { useGraphStore } from '../../store/graphStore';
@@ -41,6 +44,7 @@ import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { isBlackKey, noteLabel } from '../controls/noteNames';
 import { useGestureBracket } from './nodeControls';
 import { PortDial } from './PortDial';
+import { SamplePads } from './drawn/SamplePads';
 import './SamplerNode.css';
 import './CoreSamplerPanel.css';
 
@@ -71,21 +75,23 @@ function useZoneLoader(node: GraphNode) {
     const report = (n: number, still: () => boolean) => (load: SampleLoad | null) => {
         if (still()) setLoads((was) => ({ ...was, [n]: load }));
     };
-    const file = (n: number, chosen: File | undefined) => {
+    /** With the key it sounds at, when it is a new pad. */
+    const keyed = (n: number, root: number | undefined) => (root === undefined ? undefined : { [rootPort(n)]: String(root) });
+    const file = (n: number, chosen: File | undefined, root?: number) => {
         if (!chosen || !binding) return;
         const still = turn(n);
         report(n, still)({ stage: 'reading', name: chosen.name });
-        void loadBlob(binding, node.id, zonePort(n), chosen, report(n, still), 'wav', still);
+        void loadBlob(binding, node.id, zonePort(n), chosen, report(n, still), 'wav', still, keyed(n, root));
     };
-    const constant = (n: number, named: string, label = 'Load sample') => {
+    const constant = (n: number, named: string, root?: number) => {
         if (!binding) return;
         const still = turn(n);
-        void binding.setInput(node.id, zonePort(n), named, label).then((ok) => ok && report(n, still)(null));
+        void binding.setInput(node.id, zonePort(n), named, 'Load sample', keyed(n, root)).then((ok) => ok && report(n, still)(null));
     };
-    const take = (n: number, what: { constant: string } | { file: File } | null) => {
+    const take = (n: number, what: { constant: string } | { file: File } | null, root?: number) => {
         if (!what) return;
-        if ('constant' in what) constant(n, what.constant);
-        else file(n, what.file);
+        if ('constant' in what) constant(n, what.constant, root);
+        else file(n, what.file, root);
     };
     /** Take a zone's sample out, and a later zone's root with it, as one step of undo. */
     const clear = (n: number) => {
@@ -282,7 +288,7 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
 }
 
 /** A zone past the first: its sample, its root, and the way to replace or remove it. */
-const ZoneRow = memo(function ZoneRow({ node, zone, loader, from, rootFrom, missing }: { node: string; zone: Zone; loader: ReturnType<typeof useZoneLoader>; from: string | undefined; rootFrom: string | undefined; missing: boolean }) {
+const ZoneRow = memo(function ZoneRow({ node, zone, pad, loader, from, rootFrom, missing }: { node: string; zone: Zone; pad: boolean; loader: ReturnType<typeof useZoneLoader>; from: string | undefined; rootFrom: string | undefined; missing: boolean }) {
     const [over, setOver] = useState(false);
     const fileRef = useRef<HTMLInputElement>(null);
     const ref = parseBlobRef(zone.constant);
@@ -312,17 +318,17 @@ const ZoneRow = memo(function ZoneRow({ node, zone, loader, from, rootFrom, miss
             loader.take(zone.n, dropped(event));
         }}
         actions={from ? undefined : <>
-            <Button variant="ghost" className="core-sampler__zone-load" aria-label={`Zone ${zone.n}: ${missing ? 'supply' : ref ? 'replace' : 'load'}`} onClick={() => fileRef.current?.click()}>
+            {(!pad || missing) && <Button variant="ghost" className="core-sampler__zone-load" aria-label={`Zone ${zone.n}: ${missing ? 'supply' : ref ? 'replace' : 'load'}`} onClick={() => fileRef.current?.click()}>
                 {missing ? 'Supply…' : ref ? 'Replace…' : 'Load…'}
-            </Button>
+            </Button>}
             <IconButton variant="ghost" label={`Remove zone ${zone.n}`} title={`Remove zone ${zone.n}`} onClick={() => loader.clear(zone.n)} icon={<IconClose size={12} />} />
         </>}
     >
-        <span className="core-sampler__zone-n">{zone.n}</span>
+        {!pad && <span className="core-sampler__zone-n">{zone.n}</span>}
         <Hint hint={load?.stage === 'refused' ? load.reason : zone.constant || undefined}><span className="core-sampler__zone-name">
             {load && load.stage !== 'done' && load.stage !== 'refused' ? `${load.stage}…` : load?.stage === 'refused' ? 'refused' : name}
         </span></Hint>
-        {zone.constant && <RootValue node={node} zone={zone} from={rootFrom} label="" />}
+        {zone.constant && (!pad || rootFrom) && <RootValue node={node} zone={zone} from={rootFrom} label="" />}
         <input ref={fileRef} type="file" accept={SOUND_ACCEPT} hidden data-core-blob-input={`${node}.${zonePort(zone.n)}`} onChange={(event) => {
             loader.file(zone.n, event.target.files?.[0]);
             event.target.value = '';
@@ -394,6 +400,9 @@ const DIALS: ReadonlyArray<{ port: string; label: string; min: number; max: numb
     { port: 'release', label: 'RELEASE', min: 0.001, max: 10, log: true, fallback: 0.12, format: (v) => (v < 1 ? `${Math.round(v * 1000)} ms` : `${v.toFixed(2)} s`) },
 ];
 
+/** The dials that change a pad: with its pedal down and its level held, the others do nothing one hears. */
+const PAD_DIALS: ReadonlySet<string> = new Set(['level', 'attack']);
+
 function Dial({ node, dial, value, from }: { node: string; dial: (typeof DIALS)[number]; value: number; from: string | undefined }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const gesture = useGestureBracket();
@@ -441,23 +450,29 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     const freeLoad = free === null ? null : loader.loads[free];
     const addRef = useRef<HTMLInputElement>(null);
     const firstInfo = infos.get(parseBlobRef(first.constant)?.hash ?? '');
-    return <div className="core-sampler sampler-body" data-core-live-panel="audio.sampler" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
-        if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
-    }}>
-        <MainSlot node={node} zone={first} info={firstInfo} loader={loader} from={driven[zonePort(1)]} />
+    const pads = useMemo(() => padsOf(zones, data.pedal), [zones, data.pedal]);
+    const hit = pads.length > 0;
+    const newRoot = hit ? freePad(pads) : undefined;
+    const rows = hit ? pads : shownMore;
+    const zoneOf = useCallback((key: number) => zoneForKey(zones, key, transpose), [zones, transpose]);
+    /** A cable into what is folded is seen where it ends; a sample that is missing is asked for. */
+    const inUse = Object.keys(driven).some((port) => port !== 'notes') || zones.some((zone) => missing.has(parseBlobRef(zone.constant)?.hash ?? ''));
+    const rest = <>
+        {!hit && <MainSlot node={node} zone={first} info={firstInfo} loader={loader} from={driven[zonePort(1)]} />}
         {(first.constant || shownMore.length > 0) && <section className="core-sampler__zones" aria-label={`${node.id} zones`}>
-            {shownMore.length > 0 && <List className="core-sampler__zone-list" aria-label={`${node.id} more zones`}>
-                {shownMore.map((zone) => <ZoneRow
+            {rows.length > 0 && <List className={`core-sampler__zone-list${hit ? ' is-pads' : ''}`} aria-label={`${node.id} more zones`}>
+                {rows.map((zone) => <ZoneRow
                     key={zone.n}
                     node={node.id}
                     zone={zone}
+                    pad={hit}
                     loader={loader}
                     from={driven[zonePort(zone.n)]}
                     rootFrom={driven[rootPort(zone.n)]}
                     missing={Boolean(parseBlobRef(zone.constant) && missing.has(parseBlobRef(zone.constant)!.hash))}
                 />)}
             </List>}
-            {free !== null && first.constant && <>
+            {free !== null && (hit || first.constant) && <>
                 <Button
                     variant="ghost"
                     className="core-sampler__add"
@@ -470,25 +485,31 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
                     onDrop={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
-                        loader.take(free, dropped(event));
+                        loader.take(free, dropped(event), newRoot);
                     }}
-                    title="Another sample, played by the keys nearest its root"
+                    title={hit ? 'Another sound to hit' : 'Another sample, played by the keys nearest its root'}
                 >
-                    + Add a zone…
+                    {hit ? '+ Add a pad…' : '+ Add a zone…'}
                 </Button>
                 {freeLoad?.stage === 'refused'
                     ? <p className="core-sample__problem" role="alert">{freeLoad.reason}</p>
                     : freeLoad && freeLoad.stage !== 'done' && <p className="core-sample__progress" role="status" aria-label={`${freeLoad.name}: ${freeLoad.stage}`}>{freeLoad.stage}…</p>}
                 <input ref={addRef} type="file" accept={SOUND_ACCEPT} hidden data-core-blob-input={`${node.id}.${zonePort(free)}`} onChange={(event) => {
-                    loader.file(free, event.target.files?.[0]);
+                    loader.file(free, event.target.files?.[0], newRoot);
                     event.target.value = '';
                 }} />
             </>}
-            <KeyMap node={node.id} zones={zones} transpose={transpose} notesFrom={notesFrom} />
+            {!hit && <KeyMap node={node.id} zones={zones} transpose={transpose} notesFrom={notesFrom} />}
         </section>}
         <div className="core-sampler__dials">
-            {DIALS.map((dial) => <Dial key={dial.port} node={node.id} dial={dial} value={typeof data[dial.port] === 'number' ? (data[dial.port] as number) : dial.fallback} from={driven[dial.port]} />)}
+            {(hit ? DIALS.filter(({ port }) => PAD_DIALS.has(port) || port in driven) : DIALS).map((dial) => <Dial key={dial.port} node={node.id} dial={dial} value={typeof data[dial.port] === 'number' ? (data[dial.port] as number) : dial.fallback} from={driven[dial.port]} />)}
         </div>
         {children}
+    </>;
+    return <div className="core-sampler sampler-body" data-core-live-panel="audio.sampler" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
+        if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
+    }}>
+        {hit && <SamplePads node={node.id} zones={pads} infos={infos} transpose={transpose} from={driven.notes} zoneOf={zoneOf} carries={carries} onSound={(n, event) => loader.take(n, dropped(event))} />}
+        {hit ? <NodeFold shown={inUse}><div className="sampler-body">{rest}</div></NodeFold> : rest}
     </div>;
 }
