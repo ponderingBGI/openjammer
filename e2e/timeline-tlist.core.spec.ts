@@ -36,6 +36,7 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
+import { keyboardOn } from './helpers/keyboardOn';
 import {
     askEngine,
     bootCore,
@@ -878,7 +879,7 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         await bootCore(page, { project: 'example' });
         const ink = page.getByTestId('ink');
         await expect(ink).toHaveCount(0);
-        await page.keyboard.press('2');
+        await keyboardOn(page);
         for (const key of ['z', 'c', 'b']) {
             await page.keyboard.down(key);
             await page.waitForTimeout(120);
