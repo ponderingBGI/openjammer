@@ -177,7 +177,7 @@ test('Tidy up, typed, lays out cards that lie on each other, and is one undo', a
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
     expect(await tool(page, 'edit', { lines: 'node echo audio.delay\nnode low audio.lowpass\nwire synth.audio -> low.audio\nwire low.audio -> echo.audio\nwire echo.audio -> out.audio' })).toMatchObject({ ok: true });
     await landed(page, 'echo');
-    const placeOf = async (id: string) => (await node(page, id).boundingBox())!;
+    const placeOf = async (id: string) => (await node(page, id).locator('.oj-node').boundingBox())!;
     const [echo, low] = [await placeOf('echo'), await placeOf('low')];
     await page.mouse.move(echo.x + echo.width / 2, echo.y + 10);
     await page.mouse.down();
@@ -190,8 +190,7 @@ test('Tidy up, typed, lays out cards that lie on each other, and is one undo', a
     await field(page).fill('tidy');
     await expect(page.getByRole('option').first()).toHaveText('Tidy up');
     await page.keyboard.press('Enter');
-    // A card out of sight is not drawn until the canvas has stepped back.
-    const order = async () => (await Promise.all(['synth', 'low', 'echo', 'out'].map(async (id) => ({ id, x: (await node(page, id).boundingBox())?.x ?? -1 })))).sort((a, b) => a.x - b.x).map(({ id }) => id);
+    const order = async () => (await Promise.all(['synth', 'low', 'echo', 'out'].map(async (id) => ({ id, x: (await placeOf(id)).x })))).sort((a, b) => a.x - b.x).map(({ id }) => id);
     await expect.poll(order).toEqual(['synth', 'low', 'echo', 'out']);
     for (const id of ['synth', 'low', 'echo', 'out']) await landed(page, id);
     await page.keyboard.press('Control+z');

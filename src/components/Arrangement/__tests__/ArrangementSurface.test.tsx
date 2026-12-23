@@ -360,7 +360,7 @@ describe('ArrangementSurface', () => {
     it('gives lane and header resize handles reachable boxes', () => {
         const arrangement = buildPaperSketch();
         useArrangementStore.getState().setArrangement(arrangement);
-        useTrackLaneViewStore.setState({ laneHeights: {}, headerWidth: 200, expandedPianoRolls: {} });
+        useTrackLaneViewStore.setState({ laneHeights: {}, headerWidth: 200 });
         HTMLElement.prototype.setPointerCapture = vi.fn();
         const { container } = render(<ArrangementSurface active songNodeId="song-1" />);
         const laneHandle = container.querySelector<HTMLElement>('.arrangement-lane__resize')!;

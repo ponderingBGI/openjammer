@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { askEngine, needsPageCore, openCoreStarter, showCanvas } from './journeys/coreSupport';
+import { askEngine, needsPageCore, openCoreStarter, settleField, showCanvas } from './journeys/coreSupport';
 
 /**
  * The arrangement's editing laws on the new core, in a page: the same
@@ -70,14 +70,14 @@ test.describe('Wave 4a arrangement editing on the core', () => {
         await expect.poll(() => clip.evaluate((element) => (element as HTMLElement).style.left)).toBe(before);
     });
 
-    test('S splits at the playhead and selects both halves', async ({ page }) => {
+    test('S splits at the playhead and selects the part behind it', async ({ page }) => {
         await openPaperSketch(page);
         await page.locator('.arrangement-clip').first().click({ position: { x: 24, y: 35 } });
         const ruler = page.locator('.arrangement-ruler-viewport');
         await ruler.click({ position: { x: 120, y: 35 } });
         await page.keyboard.press('s');
         await expect(page.locator('.arrangement-clip')).toHaveCount(4);
-        await expect(page.locator('.arrangement-clip.is-selected')).toHaveCount(2);
+        await expect(page.locator('.arrangement-clip.is-selected')).toHaveCount(1);
     });
 
     test('Ripple moves a later clip while Slide leaves it in place', async ({ page }) => {
@@ -86,7 +86,10 @@ test.describe('Wave 4a arrangement editing on the core', () => {
         await first.click({ position: { x: 24, y: 35 } });
         await page.keyboard.press('Control+d');
         await page.keyboard.press('Control+d');
+        // The view went along with the copies: all of the song again.
+        await page.keyboard.press('Control+0');
         await expect(page.locator('.arrangement-clip')).toHaveCount(5);
+        await settleField(page);
         const laneClips = page.locator('.arrangement-track').first().locator('.arrangement-clip');
         const later = laneClips.nth(2);
         const before = await later.evaluate((element) => (element as HTMLElement).style.left);

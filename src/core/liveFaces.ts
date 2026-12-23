@@ -58,6 +58,11 @@ export const looperMute = (n: number) => `mute${n}`;
 /** The inputs of a sampler's eight zones: each a sample and its root. */
 const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat();
 
+/** The inputs a live panel draws as dials, each with its socket. */
+export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
+    'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
+};
+
 /**
  * Inputs a live panel above the generic face draws itself, by kind, so the
  * face below gives them no dial, well or button of their own: a voice's
@@ -70,7 +75,7 @@ const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['device', 'cc', 'map']),
     'audio.voice': new Set(['family']),
-    'audio.sampler': new Set([...SAMPLER_PORTS, 'level', 'attack', 'decay', 'sustain', 'release']),
+    'audio.sampler': new Set([...SAMPLER_PORTS, ...PANEL_DIALS['audio.sampler']!]),
     'audio.recorder': new Set(['gate', 'start', 'stop']),
     'audio.looper': new Set(Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))),
     'audio.sample': new Set(['sample', 'start', 'end']),

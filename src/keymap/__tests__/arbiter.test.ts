@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { endWalk, resolveKeydown } from '../arbiter';
 import { clearBindingSetsForTests, registerBindingSet } from '../registry';
 import { useCanvasStore } from '../../store/canvasStore';
-import { useUiViewStore } from '../../store/uiViewStore';
+import { useUiViewStore, type SurfaceId } from '../../store/uiViewStore';
 import { keybindingActions, UNBOUND_KEY, useKeybindingsStore } from '../../store/keybindingsStore';
 
 function key(keyValue: string, init: KeyboardEventInit = {}, target?: Element): KeyboardEvent {
@@ -153,7 +153,7 @@ describe('keymap arbiter', () => {
             clearBindingSetsForTests();
             const action = keybindingActions.find((candidate) => candidate.id === actionId)!;
             const run = vi.fn(() => true);
-            if (action.scope === 'surface') useUiViewStore.setState({ surface: action.surface! });
+            if (action.scope === 'surface') useUiViewStore.setState({ surface: action.surface as SurfaceId });
             registerBindingSet({
                 id: actionId,
                 scope: action.scope,

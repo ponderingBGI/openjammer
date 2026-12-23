@@ -23,7 +23,7 @@ describe('the Browser on the core', () => {
         const items = coreBrowserItems([filter, lfo, verb, synth, gone], 'browse');
         expect(items.map((item) => [item.name, item.source, item.coreKind])).toEqual([
             ['Filter', 'built-in', 'audio.filter'],
-            ['Lfo', 'built-in', 'ctl.lfo'],
+            ['LFO', 'built-in', 'ctl.lfo'],
             ['Big Verb', 'installed', 'clap.com.acme.verb'],
             ['Tiny Synth', 'installed', 'clap.com.acme.synth'],
         ]);

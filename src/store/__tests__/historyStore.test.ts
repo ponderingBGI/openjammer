@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { useHistoryStore } from '../historyStore';
 import { useGraphStore } from '../graphStore';
 import { useArrangementStore } from '../arrangementStore';
+import { useEditingContextStore } from '../editingContextStore';
 import type { Arrangement } from '../../song/types';
 
 const seed: Arrangement = {
@@ -57,6 +58,24 @@ describe('BC-01 unified gesture transaction', () => {
     });
 
     const isDirty = () => useHistoryStore.getState().cursor !== useHistoryStore.getState().cleanCursor;
+
+    it('brings what was chosen back with the song, before the edit and after it', () => {
+        const chosen = () => useEditingContextStore.getState().viewports.arrangement.selection;
+        const { apply, arrangement, mintId } = useArrangementStore.getState();
+        const track = arrangement!.tracks[0]!;
+        useEditingContextStore.getState().setSelection('arrangement', { clipIds: [track.clips[0]!.id!] });
+        const copy = { ...track.clips[0]!, id: mintId('clip'), startTick: 3840 };
+        apply({ kind: 'addClip', trackId: track.id!, clip: copy });
+        useEditingContextStore.getState().setSelection('arrangement', { clipIds: [copy.id] });
+        const entry = useHistoryStore.getState().entries.at(-1);
+        useHistoryStore.getState().undo();
+        expect(chosen().clipIds).toEqual([track.clips[0]!.id]);
+        useEditingContextStore.getState().clearSelection('arrangement');
+        useHistoryStore.getState().redo();
+        expect(chosen().clipIds).toEqual([copy.id]);
+        // Others hold on to an entry to know it again (`takeBackStep`, a refused undo): it stays the same one.
+        expect(useHistoryStore.getState().entries.at(-1)).toBe(entry);
+    });
 
     it('cleanCursor follows save position and undoing to it is clean', () => {
         useHistoryStore.getState().markClean();

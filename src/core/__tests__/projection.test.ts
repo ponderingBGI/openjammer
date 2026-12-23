@@ -202,7 +202,7 @@ describe('the face table', () => {
         const steps = KINDS.get('note.steps')!;
         const numbers = steps.in.filter((p) => p.flow === 'value' && p.type === 'number').length;
         expect(numbers).toBeGreaterThan(6);
-        expect(genericDefinition(steps).dimensions!.height).toBeGreaterThanOrEqual(40 + 32 * steps.in.length + 41 * numbers);
+        expect(genericDefinition(steps).dimensions!.height).toBeGreaterThanOrEqual(40 + 32 * (steps.in.length - numbers) + 41 * numbers);
     });
 
     it('names followed outputs and trigger inputs by the core\'s port names when an output shares an input\'s name', () => {

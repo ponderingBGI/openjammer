@@ -14,12 +14,12 @@ import { attachStage, land, pinchThrough } from './flight';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
 import { getConnectionBundleCount } from '../../utils/portSync';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
-import { CardRing, type OpenRing } from './CardRing';
+import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
 import { useGlide } from './glide';
 import { goInside } from './goInside';
 import { openAsk } from '../Ask/openAsk';
-import { nodeOnScreen } from '../Ask/onScreen';
+import { canvasBox, nodeOnScreen } from '../Ask/onScreen';
 import { registerAll } from '../../store/commandRegistry';
 import { canvasActions, canvasVerbs, unplugWires } from './canvasVerbs';
 import { announce } from '../../a11y/announce';
@@ -238,7 +238,24 @@ export function NodeCanvas() {
         const graph = useGraphStore.getState();
         if (!graph.selectedNodeIds.has(node.id)) graph.selectNode(node.id);
         const tools = cardTools(node, { ...canvasVerbs, ask: () => openAsk({ at: useCanvasStore.getState().screenToCanvas(at) }) });
-        setRing({ id: ++rings.current, node: node.id, title: nodeName(node), at, by, tools });
+        setRing({
+            id: ++rings.current,
+            title: nodeName(node),
+            at,
+            by,
+            tools,
+            ground: {
+                room: canvasBox,
+                follow: (from, moved) => {
+                    const spot = useCanvasStore.getState().screenToCanvas(from);
+                    const stops = [
+                        useCanvasStore.subscribe(({ canvasToScreen }) => moved(canvasToScreen(spot))),
+                        useGraphStore.subscribe((now) => !now.nodes.has(node.id) && moved(null)),
+                    ];
+                    return () => stops.forEach((stop) => stop());
+                },
+            },
+        });
     }, []);
     const ringGone = useCallback((id: number) => setRing((now) => (now?.id === id ? null : now)), []);
     /** The hand went on past the ring: the canvas is what it wanted to move. */
@@ -1042,12 +1059,11 @@ export function NodeCanvas() {
             contentRectForPorts.current ??= contentRef.current.getBoundingClientRect();
             const content = contentRectForPorts.current;
             const scale = content.width / contentRef.current.offsetWidth || zoom;
-            const portRect = portElement.getBoundingClientRect();
-
             // Against the level as it is drawn, also while it is flown through.
-            const screenX = portRect.left + portRect.width / 2;
-            const screenY = portRect.top + portRect.height / 2;
-            const position = { x: (screenX - content.left) / scale, y: (screenY - content.top) / scale };
+            // A cable of several wires goes into the card at one socket, and from there to the dials under it.
+            const goesIn = (portElement.dataset.goesIn && findPortElement(nodeId, portElement.dataset.goesIn)) || portElement;
+            const rect = goesIn.getBoundingClientRect();
+            const position = { x: (rect.left + rect.width / 2 - content.left) / scale, y: (rect.top + rect.height / 2 - content.top) / scale };
             portPositionCache.current.set(cacheKey, position);
             return position;
         }
@@ -1149,9 +1165,10 @@ export function NodeCanvas() {
      * click there arms the socket, as any other.
      */
     const pressSocket = useCallback((event: React.MouseEvent) => {
-        const { nodeId, portId } = (event.target as HTMLElement).closest<HTMLElement>('[data-port-id]')?.dataset ?? {};
+        const { nodeId, portId, goesIn } = (event.target as HTMLElement).closest<HTMLElement>('[data-port-id]')?.dataset ?? {};
         const node = nodeId && allNodes.get(nodeId);
-        if (!node || !portId || useCanvasStore.getState().isConnecting) return;
+        // Taken by a dial's own socket, the one wire there comes.
+        if (!node || !portId || goesIn || useCanvasStore.getState().isConnecting) return;
         const rope = cableLayout?.ropes.find((one) => one.wires.length > 1 && one.wires.some((wire) => wire.targetNodeId === nodeId && wire.targetPortId === portId));
         if (!rope || !coreParts()?.cables.movable(rope.wires.map((wire) => wire.id))) return;
         const socket = getPortPosition(nodeId, portId);
@@ -1699,7 +1716,7 @@ export function NodeCanvas() {
                 </Hint>
             )}
 
-            {ring && <CardRing key={ring.id} ring={ring} onPast={panFromRing} onGone={ringGone} />}
+            {ring && <ToolRing key={ring.id} ring={ring} onPast={panFromRing} onGone={ringGone} />}
 
             {/* Back to Action button - appears when nodes are not visible on any level */}
             {nodes.size > 0 && !nodesVisibility.visible && nodesVisibility.direction !== null && (
