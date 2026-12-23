@@ -20,7 +20,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { EmptyCue } from './EmptyCue';
 import { HINTS } from '../../hints';
-import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, Kbd, KeyTile, List, ListRow, Meter, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, Kbd, KeyTile, List, ListRow, Meter, NodeFold, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, looperMute } from '../../core/liveFaces';
@@ -234,13 +234,29 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
     const mode = useAudioStore((state) => state.currentMode);
     const moded = number !== undefined && mode === number;
     const rows = useRowsWired(node.id) && kind === 'keys.in';
+    // Which number plays it is asked in the middle of playing, so it is on the face; with one keyboard there is nothing to ask.
+    const numbered = number !== undefined && keyboards > 1;
+    // MIDI is what a `midi.in` is for; on a keyboard it is one more thing it can do.
+    const midiButton = <Button
+        variant={midi ? 'primary' : 'secondary'}
+        aria-pressed={Boolean(midi)}
+        title={midi ? 'Stop passing on the browser’s MIDI devices' : 'Pass what the browser’s MIDI devices play to this node'}
+        onClick={() => void toggleWebMidi(node.id)}
+    >
+        MIDI
+    </Button>;
+    const midiPill = <MidiPill midi={midi} problem={midiProblem} />;
     // Said, not shown: the letters on the keys show it.
     const state = live ? `The keys of the computer play it, octave ${octave}` : '';
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
-        <div className="core-play__bar">
-            {number !== undefined && keyboards > 1 && <Hint {...HINTS.keysMode} keys={String(number)}>
+        {(numbered || kind === 'midi.in' || midiProblem) && <div className="core-play__bar">
+            {numbered && <Hint {...HINTS.keysMode} keys={String(number)}>
                 <Kbd custom={moded} className={`core-play__mode${moded ? ' is-on' : ''}`} aria-label={`${node.id} number key ${number}`} data-core-keys-mode={number}>{number}</Kbd>
             </Hint>}
+            {kind === 'midi.in' && midiButton}
+            {(kind === 'midi.in' || midiProblem) && midiPill}
+        </div>}
+        <NodeFold><div className="core-play__bar">
             <Button
                 variant={playing ? 'primary' : 'secondary'}
                 aria-pressed={playing}
@@ -249,17 +265,10 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
             >
                 Play
             </Button>
-            <Button
-                variant={midi ? 'primary' : 'secondary'}
-                aria-pressed={Boolean(midi)}
-                title={midi ? 'Stop passing on the browser’s MIDI devices' : 'Pass what the browser’s MIDI devices play to this node'}
-                onClick={() => void toggleWebMidi(node.id)}
-            >
-                MIDI
-            </Button>
-            <MidiPill midi={midi} problem={midiProblem} />
+            {kind !== 'midi.in' && midiButton}
+            {kind !== 'midi.in' && !midiProblem && midiPill}
             <output className="sr-only" aria-live="polite">{state}</output>
-        </div>
+        </div></NodeFold>
         {kind === 'midi.in' && <ControllerPanel node={node} />}
         {rows ? <RowKeys node={node.id} /> : <Piano node={node.id} live={live} />}
     </div>;
@@ -286,12 +295,11 @@ export function VoicesPanel({ node, kind = 'audio.poly' }: { node: GraphNode; ki
     const held = useHeldOnRow(from ?? '', row);
     const keys = [...held].sort((a, b) => a - b);
     const most = VOICES[kind];
-    return <div className="core-voices" data-core-live-panel={kind}>
-        <span className="core-voices__count">{most ? `${Math.min(most, keys.length)}/${most}` : keys.length}</span>
+    return <NodeFold><div className="core-voices" data-core-live-panel={kind}>
         <span className="core-voices__notes" aria-label={`${node.id} sounds`}>
             {keys.slice(0, most ?? 8).map(noteName).join(' ') || <span className="sr-only">{from ? 'silent' : 'nothing plays into it'}</span>}
         </span>
-    </div>;
+    </div></NodeFold>;
 }
 
 /** The row (1 to 3) of a keys.in an instrument's notes come from, by the output its driven map names; 0 for none. */

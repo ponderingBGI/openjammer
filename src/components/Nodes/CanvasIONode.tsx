@@ -124,7 +124,6 @@ export function CanvasIONode({
                     />
                 </span>
             }
-            nodeType={isInput ? 'FROM PARENT' : 'TO PARENT'}
             selected={!!isSelected}
             dragging={!!isDragging}
             agentPending={isAgentPending}

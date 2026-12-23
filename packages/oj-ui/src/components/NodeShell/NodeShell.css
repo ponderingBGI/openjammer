@@ -3,8 +3,7 @@
  *
  * Calm ground: a surface card, one hairline, one soft layered shadow. Nothing
  * on this card glows; the only loud things on a canvas are the cables carrying
- * signal. The header is the drag handle and says so with grip dots; the type
- * chip is mono because it is an exact, machine fact, not a title.
+ * signal. The header is the drag handle, and holds the name and nothing else.
  *
  * The body opens with the port row. That is the structural change: sockets are
  * INSIDE the card, so a cable — drawn on a layer below the nodes — slides under
@@ -87,44 +86,12 @@
     cursor: grabbing;
 }
 
-/* Grip — four 3px dots. The whole affordance for "this strip moves the node",
-   costing one span and no component. */
-.oj-node__grip {
-    display: inline-grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 2.5px;
-    flex: 0 0 auto;
-}
-
-.oj-node__grip i {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--border-strong);
-}
-
 .oj-node__title {
     font-family: var(--font-sans);
     font-weight: 600;
     font-size: var(--text-lg);
     line-height: 1.2;
     color: var(--text-primary);
-}
-
-.oj-node__type {
-    margin-left: auto;
-    flex: 0 0 auto;
-    font-family: var(--font-mono);
-    font-weight: 500;
-    font-size: var(--text-xs);
-    line-height: 1;
-    letter-spacing: var(--tracking-micro);
-    text-transform: uppercase;
-    color: var(--text-muted);
-    background: var(--bg-tertiary);
-    padding: 4px 7px;
-    border-radius: var(--radius-sm);
-    white-space: nowrap;
 }
 
 .oj-node__window {
@@ -191,6 +158,54 @@
 .oj-node__ports-out {
     align-items: flex-end;
     margin-left: auto;
+}
+
+/* ---- At rest --------------------------------------------------------- */
+
+/* What waits until the card is opened. It takes no room, and unfolds where it is. */
+.oj-node__fold {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows var(--motion-unfold), margin var(--motion-unfold),
+        opacity var(--motion-fast), visibility var(--motion-unfold);
+}
+.oj-node__folded {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+    min-height: 0;
+}
+
+/* A key on one of its sockets, or on something in the fold, holds a card open too. */
+.oj-node:not(.is-open, :has(.oj-port:focus-visible, .oj-node__fold :focus-visible)) {
+    .oj-node__fold {
+        grid-template-rows: 0fr;
+        /* The gap before it closes with it. */
+        margin-top: -12px;
+        opacity: 0;
+        visibility: hidden;
+    }
+    .oj-node__folded { overflow: hidden; }
+
+    /* A socket that waits lies behind the one above it, so its cable ends there too. */
+    .oj-port-row.is-tucked {
+        min-height: 0;
+        height: 0;
+        margin: calc(-12px - var(--space-sm)) 0 12px;
+        opacity: 0;
+        visibility: hidden;
+    }
+    .oj-bundle-handle-row {
+        min-height: 0;
+        height: 0;
+        margin-top: calc(-1 * var(--space-sm));
+        opacity: 0;
+        visibility: hidden;
+    }
+    /* The names of the sockets come with the pointer; their room is kept. */
+    .oj-port-row__label { opacity: 0; }
+    &:hover .oj-port-row__label { opacity: 1; }
 }
 
 /* ---- Degraded / bypassed states -------------------------------------- */

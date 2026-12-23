@@ -245,8 +245,9 @@ export function togglePlaying(node: string): void {
 
 /**
  * The node the keys of the computer play now: `Play`'s, the mode's, or in mode
- * 1 the `keys.in` chosen alone. With nothing chosen, the patch's one `keys.in`
- * plays, so the first key pressed in a new patch is a note. In mode 1 the
+ * 1 the `keys.in` chosen alone. Else the patch's one `keys.in` plays: the first
+ * key pressed in a new patch is a note, and a hand on another card does not
+ * silence it. A group chosen keeps its keys, for the way inside. In mode 1 the
  * letters are the timeline's tools while the hands are there, unless it records.
  */
 export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) => string | undefined): string | null {
@@ -258,8 +259,10 @@ export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) =
     if (currentKeysMode() !== 1) return null;
     if (useUiViewStore.getState().surface !== 'canvas' && !useArrangementStore.getState().isRecording) return null;
     const { modes } = useCoreKeys.getState();
-    if (selected.size > 1 || (selected.size === 0 && modes.size !== 1)) return null;
-    const [only] = selected.size ? selected : modes.keys();
+    const chosen = [...selected];
+    if (chosen.length === 1 && kindOf(chosen[0]!) === 'keys.in') return chosen[0]!;
+    if (modes.size !== 1 || chosen.some((id) => kindOf(id)?.startsWith('group.'))) return null;
+    const [only] = modes.keys();
     return only && kindOf(only) === 'keys.in' ? only : null;
 }
 

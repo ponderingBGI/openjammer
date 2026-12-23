@@ -1543,7 +1543,6 @@ export const LibraryNode = memo(function LibraryNode({
       className={cardClass}
       style={nodeStyle}
       title={currentLibrary ? currentLibrary.name : 'Library'}
-      nodeType={currentLibrary ? `${currentLibrary.itemCount} FILES` : 'FILES'}
       selected={isSelected}
       dragging={isDragging}
       agentPending={isAgentPending}

@@ -37,6 +37,8 @@ export interface CableBundleProps {
     lifted?: boolean;
 }
 
+const near = (a: CablePoint, b: CablePoint) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1;
+
 /**
  * Several wires between the same two nodes, drawn as one cable: a heavier
  * rope with its count on it in a small pill, splitting into a thin strand
@@ -63,7 +65,12 @@ function CableBundleBase({
     const chosen = new Set(selectedIds);
     const all = wires.length > 0 && wires.every((w) => chosen.has(w.id));
     const some = wires.some((w) => chosen.has(w.id));
-    const { ropeStart, ropeEnd, middle } = bundleGeometry(wires);
+    // Between two cards at rest all of them run from one socket to one socket: that is one cable.
+    const one = wires.length > 0 && wires.every((w) => near(w.start, wires[0]!.start) && near(w.end, wires[0]!.end));
+    const geometry = bundleGeometry(wires);
+    const middle = geometry.middle;
+    const ropeStart = one ? wires[0]!.start : geometry.ropeStart;
+    const ropeEnd = one ? wires[0]!.end : geometry.ropeEnd;
     const rope = cablePath(ropeStart, ropeEnd);
     const signal = Math.max(0, Math.min(1, signalLevel));
     const style = { '--oj-cable-signal': signal.toFixed(3) } as CSSProperties;
@@ -85,13 +92,13 @@ function CableBundleBase({
                 onClick={onSelectAll ? (e) => { e.stopPropagation(); onSelectAll(); } : undefined}
             />
             <g className="oj-bundle__rope" aria-hidden="true">
-                {wires.map((w) => (
+                {!one && wires.map((w) => (
                     <path key={`s${w.id}`} d={cablePath(w.start, ropeStart)} className={`oj-cable oj-cable--${kind} oj-bundle__strand`} style={style} />
                 ))}
-                {wires.map((w) => (
+                {!one && wires.map((w) => (
                     <path key={`e${w.id}`} d={cablePath(ropeEnd, w.end)} className={`oj-cable oj-cable--${kind} oj-bundle__strand`} style={style} />
                 ))}
-                <path d={rope} className={`oj-cable oj-cable--${kind} is-bundled oj-bundle__body${all ? ' is-selected' : ''}${temp ? ' is-temp' : ''}`} style={style} />
+                <path d={rope} className={`oj-cable oj-cable--${kind} ${one ? '' : 'is-bundled '}oj-bundle__body${all ? ' is-selected' : ''}${temp ? ' is-temp' : ''}`} style={style} />
             </g>
             <g className="oj-bundle__fan">
                 {wires.map((w) => {

@@ -22,7 +22,7 @@
  */
 
 import { memo, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { Button, IconButton, Input, Hint, type HintEntry } from '@openjammer/oj-ui';
+import { Button, IconButton, Input, Hint, NodeFold, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isTextInput } from '../../core/projection';
@@ -35,7 +35,7 @@ import { inWebCore } from '../../core/coreSwitch';
 import { readout } from '../../core/readout';
 import { triggerInputs, triggerValue } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
-import { FOLD_HINTS, folded, panelDraws } from '../../core/liveFaces';
+import { folded, panelDraws } from '../../core/liveFaces';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { PLUGIN_OWN, pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
@@ -231,35 +231,6 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
     </div>;
 }
 
-/**
- * The dials a kind keeps behind More (`FOLDED_INPUTS`), closed at first. The
- * button counts those not at their default, so a changed one is found.
- */
-function MoreFold({ node, manifest, ports, hint }: { node: GraphNode; manifest: PluginManifest; ports: readonly KindPort[]; hint?: string }) {
-    const [open, setOpen] = useState(false);
-    const data = node.data as Record<string, unknown>;
-    const names = new Set(ports.map((port) => port.name));
-    const changed = ports.filter((port) => typeof data[port.name] === 'number' && typeof port.default === 'number' && data[port.name] !== port.default).length;
-    const inside = useMemo<PluginManifest>(
-        () => ({ ...manifest, params: manifest.params.map((param) => (names.has(param.name) ? param : { ...param, hidden: true })) }),
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- the names are the content of `ports`
-        [manifest, ports.map((port) => port.name).join(',')],
-    );
-    return <div className="core-face__more">
-        <Button
-            variant="ghost"
-            className="core-face__more-toggle"
-            aria-expanded={open}
-            title={`${hint ?? ports.map((port) => port.name).join(', ')}${changed ? `; ${changed} not at ${changed === 1 ? 'its' : 'their'} default` : ''}`}
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={() => setOpen((was) => !was)}
-        >
-            {open ? '⌄' : '▸'} More{changed ? ` · ${changed} changed` : ''}
-        </Button>
-        {open && <AutoParamPanel node={node} manifest={inside} />}
-    </div>;
-}
-
 /** The generic face for a node of a core kind. */
 export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: PluginManifest; kind: Kind }) {
     const data = node.data as Record<string, unknown>;
@@ -282,6 +253,11 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
         [manifest, drivenKey, kind.id, faceKey],
     );
     const more = kind.in.filter((port) => folded(kind.id, port.name) && !(port.name in driven) && !deviceInput(kind.id, port.name));
+    const moreKey = more.map((port) => port.name).join(',');
+    const rest = useMemo<PluginManifest>(() => {
+        const names = new Set(moreKey.split(','));
+        return { ...manifest, params: manifest.params.map((param) => (names.has(param.name) ? param : { ...param, hidden: true })) };
+    }, [manifest, moreKey]);
     const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !deviceInput(kind.id, port.name) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
     // A plugin's state is saved from its panel, not loaded from a file.
     const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && !panelDraws(kind.id, port.name) && !(kind.plugin && port.name === 'state'));
@@ -297,7 +273,7 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     return <div className="core-face" onKeyDown={confirmDial}>
         <TriggerRow node={node} kind={kind} driven={driven} />
         {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}
-        {more.length > 0 && <MoreFold node={node} manifest={manifest} ports={more} hint={FOLD_HINTS[kind.id]} />}
+        {more.length > 0 && <NodeFold><AutoParamPanel node={node} manifest={rest} /></NodeFold>}
         {rows.length > 0 && <div className="core-face__rows">
             {rows.map((port) => (isTextInput(port)
                 ? <TextRow key={port.name} node={node} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />
@@ -329,12 +305,12 @@ export function CoreDrivenList({ node, kind, skip }: { node: GraphNode; kind: Ki
         const sourceKind = session?.patch.nodes.get(id)?.kind;
         return sourceKind ? session?.kinds.get(sourceKind)?.out.find((port) => port.name === output) : undefined;
     };
-    return <ul className="core-face__drivens" aria-label="Driven inputs">
+    return <NodeFold><ul className="core-face__drivens" aria-label="Driven inputs">
         {rows.map((port) => {
             const from = driven[port.name]!;
             return <DrivenRow key={port.name} nodeId={node.id} port={port} from={from} source={sourceOf(from)} />;
         })}
-    </ul>;
+    </ul></NodeFold>;
 }
 
 /** Make: a filled spark, the card's Make said as a glyph. */

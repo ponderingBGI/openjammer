@@ -110,12 +110,7 @@ export const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.soundfont': new Set(['bank', 'preset']),
 };
 
-/** What More holds, said on hover, where its names alone do not say it. */
-export const FOLD_HINTS: Readonly<Record<string, string>> = {
-    'audio.soundfont': 'Bank and preset by number, for a font whose presets are not the General MIDI ones the picker names',
-};
-
-/** Whether a kind's face keeps an input behind More. */
+/** Whether a kind's face keeps an input until its card is opened. */
 export function folded(kind: string, port: string): boolean {
     return FOLDED_INPUTS[kind]?.has(port) ?? false;
 }

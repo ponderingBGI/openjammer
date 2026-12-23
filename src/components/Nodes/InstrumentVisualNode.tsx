@@ -157,7 +157,6 @@ export function InstrumentVisualNode({
             <NodeShell
                 className="instrument-visual-node"
                 title="Rows"
-                nodeType={fault ? 'UNREADABLE' : `${rows.length} IN`}
                 selected={!!isSelected}
                 dragging={!!isDragging}
                 agentPending={isAgentPending}

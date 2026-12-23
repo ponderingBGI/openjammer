@@ -271,12 +271,7 @@ describe('Looper faceplate', () => {
         // Playing: back to an offer to record, with the loop rolling.
         act(() => { looper.frame([], 60, LooperState.PLAYING); });
         expect(record.className).not.toContain('is-recording');
-        // "PLAY", not "LOOP": the header already carries the TYPE chip "LOOP",
-        // and a card that says the same word twice says nothing twice.
         expect(container.querySelector('.looper-state')!.textContent).toBe('PLAY');
-        expect(container.querySelector('.oj-node__type')!.textContent).not.toBe(
-            container.querySelector('.looper-state')!.textContent,
-        );
     });
 
     it('drives the engine, never a local guess, when record is pressed', async () => {

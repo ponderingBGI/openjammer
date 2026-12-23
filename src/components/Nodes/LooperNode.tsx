@@ -1019,7 +1019,6 @@ export const LooperNode = memo(function LooperNode({
             className={cardClass}
             style={style}
             title="Looper"
-            nodeType="LOOP"
             selected={isSelected}
             dragging={isDragging}
             agentPending={isAgentPending}

@@ -160,7 +160,6 @@ export const SamplerVisualNode = memo(function SamplerVisualNode({
             /* What the card IS, not how many keys are on it: with one row the
                count is already on that row's own chip, and a header that
                repeats the row below it says nothing twice. */
-            nodeType="KEY MAP"
             selected={!!isSelected}
             dragging={!!isDragging}
             agentPending={isAgentPending}

@@ -3,8 +3,10 @@
  * with nothing behind them. The canvas runs on underneath.
  *
  * Left is the project: the name of the app, which opens into the menus when a
- * hand comes near, and the way out of a node when inside one. Right is what
- * can be taken back, and anything that is wrong. What is fine says nothing.
+ * hand comes near, and the way out of a node when inside one. Right is one
+ * glyph, which opens the same way into the project, its versions, sharing and
+ * help. What can be taken back shows once there is something, and so does
+ * anything that is wrong. What is fine says nothing.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -146,7 +148,7 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
                 {/* The engine in the page keeps its own projects, and says so itself. */}
                 <WebProjectBar />
                 {projectName && !webCore && (
-                    <Chip hint={HINTS.project} className="oj-topbar__project">
+                    <Chip hint={HINTS.project} className="oj-topbar__project oj-topbar__near">
                         {projectName}
                     </Chip>
                 )}
@@ -161,7 +163,14 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
                     </Chip>
                 )}
 
-                <CollabControl />
+                <span className="oj-topbar__near"><CollabControl /></span>
+                <IconButton
+                    className="oj-topbar__near"
+                    label="Explain"
+                    hint={HINTS.explain}
+                    icon="?"
+                    onClick={() => window.dispatchEvent(new CustomEvent('openjammer:toggle-help'))}
+                />
                 <IconButton
                     label="Settings"
                     hint={HINTS.settings}

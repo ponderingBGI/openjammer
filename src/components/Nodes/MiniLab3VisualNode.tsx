@@ -59,7 +59,6 @@ export function MiniLab3VisualNode({
             <NodeShell
                 className="minilab3-visual-node"
                 title="MiniLab 3"
-                nodeType={data.deviceId ? 'LIVE' : 'PANEL'}
                 selected={!!isSelected}
                 dragging={!!isDragging}
                 agentPending={isAgentPending}

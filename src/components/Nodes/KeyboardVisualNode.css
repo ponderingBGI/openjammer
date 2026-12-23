@@ -29,16 +29,6 @@
     border-color: var(--accent-warning);
 }
 
-/*
- * MODE n — this keyboard's number key. It replaces the old 4px green ring and
- * the floating green dot: in the New DNA green means HEALTHY, never "selected".
- * Focused mode tints the type chip's ink and its inset; nothing glows.
- */
-.keyboard-visual-node.is-mode-active .oj-node__type {
-    color: var(--accent-ink);
-    background: color-mix(in oklab, var(--accent-primary) 14%, var(--bg-tertiary));
-}
-
 /* Two columns: the keys, then the bundle socket that closes the row. One grid
    for all four rows, so every socket lands in the same column no matter how the
    rows above it are staggered. */

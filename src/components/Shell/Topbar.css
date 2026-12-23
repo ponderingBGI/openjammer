@@ -36,8 +36,9 @@
 }
 
 .oj-topbar__cluster--right {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     justify-content: flex-end;
+    pointer-events: auto;
 }
 
 /* ── The app's name, which opens into its menus ──────────────────────────── */
@@ -73,6 +74,17 @@
 .oj-topbar__home:not(:hover, :focus-within, :has([aria-expanded="true"], [role="alertdialog"], [role="dialog"])) .oj-topbar__menus {
     opacity: 0;
     transform: translateX(-10px);
+}
+
+/* What is there when a hand comes near, and out of the way until then. A finger never comes near: there it stays. */
+.oj-topbar__near {
+    transition: opacity var(--motion-fast), transform var(--motion-spring);
+}
+@media (hover: hover) {
+    .oj-topbar__cluster--right:not(:hover, :focus-within, :has([aria-expanded="true"], [role="dialog"], form)) .oj-topbar__near:not(:has(.is-connected)) {
+        opacity: 0;
+        transform: translateX(10px);
+    }
 }
 
 /* Nothing to take back, nothing to show. */

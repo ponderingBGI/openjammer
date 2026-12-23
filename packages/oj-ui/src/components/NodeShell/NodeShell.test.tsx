@@ -2,6 +2,9 @@ import { render } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { NodeShell } from './NodeShell';
+import { NodeFold } from './NodeFold';
+import { NodeRestContext } from './nodeRest';
+import { PortRow } from '../PortRow/PortRow';
 
 const nodeShellCss = readFileSync(
     'packages/oj-ui/src/components/NodeShell/NodeShell.css',
@@ -14,29 +17,15 @@ function rule(selector: string): string {
 }
 
 describe('NodeShell', () => {
-    it('renders the title, type chip and content', () => {
+    it('renders the title and content, and nothing else in the header', () => {
         const { container, getByText } = render(
-            <NodeShell title="Looper" nodeType="audio">
+            <NodeShell title="Looper">
                 body
             </NodeShell>,
         );
         expect(getByText('Looper')).toBeTruthy();
-        expect(container.querySelector('.oj-node__type')!.textContent).toBe('audio');
+        expect(container.querySelector('.oj-node__header')!.textContent).toBe('Looper');
         expect(container.querySelector('.oj-node__content')!.textContent).toBe('body');
-    });
-
-    it('renders the 2x2 grip dots in the header by default and hides them on request', () => {
-        const { container } = render(<NodeShell title="t">x</NodeShell>);
-        const grip = container.querySelector('.oj-node__header .oj-node__grip')!;
-        expect(grip.querySelectorAll('i')).toHaveLength(4);
-        expect(grip.getAttribute('aria-hidden')).toBe('true');
-
-        const { container: noGrip } = render(
-            <NodeShell title="t" grip={false}>
-                x
-            </NodeShell>,
-        );
-        expect(noGrip.querySelector('.oj-node__grip')).toBeNull();
     });
 
     it('applies selected / dragging / agent-pending state classes', () => {
@@ -60,11 +49,6 @@ describe('NodeShell', () => {
         expect(selected).not.toContain('var(--focus-ring)');
         expect(focused).toContain('var(--focus-ring)');
         expect(selectedAndFocused).toContain('var(--focus-ring)');
-    });
-
-    it('omits the type chip when nodeType is not given', () => {
-        const { container } = render(<NodeShell title="t">x</NodeShell>);
-        expect(container.querySelector('.oj-node__type')).toBeNull();
     });
 
     it('opens the body with the port row: inputs left, outputs right', () => {
@@ -108,5 +92,24 @@ describe('NodeShell', () => {
         const header = container.querySelector('.oj-node__header')!;
         expect(header.getAttribute('aria-label')).toBe('drag');
         expect(header.querySelector('button')!.textContent).toBe('open');
+    });
+
+    it('at rest tucks the sockets it is told to, folds what is in a NodeFold, and opens with one flag', () => {
+        const card = (open: boolean) => (
+            <NodeRestContext.Provider value={{ open, tucked: (port) => port === 'bend' }}>
+                <NodeShell title="t" inputs={[<PortRow key="n" side="input" data-port-id="notes" label="notes" />, <PortRow key="b" side="input" data-port-id="bend" label="bend" />]}>
+                    <NodeFold>more</NodeFold>
+                </NodeShell>
+            </NodeRestContext.Provider>
+        );
+        const { container, rerender } = render(card(false));
+        const tucked = () => [...container.querySelectorAll('.oj-port-row.is-tucked')].map((row) => row.textContent);
+        expect(container.querySelector('.oj-node')!.className).not.toContain('is-open');
+        expect(tucked()).toEqual(['bend']);
+        expect(container.querySelector('.oj-node__fold')!.textContent).toBe('more');
+        rerender(card(true));
+        // Which sockets are tucked stays; an open card draws them all the same.
+        expect(container.querySelector('.oj-node')!.className).toContain('is-open');
+        expect(nodeShellCss).toMatch(/\.oj-node:not\(\.is-open[^{]*\{[^]*\.oj-port-row\.is-tucked/);
     });
 });

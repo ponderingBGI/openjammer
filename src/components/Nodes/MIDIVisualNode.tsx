@@ -166,7 +166,6 @@ export function MIDIVisualNode({
             <NodeShell
                 className="midi-visual-node"
                 title={preset?.name || 'MIDI Device'}
-                nodeType="DEVICE"
                 selected={!!isSelected}
                 dragging={!!isDragging}
                 agentPending={isAgentPending}

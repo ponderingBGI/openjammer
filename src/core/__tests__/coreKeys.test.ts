@@ -111,6 +111,11 @@ describe('the keys of the computer', () => {
             useUiViewStore.setState({ surface: 'canvas' });
             useArrangementStore.setState({ isRecording: false });
         }
+        // A hand on another card does not silence it; a chosen group keeps its keys.
+        const more = (id: string) => ({ a: 'keys.in', s: 'audio.poly', g: 'group.voice' } as Record<string, string>)[id];
+        expect(playedNode(new Set(['s']), more)).toBe('a');
+        expect(playedNode(new Set(['s', 'a']), more)).toBe('a');
+        expect(playedNode(new Set(['g']), more)).toBeNull();
         // Of two, neither is the one meant.
         setKeysModes(new Map([['a', 2], ['b', 3]]));
         expect(playedNode(none, kindOf)).toBeNull();

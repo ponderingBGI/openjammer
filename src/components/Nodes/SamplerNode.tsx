@@ -533,7 +533,6 @@ export const SamplerNode = memo(function SamplerNode({
             className={cardClass}
             style={style}
             title="Sampler"
-            nodeType="SMPL"
             selected={!!isSelected}
             dragging={!!isDragging}
             agentPending={isAgentPending}

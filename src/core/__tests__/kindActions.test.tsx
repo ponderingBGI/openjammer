@@ -42,7 +42,7 @@ describe('kind actions', () => {
         const groups = [...new Set(actions.map((a) => a.group))];
         // A family the table does not know (the song's `timeline.track`) comes last, its prefix title-cased.
         expect(groups).toEqual(['Sound', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Timeline']);
-        expect(actions.filter((a) => a.group === 'Play').map((a) => a.title)).toEqual(['Add Keys in', 'Add MIDI in']);
+        expect(actions.filter((a) => a.group === 'Play').map((a) => a.title)).toEqual(['Add Keys', 'Add MIDI in']);
         const sound = actions.filter((a) => a.group === 'Sound').map((a) => a.title);
         expect(sound).toEqual([...sound].sort());
         expect(actions.find((a) => a.id === kindActionId('audio.filter'))).toMatchObject({ title: 'Add Filter', path: ['Sound'], surfaces: ['palette', 'menu'] });

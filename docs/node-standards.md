@@ -530,7 +530,7 @@ interface StandardNodeProps {
 
 ### Base Structure
 
-A node owns **only the inside of the body**. The card, header, grip, title, type chip,
+A node owns **only the inside of the body**. The card, header, title,
 selection, drag and port rows all belong to `NodeShell` / `PortRow` — do not restyle them
 from a node stylesheet.
 
@@ -542,7 +542,7 @@ from a node stylesheet.
 .my-node__readout.is-clipping { }
 
 /* NOT yours — owned by oj-ui, never overridden from a node:
-   .oj-node, .oj-node__header, .oj-node__grip, .oj-node__title, .oj-node__type,
+   .oj-node, .oj-node__header, .oj-node__title, .oj-node__fold,
    .oj-node.is-selected, .oj-node.is-dragging, .oj-port, .oj-port-row      */
 ```
 
@@ -551,14 +551,13 @@ Use `__element` / `.is-state` naming, matching the library.
 ### The card language (New DNA)
 
 **Do not hand-roll a card.** Every faceplate is a `NodeShell` from `@openjammer/oj-ui`,
-which owns the border, radius, shadow, header, grip, title, type chip and the port rows.
+which owns the border, radius, shadow, header, title and the port rows.
 A node's own CSS styles the *contents* of the body and nothing else. The system is
 [DESIGN.md](../DESIGN.md); the rules below are the parts a node author breaks most often.
 
 ```tsx
 <NodeShell
     title={data.label}
-    nodeType="effect"
     selected={selected}
     inputs={<PortRow side="input" kind="audio" label="audio in" connected={…} />}
     outputs={<PortRow side="output" kind="audio" label="audio out" connected={…} />}
@@ -569,8 +568,9 @@ A node's own CSS styles the *contents* of the body and nothing else. The system 
 
 What that gives you, for free and identically on every node: a `--bg-node` card with a
 **1px** `--border-subtle` edge, `--radius-lg`, `--shadow-overlay`; a `--bg-node-header`
-header with the 2×2 grip, a 15px/600 title and a right-aligned mono type chip; and the
-socket rows as the **first row of the body** — inputs left, outputs right.
+header with a 15px/600 title; and the socket rows as the **first row of the body**: inputs
+left, outputs right. At rest the card shows only the sockets in use. Put controls that are
+rarely turned, and numbers, in a `NodeFold`: they show once the card is clicked open.
 
 **Semantic tokens only.** A node stylesheet never names a literal colour, and never
 invents a variable. There is no `--node-bg`, `--node-border`, `--header-bg` or

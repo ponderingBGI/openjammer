@@ -35,6 +35,9 @@ interface CanvasStore {
     // Connection to disconnect when new connection is confirmed
     pendingDisconnect: string | null;
 
+    /** The one card opened to everything it has; the others are at rest. */
+    openNodeId: string | null;
+
     // Ghost Mode - reduces node opacity, disables buttons, only connections editable
     ghostMode: boolean;
 
@@ -56,6 +59,7 @@ interface CanvasStore {
     getPendingDisconnect: () => string | null;
     setHoverTarget: (nodeId: string | null, portId?: string, portType?: 'audio' | 'control' | 'universal', portDirection?: 'input' | 'output') => void;
     toggleGhostMode: () => void;
+    setOpenNode: (nodeId: string | null) => void;
 
     // Coordinate Transforms
     screenToCanvas: (screenPos: Position) => Position;
@@ -78,6 +82,8 @@ export function setCanvasCovered(bottom: number): void {
     covered = { ...covered, bottom };
 }
 
+export const canvasCovered = (): Readonly<{ top: number; bottom: number }> => covered;
+
 export const useCanvasStore = create<CanvasStore>((set, get) => ({
     // Initial State
     pan: { ...HOME },
@@ -89,6 +95,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     connectingFrom: null,
     hoverTarget: null,
     pendingDisconnect: null,
+    openNodeId: null,
     ghostMode: false,
 
     // Transform Actions
@@ -174,6 +181,8 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     },
 
     toggleGhostMode: () => set((state) => ({ ghostMode: !state.ghostMode })),
+
+    setOpenNode: (openNodeId) => set({ openNodeId }),
 
     // Coordinate Transforms
     screenToCanvas: (screenPos) => {

@@ -89,18 +89,14 @@ describe('keyboard-visual is a first-class playable keyboard', () => {
         expect(useHistoryStore.getState().entries.length).toBeLessThanOrEqual(1);
     });
 
-    it('shows the number it was allocated, and keeps showing it', () => {
+    it('keeps the number it was allocated', () => {
         const graph = useGraphStore.getState();
         graph.addNode('keyboard', { x: 0, y: 0 });          // claims 2
         graph.addNode('keyboard', { x: 0, y: 0 });          // claims 3
         const visualId = graph.addNode('keyboard-visual', { x: 0, y: 0 });
-        const { container } = (() => {
-            const node = useGraphStore.getState().nodes.get(visualId)!;
-            return render(<NodeWrapper node={node} />);
-        })();
+        render(<NodeWrapper node={useGraphStore.getState().nodes.get(visualId)!} />);
 
         expect(keyboardModeOf(useGraphStore.getState().nodes.get(visualId))).toBe(4);
-        expect(container.querySelector('.oj-node__type')?.textContent).toBe('MODE 4');
         expect(useAudioStore.getState().keyboardNumberMap.get(4)).toBe(visualId);
     });
 

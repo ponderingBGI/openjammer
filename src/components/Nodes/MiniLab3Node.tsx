@@ -112,7 +112,6 @@ export function MiniLab3Node({
             <NodeShell
                 className="minilab3-node"
                 title="MiniLab 3"
-                nodeType="ARTURIA"
                 selected={!!isSelected}
                 dragging={!!isDragging}
                 agentPending={isAgentPending}

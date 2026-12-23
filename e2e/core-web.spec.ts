@@ -77,6 +77,9 @@ test('the first key pressed is a note, on the page\'s own engine; a change is he
     // Ctrl+Z: the engine's own undo, and the sound is back.
     await page.keyboard.press('Control+z');
     await expect.poll(levelNow).toBeUndefined();
+    // The Z of Ctrl+Z let the held key go: press it again.
+    await page.keyboard.up('KeyZ');
+    await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await page.keyboard.up('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.001);

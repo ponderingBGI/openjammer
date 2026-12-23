@@ -1003,16 +1003,14 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * the invitation reads as "this is the paper", not "something failed to load".
  */
 
-.arrangement-paper { position: absolute; inset: 0; min-height: 280px; }
+.arrangement-paper { position: absolute; inset: 0; }
 .arrangement-paper__ruler {
     display: flex;
     height: 28px;
-    border-bottom: 1px solid var(--border-subtle);
 }
 .arrangement-paper__ruler span {
     flex: none;
-    padding: 8px 6px 0;
-    border-left: 1px solid var(--border-subtle);
+    padding: 10px 6px 0;
     color: var(--text-muted);
     font: 500 var(--text-xs)/1 var(--font-mono);
 }
@@ -1021,10 +1019,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     inset: 28px 0 0;
     cursor: crosshair;
     touch-action: none;
-    background-image:
-        linear-gradient(to right, var(--border-subtle) 1px, transparent 1px),
-        linear-gradient(to right, color-mix(in oklab, var(--border-subtle) 45%, transparent) 1px, transparent 1px),
-        linear-gradient(to bottom, transparent calc(100% - 1px), var(--border-subtle) calc(100% - 1px));
+    background-image: linear-gradient(to right, var(--border-subtle) 1px, transparent 1px);
 }
 .arrangement-paper__ghost {
     position: absolute;

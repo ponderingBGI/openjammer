@@ -38,12 +38,12 @@ export function EmptyTimeline({ width, headerWidth }: { width: number; headerWid
     return (
         <div className="arrangement-paper">
             <div className="arrangement-paper__ruler" aria-hidden="true" style={{ paddingLeft: headerWidth }}>
-                {Array.from({ length: BARS }, (_, bar) => <span key={bar} style={{ width: barWidth }}>{bar + 1}</span>)}
+                {Array.from({ length: BARS }, (_, bar) => <span key={bar} style={{ width: barWidth }}>{bar % 4 === 0 ? bar + 1 : ''}</span>)}
             </div>
             <div
                 className="arrangement-paper__field"
                 data-testid="empty-timeline"
-                style={{ left: headerWidth, backgroundSize: `${barWidth}px 100%, ${barWidth / 4}px 100%, 100% ${LANE}px` }}
+                style={{ left: headerWidth, backgroundSize: `${barWidth}px 100%` }}
                 onPointerMove={(event) => {
                     const bar = barAt(event);
                     const start = anchor.current ?? bar;

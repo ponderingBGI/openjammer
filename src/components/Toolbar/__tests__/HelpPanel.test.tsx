@@ -33,11 +33,12 @@ describe('explain mode', () => {
         localStorage.removeItem('openjammer:help-dismissed');
     });
 
-    it('opens from "?", turns explain mode on, and explains what is pointed at in the panel, not a bubble', () => {
+    it('opens when the "?" at the top asks, turns explain mode on, and explains what is pointed at in the panel, not a bubble', () => {
         localStorage.setItem('openjammer:help-dismissed', 'true');
         stage();
         expect(getHintState().explain).toBe(false);
-        fireEvent.click(screen.getByRole('button', { name: 'Explain' }));
+        expect(document.querySelector('.oj-help')).toBeNull();
+        act(() => { window.dispatchEvent(new CustomEvent('openjammer:toggle-help')); });
         expect(getHintState().explain).toBe(true);
         const panel = screen.getByRole('complementary', { name: 'Explain' });
         expect(panel.textContent).toContain('Point at anything.');

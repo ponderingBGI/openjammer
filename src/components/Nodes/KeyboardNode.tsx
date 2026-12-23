@@ -6,12 +6,6 @@
  * keys are wired to it inside (`10 KEYS`, `9 KEYS`, `1`). Press `E` to dive in
  * and see the keys themselves; add a `Keys` node when you want a surface to
  * play with the mouse (`KeyboardVisualNode`).
- *
- * Wave 5 / P8 retires two pieces of old styling flagged by the W4-S4 review: the
- * 4px GREEN ring and the floating green dot that marked "this keyboard has the
- * number keys". In the New DNA green means healthy, never selected — so the
- * focused mode is a mono `MODE 2` chip in the header instead, tinted with the
- * accent ink when it is the live one.
  */
 
 import { useEffect, useMemo, memo } from 'react';
@@ -129,7 +123,6 @@ export const KeyboardNode = memo(function KeyboardNode({
             <NodeShell
                 className={`keyboard-node${isActive ? ' is-mode-active' : ''}`}
                 title="Keyboard"
-                nodeType={`MODE ${assignedKey}`}
                 selected={!!isSelected}
                 dragging={!!isDragging}
                 agentPending={isAgentPending}

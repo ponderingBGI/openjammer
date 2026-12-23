@@ -162,7 +162,6 @@ export const MIDINode = memo(function MIDINode({
                         displayName
                     )
                 }
-                nodeType="MIDI"
                 selected={!!isSelected}
                 dragging={!!isDragging}
                 agentPending={isAgentPending}

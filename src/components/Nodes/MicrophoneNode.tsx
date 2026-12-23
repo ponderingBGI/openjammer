@@ -241,7 +241,6 @@ export const MicrophoneNode = memo(function MicrophoneNode({
             className={`schematic-node microphone-node${isHoveredWithConnections ? ' hover-connecting' : ''}`}
             style={style}
             title="Microphone"
-            nodeType="IN"
             selected={isSelected}
             dragging={isDragging}
             agentPending={isAgentPending}

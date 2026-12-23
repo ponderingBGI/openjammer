@@ -59,13 +59,13 @@ describe('TransportPillHost', () => {
         vi.clearAllMocks();
     });
 
-    it('shows play, record and the meter on a bare canvas, and no tempo of a song that is not there', () => {
+    it('shows play and record on a bare canvas, and nothing of a song that is not there', () => {
         render(<TransportPillHost onRequestAudio={vi.fn()} />);
         expect(screen.getByRole('button', { name: 'Start sound' })).toBeInTheDocument();
         expect((screen.getByRole('button', { name: 'Record' }) as HTMLButtonElement).disabled).toBe(false);
         expect(screen.queryByRole('button', { name: 'Loop' })).toBeNull();
         expect(screen.queryByRole('button', { name: /^Tempo/ })).toBeNull();
-        expect(screen.getByRole('meter', { name: 'Master output level' })).toBeInTheDocument();
+        expect(screen.queryByRole('meter')).toBeNull();
     });
 
     it('unlocks audio on the play gesture, and that press means start', () => {
@@ -113,6 +113,7 @@ describe('TransportPillHost', () => {
         it('opens every time zone and reads the playhead', () => {
             render(<TransportPillHost onRequestAudio={vi.fn()} />);
             expect(screen.getByRole('button', { name: 'Playhead at 1.1' })).toBeInTheDocument();
+            expect(screen.getByRole('meter', { name: 'Master output level' })).toBeInTheDocument();
             expect(screen.getByRole('button', { name: 'Loop' })).toBeInTheDocument();
             expect(screen.getByRole('button', { name: 'Metronome' })).toBeInTheDocument();
             expect(screen.getByRole('button', { name: 'Return to start' })).toBeInTheDocument();

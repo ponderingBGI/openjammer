@@ -397,7 +397,8 @@ export function TransportPillHost({ onRequestAudio }: { onRequestAudio: () => vo
                           }
                         : undefined
                 }
-                meter={<Meter ref={meterRef} label="Master output level" />}
+                // Before there is a song the speaker's own meter says it.
+                meter={arrangement ? <Meter ref={meterRef} label="Master output level" /> : undefined}
                 hint={spaceHint}
             />
             {/*

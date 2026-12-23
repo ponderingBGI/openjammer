@@ -22,7 +22,7 @@ const canvas = (children: React.ReactNode) => (
 export const Placed: Story = () =>
     canvas(
         <NodeFrame position={{ x: 40, y: 32 }}>
-            <NodeShell title="Reverb" nodeType="effect">
+            <NodeShell title="Reverb">
                 A node placed by NodeFrame.
             </NodeShell>
         </NodeFrame>,
@@ -31,7 +31,7 @@ export const Placed: Story = () =>
 export const Dragging: Story = () =>
     canvas(
         <NodeFrame position={{ x: 60, y: 48 }} dragging>
-            <NodeShell title="Delay" nodeType="effect" dragging>
+            <NodeShell title="Delay" dragging>
                 Mid-drag — the frame shows the grabbing cursor.
             </NodeShell>
         </NodeFrame>,
@@ -41,12 +41,12 @@ export const Stacked: Story = () =>
     canvas(
         <>
             <NodeFrame position={{ x: 24, y: 24 }}>
-                <NodeShell title="Keyboard" nodeType="input">
+                <NodeShell title="Keyboard">
                     Sends notes.
                 </NodeShell>
             </NodeFrame>
             <NodeFrame position={{ x: 220, y: 120 }}>
-                <NodeShell title="Piano" nodeType="instrument" selected>
+                <NodeShell title="Piano" selected>
                     Makes sound.
                 </NodeShell>
             </NodeFrame>

@@ -80,11 +80,6 @@
     color: var(--text-secondary);
 }
 
-.core-voices__count {
-    font-variant-numeric: tabular-nums;
-    color: var(--text-primary);
-}
-
 .core-sample {
     width: 208px;
 }

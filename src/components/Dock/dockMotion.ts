@@ -13,6 +13,7 @@ import { rubberBand, Spring } from '../../motion/spring';
 import { setCanvasCovered, useCanvasStore } from '../../store/canvasStore';
 import { levelBounds } from '../Canvas/levelBounds';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { DOCK_SIZE, useUiViewStore } from '../../store/uiViewStore';
 import { settleDock } from './dockRest';
 
@@ -26,8 +27,15 @@ const PILL = 72;
 const viewportHeight = (): number => (typeof window === 'undefined' ? 0 : window.innerHeight);
 const tallest = (): number => Math.max(LEAST, viewportHeight() - (document.documentElement.classList.contains('oj-chromeless') ? 0 : TOP));
 
+/** Whether a hand gave the dock its height while there was nothing in it. */
+let sized = false;
+
+/** With nothing in it the dock is only a strip; the first notes make it grow to its own height. */
+const small = (): boolean => !sized && useArrangementStore.getState().arrangement === null;
+
 function restingRise(): number {
     const { dockOpen, dockSize } = useUiViewStore.getState();
+    if (dockOpen && small()) return LEAST;
     return dockOpen ? Math.min(tallest(), Math.max(LEAST, Math.round(dockSize * viewportHeight()))) : 0;
 }
 
@@ -106,6 +114,9 @@ function connect(): void {
         if (held || (state.dockOpen === before.dockOpen && state.dockSize === before.dockSize)) return;
         head();
     });
+    useArrangementStore.subscribe((state, before) => {
+        if (!held && (state.arrangement === null) !== (before.arrangement === null)) head();
+    });
     // A level is entered with its own view: the room made on the old one is not taken back from it.
     useCanvasNavigationStore.subscribe((state, before) => {
         if (state.currentViewNodeId === before.currentViewNodeId) return;
@@ -147,6 +158,7 @@ export function holdDock(): { move: (rise: number) => void; release: (velocity: 
             const rest = settleDock(spring.value, velocity, height, tallest());
             const view = useUiViewStore.getState();
             held = true;
+            sized = true;
             if (rest > 0) view.setDockSize(rest / height);
             view.setDockOpen(rest > 0);
             held = false;

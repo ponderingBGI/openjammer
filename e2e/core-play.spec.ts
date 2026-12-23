@@ -65,7 +65,7 @@ test('keys, the piano and a lost keyboard play and let go; key-to-sound latency 
     const keysCard = page.locator('[data-canvas-node-root="keys"]');
     await expect(keysCard).toBeVisible({ timeout: 30_000 });
     await expect(keysCard.locator('[data-core-live-panel="keys.in"]')).toBeVisible();
-    await expect(page.locator('[data-canvas-node-root="synth"] [data-core-live-panel="audio.poly"]')).toBeVisible();
+    await expect(page.locator('[data-canvas-node-root="synth"] [data-core-live-panel="audio.poly"]')).toBeAttached();
 
     // It is the only keyboard: the keys of the computer play it with nothing chosen, and their letters are on it.
     await expect(keysCard.locator('[data-core-key="48"]')).toContainText('Z');

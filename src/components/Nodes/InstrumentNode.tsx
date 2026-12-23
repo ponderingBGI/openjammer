@@ -513,7 +513,6 @@ export const InstrumentNode = memo(function InstrumentNode({
                             {displayName}
                         </button>
                     }
-                    nodeType={node.type}
                     headerAction={
                         data.voiceLoadError ? (
                             <StatusPill

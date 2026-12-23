@@ -60,7 +60,6 @@ export function SongNode({
             className={`schematic-node song-node${isPlaying ? ' playing' : ''}${isRefusing ? ' deletion-attempted' : ''}`}
             style={style}
             title={title}
-            nodeType="SONG"
             selected={!!isSelected}
             dragging={!!isDragging}
             agentPending={isAgentPending}

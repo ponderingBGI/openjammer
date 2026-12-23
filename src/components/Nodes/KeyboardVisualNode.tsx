@@ -278,7 +278,6 @@ export function KeyboardVisualNode({
             <NodeShell
                 className={`keyboard-visual-node${isActive ? ' is-mode-active' : ''}`}
                 title="Keys"
-                nodeType={isMirror ? 'MIRROR' : `MODE ${assignedKey}`}
                 selected={!!isSelected}
                 dragging={!!isDragging}
                 agentPending={isAgentPending}

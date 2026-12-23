@@ -86,18 +86,20 @@ export function HelpPanel() {
         return () => window.removeEventListener('openjammer:toggle-help', handler);
     }, [handleToggle]);
 
+    // Out of sight until it is asked for (the "?" at the top, or its key), but for a number key with nothing on it.
     if (!isVisible) {
+        if (!isModeUnassigned) return null;
         return (
             <Hint {...HINTS.explain}>
                 <button
                     ref={follow}
                     type="button"
-                    className={`oj-help__minimised${isModeUnassigned ? ' is-warning' : ''}`}
+                    className="oj-help__minimised is-warning"
                     onClick={handleToggle}
                     aria-label="Explain"
                     aria-pressed={false}
                 >
-                    {isModeUnassigned ? '!' : '?'}
+                    !
                 </button>
             </Hint>
         );

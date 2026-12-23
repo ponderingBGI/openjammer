@@ -18,14 +18,24 @@ way. The rules, in the order they win:
 
 `core/examples/start.oj`, opened by the page (`FIRST_EXAMPLE` in `src/core/web/webCore.ts`) and
 by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". With one `keys.in`
-in the patch and nothing chosen, the keys of the computer play it (`playedNode`,
+in the patch, the keys of the computer play it whichever card the hand is on (`playedNode`,
 `src/core/coreKeys.ts`). A browser starts sound on a person's first touch, and that key is one.
+
+## A card at rest
+
+`packages/oj-ui/src/components/NodeShell/`, `NodeWrapper.tsx`, `src/components/Canvas/cardRoom.ts`.
+
+A card shows its name, its face and the sockets in use. One click opens it in place: every socket
+with its label, the rarely turned dials, the numbers. A cable coming near opens the sockets it
+could land in, and so does keyboard focus. One card is open at a time; the canvas slides along so
+that it stays clear of the dock, and slides back as it closes. Wires between two cards are one
+cable until one of them is open.
 
 ## The dock
 
 `src/components/Dock/`, `src/motion/spring.ts`, `src/store/uiViewStore.ts`.
 
-- **One spring moves it.** Its height, the canvas behind it, the pill and the help button read
+- **One spring moves it.** Its height, the canvas behind it and the pill read
   one value, so they move as one thing. It can be caught in the air.
 - **The edge is the handle.** Drag it to size the dock, throw it to open or shut it, press it to
   toggle. Pulled past its limits it stretches and comes back.
@@ -36,7 +46,7 @@ in the patch and nothing chosen, the keys of the computer play it (`playedNode`,
   `Tab` is the browser's.
 - **Whose keys answer** is `surface`: where the hands were last. Opening the dock puts them in
   the timeline, closing it puts them on the canvas, a press on either moves them there.
-- **The empty timeline** is ruled paper (`EmptyTimeline`). A clip floats under the pointer;
+- **The empty timeline** is a low strip of ruled paper (`EmptyTimeline`) that grows once there is a song. A clip floats under the pointer;
   press and it is there, drag and it is as long as the drag.
 - **A shut dock is `hidden` and `inert`**, so it never holds the tab order.
 - Opening a clip's piano roll raises the dock and closing it gives the height back.
@@ -46,8 +56,9 @@ in the patch and nothing chosen, the keys of the computer play it (`playedNode`,
 
 `src/components/Shell/Topbar.tsx`. No band; the canvas runs underneath and takes the pointer
 between the controls. **Left:** the name of the app, which opens into File / Edit / View when a
-hand comes near, and the way out of a node when inside one. **Right:** undo and redo once there is
-something to take back, the project, versions, sharing, settings, and anything that is wrong.
+hand comes near, and the way out of a node when inside one. **Right:** settings, undo and redo once
+there is something to take back, and anything that is wrong. The project, versions, sharing and "?"
+(the Explain mode) come when a hand comes near (`.oj-topbar__near`), and stay for a finger.
 
 The topbar and the pill release focus after a pointer activation and keep it after a keyboard one
 (`chromeFocus.ts`, by `event.detail`), so a click on chrome never keeps the keys from the music.
@@ -126,7 +137,7 @@ Zones appear only when they are **true**:
 | `bar.beat` readout | a song or a transport | Click to type a position. Muted while a transport command is unconfirmed. |
 | Tempo | a song or a transport | Drag `Δx/3` per BPM, `Shift` fine, `Alt` coarse, clamped 20–300, ONE `setTempo` on release. |
 | Loop · Metronome | a song | Long-press or right-click the metronome for the count-in. |
-| Meter | always | Master output level. |
+| Meter | a song | Master output level. |
 
 **One gesture.** The pill's play button and `Space` make the same call, so they can never
 disagree.

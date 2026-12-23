@@ -1,19 +1,16 @@
 import type { HTMLAttributes, ReactNode } from 'react';
+import { useNodeRest } from './nodeRest';
 import './NodeShell.css';
 
 export interface NodeShellProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
     /** Node title — 15px/600 Outfit in the header. Overrides the DOM `title`
      *  (tooltip) attribute. */
     title: ReactNode;
-    /** Type label, rendered as a mono chip on the header's right. */
-    nodeType?: ReactNode;
     selected?: boolean;
     dragging?: boolean;
     /** The AI agent just added this node in a not-yet-undone run — shows the
      *  violet live-build hairline (a state pulse, stilled for reduced-motion). */
     agentPending?: boolean;
-    /** Show the 2×2 grip dots that mark the header as the drag handle. */
-    grip?: boolean;
     /** Props for the draggable header strip (e.g. drag handlers, `cursor`). */
     headerProps?: HTMLAttributes<HTMLDivElement>;
     headerAction?: ReactNode;
@@ -33,8 +30,8 @@ function hasPorts(slot: ReactNode): boolean {
 
 /**
  * The signature node card (master-plan D7): a surface card with a 1px hairline,
- * 14px radius and the soft overlay shadow; a header carrying the grip dots, the
- * title and a mono type chip; and a body whose FIRST ROW is the ports — inputs
+ * 14px radius and the soft overlay shadow; a header with the title, which moves
+ * it; and a body whose FIRST ROW is the ports — inputs
  * grouped left, outputs grouped right, both inside the body padding so every
  * socket is a well sunk into the card rather than a dot stuck on its edge.
  * Cables run under the card (the canvas keeps the connection layer below the
@@ -45,11 +42,9 @@ function hasPorts(slot: ReactNode): boolean {
  */
 export function NodeShell({
     title,
-    nodeType,
     selected = false,
     dragging = false,
     agentPending = false,
-    grip = true,
     headerProps,
     headerAction,
     inputs,
@@ -58,8 +53,10 @@ export function NodeShell({
     children,
     ...rest
 }: NodeShellProps) {
+    const { open } = useNodeRest();
     const classes = [
         'oj-node',
+        open && 'is-open',
         selected && 'is-selected',
         dragging && 'is-dragging',
         agentPending && 'is-agent-pending',
@@ -70,16 +67,7 @@ export function NodeShell({
     return (
         <div className={classes} {...rest}>
             <div className="oj-node__header" {...headerProps}>
-                {grip && (
-                    <span className="oj-node__grip" aria-hidden="true">
-                        <i />
-                        <i />
-                        <i />
-                        <i />
-                    </span>
-                )}
                 <span className="oj-node__title">{title}</span>
-                {nodeType != null && <span className="oj-node__type">{nodeType}</span>}
                 {headerAction}
             </div>
             <div className="oj-node__content">

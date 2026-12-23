@@ -226,7 +226,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
 Create `src/components/Nodes/MyNewNode.tsx`:
 
 **Render the body, not the card.** `NodeWrapper` already wraps every node in the oj-ui
-`NodeFrame` + `NodeShell`, which draws the card, the header (grip, title, type chip),
+`NodeFrame` + `NodeShell`, which draws the card, the header (its title),
 the selection and drag states, and the socket rows. Your component returns the *contents*
 and builds them from oj-ui primitives — never a hand-rolled header, border or shadow. See
 [DESIGN.md](../DESIGN.md) and `docs/node-standards.md` § CSS Class Conventions.

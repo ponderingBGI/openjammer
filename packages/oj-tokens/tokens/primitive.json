@@ -38,7 +38,8 @@
   },
   "motion": {
     "fast": { "$value": "120ms cubic-bezier(.2,.8,.3,1)" },
-    "spring": { "$value": "260ms cubic-bezier(.34,1.56,.64,1)" }
+    "spring": { "$value": "260ms cubic-bezier(.34,1.56,.64,1)" },
+    "unfold": { "$value": "240ms cubic-bezier(.2,.9,.25,1)" }
   },
   "tracking": { "micro": { "$value": "0.08em" } },
   "press-scale-btn": { "$value": "0.96" },

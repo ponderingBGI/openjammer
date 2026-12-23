@@ -395,20 +395,6 @@ export const DEFAULT_DIMENSIONS: Record<NodeCategory, { width: number; height: n
     picture: { width: 320, height: 420 },
 };
 
-/**
- * Whether a node of a category shows its category as the chip in its card's
- * header. A Picture card shows none: its title and its picture say what it is.
- */
-export const CATEGORY_CHIP: Record<NodeCategory, boolean> = {
-    input: true,
-    instruments: true,
-    effects: true,
-    routing: true,
-    output: true,
-    utility: true,
-    picture: false,
-};
-
 // ============================================================================
 // Validation Utilities
 // ============================================================================

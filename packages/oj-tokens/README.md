@@ -28,7 +28,7 @@ and a user skin is the same shape as a built-in.
    | `radius` | sm 6 · md 10 · lg 14 · xl 20 · pill 99 |
    | `text` | micro 9.5 · xs 11 · sm 13 · md 14 · lg 15 · xl 22 · 2xl 30 |
    | `font` | `sans` = Outfit · `mono` = JetBrains Mono |
-   | `motion` | `fast` 120ms cubic-bezier(.2,.8,.3,1) · `spring` 260ms cubic-bezier(.34,1.56,.64,1) |
+   | `motion` | `fast` 120ms cubic-bezier(.2,.8,.3,1) · `spring` 260ms cubic-bezier(.34,1.56,.64,1) · `unfold` 240ms cubic-bezier(.2,.9,.25,1) |
    | `transition` | `normal` 250ms · `slow` 0.4s (legacy easing still in use) |
    | geometry | `node.min-width` 190 · `port.size` 18 · `knob-size` 52 · `key-tile-size` 48 |
    | feel | `press-scale-btn` .96 · `press-scale-pad` .94 · `hover-lift` −2px · `tracking.micro` .08em |

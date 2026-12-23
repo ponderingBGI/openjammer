@@ -22,13 +22,6 @@
     min-width: 208px;
 }
 
-/* MODE n — accent ink on an accent-tinted inset when this keyboard has the
-   number keys. A tint, not a ring; nothing on a node glows. */
-.keyboard-node.is-mode-active .oj-node__type {
-    color: var(--accent-ink);
-    background: color-mix(in oklab, var(--accent-primary) 14%, var(--bg-tertiary));
-}
-
 /* A row label is [name][count]: the identity, then how many keys ride the
    cable. The count is the exact number, so it keeps the mono chip voice while
    the name stays the micro label PortRow already gives it. */
