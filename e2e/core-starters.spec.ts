@@ -33,7 +33,12 @@ for (const [name, node, count] of [['Beat', 'arp', 10], ['Loop station', 'loop',
         expect(await loudness(page)).toBeLessThan(0.001);
         await page.getByRole('button', { name: 'Play', exact: true }).click();
         await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+        // The timeline goes with it, so that what is played over it lands in time, and Stop goes back.
+        const playhead = page.locator('.arrangement-playhead').first();
+        const start = (await playhead.boundingBox())!.x;
+        await expect.poll(async () => (await playhead.boundingBox())!.x).toBeGreaterThan(start + 5);
         await page.getByRole('button', { name: /^(Stop|Pause)$/ }).first().click();
+        await expect(page.getByLabel('Playhead at 1.1')).toBeVisible();
         await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.001);
         await keyboardOn(page);
         await page.keyboard.down('e');
