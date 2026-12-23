@@ -40,6 +40,7 @@ import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
 import { listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { chooseInput, openInput } from '../../core/coreInput';
 import { InputString } from './drawn/InputString';
+import { MuteButton } from './MuteButton';
 import { Piano } from './Piano';
 import { pointerVelocity } from './pointerVelocity';
 import { DeviceFace, type Socket } from './DeviceFace';
@@ -294,6 +295,7 @@ function InputPanel({ node }: { node: GraphNode }) {
     // What the engine hears now, as it said it: the device list is for the choices, and may be older.
     const heard = input?.device;
     const track = node.data[CORE_MIC_TRACK_KEY] as MicTrack | undefined;
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const items = useMemo<DeviceSelectItem[]>(() => [
         { id: 'off', label: 'No input' },
         ...inputs.map((device) => ({ id: device.name, label: device.name })),
@@ -301,7 +303,10 @@ function InputPanel({ node }: { node: GraphNode }) {
         ...(heard && !inputs.some((device) => device.name === heard) ? [{ id: heard, label: heard }] : []),
     ], [inputs, heard]);
     return <div className="core-input" data-core-live-panel="audio.in">
-        <InputString from={`${node.id}.audio`} name={nodeName(node)} open={Boolean(input)} busy={!session || changing} onOpen={() => { setAsked(true); void openInput(session); }} />
+        <div className="core-input__heard">
+            <MuteButton node={node.id} what={nodeName(node)} muted={numberOf(node, 'mute', 0) >= 0.5} from={((node.data as Record<string, unknown>).coreDriven as Record<string, string> | undefined)?.mute} onMute={(muted) => updateNodeData<NodeData>(node.id, { mute: muted ? 1 : 0 })} />
+            <InputString from={`${node.id}.audio`} name={nodeName(node)} open={Boolean(input)} busy={!session || changing} onOpen={() => { setAsked(true); void openInput(session); }} />
+        </div>
         {(asked || !input) && refused && !changing && <p className="core-play__note core-play__note--problem" role="alert">{refused}</p>}
         <NodeFold><Hint {...HINTS.inputRoute} describe={false}><div className="core-input__route" onMouseDown={(event) => event.stopPropagation()}>
             <DeviceSelect

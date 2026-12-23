@@ -119,7 +119,7 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * face below gives them no dial, well or button of their own: a voice's
  * family by name, a sampler's zones, roots, gain and
  * envelope as the old Sampler card drew them, a recorder's start and stop
- * and its gate by its Record button, a looper's pedals and mutes by its ring, a
+ * and its gate by its Record button, a microphone's mute by its button, a looper's pedals and mutes by its ring, a
  * sample's crop by the handles on its waveform, a device's map by the cables
  * from its controls, a sequencer's steps by their columns.
  */
@@ -128,6 +128,7 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.voice': new Set(['family']),
     'audio.sampler': new Set([...SAMPLER_PORTS, ...PANEL_DIALS['audio.sampler']!]),
     'audio.recorder': new Set(['gate', 'start', 'stop']),
+    'audio.in': new Set(['mute']),
     'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))]),
     'audio.sample': new Set(['sample', 'start', 'end']),
     'audio.slicer': new Set(['sample', 'start', 'end']),
@@ -184,6 +185,8 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['channel', 'cc']),
     'midi.in': new Set(['channel', 'name']),
     'audio.in': new Set(['channel']),
+    // At 0 it records until it is stopped.
+    'audio.recorder': new Set(['seconds']),
     'audio.click': new Set(['pitch', 'length']),
     'audio.tuner': new Set(['a4']),
     // With a short delay and feedback it is a flanger, which has a card of its own.

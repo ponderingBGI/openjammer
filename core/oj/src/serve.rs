@@ -44,6 +44,8 @@
 //!   lines of at most [`crate::blobs::PIECE`] bytes each. The same lines,
 //!   said to the engine, give it the bytes of a blob it lacks: each is
 //!   checked, and the whole against its hash.
+//!   `fetch <hash> kept` gives a file beside the patch that it does not name
+//!   too: a sound of the library, for the page to play it to the person.
 //! - `group <kind> <node> <member> ...` makes the members into a kind made
 //!   of a patch, kept beside the patch, with the node `node` of it in their
 //!   place; `ungroup <node>` takes such a node apart; `inside <kind> ...`
@@ -70,6 +72,7 @@
 use crate::card_watch::{Losses, Watch};
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
+use crate::input::Input;
 use crate::kinds::{self, Library};
 use crate::midi::{self, Midi};
 use crate::notes::{Play, To, When};
@@ -1184,6 +1187,8 @@ struct Service {
     takes: oj_timeline::take::Takes,
     /// Their journal beside the song.
     journal: oj_timeline::journal::Journal,
+    /// The takes recorded by hand, kept on the disk as they record.
+    kept_takes: crate::kept_takes::Kept,
     /// A pass could not be put in the song: the journal stays, for the
     /// next open to try again.
     journal_kept: bool,
@@ -1411,6 +1416,25 @@ fn open_sound(
     }
 }
 
+/// Open a sound input for a patch that plays on `sound`: the other side of
+/// that same card, when it is played directly and is the one wanted, or any
+/// device of its own. A card has one input for all: one opened before must
+/// be let go first.
+fn open_input(
+    sound: &mut Option<Sound>,
+    wanted: &crate::input::Settings,
+    rate: u32,
+    period: usize,
+) -> Result<Input, String> {
+    if let (Some(sound), None) = (sound, &wanted.file) {
+        if let Some((name, format)) = sound.hears(wanted.device.as_deref()) {
+            sound.hear(true)?;
+            return Ok(Input::of(name, format, wanted));
+        }
+    }
+    Input::open(wanted, rate, period)
+}
+
 /// Serve a patch until a client says `stop`. `ready` is called once the
 /// service listens, with where a client finds it and, when the patch plays
 /// on a device, what [`Sound::describe`] says of it.
@@ -1431,7 +1455,7 @@ pub fn serve(
     let mut gave_way = Vec::new();
     let lenient = options.or_default;
     let mut chosen = None;
-    let sound = match &options.sound {
+    let mut sound = match &options.sound {
         Some(settings) => {
             let default = sound::Settings {
                 device: None,
@@ -1458,7 +1482,7 @@ pub fn serve(
     let nowhere = sound.as_ref().is_some_and(Sound::is_nowhere);
     let mut late_input = None;
     let mut input = match &options.input {
-        Some(settings) => match crate::input::Input::open(settings, sample_rate, out_period) {
+        Some(settings) => match open_input(&mut sound, settings, sample_rate, out_period) {
             Ok(input) => Some(input),
             // It comes with the card: one line is said for both.
             Err(_) if lenient && nowhere => {
@@ -1538,6 +1562,10 @@ pub fn serve(
     for line in recovered.said {
         eprintln!("note: {line}");
         gave_way.push(format!("problem {line}"));
+    }
+    for line in crate::kept_takes::recover(path) {
+        eprintln!("note: {line}");
+        gave_way.push(line);
     }
     // The song beside the patch, which its `timeline.track` nodes play.
     let song_file = crate::timeline::file(path);
@@ -1712,6 +1740,7 @@ pub fn serve(
         discovering: None,
         takes: oj_timeline::take::Takes::new(&crate::timeline::take_prefix()),
         journal: oj_timeline::journal::Journal::new(oj_timeline::journal::file(path)),
+        kept_takes: Default::default(),
         journal_kept: !recovered.done,
         reached: Instant::now(),
         decoder,
@@ -1838,7 +1867,7 @@ pub fn serve(
     // A recorder recording a pass's sound hears the pass end in one more
     // block, and its take is made with the others below.
     if service.stage.player.sandbox.recorders.recording() > 0 {
-        service.stage.block();
+        service.stage.block(crate::BLOCK);
     }
     if let Err(problem) = service.journal.sync() {
         service.tell_all(&format!("problem {problem}"));
@@ -1878,8 +1907,11 @@ pub fn serve(
         for line in service.recorded(&take) {
             service.tell_all(&line);
         }
+        service.kept_takes.made(&take, &mut service.journal);
         service.sound_takes.made(take);
     }
+    // One still recording is kept when the patch is opened again.
+    service.keep_takes(true);
     // The sound of each pass that ended goes into the song now, after
     // what is being read already: in the order the passes were recorded.
     let patience = Instant::now() + TAKES_PATIENCE;
@@ -3059,12 +3091,13 @@ impl Service {
             name: format!("{local}.state"),
         };
         let op = [format!("set {local}.state {constant}")];
+        // Before the op, as in `save_plugin`.
+        let plugins = &mut self.stage.player.sandbox.plugins;
+        plugins.holds(&node, kept.instance, kept.bytes);
         match kind {
             None => self.ops_in_turn(&op)?,
             Some(kind) => self.change_inside(&kind, &op)?,
         };
-        let plugins = &mut self.stage.player.sandbox.plugins;
-        plugins.holds(&node, kept.instance, kept.bytes);
         Ok(None)
     }
 
@@ -3730,8 +3763,10 @@ impl Service {
                 for line in lines {
                     self.tell_all(&line);
                 }
+                self.kept_takes.made(&take, &mut self.journal);
                 self.sound_takes.made(take);
             }
+            self.keep_takes(false);
             self.collect_takes();
             self.feed_sounds();
             let due = self.stage.player.sandbox.plugins.due();
@@ -3857,6 +3892,17 @@ impl Service {
             }
             self.stage.leave();
         }
+    }
+
+    /// Keep what the takes started by hand hold so far on the disk.
+    fn keep_takes(&mut self, now: bool) {
+        self.kept_takes.keep(
+            &self.path,
+            &self.stage.player.sandbox.recorders,
+            self.stage.rate,
+            &mut self.journal,
+            now,
+        );
     }
 
     /// What to say of a take a recorder made: `recorded <node> blob:<hash>:<name>.wav
@@ -5307,13 +5353,14 @@ impl Service {
             hash,
             name: format!("{node}.state"),
         };
+        // Said before the op: the sound goes on while the patch is written,
+        // and the plugin is not given back what it holds.
         let held = self.store.held(&hash);
-        let undo = self.ops_in_turn(&[format!("set {node}.state {constant}")])?;
         let plugins = &mut self.stage.player.sandbox.plugins;
         if let (Some(instance), Some(state)) = (plugins.instance(node), held) {
             plugins.holds(node, instance, state);
         }
-        Ok(undo)
+        self.ops_in_turn(&[format!("set {node}.state {constant}")])
     }
 
     /// Give the running patch the bytes read beside the engine since. Bytes
@@ -5491,8 +5538,10 @@ impl Service {
 
     /// The bytes of a blob the patch names, of a render this engine made or
     /// of a result of the patch, as `blob` lines. A file beside the patch that it does not name
-    /// is listed by `blobs` but not given: a page sees the bytes of what the
-    /// patch uses, and no more.
+    /// is listed by `blobs` and given only to a client that asks for it as
+    /// `kept`: the page's library, to hear it. A link to another computer asks
+    /// without that word, so nobody there gets what the patch does not use.
+    /// The shared folder's other files are never given.
     ///
     /// Only what is cheap is done here; the bytes are read, checked against
     /// their hash and written out as base64 on the fetching thread, since a
@@ -5500,7 +5549,7 @@ impl Service {
     /// going meanwhile. The answer is said when it is made, after the
     /// answers the client asked for before it, and what is said to the
     /// client meanwhile waits behind it.
-    fn fetch(&mut self, client: u64, hex: &str) -> Result<(), Vec<String>> {
+    fn fetch(&mut self, client: u64, hex: &str, kept: bool) -> Result<(), Vec<String>> {
         let hash = crate::hash::parse_hex(hex)
             .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
         // What the running program names counts too: a node inside a kind
@@ -5508,7 +5557,8 @@ impl Service {
         let named = crate::blobs::named(&self.patch).contains_key(&hash)
             || self.stage.player.engine().stored().contains_key(&hash);
         let render = self.rendered.contains(&hash);
-        if !named && !render && self.history.names(&hash) {
+        let kept = kept && self.store.own.join(hex).is_file();
+        if !named && !render && !kept && self.history.names(&hash) {
             let dir = crate::history::dir(&self.path);
             let cost = std::fs::metadata(dir.join(hex)).map_or(0, |m| m.len() as usize);
             if cost > FETCH_BYTES {
@@ -5519,7 +5569,7 @@ impl Service {
             let bytes = Fetched::Result(dir);
             return self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Bytes);
         }
-        if !named && !render {
+        if !named && !render && !kept {
             return Err(vec![format!("the patch names no blob {hex}")]);
         }
         if render {
@@ -5794,13 +5844,14 @@ impl Service {
             // A stand-in keeps the place of the device it names.
             name.strip_suffix(" (away)").unwrap_or(name)
         });
-        let (latency_ms, period) = stage
-            .sound
-            .as_ref()
-            .map_or((sound::LATENCY_MS, 0), |sound| {
-                (sound.settings().latency_ms, sound.format().period)
-            });
-        (stage.sides).follow_main(main, stage.rate, latency_ms, period);
+        let (latency_ms, plays) = match &stage.sound {
+            Some(sound) => (sound.settings().latency_ms, sound.format()),
+            None => (
+                sound::LATENCY_MS,
+                sound::Format::new(stage.rate, 2, sound::LATENCY_MS),
+            ),
+        };
+        (stage.sides).follow_main(main, stage.rate, latency_ms, plays);
         if stage.sides.take_placed() {
             let (routes, buses) = stage.sides.buses();
             stage.player.sandbox.route(routes, buses);
@@ -5994,7 +6045,8 @@ impl Service {
         // anything is let go; at the same rate it is kept, with what it
         // has read, a file's place in it too.
         let new_input = match (&self.stage.input, rate_changes) {
-            (Some(input), true) => {
+            // The card's own comes with the card.
+            (Some(input), true) if !input.of_card() => {
                 let mut wanted = input.settings().clone();
                 wanted.latency_ms = latency_ms;
                 let opened = crate::input::Input::open(&wanted, format.rate, format.period)
@@ -6051,6 +6103,7 @@ impl Service {
             self.follow_main();
         }
         self.fill_started(before);
+        self.hear_card();
         // Only now is the old card done with: its capture is written.
         let let_go = halted.and_then(|()| old.sink.stop());
         self.say_capture(let_go);
@@ -6187,6 +6240,31 @@ impl Service {
         }
     }
 
+    /// Whether an input is the other side of the card the patch plays on,
+    /// which the engine then reads itself.
+    fn is_own(&mut self, wanted: &crate::input::Settings) -> bool {
+        let sound = self.stage.sound.as_mut();
+        wanted.file.is_none()
+            && sound.is_some_and(|sound| sound.hears(wanted.device.as_deref()).is_some())
+    }
+
+    /// The patch moved to another card: an input that is the card's own is
+    /// heard with it from now on, and one of the card before is opened as any
+    /// other.
+    fn hear_card(&mut self) {
+        let Some(input) = &self.stage.input else {
+            return;
+        };
+        let (was, wanted) = (input.of_card(), input.settings().clone());
+        if !was && !self.is_own(&wanted) {
+            return;
+        }
+        if let Err(why) = self.change_input(Some(wanted)) {
+            let why = why.join("; ");
+            self.tell_all(&format!("problem the sound input: {why}"));
+        }
+    }
+
     /// Hear another sound input, or none, while the patch runs: it is
     /// opened at the patch's rate before the input that was is let go, so
     /// one that cannot be opened changes nothing. The card plays on.
@@ -6201,20 +6279,47 @@ impl Service {
             .as_ref()
             .is_none_or(|s| s.settings().device.as_deref() == Some(crate::sound::NULL));
         let rate = self.stage.rate;
-        // The patch plays on while the input is opened, and the one before
-        // is stopped.
-        self.stage.leave();
+        let ready = |mut input: Input| {
+            input.one_clock(steady)?;
+            input.start()?;
+            Ok::<Input, String>(input)
+        };
+        let own = wanted.as_ref().is_some_and(|w| self.is_own(w));
         let mut opened = match &wanted {
+            // The sound system may hold the card's input for the one before,
+            // which is let go first.
+            Some(wanted) if own => {
+                let mut was = self.stage.input.take_if(|input| !input.of_card());
+                if let Some(was) = &mut was {
+                    let _ = was.stop();
+                }
+                match open_input(&mut self.stage.sound, wanted, rate, period).and_then(ready) {
+                    Ok(input) => Some(input),
+                    Err(e) => {
+                        self.stage.leave();
+                        let back = was.map(|was| was.settings().clone());
+                        let back = back.and_then(|w| Input::open(&w, rate, period).ok());
+                        if let Some(back) = back.and_then(|input| ready(input).ok()) {
+                            self.stage.input = Some(back);
+                        }
+                        return Err(vec![e]);
+                    }
+                }
+            }
+            // The patch plays on while the input is opened, and the one
+            // before is stopped.
             Some(wanted) => {
-                let mut input =
-                    crate::input::Input::open(wanted, rate, period).map_err(|e| vec![e])?;
-                input.one_clock(steady).map_err(|e| vec![e])?;
-                input.start().map_err(|e| vec![e])?;
-                Some(input)
+                self.stage.leave();
+                let input = Input::open(wanted, rate, period).and_then(ready);
+                Some(input.map_err(|e| vec![e])?)
             }
             None => None,
         };
-        std::mem::swap(&mut self.stage.input, &mut opened);
+        let stage = &mut *self.stage;
+        std::mem::swap(&mut stage.input, &mut opened);
+        if let (Some(sound), false) = (&mut stage.sound, own) {
+            let _ = sound.hear(false);
+        }
         self.stage.leave();
         if let Some(mut was) = opened {
             let _ = was.stop();
@@ -6584,7 +6689,11 @@ impl Service {
                 self.scan(Some(file.to_string()))
             }
             // Answered from the fetching thread, in its turn.
-            ["fetch", hash] => match self.fetch(client, hash) {
+            ["fetch", hash] => match self.fetch(client, hash, false) {
+                Ok(()) => return,
+                Err(why) => Err(why),
+            },
+            ["fetch", hash, "kept"] => match self.fetch(client, hash, true) {
                 Ok(()) => return,
                 Err(why) => Err(why),
             },
@@ -9012,9 +9121,13 @@ mod tests {
             "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n",
         )
         .unwrap();
-        let free = || {
-            let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            held.local_addr().unwrap().to_string()
+        // Below the ports a system gives out by itself, so that no test that
+        // runs beside this one is given them in between.
+        let mut ports = (20_000 + (std::process::id() % 5_000) as u16 * 2)..32_000;
+        let mut free = || {
+            let address = |port| format!("127.0.0.1:{port}");
+            let is = |a: &String| std::net::TcpListener::bind(a.as_str()).is_ok();
+            ports.by_ref().map(address).find(is).expect("a free port")
         };
         let (tcp, ws) = (free(), free());
         let options = Options {

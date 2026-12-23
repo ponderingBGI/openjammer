@@ -204,10 +204,14 @@ impl Outlet {
 /// One `audio.in` node: the channels it takes of a sound input, and its
 /// meter.
 ///
-/// Its input is `channel` and its outputs `audio`, `stereo`, `peak` and
-/// `rms`, in that order.
+/// Its inputs are `channel` and `mute` and its outputs `audio`, `stereo`,
+/// `peak` and `rms`, in that order.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Inlet {
+    /// How much of the sound is taken away: 0 is all of it heard, 1 none.
+    held: f32,
+    /// Whether the node ran before: a new one starts muted or not.
+    ran: bool,
     meter: Meter,
 }
 
@@ -216,8 +220,8 @@ impl Inlet {
     /// each frame's `channels` channels side by side: `audio` is the channel
     /// that `channel` names, counted from 1, and `stereo` that one and the
     /// next. A channel the input does not have is silent, except that an
-    /// input with one channel is heard on both sides of `stereo`. The meter
-    /// measures `audio`.
+    /// input with one channel is heard on both sides of `stereo`. `mute`
+    /// fades both to silence and back. The meter measures `audio`.
     pub fn hear(&mut self, step: &Step, io: &mut Io<'_>, samples: &[f32], channels: usize) {
         let first = step.ins.first().map_or(1.0, |input| io.value(input));
         // Rounded by hand: the core has no `std`. A cast keeps to 0 and up.
@@ -226,17 +230,31 @@ impl Inlet {
             true => samples.get(frame * channels + channel).copied(),
             false => None,
         };
+        let muted = step.ins.get(1).is_some_and(|input| io.value(input) >= 0.5);
+        let target = if muted { 1.0 } else { 0.0 };
+        if !self.ran {
+            (self.held, self.ran) = (target, true);
+        }
+        let start = self.held;
+        let pace = 1.0 / (FADE_SECONDS * io.sample_rate).max(1.0);
         let sides = [first, if channels == 1 { first } else { first + 1 }];
         for (out, wanted) in [(0, &sides[..1]), (1, &sides[..])] {
             for (channel, &from) in wanted.iter().enumerate() {
                 let into = io.channel_out(step, out, channel);
+                let mut held = start;
                 for (frame, sample) in into.iter_mut().enumerate() {
-                    *sample = read(from, frame).unwrap_or(0.0);
+                    held = toward(held, target, pace);
+                    *sample = faded(read(from, frame).unwrap_or(0.0), 1.0 - held);
                 }
             }
         }
-        let heard = (0..io.frames).map(|frame| read(first, frame).unwrap_or(0.0));
+        let mut held = start;
+        let heard = (0..io.frames).map(|frame| {
+            held = toward(held, target, pace);
+            faded(read(first, frame).unwrap_or(0.0), 1.0 - held)
+        });
         self.meter.take(0, heard);
+        self.held = held;
         if let Some(level) = self.meter.end(io.frames, 1, io.sample_rate) {
             for (slot, value) in step.outs.iter().skip(2).zip([level.peak[0], level.rms[0]]) {
                 io.set_value(*slot, value);

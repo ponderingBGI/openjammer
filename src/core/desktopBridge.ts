@@ -32,11 +32,11 @@ export function tauriBridge(): DesktopBridge | null {
 }
 
 /**
- * Which project the app serves next. `open` and `new` let the person choose a
- * folder in the system's chooser (the page never names a path); `default` is
+ * Which project the app serves next. `open` lets the person choose a folder
+ * in the system's chooser (the page never names a path); `default` is
  * `<Documents>/OpenJammer/Untitled`.
  */
-export type DesktopProjectChoice = 'open' | 'new' | 'default';
+export type DesktopProjectChoice = 'open' | 'default';
 
 /**
  * Ask the app to serve another project. Resolves to the patch it serves now,
@@ -76,6 +76,15 @@ export function desktopProjects(bridge: DesktopBridge | null = tauriBridge()): P
 export function openRecentDesktopProject(patch: string, bridge: DesktopBridge | null = tauriBridge()): Promise<string> {
     if (!bridge) return Promise.reject(new Error('projects are opened this way in the desktop app only'));
     return bridge.invoke<string>('core_open_recent', { patch });
+}
+
+/** The starter sets the app makes a project of (`src-tauri/src/core_engine/starters.rs`). */
+export const DESKTOP_STARTERS: readonly string[] = ['beat', 'loop-station', 'lofi'];
+
+/** Make a new project of a starter, or a plain one (`song`), in a folder of its own beside the default one, and serve it. */
+export function newDesktopStarter(starter: string, bridge: DesktopBridge | null = tauriBridge()): Promise<string> {
+    if (!bridge) return Promise.reject(new Error('projects are made this way in the desktop app only'));
+    return bridge.invoke<string>('core_new_starter', { starter });
 }
 
 /**

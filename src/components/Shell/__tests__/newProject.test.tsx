@@ -32,17 +32,43 @@ describe('the File menu of a served patch', () => {
         render(<AppMenuBar />);
         act(() => { fireEvent.click(screen.getByRole('button', { name: 'File' })); });
         expect(screen.getByText('New Canvas')).toBeInTheDocument();
-        expect(screen.queryByText(/save/i)).toBeNull();
+        expect(screen.queryAllByText(/save/i).map((row) => row.textContent)).toEqual(['Save a Copy...']);
+    });
+});
+
+describe('New from Example', () => {
+    it('makes a project of a starter in the desktop app too', () => {
+        window.history.replaceState(null, '', '/?core=1&desktop=1');
+        const invoke = vi.fn(async () => null);
+        (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen: vi.fn() } };
+        render(<AppMenuBar />);
+        act(() => { fireEvent.click(screen.getByRole('button', { name: 'File' })); });
+        act(() => { fireEvent.mouseEnter(screen.getByText('New from Example')); });
+        act(() => { fireEvent.click(screen.getByText('Loop station')); });
+        expect(invoke).toHaveBeenCalledWith('core_new_starter', { starter: 'loop-station' });
+    });
+});
+
+describe('the keys of New Project and Open Project Folder', () => {
+    const files = async () => (await import('../../../store/keybindingsStore')).keybindingActions.map(({ id }) => id).filter((id) => /^file\.(new|open)$/.test(id));
+    afterEach(() => vi.resetModules());
+
+    it('are there in the desktop app, and not in a browser, which keeps them for itself', async () => {
+        vi.resetModules();
+        expect(await files()).toEqual([]);
+        vi.resetModules();
+        window.history.replaceState(null, '', '/?core=1&desktop=1');
+        expect(await files()).toEqual(['file.new', 'file.open']);
     });
 });
 
 describe('New Project', () => {
-    it('asks the desktop app for a folder', () => {
+    it('makes one at once in the desktop app', () => {
         window.history.replaceState(null, '', '/?core=1&desktop=1');
         const invoke = vi.fn(async () => '/music/new/new.oj');
         (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen: vi.fn() } };
         act(() => requestNewProject());
-        expect(invoke).toHaveBeenCalledWith('core_project', { choice: 'new' });
+        expect(invoke).toHaveBeenCalledWith('core_new_starter', { starter: 'song' });
     });
 
     it('makes one at once on the engine in the page', () => {

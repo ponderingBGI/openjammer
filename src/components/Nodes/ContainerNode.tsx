@@ -147,7 +147,7 @@ export function ContainerNode({
             )}
             {face && <AutoParamPanel node={node} manifest={face} />}
             <Porthole nodeId={node.id} name={displayName || 'Untitled'} onEnter={open} />
-            <NodeFeedback active={isRefusing} message={`${displayName} is empty — there is nothing to open yet.`} />
+            <NodeFeedback active={isRefusing === 'other'} message={`${displayName} is empty — there is nothing to open yet.`} />
         </NodeShell>
     );
 }

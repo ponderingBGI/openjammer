@@ -207,7 +207,7 @@
     .oj-node__fold:not(.is-shown) > .oj-node__folded { overflow: hidden; }
 
     /* A socket that waits lies behind the one above it, so its cable ends there too. */
-    .oj-port-row.is-tucked {
+    .oj-port-row.is-tucked:not(.is-offered) {
         min-height: 0;
         height: 0;
         margin: calc(-12px - var(--space-sm)) 0 12px;
@@ -232,7 +232,8 @@
     }
     /* The names of the sockets come with the pointer; their room is kept. */
     .oj-port-row__label { opacity: 0; }
-    &:hover .oj-port-row__label { opacity: 1; }
+    &:hover .oj-port-row__label,
+    .is-aimed .oj-port-row__label { opacity: 1; }
 }
 
 /* ---- Degraded state -------------------------------------- */

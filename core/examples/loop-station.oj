@@ -1,0 +1,27 @@
+# Play something and keep it: the looper's one button records, then plays it
+# round, and the next press lays more over it. It keeps time with the quiet
+# beat, which stays out of the loop. The keyboard is yours: press 2, or play a
+# MIDI keyboard.
+# It waits for Play. To render it, set transport.autoplay to 1 first.
+
+node transport ctl.transport autoplay=0 bpm=92
+
+node keys  keys.in
+node piano audio.voice  family=2 release=0.3
+node room  audio.reverb size=0.6 mix=0.2
+node loop  audio.looper
+wire keys.notes   -> piano.notes
+wire keys.bend    -> piano.bend
+wire keys.sustain -> piano.pedal
+wire piano.audio  -> room.audio
+wire room.audio   -> loop.audio
+
+node beat note.steps beats=0.5 s1=36 s2=42 s3=37 s4=42 s5=42 s6=36 s7=37 s8=42 velocity=0.6
+node kit  audio.drums level=0.8
+wire beat.notes -> kit.notes
+
+node both audio.mix
+node out  audio.out
+wire loop.audio -> both.a
+wire kit.audio  -> both.b
+wire both.audio -> out.audio

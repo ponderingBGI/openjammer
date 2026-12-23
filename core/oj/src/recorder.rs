@@ -25,8 +25,10 @@ pub const MOST_SECONDS: f32 = 600.0;
 pub const MOST_SAMPLES: usize = (oj_core::abi::MAX_BLOB - 44) / 4;
 
 /// The most frames a take of `channels` may hold at `rate` when `seconds`
-/// asks for it: `MOST_SECONDS` at most, and no more than a blob holds.
+/// asks for it, or sets no end with 0: `MOST_SECONDS` at most, and no more
+/// than a blob holds.
 pub fn longest(seconds: f32, rate: f32, channels: usize) -> usize {
+    let seconds = if seconds > 0.0 { seconds } else { MOST_SECONDS };
     let asked = (seconds.min(MOST_SECONDS) * rate).round().max(1.0) as usize;
     asked.min(MOST_SAMPLES / channels.max(1))
 }
@@ -129,6 +131,16 @@ impl Recorder {
             pass: None,
             unmade: Vec::with_capacity(UNMADE),
         }
+    }
+
+    /// The take being recorded.
+    fn live(&self) -> Option<Live<'_>> {
+        self.recording.then_some(Live {
+            count: self.begun,
+            pass: self.pass,
+            held: &self.buffer,
+            channels: self.channels,
+        })
     }
 }
 
@@ -277,13 +289,12 @@ impl Recorders {
     /// which take it is (counted from 1), what it holds so far (for each
     /// frame one sample per channel) and its channels.
     pub fn live(&self, node: &str) -> Option<Live<'_>> {
-        let recorder = self.nodes.get(node).filter(|r| r.recording)?;
-        Some(Live {
-            count: recorder.begun,
-            pass: recorder.pass,
-            held: &recorder.buffer,
-            channels: recorder.channels,
-        })
+        self.nodes.get(node)?.live()
+    }
+
+    /// The take each recorder that records is recording now, by recorder.
+    pub fn all_live(&self) -> impl Iterator<Item = (&str, Live<'_>)> {
+        (self.nodes.iter()).filter_map(|(node, r)| Some((node.as_str(), r.live()?)))
     }
 
     /// How many takes are being recorded now.
@@ -473,7 +484,13 @@ impl Recorders {
                 }
                 let most = longest(asked, rate, recorder.channels);
                 if recorder.buffer.len() / recorder.channels >= most {
+                    let pass = recorder.pass;
                     finished.extend(end(recorder));
+                    // With no end set it goes on in the next take, on the next
+                    // frame. A pass of the timeline is one take.
+                    if asked <= 0.0 && pass.is_none() {
+                        begin(recorder, channels, asked, rate, 0);
+                    }
                 }
             }
         }
@@ -1023,6 +1040,43 @@ mod tests {
         bench.run_to(2048);
         let want: Vec<f32> = (0..1600).map(|n| sample(n, 0)).collect();
         assert!(sound(&bench.recorders.made[0]).samples == want);
+    }
+
+    #[test]
+    fn with_no_end_set_a_take_goes_on_in_the_next_without_losing_a_frame() {
+        let most = longest(0.0, RATE, 1);
+        assert_eq!(most, (MOST_SECONDS * RATE) as usize);
+        for served in [false, true] {
+            let mut bench = Bench::new(
+                "node rec audio.recorder\nwire src.mono -> rec.audio\n",
+                served,
+            );
+            bench.starts = vec![0];
+            // It holds its first frames once its memory is made.
+            while bench
+                .recorders
+                .live("rec")
+                .is_none_or(|l| l.held.is_empty())
+            {
+                bench.run_to(bench.at + BLOCK);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let first = bench.recorders.live("rec").unwrap().held[0];
+            let stop = first as usize - 1 + most + 1000;
+            bench.stops = vec![stop];
+            // Ten minutes go by in a moment here: the next memory needs a real one.
+            std::thread::sleep(Duration::from_millis(100));
+            bench.run_to(stop + BLOCK);
+            bench
+                .recorders
+                .settle(Instant::now() + Duration::from_secs(20));
+            let made: Vec<_> = bench.recorders.made.iter().map(sound).collect();
+            assert_eq!(made.len(), 2, "served: {served}");
+            assert_eq!(made[0].samples.len(), most);
+            let joined = made.iter().flat_map(|take| &take.samples);
+            let whole = (0..most + 1000).map(|n| first + n as f32);
+            assert!(joined.copied().eq(whole), "served: {served}");
+        }
     }
 
     #[test]

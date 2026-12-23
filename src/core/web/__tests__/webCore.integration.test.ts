@@ -629,4 +629,21 @@ describe.skipIf(skip)('the examples a project can start from', () => {
         // A second of the step line: notes are played, and heard.
         expect(loudest(engine, Math.ceil(RATE / BLOCK))).toBeGreaterThan(0.01);
     });
+
+    it.each(['beat', 'loop-station', 'lofi'])('%s waits for Play, is heard within two seconds, goes on past its loop and stays under full scale', async (name) => {
+        const { patch, layout, song } = await loadExample('staged:/', name, files);
+        const { engine, session } = await start({ patch, layout, song });
+        const seconds = (n: number) => Math.ceil((n * RATE) / BLOCK);
+        // Every card has its place, and each place its node.
+        for (const id of session.layout.nodes.keys()) expect(session.patch.nodes.has(id)).toBe(true);
+        expect(session.layout.nodes.size).toBeGreaterThan(6);
+        expect(loudest(engine, seconds(0.5))).toBeLessThan(1e-4);
+        expect((await session.transport('play', 'transport')).ok).toBe(true);
+        const first = loudest(engine, seconds(2));
+        expect(first).toBeGreaterThan(0.1);
+        // -1 dBFS, and as loud after eight bars at its tempo as before.
+        const rest = loudest(engine, seconds(26));
+        expect(Math.max(first, rest)).toBeLessThan(0.891);
+        expect(loudest(engine, seconds(2))).toBeGreaterThan(0.1);
+    });
 });
