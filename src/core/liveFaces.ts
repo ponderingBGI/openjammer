@@ -136,6 +136,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.distortion': new Set(['drive', 'level']),
     'audio.delay': new Set(['time', 'feedback', 'mix']),
     'audio.reverb': new Set(['size', 'damping', 'mix']),
+    'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),
 };
 
 /** Whether a kind's face keeps an input until its card is opened. */

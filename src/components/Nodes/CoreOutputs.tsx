@@ -8,18 +8,12 @@
 
 import { memo, useEffect, useRef } from 'react';
 import { Meter, NodeFold, type MeterHandle } from '@openjammer/oj-ui';
+import { cssOfColour } from '../../core/colourLight';
 import type { KindPort } from '../../core/protocol';
 import { isLevel, readout } from '../../core/readout';
 import { useCoreMeter, useCoreValue } from '../../core/useCoreValue';
 import { PictureThumb } from './CorePicture';
 import './CoreOutputs.css';
-
-function colourOf(value: string | undefined): string | undefined {
-    const parts = value?.split(',').map(Number);
-    if (!parts || parts.length < 3 || parts.some((n) => !Number.isFinite(n))) return undefined;
-    const [r, g, b, a = 1] = parts.map((n) => Math.max(0, Math.min(1, n)));
-    return `rgb(${Math.round(r! * 255)} ${Math.round(g! * 255)} ${Math.round(b! * 255)} / ${a})`;
-}
 
 const LevelRow = memo(function LevelRow({ nodeId, port }: { nodeId: string; port: KindPort }) {
     const meter = useRef<MeterHandle>(null);
@@ -32,7 +26,7 @@ const LevelRow = memo(function LevelRow({ nodeId, port }: { nodeId: string; port
 
 const ValueRow = memo(function ValueRow({ nodeId, port }: { nodeId: string; port: KindPort }) {
     const value = useCoreValue(`${nodeId}.${port.name}`);
-    const colour = port.type === 'colour' ? colourOf(value) : undefined;
+    const colour = port.type === 'colour' ? cssOfColour(value) : undefined;
     return <li className="core-outputs__row">
         <span className="core-outputs__name">{port.name}</span>
         {colour && <span className="core-outputs__chip" style={{ background: colour }} aria-hidden="true" />}
