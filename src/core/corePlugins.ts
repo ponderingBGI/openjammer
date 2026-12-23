@@ -61,6 +61,9 @@ const sessionNow = (): CoreSession | null => useCoreRuntime.getState().binding?.
 /** Counts each attach and detach: an answer read for an earlier one is not kept. */
 let attachment = 0;
 
+/** A look for plugins asked for while another runs, which began without it: it runs after that one. */
+let lookAgain: { retry?: string } | null = null;
+
 function without<T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
     if (!(key in record)) return record;
     const next = { ...record };
@@ -80,6 +83,7 @@ export function isPluginNode(session: CoreSession | null, node: string): boolean
  */
 export function attachCorePlugins(session: CoreSession): () => void {
     attachment++;
+    lookAgain = null;
     const set = (patch: Partial<CorePluginsState>) => useCorePlugins.setState(patch);
     const relist = () => {
         for (const node of Object.keys(useCorePlugins.getState().params)) void readParams(node, session);
@@ -119,9 +123,16 @@ export function attachCorePlugins(session: CoreSession): () => void {
         session.on('unlearned', (node) => set({ learning: without(useCorePlugins.getState().learning, node) })),
         // Every node of a kind shares its ports: a port exposed on one is on all.
         session.on('loaded', relist),
-        session.on('scanned', (result) => set({ scan: { running: false, result } })),
+        session.on('scanned', (result) => {
+            const next = lookAgain;
+            lookAgain = null;
+            set({ scan: { running: next !== null, result } });
+            if (next) void scanPlugins(next.retry, session);
+        }),
         session.on('status', (status) => {
-            if (status !== 'live') set({ learning: {}, scan: { ...useCorePlugins.getState().scan, running: false } });
+            if (status === 'live') return;
+            lookAgain = null;
+            set({ learning: {}, scan: { ...useCorePlugins.getState().scan, running: false } });
         }),
     ];
     return () => {
@@ -336,7 +347,8 @@ export function pluginFaceParams(kind: Kind, sets: Iterable<string>, driven: Rea
 /**
  * Look for plugins on the engine's computer, probing again a file that was
  * left out (`retry` its path, or `'all'`). The result arrives in the store's
- * `scan` once the engine says `scanned`.
+ * `scan` once the engine says `scanned`. While another scan runs, this one
+ * waits for it: that one may not know of a format or a file that came since.
  */
 export async function scanPlugins(retry?: string, session = sessionNow()): Promise<boolean> {
     if (!session) return false;
@@ -345,8 +357,8 @@ export async function scanPlugins(retry?: string, session = sessionNow()): Promi
     const answer = await session.scan(retry);
     if (!answer.ok) {
         const failed = answer.reasons.join('; ') || 'the engine did not scan';
-        // A scan someone else started is running: its `scanned` line ends this one too.
-        if (!/a scan is running/.test(failed)) {
+        if (/a scan is running/.test(failed)) lookAgain = { retry: retry ?? lookAgain?.retry };
+        else {
             useCorePlugins.setState({ scan: { running: false, result: { ok: false, kinds: 0, probed: 0, known: 0, leftOut: before.result?.leftOut ?? [], failed } } });
         }
         return false;

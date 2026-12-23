@@ -51,11 +51,11 @@ const rank = (kind: string) => {
     return at < 0 ? order.length : at;
 };
 
-/** A blueprint that comes with ComfyUI: found by its name, so that the word "comfy" finds what the person made. */
-const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
-
 /** Whether a kind can go on a sound wire: it takes a sound in and gives one out. */
 export const goesOnAWire = (kind: Kind): boolean => [kind.in, kind.out].every((ports) => ports.some((port) => port.flow === 'stream'));
+
+/** A blueprint that comes with ComfyUI: found by its name, so that the word "comfy" finds what the person made. */
+const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
 
 /**
  * One "Add <kind>" action per kind, grouped by prefix and sorted within a group

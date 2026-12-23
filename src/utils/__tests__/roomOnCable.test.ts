@@ -26,7 +26,8 @@ describe('a card on a cable', () => {
         const between = new Map([['synth', box(0, 100)], ['other', box(440, 60)], ['out', box(840, 100)]]);
         const free = roomOnCable(between, 'synth', 'out', SIZE)!;
         for (const card of between.values()) expect(apart({ ...free.at, ...SIZE }, card)).toBe(true);
-        for (const to of [box(20, 400), box(-600, 100)]) {
+        // One far below and a little to the right leaves room as it is.
+        for (const to of [box(20, 400), box(-600, 100), box(320, 1000), box(320, -900)]) {
             const cards = new Map([['synth', box(0, 100)], ['out', to]]);
             const { at, moved } = roomOnCable(cards, 'synth', 'out', SIZE)!;
             expect(moved.size).toBe(0);
