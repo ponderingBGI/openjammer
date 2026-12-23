@@ -134,7 +134,8 @@ over the paper, until a word is typed.
   until a press of the pointer or `Escape` (`src/keymap/arbiter.ts`). Inside a dialog or a menu
   `Tab` is the browser's.
 - **Whose keys answer** is `surface`: where the hands were last. Opening the dock puts them in
-  the timeline, closing it puts them on the canvas, a press on either moves them there.
+  the timeline, closing it puts them on the canvas, a press on either moves them there. The keys
+  about the song itself, such as `L` for its loop, answer from the canvas too while the dock is open.
 - **The empty timeline** is already the timeline, a low strip with the instrument's lane that grows
   once there is a song ([timeline.md](timeline.md)).
 - **A shut dock is `hidden` and `inert`**, so it never holds the tab order.
@@ -284,7 +285,7 @@ way up. It shows only what is **true**:
 | Part | When | Notes |
 |---|---|---|
 | Play / Stop | there is something to start or to hold | On the core that is a song, a `ctl.transport`, muted sound, or a patch that goes on by itself (`soundsByItself`). A patch only hands play has nothing to hold. Shows **Stop only once the engine has confirmed it**. Stop goes back to where the playhead was put. |
-| Record | a track is armed, or a take runs | What is played is kept without it ([timeline.md](timeline.md)). |
+| Record | a track is armed, or a take runs | What is played is heard with Play, without it ([timeline.md](timeline.md)). |
 | `bar.beat` | always, but in a patch that only sounds by itself | Click to type a position. Muted while a transport command is unconfirmed. |
 | Loop | the song has a loop | |
 | Click | there is a song | Hold or right-click for the count-in. |

@@ -27,6 +27,16 @@ describe('CoreAudioChip', () => {
         expect(opened).toHaveBeenCalledTimes(1);
     });
 
+    it('says a card that went away before its dropouts', () => {
+        const lost = (more: string) => parseAudioLine(`device="System Default" rate=48000 underruns=2 silent=480 ${more} last_ms=400 lost_at=1798065021767 lost="M4"`);
+        act(() => useCoreLive.setState({ audio: lost('losses=3 away_ms=1300 away=no'), audioKnown: true }));
+        render(<CoreAudioChip />);
+        const chip = screen.getByRole('button', { name: /M4 went away 3 times/ });
+        expect(chip.textContent).toBe('M4 was gone 3 times');
+        act(() => useCoreLive.setState({ audio: lost('losses=4 away_ms=1300 away=yes') }));
+        expect(chip.textContent).toBe('M4 is gone');
+    });
+
     it('says when there is no sound card', () => {
         act(() => useCoreLive.setState({ audio: null, audioKnown: true }));
         render(<CoreAudioChip />);

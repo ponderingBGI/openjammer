@@ -55,7 +55,7 @@
     background: color-mix(in oklab, color-mix(in oklab, var(--track-tint) var(--note-force, 80%), var(--timeline-lane-bg)) calc(var(--open) * 100%), var(--text-secondary));
     box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--piano-roll-note-ink) calc(var(--open) * 100%), var(--text-secondary));
     cursor: grab;
-    transition: box-shadow var(--motion-fast), filter var(--motion-unfold), opacity var(--motion-fast), scale var(--motion-fast), translate var(--motion-spring);
+    transition: background var(--motion-unfold), box-shadow var(--motion-fast), opacity var(--motion-fast), scale var(--motion-fast), translate var(--motion-spring);
 }
 /* Heard again, in a later round of a clip that repeats: the same note, a step back. */
 .piano-roll-note.is-again { opacity: calc(1 - .45 * var(--open)); }
@@ -63,8 +63,9 @@
 .piano-roll-note:active { cursor: grabbing; }
 .piano-roll-note:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .piano-roll-note.is-selected { z-index: 3; background: var(--accent-primary); box-shadow: 0 0 0 1px var(--timeline-lane-bg), 0 0 0 2.5px var(--timeline-selection); }
-/* As it sounds. */
-.piano-roll-note.is-sounding { z-index: 3; box-shadow: 0 0 0 1px var(--timeline-lane-bg), 0 0 14px 3px var(--track-tint); filter: brightness(1.15) saturate(1.25); transition: none; }
+/* As it sounds it is lit, flat and at once, and goes out a moment after: no light spills from it. */
+.piano-roll-note.is-sounding:not(.is-selected) { background: color-mix(in oklab, var(--track-tint) 55%, var(--text-primary)); transition: none; }
+.piano-roll-note.is-sounding.is-selected { background: color-mix(in oklab, var(--accent-primary) 65%, var(--text-primary)); transition: none; }
 
 /* Where a press would put one: faint while the hand only looks, clear with the pencil in it. */
 /* What the tool under the hand would do, shown by the note itself (`noteTools.tsx`). */
