@@ -1,5 +1,6 @@
 //! Presence on a served patch: who else is on the engine, told with `here`
-//! and `who`, never written to the patch, its layout or any file.
+//! and `who`, never written to the patch, its layout or any file. And that an
+//! edit of one client is heard whole: what it says from `hold` to `go`.
 //!
 //! The clients here meet the engine at its socket file, which Windows has not.
 #![cfg(unix)]
@@ -293,4 +294,67 @@ fn presence_is_held_to_its_size_and_rate() {
     for i in 0..20 {
         assert!(ann.ask(&format!("here at={i},1")).0, "{i}");
     }
+}
+
+/// Whether the node plays: only what runs can be watched.
+fn plays(client: &mut Client, port: &str) -> bool {
+    client.ask(&format!("watch {port}")).0
+}
+
+#[test]
+fn an_edit_of_many_lines_plays_at_its_go_and_not_before() {
+    let scratch = Scratch::new("hold");
+    let patch = scratch.write("live.oj", PATCH);
+    let _serving = Serving::start(&patch);
+    let mut ann = Client::new(&patch);
+    assert!(ann.ask("hold").0);
+    assert!(ann.ask("node b ctl.lfo rate=3").0);
+    // A line that does not fit is refused at once, as without a hold.
+    assert!(!ann.ask("wire b.nothing -> out.value").0);
+    assert!(!plays(&mut ann, "b.value"));
+    assert!(ann.ask("go").0);
+    assert!(plays(&mut ann, "b.value"));
+
+    // Two at once: it plays when both are done, one of them by leaving.
+    let mut bob = Client::new(&patch);
+    assert!(ann.ask("hold").0);
+    assert!(bob.ask("hold").0);
+    assert!(bob.ask("node c ctl.lfo").0);
+    assert!(ann.ask("go").0);
+    assert!(!plays(&mut ann, "c.value"));
+    drop(bob);
+    let began = std::time::Instant::now();
+    while !plays(&mut ann, "c.value") {
+        assert!(began.elapsed().as_secs() < 4, "it never played");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // One who never says it holds it for five seconds.
+    assert!(ann.ask("hold").0);
+    assert!(ann.ask("node d ctl.lfo").0);
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!plays(&mut ann, "d.value"));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(plays(&mut ann, "d.value"));
+}
+
+#[test]
+fn an_edit_that_cannot_play_is_refused_at_its_go_and_can_be_taken_back() {
+    let scratch = Scratch::new("hold-refused");
+    let patch = scratch.write("live.oj", PATCH);
+    let bad = scratch.0.join("kinds/t.bad");
+    std::fs::create_dir_all(&bad).unwrap();
+    std::fs::write(bad.join("kind.oj"), "kind t.bad\nout value value\n").unwrap();
+    std::fs::write(bad.join("kind.rs"), "this is no program\n").unwrap();
+    std::fs::write(bad.join("README.md"), "A kind that does not build.\n").unwrap();
+    let _serving = Serving::start(&patch);
+    let mut ann = Client::new(&patch);
+    assert!(ann.ask("hold").0);
+    assert!(ann.ask("node b ctl.lfo").0);
+    assert!(ann.ask("node bad t.bad").0);
+    let (ok, why) = ann.ask("go");
+    assert!(!ok && !why.is_empty(), "{why:?}");
+    assert!(plays(&mut ann, "lfo.value"));
+    assert!(ann.ask("del bad").0);
+    assert!(plays(&mut ann, "b.value"));
 }

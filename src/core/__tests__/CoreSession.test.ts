@@ -204,6 +204,21 @@ describe('CoreSession', () => {
         expect((await session.edit(['watch lfo.value'])).reasons[0]).toMatch(/not an op/);
     });
 
+    it('takes an edit back when the engine cannot play it once it is whole, and not when the engine knows no hold', async () => {
+        const engine = new FakeEngine();
+        engine.refuse.add('go');
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const door = engine.doors[0]!;
+        door.heard.length = 0;
+        const refused = await session.edit(['set lfo.rate 7', 'set lfo.depth 3']);
+        expect(refused).toEqual({ ok: false, undo: [], reasons: ['go is not allowed'] });
+        expect(door.heard).toEqual(['hold', 'set lfo.rate 7', 'set lfo.depth 3', 'go', 'unset lfo.depth', 'unset lfo.rate']);
+
+        engine.refuse.add('hold');
+        expect(await session.edit(['set lfo.rate 7', 'set lfo.depth 3'])).toMatchObject({ ok: true });
+    });
+
     it('sends the lines of an edit together when asked, and still takes all of it back on a refusal', async () => {
         const engine = new FakeEngine();
         engine.refuse.add('set out.audio 1');
