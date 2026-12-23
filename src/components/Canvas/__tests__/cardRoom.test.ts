@@ -101,6 +101,15 @@ describe('room for an opened card', () => {
         expect(stepBack()).toBe(false);
     });
 
+    it('has nothing to step back from once a hand has moved the canvas', () => {
+        card('a', () => 100);
+        comeClose('a');
+        vi.advanceTimersByTime(500);
+        useCanvasStore.setState({ pan: { x: 40, y: 30 } });
+        expect(stepBack()).toBe(false);
+        expect(useCanvasStore.getState().pan).toEqual({ x: 40, y: 30 });
+    });
+
     it('comes no closer than a tall card fits, and goes back when it closes', () => {
         const tall = card('b', () => 320);
         comeClose('b');

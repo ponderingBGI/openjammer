@@ -76,11 +76,13 @@ export function comeClose(nodeId: string): void {
     follow(nodeId, closeTo);
 }
 
-/** Away from the card that fills the canvas, to where it was open before. False when none does. */
+/** Away from the card that fills the canvas, to where it was open before. False when none does, or a hand has moved on since. */
 export function stepBack(): boolean {
-    if (close === null) return false;
-    makeRoomFor(close);
-    return true;
+    const { pan, zoom } = useCanvasStore.getState();
+    const there = close !== null && mine !== null && pan === mine.pan && zoom === mine.zoom;
+    if (there) makeRoomFor(close);
+    close = null;
+    return there;
 }
 
 /** Follow this card while it opens; with none, give the room back as the last one closes. */
