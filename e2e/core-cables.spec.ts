@@ -136,13 +136,18 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
     expect(under.x).toBeLessThan(pill.x + pill.width);
     expect(under.y).toBeGreaterThan(pill.y);
     expect(under.y).toBeLessThan(pill.y + pill.height);
+    // Slow enough that the release comes while the card is still unfolding, on any computer.
+    const slow = await page.addStyleTag({ content: ':root { --motion-unfold: 20s linear !important; }' });
     await drag(page, page.locator('[data-canvas-node-root="lead"] [data-port-id="audio"]'), under, async () => {
+        // The card unfolds under the cable, and the socket aimed at stays in front of the one that comes out from behind it.
+        expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-port-id]')?.getAttribute('data-port-id'), under)).toBe('a');
         // In the air, the count lies over the input; nothing of the cable is a target.
         await expect(page.locator('.node-canvas.is-connecting')).toHaveCount(1);
         for (const part of ['.oj-bundle__hit', '.oj-bundle__count', '.oj-bundle__wire-hit']) {
             expect(await rope.locator(part).first().evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none');
         }
     });
+    await slow.evaluate((style) => (style as Element).remove());
     await expect.poll(() => into('mix')).toEqual(['wire lead.audio -> mix.a']);
     await page.keyboard.press('Control+z');
     await expect.poll(() => into('mix')).toEqual([]);

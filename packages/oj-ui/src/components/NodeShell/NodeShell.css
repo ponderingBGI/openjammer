@@ -180,6 +180,17 @@
     min-height: 0;
 }
 
+/* The sockets seen at rest stay in front while the others unfold from behind
+   them, so a cable let go on one lands there. */
+.oj-node__ports-in,
+.oj-node__ports-out {
+    isolation: isolate;
+}
+.oj-port-row:not(.is-tucked) {
+    position: relative;
+    z-index: 1;
+}
+
 /* A key on one of its sockets, or on something in the fold, holds a card open too. */
 .oj-node:not(.is-open, :has(.oj-port:focus-visible, .oj-node__fold :focus-visible)) {
     .oj-node__fold:not(.is-shown) {
