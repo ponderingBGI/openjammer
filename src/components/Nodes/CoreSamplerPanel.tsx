@@ -29,7 +29,7 @@ import type { GraphNode, NodeData } from '../../engine/types';
 import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { loadBlob, sampleInfoOf, sampleProblem, type SampleInfo, type SampleLoad } from '../../core/coreSamples';
+import { loadBlob, sampleInfoOf, sampleProblem, SOUND_ACCEPT, type SampleInfo, type SampleLoad } from '../../core/coreSamples';
 import { constantOf as libraryConstant, libraryRows, loadOnNode, syncCoreLibrary, type CoreLibraryRow } from '../../core/coreLibrary';
 import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
 import { freeZone, listedZones, rootPort, zoneForKey, zonePort, zonesOf, type Zone } from '../../core/coreSampler';
@@ -43,8 +43,6 @@ import { useGestureBracket } from './nodeControls';
 import { PortDial } from './PortDial';
 import './SamplerNode.css';
 import './CoreSamplerPanel.css';
-
-const ACCEPT = 'audio/*,.wav,.mp3,.ogg,.flac,.aiff,.m4a';
 
 /** What a drop carries that a zone takes: a library row (a `blob:` constant) or a file. */
 function dropped(event: DragEvent): { constant: string } | { file: File } | null {
@@ -262,7 +260,7 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
                         {ref && !missing && <p className="sampler-empty__hint" role="status">{name}…</p>}
                     </div></Hint>}
         </div>
-        <input ref={fileRef} type="file" accept={ACCEPT} className="sampler-file-input" data-core-blob-input={`${node.id}.zone1`} onChange={(event) => {
+        <input ref={fileRef} type="file" accept={SOUND_ACCEPT} className="sampler-file-input" data-core-blob-input={`${node.id}.zone1`} onChange={(event) => {
             loader.file(1, event.target.files?.[0]);
             event.target.value = '';
         }} />
@@ -325,7 +323,7 @@ const ZoneRow = memo(function ZoneRow({ node, zone, loader, from, rootFrom, miss
             {load && load.stage !== 'done' && load.stage !== 'refused' ? `${load.stage}…` : load?.stage === 'refused' ? 'refused' : name}
         </span></Hint>
         {zone.constant && <RootValue node={node} zone={zone} from={rootFrom} label="" />}
-        <input ref={fileRef} type="file" accept={ACCEPT} hidden data-core-blob-input={`${node}.${zonePort(zone.n)}`} onChange={(event) => {
+        <input ref={fileRef} type="file" accept={SOUND_ACCEPT} hidden data-core-blob-input={`${node}.${zonePort(zone.n)}`} onChange={(event) => {
             loader.file(zone.n, event.target.files?.[0]);
             event.target.value = '';
         }} />
@@ -481,7 +479,7 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
                 {freeLoad?.stage === 'refused'
                     ? <p className="core-sample__problem" role="alert">{freeLoad.reason}</p>
                     : freeLoad && freeLoad.stage !== 'done' && <p className="core-sample__progress" role="status" aria-label={`${freeLoad.name}: ${freeLoad.stage}`}>{freeLoad.stage}…</p>}
-                <input ref={addRef} type="file" accept={ACCEPT} hidden data-core-blob-input={`${node.id}.${zonePort(free)}`} onChange={(event) => {
+                <input ref={addRef} type="file" accept={SOUND_ACCEPT} hidden data-core-blob-input={`${node.id}.${zonePort(free)}`} onChange={(event) => {
                     loader.file(free, event.target.files?.[0]);
                     event.target.value = '';
                 }} />

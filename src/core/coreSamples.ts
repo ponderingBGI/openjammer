@@ -119,6 +119,12 @@ export function shapeOf(wav: Wav, bars = 64): Shape {
     return { peaks, seconds: wav.rate > 0 ? wav.frames / wav.rate : 0 };
 }
 
+/** The endings of the sound files a page can make a WAV of, for every place that takes one. */
+export const SOUND_FILE = /\.(wav|mp3|flac|og[ga]|opus|m4a|aac|aiff?|caf)$/i;
+
+/** The same for a file picker. */
+export const SOUND_ACCEPT = 'audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff,.caf';
+
 /** Kinds whose bytes inputs are WAV files: a file that is not one is converted first. */
 export const WAV_KINDS: ReadonlySet<string> = new Set(['audio.sample', 'audio.sampler', 'audio.convolution']);
 

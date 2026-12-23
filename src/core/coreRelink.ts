@@ -16,7 +16,7 @@
 import type { CoreGraphBinding } from './coreGraph';
 import { blobName, parseBlobRef, sha256Hex, type MissingBlob, BLOB_MAX } from './coreLive';
 import { refreshMissing } from './coreLiveStore';
-import { asWav, loadBlob, WAV_KINDS } from './coreSamples';
+import { asWav, loadBlob, SOUND_FILE, WAV_KINDS } from './coreSamples';
 
 /** What became of one missing blob. */
 type RelinkResult =
@@ -24,9 +24,6 @@ type RelinkResult =
     | { hash: string; how: 'refused'; file: string; why: string };
 
 const stem = (name: string) => name.replace(/\.[^.]*$/, '').toLowerCase();
-
-/** The endings of the sound files a page can make a WAV of. */
-const SOUND_FILE = /\.(wav|mp3|ogg|flac|aiff?|m4a)$/i;
 
 /**
  * Whether a file is a likely stand-in for a missing blob, by its name: the
