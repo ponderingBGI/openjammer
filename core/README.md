@@ -342,7 +342,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
 | `audio.envelope`, `audio.sweep` | follow a level as a value; a filter swept by an LFO (a kind made of a patch) |
-| `ctl.lfo`, `ctl.pulse`, `note.steps`, `note.range`, `note.mix` | a slow wave, a steady beat of triggers, a step sequence of notes, the notes between two keys (a split keyboard), the notes of two sources together |
+| `ctl.lfo`, `ctl.cycle`, `ctl.pulse`, `note.steps`, `note.range`, `note.mix` | a slow wave, a wave of so many beats in time with the song (from the patch's `ctl.transport` with no wire), a steady beat of triggers, a step sequence of notes, the notes between two keys (a split keyboard), the notes of two sources together |
 | `ctl.transport` | the patch's clock of beats: play, pause, stop, seek, tempo with glides, meter, loop, count-in and tempo maps; beats and bars as triggers on their exact frames (a host kind; see [The transport](#the-transport)) |
 | `audio.click` | a metronome: a click on each beat of the transport, louder and higher on the first of a bar, with no wire needed |
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |

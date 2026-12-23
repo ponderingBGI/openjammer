@@ -561,29 +561,32 @@ fn a_trigger_that_carries_no_real_number_arrives_as_zero() {
     assert_eq!(wav_samples(&wav)[0], 0.25);
 }
 
+/// What the patch's one probe reads: a row of the time and its two values for each reading.
+fn probed(scratch: &Scratch, patch: &str, seconds: &str) -> Vec<Vec<f32>> {
+    let csv = scratch.0.join("v.csv");
+    let ran = oj(&[
+        "render",
+        patch,
+        "--seconds",
+        seconds,
+        "--rate",
+        "8000",
+        "--values",
+        &csv.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    let text = std::fs::read_to_string(&csv).unwrap();
+    let cells = |line: &str| -> Vec<f32> {
+        let numbers = line.split(',').filter_map(|cell| cell.parse().ok());
+        numbers.collect()
+    };
+    text.lines().skip(1).map(cells).collect()
+}
+
 #[test]
 fn clocks_tick_in_time_order_without_drift_at_a_rate_something_drives() {
     let scratch = Scratch::new("ticks");
-    let rows = |patch: &str, seconds: &str| -> Vec<Vec<f32>> {
-        let csv = scratch.0.join("v.csv");
-        let ran = oj(&[
-            "render",
-            patch,
-            "--seconds",
-            seconds,
-            "--rate",
-            "8000",
-            "--values",
-            &csv.display().to_string(),
-        ]);
-        assert!(ran.ok, "{}", ran.err);
-        let text = std::fs::read_to_string(&csv).unwrap();
-        let cells = |line: &str| -> Vec<f32> {
-            let numbers = line.split(',').filter_map(|cell| cell.parse().ok());
-            numbers.collect()
-        };
-        text.lines().skip(1).map(cells).collect()
-    };
+    let rows = |patch: &str, seconds: &str| probed(&scratch, patch, seconds);
 
     // The rate comes from a node on the probe's own clock, and is known
     // before the first tick is timed.
@@ -626,6 +629,57 @@ fn clocks_tick_in_time_order_without_drift_at_a_rate_something_drives() {
             (now - later).abs() < 0.002,
             "reading {k}: {now} then {later}"
         );
+    }
+}
+
+#[test]
+fn a_cycle_is_where_the_song_is_and_goes_on_while_the_song_stands_still() {
+    let scratch = Scratch::new("cycle");
+    let read = |name: &str, clock: &str, cycle: &str| {
+        let wires = if clock.is_empty() {
+            ""
+        } else {
+            "wire clock.position -> look.b\n"
+        };
+        let patch = scratch.write(
+            name,
+            &format!("{clock}node wave ctl.cycle {cycle}\nnode look ctl.probe rate=100\nwire wave.value -> look.a\n{wires}"),
+        );
+        probed(&scratch, &patch, "4")
+    };
+    let part = |x: f32| x - x.floor();
+
+    // A loop of three beats and a wave of two: after the jump it is where the song is.
+    let looped = read(
+        "loop.oj",
+        "node clock ctl.transport bpm=120 loop=1 loop_from=0 loop_to=3\n",
+        "beats=2 shape=1 low=100 high=300",
+    );
+    let jumps = looped.windows(2).filter(|w| w[1][2] < w[0][2]).count();
+    assert_eq!(jumps, 2, "the song looped");
+    for row in &looped[1..] {
+        let want = 100.0 + 200.0 * part(row[2] / 2.0);
+        // One block of the wave is about a quarter of a unit.
+        let off = (row[1] - want).abs();
+        assert!(off < 1.0 || off > 199.0, "{row:?}: {want}");
+    }
+
+    // The round wave is lowest on the beat and highest between two.
+    let round = read("round.oj", "node clock ctl.transport bpm=60\n", "beats=1");
+    assert!(round[100][1] < 0.01 && round[150][1] > 0.99);
+
+    // With the song standing still, and with no song, it goes on at the tempo.
+    for (name, clock, more) in [
+        (
+            "still.oj",
+            "node clock ctl.transport bpm=60 autoplay=0\n",
+            "",
+        ),
+        ("none.oj", "", " bpm=60"),
+    ] {
+        let still = read(name, clock, &format!("beats=2 shape=3{more}"));
+        let on: Vec<bool> = [50, 150, 250, 350].map(|at| still[at][1] > 0.5).to_vec();
+        assert_eq!(on, [true, false, true, false], "{name}");
     }
 }
 

@@ -41,11 +41,13 @@ export function printPatch({ patch }: Pick<CoreModel, 'patch'>): string {
 const CHOICES: Record<string, readonly string[]> = {
     'audio.voice.family': VOICE_FAMILIES,
     'audio.filter.mode': ['low-pass', 'high-pass', 'band-pass', 'notch'],
+    'ctl.cycle.shape': ['round, lowest on the beat', 'rise', 'fall', 'on then off'],
 };
 
 /** What a kind's name and ports do not say, and an agent gets wrong. */
 const REMARKS: Record<string, string> = {
     'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second',
+    'ctl.cycle': 'keeps time with the song by itself: for a wobble, a swell or a duck on every beat wire its value to the number and set low and high to what that number should reach',
 };
 
 /** How to read a line of {@link printKinds}. */

@@ -2,6 +2,7 @@ addon modulation
 title Modulation
 says  Move a control by itself
 kind  ctl.lfo
+kind  ctl.cycle
 kind  ctl.scale
 kind  ctl.add
 kind  ctl.subtract

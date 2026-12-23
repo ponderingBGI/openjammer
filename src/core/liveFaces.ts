@@ -110,6 +110,8 @@ export const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['channel', 'cc']),
     'midi.in': new Set(['channel', 'name']),
     'audio.click': new Set(['pitch', 'length']),
+    // Both follow the song with no wire.
+    'ctl.cycle': new Set(['position', 'bpm']),
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'decay', 'sustain', 'pedal', 'bend', 'range']),
     'audio.string': new Set(['transpose', 'attack', 'pedal']),
