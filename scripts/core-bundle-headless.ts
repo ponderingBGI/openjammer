@@ -5,6 +5,7 @@
  *
  *   oj-<version>/bin/oj                  the program
  *   oj-<version>/share/kinds/...         the shipped kinds (oj finds them beside itself)
+ *   oj-<version>/share/addons/...        the add-ons
  *   oj-<version>/share/prebuilt/...      the shipped kinds built ahead of time
  *   oj-<version>/share/licenses/...      this repository's licence texts
  *

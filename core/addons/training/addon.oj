@@ -1,0 +1,7 @@
+addon training
+title Training
+says  Build a training set and read a LoRA
+kind  dataset.add
+kind  dataset.sheet
+kind  lora.read
+opens .safetensors lora.read.file

@@ -98,5 +98,3 @@ export const ClipDragLayer = memo(function ClipDragLayer() {
         document.body
     );
 });
-
-export default ClipDragLayer;

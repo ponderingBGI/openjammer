@@ -6,12 +6,7 @@
 
 import type { Arrangement } from './types';
 import { PPQ } from '@openjammer/oj-protocol';
-import {
-    buildTempoMap,
-    secondsToTick as mapSecondsToTick,
-    tickToSample,
-    tickToSeconds as mapTickToSeconds,
-} from './tempoMap';
+import { buildTempoMap, tickToSample, tickToSeconds as mapTickToSeconds } from './tempoMap';
 
 /** Resolved timing constants for an arrangement (defaults applied). */
 export interface Timebase {
@@ -36,19 +31,9 @@ export function timebase(arr: Pick<Arrangement, 'ppq' | 'timeSignature' | 'tempo
     return { ppq, beatsPerBar, ticksPerBeat, ticksPerBar: ticksPerBeat * beatsPerBar, tempoBpm: arr.tempoBpm };
 }
 
-/** Seconds per tick at the arrangement's tempo (the same constant `conduct` uses). */
-export function secondsPerTick(arr: Pick<Arrangement, 'ppq' | 'tempoBpm'>): number {
-    return mapTickToSeconds(buildTempoMap(arr), 1);
-}
-
 /** Convert a tick to seconds at the arrangement's tempo. */
 export function tickToSeconds(arr: Pick<Arrangement, 'ppq' | 'tempoBpm'>, tick: number): number {
     return mapTickToSeconds(buildTempoMap(arr), tick);
-}
-
-/** Convert seconds to a (possibly fractional) tick at the arrangement's tempo. */
-export function secondsToTick(arr: Pick<Arrangement, 'ppq' | 'tempoBpm'>, seconds: number): number {
-    return mapSecondsToTick(buildTempoMap(arr), seconds);
 }
 
 /** A musical position: 1-based bar and beat plus the leftover ticks inside the beat. */

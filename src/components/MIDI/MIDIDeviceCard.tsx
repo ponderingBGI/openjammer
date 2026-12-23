@@ -34,7 +34,6 @@ export function MIDIDeviceCard({
     // Determine icon based on preset or default
     const icon = useMemo(() => {
         if (presetId === 'generic') return '\u{1F3B9}';  // Musical keyboard emoji
-        if (preset?.visualization?.svgPath) return null; // Will use SVG
         // Default icons based on controls
         if (preset?.controls?.pads && preset.controls.pads.length > 0) return '\u{1F3B5}';  // Drum pads
         if (preset?.controls?.keys) return '\u{1F3B9}';  // Piano/keyboard
@@ -52,7 +51,7 @@ export function MIDIDeviceCard({
             onClick={onClick}
         >
             <span className="midi-device-card-icon" aria-hidden="true">
-                {icon && <span className="midi-device-emoji">{icon}</span>}
+                <span className="midi-device-emoji">{icon}</span>
             </span>
 
             <span className="midi-device-card-info">

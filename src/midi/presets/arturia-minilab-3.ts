@@ -71,45 +71,4 @@ export const arturiaMinilab3Preset: MIDIDevicePreset = {
       channel: 1,
     },
   },
-
-  visualization: {
-    // Uses custom MiniLab3Visual React component instead of SVG path
-    svgPath: undefined,
-    width: 400,
-    height: 250,
-    controlPositions: {
-      // Keyboard at bottom
-      'keys': { x: 20, y: 150, width: 360, height: 80 },
-
-      // Pads in middle-left (2 rows of 4)
-      'pad-1': { x: 20, y: 80, width: 40, height: 40 },
-      'pad-2': { x: 65, y: 80, width: 40, height: 40 },
-      'pad-3': { x: 110, y: 80, width: 40, height: 40 },
-      'pad-4': { x: 155, y: 80, width: 40, height: 40 },
-      'pad-5': { x: 20, y: 35, width: 40, height: 40 },
-      'pad-6': { x: 65, y: 35, width: 40, height: 40 },
-      'pad-7': { x: 110, y: 35, width: 40, height: 40 },
-      'pad-8': { x: 155, y: 35, width: 40, height: 40 },
-
-      // Knobs in top row
-      'knob-1': { x: 210, y: 20, width: 30, height: 30 },
-      'knob-2': { x: 245, y: 20, width: 30, height: 30 },
-      'knob-3': { x: 280, y: 20, width: 30, height: 30 },
-      'knob-4': { x: 315, y: 20, width: 30, height: 30 },
-      'knob-5': { x: 210, y: 55, width: 30, height: 30 },
-      'knob-6': { x: 245, y: 55, width: 30, height: 30 },
-      'knob-7': { x: 280, y: 55, width: 30, height: 30 },
-      'knob-8': { x: 315, y: 55, width: 30, height: 30 },
-
-      // Faders to the right of knobs
-      'fader-1': { x: 355, y: 20, width: 20, height: 50 },
-      'fader-2': { x: 355, y: 75, width: 20, height: 50 },
-      'fader-3': { x: 355, y: 130, width: 20, height: 50 },
-      'fader-4': { x: 355, y: 185, width: 20, height: 50 },
-
-      // Touch strips at the very left
-      'pitchBend': { x: 5, y: 150, width: 12, height: 80 },
-      'modWheel': { x: 5, y: 60, width: 12, height: 80 },
-    },
-  },
 };

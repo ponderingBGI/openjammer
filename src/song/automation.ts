@@ -1,7 +1,7 @@
 import { effectLoweringFor, manifestFor, type ParamDecl } from '../engine/manifest';
 import type { NodeType } from '../engine/types';
 import { HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../engine/dynamicRegistry';
-import type { Arrangement, ArrangementTrack, AutomationLane, AutomationLaneState, AutomationPoint } from './types';
+import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from './types';
 
 export const TRACK_GAIN_PARAM = 0;
 export const TRACK_PAN_PARAM = 0;
@@ -58,26 +58,14 @@ export function dbToGain(db: number): number {
     return db <= TRACK_GAIN_MIN_DB ? 0 : 10 ** (db / 20);
 }
 
-export function automationStateBehavior(state: AutomationLaneState): { writable: boolean; playing: boolean; capturing: boolean } {
-    switch (state) {
-        case 'Off': return { writable: true, playing: false, capturing: false };
-        case 'Play': return { writable: false, playing: true, capturing: false };
-        case 'Write': return { writable: true, playing: false, capturing: true };
-        case 'Touch': return { writable: true, playing: true, capturing: true };
-        case 'Latch': return { writable: true, playing: true, capturing: true };
-    }
-}
-
-export function mapAutomationStates(arrangement: Arrangement, mode: 'save' | 'protect'): Arrangement {
+export function mapAutomationStates(arrangement: Arrangement): Arrangement {
     return {
         ...arrangement,
         tracks: arrangement.tracks.map((track) => ({
             ...track,
             automation: track.automation?.map((lane) => {
                 const state = lane.state ?? 'Play';
-                const mapped = mode === 'save'
-                    ? state === 'Write' ? (lane.points.length ? 'Touch' : 'Off') : state
-                    : state === 'Write' ? 'Off' : state === 'Touch' || state === 'Latch' ? 'Play' : state;
+                const mapped = state === 'Write' ? (lane.points.length ? 'Touch' : 'Off') : state;
                 const next: AutomationLane = { ...lane, state: mapped };
                 if (mapped === 'Play') delete next.state;
                 return next;
@@ -85,8 +73,6 @@ export function mapAutomationStates(arrangement: Arrangement, mode: 'save' | 'pr
         })),
     };
 }
-
-export const protectAutomation = (arrangement: Arrangement) => mapAutomationStates(arrangement, 'protect');
 
 export function trackOutputParams(track: ArrangementTrack): AddressableParam[] {
     const refs = outputStageRefs(track);

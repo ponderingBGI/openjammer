@@ -168,25 +168,6 @@ describe('paletteLearningStore (M2)', () => {
         });
     });
 
-    describe('resetCommand', () => {
-        it('clears a key from frecency, ctxFrecency, lastUsed and prefixWins', () => {
-            const t = 0;
-            setLearningClock(() => t);
-            const ctx = emptyCtx();
-            const store = () => usePaletteLearningStore.getState();
-
-            store().recordPick('node.add.looper', ctx, 'loop');
-            expect(store().scoreFor('node.add.looper', ctx)).toBeGreaterThan(0);
-
-            store().resetCommand('node.add.looper');
-
-            expect(store().scoreFor('node.add.looper', ctx)).toBe(0);
-            expect(store().frecency['node.add.looper']).toBeUndefined();
-            expect(store().lastUsed['node.add.looper']).toBeUndefined();
-            expect(store().prefixWins['loo']).toBeUndefined();
-        });
-    });
-
     describe('applySeedBoosts', () => {
         it('merges seed boosts additively without replacing live scores', () => {
             const t = 0;

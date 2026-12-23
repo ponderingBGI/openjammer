@@ -56,13 +56,15 @@ describe('BC-01 unified gesture transaction', () => {
         expect(graphAfter.size).toBeGreaterThan(graphBefore.size);
     });
 
+    const isDirty = () => useHistoryStore.getState().cursor !== useHistoryStore.getState().cleanCursor;
+
     it('cleanCursor follows save position and undoing to it is clean', () => {
         useHistoryStore.getState().markClean();
-        expect(useHistoryStore.getState().isDirty()).toBe(false);
+        expect(isDirty()).toBe(false);
         useGraphStore.getState().addNode('effect', { x: 0, y: 0 });
-        expect(useHistoryStore.getState().isDirty()).toBe(true);
+        expect(isDirty()).toBe(true);
         useHistoryStore.getState().undo();
-        expect(useHistoryStore.getState().isDirty()).toBe(false);
+        expect(isDirty()).toBe(false);
     });
 });
 

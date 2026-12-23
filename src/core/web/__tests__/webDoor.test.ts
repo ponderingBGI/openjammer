@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { READ_ONLY, RECORDING, TOLD_HZ, WATCH_HZ, WebHub, snapshotOf, type Engine, type WebSound } from '../webDoor';
+import type { Addon } from '../../protocol';
 import type { BlobAnswer, BlobContext } from '../webBlobs';
 import type { Stamped } from '../webLog';
 
@@ -104,6 +105,44 @@ describe('WebHub', () => {
         const a = client(hub);
         a.say('kinds');
         expect(a.heard.slice(1)).toEqual(['kind {"id":"audio.out","dir":null,"in":[],"out":[],"shipped":true}', 'ok']);
+    });
+
+    it('keeps which add-ons are on in the browser, as a served engine keeps them in its file', () => {
+        const addon = (id: string, more: Partial<Addon>): Addon => ({ id, title: id, says: id, on: false, start: false, stays: false, desktop: false, kinds: [], plugins: [], surface: null, opens: [], needs: [], ...more });
+        const all = [addon('core', { stays: true, on: true, kinds: ['audio.out'] }), addon('clap', { desktop: true }), addon('samples', { start: true, on: true }), addon('synths', {})];
+        let kept = 'add from-a-newer-page\n';
+        const kinds = 'kind {"id":"audio.out","dir":null,"in":[],"out":[]}\nkind {"id":"x.y","dir":null,"in":[],"out":[]}\nok';
+        const hub = new WebHub(engine({ kinds }), 'w', () => SOUND, { addons: { all, get: () => kept, set: (text) => (kept = text) } });
+        const a = client(hub);
+        const b = client(hub);
+        const ask = (line: string) => {
+            const from = a.heard.length;
+            a.say(line);
+            return a.heard.slice(from);
+        };
+        const on = () =>
+            ask('addons')
+                .filter((l) => l.startsWith('addon '))
+                .map((l) => JSON.parse(l.slice('addon '.length)) as Addon)
+                .filter((x) => x.on)
+                .map((x) => x.id);
+        expect(on()).toEqual(['core', 'samples']);
+        expect(ask('addons').slice(-3)).toEqual([`addon ${JSON.stringify(all[3])}`, 'always no', 'ok']);
+        expect(ask('addon add synths')).toEqual(['addons changed', 'ok']);
+        expect(ask('addon remove samples')).toEqual(['addons changed', 'ok']);
+        expect(ask('addon always on')).toEqual(['addons changed', 'ok']);
+        expect(on()).toEqual(['core', 'synths']);
+        expect(ask('addons').slice(-2)).toEqual(['always yes', 'ok']);
+        expect(kept).toBe('add from-a-newer-page\nadd synths\nremove samples\nalways\n');
+        // What is so already is ok, and nobody hears of it.
+        for (const same of ['addon add synths', 'addon remove clap', 'addon always on']) expect(ask(same)).toEqual(['ok']);
+        expect(ask('addon add clap')).toEqual(['why this add-on needs the desktop app', 'refused']);
+        for (const bad of ['addon add nope', 'addon remove core', 'addon add', 'addon', 'addon always maybe']) expect(ask(bad).at(-1)).toBe('refused');
+        expect(b.heard.slice(1)).toEqual(['addons changed', 'addons changed', 'addons changed']);
+        // Changed in another tab.
+        hub.addonsChanged();
+        expect(b.heard.at(-1)).toBe('addons changed');
+        expect(ask('kinds')).toEqual(['kind {"id":"audio.out","dir":null,"in":[],"out":[],"shipped":true,"addon":"core"}', 'kind {"id":"x.y","dir":null,"in":[],"out":[],"shipped":true}', 'ok']);
     });
 
     it('refuses what it does not do, with a reason, and asks the engine nothing', () => {

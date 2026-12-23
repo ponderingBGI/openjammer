@@ -679,7 +679,9 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `ungroup <node>` | the node of a kind made of a patch becomes the nodes inside it, as one edit, answered like `group` |
 | `inside <kind>`, `inside <kind> layout` | the patch a kind is made of as `is <op>` lines, or its layout inside as `at <op>` lines |
 | `inside <kind> <op>`, `inside <kind> layout <op>`, `inside <kind> in\|out <port line>`, `inside <kind> remove in\|out <name>` | the kind of the project changed: its patch, its layout inside, or a port added, put in place of the one of its name, or taken away. Answered with `undo inside <kind> ...` lines, then `ok`; refused when the patch inside or the patch that runs would not compile |
-| `kinds` | one `kind <json>` line per kind; a port of a kind made of a patch has `"inside"`, where it leads; a plugin kind's has `"plugin":{"format","id","name","vendor","instrument","installed","features"}`, its format `clap`, `vst3` or `au`, and its features in CLAP's words (`audio-effect`, `reverb`, `synthesizer`, ...; a VST3's categories and an AU's type are put in them) for a browser to sort it by; a kind shipped with Openjammer has `"shipped":true`, and one the patch pins has `"pinned":true`; a written kind has `"written":true`, `"allowed"` (whether this version may run here), `"texts"` (the SHA-256 of its `kind.oj`, a NUL and its `kind.sig` as the engine last read them, so that whoever wrote them can tell that version from another) and, while that version does not build, `"problem"` with the compiler's sentence (`kind.sig line 2, column 37: there is no 'lfoo': ...`), also for a client that came after the `problem` line was said |
+| `kinds` | one `kind <json>` line per kind; a port of a kind made of a patch has `"inside"`, where it leads; a plugin kind's has `"plugin":{"format","id","name","vendor","instrument","installed","features"}`, its format `clap`, `vst3` or `au`, and its features in CLAP's words (`audio-effect`, `reverb`, `synthesizer`, ...; a VST3's categories and an AU's type are put in them) for a browser to sort it by; a kind shipped with Openjammer has `"shipped":true`, and one the patch pins has `"pinned":true`; one that belongs to an [add-on](#add-ons) has `"addon":"<id>"`; a written kind has `"written":true`, `"allowed"` (whether this version may run here), `"texts"` (the SHA-256 of its `kind.oj`, a NUL and its `kind.sig` as the engine last read them, so that whoever wrote them can tell that version from another) and, while that version does not build, `"problem"` with the compiler's sentence (`kind.sig line 2, column 37: there is no 'lfoo': ...`), also for a client that came after the `problem` line was said |
+| `addons` | `addon {"id","title","says","on","start","stays","desktop","kinds","plugins","surface","opens","needs"}` for each add-on, `core` first and then by title, then `always yes\|no` (see [Add-ons](#add-ons)). `desktop` says it cannot work in a page; `opens` lists `{"ending","into","like"}`; `needs` is what its kinds need |
+| `addon add <id>`, `addon remove <id>`, `addon always on\|off` | `ok`, and every client hears `addons changed`, also when a terminal changed them; when it is so already, `ok` alone. Refused for an id there is not, for removing `core`, and in the locked trust mode. Not an edit: not in the patch, not stamped, no undo |
 | `check` | `ok` when the patch file and the kinds on disk are what runs |
 | `layout`, `layout <op>` | the layout file as `at <op>` lines; or an op on it, answered like an op |
 | `sync` | every edit so far as a `stamped <line>`, and a `missing` line for each blob whose bytes are not here, then `ok`; from then on this client also hears `stamped <line>` for each edit made here |
@@ -708,7 +710,7 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | `expose <node> <name or index>`, `hide <node> <port>` | `ok`: the parameter becomes a port of the plugin kind in this patch, or goes back to `more`; everyone hears `exposed <node>.<port>` or `hidden <node>.<port>` |
 | `learn <node>` | `learning <node>`: the next control touched in the node's editor that has no port gets one; everyone hears `learned <node>.<port>` |
 | `unlearn <node>` | `learning <node> off`: the node stops waiting, and the next control touched with no port goes into `more` again; everyone hears `unlearned <node>`. `learning <node> already off` when it was not waiting (nobody hears anything) |
-| `scan`, `scan retry <file>`, `scan retry all` | `scanning`: the plugins on this computer are looked for as `oj plugins scan` does, on a thread of the service. When it is done everyone hears `left-out "<file>" "<why>"` for each file left out, then `scanned kinds=<n> probed=<n> known=<n> left-out=<n>` (or `scanned failed "<why>"`), and the patch runs on the kinds found. With `retry`, the file named (its path as `left-out` said it, the rest of the line) or every file left out is probed again though it did not change. Refused while a scan runs |
+| `scan`, `scan retry <file>`, `scan retry all` | `scanning`: the plugins on this computer of the formats whose add-on is on are looked for as `oj plugins scan` does, on a thread of the service (refused when none is on). When it is done everyone hears `left-out "<file>" "<why>"` for each file left out, then `scanned kinds=<n> probed=<n> known=<n> left-out=<n>` (or `scanned failed "<why>"`), and the patch runs on the kinds found. With `retry`, the file named (its path as `left-out` said it, the rest of the line) or every file left out is probed again though it did not change. Refused while a scan runs |
 | `restart <node>` | `ok`: the node's plugin host is started anew, and its nodes are given their state and values again |
 | `save <node>` | the plugin's state now is kept as a blob beside the patch and `state` is set to it: answered like the op `set <node>.state blob:...` |
 | `fetch <hash>` | the bytes of a blob the patch names, or of a file this engine rendered, as `blob <hash> <size> <offset> <base64>` lines of at most 384 KiB of bytes each; `refused` when they are not here, or for a file larger than 256 MiB, which is copied from where it lies. The bytes are read, checked against their hash and written out on a thread of their own, so the engine plays on while a large file is fetched: the answer comes when it is made, after the answers to what the client asked before it, and what is said to the client meanwhile comes after it (refused, as a `devices` listing is, once 1024 lines wait behind it or when the service stops). Fetches are read in the order they are asked for, as many at once as fit in 256 MiB of bytes with the answers waiting to be said, and one at a time past that: the others wait their turn and are not refused (65,536 at most for one client). A fetch whose client left is not read. Lines said to every client before the engine heard the request may come first: a client reads the answer by its `blob` word |
@@ -875,6 +877,28 @@ A person plays a served patch from a MIDI controller, from the keys of the compu
 - Measured on the null device with `--latency 40`: twelve notes sent over two seconds were each heard 40.6 ms after they were sent, all within 0.06 ms of each other (`oj/tests/notes.rs` measures it). The 0.6 ms is the time a line takes to reach the engine. A sound card adds its own output latency, which is not measured yet.
 
 **MIDI devices are a build option.** They come through `midir` behind the `midir` feature, which is off by default because on Linux it needs the ALSA headers, as sound cards do: `cargo build --release --features midir`. Without it `oj devices` says so and a `midi.in` takes notes from clients only. The engine starts looking for inputs when the patch first has a `midi.in` node, or when a client asks `notes` before that: then it only lists them, and opens none until a `midi.in` wants them. It looks twice a second: a controller plugged in later is opened, one pulled out is let go and the patch plays on. A computer with no MIDI system is looked at every ten seconds and said so once.
+
+## Add-ons
+
+Openjammer starts with little: keys, one voice, the sound in and out, a mixer and the timeline. The rest are add-ons a person adds and takes away. Each is one file, `addons/<id>/addon.oj`:
+
+```
+addon soundfonts
+title SoundFonts
+says  Play SoundFont instruments
+kind  audio.soundfont
+opens .sf2 audio.soundfont.font
+```
+
+`addon` comes first and is the folder's name; `title` and `says` are required. `kind <id>` names a kind it brings, `plugins clap|vst3|au` a plugin format, `surface <name>` a part of the app that is no node. `opens <ending> <kind>.<input> [like=<word>]` makes a dropped file a node with its bytes in that input (`like=` when the ending is not enough, `plugin` in place of the input for a plugin file). `start` is on from the first run, `stays` always on. `only desktop` is for one that does not work in a page; one with a plugin format or a worker kind is so by itself. Every shipped kind is in exactly one add-on, and a test says so when a new one is not.
+
+```bash
+oj addons [--json]            # each add-on, and whether it is on
+oj addon add soundfonts       # or remove
+oj addon always on            # add what a dropped file needs without asking
+```
+
+A patch runs with whatever it uses, whether its add-on is on or not. In the engine, being off changes one thing: a served patch's `scan` looks only for the plugin formats that are on (`oj plugins scan` looks for all). What is on is this computer's, never the patch's: `add <id>`, `remove <id>` and `always` lines in `OJ_ADDONS`, or `~/.config/openjammer/addons`. The locked trust mode changes none.
 
 ## Plugins
 
@@ -1124,7 +1148,7 @@ say("layout tidy");                  // a place for every node
 | `load`, with a patch after the first line | the patch is this one |
 | an op | `undo <op>` lines, and with a peer name a `stamped <line>` (`layout stamped <line>` for an op of the layout, as `oj serve` says it) |
 | `patch`, `check` | the patch as `is <op>` lines; `ok` when it compiles |
-| `kinds` | a `kind <json>` line for each kind known, as `oj serve` says them, without where it lies or whether it was shipped, nor what `oj serve` says of a written kind (`"written"`, `"allowed"`, `"texts"`, `"problem"`): a page runs only the modules built for it |
+| `kinds` | a `kind <json>` line for each kind known, as `oj serve` says them, without where it lies, whether it was shipped or its add-on, nor what `oj serve` says of a written kind (`"written"`, `"allowed"`, `"texts"`, `"problem"`): a page runs only the modules built for it |
 | `peer <name>` | ops are stamped from now on, and what is loaded is stamped now |
 | `merge`, with stamped ops after the first line (each may start with `stamped ` or `layout stamped `) | `op <op>` for each change, and `problem <reason>` lines if the patch does not compile now |
 | `log` | every stamped op as a `stamped <line>` |
@@ -1322,6 +1346,7 @@ oj prebuilt check prebuilt    # which shipped kinds the folder lacks or holds st
 | `oj/` | the `oj` command: kind discovery and build, the WebAssembly sandbox, the service, its socket and its WebSocket door, live sound, notes played live and MIDI devices, the merge log, the layout file, stored bytes, pins and the trust mode, WAV, FLAC and PNG output, and renders a served patch asks for |
 | `oj/host/` | the manifests and READMEs of host kinds that have them (`keys.in`, `midi.in`), and the README of `ctl.transport` |
 | `kinds/` | the shipped kinds |
+| `addons/` | the add-ons they belong to (see [Add-ons](#add-ons)) |
 | `examples/` | patches that the tests render |
 | `oj-transport/` | the transport, `ctl.transport`: tempo maps and the playhead, run by `oj` and by `oj-web`. Its manifest is `oj-transport/kind.oj` |
 | `oj-group/` | groups: nodes made a kind made of a patch, taken apart, and changed inside, used by `oj` and by `oj-web` |

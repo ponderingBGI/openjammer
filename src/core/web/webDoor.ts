@@ -51,7 +51,7 @@ export interface Door {
     leave(): void;
 }
 
-import { splitSongOps } from '../protocol';
+import { splitSongOps, type Addon } from '../protocol';
 import { insidesText, stampsOf, type Stamped } from './webLog';
 import { base64, shrinkPicture } from './webPixels';
 import type { BlobAnswer, BlobContext } from './webBlobs';
@@ -96,6 +96,18 @@ export interface HubOptions {
     lacking?: (hashes: string[]) => void;
     /** The song plays sounds the engine has not been given decoded: they are decoded off the audio thread. */
     sounds?: (hashes: string[]) => void;
+    /** The add-ons a page has, and where the person's choice of them is kept, as text (see {@link chosen}). */
+    addons?: { all: Addon[]; get(): string; set(text: string): void };
+}
+
+/** What the person chose of the add-ons, as `oj` keeps it in a file: `add <id>`, `remove <id>` and `always` lines. */
+function chosen(text: string) {
+    const lines = text.split('\n').filter(Boolean);
+    return {
+        lines,
+        always: lines.includes('always'),
+        on: (addon: Addon) => addon.stays || lines.includes(`add ${addon.id}`) || (addon.start && !lines.includes(`remove ${addon.id}`)),
+    };
 }
 
 /** The requests about blobs, answered aside: `song sound` reads bytes the project holds. */
@@ -412,6 +424,11 @@ export class WebHub {
             case 'group':
             case 'ungroup':
                 return this.regroup(line);
+            case 'addons':
+                if (words.length === 1) return this.addons();
+                break;
+            case 'addon':
+                return this.changeAddon(words[1], words.slice(2));
             case 'watch':
                 if (words.length === 2) return this.watch(client, words[1]!);
                 break;
@@ -636,13 +653,58 @@ export class WebHub {
         this.options.edited?.();
     }
 
-    /** The kinds as a served engine says them. Every kind in a page came with it, so each is shipped, but the project's own (its groups). */
+    /** `addons`: each add-on with whether it is on in this browser. */
+    private addons(): string {
+        const kept = this.options.addons;
+        const { on, always } = chosen(kept?.get() ?? '');
+        const lines = (kept?.all ?? []).map((addon) => `addon ${JSON.stringify({ ...addon, on: on(addon) })}`);
+        return [...lines, `always ${always ? 'yes' : 'no'}`, 'ok'].join('\n');
+    }
+
+    /** `addon add|remove <id>`, `addon always on|off`: kept in this browser, and told to every client when it changed. */
+    private changeAddon(verb: string | undefined, rest: string[]): string {
+        const kept = this.options.addons;
+        const what = rest.length === 1 ? rest[0]! : '';
+        const always = verb === 'always' && (what === 'on' || what === 'off');
+        if (!kept || !what || !(always || verb === 'add' || verb === 'remove')) {
+            return refusal('expected: addon add <id>, addon remove <id> or addon always on|off');
+        }
+        const now = chosen(kept.get());
+        let lines: string[];
+        if (always) {
+            if (now.always === (what === 'on')) return 'ok';
+            lines = now.lines.filter((l) => l !== 'always').concat(what === 'on' ? 'always' : []);
+        } else {
+            const addon = kept.all.find((a) => a.id === what);
+            if (!addon) return refusal(`there is no add-on '${what}'`);
+            if (verb === 'remove' && addon.stays) return refusal(`'${what}' cannot be removed: the app needs it`);
+            if (now.on(addon) === (verb === 'add')) return 'ok';
+            if (verb === 'add' && addon.desktop) return refusal('this add-on needs the desktop app');
+            lines = now.lines.filter((l) => l !== `add ${what}` && l !== `remove ${what}`).concat(`${verb} ${what}`);
+        }
+        kept.set(lines.map((l) => `${l}\n`).join(''));
+        this.addonsChanged();
+        return 'ok';
+    }
+
+    /** The person's add-ons changed, here or in another tab. */
+    addonsChanged(): void {
+        this.tellAll('addons changed');
+    }
+
+    /** The kinds as a served engine says them. Every kind in a page came with it, so each is shipped, but the project's own (its groups), which get neither word. */
     private kinds(): string {
         const { lines, ok } = body(this.engine.say('kinds'));
         if (!ok) return [...lines, 'refused'].join('\n');
         const own = this.ownKinds();
-        const shipped = (l: string) => l.startsWith('kind {') && l.endsWith('}') && !own.has(/"id":"([^"]*)"/.exec(l)?.[1] ?? '');
-        return [...lines.map((l) => (shipped(l) ? `${l.slice(0, -1)},"shipped":true}` : l)), 'ok'].join('\n');
+        const said = lines.map((line) => {
+            if (!line.startsWith('kind {') || !line.endsWith('}')) return line;
+            const id = /^kind \{"id":"([^"]*)"/.exec(line)?.[1] ?? '';
+            if (own.has(id)) return line;
+            const addon = this.options.addons?.all.find((a) => a.kinds.includes(id));
+            return `${line.slice(0, -1)},"shipped":true${addon ? `,"addon":${JSON.stringify(addon.id)}` : ''}}`;
+        });
+        return [...said, 'ok'].join('\n');
     }
 
     /**

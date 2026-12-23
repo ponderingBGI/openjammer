@@ -30,10 +30,14 @@ function folder(files: Record<string, string>): Fetcher & { asked: string[] } {
     };
 }
 
+const SYNTHS = { id: 'synths', title: 'Synths', says: 'Make sound', on: false, start: false, stays: false, desktop: false, kinds: ['audio.saw'], plugins: [], surface: null, opens: [{ ending: '.x', into: 'audio.saw.x', like: null }], needs: [] };
+const ADDONS = JSON.stringify([SYNTHS]);
+
 function index(over: Record<string, unknown> = {}) {
     return JSON.stringify({
         version: 1,
         engine: { file: 'oj_web.wasm', sha256: hash('engine') },
+        addons: { file: 'addons.json', sha256: hash(ADDONS) },
         kinds: [{ id: 'audio.saw', manifest: { file: 'kinds/audio.saw.oj', sha256: hash('kind audio.saw') }, module: { file: 'kinds/audio.saw.wasm', sha256: hash('saw') } }],
         examples: [{ name: 'wobble', patch: { file: 'examples/wobble.oj', sha256: hash('node out audio.out') } }],
         ...over,
@@ -41,6 +45,7 @@ function index(over: Record<string, unknown> = {}) {
 }
 
 const FILES = {
+    'addons.json': ADDONS,
     'oj_web.wasm': 'engine',
     'kinds/audio.saw.oj': 'kind audio.saw',
     'kinds/audio.saw.wasm': 'saw',
@@ -73,12 +78,23 @@ describe('the engine’s files', () => {
         const bundle = await loadBundle('base/', 'wobble', fetcher);
         expect(bundle.patch).toBe('node out audio.out');
         expect(bundle.kinds.map((k) => [k.id, k.manifest])).toEqual([['audio.saw', 'kind audio.saw']]);
+        expect(bundle.addons).toEqual([SYNTHS]);
         expect(fetcher.asked.every((url) => url.startsWith('base/'))).toBe(true);
     });
 
     it('refuses a file whose bytes are not the ones listed', async () => {
         const fetcher = folder({ ...FILES, 'kinds/audio.saw.wasm': 'something else', 'index.json': index() });
         await expect(loadBundle('base/', 'wobble', fetcher)).rejects.toThrow(/kinds\/audio\.saw\.wasm is not the file/);
+    });
+
+    it('refuses add-ons that are not listed, not the ones listed, or not of the shape', async () => {
+        expect(() => readIndex(index({ addons: undefined }))).toThrow(/not one of its files: addons/);
+        expect(() => readIndex(index({ addons: { file: 'oj_web.wasm', sha256: hash('engine') } }))).toThrow(/another file as the add-ons/);
+        await expect(loadBundle('base/', 'wobble', folder({ ...FILES, 'addons.json': '[]', 'index.json': index() }))).rejects.toThrow(/addons\.json is not the file/);
+        for (const bad of ['{}', JSON.stringify([{ ...SYNTHS, on: 'yes' }]), JSON.stringify([{ ...SYNTHS, opens: [{ ending: '.x' }] }])]) {
+            const files = { ...FILES, 'addons.json': bad, 'index.json': index({ addons: { file: 'addons.json', sha256: hash(bad) } }) };
+            await expect(loadBundle('base/', 'wobble', folder(files))).rejects.toThrow(/does not list add-ons/);
+        }
     });
 
     it('refuses an index that would fetch from anywhere but its own folder', () => {

@@ -52,6 +52,13 @@ oj: run Openjammer patches
   oj fmt <patch>                       rewrite a patch as its shortest op list
   oj kinds [<patch>] [--json]          list every kind with its ports and ranges;
                                          naming a patch adds the kinds beside it
+  oj addons [--json]                   list the add-ons, which are on, and whether
+                                         the app adds the one a file needs without
+                                         asking (always)
+  oj addon add|remove <id>             add an add-on to the app, or take it away:
+                                         an app that runs shows it at once; a patch
+                                         plays the same either way
+  oj addon always on|off               add what a file needs without asking, or ask
   oj pin <patch>                       pin the kinds a patch uses to what they are
                                          now, in <patch>.pins; a pinned kind that
                                          changes does not run until pinned again
@@ -117,7 +124,8 @@ oj: run Openjammer patches
   oj tell <patch> <line ...>           say one line to the engine serving a patch:
                                          an op, note <node> on <key>, watch <node.port>,
                                          pixels <node.port>, patch, kinds, check, missing,
-                                         audio, devices, audio device|input|rate|latency
+                                         addons, addon add|remove <id>, audio,
+                                         devices, audio device|input|rate|latency
                                          <value> or stop; --listen N keeps printing
                                          what it says for N seconds
   oj link <patch> <other patch>        pass the edits of two served patches to
@@ -396,6 +404,10 @@ fn main() -> ExitCode {
         ["fmt", patch] => fmt(Path::new(patch), &args),
         ["kinds"] => list_kinds(None, &args),
         ["kinds", patch] => list_kinds(Some(Path::new(patch)), &args),
+        ["addons"] => list_addons(&args),
+        ["addon", ask @ ..] => oj::addons::change(ask)
+            .map(|_| println!("ok"))
+            .map_err(|e| vec![e]),
         ["pin", patch] => pin(Path::new(patch), &args),
         ["freeze", patch] => freeze(Path::new(patch), &args),
         ["thaw", patch] => thaw(Path::new(patch)),
@@ -1011,6 +1023,22 @@ fn list_kinds(patch: Option<&Path>, args: &Args) -> Outcome {
     } else {
         Err(library.problems)
     }
+}
+
+/// List the add-ons, with which are on.
+fn list_addons(args: &Args) -> Outcome {
+    let state = oj::addons::state().map_err(|e| vec![e])?;
+    if args.json {
+        let all = state.json().map_err(|e| vec![e])?;
+        println!("[\n  {}\n]", all.join(",\n  "));
+        return Ok(());
+    }
+    for addon in oj::addons::shipped().map_err(|e| vec![e])? {
+        let on = if state.on(addon) { "on" } else { "off" };
+        println!("{:<12} {on:<3}  {}: {}", addon.id, addon.title, addon.says);
+    }
+    println!("always {}", if state.always { "yes" } else { "no" });
+    Ok(())
 }
 
 /// Find the plugins on this computer and make kinds of them.

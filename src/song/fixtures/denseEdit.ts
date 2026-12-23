@@ -60,5 +60,3 @@ export function buildDenseEdit(seed = DENSE_EDIT_SEED): Arrangement {
         }, tracks,
     };
 }
-
-export default buildDenseEdit;

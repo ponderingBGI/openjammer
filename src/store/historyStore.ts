@@ -129,7 +129,6 @@ interface HistoryState {
     markClean: () => void;
     canUndo: () => boolean;
     canRedo: () => boolean;
-    isDirty: () => boolean;
 }
 
 const mergeScope = (a: HistoryScope, b: HistoryScope): HistoryScope => a === b ? a : 'mixed';
@@ -196,5 +195,4 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
     markClean: () => set({ cleanCursor: get().cursor }),
     canUndo: () => get().cursor > 0,
     canRedo: () => get().cursor < get().entries.length,
-    isDirty: () => get().cursor !== get().cleanCursor,
 }));

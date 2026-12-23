@@ -1,0 +1,17 @@
+addon pictures
+title Pictures
+says  Show, crop and blend pictures
+kind  picture.file
+kind  picture.out
+kind  picture.crop
+kind  picture.resize
+kind  picture.mask
+kind  picture.blend
+kind  picture.fill
+kind  picture.plasma
+kind  picture.average
+kind  picture.sheet
+kind  picture.same
+opens .png picture.file.file
+opens .jpg picture.file.file
+opens .jpeg picture.file.file

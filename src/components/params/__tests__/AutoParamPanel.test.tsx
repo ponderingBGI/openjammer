@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { AutoParamPanel } from '../AutoParamPanel';
 import { getHintState, resetHints } from '@openjammer/oj-ui';
-import { formatParam, formatParamValue, isWholeParam, seededParamIds, togglePinnedParam } from '../paramModel';
+import { formatParam, isWholeParam, seededParamIds, togglePinnedParam } from '../paramModel';
 import { kindParams } from '../../../core/projection';
 import type { Kind } from '../../../core/protocol';
 import shipped from '../../../core/__tests__/fixtures/kinds.json';
@@ -53,11 +53,6 @@ describe('AutoParamPanel', () => {
         expect(togglePinnedParam([1, 2], 2)).toEqual([1]);
         expect(togglePinnedParam([1, 2, 3, 4, 5, 6, 7, 8], 9)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
         expect(seededParamIds([], [2, 3, 2, 4, 5])).toEqual([2, 3, 4, 5]);
-    });
-
-    it('shows plugin value text verbatim and invents no unit on fallback', () => {
-        expect(formatParamValue(1240, '1.24 kHz')).toBe('1.24 kHz');
-        expect(formatParamValue(1240)).toBe('1240.00');
     });
 
     it('shows a whole-number input as a whole number, with its unit, and keeps decimals for the rest', () => {

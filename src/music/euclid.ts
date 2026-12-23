@@ -25,13 +25,6 @@ export function euclid(pulses: number, steps: number, rotation = 0): boolean[] {
     return out.slice(r).concat(out.slice(0, r));
 }
 
-/** Indices (0-based step positions) of the hits in a Euclidean pattern. */
-export function euclidHits(pulses: number, steps: number, rotation = 0): number[] {
-    return euclid(pulses, steps, rotation)
-        .map((hit, i) => (hit ? i : -1))
-        .filter((i) => i >= 0);
-}
-
 export type ArpStyle = 'up' | 'down' | 'updown' | 'downup';
 
 /** Arpeggiate a chord into a pitch sequence of `length` notes in the given style. */

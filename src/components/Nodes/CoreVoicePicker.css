@@ -110,8 +110,7 @@
     color: var(--text-secondary);
 }
 
-.core-voice-picker__empty,
-.core-voice-picker__foot {
+.core-voice-picker__empty {
     margin: 0;
     font-family: var(--font-sans);
     font-size: var(--text-sm);

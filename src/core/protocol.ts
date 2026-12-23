@@ -111,6 +111,8 @@ export interface Kind {
     shipped?: boolean;
     /** Named in the pins beside the patch the engine serves. */
     pinned?: boolean;
+    /** The add-on it belongs to; a kind of the project's own, or a written one, has none. */
+    addon?: string;
     /** Of a kind with a `workflows/` folder: each workflow by its name, with the `$` names it says, sorted. */
     workflows?: Record<string, string[]>;
 }
@@ -127,6 +129,29 @@ export interface KindPlugin {
     installed: boolean;
     /** What the plugin says it is, in CLAP's words (`audio-effect`, `reverb`, `synthesizer`), a VST3's categories and an AU's type put in them too. An older engine says none. */
     features?: string[];
+}
+
+/** An add-on, as one `addon <json>` line describes it (`core/README.md`, "Add-ons"). */
+export interface Addon {
+    id: string;
+    title: string;
+    says: string;
+    on: boolean;
+    /** On from the first run. */
+    start: boolean;
+    /** Always on: it cannot be removed. */
+    stays: boolean;
+    /** It needs the desktop app: a page cannot add it. */
+    desktop: boolean;
+    kinds: string[];
+    /** The plugin formats it brings (`clap`, `vst3`, `au`). */
+    plugins: string[];
+    /** The part of the app it brings that is no node (`timeline`). */
+    surface: string | null;
+    /** The files it opens: `into` is the `<kind>.<input>` that takes the bytes, or `plugin`; `like` what the file must also look like inside. */
+    opens: Array<{ ending: string; into: string; like: string | null }>;
+    /** What its kinds ask to reach outside themselves, as `needs` of a {@link Kind}. */
+    needs: string[];
 }
 
 /** A line the engine said, split at its first space. */
@@ -457,6 +482,32 @@ export function parseKind(json: string): Kind | null {
         const kind = JSON.parse(json) as Kind;
         if (typeof kind?.id !== 'string' || !Array.isArray(kind.in) || !Array.isArray(kind.out)) return null;
         return kind;
+    } catch {
+        return null;
+    }
+}
+
+/** Whether a value read from JSON is an add-on, whole. */
+export function isAddon(value: unknown): value is Addon {
+    const a = value as Partial<Addon> | null;
+    const words = (list: unknown) => Array.isArray(list) && list.every((word) => typeof word === 'string');
+    return (
+        typeof a === 'object' &&
+        a !== null &&
+        [a.id, a.title, a.says].every((text) => typeof text === 'string') &&
+        [a.on, a.start, a.stays, a.desktop].every((flag) => typeof flag === 'boolean') &&
+        [a.kinds, a.plugins, a.needs].every(words) &&
+        (a.surface === null || typeof a.surface === 'string') &&
+        Array.isArray(a.opens) &&
+        a.opens.every((o) => typeof o?.ending === 'string' && typeof o.into === 'string' && (o.like === null || typeof o.like === 'string'))
+    );
+}
+
+/** Read an `addon <json>` answer line. A line that is not an add-on gives `null`. */
+export function parseAddon(json: string): Addon | null {
+    try {
+        const addon: unknown = JSON.parse(json);
+        return isAddon(addon) ? addon : null;
     } catch {
         return null;
     }

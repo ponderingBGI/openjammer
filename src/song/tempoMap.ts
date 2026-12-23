@@ -95,11 +95,6 @@ export function normalizeTempoMap(map: TempoMap): TempoMap {
     return { ppq: map.ppq, sample_rate: map.sample_rate, tempos, meters };
 }
 
-/** JSON bytes matching ojproto's serde wire shape. */
-export function serializeTempoMap(map: TempoMap): Uint8Array {
-    return new TextEncoder().encode(JSON.stringify(normalizeTempoMap(map)));
-}
-
 /** Convert a musical tick through a complete tempo map. */
 export function tickToSeconds(map: TempoMap, tick: number): number {
     const index = segmentAt(map.tempos, tick, (point) => point.tick);

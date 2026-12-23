@@ -14,8 +14,6 @@ import {
     unregisterDynamicPlugin,
     getDynamicPlugin,
     hasDynamicPlugin,
-    listDynamicPlugins,
-    subscribe,
     shortHash,
     dspPluginIdFor,
     makeDspNodeDefinition,
@@ -70,30 +68,6 @@ describe('dynamicRegistry', () => {
         registerDynamicPlugin('ai.dsp.abc', fakeDef('Old'));
         registerDynamicPlugin('ai.dsp.abc', fakeDef('New'));
         expect(getDynamicPlugin('ai.dsp.abc')?.name).toBe('New');
-        expect(listDynamicPlugins()).toHaveLength(1);
-    });
-
-    it('lists all registered plugins in registration order', () => {
-        registerDynamicPlugin('ai.dsp.1', fakeDef('One'));
-        registerDynamicPlugin('ai.dsp.2', fakeDef('Two'));
-        const list = listDynamicPlugins();
-        expect(list.map((e) => e.id)).toEqual(['ai.dsp.1', 'ai.dsp.2']);
-        expect(list.map((e) => e.def.name)).toEqual(['One', 'Two']);
-    });
-
-    it('notifies subscribers on register and unregister; unsubscribe stops it', () => {
-        let count = 0;
-        const unsub = subscribe(() => {
-            count += 1;
-        });
-
-        registerDynamicPlugin('ai.dsp.a', fakeDef('A')); // +1
-        unregisterDynamicPlugin('ai.dsp.a'); // +1
-        expect(count).toBe(2);
-
-        unsub();
-        registerDynamicPlugin('ai.dsp.b', fakeDef('B')); // no notification
-        expect(count).toBe(2);
     });
 
     describe('shortHash determinism', () => {

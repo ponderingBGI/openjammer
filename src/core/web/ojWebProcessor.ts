@@ -12,7 +12,8 @@
  * worklet when the page is cross-origin isolated, without a word.
  *
  * Messages on the node's port, from the main thread:
- *   { type: 'boot', engine, kinds, start, peer, readOnly, word, latencyMs }
+ *   { type: 'boot', engine, addons, chosen, kinds, start, peer, readOnly, word, latencyMs }
+ *   { type: 'addons', chosen }    another tab changed which add-ons are on
  *   { type: 'connect', port }    a client's port; its lines go through a door
  *   { type: 'sound', running, latencyMs }
  *   { type: 'snapshot', ask, render? }    the patch, layout, song and own kinds now, for a version, or for a render (kept by no version)
@@ -32,9 +33,11 @@
  *   { type: 'snapshot', ask, why }    `snapshot` asked of an engine that is not up or stopped
  *   { type: 'aside', ask, line, context }    a request about blobs, for the main thread to answer
  *   { type: 'lacking', hashes }    the patch names blobs the engine lacks; `booted` says them too
+ *   { type: 'addons', chosen }    which add-ons are on now, to keep in this browser
  *   { type: 'sounds', hashes }    the song plays sounds to decode; `booted` says them too
  */
 
+import type { Addon } from '../protocol';
 import { bootProject, type ProjectStart } from './webBoot';
 import { WebHub, lackingOf, servePort, snapshotOf, soundsOf } from './webDoor';
 import type { BlobAnswer } from './webBlobs';
@@ -54,6 +57,8 @@ const scope = globalThis as unknown as WorkletScope;
 interface Boot {
     type: 'boot';
     engine: ArrayBuffer;
+    addons: Addon[];
+    chosen: string;
     kinds: WebKind[];
     start: ProjectStart;
     peer: string;
@@ -65,6 +70,7 @@ interface Boot {
 type Message =
     | Boot
     | { type: 'connect'; port: MessagePort }
+    | { type: 'addons'; chosen: string }
     | { type: 'sound'; running: boolean; latencyMs: number }
     | { type: 'snapshot'; ask: number; render?: boolean }
     | { type: 'restore'; ask: number; patch: string; layout: string; song?: string; own?: string }
@@ -86,6 +92,8 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
     private played = 0;
     private running = false;
     private latencyMs = 0;
+    /** Which add-ons are on, as the browser keeps it. */
+    private chosen = '';
     /** Requests about blobs sent to the main thread, waiting for their answer. */
     private asked = new Map<number, (answer: BlobAnswer) => void>();
     private asks = 0;
@@ -119,6 +127,10 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
     private message(data: Message): void {
         if (data.type === 'boot') this.boot(data);
         else if (data.type === 'connect') this.connect(data.port);
+        else if (data.type === 'addons') {
+            this.chosen = data.chosen;
+            this.hub?.addonsChanged();
+        }
         else if (data.type === 'sound') {
             const changed = this.running !== data.running;
             this.running = data.running;
@@ -158,6 +170,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             let before = -Infinity;
             this.engine = engine;
             this.latencyMs = boot.latencyMs;
+            this.chosen = boot.chosen;
             this.hub = new WebHub(
                 engine,
                 boot.word,
@@ -175,6 +188,14 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                             this.asked.set(ask, resolve);
                             this.port.postMessage({ type: 'aside', ask, line, context });
                         }),
+                    addons: {
+                        all: boot.addons,
+                        get: () => this.chosen,
+                        set: (chosen) => {
+                            this.chosen = chosen;
+                            this.port.postMessage({ type: 'addons', chosen });
+                        },
+                    },
                     lacking: (hashes) => this.port.postMessage({ type: 'lacking', hashes }),
                     sounds: (hashes) => this.port.postMessage({ type: 'sounds', hashes }),
                     before: () => {

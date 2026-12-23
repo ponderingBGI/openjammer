@@ -6,7 +6,7 @@
  * - Fallback to <input webkitdirectory> for Firefox/Safari
  */
 
-import { get, set, del, keys } from 'idb-keyval';
+import { get, set, del } from 'idb-keyval';
 
 // ============================================================================
 // Type Declarations for File System Access API
@@ -44,12 +44,6 @@ export interface FileEntry {
   handle: FileSystemFileHandle;
 }
 
-export interface DirectoryEntry {
-  name: string;
-  relativePath: string;
-  handle: FileSystemDirectoryHandle;
-}
-
 export interface WalkOptions {
   /** File extensions to include (with dot, e.g., '.wav') */
   extensions?: string[];
@@ -72,20 +66,6 @@ export interface WalkOptions {
  */
 export function isFileSystemAccessSupported(): boolean {
   return 'showDirectoryPicker' in window;
-}
-
-/**
- * Check if persistent permissions are likely supported (Chrome 122+)
- */
-export function isPersistentPermissionsSupported(): boolean {
-  // Heuristic: Chrome 122+ has persistent permissions
-  const ua = navigator.userAgent;
-  const chromeMatch = ua.match(/Chrome\/(\d+)/);
-  if (chromeMatch) {
-    const version = parseInt(chromeMatch[1], 10);
-    return version >= 122;
-  }
-  return false;
 }
 
 // ============================================================================
@@ -127,18 +107,6 @@ export async function restoreHandle(
 export async function removeHandle(name: string): Promise<void> {
   const key = HANDLE_STORE_PREFIX + name;
   await del(key);
-}
-
-/**
- * List all stored handle names
- */
-export async function listStoredHandles(): Promise<string[]> {
-  const allKeys = await keys();
-  return allKeys
-    .filter((k): k is string =>
-      typeof k === 'string' && k.startsWith(HANDLE_STORE_PREFIX)
-    )
-    .map(k => k.slice(HANDLE_STORE_PREFIX.length));
 }
 
 // ============================================================================
@@ -202,88 +170,6 @@ export async function selectLibraryFolder(): Promise<FileSystemDirectoryHandle> 
   return handle;
 }
 
-/**
- * Fully decode a URL-encoded string (handles double/triple encoding)
- */
-function fullyDecodeURIComponent(str: string): string {
-  let decoded = str;
-  let prev = '';
-  // Keep decoding until no change (handles %252e → %2e → .)
-  const maxIterations = 10; // Prevent infinite loop on malformed input
-  let iterations = 0;
-  while (decoded !== prev && iterations < maxIterations) {
-    prev = decoded;
-    try {
-      decoded = decodeURIComponent(decoded);
-    } catch {
-      // Invalid encoding, stop decoding
-      break;
-    }
-    iterations++;
-  }
-  return decoded;
-}
-
-/**
- * Get a file handle from a directory by path
- */
-export async function getFileByPath(
-  rootHandle: FileSystemDirectoryHandle,
-  relativePath: string
-): Promise<FileSystemFileHandle | null> {
-  // Security: Block absolute paths
-  if (relativePath.startsWith('/') || relativePath.startsWith('\\')) {
-    console.warn('Absolute path blocked:', relativePath);
-    return null;
-  }
-
-  const parts = relativePath.split('/').filter(Boolean);
-  if (parts.length === 0) return null;
-
-  // Security: Block path traversal attempts (including encoded and Windows-style)
-  // Fully decode each part to catch double-encoded attacks (%252e → %2e → .)
-  if (parts.some(part => {
-    const decoded = fullyDecodeURIComponent(part);
-    return (
-      decoded === '..' ||
-      decoded === '.' ||
-      decoded.includes('\0') ||
-      decoded.includes('\\') ||           // Backslash
-      decoded.includes('/') ||            // Forward slash (was encoded)
-      /^[a-zA-Z]:/.test(decoded)          // Windows drive letter
-    );
-  })) {
-    console.warn('Path traversal attempt blocked:', relativePath);
-    return null;
-  }
-
-  try {
-    let currentHandle: FileSystemDirectoryHandle = rootHandle;
-
-    // Navigate to parent directories
-    for (let i = 0; i < parts.length - 1; i++) {
-      currentHandle = await currentHandle.getDirectoryHandle(parts[i]);
-    }
-
-    // Get the file
-    const fileName = parts[parts.length - 1];
-    return await currentHandle.getFileHandle(fileName);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Check if a file exists at the given path
- */
-export async function fileExists(
-  rootHandle: FileSystemDirectoryHandle,
-  relativePath: string
-): Promise<boolean> {
-  const handle = await getFileByPath(rootHandle, relativePath);
-  return handle !== null;
-}
-
 // ============================================================================
 // Directory Walking
 // ============================================================================
@@ -337,22 +223,6 @@ export async function* walkDirectory(
 }
 
 /**
- * Count audio files in a directory (for progress estimation)
- * Note: This iterates the entire tree. For large directories, consider using
- * walkDirectoryWithProgress with estimatedTotal instead.
- */
-export async function countAudioFiles(
-  handle: FileSystemDirectoryHandle,
-  options: WalkOptions = {}
-): Promise<number> {
-  let count = 0;
-  for await (const _ of walkDirectory(handle, options)) {
-    count++;
-  }
-  return count;
-}
-
-/**
  * Walk directory with progress callback (single-pass for efficiency)
  * Use estimatedTotal option for better progress indication without double-traversal.
  * Pass -1 for estimatedTotal to indicate indeterminate progress.
@@ -378,86 +248,4 @@ export async function walkDirectoryWithProgress(
   }
 
   return index;
-}
-
-// ============================================================================
-// Fallback for Firefox/Safari
-// ============================================================================
-
-/**
- * Create a file input for directory selection (fallback)
- */
-export function createDirectoryInput(): HTMLInputElement {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.webkitdirectory = true;
-  input.multiple = true;
-  return input;
-}
-
-/**
- * Get files from a fallback directory input
- */
-export function getFilesFromInput(input: HTMLInputElement): File[] {
-  if (!input.files) return [];
-
-  return Array.from(input.files).filter(file => {
-    const ext = file.name.toLowerCase().slice(file.name.lastIndexOf('.'));
-    return AUDIO_EXTENSIONS.includes(ext);
-  });
-}
-
-/**
- * Get relative path from a fallback file
- */
-export function getRelativePath(file: File): string {
-  // webkitRelativePath includes the root folder name
-  // e.g., "samples/drums/kick.wav"
-  return file.webkitRelativePath || file.name;
-}
-
-// ============================================================================
-// Storage Quota
-// ============================================================================
-
-export interface StorageQuotaInfo {
-  used: number;
-  quota: number;
-  percentUsed: number;
-  fileSystem?: number;
-}
-
-/**
- * Check storage quota usage
- */
-export async function getStorageQuota(): Promise<StorageQuotaInfo | null> {
-  if (!navigator.storage?.estimate) return null;
-
-  const estimate = await navigator.storage.estimate();
-  const used = estimate.usage || 0;
-  const quota = estimate.quota || 0;
-
-  return {
-    used,
-    quota,
-    percentUsed: quota > 0 ? (used / quota) * 100 : 0,
-    fileSystem: (estimate as { usageDetails?: { fileSystem?: number } })
-      .usageDetails?.fileSystem,
-  };
-}
-
-/**
- * Request persistent storage
- */
-export async function requestPersistentStorage(): Promise<boolean> {
-  if (!navigator.storage?.persist) return false;
-  return navigator.storage.persist();
-}
-
-/**
- * Check if storage is persistent
- */
-export async function isStoragePersistent(): Promise<boolean> {
-  if (!navigator.storage?.persisted) return false;
-  return navigator.storage.persisted();
 }

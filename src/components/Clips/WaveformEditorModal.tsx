@@ -716,5 +716,3 @@ export const WaveformEditorModal = memo(function WaveformEditorModal() {
         </Modal>
     );
 });
-
-export default WaveformEditorModal;

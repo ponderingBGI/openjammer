@@ -2,12 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { nodeDefinitions } from '../registry';
-import {
-    allManifests,
-    manifestFor,
-    manifestFromDefinition,
-    type PluginManifest,
-} from '../manifest';
+import { manifestFor, manifestFromDefinition, type PluginManifest } from '../manifest';
 import type { NodeType } from '../types';
 
 // Load the frozen v1 schema from the real file (single source of truth — the
@@ -128,7 +123,7 @@ describe('PluginManifest derivation', () => {
     });
 
     it('covers every nodeDefinition exactly once', () => {
-        const manifests = allManifests();
+        const manifests = Object.values(nodeDefinitions).map((def) => manifestFor(def.type));
         const ids = manifests.map((m) => m.id);
         expect(ids.length).toBe(Object.keys(nodeDefinitions).length);
         expect(new Set(ids).size).toBe(ids.length); // unique
