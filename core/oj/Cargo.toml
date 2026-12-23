@@ -29,7 +29,7 @@ wasmtime = { version = "52", default-features = false, features = ["cranelift", 
 # Writes the modules `oj` compiles itself from a kind's `kind.sig`
 # (`sig.rs`): an encoder only, already in the tree through wasmtime.
 # Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
-wasm-encoder = { version = "0.263", default-features = false, features = ["std"] }
+wasm-encoder = { version = "0.264", default-features = false, features = ["std"] }
 # The ring between the engine thread and the sound card's callback: one
 # writer, one reader, no locks and no allocation once made.
 rtrb = "0.4.1"
@@ -38,8 +38,10 @@ rtrb = "0.4.1"
 miniz_oxide = "0.9"
 # Reads the JPEG files a `picture.file` node or `oj make key=@photo.jpg` is
 # given: baseline, progressive, grey and CMYK. Pure Rust, fuzzed, the
-# decoder the `image` crate uses. MIT OR Apache-2.0 OR Zlib.
-zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
+# decoder the `image` crate uses. MIT OR Apache-2.0 OR Zlib. Held at 0.5.15:
+# 0.5.17 refuses a whole photo that only lacks its end marker, and other
+# programs show those.
+zune-jpeg = { version = "=0.5.15", default-features = false, features = ["std"] }
 # Reads the FLAC files a ComfyUI makes, and holds the encoder of `oj render`
 # to a decoder written by someone else in the tests. Apache-2.0, no
 # dependencies.
@@ -62,7 +64,7 @@ midir = { version = "0.11.2", optional = true }
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process", "fs"] }
 # Ctrl-C and SIGTERM end `oj make` and `oj serve` cleanly, workers first,
 # instead of leaving them running. A safe flag set from the handler.
-signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+signal-hook = { version = "0.4", default-features = false, features = ["iterator"] }
 
 [features]
 default = []
