@@ -225,9 +225,10 @@ export function loadSample(binding: CoreGraphBinding, nodeId: string, file: File
  * engine reads no picture of ({@link asStill}), `raw` keeps the file's
  * bytes as they are (a SoundFont). Then as {@link loadSample}. `still` says
  * whether the load is still wanted: once a later choice for the input has
- * come, the file read meanwhile does not set it.
+ * come, the file read meanwhile does not set it. `more` is set on the node in
+ * the same step (`setInput`).
  */
-export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: string, file: File, report: (load: SampleLoad) => void, as: 'wav' | 'picture' | 'raw', still: () => boolean = () => true): Promise<void> {
+export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: string, file: File, report: (load: SampleLoad) => void, as: 'wav' | 'picture' | 'raw', still: () => boolean = () => true, more?: Readonly<Record<string, string>>): Promise<void> {
     const refuse = (reason: string) => report({ stage: 'refused', name: file.name, reason });
     if (file.size > BLOB_MAX) return refuse(`${file.name} is larger than a blob may be (256 MiB)`);
     const raw = new Uint8Array(await file.arrayBuffer());
@@ -253,7 +254,7 @@ export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: 
     const named = parseBlobRef(session.patch.nodes.get(nodeId)?.sets.get(port) ?? '');
     if (named?.hash !== hash) {
         if (!still()) return;
-        const set = await binding.setInput(nodeId, port, `blob:${hash}:${name}`, port === 'sample' ? 'Load sample' : `Load ${port}`);
+        const set = await binding.setInput(nodeId, port, `blob:${hash}:${name}`, port === 'sample' ? 'Load sample' : `Load ${port}`, ...(more ? [more] : []));
         if (!set) return refuse(`the engine did not take ${name} for ${nodeId}`);
     }
     const missing = await session.missingBlobs();

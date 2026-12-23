@@ -848,8 +848,8 @@ fn one_finger_plays_a_chord_of_the_key() {
     // A minor has a C, and a black key plays the chord of the white one below it.
     assert_eq!(play(69, 61, "key=9 scale=1")[0], [69, 72, 76]);
     assert_eq!(play(61, 72, "")[0], [60, 64, 67]);
-    assert_eq!(play(62, 72, "key=2 size=4")[0], [62, 66, 69, 73]);
-    assert_eq!(play(60, 72, "size=5")[0], [60, 64, 67, 71, 74]);
+    assert_eq!(play(62, 72, "key=2 size=1")[0], [62, 66, 69, 73]);
+    assert_eq!(play(60, 72, "size=2")[0], [60, 64, 67, 71, 74]);
 }
 
 #[test]

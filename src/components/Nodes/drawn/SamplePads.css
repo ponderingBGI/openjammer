@@ -1,0 +1,43 @@
+/* Pads to hit, each with the wave of its sound. */
+
+.pads {
+    display: block;
+    touch-action: none;
+    user-select: none;
+    overflow: visible;
+}
+
+.pads__pad {
+    --lit: 0;
+    --ringing: 0;
+    cursor: pointer;
+}
+
+.pads__face {
+    fill: color-mix(in oklab, var(--text-primary) 9%, var(--bg-node));
+    stroke: var(--border-strong);
+    stroke-width: 1.5;
+}
+.pads__pad.is-near .pads__face { fill: color-mix(in oklab, var(--text-primary) 15%, var(--bg-node)); }
+.pads__pad.is-empty .pads__face { stroke-dasharray: 5 4; }
+.pads__pad.is-drop-target .pads__face {
+    stroke: var(--accent-primary);
+    stroke-dasharray: 5 4;
+}
+
+.pads__lit {
+    fill: var(--audio-connection);
+    fill-opacity: calc(var(--lit) * 0.7);
+    pointer-events: none;
+}
+.pads__wave { fill: color-mix(in oklab, var(--text-primary) 42%, transparent); }
+
+/* As much of the sound as has been heard. */
+.pads__heard {
+    fill: var(--text-primary);
+    opacity: var(--ringing);
+}
+.pads__pad [data-part='heard'] {
+    transform-box: fill-box;
+    transform-origin: left;
+}

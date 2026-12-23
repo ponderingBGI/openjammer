@@ -53,6 +53,17 @@ export function liveFaceOf(kind: Kind | undefined, id: string | undefined): Live
 /** The families of `audio.voice`, by the number its `family` input takes (`kinds/audio.voice/README.md`). */
 export const VOICE_FAMILIES = ['Keys', 'Piano', 'Electric piano', 'Organ', 'Mallet', 'Bell', 'Pluck', 'Bass', 'Strings', 'Brass', 'Reed', 'Flute', 'Lead', 'Pad', 'Percussion', 'World'] as const;
 
+/** What the numbers of an input that chooses stand for, by kind and input: its dial and the assistant say the words. */
+export const CHOICES: Readonly<Record<string, readonly string[]>> = {
+    'audio.voice.family': VOICE_FAMILIES,
+    'audio.filter.mode': ['low-pass', 'high-pass', 'band-pass', 'notch'],
+    'note.arp.order': ['up', 'down', 'up and down', 'as pressed'],
+    'note.chord.key': ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'],
+    'note.chord.scale': ['major', 'minor'],
+    'note.chord.size': ['triad', 'seventh', 'ninth'],
+    'ctl.cycle.shape': ['round and lowest on the beat', 'rise', 'fall', 'on then off'],
+};
+
 /** The family an `audio.voice` plays for a `family` value, as the kind reads it: rounded, wrapped round the sixteen. */
 export function voiceFamilyOf(value: number): number {
     return Number.isFinite(value) ? Math.max(0, Math.trunc(value + 0.5)) % VOICE_FAMILIES.length : 0;

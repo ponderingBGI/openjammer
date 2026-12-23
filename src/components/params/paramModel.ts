@@ -11,7 +11,7 @@ import type { ParamDecl } from '../../engine/manifest';
 
 /** How far one move of a parameter's slider goes: 1 for a stepped one, else about a hundredth of its range, rounded to a power of ten. */
 export function stepFor(param: ParamDecl): number {
-    if (param.stepped) return 1;
+    if (param.stepped || param.choices) return 1;
     const span = param.max - param.min;
     if (span <= 0) return 0.01;
     const raw = span / 100;
@@ -33,6 +33,7 @@ const SHORT_UNITS: Readonly<Record<string, string>> = { semitones: 'st' };
  */
 export function formatParam(param: ParamDecl, value: number): string {
     if (param.valueText != null && param.valueText !== '') return param.valueText;
+    if (param.choices) return param.choices[Math.round(value)] ?? String(value);
     const number = isWholeParam(param) && Number.isInteger(value) ? String(value) : value.toFixed(2);
     return param.suffix ? `${number} ${SHORT_UNITS[param.suffix] ?? param.suffix}` : number;
 }

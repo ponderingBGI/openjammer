@@ -19,7 +19,7 @@
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
-import { VOICE_FAMILIES, folded, liveFaceOf, panelDraws, panelShows, voiceFamilyOf } from './liveFaces';
+import { CHOICES, VOICE_FAMILIES, folded, liveFaceOf, panelDraws, panelShows, voiceFamilyOf } from './liveFaces';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
@@ -244,7 +244,7 @@ export function kindParams(kind: Kind): ParamDecl[] {
         const min = port.min ?? (port.max !== undefined ? Math.min(port.max - OPEN_RANGE, fallback) : -OPEN_RANGE);
         const max = port.max ?? Math.max(OPEN_RANGE, fallback, min + 1);
         // `valueText` is a plugin's own fixed text, not a format; the unit is shown after the number.
-        return { id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)), ...(port.unit ? { suffix: port.unit } : {}), ...(kind.comfyui ? { shownAs: portWords(port.name) } : {}) };
+        return { id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)), ...(port.unit ? { suffix: port.unit } : {}), ...(CHOICES[`${kind.id}.${port.name}`] ? { choices: CHOICES[`${kind.id}.${port.name}`] } : {}), ...(kind.comfyui ? { shownAs: portWords(port.name) } : {}) };
     });
 }
 

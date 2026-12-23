@@ -44,6 +44,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.click': 'metronome, click track, count in',
     'note.steps': 'sequencer, step sequencer, pattern, melody, beat',
     'note.arp': 'arpeggiator, arpeggio',
+    'note.chord': 'chords, harmony, harmonizer, one finger chords, triad, chord player',
     'note.sing': 'hum, voice to notes, audio to midi',
     'note.range': 'split, keyboard split, octave',
     'ctl.transport': 'tempo, bpm, clock, metronome',

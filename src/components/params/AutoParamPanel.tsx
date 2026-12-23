@@ -71,7 +71,10 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
                 defaultValue={param.default}
                 disabled={param.readOnly}
                 format={(next) => formatParam(param, next)}
-                onChange={(next) => { if (turn) turn(next); else if (Number.isFinite(next)) updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }}
+                {...(param.choices ? { step: 1 } : {})}
+                onChange={(raw) => {
+                    const next = param.choices ? Math.round(raw) : raw;
+                    if (turn) turn(next); else if (Number.isFinite(next)) updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }}
                 onCommit={() => endGesture()}
                 onPointerDown={() => { if (!dialled.driven) beginGesture(); }}
             />;

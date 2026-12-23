@@ -42,9 +42,10 @@ impl State {
 }
 
 pub fn process(state: &mut State, p: &Ports) {
-    let root = p.value(IN_KEY) as u8;
-    let scale = &SCALES[p.value(IN_SCALE) as usize];
-    let size = p.value(IN_SIZE) as usize;
+    let chosen = |port: usize| (p.value(port) + 0.5) as usize;
+    let root = chosen(IN_KEY) as u8;
+    let scale = &SCALES[chosen(IN_SCALE)];
+    let size = 3 + chosen(IN_SIZE);
     for chord in 0..HELD {
         if !state.down[chord] {
             state.end(p, 0, chord);

@@ -17,7 +17,7 @@ import type { Position } from '../../engine/types';
 import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize, type CoreModel } from '../../core/projection';
 import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
-import { VOICE_FAMILIES } from '../../core/liveFaces';
+import { CHOICES } from '../../core/liveFaces';
 import { restSockets } from '../../core/restSockets';
 import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
@@ -40,18 +40,11 @@ export function printPatch({ patch, layout }: Pick<CoreModel, 'patch'> & Partial
 
 const called = (name: string | undefined) => (name ? [`# called ${name}`] : []);
 
-/** What the numbers of an input that chooses stand for, where its manifest has only the numbers. */
-const CHOICES: Record<string, readonly string[]> = {
-    'audio.voice.family': VOICE_FAMILIES,
-    'audio.filter.mode': ['low-pass', 'high-pass', 'band-pass', 'notch'],
-    'note.arp.order': ['up', 'down', 'up and down', 'as pressed'],
-    'ctl.cycle.shape': ['round and lowest on the beat', 'rise', 'fall', 'on then off'],
-};
-
 /** What a kind's name and ports do not say, and an agent gets wrong. */
 const REMARKS: Record<string, string> = {
     'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second',
     'note.arp': 'plays the chord that is held one key at a time, in time with the song by itself: put it between the keys and the instrument',
+    'note.chord': 'plays a whole chord of the key for each single note, so one finger or a bass line is enough: put it between the keys (or the track) and the instrument, and set key and scale to those of the song',
     'note.sing': 'turns a hummed, sung or whistled melody into notes: wire audio.in into it and its notes into an instrument',
     'ctl.cycle': 'keeps time with the song by itself: for a wobble, a swell or a duck on every beat wire its value to the number and set low and high to what that number should reach',
     'picture.pick': 'switches between pictures: wire each into a to f, and the notes of the keys into pick so that C, D, E choose one',

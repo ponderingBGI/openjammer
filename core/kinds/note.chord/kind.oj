@@ -2,5 +2,5 @@ kind note.chord
 in  notes event note
 in  key   value default=0 min=0 max=11
 in  scale value default=0 min=0 max=1
-in  size  value default=3 min=2 max=5
+in  size  value default=0 min=0 max=2
 out notes event note

@@ -22,6 +22,8 @@ export interface ParamDecl {
     valueText?: string;
     /** The unit shown after its value ("s", "Hz"), from a kind's `unit=`. */
     suffix?: string;
+    /** What each of its whole numbers from 0 stands for, where it chooses among a few. */
+    choices?: readonly string[];
     /** What the name is on a card, where it differs from `name`. */
     shownAs?: string;
 }

@@ -35,10 +35,10 @@ export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind
     return joins.length ? [node, ...joins] : null;
 }
 
-/** The lines that join a node of the patch, which nothing is wired to yet, to what plays there. None when nobody can say where. */
-export function joinLines(model: CoreModel, claimed: ReadonlySet<string>, id: string): string[] {
+/** The lines that join a node of the patch, which nothing is wired to yet, to what plays there; `byHand` when it is hit on its card. None when nobody can say where. */
+export function joinLines(model: CoreModel, claimed: ReadonlySet<string>, id: string, byHand?: boolean): string[] {
     let patch = model.patch;
-    return joinsOf(model, id).flatMap((line) => {
+    return joinsOf(model, id, undefined, byHand).flatMap((line) => {
         const op = parseOp(line);
         const lines = op?.op === 'wire' ? connectLines({ ...model, patch }, op.from, op.to, claimed) : [line];
         patch = patchAfter(patch, lines);
@@ -47,20 +47,20 @@ export function joinLines(model: CoreModel, claimed: ReadonlySet<string>, id: st
 }
 
 /** The cables of a node nothing is wired to yet. */
-function joinsOf(model: CoreModel, id: string, beside?: string): string[] {
+function joinsOf(model: CoreModel, id: string, beside?: string, byHand?: boolean): string[] {
     const spec = kindOf(model, id);
     if (!spec) return [];
     if (effectOf(spec)) return effectJoins(model, id, spec, beside);
     if (noteEffectOf(spec)) return noteJoins(model, id, spec, beside);
-    if (isInstrument(spec)) return instrumentJoins(model, id, spec, beside);
+    if (isInstrument(spec)) return instrumentJoins(model, id, spec, beside, byHand ?? PLAYED_BY_HAND.has(spec.id));
     return waits(spec) ? toSpeaker(model, id, spec) : [];
 }
 
 /** Makes a sound, and nothing else, only when it is told to, by a trigger that nothing gives it by itself. */
 const waits = (kind: Kind) => kind.out.length > 0 && kind.out.every(isSound) && kind.in.some((port) => port.flow === 'event' && !port.from) && !kind.in.some((port) => isSound(port) || isNotes(port));
 
-/** Whether a kind of sound is silent while nothing is wired into it: an instrument, a sample that waits. An effect may play on what it holds, as a looper does. */
-export const silentAlone = (kind: Kind | undefined): boolean => Boolean(kind && (isInstrument(kind) || waits(kind)));
+/** Whether a kind of sound is silent while nothing is wired into it: an instrument, a sample that waits, an effect. One that is told what to do, a looper, may play on what it holds. */
+export const silentAlone = (kind: Kind | undefined): boolean => Boolean(kind && (isInstrument(kind) || waits(kind) || (kind.in.some(isSound) && !kind.in.some((port) => port.flow === 'event'))));
 
 function effectJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
     const { from, to } = soundAt(model, beside);
@@ -102,10 +102,9 @@ function noteJoins(model: CoreModel, id: string, spec: Kind, beside: string | un
     return from ? [`wire ${from} -> ${id}.${into.name}`, ...inputs.flatMap((input) => [`unwire ${input}`, `wire ${id}.${out.name} -> ${input}`])] : [];
 }
 
-function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
+function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined, byHand: boolean): string[] {
     const chosen = beside !== undefined && kindOf(model, beside)?.out.some(isNotes) ? beside : undefined;
     const keyboard = chosen ?? playerOf(model);
-    const byHand = PLAYED_BY_HAND.has(spec.id);
     const player = byHand && !chosen && keyboard !== undefined && plays(model, keyboard) ? undefined : keyboard;
     const notes = player === undefined ? [] : handLines(model, player, id, true);
     // Played by nobody, it would only seem to work.
