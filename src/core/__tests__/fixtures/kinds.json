@@ -5002,6 +5002,13 @@
         "type": "number",
         "default": 0,
         "fail": "hold"
+      },
+      {
+        "name": "row",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
       }
     ],
     "shipped": true,

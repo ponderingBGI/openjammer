@@ -87,6 +87,12 @@ describe('the timeline behind the canvas', () => {
         expect(backstage(shared).has('beat')).toBe(false);
     });
 
+    it('keeps the card of a held transport that was put on the canvas, before anything is wired to it', () => {
+        const patch = docFromLines(['node beat ctl.transport autoplay=0']);
+        expect(backstage(patch, docFromLines([])).has('beat')).toBe(true);
+        expect(backstage(patch, docFromLines(['node beat place x=10 y=20'])).has('beat')).toBe(false);
+    });
+
     it('keeps the metronome and its count-in off the canvas, but not a click the hand wired', () => {
         const patch = track(docFromLines(PLAYED));
         change(patch, clickLines(patch, 'transport', true));

@@ -175,7 +175,7 @@ function whyNoLane(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, node: strin
 }
 
 /** Change the song by the lines of `music.ts`: all of them, or none. Done when the engine has it. */
-export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string, chosen?: ChosenInSong): Promise<Found> {
+export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string, chosen?: ChosenInSong): Promise<Found & { tracks?: ReadonlyMap<string, string> }> {
     const { patch, kinds } = binding.model();
     const store = useArrangementStore.getState();
     let plan: ReturnType<typeof planMusic> = { refused: '' };
@@ -207,7 +207,7 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
             if (recordError) refused = [recordError];
         }
     }
-    return refused.length ? { ok: false, summary: `the engine did not take all of it: ${refused.join('; ')}` } : written;
+    return refused.length ? { ok: false, summary: `the engine did not take all of it: ${refused.join('; ')}` } : { ...written, tracks: (plan as PlannedMusic).tracks };
 }
 
 /** Do something to the song as one step of the person's undo, on a new song when there is none. */

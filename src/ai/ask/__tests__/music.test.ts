@@ -128,7 +128,10 @@ describe('music lines', () => {
         // Another line takes the place of the first, and off takes it away.
         const again = write('automate lp.cutoff 1=100 2=300', song).song;
         expect(again.tracks[1]!.automation).toMatchObject([{ points: [{ value: 100 }, { value: 300 }] }]);
-        expect(write('automate lp.cutoff off', again).song.tracks[1]!.automation).toBeUndefined();
+        const off = write('automate lp.cutoff off', again);
+        expect(off.song.tracks[1]!.automation).toBeUndefined();
+        // Its lane under the track closes too.
+        expect([...off.lanes]).toEqual([['low', null]]);
 
         expect(plan('automate lp.cutoff 1=200')).toEqual({ refused: expect.stringContaining('no track yet') });
         expect(plan('automate lp.cutoff 1=9000', song)).toEqual({ refused: 'lp.cutoff cannot be moved' });

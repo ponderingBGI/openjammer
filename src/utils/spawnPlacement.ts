@@ -33,14 +33,15 @@ export const BELOW = 32;
  * The free place nearest to `at`; to the left counts double, because sound
  * goes to the right. With none anywhere near it is under what is there: a
  * card off the screen can be scrolled to, a buried one is lost. A card that
- * feeds another stays left of it, `before` its edge, where there is room.
+ * feeds another stays left of it, `before` its edge, out of sight if need be:
+ * the canvas steps back for it (`stepBack.ts`).
  */
 export function freePlace(at: Position, size: CardSize, taken: readonly CardBox[], view?: SpawnBounds, before = Infinity): Position {
     const covered = ({ x, y }: Position) => taken.find((other) => x < other.x + other.width + BESIDE && other.x < x + size.width + BESIDE && y < other.y + other.height + BELOW && other.y < y + size.height + BELOW);
-    // When it fits nowhere whole, it sticks out as little as it can: to the right or below, where a patch goes on.
+    // When it fits nowhere whole, it sticks out as little as it can: to the right or below, where a patch goes on, or to the left of what it feeds.
     for (const end of new Set([before, Infinity])) {
         for (let out = 0; view && out < Math.max(size.width, size.height); out += STICKS_OUT) {
-            const seen = nearestFree(at, size, { left: view.left, top: view.top, right: Math.min(view.right + out, end), bottom: view.bottom + out }, covered);
+            const seen = nearestFree(at, size, { left: end < Infinity ? view.left - out : view.left, top: view.top, right: Math.min(view.right + out, end), bottom: view.bottom + out }, covered);
             if (seen) return seen;
         }
     }

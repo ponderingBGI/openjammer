@@ -218,7 +218,7 @@ export function parseMusic(line: string): MusicOp | string {
         case 'click':
             return words.length === 1 && /^(on|off)$/.test(words[0]!) ? { op, on: words[0] === 'on' } : shape;
         case 'automate': {
-            const [, node, port] = /^([^\s.]+)\.([^\s.]+)$/.exec(words[0] ?? '') ?? [];
+            const [, node, port] = /^(\S+)\.([^\s.]+)$/.exec(words[0] ?? '') ?? [];
             const steps = words.at(-1) === 'steps';
             const rest = words.slice(1, steps ? -1 : undefined);
             if (!node || !port || !rest.length) return shape;
@@ -285,8 +285,10 @@ export interface PlannedMusic {
     then?: { play: true; from?: number } | { play: false } | { record: string; countIn: 0 | 1 | 2 };
     /** The metronome switched on or off. */
     click?: boolean;
-    /** What the song moves now, by track: the lane to open under it. */
-    lanes: Map<string, string>;
+    /** What the song moves now, by track: the lane to open under it, or null to close the one that is gone. */
+    lanes: Map<string, string | null>;
+    /** The ids its tracks have, by the words the edit has for them. */
+    tracks: Map<string, string>;
     /** What was done, for the agent. */
     said: string[];
 }
@@ -301,16 +303,15 @@ const isCalled = (track: ArrangementTrack, word: string) => songId(nameOf(track)
 /** The verbs for the music of an edit, or why it cannot be done. Nothing is changed here. */
 export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: Players, mint: (prefix: string) => string): PlannedMusic | { refused: string } {
     let now = song;
-    const plan: PlannedMusic = { verbs: [], lanes: new Map(), said: [] };
+    const plan: PlannedMusic = { verbs: [], lanes: new Map(), tracks: new Map(), said: [] };
     const put = (...verbs: Verb[]) => {
         now = applyVerbs(now, verbs).next;
         plan.verbs.push(...verbs);
     };
     /** A loop that is changed in one place only says each of its notes from then on. */
     const sayEach = (clips: readonly ArrangementClip[]) => { for (const clip of clips) put(...writtenOut(now, clip, mint)); };
-    const renamed = new Map<string, string>();
     const find = (word: string) => {
-        const id = renamed.get(word) ?? word;
+        const id = plan.tracks.get(word) ?? word;
         return now.tracks.find((track) => songId(nameOf(track)) === id) ?? now.tracks.find((track) => isCalled(track, id));
     };
     const lacks = (word: string) => ({ refused: `there is no track ${word}${now.tracks.length ? `; there are ${now.tracks.map((track) => songId(nameOf(track))).join(', ')}` : ''}; make one with: track ${word} -> <node>` });
@@ -328,14 +329,17 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 break;
             case 'track': {
                 const there = find(op.id);
-                if (there?.ref === op.to) break;
+                if (there?.ref === op.to) {
+                    plan.tracks.set(op.id, songId(nameOf(there)));
+                    break;
+                }
                 const why = players.whyNot(op.to) ?? now.tracks.filter((track) => track.ref === op.to).map((track) => `the track ${songId(nameOf(track))} plays ${op.to} already: write its notes there, or add another instrument for this one`)[0];
                 if (why) return { refused: why };
                 const asked = plain(op.id);
                 let id = asked;
                 for (let n = 2; players.taken(id) || now.tracks.some((track) => songId(nameOf(track)) === id); n++) id = `${asked}-${n}`;
+                plan.tracks.set(op.id, id);
                 if (id !== asked) {
-                    renamed.set(op.id, id);
                     plan.said.push(`The track ${op.id} is named ${id}, since there is a ${op.id} already.`);
                 }
                 const name = op.id.replace(/[-_]+/g, ' ');
@@ -441,7 +445,10 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         if (!holder) return `the song has no track yet, and one has to hold what moves ${ref}: add the track of what plays with it`;
         if (!points.length && !old.length) return `nothing on the timeline moves ${ref}`;
         put(...old.map(({ lane }): Verb => ({ kind: 'removeAutomationLane', laneId: lane.id! })));
-        if (!points.length) return null;
+        if (!points.length) {
+            for (const { track } of old) plan.lanes.set(nameOf(track), null);
+            return null;
+        }
         const placed = points.map(({ bar, beat, value }) => ({ tick: Math.round(barToTick(tb, bar) + (beat - 1) * tb.ticksPerBeat), value })).sort((a, b) => a.tick - b.tick);
         const lane: AutomationLane = { id: mint('lane'), ref, param: 0, points: placed, ...(steps ? {} : { interp: 'Linear' as const }) };
         put({ kind: 'addAutomationLane', trackId: nameOf(holder), index: now.tracks.find((track) => nameOf(track) === nameOf(holder))!.automation?.length ?? 0, lane });

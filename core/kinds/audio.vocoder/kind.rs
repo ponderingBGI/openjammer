@@ -15,6 +15,8 @@ pub struct State {
     voice: [Band; BANDS],
     synth: [Band; BANDS],
     hiss: Filter,
+    /// How loud the synth is as a whole.
+    plays: f32,
 }
 
 /// Two filters one after the other, and how loud what they let through is.
@@ -53,7 +55,10 @@ pub fn process(state: &mut State, p: &Ports) {
     let voices = p.input(IN_VOICE).iter().zip(p.input(IN_SYNTH));
     for (out, (voice, synth)) in p.output(OUT_AUDIO).iter_mut().zip(voices) {
         let (voice, synth) = (sane(*voice), sane(*synth));
-        let mut sum = state.hiss.run(&hiss, voice).1 * consonants;
+        // While the synth is silent an s is too.
+        state.plays = flush(state.plays + even * (abs(synth) - state.plays));
+        let open = state.plays / (state.plays + FLOOR);
+        let mut sum = state.hiss.run(&hiss, voice).1 * consonants * open;
         for band in 0..BANDS {
             let said = &mut state.voice[band];
             let part = abs(said.run(&heard[band], voice));

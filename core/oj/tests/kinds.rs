@@ -520,7 +520,7 @@ fn a_vocoder_gives_the_synth_the_bands_of_the_voice() {
     let scratch = Scratch::new("vocoder");
     let loud = |voice: &str, synth: &str, after: &str| {
         scratch.probe(&format!(
-            "node voice {voice}\nnode synth {synth}\nnode robot audio.vocoder consonants=0\n\
+            "node voice {voice}\nnode synth {synth}\nnode robot audio.vocoder\n\
              node cut audio.filter {after}\nnode loud audio.envelope release=0.5\nnode look ctl.probe\n\
              wire voice.audio -> robot.voice\nwire synth.audio -> robot.synth\nwire robot.audio -> cut.audio\n\
              wire cut.audio -> loud.audio\nwire loud.level -> look.a\n"
@@ -799,34 +799,56 @@ fn an_output_turns_down_mutes_without_a_click_and_meters_what_it_gives() {
 fn text_lyrics_gives_the_line_that_is_sung() {
     let scratch = Scratch::new("lyrics");
     // A bar lasts a second.
-    let patch = scratch.0.join("song.oj");
-    std::fs::write(&patch, "node clock ctl.transport bpm=240\nnode words text.lyrics bars=1 lyrics=\"[Verse]\\nHello\\n\\n[ar: me]\\n99 red balloons\\n\
-         [4.3] [quietly] the side\\n[0:05][0:07]la la\\nend\"\nnode say ctl.print\nwire words.line -> say.text\n",
-    )
-    .unwrap();
-    let ran = Command::new(env!("CARGO_BIN_EXE_oj"))
-        .arg("render")
-        .arg(&patch)
-        .args(["--seconds", "10"])
-        .output()
+    let sung = |lyrics: &str, seconds: &str| {
+        let patch = scratch.0.join("song.oj");
+        std::fs::write(
+            &patch,
+            format!(
+                "node clock ctl.transport bpm=240\nnode words text.lyrics bars=1 lyrics=\"{lyrics}\"\n\
+                 node say ctl.print\nwire words.line -> say.text\n"
+            ),
+        )
         .unwrap();
-    let said = String::from_utf8_lossy(&ran.stdout);
-    let said: Vec<_> = (said.lines())
-        .filter_map(|line| {
-            line.split_once(" s  say: ")
-                .map(|(at, words)| (at, words.trim()))
-        })
-        .collect();
+        let ran = Command::new(env!("CARGO_BIN_EXE_oj"))
+            .arg("render")
+            .arg(&patch)
+            .args(["--seconds", seconds])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout);
+        (said.lines())
+            .filter_map(|line| line.split_once(" s  say: "))
+            .map(|(at, words)| format!("{} {}", at.trim(), words.trim()))
+            .collect::<Vec<_>>()
+    };
+    let song = "[Verse]\\nHello\\n\\n[ar: me]\\n99 red balloons\\n[4.3] [quietly] the side\\n[0:05][0:07]la la\\nend";
     assert_eq!(
-        said,
+        sung(song, "10"),
         [
-            ("0.000", "Hello"),
-            ("1.000", ""),
-            ("2.000", "99 red balloons"),
-            ("3.500", "the side"),
-            ("5.000", "la la"),
-            ("8.000", "end"),
-            ("9.000", ""),
+            "0.000 Hello",
+            "1.000 ",
+            "2.000 99 red balloons",
+            "3.500 the side",
+            "5.000 la la",
+            "8.000 end",
+            "9.000 ",
         ]
+    );
+    // A chorus is sung as often as it says, and a verse in between does not end it.
+    let marks: String = (1..=20).map(|bar| format!("[{}]", bar * 2)).collect();
+    let often = sung(&format!("{marks}la\\n[3]verse"), "41");
+    assert!(often.contains(&"1.000 la".into()), "{often:?}");
+    assert_eq!(often[often.len() - 1], "40.000 ");
+
+    // Which line it is, also of two that are the same.
+    let row = |beat: &str| {
+        scratch.probe(&format!(
+            "node words text.lyrics bars=1 per_bar=1 lyrics=\"[Chorus]\\nla la\\nla la\\n\\nend\" position={beat}\n\
+             node look ctl.probe\nwire words.row -> look.a\n"
+        ))[0]
+    };
+    assert_eq!(
+        ["0", "1", "2", "3", "9"].map(row),
+        [2.0, 3.0, 0.0, 5.0, 0.0]
     );
 }

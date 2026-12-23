@@ -305,6 +305,18 @@ describe('the arrangement following a core session', () => {
         expect(backstage(session.patch).has('transport')).toBe(true);
     });
 
+    it('makes that transport at the tempo the song has by then', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node t audio.poly']);
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().play();
+        useArrangementStore.getState().apply([{ kind: 'setTempo', tempoBpm: 95 }]);
+        await flush();
+        expect(session.edits.flat()).toContain('node transport ctl.transport autoplay=0 bpm=95 per_bar=4 unit=4');
+    });
+
     it('does not play when stopped before the seek of a play is answered', async () => {
         const session = new HeldSession();
         attach(session);

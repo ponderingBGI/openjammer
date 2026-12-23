@@ -426,6 +426,22 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await binding.idle();
     }, 30_000);
 
+    it('wires what a new track of any name gives, in the order it was asked', async () => {
+        const start = ['node kit audio.drums', 'node box audio.out', 'node light colour.hsv', 'wire kit.audio -> box.audio', 'track kick_line -> kit', 'notes kick_line 1 kick'];
+        const both = await edit(...start, 'wire kick_line.notes -> light.hue', 'automate light.hue 1=0 2=1');
+        expect(both).toMatchObject({ ok: false, text: expect.stringContaining('light.hue has a wire in this edit') });
+        expect(patchNow().nodes.has('kit')).toBe(false);
+
+        const made = await edit(...start, 'wire kick_line.notes -> light.hue', 'wire kick_line.notes -> light.value', 'unwire light.value');
+        expect(made).toMatchObject({ ok: true, changed: true });
+        await until('the wire from the track', () => patchNow().wires.has('light.hue'));
+        expect([...patchNow().wires.values()]).toContain('kick-line.notes');
+        expect(wiresInto(patchNow(), 'light.value')).toEqual([]);
+        expect((await edit('del kick-line', 'del kit', 'del box', 'del light')).ok).toBe(true);
+        await until('the track gone', () => !patchNow().nodes.has('kick-line'));
+        await binding.idle();
+    }, 30_000);
+
     it('loops from the first edit, on the transport that edit brings, and again on a new one', async () => {
         const clocks = () => [...patchNow().nodes].filter(([, node]) => node.kind === 'ctl.transport').map(([id]) => id);
         const loopOf = (id: string) => ['loop', 'loop_from', 'loop_to'].map((port) => patchNow().nodes.get(id)?.sets.get(port)).join(' ');

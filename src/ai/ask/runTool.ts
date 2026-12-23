@@ -123,7 +123,9 @@ const HEARD_AFTER_MS = 400;
 async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
     const music = splitMusic(lines, useArrangementStore.getState().arrangement, titleOf);
     if ('refused' in music) return no(`Nothing was changed: ${music.refused}`);
-    const { now, late } = afterTracks(music.rest, music.ops, binding);
+    const { now, late, wired: taken } = afterTracks(music.rest, music.ops, binding);
+    const twice = music.ops.find((op) => op.op === 'automate' && op.points.length && taken.has(`${op.node}.${op.port}`));
+    if (twice?.op === 'automate') return no(`Nothing was changed: ${twice.node}.${twice.port} has a wire in this edit, which wins over the timeline: leave out one of the two`);
     const patch = now.trim() || !music.ops.length ? await editPatch(binding, now, music.ops, place) : { ok: true, text: '' };
     if (!patch.ok || !music.ops.length) return patch;
     const ops = renameNodes(music.ops, patch.renamed);
@@ -133,23 +135,38 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
     const held = song && chosen && ops.some((op) => op.op === 'chosen') ? heldOf(song, chosen).map(({ track }) => track.ref) : [];
     const written = await writeMusic(binding, ops, place.label ?? 'Ask', chosen);
     if (!written.ok) return { ...patch, ok: false, text: `${patch.changed ? 'The patch is changed, but the music: ' : ''}${written.summary}` };
-    const wired = late ? await editPatch(binding, renamed(late, patch.renamed), [], place) : null;
+    const wired = late ? await editPatch(binding, renamed(late, new Map([...(patch.renamed ?? []), ...(written.tracks ?? [])])), [], place) : null;
     if (wired && !wired.ok) return { ...patch, ok: false, changed: true, text: `All but the wires from the new track is in. ${wired.text}` };
     const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : op.op === 'automate' ? [op.node] : []));
     return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...(wired?.touched ?? []), ...held, ...played])], changed: true };
 }
 
-/** A track is in the patch once the music is written: the wires from one the edit makes come after it. */
-function afterTracks(lines: string, ops: readonly MusicOp[], binding: CoreGraphBinding): { now: string; late: string } {
+/**
+ * A track is in the patch once the music is written: the wires from one the
+ * edit makes come after it, and so does what the edit says of the same inputs
+ * later on. `wired`: the inputs that have a wire then.
+ */
+function afterTracks(lines: string, ops: readonly MusicOp[], binding: CoreGraphBinding): { now: string; late: string; wired: ReadonlySet<string> } {
     const nodes = new Set([...binding.model().patch.nodes.keys(), ...[...lines.matchAll(/^\s*(?:node|group) (\S+) /gm)].map(([, id]) => id!)]);
     const made = new Set(ops.flatMap((op) => (op.op === 'track' && !nodes.has(op.id) ? [op.id] : [])));
-    const isLate = (line: string) => made.has(/^\s*wire ([^\s.]+)\./.exec(line)?.[1] ?? '');
-    const all = lines.split('\n');
-    return { now: all.filter((line) => !isLate(line)).join('\n'), late: all.filter(isLate).join('\n') };
+    const now: string[] = [];
+    const late: string[] = [];
+    const inputs = new Set<string>();
+    const wired = new Set<string>();
+    for (const line of lines.split('\n')) {
+        const [, op, first, to = first] = /^\s*(wire|unwire|set|unset) (\S+)(?: -> (\S+))?/.exec(line) ?? [];
+        const waits = (op === 'wire' && made.has(first!.split('.', 1)[0]!)) || inputs.has(to ?? '');
+        (waits ? late : now).push(line);
+        if (!waits) continue;
+        inputs.add(to!);
+        if (op === 'wire') wired.add(to!);
+        else if (op === 'unwire') wired.delete(to!);
+    }
+    return { now: now.join('\n'), late: late.join('\n'), wired };
 }
 
-/** Wires to nodes by the names they got. */
-const renamed = (lines: string, names?: ReadonlyMap<string, string>) => lines.replace(/(-> )([^\s.]+)/g, (whole, arrow: string, id: string) => (names?.has(id) ? arrow + names.get(id) : whole));
+/** Lines about wires and inputs, with the nodes by the names they got. */
+const renamed = (lines: string, names: ReadonlyMap<string, string>) => lines.replace(/^(\s*\S+ )([^\s.]+)|(-> )([^\s.]+)/gm, (whole, op?: string, one?: string, arrow?: string, other?: string) => (op ?? arrow ?? '') + (names.get(one ?? other ?? '') ?? one ?? other ?? whole));
 
 const titleOf = (id: string) => {
     const node = useGraphStore.getState().nodes.get(id);

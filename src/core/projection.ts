@@ -664,7 +664,7 @@ function projectNode(
 
 /** The whole store slice for a patch and its layout, without what is shown elsewhere ({@link backstage}). */
 export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice {
-    const hidden = backstage(model.patch);
+    const hidden = backstage(model.patch, model.layout);
     settle(model, overlay.auto, hidden);
     const nodes = new Map<string, GraphNode>();
     const driven = drivenByNode(model);

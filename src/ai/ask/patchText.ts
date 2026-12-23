@@ -32,7 +32,7 @@ const HASH_SHOWN = 12;
  * backstage is left out, and a cable that goes through it is one wire.
  */
 export function printPatch({ patch, layout }: Pick<CoreModel, 'patch'> & Partial<Pick<CoreModel, 'layout'>>): string {
-    const hidden = backstage(patch);
+    const hidden = backstage(patch, layout);
     const lines = [...patch.nodes].filter(([id]) => !hidden.has(id)).map(([id, node]) => [`node ${id} ${node.kind}`, ...[...node.sets].map(([port, value]) => `${port}=${value}`), ...called(layout && givenName(layout, id))].join(' '));
     for (const [to, from] of patch.wires) if (!hidden.has(splitRef(to)[0]) && !hidden.has(splitRef(from)[0])) lines.push(`wire ${from} -> ${to}`);
     for (const { from, to } of throughCables(patch, hidden)) lines.push(`wire ${from} -> ${to}`);
@@ -143,10 +143,12 @@ export interface EditPlace {
 /** `name <id> <words>`, the words quoted or not. */
 export const NAME_LINE = /^name (\S+) "?(.*?\S)"?$/;
 
-/** A colour as the web writes one, where a value stands: the core would read a comment. */
-const HEX = /(=|^set \S+ )(#(?:[\da-f]{3}){1,2})(?=\s|$)/gi;
+/** A colour as the web writes one, where a value stands: the core would read a comment. What is in quotes is passed over. */
+const HEX = /"(?:[^"\\]|\\.)*"|(=|^set \S+ )(#(?:[\da-f]{3}){1,2})(?=\s|$)/gi;
+const quotedColours = (line: string) => line.replace(HEX, (whole, before?: string, colour?: string) => (colour ? `${before}"${colour}"` : whole));
 
-/** What an agent says behind a line, outside of its quotes. */
+/** A line without what an agent says behind it, outside of its quotes. */
+export const withoutRemark = (line: string) => line.trim().replace(REMARK, '$1');
 const REMARK = /^((?:[^"#]|"(?:[^"\\]|\\.)*"|#(?!\s))*?)\s+#\s.*$/;
 
 /** The lines for an edit written as patch text, or why it is none. `keepPlaces`: where every node is seen is written too. */
@@ -156,7 +158,7 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     let tidy = false;
     const called = new Map<string, string>();
     for (const [i, raw] of text.split('\n').entries()) {
-        const line = raw.trim();
+        const line = withoutRemark(raw);
         if (!line) continue;
         if (line === 'tidy') {
             tidy = true;
@@ -169,7 +171,7 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
         }
         try {
             const one = line.match(/^unwire (\S+) -> (\S+)$/);
-            const op = parseOp(one ? `unwire ${one[2]}` : line.replace(REMARK, '$1').replace(HEX, '$1"$2"'));
+            const op = parseOp(one ? `unwire ${one[2]}` : quotedColours(line));
             if (op) ops.push(one ? { ...op, from: one[1] } : op);
         } catch {
             return { refused: `line ${i + 1} is not an op: ${line}\nAn op is: node <id> <kind> port=value ... | wire <node.out> -> <node.in> | unwire <node.in> | unwire <node.out> -> <node.in> | set <node.port> <value> | unset <node.port> | kind <id> <kind> | del <id> | name <id> <words> | tidy | group <id> <node> <node> ... | ungroup <id>` };
@@ -274,7 +276,7 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     if (lost) return { refused: `there is no node ${lost}` };
     for (const id of given.keys()) touched.add(id);
 
-    const hidden = backstage(after);
+    const hidden = backstage(after, model.layout);
     const added = [...names.values()].filter((id) => !hidden.has(id));
     const { placed, pushed } = tidy ? placeAll(model, after, place) : placeNew(model, after, added, place);
     for (const [id, at] of placed) lines.push(`layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
@@ -411,7 +413,7 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
 function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): { placed: Map<string, CardBox>; pushed: Map<string, CardBox> } {
     const placed = new Map<string, CardBox>();
     const pushed = new Map<string, CardBox>();
-    const hidden = backstage(after);
+    const hidden = backstage(after, model.layout);
     const sizeOf = sizesAfter(model, after, place);
     const spotOf = (id: string) => (model.patch.nodes.has(id) ? place.placeOf(id) : undefined) ?? { x: Infinity, y: Infinity };
     const byHeight = (a: string, b: string) => {

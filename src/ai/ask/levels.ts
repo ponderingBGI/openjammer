@@ -13,7 +13,7 @@ import type { Position } from '../../engine/types';
 import { patchAfter, withJoints } from '../../core/joins';
 import { freeName, type CoreModel } from '../../core/projection';
 import { quoteText, splitRef, type CoreDoc, type CoreNode, type Kind } from '../../core/protocol';
-import { NAME_LINE, placesAfter, planEdit, printPatch, type EditPlace, type PlannedEdit } from './patchText';
+import { NAME_LINE, placesAfter, planEdit, printPatch, withoutRemark, type EditPlace, type PlannedEdit } from './patchText';
 
 type Insides = ReadonlyMap<string, CoreInside>;
 type Refused = { refused: string };
@@ -148,7 +148,7 @@ export function planAll(root: CoreModel, insides: Insides, claimed: ReadonlySet<
     const together: string[][] = [];
     const apart: string[] = [];
     for (const raw of text.split('\n')) {
-        const line = raw.trim();
+        const line = withoutRemark(raw);
         if (!line) continue;
         const [op, id, ...rest] = line.split(/\s+/);
         if (op !== 'group' && op !== 'ungroup') {

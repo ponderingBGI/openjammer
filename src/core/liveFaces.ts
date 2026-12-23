@@ -123,7 +123,7 @@ const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.in': new Set(['peak']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
-    'text.lyrics': new Set(['line', 'along']),
+    'text.lyrics': new Set(['line', 'along', 'row']),
     'video.in': new Set(['picture', 'said']),
     'video.out': new Set(['seen', 'said']),
 };

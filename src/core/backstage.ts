@@ -20,7 +20,7 @@ export const TRACK_KIND = 'timeline.track';
 /** The kind that is a patch's clock of beats. */
 export const TRANSPORT_KIND = 'ctl.transport';
 
-export function backstage(patch: CoreDoc): Set<string> {
+export function backstage(patch: CoreDoc, layout?: CoreDoc): Set<string> {
     const plays = new Set<string>();
     const sounds = new Set<string>();
     const readers = new Map<string, string[]>();
@@ -41,8 +41,8 @@ export function backstage(patch: CoreDoc): Set<string> {
     for (const [id, node] of patch.nodes) {
         if (node.kind !== TRANSPORT_KIND) continue;
         const reads = readers.get(id);
-        // One the song made for itself, held until played, may have nobody that listens by a cable.
-        if (reads ? reads.every(keepsTime) : node.sets.get('autoplay') === '0') hidden.add(id);
+        // One the song made for itself, held until played, may have nobody that listens by a cable; one the person put there has a place in the `layout`.
+        if (reads ? reads.every(keepsTime) : node.sets.get('autoplay') === '0' && !layout?.nodes.has(id)) hidden.add(id);
     }
     return hidden;
 }
