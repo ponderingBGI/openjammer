@@ -185,8 +185,14 @@ that side leans, so moving a wired patch around joins nothing. What goes where i
 (`src/core/cables.ts`): sound, notes and pictures, and with notes the bend and the pedal of the
 same name. Never another number, because that is somebody's dial.
 
+**One keyboard plays the whole song.** Its cable goes to the instrument in hand: the one just added,
+or chosen by its card, its track or a clip gone into (`src/core/keyboardInHand.ts`). So each part is
+played alone and kept in its own lane, and what was played before stays with its instrument. Undo
+passes over that move. A layer, a split, a cable pulled out or a second keyboard is somebody's own
+patch, and stays; so does the keyboard while a take is recorded.
+
 **What is added plays.** An effect goes behind the card that is chosen, else before the speaker;
-an instrument hears the keyboard and goes to the speaker beside what is there
+an instrument takes the keyboard and goes to the speaker beside what is there
 (`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
 possible it stays loose, and so does a tone, because it would sound by itself.
 
