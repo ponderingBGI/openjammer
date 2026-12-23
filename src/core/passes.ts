@@ -121,7 +121,7 @@ export function closedLines(model: Wired, gone: ReadonlySet<string>, pulled: Rea
 }
 
 /** The input the cable into `to` is seen to end in: behind the joints that add cables up. */
-function endOf(joints: ReadonlyMap<string, string>, to: string): string {
+export function endOf(joints: ReadonlyMap<string, string>, to: string): string {
     const next = joints.get(splitRef(to)[0]);
     return next === undefined ? to : endOf(joints, next);
 }

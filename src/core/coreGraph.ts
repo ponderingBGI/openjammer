@@ -32,6 +32,7 @@ import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { cardsAt, placeInSight, placesOnCanvas } from '../utils/canvasInSight';
+import { BELOW, freePlace } from '../utils/spawnPlacement';
 import { roomOnCable } from '../utils/roomOnCable';
 import { stepBackFor, stepBackForCards } from '../utils/stepBack';
 import { logger } from '../utils/log';
@@ -62,7 +63,7 @@ import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
 import { closedLines } from './passes';
-import { firstSets, playsAtOnce } from './playsAtOnce';
+import { copyBehind, firstSets, heardToo, playsAtOnce } from './playsAtOnce';
 import { instrumentActions } from './kindWords';
 import { corePortName } from './nodeKeys';
 import {
@@ -607,15 +608,20 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
         const pointed = ctx?.node?.id ?? (ctx?.selectedIds.length === 1 ? ctx.selectedIds[0] : undefined);
         const beside = pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
+        const id = await addPlanned((model, claimed) => playsAtOnce(model, claimed, kind, sets, beside), holder, `Add ${kind}`, ctx?.point);
+        if (id) bring(kind);
+        return id;
+    };
+    /** Add what these lines add, first of all a node, where there is room for it, as one step; the node, or null when there are none. */
+    const addPlanned = async (linesFor: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null, holder: string | null, label: string, at?: Position): Promise<string | null> => {
         let planned: PlannedEdit | undefined;
         const answer = await binding.applyEdit((model, claimed) => {
-            const lines = playsAtOnce(model, claimed, kind, sets, beside);
-            const plan = lines && planEdit(model, claimed, lines.join('\n'), placesOnCanvas(ctx?.point, holder));
+            const lines = linesFor(model, claimed);
+            const plan = lines && planEdit(model, claimed, lines.join('\n'), placesOnCanvas(at, holder));
             planned = plan && !('refused' in plan) ? plan : undefined;
             return planned?.lines ?? null;
-        }, `Add ${kind}`, { holder });
+        }, label, { holder });
         if (!planned || !answer.ok) return null;
-        bring(kind);
         if (planned.room) stepBackFor(planned.room);
         return holder ? `${holder}/${planned.added[0]}` : planned.added[0]!;
     };
@@ -1150,7 +1156,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const turnRow = (nodeId: string, row: number) => keep(nodeId, 'Rows', true, (level, local) => `rows ${rowsWith(rowsOf(level, local), row)}`);
 
     /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
-    const again = (from: CoreClip & { from?: string | null }, holder: string | null, dx: number, dy: number, label: string) => {
+    const again = (from: CoreClip & { from?: string | null }, holder: string | null, dx: number, dy: number, label: string, heard = false) => {
         let names = new Map<string, string>();
         let prefix = '';
         enqueue({
@@ -1162,7 +1168,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const sameLevel = from.from === undefined || from.from === level.kind;
                 const made = againLines(level.model, from, dx, dy, reservedOf(levelOf(level)), sameLevel);
                 names = made.names;
-                return scopedLines(level.kind, keepPlaces(level, made.lines));
+                const claimed = new Set([...reservedOf(levelOf(level)), ...names.values()]);
+                const beside = heard ? heardToo({ ...level.model, patch: patchAfter(level.model.patch, made.lines) }, claimed, names) : [];
+                return scopedLines(level.kind, keepPlaces(level, [...made.lines, ...beside]));
             },
             record: true,
             label,
@@ -1450,7 +1458,24 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (!level) return;
             const local = chosen.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local).filter((id) => !isPanel(id) && level.model.patch.nodes.get(id)?.kind !== TRACK_KIND);
             const taken = takeCopy(level.model, overlayOf(levelOf(level)), local);
-            if (taken) again(taken, holder, STEP, STEP, 'Duplicate');
+            if (!taken) return;
+            if (local.length === 1 && copyBehind(level.model, new Set(), local[0]!)) {
+                void addPlanned((model, claimed) => copyBehind(model, claimed, local[0]!), holder, 'Duplicate').then((id) => {
+                    if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+                });
+                return;
+            }
+            // Under the originals, with all that is chosen as it stands. The one that is open closes for its copy.
+            const all = [...cardsAt(holder)].map(([id, box]) => {
+                const kind = chosen.includes(id) && level.model.patch.nodes.get(splitStoreId(id).local)?.kind;
+                return { id, ...box, ...(kind ? restingSize(level.model, kind) : {}) };
+            });
+            const cards = all.filter(({ id }) => chosen.includes(id));
+            const [x, y] = [Math.min(...cards.map((card) => card.x)), Math.min(...cards.map((card) => card.y))];
+            const size = { width: Math.max(...cards.map((card) => card.x + card.width)) - x, height: Math.max(...cards.map((card) => card.y + card.height)) - y };
+            const at = freePlace({ x, y: y + size.height + BELOW }, size, all);
+            again(taken, holder, at.x - x, at.y - y, 'Duplicate', true);
+            stepBackFor({ ...at, ...size });
         },
         beginGesture: () => {
             depth++;
