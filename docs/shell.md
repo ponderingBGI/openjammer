@@ -40,6 +40,12 @@ grey. No hand can turn it: pulled at, it gives a little and springs back (`PortD
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
 
+**Its name is changed where it stands** (`CardTitle.tsx`): a double click on it, or `F2` for the card
+that is chosen. The words do not move and the field has no frame, only a line under them. Enter or a
+press elsewhere gives the name, Escape leaves it, and an empty one gives the card back the name of
+what it is. An instrument and the one track that plays it are renamed together while they are called
+the same (`src/core/names.ts`).
+
 ## Going inside
 
 `src/components/Canvas/flight.ts` (the way), `camera.ts` (its arithmetic), `miniature.ts` and
@@ -159,7 +165,7 @@ control in another and fold its label into the key's own name.
 cardinality, so grabbing a connected output starts a **new** cable and every cable already
 leaving it stays — one voice can feed the speaker and the looper at once. An **input** is
 where a cable is taken in hand, so grabbing a connected input **picks its cable up** (of several,
-the last one plugged in): drop it on another
+the one under the pointer; by keyboard, the last one plugged in): drop it on another
 input and the cable's destination moves (announced "Moved cable from X to Y", one `Ctrl+Z`);
 drop it on an output and the cable's *source* changes instead. Dropping onto an occupied
 input adds up where it takes sound or notes, and replaces what was there where it takes a value
@@ -184,8 +190,9 @@ an instrument hears the keyboard and goes to the speaker beside what is there
 (`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
 possible it stays loose, and so does a tone, because it would sound by itself.
 
-There is no cable-**body** drag. `Cable`'s hit path is a *select* target (then `Delete`), not a
-handle; the way to move a cable is its input end.
+**A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
+had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
+side by side in its socket (`sharedSocket.ts`), so each can be seen and taken on its own.
 
 ---
 

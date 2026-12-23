@@ -178,6 +178,11 @@
     opacity: 1;
 }
 
+/* What a workflow lacks is got inside: the way in shows. */
+.core-picture-card__studio.oj-btn.is-needed {
+    opacity: 1;
+}
+
 .core-picture-card__studio.oj-btn:hover {
     color: var(--text-primary);
     background: var(--bg-primary);
