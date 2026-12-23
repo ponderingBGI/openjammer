@@ -446,6 +446,21 @@ fn the_song_is_rendered_to_its_end_and_then_its_tail() {
         (96_000 + 12_000..96_000 + 16_000).contains(&frames),
         "{line}"
     );
+    // The loop, the count-in and the metronome it is practised with are no
+    // part of it.
+    for edit in ["loop 0 2", "loop on", "count 1"] {
+        assert!(client.ask(&format!("transport {edit}")).0, "{edit}");
+    }
+    for edit in [
+        "node click audio.click",
+        "node click-out audio.out",
+        "wire click.audio -> click-out.audio",
+    ] {
+        assert!(client.ask(edit).0, "{edit}");
+    }
+    let (line, said) = client.render("render song tail=0.5 bits=24");
+    assert!(line.starts_with("rendered "), "{line} {said:?}");
+    assert!(std::fs::read(rendered(&line).1).unwrap() == served);
     // A song that cannot be read has no length either: the render says
     // what is wrong with it.
     scratch.write("p.oj.song", &SONG.replace("at=960 ", "at=960.5 "));

@@ -562,7 +562,8 @@ still pending**; the stored layers and clip verbs are the seam that future UI wi
 44.1 to 96 kHz, with a fixed or automatic release tail, on the desktop and in a page. The engine
 renders the patch and its song while the patch plays on (`render` in
 [core/README.md](../core/README.md)), and the dialog reports duration, peak and clipping instead
-of hiding a bad bounce.
+of hiding a bad bounce. The loop, the count-in and the metronome are for practising: a file never
+has them, and Export works while they are on.
 
 `oj render`, from `core/`, writes a patch and the song beside it without a sound card:
 
