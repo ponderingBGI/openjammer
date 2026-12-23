@@ -1970,6 +1970,25 @@ fn a_change_made_in_a_plugin_editor_comes_back_as_one_undoable_edit() {
     assert!(said.contains("editor=closed"), "{said}");
 }
 
+#[test]
+fn what_a_plugin_says_of_itself_as_it_starts_is_no_edit() {
+    let s = Scratch::new("starts");
+    s.scan();
+    let kind = "clap.org.openjammer.test.miditone";
+    let patch = s.write(
+        "starts.oj",
+        &format!("node m {kind}\nnode out audio.out\nwire m.audio -> out.audio\n"),
+    );
+    let before = std::fs::read_to_string(&patch).unwrap();
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    let heard = listener.during(Duration::from_millis(1500));
+    assert!(heard.iter().all(|l| !l.contains("m.level")), "{heard:#?}");
+    // Nobody turned anything: the patch is as it was written.
+    assert_eq!(std::fs::read_to_string(&patch).unwrap(), before);
+}
+
 const PRESET: &str = "clap.org.openjammer.test.preset";
 
 /// The stored files beside a patch, but for one being written.

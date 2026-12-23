@@ -7,7 +7,8 @@
  * - An instrument (notes in, sound out) hears the keyboard, and goes to the
  *   speaker beside what is there already. One that is played on its own card, a
  *   drum kit, leaves the keyboard to what it plays: nobody wants a drum with
- *   every note of the synth.
+ *   every note of the synth. A plugin says itself that it is one: some take a
+ *   sound in too.
  * - A sound that waits to be started (a sample) goes to the speaker the same way.
  *
  * Only where there is one answer: with two speakers or two keyboards and none of
@@ -59,8 +60,8 @@ function cablesFor(model: CoreModel, id: string, kind: string, beside?: string, 
     return waits(spec) ? toSpeaker(model, id, spec) : [];
 }
 
-const isEffect = (kind: Kind) => kind.in.filter(isSound).length === 1 && kind.out.filter(isSound).length === 1 && !kind.in.some(isNotes);
-const isInstrument = (kind: Kind) => kind.in.some(isNotes) && kind.out.some(isSound) && !kind.in.some(isSound);
+const isEffect = (kind: Kind) => kind.in.filter(isSound).length === 1 && kind.out.filter(isSound).length === 1 && (kind.plugin ? !kind.plugin.instrument : !kind.in.some(isNotes));
+const isInstrument = (kind: Kind) => kind.in.some(isNotes) && kind.out.some(isSound) && (kind.plugin?.instrument || !kind.in.some(isSound));
 /** Makes a sound, and nothing else, only when it is told to, by a trigger that nothing gives it by itself. */
 const waits = (kind: Kind) => kind.out.length > 0 && kind.out.every(isSound) && kind.in.some((port) => port.flow === 'event' && !port.from) && !kind.in.some((port) => isSound(port) || isNotes(port));
 
