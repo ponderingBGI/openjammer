@@ -1,32 +1,29 @@
-import type { SurfaceId } from '../store/uiViewStore';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipboardStore';
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
-import { deleteRange, pasteCutBuffer, splitRange } from './ops';
+import { deleteRange, duplicateClips, pasteCutBuffer, splitAt, splitRange } from './ops';
+import { buildTempoMap, sampleToTick } from './tempoMap';
 import { timebase } from './time';
+import type { ArrangementClip } from './types';
 import type { Verb } from './verbs';
 
-function activeSurface(surface?: SurfaceId): 'arrangement' | 'pianoroll' {
-    return surface === 'pianoroll' ? 'pianoroll' : 'arrangement';
-}
-
-export function copySelection(surface?: SurfaceId): boolean {
+export function copySelection(): boolean {
     const store = useArrangementStore.getState();
     if (!store.arrangement) return false;
     const editing = useEditingContextStore.getState();
-    const which = activeSurface(surface);
-    const buffer = captureCutBuffer(store.arrangement, editing.viewports[which].selection, editing.enteredClipId ?? editing.viewports[which].selection.clipIds[0]);
+    const { selection } = editing.viewports.arrangement;
+    const buffer = captureCutBuffer(store.arrangement, selection, editing.enteredClipId ?? selection.clipIds[0]);
     if (!buffer) return false;
     useClipboardStore.getState().setBuffer(buffer);
     return true;
 }
 
-function removalVerbs(surface?: SurfaceId): Verb[] {
+function removalVerbs(): Verb[] {
     const store = useArrangementStore.getState();
     const arrangement = store.arrangement;
     if (!arrangement) return [];
     const editing = useEditingContextStore.getState();
-    const selection = editing.viewports[activeSurface(surface)].selection;
+    const selection = editing.viewports.arrangement.selection;
     if (selection.timeRange) return deleteRange(arrangement, selection.timeRange.fromTick, selection.timeRange.toTick, selection.timeRange.trackIds, store.mintId).verbs;
     const verbs: Verb[] = selection.clipIds.map((clipId) => ({ kind: 'removeClip', clipId }));
     verbs.push(...selection.noteIds.map((noteId) => ({ kind: 'removeNote', noteId } as const)));
@@ -36,23 +33,23 @@ function removalVerbs(surface?: SurfaceId): Verb[] {
     return verbs;
 }
 
-export function cutSelection(surface?: SurfaceId): boolean {
-    if (!copySelection(surface)) return false;
-    const verbs = removalVerbs(surface);
+export function cutSelection(): boolean {
+    if (!copySelection()) return false;
+    const verbs = removalVerbs();
     if (!verbs.length) return false;
-    useArrangementStore.getState().apply(verbs, { surface: activeSurface(surface) });
-    useEditingContextStore.getState().clearSelection(activeSurface(surface));
-    useEditingContextStore.getState().beginSelectionOpHistory(activeSurface(surface));
+    useArrangementStore.getState().apply(verbs);
+    useEditingContextStore.getState().clearSelection('arrangement');
+    useEditingContextStore.getState().beginSelectionOpHistory('arrangement');
     return true;
 }
 
 /** Delete is intentionally clipboard-preserving (BC-27). */
-export function deleteSelection(surface?: SurfaceId): boolean {
-    const verbs = removalVerbs(surface);
+export function deleteSelection(): boolean {
+    const verbs = removalVerbs();
     if (!verbs.length) return false;
-    useArrangementStore.getState().apply(verbs, { surface: activeSurface(surface) });
-    useEditingContextStore.getState().clearSelection(activeSurface(surface));
-    useEditingContextStore.getState().beginSelectionOpHistory(activeSurface(surface));
+    useArrangementStore.getState().apply(verbs);
+    useEditingContextStore.getState().clearSelection('arrangement');
+    useEditingContextStore.getState().beginSelectionOpHistory('arrangement');
     return true;
 }
 
@@ -70,7 +67,8 @@ function resolveTargetTracks(): string[] {
     return index < 0 ? [] : arrangement.tracks.slice(index).map((track) => track.id ?? track.ref);
 }
 
-export function paste(options: { atTick?: number; times?: number; surface?: SurfaceId; toTrackIds?: string[] } = {}): boolean {
+/** `notes`: inside a clip, where what is pasted is notes and goes into it. */
+export function paste(options: { atTick?: number; times?: number; notes?: boolean; toTrackIds?: string[] } = {}): boolean {
     const arrangementStore = useArrangementStore.getState();
     const arrangement = arrangementStore.arrangement;
     const clipboard = useClipboardStore.getState();
@@ -80,23 +78,22 @@ export function paste(options: { atTick?: number; times?: number; surface?: Surf
     const count = clipboard.notePasteAttempt(position);
     const tb = timebase(arrangement);
     const grid = gridTicks(editing.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, editing.viewports.arrangement.pxPerTick, true) ?? 1;
-    const surface = activeSurface(options.surface);
-    const noteDuration = Math.ceil(clipboard.buffer.durationTick / grid) * grid;
+    const spacingTick = options.notes ? Math.ceil(clipboard.buffer.durationTick / grid) * grid : clipboard.buffer.durationTick;
     const result = pasteCutBuffer(arrangement, clipboard.buffer, {
         atTick: position,
         targetTrackIds: options.toTrackIds ?? resolveTargetTracks(),
-        focusedClipId: editing.enteredClipId ?? editing.viewports.pianoroll.selection.clipIds[0],
+        focusedClipId: editing.enteredClipId,
         times: options.times,
-        repeatOffset: pasteOffset(position, count, surface === 'pianoroll' ? noteDuration : clipboard.buffer.durationTick, grid),
-        spacingTick: surface === 'pianoroll' ? noteDuration : clipboard.buffer.durationTick,
-        consume: surface === 'pianoroll' ? 'notes' : 'all',
+        repeatOffset: pasteOffset(position, count, spacingTick, grid),
+        spacingTick,
+        consume: options.notes ? 'notes' : 'all',
         mint: arrangementStore.mintId,
     });
     if (!result.verbs.length) return false;
     arrangementStore.apply(result.verbs);
     const context = useEditingContextStore.getState();
-    context.setSelection(surface, { clipIds: result.selectedClipIds ?? [], noteIds: result.selectedNoteIds ?? [] });
-    context.beginSelectionOpHistory(surface);
+    context.setSelection('arrangement', { clipIds: result.selectedClipIds ?? [], noteIds: result.selectedNoteIds ?? [] });
+    context.beginSelectionOpHistory('arrangement');
     return true;
 }
 
@@ -135,5 +132,62 @@ export function duplicateSelectedRange(): boolean {
     store.apply(result.verbs);
     context.setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
     context.beginSelectionOpHistory('arrangement');
+    return true;
+}
+
+/** The clips that are chosen, in the order of the song. */
+export function chosenClips(): Array<ArrangementClip & { id: string }> {
+    const ids = new Set(useEditingContextStore.getState().viewports.arrangement.selection.clipIds);
+    return (useArrangementStore.getState().arrangement?.tracks ?? []).flatMap((track) => track.clips).filter((clip): clip is ArrangementClip & { id: string } => clip.id !== undefined && ids.has(clip.id));
+}
+
+/** How far on a second one of something goes: right behind the first, on the grid. */
+export const stepBehind = (length: number, grid: number): number => Math.max(1, Math.ceil(length / grid - 0.01) * grid);
+
+/** How far on the chosen clips are put down again. */
+export function duplicateStep(): number {
+    const { arrangement } = useArrangementStore.getState();
+    const clips = chosenClips();
+    if (!arrangement || !clips.length) return 0;
+    const { gridUnit, viewports } = useEditingContextStore.getState();
+    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
+    const length = Math.max(...clips.map((clip) => clip.startTick + clip.lengthTick)) - Math.min(...clips.map((clip) => clip.startTick));
+    return stepBehind(length, gridTicks(gridUnit, ticksPerBeat, ticksPerBar, viewports.arrangement.pxPerTick, true) ?? 1);
+}
+
+/** Another of the chosen clips, or of the stretch of time that is chosen, right behind them. */
+export function duplicateSelection(): boolean {
+    if (duplicateSelectedRange()) return true;
+    const store = useArrangementStore.getState();
+    const step = duplicateStep();
+    if (!store.arrangement || !step) return false;
+    const result = duplicateClips(store.arrangement, chosenClips().map((clip) => clip.id), step, store.mintId);
+    store.apply(result.verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
+    return true;
+}
+
+/** Cut the chosen clips in two at `atTick`. `false`: none of them lies there. */
+export function splitSelectionAt(atTick: number): boolean {
+    const store = useArrangementStore.getState();
+    if (!store.arrangement) return false;
+    const result = splitAt(store.arrangement, useEditingContextStore.getState().viewports.arrangement.selection.clipIds, atTick, store.mintId);
+    if (!result.verbs.length) return false;
+    store.apply(result.verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
+    return true;
+}
+
+/** Where an edit without a hand goes: the playhead, or where it is on its way to. */
+export function editPoint(): number {
+    const { arrangement, transportPending, pendingSeekSample, playheadTick } = useArrangementStore.getState();
+    return arrangement && transportPending === 'seek' && pendingSeekSample != null ? sampleToTick(buildTempoMap(arrangement), pendingSeekSample) : playheadTick;
+}
+
+/** Silence each of the chosen clips, or let it be heard again. */
+export function muteSelection(): boolean {
+    const clips = chosenClips();
+    if (!clips.length) return false;
+    useArrangementStore.getState().apply(clips.map((clip) => ({ kind: 'setClipMute' as const, clipId: clip.id, mute: !clip.mute })));
     return true;
 }

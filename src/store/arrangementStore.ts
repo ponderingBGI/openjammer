@@ -21,7 +21,6 @@ import type { CapturedNote } from '../core/wire';
 import type { RecordTrackBinding } from '../song/recording';
 import { logger } from '../utils/log';
 import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVerb, type TransportSnapshot } from './historyStore';
-import type { SurfaceId } from './uiViewStore';
 
 const log = logger('song');
 
@@ -398,12 +397,12 @@ interface ArrangementStore {
     adoptArrangement: (arr: Arrangement, options?: { asIs?: boolean }) => boolean;
     /** Apply one verb or an atomic batch. Preview applications are transient; the
      * next non-preview application commits one history entry and re-anchors once. */
-    apply: (verb: Verb | Verb[], options?: { preview?: boolean; surface?: Extract<SurfaceId, 'arrangement' | 'pianoroll'> }) => ArrangementApplyResult;
+    apply: (verb: Verb | Verb[], options?: { preview?: boolean }) => ArrangementApplyResult;
     undo: () => void;
     redo: () => void;
     canUndo: () => boolean;
     canRedo: () => boolean;
-    beginGesture: (label: string, surface?: Extract<SurfaceId, 'arrangement' | 'pianoroll'>) => number;
+    beginGesture: (label: string) => number;
     isGestureOpen: (id?: number) => boolean;
     previewGesture: (verbs: Verb | Verb[]) => void;
     commitGesture: (id?: number) => void;
@@ -438,14 +437,13 @@ let idCounter = 1;
 export const useArrangementStore = create<ArrangementStore>((set, get) => {
     let previewBase: Arrangement | null = null;
     let previewVerbs: Verb[] = [];
-    let previewSurface: 'arrangement' | 'pianoroll' = 'arrangement';
     let gestureDepth = 0;
     let gestureId = 0;
     let gestureIds: number[] = [];
     let gestureFrames: Array<{ committed: Verb[]; preview: Verb[] }> = [];
     let gestureWatchdog: ReturnType<typeof setTimeout> | null = null;
     let queuedEditId = 0;
-    let queuedApplies: Array<{ verbs: Verb[]; surface: 'arrangement' | 'pianoroll'; result: QueuedEditResult; undoRequested: boolean }> = [];
+    let queuedApplies: Array<{ verbs: Verb[]; result: QueuedEditResult; undoRequested: boolean }> = [];
 
     const clearGestureWatchdog = (): void => {
         if (gestureWatchdog !== null) clearTimeout(gestureWatchdog);
@@ -467,7 +465,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         }, GESTURE_WATCHDOG_MS);
     };
 
-    const applyAtomic = (verbs: Verb[], surface: 'arrangement' | 'pianoroll'): { ok: boolean; summary: string } => {
+    const applyAtomic = (verbs: Verb[]): { ok: boolean; summary: string } => {
         const arr = get().arrangement;
         if (!arr || verbs.length === 0) return { ok: false, summary: 'Timeline edit was rejected: no song or verbs.' };
         try {
@@ -477,7 +475,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 verbs.map((item): EditVerb => ({ domain: 'arrangement', verb: item })),
                 inverse.map((item): EditVerb => ({ domain: 'arrangement', verb: item })),
                 verbs.length === 1 ? verbs[0]!.kind : 'Edit timeline',
-                surface,
+                'arrangement',
             );
             return { ok: true, summary: `Applied ${verbs.length} queued timeline edit(s).` };
         } catch (error) {
@@ -493,7 +491,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         const queue = queuedApplies;
         queuedApplies = [];
         for (const item of queue) {
-            const applied = applyAtomic(item.verbs, item.surface);
+            const applied = applyAtomic(item.verbs);
             item.result.status = applied.ok ? 'applied' : 'rejected';
             item.result.summary = applied.summary;
             set({ lastQueuedEditResult: { ...item.result } });
@@ -650,7 +648,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             if (verbs.length === 0) return { status: 'applied' };
             if (previewBase && useHistoryStore.getState().open && !isPreview) {
                 const result: QueuedEditResult = { id: ++queuedEditId, status: 'queued', summary: 'Queued behind a live performer gesture.' };
-                const queued = { verbs: structuredClone(verbs), surface: options?.surface ?? 'arrangement' as const, result, undoRequested: false };
+                const queued = { verbs: structuredClone(verbs), result, undoRequested: false };
                 queuedApplies.push(queued);
                 set({ lastQueuedEditResult: { ...result } });
                 return {
@@ -678,7 +676,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 verbs.map((item): EditVerb => ({ domain: 'arrangement', verb: item })),
                 inverse.map((item): EditVerb => ({ domain: 'arrangement', verb: item })),
                 verbs.length === 1 ? verbs[0]!.kind : 'Edit timeline',
-                options?.surface ?? 'arrangement',
+                'arrangement',
             );
             return { status: 'applied' };
         },
@@ -703,17 +701,16 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         redo: () => useHistoryStore.getState().redo(),
         canUndo: () => useHistoryStore.getState().canUndo(),
         canRedo: () => useHistoryStore.getState().canRedo(),
-        beginGesture: (label, surface = 'arrangement') => {
+        beginGesture: (label) => {
             if (!previewBase) {
                 previewBase = get().arrangement;
                 previewVerbs = [];
-                previewSurface = surface;
             }
             gestureDepth += 1;
             gestureId += 1;
             gestureIds.push(gestureId);
             gestureFrames.push({ committed: [], preview: [] });
-            useHistoryStore.getState().begin(label, surface);
+            useHistoryStore.getState().begin(label, 'arrangement');
             armGestureWatchdog();
             return gestureId;
         },
@@ -771,7 +768,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 verbs.map((item): EditVerb => ({ domain: 'arrangement', verb: item })),
                 inverse.map((item): EditVerb => ({ domain: 'arrangement', verb: item })),
                 undefined,
-                previewSurface,
+                'arrangement',
             );
             useHistoryStore.getState().commit();
             flushQueuedApplies();

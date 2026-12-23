@@ -92,7 +92,7 @@ export function resolveKeydown(event: KeyboardEvent): boolean {
     // surface runs its whole set. Every enclosing surface contributes just its
     // `inherit: true` entries, so a key the piano roll does not consume can
     // reach undo, transport or the Escape cascade — and can never reach the
-    // arrangement's editing letters (`s` split, `0` mute, the tool keys).
+    // arrangement's editing letters (`s` split, `0` mute).
     const surfacePath: Array<{ surface: string; setId?: string }> = [];
     let element = document.activeElement?.closest<HTMLElement>('[data-keymap-surface]') ?? null;
     while (element) {

@@ -65,7 +65,8 @@
 }
 
 .auto-param-panel__scroll {
-    padding: 2px var(--space-sm);
+    /* The card's own padding, so its sockets stand in one line with the others. */
+    padding: 2px 14px;
 }
 
 /* Only a long table (LONG_TABLE) scrolls; a shorter one shows every row. */
@@ -208,10 +209,4 @@
 .plugin-node-footer button[aria-pressed='true'] {
     background: var(--bg-tertiary);
     color: var(--warning-ink);
-}
-
-/* Unsaved plugin state: the word in a warn StatusPill, shown only while it is
-   true. A footer is 24px, so the pill sits a little tighter than elsewhere. */
-.oj-status-pill.plugin-node-footer__unsaved {
-    padding: 1px 6px;
 }

@@ -7,6 +7,7 @@ import {
     type HTMLAttributes,
     type KeyboardEvent,
     type PointerEvent as ReactPointerEvent,
+    type ReactNode,
 } from 'react';
 import { clamp01, knobNorm, knobRotation, knobValue } from './knobMath';
 import './Knob.css';
@@ -47,12 +48,21 @@ export interface KnobProps
     /** Double-click target. Omit it and double-click does nothing. */
     defaultValue?: number;
     disabled?: boolean;
+    /**
+     * A cable turns it: it moves with what the cable brings and no hand can.
+     * Pulled at, it gives a little and springs back.
+     */
+    driven?: boolean;
+    /** Its socket, in the gap under the dial where the tick never goes (`Jack`). */
+    socket?: ReactNode;
 }
 
 /** Normalised increment used when no explicit `step` is given. */
 const DEFAULT_STEP_NORM = 0.01;
 /** Wheel notches and key repeats share one undo boundary after input settles. */
 const QUIET_COMMIT_MS = 180;
+/** How far a dial gives that a cable holds, however hard it is pulled. */
+const GIVE_PX = 5;
 
 /**
  * A rotary control — the thing that makes a node read as an instrument.
@@ -87,15 +97,21 @@ export function Knob({
     step,
     defaultValue,
     disabled = false,
+    driven = false,
+    socket,
     className,
     style,
     ...rest
 }: KnobProps) {
     const dialRef = useRef<HTMLDivElement>(null);
     const [dragging, setDragging] = useState(false);
+    /** A hand is not on it, or not the one that turns it. */
+    const held = disabled || driven;
 
     /** Live gesture state — refs, so a move never re-renders on its own account. */
     const gesture = useRef({ lastY: 0, norm: 0, value, pointerId: -1, open: false });
+    /** Where a dial that a cable holds was taken. */
+    const pulledFrom = useRef<number | null>(null);
     /** Latest props the window handlers need without re-subscribing every frame. */
     const latest = useRef({ min, max, log, dragRange, onChange, onCommit });
     const quietCommitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -189,7 +205,7 @@ export function Knob({
        takes the wheel, so scrolling a panel full of knobs still scrolls. */
     useEffect(() => {
         const el = dialRef.current;
-        if (!el || disabled) return;
+        if (!el || held) return;
         const onWheel = (event: WheelEvent) => {
             if (document.activeElement !== el) return;
             event.preventDefault();
@@ -212,7 +228,7 @@ export function Knob({
         };
         el.addEventListener('wheel', onWheel, { passive: false });
         return () => el.removeEventListener('wheel', onWheel);
-    }, [disabled, emit, scheduleQuietCommit, step]);
+    }, [held, emit, scheduleQuietCommit, step]);
 
     /* Keep the gesture's idea of the value in step with the controlled prop —
        the wheel handler reads it. Never touched during render. */
@@ -231,6 +247,10 @@ export function Knob({
         } catch {
             /* Capture is an optimisation; the window listeners are the contract. */
         }
+        if (driven) {
+            pulledFrom.current = event.clientY;
+            return;
+        }
         gesture.current = {
             lastY: event.clientY,
             norm: knobNorm(value, min, max, log),
@@ -239,6 +259,16 @@ export function Knob({
             open: true,
         };
         setDragging(true);
+    };
+
+    const pull = (event: ReactPointerEvent<HTMLDivElement>) => {
+        if (pulledFrom.current === null) return;
+        const by = event.clientY - pulledFrom.current;
+        event.currentTarget.style.translate = `0 ${GIVE_PX * Math.tanh(by / 40)}px`;
+    };
+    const letGo = (event: ReactPointerEvent<HTMLDivElement>) => {
+        pulledFrom.current = null;
+        event.currentTarget.style.translate = '';
     };
 
     const nudge = (steps: number) => {
@@ -265,7 +295,7 @@ export function Knob({
     };
 
     const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-        if (disabled) return;
+        if (held) return;
         switch (event.key) {
             case 'ArrowUp':
             case 'ArrowRight':
@@ -294,11 +324,11 @@ export function Knob({
     };
 
     const handleDoubleClick = () => {
-        if (disabled || defaultValue == null) return;
+        if (held || defaultValue == null) return;
         jumpTo(defaultValue, false);
     };
 
-    const classes = ['oj-knob-wrap', disabled && 'is-disabled', className]
+    const classes = ['oj-knob-wrap', disabled && 'is-disabled', driven && 'is-driven', className]
         .filter(Boolean)
         .join(' ');
 
@@ -320,7 +350,7 @@ export function Knob({
     // only — it does nothing to the wheel or the arrows. PageUp/PageDown (±10)
     // and Home/End (min/max) are real and deliberately left to the help panel;
     // naming six gestures in a tooltip is a paragraph, not an affordance.
-    const gestureHint = defaultValue == null
+    const gestureHint = driven ? undefined : defaultValue == null
         ? 'Drag, or the wheel or arrows once focused. Shift for a fine drag.'
         : 'Drag, or the wheel or arrows once focused. Shift for a fine drag; double-click to reset.';
     const { title: named, ...wrapRest } = rest;
@@ -347,11 +377,14 @@ export function Knob({
                 aria-valuetext={display}
                 aria-orientation="vertical"
                 aria-disabled={disabled || undefined}
+                aria-readonly={driven || undefined}
                 onPointerDown={handlePointerDown}
+                {...(driven ? { onPointerMove: pull, onPointerUp: letGo, onPointerCancel: letGo } : {})}
                 onKeyDown={handleKeyDown}
                 onBlur={flushQuietCommit}
                 onDoubleClick={handleDoubleClick}
             />
+            {socket}
             {/* One line under the dial: its name, and its value while a hand is on it. */}
             <span className="oj-knob__caption">
                 <span className="oj-knob__label">{label}</span>

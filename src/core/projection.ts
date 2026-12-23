@@ -18,17 +18,18 @@
  */
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
-import { liveFaceOf, panelDraws, panelShows } from './liveFaces';
+import { faceInputs, onGenericFace } from './faceInputs';
+import { folded, liveFaceOf, panelShows } from './liveFaces';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
-import { isPluginParam, PLUGIN_OWN, pluginFaceParams } from './corePlugins';
+import { pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import { KNOB_LIMIT, LONG_TABLE } from '../components/params/paramModel';
 import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
-import { faceData, faceForKind, faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
+import { faceData, faceForKind, faceValues, facesForType, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, portWords, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { backstage, stripsAfter, throughCables } from './backstage';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
@@ -264,6 +265,8 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'audio.out': 'Sound out',
     'keys.in': 'Keys',
     'audio.poly': 'Synth',
+    'colour.hsv': 'HSV',
+    'ctl.lfo': 'LFO',
     'midi.in': 'MIDI in',
     'picture.out': 'Picture out',
     'picture.file': 'Photo',
@@ -334,24 +337,24 @@ function outputsHeight(kind: Kind | undefined): number {
 }
 
 /**
- * About how tall the generic face draws a kind: the header, a row per port,
- * its parameters as the panel lays them out, the outputs, the padding. Only the page's own layout uses
- * it (`settle`), to keep cards it places from covering each other.
+ * About how tall the generic face draws a kind once it is opened, so it covers
+ * no other then either: the header, a row for each socket the face has no
+ * control for, its controls as the panel lays them out, the outputs, the
+ * padding. Only the page's own layout uses it (`settle`), to keep cards it
+ * places from covering each other.
  */
 function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
-    // A fresh node hides the inputs its kind shows only once they are of use (`shownInputs.ts`); a wired one shows.
-    const hidden = hiddenInputCount(kind.id, wired, kind);
-    // What the live panel draws itself has no dial or row below it (`PANEL_INPUTS`).
-    const own = kind.in.filter((port) => !panelDraws(kind.id, port.name));
-    // The card as it is once opened, so it covers no other then either.
     // A plugin shows its first few parameters, the rest are in More (`pluginFaceParams`).
-    const face = kind.plugin ? pluginFaceParams(kind, [], {}) : null;
-    const onFace = (port: KindPort) => !face || (!PLUGIN_OWN.has(port.name) && (!isPluginParam(port) || face.has(port.name)));
-    const dials = own.filter((port) => isNumberInput(port) && onFace(port)).length;
-    const rows = own.filter((port) => isTextInput(port) || isColourInput(port) || isBytesInput(port)).length;
-    // Trigger buttons wrap, about four to a row of a 200 px card.
-    const triggers = Math.ceil(triggerInputs(kind).length / 4);
-    return 40 + 32 * Math.max(1, kind.in.length - hidden, kind.out.length - hiddenOutputCount(kind)) + paramsHeight(dials) + 36 * rows + 32 * triggers + outputsHeight(kind) + 24;
+    const params = kind.plugin ? pluginFaceParams(kind, [], {}) : null;
+    const drawn = faceInputs(kind, params);
+    // Of the others a fresh node hides those its kind shows only once they are of use (`shownInputs.ts`); a wired one shows.
+    const sockets = kind.in.length - drawn.size - hiddenInputCount(kind.id, wired, kind);
+    const face = kind.in.filter((port) => onGenericFace(kind, port, params));
+    const dials = (inFold: boolean) => paramsHeight(face.filter((port) => isNumberInput(port) && folded(kind.id, port.name) === inFold).length);
+    const triggers = face.filter((port) => port.flow === 'event').length;
+    const rows = face.filter((port) => !isNumberInput(port)).length - triggers;
+    // Trigger buttons wrap, about three to a row of a 200 px card.
+    return 40 + 32 * Math.max(1, sockets, kind.out.length - hiddenOutputCount(kind)) + dials(false) + dials(true) + 36 * rows + 32 * Math.ceil(triggers / 3) + outputsHeight(kind) + 24;
 }
 
 /**
@@ -394,7 +397,6 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
     multiplier: { width: 190, height: 216 },
     pan: { width: 190, height: 228 },
     width: { width: 190, height: 228 },
-    effect: { width: 226, height: 324 },
     speaker: { width: 232, height: 262 },
 };
 
@@ -761,15 +763,12 @@ export function addNodeLines(
 }
 
 /** The kind an old node type makes when it is added from the menu. */
-export function kindForNewNode(type: NodeType, initialData: Readonly<Record<string, unknown>> = {}): FaceEntry | Refusal {
+export function kindForNewNode(type: NodeType): FaceEntry | Refusal {
     const rows = facesForType(type);
     const live = OLD_TYPES_AS_LIVE_KIND[type];
     if (!rows.length && live) return { kind: live.kind, type, bind: [], unbound: live.lacks, ...(live.sets ? { start: live.sets } : {}), ...(live.texts ? { startTexts: live.texts } : {}) };
     if (!rows.length) return { refused: `${getNodeDefinition(type).name} has no core kind yet` };
-    const first = rows[0]!;
-    if (!first.identity) return first;
-    const merged = { ...faceData(first, () => 0), ...initialData };
-    return kindForFaceData(first, merged) ?? { refused: `${getNodeDefinition(type).name} with these settings has no core kind` };
+    return rows[0]!;
 }
 
 /** Wire an output into an input, replacing what was wired there. */
@@ -867,18 +866,6 @@ export function dataLines(
         for (const [key, value] of Object.entries(patch)) if (!owned.has(key)) ui[key] = value;
         const current = faceData(face, (port) => numberOf(model, overlay, id, port));
         const merged = { ...current, ...patch };
-        const target = kindForFaceData(face, merged);
-        if (!target) return { refused: `the ${getNodeDefinition(face.type).name} face asked for something no core kind does` };
-        if (target.kind !== face.kind) {
-            const swap = swapLines(model, id, target.kind);
-            if ('refused' in swap) return swap;
-            // The new kind starts from its defaults; values the face chose for it follow.
-            const values = faceValues(target, merged);
-            const spec = model.kinds.get(target.kind);
-            const swapped = [...swap];
-            for (const [port, value] of values) swapped.push(`set ${id}.${port} ${formatNumber(clampToPort(spec, port, value))}`);
-            return { lines: swapped, ui };
-        }
         for (const [port, value] of faceValues(face, merged)) {
             if (value !== numberOf(model, overlay, id, port)) setLine(port, value);
         }

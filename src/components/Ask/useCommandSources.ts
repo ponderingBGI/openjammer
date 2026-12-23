@@ -17,9 +17,8 @@
 import { useEffect } from "react";
 import { registerAll } from "../../store/commandRegistry";
 import type { Action, Command } from "../../store/commandRegistry";
-import { useEditingContextStore } from "../../store/editingContextStore";
-import { applyPianoRollQuantize } from "../PianoRoll/actions";
-import { useUiViewStore } from "../../store/uiViewStore";
+import { useTrackLaneViewStore } from "../../store/trackLaneViewStore";
+import { quantizeChosenNotes, toggleDrumRows, toggleStepEntry } from "../PianoRoll/actions";
 import { requestNewProject } from "../Shell/newProjectDialog";
 import { openAsk } from "./openAsk";
 
@@ -36,12 +35,29 @@ function buildAppCommands(): Array<Command | Action> {
     {
       id: "pianoroll.quantize",
       title: "Quantize selected notes",
-      group: "Piano Roll",
-      keywords: ["quantize", "notes", "grid", "swing", "strength"],
-      run: () => {
-        const surface = useUiViewStore.getState().surface === "pianoroll" ? "pianoroll" : "arrangement";
-        applyPianoRollQuantize(useEditingContextStore.getState().viewports[surface].selection.noteIds);
-      },
+      group: "Inside a clip",
+      keywords: ["quantize", "notes", "grid", "tight"],
+      run: quantizeChosenNotes,
+    },
+    {
+      id: "pianoroll.drums",
+      title: "Drum rows",
+      group: "Inside a clip",
+      keywords: ["drums", "kit", "keys", "rows", "names"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      enabled: () => useTrackLaneViewStore.getState().inside !== null,
+      run: toggleDrumRows,
+    },
+    {
+      id: "pianoroll.step-entry",
+      title: "Step entry",
+      group: "Inside a clip",
+      keywords: ["step", "type", "notes", "letters"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      enabled: () => useTrackLaneViewStore.getState().inside !== null,
+      run: toggleStepEntry,
     },
     {
       id: "arrangement.delete-time",

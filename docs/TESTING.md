@@ -39,7 +39,7 @@ The last line answers with `latency_ms`, `period`, `underruns` and `longest`. Wr
 
 ## 3. Plugins
 
-Re-scan in the Plugins panel. Add one effect and one instrument. Open, use and close each editor. Save, close and open the project: the sound must be the same. AU has never been run; VST3 has only been run on Linux.
+Re-scan in the Plugins panel. Add one effect and one instrument. Open each editor, pick a preset in it and close the app without closing the editor. Open the project again: the sound must be the same. AU has never been run; VST3 has only been run on Linux.
 
 ## 4. The agent
 

@@ -11,7 +11,7 @@ For the agent's callable contract, see [agent-tools.md](agent-tools.md).
 
 ## The song and the engine
 
-The arrangement and the piano roll edit the song the engine keeps beside the
+The timeline and the inside of a clip edit the song the engine keeps beside the
 served patch (`<patch>.song`, see "The timeline" in `core/README.md`), and the patch's
 transport plays it. Recording MIDI and audio, loop takes, punch in and out, the click and
 count-in work on the core (see "Recording" below), and recorded audio clips play and are
@@ -183,9 +183,8 @@ glide there; the wheel and the hand are followed at once. Quick presses of `=` a
 Every x comes from `crispLineX` (`src/song/rulerMarks.ts`), so a clip's edge lands on its bar
 line at every zoom.
 
-**An open piano roll is a second view** onto the same song, with its own axis, bar strip,
-scroller and playhead. It stays in view while the lanes scroll. Both playheads read the same tick
-from the same clock.
+**Inside a clip** the timeline is still the timeline: the same ruler, the same grid, the same
+playhead, one clip open in its lane. See [Inside a clip](#inside-a-clip).
 
 **What comes and goes** over the field (the drag's ghost and readout, the snap line, the marquee,
 the range, the playhead's line) lives in one pane, `.arrangement-field-overlay`, that is clipped
@@ -276,7 +275,7 @@ command bar, or agent.
 
 Every timeline drag uses one surface-scoped pointer lifecycle. Capture loss is non-terminal;
 window pointer-up commits, while pointer-cancel, blur, Escape, and that surface unmounting
-restore the exact pre-gesture document. Arrangement teardown never aborts a piano-roll
+restore the exact pre-gesture document. Arrangement teardown never aborts a note's
 gesture. Preview writes share one animation frame. The dominant axis freezes after the
 4 px threshold (scaled 1.75 for coarse pointers), copy-drag is **Alt** held during the drag
 and requires 12 px horizontally, and edge auto-scroll stops after 400 ms when the pointer
@@ -289,21 +288,16 @@ went `pointerdown` → `pointercancel`, the gesture correctly restored the pre-g
 document, and the clip never moved. Everything the hand **grabs** is `touch-action: none` —
 the clip (and therefore its trim, fade and slip zones, which are descendants), the ruler
 stack with its section chips and braces, the lane-height and header-width dividers, the track
-reorder grip, automation points, mixer faders and pan scrubbers, and the piano roll's note
-field, key bed, velocity lane and scroomer. The scroll container itself is `pan-x pan-y`, and
+reorder grip, automation points, mixer faders and pan scrubbers, and the notes, keys and
+velocities inside a clip. The scroll container itself is `pan-x pan-y`, and
 `.arrangement-lane` is deliberately left alone: empty lane ground is how a finger pans the
 field, and a surface that cannot be scrolled by touch is worse than a time range that cannot
 be drawn by one. Measured: a finger moves a clip and `scrollLeft`/`scrollTop` do not change;
 a finger on bare lane ground scrolls the field and no range is written.
 
-**An editor open in a lane owns its own pointers.** The inline piano roll renders *inside*
-`.arrangement-lane`, in place of the clips, so the lane's empty-ground gesture excludes the
-roll exactly as it already excluded `.arrangement-clip`. Without that, every press on a note
-also started the arrangement's range-select: the roll wrote `noteIds` first and the lane
-overwrote the surface selection last, so — since every roll keyboard action begins
-`if (!selectedNoteIds.length) return` — transpose, velocity, nudge, duplicate and delete all
-went dead the moment a pointer touched a note, while the full-surface roll kept working. The
-inline lane and the surface are the same component and never get a second interaction model.
+**The clip one is inside of owns its pointers.** It is drawn inside `.arrangement-lane`, so the
+lane's empty-ground gesture leaves it out as it leaves out `.arrangement-clip`. Otherwise a press
+on a note would also choose a stretch of the lane, and the note would not stay chosen.
 
 Whatever is put down lands on a line of the grid, and the lines drawn are the ones it lands on.
 The grid halves the beat for as long as its lines stand 9 px apart, and is the bar where a beat is
@@ -335,29 +329,54 @@ one bar.
 
 ### The tools
 
-Four on the timeline, five in the roll, the same four letters on both. On the timeline they are
-keys alone: the hand does nearly everything, and a tool that is held shows in the ruler's corner
-and in the pointer. The full piano roll has them as buttons too.
+The same four letters for clips and for notes. They are keys alone: the hand does nearly
+everything, and a tool that is held shows in the ruler's corner and in the pointer.
 
-| Key | Tool | Song | Piano roll |
+| Key | Tool | On clips | On notes |
 |---|---|---|---|
 | `V` | Select | click selects, drag marquees / selects a time range | click selects, drag marquees |
-| `B` | Draw | drag draws a clip (`createClip`) | click/drag draws a note (`drawNotes`) |
-| `X` | Erase | click deletes the clip under the pointer, drag deletes everything the stroke sweeps (`deleteClips`) | the same, one level down (`eraseNotes`); right-click erases a single note whatever the tool |
-| `K` | Knife | click splits the clip at the snapped pointer tick (`splitAt`) | click splits the note at the snapped pointer tick (`splitNotes`) |
-| `T` | Step | — | arms step entry |
+| `B` | Draw | drag draws a clip (`createClip`) | drag draws a note (`drawNotes`); `Ctrl` with the hand does the same |
+| `X` | Erase | click deletes the clip under the pointer, drag deletes everything the stroke sweeps (`deleteClips`) | the same (`eraseNotes`) |
+| `K` | Knife | click splits the clip at the snapped pointer tick (`splitAt`) | click splits the note there (`splitNotes`) |
 
 An erase stroke is **one** history entry however many objects it sweeps, and a stroke that
-touches nothing writes nothing. A cut that lands on an object's own edge is not a cut: it
-emits no verbs and, in the roll, says so in the polite status line. Both tools reach the
+touches nothing writes nothing. A cut that lands on an object's own edge is not a cut: a clip
+stays whole, and a note is cut right where the pointer is instead. After a cut the part behind it is
+chosen, so what comes next is for one half. Both tools reach the
 document only through the shipped ops, so `Ctrl+Z` behaves exactly as it does for a drag.
+
+### The right button
+
+`useTimelineRing.tsx`, `clipTools.tsx`, `../PianoRoll/noteTools.tsx`. It opens the ring of tools
+that a card has ([shell.md](shell.md#the-hand-on-the-canvas)), round the hand, for what is chosen
+if the hand is on it, or else for the clip or note under the hand alone. The ways that cards, clips
+and notes share are the same: right makes another, down removes.
+
+| Way | On clips | On notes |
+|---|---|---|
+| Right | another right behind (`Ctrl+D`) | the same |
+| Down | remove | the same |
+| Left | mute, or let it be heard again | |
+| Up and left | cut it where the hand is | the same |
+| Up and right | go inside | |
+| Down and right | | onto the grid (`Q`), when one is off it |
+
+The clip or note shows it before the button comes up: how far on the second one goes, where the cut
+is, that it goes or goes silent. A cut lands on the grid, or right where the hand is when no line of
+the grid crosses the thing. Held on open ground, or past the ring, the right button moves the view.
+The menu key opens the ring on what is chosen, and a finger that stays opens it too.
+
+### What is chosen is in sight
+
+When an edit, a paste or an undo leaves something chosen and none of it is in sight, the view glides
+to the nearest of it at the scale it has (`bringIntoSight`). While the song plays and the view follows
+the playhead, the view stays with the music.
 
 ### Track headers, lanes and time
 
 Track names edit inline (Enter/changed blur commits, Escape restores), tracks
 reorder with `moveTrack`, the header colour input emits `setTrackColor`, lane height clamps
-to 28–480 px (Alt applies the drag to every lane; double-click restores the default height —
-220 px while an inline piano roll is open, 72 px otherwise — it does not measure content),
+to 28–480 px (Alt applies the drag to every lane; double-click restores the default 72 px),
 and header width clamps to 160–320 px. The lane divider is the bottom 5 px of each lane; the header
 divider is a 6 px column at the header's right edge.
 
@@ -384,34 +403,43 @@ mode: crossing the rightmost 15% jumps to one-sixth from the left. Manual scroll
 field interaction disarms it; play from stopped or F re-arms it. Reduced motion never stops
 the playhead clock and adds no smooth-scroll animation.
 
-## Piano roll
+## Inside a clip
 
-Double-click a MIDI clip to open its piano roll. It shares the song clock and source-note
-ids, so note edits immediately update the arrangement and remain undoable with the parent
-song. The shipped tools cover draw, select/move/copy, resize, velocity, erase, step entry,
-transpose and quantize.
+Double-click a clip of notes, or press `E` on it, and you go into it. Nothing opens over or beside
+the timeline: the stretch of time and the height of the lane move on one spring, the clip's picture
+grows into the notes themselves, the end of the track's header becomes its keys, and the dock takes
+more room if it is low (`useClipFlight.ts`). `Q`, `Escape`, the clip's own cross or a press
+on the empty lane beside it take you out, and the view is where it was: the same stretch, the same
+scale, the same height, the clip chosen. All of it can be turned round at any moment.
 
-The inline lane and the full surface are the **same component at two heights** — the surface
-adds a 40px toolbar and the clip-bounds brackets, never a second interaction model. The
-toolbar carries only what a hand reaches for mid-take: the five tools (`V B X K T`, 28px
-each), the quantize grid chip, a `− +` zoom pair, `Quantize`, the drum-row override, and a `⋯` popover holding
-grid / strength / swing, because those three number fields are set once a session and should
-not cost permanent chrome. Notes are painted in the **`--acc2` ink** — which is now a
-real token, `--accent-two-ink`, reached through the roll's `--piano-roll-note-ink` alias.
-It used to be derived inline as `--universal-connection` carried 60% of the way into
-`--text-primary`; the token shipped and the derivation is gone — at `velocityOpacity()`,
-whose ramp runs
-**0.68 → 1.0**. Both numbers are set by the 3:1 floor rather than by taste: raw `--acc2` at
-FULL opacity is only 3.35:1 on a white-key row, so no alpha floor alone could have carried
-the quiet notes, and at the old 0.45 floor the softest note measured 1.65:1. Composited, the
-softest note is now 3.2:1 light / 4.8:1 dark, and the ramp is still monotonic and still
-exactly 1 at velocity 127. Selection is a 1.5px `--acc` outline plus the one
-ring; notes belonging to other clips render at 22% and are non-interactive. A sharp is drawn
-as a **short bar on the white ground** rather than a fill swap — every "inset" token in this
-system goes *lighter* in dark, so a fill-based black key drew the keyboard upside-down, and
-a shape cannot invert. Row height is `clamp(6px, fieldHeight / pitchSpan, 22px)`: the 6px
-floor is the pointer contract, the 22px ceiling is what lets a narrow pitch range fill the
-surface instead of floating above dead space.
+- **One axis.** The notes stand on the timeline's own ruler, grid and playhead, so there is one
+  zoom, one scroll and one place for every tick. A short clip opens whole; a long one opens at a
+  size a hand can take, at the place that was pressed (`clipTimeView`).
+- **The keys** (`KeyBed.tsx`) stand where the header ends. They sound while they are held, a pull
+  up or down moves through the pitches, a pull to the side makes the rows taller or lower. A track
+  with a kit has the names of its drums there instead, and its notes are hits. The clip opens on
+  the pitches it uses.
+- **A note is its track's colour**, the fuller the harder it was played, with a rim that stands
+  3:1 off every ground it can lie on (`contrast.test.ts`). As it sounds it lights up, and its key
+  with it, from the timeline's one shared frame.
+- **The strip below** shows how hard each note was played. Draw over it to change it; with `Alt` a
+  straight line from where you began.
+- **Playing.** Going in takes the playhead to the clip unless it is in it already. What is played
+  while the song stands still goes into the clip one is inside of ([What you play
+  is kept](#what-you-play-is-kept)).
+
+The hand on the notes: a drag takes a note, by its ends it gets longer or shorter, `Alt` leaves
+the note and takes a copy, `Ctrl` is free of the grid, `Shift` adds to what is chosen. Empty ground
+is a frame that chooses. A double click puts a note where there is none and takes it away where
+there is one, and before that a faint one shows where it would go. The wheel goes up and down the
+keys, `Shift` along the song, `Ctrl` zooms time, `Ctrl`+`Shift` the rows, and `Alt` plays what is
+chosen harder or softer.
+
+**A key sounds once at a time.** A note put on a key that another note holds takes its place,
+whether it was drawn, moved, copied, made longer, transposed or put on the grid: what was there
+ends where the new one begins, begins where it ends, or is gone when it is covered. It is worked
+out from the song as the gesture found it, so what a drag only passes over is whole again
+(`takePlace` in `src/song/ops.ts`; the assistant's edits go the same way).
 
 ### Key resolution and the `inherit` allowlist
 
@@ -424,59 +452,22 @@ wins and calls `preventDefault`.
 
 **Fall-through is allowlisted, not blanket.** Only the innermost surface runs its whole set.
 An enclosing surface contributes just the entries flagged `inherit: true` on the
-`BindingEntry`. In the arrangement those are exactly seven: `arrangement.undo`,
-`arrangement.redo`, `arrangement.transport` (Space), `arrangement.playFromSelection`
-(Shift+Space), `arrangement.addMarker` (Ctrl+M), `arrangement.escape` and `arrangement.exit`.
-Global sets — the command palette, save, export, panels, `Tab` — always run. Everything else
-in the arrangement set is surface-local, so from a focused inline piano roll `s` cannot split,
-`0` cannot mute, `r`, `e`, `l`, `i`, `o`, `p`, `f`, `m`, `[`, `]`, `v b x k`, the arrows,
-Delete/Backspace, `Ctrl+D/E/A`, `Shift+Z`, `+`/`-`, `Ctrl+0`, `Home`/`End`, `Ctrl+←/→` and
-`Alt+←/→` do nothing: an editor can never edit the thing it is editing from underneath.
+`BindingEntry`. From inside a clip these are the timeline's own: undo and redo, `Space` and
+`Shift+Space`, `Ctrl+M`, `Escape` and `Q`, the zoom keys, the grid (`[`, `]`, `Alt+G`), the loop
+and the places in the song, and the tools `V B X K`. What changes clips is not among them, so
+Delete, the arrows and `Ctrl+D` can only mean the notes.
 
-Piano-roll keys live in one `surface: 'pianoroll'` binding set selected
-by the focused roll, whether that roll is inline or full-surface. Editable fields keep their
-native keys. Ctrl+Z / Ctrl+Shift+Z call shared document history from inline and full rolls,
-and Space, Shift+Space and Ctrl+M reach the arrangement through the allowlist. Space
-reaches transport unless Step is armed. `Q` closes the roll — collapsing an inline roll back
-to its previous lane height, or leaving the full-surface roll — and `Escape` clears the
-selection first, then closes. When the roll has nothing left to close, both entries return
-`false` and the arrangement's inherited `exit` / `escape` runs, so there is never a dead key.
-Ctrl+Q quantizes. T arms Step; while it
-is armed, `a w s e d f t g y h u j` enter pitches, Space/Backspace move the cursor, Z and
-Shift+Z change octave, and V/B/X/K do not steal those keystrokes. With Step disarmed,
-V/B/X/K select, draw, erase, and knife. Plain wheel scrolls, Alt+wheel edits velocity,
-Ctrl/Cmd+wheel zooms, and Ctrl/Cmd+Shift+wheel changes the visible pitch-row scale.
-ResizeObserver measures the host and rows never shrink below 6 px. Drawing or step entry
-beyond the active clip posts visible feedback; the clip is not silently extended.
+The keys for notes are one `surface: 'pianoroll'` set (`useNoteKeys.ts`). With notes chosen, the
+arrows move them, `Alt` with up and down goes by octaves, `Ctrl` with up and down plays them harder
+or softer, and `Ctrl+Q` puts them on the grid; with none chosen the arrows go from note to note.
+`Escape` lets go of what is chosen first and goes out second.
 
-The **inline lane opens at its own zoom**, not the Song's (HA-18). At the Song's default
-axis a half-beat note is 4.8 px wide — below `resizeEdge`'s floor, so the first clip a player
-ever opened could be moved and never trimmed. The lane therefore opens at
-`inlineOpeningPxPerTick(ppq)`, the axis at which a half beat is 24 px, and never below the
-Song's own value; the first use of the roll's zoom pins it, so the axis stops moving when the
-Song is zoomed behind it. Because that is a *different* axis from the Song's, the lane is a
-second viewport rather than a row of the first one — see "one document, two viewports" above.
-`resizeEdge` offers its handles from 10 px **inclusive**.
+`T` arms step entry: `a w s e d f t g y h u j` are the keys from C up, `Space` and `Backspace` go a
+step on and back, `Z` and `Shift+Z` change the octave, and the tools' letters wait until it is off.
+`Escape` ends it. It stops at the end of the clip, which is not made longer in silence.
 
-The **full surface opens fitted**: `surfaceOpeningPxPerTick` gives the clip's own span the
-field's width, with the same 24 px-per-half-beat floor and never below the Song's axis, so
-`E` no longer opens 128 notes at 4.8 px on a full clip. It keeps its own ruler and
-its own scroller, which is why it never had the lane's alignment problem.
-
-The zoom is reachable on both: a `− +` pair on the surface's toolbar and on the inline lane's
-corner strip, each naming `Ctrl+wheel` in its `title`, and `Ctrl+wheel` inside an inline roll
-zooms the roll rather than the Song. Tool keys (`V B X K`) write to the viewport the roll they
-are pressed in actually reads, so `V` disarms Erase inside a lane as well as on the surface.
-
-The roll's **Knife** refuses a cut that would leave either half under one snap unit (a 1/32
-note when `Ctrl` has suspended snapping) and says *"Too close to the edge to split."* — a
-sliver a pixel wide is not an edit a hand can undo. `splitNotes` is an `EDIT_OPS` operation,
-so the agent can make the same cut the hand does.
-
-Key-bed and scroomer drags use the same window-owned pointer controller as note gestures.
-The velocity lane supports one-gesture paint and Alt-ramp. The piano-roll playhead, the
-arrangement playhead, record ghost, mixer meters, and per-track level beads all write from
-the shared timeline animation frame rather than independent loops.
+The arrangement playhead, record ghost, mixer meters, per-track level beads and the lit notes and
+keys all write from the shared timeline animation frame rather than independent loops.
 
 Structural edits while playing preview visually. A mixer drag is heard
 while it moves; a dragged automation point is heard once it is let go. Failure preserves the last good sound. Agent edits that
@@ -485,7 +476,7 @@ arrive during a performer gesture queue and apply atomically afterward as their 
 The note laws are BC-30–37: drawing is one overlap-aware batch; a multi-note move uses one
 clamped delta; edge handles follow the shared hit-zone rule; velocity and transpose reject
 an invalid whole gesture instead of partially corrupting it; step entry lowers to ordinary
-note verbs; quantize uses fully quantized edges for duration. Piano-roll audition plays
+note verbs; quantize uses fully quantized edges for duration. A note that is drawn or taken plays
 the track's own instrument in the engine rather than introducing a preview synth.
 
 ## Mixer and automation
@@ -561,7 +552,7 @@ for, so tracks stay in time with each other. What a plugin that stops does to th
 An agent reads the song with `read_song`: stable ids, ppq, bar positions, tracks, clips,
 note detail, sections and automation targets. It changes it with `edit_song`, an ordered
 batch of the same operations the interface uses: track and clip edits, grid and nudge, range
-editing, piano-roll notes, mixer and automation, loop and punch, and recording controls.
+editing, notes, mixer and automation, loop and punch, and recording controls.
 `addMarker { atTick, name? }` is the marker operation shared with Ctrl+M and ruler
 double-click. One bad operation lands none of the batch, and a batch is one Ctrl+Z step.
 `export_song` renders the song as File, Export does.
@@ -576,11 +567,6 @@ preview, save/reopen, and export. The remaining named gaps are deliberately narr
 - Settings catalogue/conflict entries for the newest binding-set-local timeline shortcuts
   (about 25 ids, including every `arrangement.tool.*` and `pianoroll.*` action), so those
   cannot be rebound or conflict-checked yet;
-- the **inline** piano roll's note field begins after its own 56 px scroomer + key bed, so
-  its grid is offset from the arrangement ruler above it by that much; the FULL piano-roll
-  surface is pixel-locked to its ruler (measured 0 px at three zooms). Closing the inline
-  offset means either hiding 56 px of notes behind the key bed or moving the key bed across
-  the track grid into the header column — a structural change, not a styling one;
 - the track colour still uses a native `<input type="color">` (dressed as a swatch showing
   the track's *effective* tint) rather than the 8-swatch popover; the native picker is the
   only one that reaches the OS palette;
@@ -593,7 +579,6 @@ preview, save/reopen, and export. The remaining named gaps are deliberately narr
 - bare `ArrowUp`/`ArrowDown` are consumed by the clip track-move binding even with nothing
   selected, so they do not scroll the field natively — verified still true
   (`ArrangementSurface.tsx` returns `true` from that handler regardless of the selection);
-- Step entry is disarmed only from the toolbar Step button — no key disarms it;
 - group-edge magnetic anchors for multi-clip drags;
 - stems and reversible track freeze.
 

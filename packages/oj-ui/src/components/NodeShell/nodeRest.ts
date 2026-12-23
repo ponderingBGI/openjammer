@@ -9,6 +9,8 @@ export interface NodeRest {
     open: boolean;
     /** Whether this socket waits until the card is opened. */
     tucked?: (portId: string) => boolean;
+    /** The socket where the cable of several wires that this one is part of goes into the card. */
+    goesIn?: (portId: string) => string | undefined;
 }
 
 export const NodeRestContext = createContext<NodeRest>({ open: true });

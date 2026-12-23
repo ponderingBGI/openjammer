@@ -4,6 +4,8 @@ import { describe, it, expect } from 'vitest';
 import { NodeShell } from './NodeShell';
 import { NodeFold } from './NodeFold';
 import { NodeRestContext } from './nodeRest';
+import { Knob } from '../Knob/Knob';
+import { Jack } from '../PortRow/Jack';
 import { PortRow } from '../PortRow/PortRow';
 
 const nodeShellCss = readFileSync(
@@ -111,5 +113,22 @@ describe('NodeShell', () => {
         // Which sockets are tucked stays; an open card draws them all the same.
         expect(container.querySelector('.oj-node')!.className).toContain('is-open');
         expect(nodeShellCss).toMatch(/\.oj-node:not\(\.is-open[^{]*\{[^]*\.oj-port-row\.is-tucked/);
+    });
+
+    it('has a dial\'s socket wait on a resting card unless a cable of its own goes there', () => {
+        const { container } = render(
+            <NodeRestContext.Provider value={{ open: false, tucked: (port) => port !== 'cutoff', goesIn: (port) => (port === 'bend' ? 'notes' : undefined) }}>
+                <NodeShell title="t">
+                    <Knob label="Cutoff" value={0} min={0} max={1} onChange={() => {}} socket={<Jack kind="control" data-port-id="cutoff" />} />
+                    <Knob label="Bend" value={0} min={0} max={1} onChange={() => {}} socket={<Jack kind="control" data-port-id="bend" />} />
+                </NodeShell>
+            </NodeRestContext.Provider>,
+        );
+        const jack = (port: string) => container.querySelector(`.oj-knob-wrap [data-port-id="${port}"]`)!;
+        expect(jack('cutoff').parentElement!.className).toBe('oj-jack');
+        expect(jack('bend').parentElement!.className).toContain('is-tucked');
+        // The rope it is part of goes into the card at the notes.
+        expect(jack('bend').getAttribute('data-goes-in')).toBe('notes');
+        expect(nodeShellCss).toMatch(/\.oj-node:not\(\.is-open[^{]*\{[^]*\.oj-jack\.is-tucked/);
     });
 });

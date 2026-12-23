@@ -42,7 +42,7 @@ it('counts the stopped plugins over the field, and no others', () => {
 });
 
 it('marks the clips of the track the stopped plugin plays, until it runs again', () => {
-    const { container } = render(<TrackLaneView track={song.tracks[0]!} arrangement={song} pxPerTick={1} visibleStartTick={0} visibleEndTick={10_000} />);
+    const { container } = render(<TrackLaneView track={song.tracks[0]!} arrangement={song} pxPerTick={1} visibleStartTick={0} visibleEndTick={10_000} laneHeight={72} openHeight={300} />);
     const marked = () => container.querySelectorAll('.arrangement-clip.is-faulted').length;
     act(() => useCoreLive.setState({ plugins: { verb: plugin('verb', 'stopped') } }));
     expect(container.querySelectorAll('.arrangement-clip')).toHaveLength(1);

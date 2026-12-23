@@ -803,6 +803,9 @@ enum Wait {
     Live(u64),
     /// `addon ...`, answered once it is written down, or could not be.
     Addon(u64),
+    /// `editor-open <node>` (true) or `editor-close <node>`, answered once
+    /// the plugin that runs as this instance has done it, or could not.
+    Editor(u32, bool),
 }
 
 /// A `fetch` the fetching thread answers: for whom, which, and the bytes.
@@ -1000,6 +1003,19 @@ struct Service {
     editing: HashMap<(String, crate::plugins::Param), Editing>,
     /// Plugin nodes whose next touched control with no port gets one.
     learning: std::collections::HashSet<String>,
+    /// Plugin nodes that may hold what the patch does not name yet, what
+    /// keeps it, and why that failed last, by node.
+    unkept: crate::states::Unkept,
+    keeper: Option<crate::states::Keeper>,
+    /// States beside the patch that it does not name yet, since someone else
+    /// had its turn.
+    unnamed: Vec<crate::states::Kept>,
+    unkept_said: HashMap<String, String>,
+    /// What the editors gave the parameters of nodes inside groups, not set
+    /// there yet, and when each node was last given one.
+    inner_values: HashMap<String, (Instant, BTreeMap<crate::plugins::Param, f32>)>,
+    /// The states kept since the service started.
+    states_made: BTreeSet<[u8; 32]>,
     /// Where a thread of the service gives back what it did: a scan.
     said: Sender<Said>,
     /// Whether a scan for plugins is running.
@@ -1272,6 +1288,13 @@ struct Due<'a> {
 /// How long a service that stops waits for the takes still being made.
 const TAKES_PATIENCE: Duration = Duration::from_secs(5);
 
+/// How long a service that stops waits for the plugins to say what they
+/// hold, and one that is about to change its rate does.
+const STATES_PATIENCE: Duration = Duration::from_secs(5);
+const RATE_STATES_PATIENCE: Duration = Duration::from_secs(2);
+/// How long a client waits for a plugin's editor to open or close.
+const EDITOR_PATIENCE: Duration = Duration::from_secs(30);
+
 /// Open the card `settings` name for a service that starts. With
 /// `lenient` (`--or-default`) it is started at once, before its ring is
 /// filled, so that a card that opens and then does not start gives way
@@ -1534,6 +1557,12 @@ pub fn serve(
         shown: HashMap::new(),
         editing: HashMap::new(),
         learning: Default::default(),
+        unkept: Default::default(),
+        keeper: None,
+        unnamed: Vec::new(),
+        unkept_said: HashMap::new(),
+        inner_values: HashMap::new(),
+        states_made: BTreeSet::new(),
         said: tx,
         scanning: false,
         kinds_read: None,
@@ -1647,6 +1676,16 @@ pub fn serve(
     ready(&at.display().to_string(), playing.as_deref());
     service.started = Instant::now();
     service.run(&rx);
+    // What a person was doing in a plugin's window ends here, and what the
+    // plugins hold is asked for while the rest ends.
+    let states_by = Instant::now() + STATES_PATIENCE;
+    for e in service.editing.values_mut() {
+        (e.held, e.let_go) = (false, true);
+    }
+    service.take_edits();
+    service.set_inside(Instant::now(), true);
+    service.unkept.all();
+    service.keep_states();
     // The side devices fade out and stop, each on its own thread.
     service.sides.end();
     // The routes asked for are written down before the engine ends.
@@ -1655,6 +1694,7 @@ pub fn serve(
         let patience = Instant::now() + ROUTES_PATIENCE;
         while !thread.is_finished() && Instant::now() < patience {
             std::thread::sleep(Duration::from_millis(1));
+            service.keep_states();
         }
     }
     // A render under way is cancelled, and waited for a while, so that the
@@ -1664,6 +1704,7 @@ pub fn serve(
         let patience = Instant::now() + Duration::from_secs(5);
         while !rendering.thread.is_finished() && Instant::now() < patience {
             std::thread::sleep(Duration::from_millis(5));
+            service.keep_states();
         }
     }
     // A take being recorded when the service stops ends there, and goes
@@ -1699,6 +1740,9 @@ pub fn serve(
     if let Some(input) = &mut service.input {
         let _ = input.stop();
     }
+    let late = service.wait_for_states(states_by, false);
+    service.say_unkept(late);
+    service.drop_states();
     // Takes that ended and are still being made are waited for a while,
     // and said like any other.
     let recorders = &mut service.player.sandbox.recorders;
@@ -2408,8 +2452,26 @@ impl Service {
         let now = Instant::now();
         for edit in self.player.sandbox.plugins.take_edits() {
             let (param, value, held) = match edit.what {
+                Edited::Owed => {
+                    self.unkept.owed(&edit.node, now);
+                    continue;
+                }
+                Edited::State => {
+                    self.unkept.changed(&edit.node, now);
+                    continue;
+                }
+                Edited::Opened => {
+                    self.unkept.opened(&edit.node);
+                    self.editor_said(&edit.node, true, Ok(()));
+                    continue;
+                }
+                Edited::NotOpened(why) => {
+                    self.editor_said(&edit.node, true, Err(why));
+                    continue;
+                }
                 Edited::Closed => {
-                    self.tell_all(&format!("editor {} closed", edit.node));
+                    self.unkept.closed(&edit.node);
+                    self.editor_said(&edit.node, false, Ok(()));
                     // A control held as the editor closed is let go of.
                     for ((node, _), e) in self.editing.iter_mut() {
                         if *node == edit.node {
@@ -2467,6 +2529,18 @@ impl Service {
                 .wires
                 .iter()
                 .any(|w| w.to.node == edit.node && w.to.port == port);
+            // A plugin may load a preset and say no more of it than the
+            // values that moved.
+            let keeps = !wired && self.unkept.changed(&edit.node, now);
+            if let (true, true, Some(value)) = (keeps, edit.node.contains('/'), value) {
+                let fresh = || (now, BTreeMap::new());
+                let given = self
+                    .inner_values
+                    .entry(edit.node.clone())
+                    .or_insert_with(fresh);
+                given.0 = now;
+                given.1.insert(param.clone(), value as f32);
+            }
             if wired || !has_port {
                 continue;
             }
@@ -2492,6 +2566,7 @@ impl Service {
                 entry.changed = now;
             }
         }
+        self.set_inside(now, false);
         if self.editing.is_empty() {
             return;
         }
@@ -2619,6 +2694,354 @@ impl Service {
                 }
             };
             self.tell_all(&format!("edited {node} {undo}"));
+        }
+    }
+
+    /// Ask for a plugin's editor to open or close: `client` is answered by
+    /// [`Service::editor_said`].
+    fn ask_editor(&mut self, client: u64, node: &str, open: bool) -> Result<(), String> {
+        let instance = self.player.sandbox.plugins.ask_editor(node, open)?;
+        if let Some(found) = self.clients.get_mut(&client) {
+            found.waiting.push_back(Waiting {
+                what: Wait::Editor(instance, open),
+                wanted: None,
+                since: Instant::now(),
+                answer: None,
+                held: Vec::new(),
+            });
+        }
+        Ok(())
+    }
+
+    /// A plugin's editor opened or closed, or did not open: every client
+    /// hears of a change, and the one that asked for it is answered.
+    fn editor_said(&mut self, node: &str, open: bool, came: Result<(), String>) {
+        let instance = self.player.sandbox.plugins.instance(node);
+        let asked = instance.map(|instance| Wait::Editor(instance, open));
+        // Two may have asked: the plugin answers the first one first.
+        let client = (self.clients.iter())
+            .flat_map(|(client, c)| c.waiting.iter().map(move |w| (*client, w)))
+            .filter(|(_, w)| w.answer.is_none() && Some(w.what) == asked)
+            .min_by_key(|(_, w)| w.since)
+            .map(|(client, _)| client);
+        let lines = match came {
+            Ok(()) => {
+                let line = format!("editor {node} {}", if open { "open" } else { "closed" });
+                self.tell_all_but(client, &Message::one(line.clone()));
+                vec![line, "ok".to_string()]
+            }
+            Err(why) => refusal(vec![why]),
+        };
+        if let Some(client) = client {
+            self.answer_wait(client, |w| Some(*w) == asked, lines);
+        }
+    }
+
+    /// Answer whoever waits for the editor of a plugin that has ended, or
+    /// that has not done it in [`EDITOR_PATIENCE`]: the plugin itself is left
+    /// alone, since it may well play on.
+    fn give_up_editors(&mut self) {
+        let plugins = &self.player.sandbox.plugins;
+        let mut late = Vec::new();
+        for (client, c) in &self.clients {
+            for wait in c.waiting.iter().filter(|w| w.answer.is_none()) {
+                let Wait::Editor(instance, _) = wait.what else {
+                    continue;
+                };
+                if !plugins.runs(instance) {
+                    late.push((*client, wait.what, "its plugin has ended".to_string()));
+                } else if wait.since.elapsed() > EDITOR_PATIENCE {
+                    let why = format!(
+                        "the plugin has not done it in {} seconds",
+                        EDITOR_PATIENCE.as_secs()
+                    );
+                    late.push((*client, wait.what, why));
+                }
+            }
+        }
+        for (client, what, why) in late {
+            self.answer_wait(client, |w| *w == what, refusal(vec![why]));
+        }
+    }
+
+    /// Keep what the plugins hold of their own once it is due
+    /// ([`crate::states`]), and name it in the patch. Nothing is waited for.
+    fn keep_states(&mut self) {
+        let plugins = &self.player.sandbox.plugins;
+        self.unkept
+            .follow(|node| Some((plugins.instance(node)?, plugins.given_at(node))));
+        for node in self.unkept.due(Instant::now()) {
+            let given = self.given(&node);
+            // One that cannot be asked has ended, which is said on its own.
+            if let Ok(instance) = self.player.sandbox.plugins.ask_state(&node) {
+                self.unkept.asked(&node, instance, given);
+            }
+        }
+        let plugins = &mut self.player.sandbox.plugins;
+        let mut done = Vec::new();
+        for (instance, state) in plugins.take_states() {
+            match state {
+                // A plugin with nothing to say has nothing to keep, and
+                // what was kept of it before is not thrown away for that.
+                Ok(bytes) if bytes.is_empty() => done.push((instance, Ok(()))),
+                Ok(bytes) => {
+                    let sent = match &self.keeper {
+                        Some(keeper) => Ok(keeper.keep(instance, bytes)),
+                        None => crate::states::Keeper::start(crate::blobs::own_dir(&self.path))
+                            .map(|new| self.keeper.insert(new).keep(instance, bytes)),
+                    };
+                    match sent {
+                        Ok(true) => {}
+                        Ok(false) => done.push((instance, Err("its thread ended".to_string()))),
+                        Err(e) => done.push((instance, Err(e.to_string()))),
+                    }
+                }
+                Err(why) => done.push((instance, Err(why))),
+            }
+        }
+        let mut kept: Vec<_> = (std::mem::take(&mut self.unnamed).into_iter())
+            .map(|kept| (kept.instance, Ok(kept)))
+            .collect();
+        kept.extend(self.keeper.iter().flat_map(|k| k.kept()));
+        for (instance, kept) in kept {
+            let named = match kept.map(|kept| self.name_state(kept)) {
+                Ok(Ok(None)) => Ok(()),
+                // Its turn comes: it is tried again.
+                Ok(Ok(Some(kept))) => {
+                    self.unnamed.push(kept);
+                    continue;
+                }
+                Ok(Err(why)) => Err(why.join("; ")),
+                Err(why) => Err(why),
+            };
+            done.push((instance, named));
+        }
+        for (instance, kept) in done {
+            let Some((node, _)) = self.unkept.node_of(instance) else {
+                continue;
+            };
+            self.unkept.answered(&node);
+            match kept {
+                Ok(()) => drop(self.unkept_said.remove(&node)),
+                // Said once, not after every change.
+                Err(why) if self.unkept_said.get(&node) != Some(&why) => {
+                    self.tell_all(&format!(
+                        "problem what the plugin of {node} holds is not kept: {why}"
+                    ));
+                    self.unkept_said.insert(node, why);
+                }
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// What a node's plugin has been given so far: by the patch, and by the
+    /// engine, which gives it with the next block.
+    fn given(&self, node: &str) -> crate::states::Given {
+        crate::states::Given {
+            named: match self.written_constant(node, "state") {
+                Some(Const::Blob { hash, .. }) => Some(hash),
+                _ => None,
+            },
+            gives: self.player.sandbox.plugins.gives(node),
+        }
+    }
+
+    /// Set a node's `state` to what its plugin was found to hold, unless
+    /// the patch says so already, or its state comes from elsewhere, or it
+    /// was given another since it was asked. It is given back when someone
+    /// else has the patch's turn, which the sound does not wait for.
+    fn name_state(
+        &mut self,
+        kept: crate::states::Kept,
+    ) -> Result<Option<crate::states::Kept>, Vec<String>> {
+        if kept.fresh {
+            self.states_made.insert(kept.hash);
+        }
+        let Some((node, asked)) = self.unkept.node_of(kept.instance) else {
+            return Ok(None);
+        };
+        let Some((kind, _, local)) = self.written(&node) else {
+            return Ok(None);
+        };
+        let (kind, local) = (kind.map(str::to_string), local.to_string());
+        let given = self.given(&node);
+        if given != asked || given.named == Some(kept.hash) || self.fed(&node, "state").is_some() {
+            return Ok(None);
+        }
+        // One turn for the bytes and the op that names them, as in
+        // `save_plugin`: a `blob gc` since may have taken them away.
+        let turn = crate::try_turn(&self.path)
+            .map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        let Some(_turn) = turn else {
+            return Ok(Some(kept));
+        };
+        if self.store.locate(&kept.hash).is_none() {
+            self.store.put(&kept.bytes).map_err(|e| vec![e])?;
+        }
+        self.store.remember(kept.hash, kept.bytes.clone());
+        let constant = Const::Blob {
+            hash: kept.hash,
+            name: format!("{local}.state"),
+        };
+        let op = [format!("set {local}.state {constant}")];
+        match kind {
+            None => self.ops_in_turn(&op)?,
+            Some(kind) => self.change_inside(&kind, &op)?,
+        };
+        let plugins = &mut self.player.sandbox.plugins;
+        plugins.holds(&node, kept.instance, kept.bytes);
+        Ok(None)
+    }
+
+    /// Set what the editors gave the parameters of nodes inside groups in
+    /// the patches inside, once each has been still for [`EDIT_SETTLES`], or
+    /// all of them at once with `all`. A change of a kind is a heavier thing
+    /// than an op, too heavy for every step of a knob; and it is made before
+    /// the patch's old value goes over the editor's again.
+    fn set_inside(&mut self, now: Instant, all: bool) {
+        let due: Vec<String> = (self.inner_values.iter())
+            .filter(|(_, (last, _))| all || now.duration_since(*last) >= EDIT_SETTLES)
+            .map(|(node, _)| node.clone())
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        // The sound does not wait for someone else's turn: later, then.
+        let turn = match crate::try_turn(&self.path) {
+            Ok(None) => return,
+            Ok(Some(turn)) => Ok(turn),
+            Err(e) => Err(vec![format!("{}: {e}", self.path.display())]),
+        };
+        for node in due {
+            let Some((_, values)) = self.inner_values.remove(&node) else {
+                continue;
+            };
+            let Some((Some(kind), _, local)) = self.written(&node) else {
+                continue;
+            };
+            let ops = self.values_inside(&node, local, &values);
+            if ops.is_empty() {
+                continue;
+            }
+            let kind = kind.to_string();
+            let made = match &turn {
+                Ok(_) => self.change_inside(&kind, &ops),
+                Err(why) => Err(why.clone()),
+            };
+            for problem in made.err().into_iter().flatten() {
+                self.tell_all(&format!(
+                    "problem the editor's change was not made: {problem}"
+                ));
+            }
+        }
+    }
+
+    /// The values an editor gave a node inside a group, as ops on the patch
+    /// inside, where it is named `local`.
+    fn values_inside(
+        &self,
+        node: &str,
+        local: &str,
+        values: &BTreeMap<crate::plugins::Param, f32>,
+    ) -> Vec<String> {
+        use crate::plugins::Param;
+        let mut ops = Vec::new();
+        let mut more = None;
+        for (param, value) in values {
+            match param {
+                Param::Port(port) if self.fed(node, port).is_none() => {
+                    ops.push(format!("set {local}.{port} {}", Const::Number(*value)));
+                }
+                // One that no port reaches is in the state, unless the
+                // node's `more` says it, which goes over the state.
+                Param::Index(index) if self.fed(node, "more").is_none() => {
+                    let had = more
+                        .take()
+                        .or_else(|| match self.written_constant(node, "more") {
+                            Some(Const::Text(text)) => Some(text),
+                            _ => None,
+                        });
+                    let plugin = (self.written(node))
+                        .and_then(|(_, patch, local)| patch.node(local))
+                        .and_then(|n| self.library.kinds.get(&n.kind)?.plugin.as_ref());
+                    more = had.map(|had| {
+                        let said = plugin.filter(|p| {
+                            let (wanted, _) = crate::plugins::read_more(p, had.as_bytes());
+                            wanted.iter().any(|(i, _)| i == index)
+                        });
+                        said.and_then(|p| more_with(p, &had, *index, *value))
+                            .unwrap_or(had)
+                    });
+                }
+                _ => {}
+            }
+        }
+        ops.extend(more.map(|text| format!("set {local}.more {}", Const::Text(text))));
+        ops
+    }
+
+    /// Keep what the plugins hold before they end, and wait for it until
+    /// `until`: the nodes whose plugins had not said it by then. While a
+    /// card plays, the patch plays on.
+    fn finish_states(&mut self, until: Instant) -> Vec<String> {
+        self.unkept.all();
+        self.wait_for_states(until, true)
+    }
+
+    /// As [`Service::finish_states`], for plugins that were asked. What was
+    /// set in a plugin inside a group waits for the patch's turn as well,
+    /// and once the service ends there is no later turn: it counts then.
+    fn wait_for_states(&mut self, until: Instant, playing: bool) -> Vec<String> {
+        loop {
+            // What has come is taken, however late it is.
+            self.set_inside(Instant::now(), true);
+            self.keep_states();
+            let mut late = self.unkept.waiting();
+            if !playing {
+                late.extend(self.inner_values.keys().cloned());
+                late.sort();
+                late.dedup();
+            }
+            if late.is_empty() || Instant::now() >= until {
+                return late;
+            }
+            if playing && self.sound.is_some() {
+                self.play(None);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Say whose state is lost, its plugin having ended before it said it.
+    fn say_unkept(&mut self, nodes: Vec<String>) {
+        for node in nodes {
+            self.tell_all(&format!(
+                "problem what the plugin of {node} holds is not kept: there was no time left for it"
+            ));
+        }
+    }
+
+    /// Take away the states this service kept and that nothing names any
+    /// more: each preset that was tried on the way to the one that stayed.
+    /// Only as it ends, since a page may name one again until then (undo).
+    fn drop_states(&mut self) {
+        if self.states_made.is_empty() {
+            return;
+        }
+        let Ok(_turn) = crate::turn(&self.path) else {
+            return;
+        };
+        // What the file says now: another may have written it since.
+        let patch = std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|text| Patch::parse_with(&text, &self.specs).ok());
+        let Some(used) = patch.and_then(|p| crate::blobs::used(&self.path, &p).ok()) else {
+            return;
+        };
+        let own = crate::blobs::own_dir(&self.path);
+        for hash in self.states_made.difference(&used) {
+            let _ = std::fs::remove_file(own.join(crate::hash::hex(hash)));
         }
     }
 
@@ -3091,6 +3514,8 @@ impl Service {
                 self.tell_all(&line);
             }
             self.take_edits();
+            self.give_up_editors();
+            self.keep_states();
             // What the transports did: a change of motion or place at once,
             // one of tempo alone as often as a watched value.
             let due = reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE;
@@ -3520,6 +3945,40 @@ impl Service {
             }
         }
         Ok(Vec::new())
+    }
+
+    /// Where a node of the patch that runs is written: the kind made of a
+    /// patch that holds it (none at the top), that patch, and its name
+    /// there. A node inside a group is `g/m`, as the engine names the nodes
+    /// it runs: `m` in the patch inside the kind of `g`, however deep.
+    fn written<'a>(&'a self, node: &'a str) -> Option<(Option<&'a str>, &'a Patch, &'a str)> {
+        crate::group::written(&self.patch, &self.specs, node)
+    }
+
+    /// The constant a node's input has where the node is written, for a
+    /// node inside a group too.
+    fn written_constant(&self, node: &str, port: &str) -> Option<Const> {
+        let (_, patch, local) = self.written(node)?;
+        let found = patch.node(local)?;
+        found
+            .sets
+            .iter()
+            .find(|(p, _)| p == port)
+            .map(|(_, v)| v.clone())
+    }
+
+    /// What a node's input takes its value from when it is not its
+    /// constant: a wire, or a port of the group it is inside that leads to
+    /// it. `None` when it is its constant.
+    fn fed(&self, node: &str, port: &str) -> Option<&'static str> {
+        let (kind, patch, local) = self.written(node)?;
+        let to = |p: &oj_core::PortRef| p.node == local && p.port == port;
+        if patch.wires.iter().any(|w| to(&w.to)) {
+            return Some("a wire");
+        }
+        let spec = kind.and_then(|kind| self.specs.get(kind))?;
+        let led = spec.ins.iter().any(|p| p.inner.iter().any(to));
+        led.then_some("a port of its group")
     }
 
     /// A `fire` request: give a trigger to an event input, on the first
@@ -4183,6 +4642,9 @@ impl Service {
                     format!("why what the press came to is not said here: {why}"),
                     "refused".to_string(),
                 ],
+                Wait::Editor(..) => refusal(vec![format!(
+                    "whether the editor opened or closed is not said here: {why}"
+                )]),
                 Wait::Live(_) | Wait::Addon(_) => vec![
                     format!("why whether it was written down is not said here: {why}"),
                     "refused".to_string(),
@@ -4705,7 +5167,13 @@ impl Service {
             hash,
             name: format!("{node}.state"),
         };
-        self.ops_in_turn(&[format!("set {node}.state {constant}")])
+        let held = self.store.held(&hash);
+        let undo = self.ops_in_turn(&[format!("set {node}.state {constant}")])?;
+        let plugins = &mut self.player.sandbox.plugins;
+        if let (Some(instance), Some(state)) = (plugins.instance(node), held) {
+            plugins.holds(node, instance, state);
+        }
+        Ok(undo)
     }
 
     /// Give the running patch the bytes read beside the engine since. Bytes
@@ -5326,6 +5794,14 @@ impl Service {
         // start, is heard at the rate it then runs at.
         if rate_changes {
             self.may_change_rate(format.rate)?;
+            // The plugins start anew at a new rate, with what the patch says.
+            let late = self.finish_states(Instant::now() + RATE_STATES_PATIENCE);
+            if !late.is_empty() {
+                return Err(vec![format!(
+                    "the rate stays: the plugin of {} is still saying what it holds, which a new rate would lose. Try again in a moment",
+                    late.join(", ")
+                )]);
+            }
         }
         // Only a rate that was asked for is kept for the next time the
         // device is lost and opened again: else it is the patch's.
@@ -5737,28 +6213,25 @@ impl Service {
                 lines.push(format!("latency {}", self.player.latency()));
                 Ok(lines)
             }
-            ["restart", node] => self
-                .player
-                .sandbox
-                .plugins
-                .restart(node)
-                .map(|()| Vec::new())
-                .map_err(|e| vec![e]),
+            ["restart", node] => {
+                // Its host ends, and with it every plugin of the same file
+                // that still runs.
+                let late = self.finish_states(Instant::now() + RATE_STATES_PATIENCE);
+                self.say_unkept(late);
+                let plugins = &mut self.player.sandbox.plugins;
+                plugins
+                    .restart(node)
+                    .map(|()| Vec::new())
+                    .map_err(|e| vec![e])
+            }
             ["save", node] => self.save_plugin(node),
-            ["editor-open", node] => match self.player.sandbox.plugins.editor_open(node) {
-                Ok(()) => {
-                    self.tell_all(&format!("editor {node} open"));
-                    Ok(Vec::new())
+            [ask @ ("editor-open" | "editor-close"), node] => {
+                match self.ask_editor(client, node, *ask == "editor-open") {
+                    // Answered once the plugin has done it.
+                    Ok(()) => return,
+                    Err(e) => Err(vec![e]),
                 }
-                Err(e) => Err(vec![e]),
-            },
-            ["editor-close", node] => match self.player.sandbox.plugins.editor_close(node) {
-                Ok(()) => {
-                    self.tell_all(&format!("editor {node} closed"));
-                    Ok(Vec::new())
-                }
-                Err(e) => Err(vec![e]),
-            },
+            }
             ["here", ..] => {
                 let rest = line.trim_start().strip_prefix("here").unwrap_or("");
                 self.here(client, rest.trim(), at)
@@ -6763,9 +7236,9 @@ impl Service {
             let (_, layout) = read_layout(&file)?;
             return Ok(layout.ops().iter().map(|op| format!("at {op}")).collect());
         }
-        crate::trust::may_change_kinds()?;
-        let dir = self.own_kind(kind)?;
         if let Some(line) = rest.strip_prefix("layout ") {
+            crate::trust::may_change_kinds()?;
+            let dir = self.own_kind(kind)?;
             let op = Op::parse(line)
                 .map_err(|e| vec![e.to_string()])?
                 .ok_or_else(|| vec!["empty op".to_string()])?;
@@ -6782,6 +7255,14 @@ impl Service {
         }
         let _turn =
             crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        self.change_inside(kind, &[rest.to_string()])
+    }
+
+    /// Make the changes `lines` to a kind made of a patch as one edit, as
+    /// [`Service::inside`] makes one, with the patch's turn already held.
+    fn change_inside(&mut self, kind: &str, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
+        crate::trust::may_change_kinds()?;
+        let dir = self.own_kind(kind)?;
         // The patch inside is a patch file of its own, which `oj op` writes
         // under its turn: held from reading it to replacing it.
         let inner_file = dir.join("patch.oj");
@@ -6797,24 +7278,33 @@ impl Service {
         crate::trust::may_change(&self.path, kind, &kinds::patch_identity(&manifest, &inner))?;
         // A change of ports is taken whether or not the patch's own history
         // reads back with the kinds known.
-        let mut patch = match crate::group::of_ports(rest) {
+        let mut patch = match lines.iter().all(|line| crate::group::of_ports(line)) {
             true => Patch::default(),
             false => Patch::parse_with(&inner, &self.specs)
                 .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?,
         };
-        let made = crate::group::change(kind, &manifest, &mut patch, rest, &self.specs)?;
-        let ports = made.manifest.is_some();
-        let new_manifest = made.manifest.unwrap_or_else(|| manifest.clone());
-        let mut new_inner = inner.clone();
-        match &made.op {
-            None => {}
-            Some((op, false)) => crate::add_op(&mut new_inner, op),
-            // A kind swap that dropped values: the patch as it is now,
-            // which reads back the same whether the kinds are known
-            // (the swap drops them again) or not (it is not told).
-            Some((_, true)) => {
-                new_inner = (patch.ops().iter()).map(|op| format!("{op}\n")).collect();
+        let mut ports = false;
+        let (mut new_manifest, mut new_inner) = (manifest.clone(), inner.clone());
+        let (mut told, mut undo) = (Vec::new(), Vec::new());
+        for line in lines {
+            let made = crate::group::change(kind, &new_manifest, &mut patch, line, &self.specs)?;
+            if let Some(manifest) = made.manifest {
+                ports = true;
+                new_manifest = manifest;
             }
+            match &made.op {
+                None => {}
+                Some((op, false)) => crate::add_op(&mut new_inner, op),
+                // A kind swap that dropped values: the patch as it is now,
+                // which reads back the same whether the kinds are known
+                // (the swap drops them again) or not (it is not told).
+                Some((_, true)) => {
+                    new_inner = (patch.ops().iter()).map(|op| format!("{op}\n")).collect();
+                }
+            }
+            told.extend(made.told);
+            // Undone last first.
+            undo.splice(0..0, made.undo);
         }
         // Only the files that change are written: a change of ports leaves
         // the patch inside as it is.
@@ -6882,14 +7372,13 @@ impl Service {
             why.extend(put_back(self, pinned));
             return Err(why);
         }
-        for line in made.told {
+        for line in told {
             self.tell_all(&format!("inside {kind} {line}"));
         }
         if ports {
             self.tell_all(&format!("kinds changed {kind}"));
         }
-        Ok(made
-            .undo
+        Ok(undo
             .iter()
             .map(|op| format!("undo inside {kind} {op}"))
             .collect())

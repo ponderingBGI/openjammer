@@ -154,9 +154,9 @@ export const SpeakerNode = memo(function SpeakerNode({
         >
             {/* The instrument half of the card: one dial, one meter, one number. */}
             <div className="speaker-stage" onMouseDown={(e) => e.stopPropagation()}>
-                <PortDial node={node.id} port="volume" from={drivenFacePaths(node.data as Record<string, unknown>).get('volume')} value={volume}>{(now, turn) => <Knob
+                <PortDial node={node.id} port="volume" from={drivenFacePaths(node.data as Record<string, unknown>).get('volume')} value={volume}>{(dialled, turn) => <Knob
+                    {...dialled}
                     label="LEVEL"
-                    value={now}
                     min={0}
                     max={1}
                     defaultValue={1}

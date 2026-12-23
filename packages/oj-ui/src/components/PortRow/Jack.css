@@ -1,0 +1,26 @@
+/*
+ * Jack — a socket at the control it belongs to.
+ *
+ * Before a name it is a well in the line. Under a dial it sits in the gap at
+ * six o'clock, between the dial's least and most, where the tick never goes:
+ * the dial and its socket are one object, and the name moves down a little to
+ * let it out. NodeShell folds both away on a resting card.
+ */
+.oj-jack {
+    display: inline-flex;
+    flex: none;
+    width: calc(var(--port-size) + 7px);
+    transition: width var(--motion-unfold), margin var(--motion-unfold),
+        opacity var(--motion-fast), scale var(--motion-unfold), visibility var(--motion-unfold);
+}
+
+.oj-knob-wrap > .oj-jack {
+    position: relative;
+    justify-content: center;
+    width: 0;
+    height: 3px;
+}
+
+.oj-knob-wrap > .oj-jack > .oj-port {
+    top: -12px;
+}

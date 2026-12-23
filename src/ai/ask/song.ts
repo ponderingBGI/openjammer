@@ -194,10 +194,10 @@ function applyOps(ops: TimelineOp[]): Found {
                     context.commitSelectionOp('arrangement');
                     continue;
                 }
-                case 'copySelection': copySelection('arrangement'); continue;
-                case 'cutSelection': cutSelection('arrangement'); continue;
-                case 'paste': paste({ atTick: operation.atTick, times: operation.times, toTrackIds: operation.toTrackIds, surface: 'arrangement' }); continue;
-                case 'pasteRepeat': paste({ times: operation.times, surface: 'arrangement' }); continue;
+                case 'copySelection': copySelection(); continue;
+                case 'cutSelection': cutSelection(); continue;
+                case 'paste': paste({ atTick: operation.atTick, times: operation.times, toTrackIds: operation.toTrackIds }); continue;
+                case 'pasteRepeat': paste({ times: operation.times }); continue;
                 case 'duplicateRange': {
                     useEditingContextStore.getState().setSelection('arrangement', { timeRange: { fromTick: operation.fromTick, toTick: operation.toTick, trackIds: operation.trackIds } });
                     duplicateSelectedRange();

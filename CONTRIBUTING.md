@@ -225,7 +225,7 @@ feature"`.
 This certifies you wrote the patch or otherwise have the right to submit it under the license above —
 including **AI-assisted** work, so long as you have the right to contribute it. A cheap local pre-push
 hook catches missing trailers before CI, and the CI check
-([.github/workflows/dco.yml](.github/workflows/dco.yml)) remains the final guard; fix failures with
+([scripts/ci/sign-off.sh](scripts/ci/sign-off.sh)) remains the final guard; fix failures with
 `git commit --amend -s` (or `git rebase --signoff` for several commits).
 
 ---
