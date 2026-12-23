@@ -29,7 +29,7 @@ export const MAX_ISSUE_URL = 8000;
 export const PASTE_BODY = '_Paste the report here._';
 
 /** The fail-closed allowlist of environment facts attached to a report. */
-export interface DiagnosticSnapshot {
+interface DiagnosticSnapshot {
     /** App version (release SSOT, inlined as `__APP_VERSION__`). */
     version: string;
     /** Release channel derived from the build flags. */
@@ -63,7 +63,7 @@ export function gatherDiagnostics(): DiagnosticSnapshot {
     };
 }
 
-export interface IssueReportInput {
+interface IssueReportInput {
     /** Issue title (cleaned too). */
     title: string;
     /** The person's own words (cleaned too). */
@@ -77,7 +77,7 @@ export interface IssueReportInput {
 /** The longest title sent; GitHub keeps 256 characters of a title. */
 export const MAX_TITLE = 256;
 
-export interface IssueReport {
+interface IssueReport {
     /** Cleaned title. */
     title: string;
     /** The whole body: what the preview shows, Copy copies and Send sends. */

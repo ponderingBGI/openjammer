@@ -10,7 +10,7 @@ import type {
     Source,
 } from './types';
 
-export class IdMint {
+class IdMint {
     private readonly seen = new Set<string>();
     private counter: number;
 

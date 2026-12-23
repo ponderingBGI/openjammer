@@ -9,9 +9,9 @@ import { normalizeArrangement } from '../normalize';
 import type { Arrangement, ArrangementNote, MidiSource } from '../types';
 import { applyVerbs, type Verb } from '../verbs';
 
-export const FIRST_LIGHT_PPQ = 960;
+const FIRST_LIGHT_PPQ = 960;
 export const FIRST_LIGHT_BAR = FIRST_LIGHT_PPQ * 4;
-export const FIRST_LIGHT_BARS = 24;
+const FIRST_LIGHT_BARS = 24;
 const trackIds = ['first-light-drums', 'first-light-bass', 'first-light-keys', 'first-light-lead', 'first-light-pad'] as const;
 const refs = ['drums', 'bass', 'keys', 'lead', 'pad'] as const;
 const sourceIds = refs.map((ref) => `src:midi:first-light-${ref}`);

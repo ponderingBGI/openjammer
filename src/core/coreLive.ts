@@ -356,7 +356,7 @@ export function parseTimeLine(rest: string): CoreTime | null {
 }
 
 /** A stored blob as a constant names it. */
-export interface BlobRef {
+interface BlobRef {
     hash: string;
     name: string;
 }
@@ -418,7 +418,7 @@ export async function sha256Hex(bytes: ArrayBuffer | Uint8Array): Promise<string
 }
 
 /** Base64 of some bytes, in chunks so a large piece does not blow the stack. */
-export function toBase64(bytes: Uint8Array): string {
+function toBase64(bytes: Uint8Array): string {
     let binary = '';
     for (let i = 0; i < bytes.length; i += 0x8000) {
         binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

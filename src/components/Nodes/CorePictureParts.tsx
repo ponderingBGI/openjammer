@@ -28,7 +28,7 @@ const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 // ---- the pill ---------------------------------------------------------------------------
 
 /** The pill a failure shows; "Not allowed yet" opens the command to allow it. */
-export function FailurePill({ failure, nodeId }: { failure: Failure; nodeId: string }) {
+function FailurePill({ failure, nodeId }: { failure: Failure; nodeId: string }) {
     const engine = useCoreRuntime((state) => state.engine);
     const [open, setOpen] = useState(false);
     const box = useRef<HTMLDivElement>(null);

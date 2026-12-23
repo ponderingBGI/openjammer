@@ -308,7 +308,7 @@ function rowOfDriven(driven: unknown): number {
 }
 
 /** `audio.voice` and `audio.soundfont`: what it plays, by name, a picker for it, and the notes it sounds. */
-export function VoicePanel({ node, kind = 'audio.voice' }: { node: GraphNode; kind?: 'audio.voice' | 'audio.soundfont' }) {
+function VoicePanel({ node, kind = 'audio.voice' }: { node: GraphNode; kind?: 'audio.voice' | 'audio.soundfont' }) {
     return <div className="core-voice" data-core-live-panel={kind}>
         <VoicePicker node={node} kind={kind} />
         <VoicesPanel node={node} kind={kind} />
@@ -321,7 +321,7 @@ export function VoicePanel({ node, kind = 'audio.voice' }: { node: GraphNode; ki
  * microphone stream was; choosing it here moves the running engine to it
  * (`audio input`), as the Audio settings do.
  */
-export function InputPanel({ node }: { node: GraphNode }) {
+function InputPanel({ node }: { node: GraphNode }) {
     const session = useCoreRuntime((state) => state.binding?.session ?? null);
     const input = useCoreLive((state) => state.input);
     const known = useCoreLive((state) => state.audioKnown);
@@ -411,7 +411,7 @@ function formatClock(seconds: number): string {
  * patch is listed, and is dragged out as the bytes it is: onto the canvas as
  * a sample player, onto a sampler, onto a track.
  */
-export function RecorderPanel({ node }: { node: GraphNode }) {
+function RecorderPanel({ node }: { node: GraphNode }) {
     const session = useCoreRuntime((state) => state.binding?.session);
     const data = node.data as Record<string, unknown>;
     const driven = (data.coreDriven ?? {}) as Record<string, string>;
@@ -515,7 +515,7 @@ const LooperLayer = memo(function LooperLayer({ node, n, recorded, set, from }: 
 });
 
 /** `audio.looper`: where the loop stands and how far round it is, and its layers, each with a mute. */
-export function LooperPanel({ node }: { node: GraphNode }) {
+function LooperPanel({ node }: { node: GraphNode }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const state = Math.round(Number(useCoreValue(`${node.id}.state`) ?? 0));
     const position = Number(useCoreValue(`${node.id}.position`) ?? 0);
@@ -567,7 +567,7 @@ function numberOf(node: GraphNode, port: string, fallback: number): number {
 }
 
 /** `audio.sample`: the sample it plays and its crop, a well to drop or choose another, and a missing one supplied. */
-export function SamplePanel({ node }: { node: GraphNode }) {
+function SamplePanel({ node }: { node: GraphNode }) {
     const binding = useCoreRuntime((state) => state.binding);
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const crop: Crop = { start: numberOf(node, 'start', 0), end: numberOf(node, 'end', 1) };

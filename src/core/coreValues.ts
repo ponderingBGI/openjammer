@@ -20,10 +20,10 @@
 import type { CoreSession } from './CoreSession';
 
 /** Schedules one call, before the next paint. Defaults to `requestAnimationFrame`. */
-export type FrameScheduler = (flush: () => void) => void;
+type FrameScheduler = (flush: () => void) => void;
 
 /** What the hub has done, for the cost to be measured. */
-export interface CoreValueStats {
+interface CoreValueStats {
     /** `value` lines heard. */
     lines: number;
     /** Frames that delivered something. */

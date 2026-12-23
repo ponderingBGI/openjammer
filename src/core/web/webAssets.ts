@@ -15,13 +15,13 @@ import { isAddon, type Addon } from '../protocol';
 import type { WebKind } from './webEngine';
 
 /** A file the index lists: its path under the folder and the hash of its bytes. */
-export interface Listed {
+interface Listed {
     file: string;
     sha256: string;
 }
 
 /** What `index.json` says. */
-export interface WebIndex {
+interface WebIndex {
     version: 1;
     engine: Listed;
     addons: Listed;
@@ -30,7 +30,7 @@ export interface WebIndex {
 }
 
 /** An example a project can start from: its patch and the bytes it names, checked. */
-export interface WebExample {
+interface WebExample {
     name: string;
     patch: string;
     blobs: Array<{ hash: string; bytes: Uint8Array }>;
@@ -63,7 +63,7 @@ export interface Fetcher {
 }
 
 /** The page's fetch, same origin and no redirects, and its `crypto.subtle`. */
-export function pageFetcher(): Fetcher {
+function pageFetcher(): Fetcher {
     return {
         async get(url) {
             const answer = await fetch(url, { credentials: 'same-origin', redirect: 'error', cache: 'no-cache' });

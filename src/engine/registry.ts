@@ -4,7 +4,7 @@
 
 import type { NodeDefinition, NodeType, PortDefinition } from './types';
 import { isPluginId } from './types';
-import { getDynamicPlugin, hasDynamicPlugin } from './dynamicRegistry';
+import { getDynamicPlugin } from './dynamicRegistry';
 import { MINILAB3_PORTS } from '../components/controls/MIDIDeviceConfig';
 
 // ============================================================================
@@ -755,16 +755,6 @@ const MISSING_DEFINITION: NodeDefinition = {
     dimensions: { width: 160, height: 100 },
     canEnter: false
 };
-
-/**
- * Whether `value` resolves to a registered node definition — either a CLOSED
- * built-in plugin id ({@link isPluginId}) OR a registered OPEN dynamic plugin id
- * (M5). This is the validity check serialization uses so a node whose identity
- * resolves dynamically is NOT discarded on import.
- */
-export function isRegisteredPluginId(value: unknown): boolean {
-    return isPluginId(value) || (typeof value === 'string' && hasDynamicPlugin(value));
-}
 
 /**
  * Resolve a node definition by id, with a guaranteed non-undefined result.

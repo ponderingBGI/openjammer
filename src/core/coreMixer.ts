@@ -44,7 +44,7 @@ import { settledOps } from './settledOps';
 
 /** The kinds of a track's strip. */
 export const STRIP_PAN_KIND = 'audio.pan';
-export const STRIP_OUT_KIND = 'audio.out';
+const STRIP_OUT_KIND = 'audio.out';
 /** The gain stage of a strip on a track's own sound, before a bus other sounds share. */
 export const STRIP_GAIN_KIND = 'audio.gain';
 /** How long the gain stage takes from silence to full, in seconds: the pace of `audio.out`'s fader, so a change does not click. */
@@ -52,7 +52,7 @@ export const STRIP_GLIDE = 0.01;
 const TRACK_KIND = 'timeline.track';
 
 /** The most a track's gain may be in the song: four times (+12 dB). */
-export const TRACK_GAIN_MAX = 4;
+const TRACK_GAIN_MAX = 4;
 
 /** The address of the whole patch's level among the timeline's levels. */
 export const MASTER_LEVEL = '__master__';
@@ -239,7 +239,7 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
 }
 
 /** What {@link stripLines} makes: the ops, and the volume an output held as a constant that the track's gain now takes over. */
-export interface StripEdit {
+interface StripEdit {
     lines: string[];
     /** The `volume` the output was set to before the track's gain was wired in, when it was not 1. */
     carried?: number;
@@ -340,7 +340,7 @@ export function busLines(patch: CoreDoc, node: string, start: string, taken: Set
 }
 
 /** The mix of a track as the arrangement holds it, as text: two that read the same are the same mix. */
-export function mixKey(track: { gainDb?: number; pan?: number; mute?: boolean; solo?: boolean }): string {
+function mixKey(track: { gainDb?: number; pan?: number; mute?: boolean; solo?: boolean }): string {
     return `${track.gainDb ?? 0}|${track.pan ?? 0}|${track.mute ? 1 : 0}|${track.solo ? 1 : 0}`;
 }
 
@@ -434,7 +434,7 @@ export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: So
 }
 
 /** Every `audio.out` at the top of the patch: what the master level is the loudest of. */
-export function patchOutputs(patch: CoreDoc): string[] {
+function patchOutputs(patch: CoreDoc): string[] {
     return [...patch.nodes].filter(([, n]) => n.kind === STRIP_OUT_KIND).map(([id]) => id);
 }
 

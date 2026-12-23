@@ -25,13 +25,13 @@ import { VOICE_FAMILIES } from './liveFaces';
 const FAMILY_WORDS: readonly VoiceFamily[] = ['keys', 'piano', 'epiano', 'organ', 'mallet', 'bell', 'pluck', 'bass', 'strings', 'brass', 'reed', 'flute', 'lead', 'pad', 'percussion', 'world'];
 
 /** The `family` an `audio.voice` plays a catalogue instrument with. */
-export function familyOf(definition: Pick<InstrumentDefinition, 'id' | 'name' | 'category'>): number {
+function familyOf(definition: Pick<InstrumentDefinition, 'id' | 'name' | 'category'>): number {
     const at = FAMILY_WORDS.indexOf(resolveVoiceFamily(definition.id, definition.name, definition.category));
     return at < 0 ? 0 : at;
 }
 
 /** The families grouped as a player looks for them, in the picker's order. */
-export const FAMILY_GROUPS: ReadonlyArray<{ label: string; families: readonly number[] }> = [
+const FAMILY_GROUPS: ReadonlyArray<{ label: string; families: readonly number[] }> = [
     { label: 'Keys', families: [0, 1, 2, 3] },
     { label: 'Mallets and bells', families: [4, 5] },
     { label: 'Plucked', families: [6, 7] },

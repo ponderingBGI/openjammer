@@ -49,7 +49,7 @@ export async function librarySound(source: { assetId: string }): Promise<{ name:
 }
 
 /** The patch's transport, with the tempo and meter its constants hold, if it has one. */
-export function patchTransport(patch: CoreDoc): PatchTransport | null {
+function patchTransport(patch: CoreDoc): PatchTransport | null {
     const id = firstTransport(patch);
     if (!id) return null;
     const node = patch.nodes.get(id)!;
@@ -101,7 +101,7 @@ export interface ReadyImport {
  * engine refused is left out of the song, with its clips, and said: a clip
  * with no bytes behind it would play nothing.
  */
-export async function prepareImport(binding: CoreGraphBinding, made: CoreImport): Promise<ReadyImport> {
+async function prepareImport(binding: CoreGraphBinding, made: CoreImport): Promise<ReadyImport> {
     const session = binding.session;
     const refused: ImportReport['refused'] = [];
     const lost: ImportReport['lost'] = [];

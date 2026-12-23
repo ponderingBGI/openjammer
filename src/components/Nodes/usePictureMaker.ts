@@ -63,7 +63,7 @@ const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 const numberOf = (value: unknown, otherwise: number) => (typeof value === 'number' && Number.isFinite(value) ? value : otherwise);
 
 /** The exact size set beside the shape, `[width, height]`, 0 where none is. */
-export function exactSize(generator: Generator, data: Record<string, unknown>): [number, number] {
+function exactSize(generator: Generator, data: Record<string, unknown>): [number, number] {
     return generator.exact ? [numberOf(data[generator.exact.width.name], 0), numberOf(data[generator.exact.height.name], 0)] : [0, 0];
 }
 
@@ -72,7 +72,7 @@ export function exactSize(generator: Generator, data: Record<string, unknown>): 
  * shape wins over it, as the kind makes it, and is a shape only when it has
  * that shape's sides (an older patch's `width` alone is none of them).
  */
-export function heldShape(generator: Generator, data: Record<string, unknown>): Shape | null {
+function heldShape(generator: Generator, data: Record<string, unknown>): Shape | null {
     const [exactWidth, exactHeight] = exactSize(generator, data);
     if (exactWidth > 0 || exactHeight > 0) {
         return exactWidth > 0 && exactHeight > 0 ? SHAPES.find((each) => Math.abs(exactWidth / exactHeight - shapeRatio(each)) < 0.01) ?? null : null;
@@ -85,7 +85,7 @@ export function heldShape(generator: Generator, data: Record<string, unknown>): 
 }
 
 /** The inputs a shape sets, as constants written in a patch. */
-export function shapeSets(generator: Generator, shape: Shape): Record<string, string> {
+function shapeSets(generator: Generator, shape: Shape): Record<string, string> {
     if (generator.shape) {
         // A shape chosen on the card is made: an exact size goes back to 0 (only what changes is sent).
         const exact = generator.exact ? { [generator.exact.width.name]: '0', [generator.exact.height.name]: '0' } : {};
@@ -113,7 +113,7 @@ function useTicking(on: boolean, every = 250): number {
  * wait before the card takes it for a job that holds the engine. Only such a
  * request counts (`corePictureFeed.ts`): a slow poll is never a job.
  */
-export const HELD_AFTER_MS = 500;
+const HELD_AFTER_MS = 500;
 
 export interface Failure {
     kind: FailureKind;
@@ -128,7 +128,7 @@ export interface Failure {
 const NO_OUTSIDE: ReadonlyMap<string, string | null> = new Map();
 const NO_DATA: Record<string, unknown> = {};
 
-export interface PictureMakerOptions {
+interface PictureMakerOptions {
     /** The generator node, or null when there is none yet (`create` makes it). */
     node: GraphNode | null;
     kind: Kind;
@@ -141,7 +141,7 @@ export interface PictureMakerOptions {
     create?: (sets: Record<string, string>) => Promise<string | null>;
 }
 
-export type PictureStatusWord = 'busy' | 'failed' | 'done' | 'empty';
+type PictureStatusWord = 'busy' | 'failed' | 'done' | 'empty';
 
 export function usePictureMaker({ node, kind, generator, visible, side = CARD_SIDE, create }: PictureMakerOptions) {
     const binding = useCoreRuntime((state) => state.binding);

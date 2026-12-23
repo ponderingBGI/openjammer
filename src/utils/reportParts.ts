@@ -59,9 +59,9 @@ export interface ReportPart {
 }
 
 /** Recent log entries the Log part carries. */
-export const LOG_TAIL = 80;
+const LOG_TAIL = 80;
 /** Warnings and errors the Recent errors part carries. */
-export const ERROR_TAIL = 20;
+const ERROR_TAIL = 20;
 /** Plugins found on the computer listed by name; the rest are counted. */
 export const INSTALLED_LISTED = 150;
 
@@ -217,7 +217,7 @@ const REPORT_TEXT =
     'playing keyboard Plugin Shown left out their words can name files Log entries ms';
 
 /** The words a report uses: its fixed text, its parts' names, and the ids of the kinds in use. */
-export function reportWords(facts: Pick<ReportFacts, 'patch'>): ReadonlySet<string> {
+function reportWords(facts: Pick<ReportFacts, 'patch'>): ReadonlySet<string> {
     const words = new Set(COMMON_WORDS);
     const add = (text: string) => {
         for (const w of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (w) words.add(w);
@@ -267,7 +267,7 @@ function hideFileNames(message: string): { message: string; listed: boolean } {
 }
 
 /** One log entry as a line. */
-export function formatLogEntry(e: LogEntry): string {
+function formatLogEntry(e: LogEntry): string {
     const ts = new Date(e.ts).toISOString().slice(11, 23);
     const { message, listed } = hideFileNames(e.message);
     const fields = e.fields !== undefined && !listed ? ` ${JSON.stringify(redactValue(e.fields, { home: 'tilde' }))}` : '';
@@ -508,7 +508,7 @@ const BUILDERS: Record<ReportPartId, (f: ReportFacts) => string[]> = {
  * `<!--` would hide the rest of the issue, `<img>` or `<details>` would
  * render. The report's own `<the patch>` and `<a file>` stay as they are.
  */
-export function escapeHtml(line: string): string {
+function escapeHtml(line: string): string {
     return line.replace(/<(?!the patch(?:’s folder)?>|a file>)(?=[A-Za-z!/?])/g, '&lt;');
 }
 

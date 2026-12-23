@@ -16,7 +16,7 @@
 import { resolve } from 'node:path';
 import { isCleanTree } from './git';
 
-export interface VersionFile {
+interface VersionFile {
   /** Repo-relative path. */
   path: string;
   /** Kind drives which line-surgical regex applies. */
@@ -25,7 +25,7 @@ export interface VersionFile {
   version: string | null;
 }
 
-export const VERSION_FILES: { path: string; kind: VersionFile['kind'] }[] = [
+const VERSION_FILES: { path: string; kind: VersionFile['kind'] }[] = [
   { path: 'Cargo.toml', kind: 'cargo-workspace' },
   { path: 'package.json', kind: 'json-version' },
   { path: 'src-tauri/tauri.conf.json', kind: 'json-version' },
@@ -58,11 +58,11 @@ export async function readVersionFile(
 }
 
 /** Read all three version files. */
-export async function readAllVersions(): Promise<VersionFile[]> {
+async function readAllVersions(): Promise<VersionFile[]> {
   return Promise.all(VERSION_FILES.map(readVersionFile));
 }
 
-export interface VersionSyncResult {
+interface VersionSyncResult {
   /** All distinct non-null versions seen across the three files. */
   distinct: string[];
   /** True when every file resolved to the same single version. */
@@ -105,7 +105,7 @@ function mostCommon(values: string[]): string | null {
   return best;
 }
 
-export interface FixOutcome {
+interface FixOutcome {
   ok: boolean;
   /** Files whose version line was rewritten. */
   changed: string[];

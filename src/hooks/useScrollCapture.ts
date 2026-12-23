@@ -80,7 +80,7 @@ export interface UseScrollCaptureOptions {
     enabled?: boolean;
 }
 
-export interface UseScrollCaptureReturn<T extends HTMLElement = HTMLElement> {
+interface UseScrollCaptureReturn<T extends HTMLElement = HTMLElement> {
     /**
      * Callback ref to attach to the element that should capture scroll events.
      * Can be used as ref={ref} in JSX.

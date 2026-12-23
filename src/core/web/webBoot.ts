@@ -33,7 +33,7 @@ export interface ProjectStart {
     song?: string;
 }
 
-export interface Booted {
+interface Booted {
     /** What the engine stamped while starting: a new project's first lines, to keep. */
     stamped: Stamped;
     /** What could not be taken back from the log, or why the patch does not run. */

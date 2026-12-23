@@ -71,7 +71,7 @@ export const MINILAB3_MAP =
     'k1=74 k2=71 k3=76 k4=77 k5=93 k6=18 k7=19 k8=16 f1=82 f2=83 f3=85 f4=17 p1=n36 p2=n37 p3=n38 p4=n39 p5=n40 p6=n41 p7=n42 p8=n43';
 
 /** A device preset on the core: the map a `midi.in` for it starts with, and the name it looks for. */
-export interface CorePreset {
+interface CorePreset {
     id: string;
     /** The `name` a node for it hears, when no connected device is chosen. */
     name: string;
@@ -104,7 +104,7 @@ export function shownOutputs<T extends { name: string }>(kind: string, outputs: 
  * rule `shownInputs.ts` keeps for inputs, for outputs. A `keys.in`'s rows:
  * its card stays as short as it was until a row is wired.
  */
-export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
+const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
     'keys.in': ROW_OUTPUTS,
 };
 

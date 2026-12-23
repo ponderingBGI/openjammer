@@ -30,7 +30,7 @@ const SDP_LIMIT = 64 * 1024;
 const PREFIX = { invite: 'oj-invite-1.', answer: 'oj-answer-1.' } as const;
 
 /** The two texts that are pasted between the two people. */
-export type CodeKind = keyof typeof PREFIX;
+type CodeKind = keyof typeof PREFIX;
 
 /** A channel to the other page: text in and out, one line a message. */
 export interface PeerChannel {

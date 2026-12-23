@@ -140,13 +140,13 @@ export function generatorShowsInput(generator: Generator, input: string): boolea
  * contract still loads and makes the same picture (each kind's README, "A
  * patch from before `shape`"). By kind and input name, never by node.
  */
-export const OLD_PATCH_INPUTS: Readonly<Record<string, readonly string[]>> = {
+const OLD_PATCH_INPUTS: Readonly<Record<string, readonly string[]>> = {
     'picture.comfyui': ['seed', 'width', 'height'],
     'picture.openai': ['width', 'height'],
 };
 
 /** Whether `port` is an input of `kind` kept for older patches, and its node leaves it at its default. */
-export function restingOldInput(kind: Kind, port: KindPort, values: Readonly<Record<string, unknown>>): boolean {
+function restingOldInput(kind: Kind, port: KindPort, values: Readonly<Record<string, unknown>>): boolean {
     if (!OLD_PATCH_INPUTS[kind.id]?.includes(port.name)) return false;
     const value = values[port.name];
     return value === undefined || value === null || value === port.default || (typeof port.default === 'number' && Number(value) === port.default);
@@ -179,7 +179,7 @@ const WORKFLOW_INPUTS: Readonly<Record<string, readonly string[]>> = {
  * workflow (`kind.workflows`, read from its `workflows/` folder); null for a
  * kind with none, or a node on the shipped ones (no `workflow` set).
  */
-export function workflowBinds(kind: Kind, values: Readonly<Record<string, unknown>>): ReadonlySet<string> | null {
+function workflowBinds(kind: Kind, values: Readonly<Record<string, unknown>>): ReadonlySet<string> | null {
     const name = values.workflow;
     if (typeof name !== 'string' || !name.trim() || !kind.workflows) return null;
     const said = Object.prototype.hasOwnProperty.call(kind.workflows, name.trim()) ? kind.workflows[name.trim()] : undefined;
@@ -326,7 +326,7 @@ export function grantCommand(reason: string, kind?: string, patch?: string): str
 /** The glyphs the generator mark draws (`CorePictureCard.tsx`). */
 export type FamilyGlyph = 'chat' | 'spark' | 'graph' | 'cloud' | 'frame';
 
-export interface Family {
+interface Family {
     /** What the person knows it as (plan decision 3: ChatGPT, Gemini, ComfyUI). */
     name: string;
     glyph: FamilyGlyph;
@@ -584,7 +584,7 @@ export function failuresClaimed(node: string | undefined): boolean {
  * locked trust mode, the engine gone).
  */
 export type AllowSaid = 'yes' | 'already' | 'no';
-export type AllowWorker = (kind: string, patch: string) => Promise<AllowSaid>;
+type AllowWorker = (kind: string, patch: string) => Promise<AllowSaid>;
 
 let allowWorker: AllowWorker | null = null;
 

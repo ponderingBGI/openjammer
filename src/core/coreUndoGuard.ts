@@ -213,7 +213,7 @@ function updateParts(noted: Parts, now: Parts, written: Written, within: (part: 
 }
 
 /** What one thing holds now, written so that two of them compare. `?` when it cannot be read here. */
-export function holds(model: GuardModel, thing: string): string {
+function holds(model: GuardModel, thing: string): string {
     const [scope, doc, what, name] = thing.split(SEP) as [string, string, string, string?];
     if (doc === 'kind') return holdsOfKind(model, scope, what, name ?? '');
     const d = docOf(model, scope, doc);
@@ -413,7 +413,7 @@ export function unreadSince(model: GuardModel, noted: Map<string, string>): stri
 }
 
 /** Why an undo cannot go ahead: something changed elsewhere, or something that could not be read to know. */
-export interface Changed {
+interface Changed {
     thing: string;
     unread: boolean;
 }

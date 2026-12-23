@@ -53,7 +53,7 @@ export interface LoopWork {
 /** The most turns one ask takes before it is stopped: far past what a big request needs. */
 const MOST_TURNS = 30;
 
-export function systemText(kinds: string): string {
+function systemText(kinds: string): string {
     return `You are the hands of a musician or artist inside Openjammer, one canvas where any medium and any hardware is wired together. They tell you what they want, often by voice, while they are playing. You do it on their canvas at once, and they go on.
 
 How to work:
@@ -84,7 +84,7 @@ export function askText({ patch, ask, before }: Pick<LoopWork, 'patch' | 'ask' |
     return parts.join('\n\n');
 }
 
-export interface Outcome {
+interface Outcome {
     text: string;
     touched: string[];
     changed: boolean;

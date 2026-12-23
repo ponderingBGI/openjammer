@@ -6,7 +6,7 @@ export interface PitchRange {
 }
 
 const EMPTY_RANGE: PitchRange = { lo: 48, hi: 72 };
-export const COLLAPSED_LANE_HEIGHT = 72;
+const COLLAPSED_LANE_HEIGHT = 72;
 
 export function initialPitchRange(min: number, max: number): PitchRange {
     if (!Number.isFinite(min) || !Number.isFinite(max)) return EMPTY_RANGE;

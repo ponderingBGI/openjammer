@@ -25,10 +25,10 @@ import { generatorOf, generatorShowsInput } from './corePictures';
 import type { Kind } from './protocol';
 
 /** Reads an output of the served patch (`node.port`), as the engine last said it. */
-export type ReadValue = (ref: string) => string | undefined;
+type ReadValue = (ref: string) => string | undefined;
 
 /** When a kind shows its inputs. */
-export interface InputRule {
+interface InputRule {
     /** The outputs the rule reads, for a node. */
     watch: (node: string) => readonly string[];
     /** Whether an input is of use now. */
@@ -58,7 +58,7 @@ const ZONES = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}
 const LOOPER_MUTES = new Map(Array.from({ length: LOOPER_LAYERS }, (_, i) => [looperMute(i + 1), i + 1]));
 
 /** The rules, by kind id. A kind not listed shows every input. */
-export const INPUT_RULES: Readonly<Record<string, InputRule>> = {
+const INPUT_RULES: Readonly<Record<string, InputRule>> = {
     // A mute shows once its layer exists: no layers, no mute sockets.
     'audio.looper': {
         watch: (node) => [`${node}.layers`],
