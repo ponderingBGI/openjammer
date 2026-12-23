@@ -17,13 +17,13 @@ const MOST = 5;
 
 /**
  * What can be pulled off the shelf, four to a row: what is played, what else
- * sounds and where it goes, and what is done to it. Always at the same places,
+ * sounds, and what is done to it. Always at the same places,
  * so the hand learns them, and also while the add-on it comes with is not on:
  * picking it brings that.
  */
 const SHELF = [
     ...['keys.in', 'audio.poly'].map(kindActionId), instrumentActionId(1), kindActionId('audio.drums'),
-    ...['audio.sampler', 'audio.in', 'audio.looper', 'audio.out'].map(kindActionId),
+    ...['audio.sampler', 'audio.in', 'audio.looper', 'note.steps'].map(kindActionId),
     ...['audio.filter', 'audio.distortion', 'audio.delay', 'audio.reverb'].map(kindActionId),
 ];
 

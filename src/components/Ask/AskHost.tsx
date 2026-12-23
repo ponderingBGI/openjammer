@@ -60,11 +60,11 @@ const SLIP = 46;
 const nodeUnder = (x: number, y: number): string | undefined => document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
 
 /** Within the canvas, with room to grow down. */
-function within(x: number, y: number, width: number, height = 0): { x: number; y: number } {
+function within(x: number, y: number, width: number, grows = GROWS): { x: number; y: number } {
     const canvas = canvasBox();
     return {
         x: Math.max(canvas.x + EDGE, Math.min(canvas.x + canvas.width - width - EDGE, x)),
-        y: Math.max(canvas.y + EDGE, Math.min(canvas.y + canvas.height - Math.max(GROWS, height + EDGE), y)),
+        y: Math.max(canvas.y + EDGE, Math.min(canvas.y + canvas.height - grows, y)),
     };
 }
 
@@ -124,10 +124,13 @@ export function AskHost() {
         const inside = point && onCanvas(point) ? point : null;
         const node = inside ? nodeUnder(inside.x, inside.y) : undefined;
         const at = inside ?? { x: canvas.x + canvas.width / 2 - 170, y: canvas.y + canvas.height * 0.36 };
+        // As tall as it was at its tallest: its words stay where they are as the list gets shorter.
+        let tallest = GROWS;
         const place: FieldPlace['place'] = ({ width, height }) => {
+            tallest = Math.max(tallest, height + EDGE);
             const box = node ? nodeOnScreen(node) : null;
             // Its string comes to lie under the pointer.
-            return box ? besideNode(node!, box, width, height) : within(at.x - 28, at.y - 24, width, height);
+            return box ? besideNode(node!, box, width, height) : within(at.x - 28, at.y - 24, width, tallest);
         };
         setOpen({
             id: ++openings.current,

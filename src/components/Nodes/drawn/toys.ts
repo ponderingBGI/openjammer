@@ -10,6 +10,7 @@ import { HEIGHT, WIDTH, clamp, steps, type Values } from './drawing';
 import { DRAWINGS } from './drawings';
 import { KIT, KIT_HEIGHT, KIT_WIDTH } from './kit';
 import { PADS_WIDTH, padsLaid, wavePath } from './pads';
+import { COLUMN, GRID, STEPS, WIDTH as STEPS_WIDTH, yOf } from './steps';
 import { HEIGHT as STRING_HEIGHT, SWING, stringPath } from './string';
 
 /** One shape: how it is painted is its `make`, in `KindToy.css`. */
@@ -145,6 +146,23 @@ const looper: Toy = {
     },
 };
 
+/** A small tune, as it is drawn into the sequencer: what sounds is lit. */
+const TUNE = [60, 67, 72, 67, 63, 70, 74, 79];
+const sequencer: Toy = {
+    width: STEPS_WIDTH,
+    height: GRID,
+    shapes: (time, alive) => {
+        const on = alive > 0.4 ? Math.floor(time * 6) % STEPS : -1;
+        return TUNE.flatMap((key, step): Shape[] => {
+            const y = yOf(key, { low: 58, span: 23 });
+            return [
+                { make: 'pad', d: box(step * COLUMN + 3, 0, COLUMN - 6, GRID, 6) },
+                { make: 'step', d: box(step * COLUMN + 5, y - 7, COLUMN - 10, 14, 5), lit: step === on ? 1 : 0 },
+            ];
+        });
+    },
+};
+
 const speaker: Toy = {
     width: HEIGHT,
     height: HEIGHT,
@@ -168,7 +186,7 @@ function card(kind: Kind | undefined): Toy {
     return { width: WIDTH, height: HEIGHT, shapes: () => shapes };
 }
 
-const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.looper': looper, 'audio.out': speaker };
+const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.looper': looper, 'note.steps': sequencer, 'audio.out': speaker };
 
 /** The picture of a kind; of something that is none, an empty card. */
 export const toyOf = (kind: Kind | undefined): Toy => (kind && (TOYS[kind.id] ?? drawn(kind))) || card(kind);

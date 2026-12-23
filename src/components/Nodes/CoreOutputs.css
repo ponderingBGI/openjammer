@@ -3,6 +3,17 @@
  * labels do not, so the numbers are tabular and right-aligned and a changing
  * digit never shifts its neighbours.
  */
+/* A fold in it takes the gap before it along, as in the card itself. */
+.core-outputs__all {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.core-outputs__all .oj-node__fold :is(.core-outputs, .core-outputs__said) {
+    margin-top: 0;
+}
+
 .core-outputs {
     list-style: none;
     margin: var(--space-sm) 0 0;
@@ -46,9 +57,17 @@
     white-space: nowrap;
 }
 
+.core-outputs__said {
+    margin: var(--space-sm) 0 0;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    line-height: 1.35;
+}
+
 .core-outputs__chip {
-    width: 12px;
-    height: 12px;
+    width: 24px;
+    height: 14px;
     border-radius: 3px;
     border: 1px solid var(--border-subtle);
     flex: none;

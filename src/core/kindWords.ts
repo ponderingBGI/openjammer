@@ -12,7 +12,7 @@ import { VOICE_FAMILIES } from './liveFaces';
 
 /** By kind, separated by commas: a word can be two. */
 const WORDS: Readonly<Record<string, string>> = {
-    'audio.in': 'microphone, mic, input, line in, vocals, singing',
+    'audio.in': 'sound in, mic, input, line in, vocals, singing',
     'audio.out': 'sound out, output, headphones, master',
     'audio.poly': 'synthesizer, synthesiser, instrument',
     'keys.in': 'keyboard',
@@ -30,7 +30,8 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.filter': 'eq, equalizer, equaliser, wah, high pass, highpass, band pass',
     'audio.lowpass': 'low pass, muffle, warm',
     'audio.limiter': 'compressor, maximizer, loud',
-    'audio.multiply': 'ring modulator, vca',
+    'audio.multiply': 'ring modulator, multiply, vca',
+    'audio.subtract': 'minus, difference',
     'audio.sweep': 'auto wah',
     'audio.envelope': 'envelope follower, sidechain',
     'audio.looper': 'loop pedal, loop station, loops, overdub',
@@ -41,22 +42,29 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.sine': 'oscillator, tone, sub',
     'audio.saw': 'oscillator',
     'audio.drums': 'drum kit, kick, snare, hi hat, beat',
-    'audio.string': 'guitar, harp',
+    'audio.string': 'string, harp, acoustic guitar, electric guitar',
+    'audio.voice': 'voice, instrument',
     'audio.click': 'metronome, click track, count in',
     'note.steps': 'sequencer, step sequencer, pattern, melody, beat',
-    'note.arp': 'arpeggiator, arpeggio',
+    'note.arp': 'arpeggiator, arpeggio, arpeggios',
     'note.sing': 'hum, voice to notes, audio to midi',
-    'note.range': 'split, keyboard split, octave',
     'ctl.transport': 'tempo, bpm, clock, metronome',
+    'ctl.scale': 'scale, map',
+    'note.range': 'split, keyboard split, zone, octave',
     'ctl.lfo': 'modulation, wobble, vibrato, tremolo',
     'ctl.pulse': 'beat, trigger',
     'picture.file': 'picture, image, jpg, png',
+    'picture.average': 'average, brightness',
+    'picture.fill': 'fill, colour, gradient',
+    'picture.pick': 'pick, slideshow',
+    'picture.same': 'same, difference',
     'picture.out': 'screen, display, projector, visuals',
     'picture.plasma': 'visuals, animation',
     'picture.text': 'words, title, subtitles, caption, lettering, neon',
     'text.lyrics': 'lyrics, karaoke, teleprompter, song words, lrc',
     'video.in': 'webcam, camera, live video, obs, resolume, touchdesigner, vj',
     'video.out': 'live video, screen share, obs, resolume, touchdesigner, vj, stream',
+    'dataset.add': 'training set, photos',
     'colour.mix': 'color, light',
     'colour.hsv': 'color, light',
 };
@@ -88,8 +96,8 @@ export const instrumentActionId = (family: number) => `node.add.instrument.${fam
 /**
  * One action per instrument the engine plays by itself, named after it: "Add
  * Piano". Found by the name of every instrument the catalogue has that it
- * stands for ("trumpet" is Brass). In the field only: a menu has the kind. Its
- * first family, plain keys, is what the kind itself adds.
+ * stands for ("trumpet" is Brass). Its first family, plain synth keys, is what
+ * the kind itself adds.
  */
 export function instrumentActions(add: (kind: string, sets: ReadonlyMap<string, number>, ctx?: ActionCtx) => void): Action[] {
     const played = VOICE_FAMILIES.map((): string[] => []);
@@ -101,6 +109,7 @@ export function instrumentActions(add: (kind: string, sets: ReadonlyMap<string, 
         group: 'Instruments',
         aka: [...listed(FAMILY_WORDS[name] ?? name), ...played[family]!],
         targets: ['global', 'canvasPoint', 'selection'],
+        surfaces: ['palette'],
         run: (ctx) => add(VOICE, new Map([['family', family]]), ctx),
     })).slice(1);
 }

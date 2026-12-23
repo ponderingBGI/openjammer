@@ -65,6 +65,9 @@ describe('kind actions', () => {
         const offered = firstCommands(ctx).map(({ action }) => action);
         // Not one that another replaced, nor the timeline's own tracks.
         expect(offered).toHaveLength(kinds.length - JOINT_KINDS.size - 2);
+        for (const title of ['Add Print', 'Add Probe', 'Add Mono', 'Add Widen', 'Add Track']) {
+            expect(searchCommands(title.slice(4)).some((action) => action.title === title), title).toBe(true);
+        }
         offered.find((action) => action.title === 'Add Filter')!.run(ctx);
         expect(add).toHaveBeenCalledWith('audio.filter', expect.objectContaining({ point: { x: 120, y: 80 } }));
     });

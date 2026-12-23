@@ -15,7 +15,8 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { allowHint, generatorName, allowWorkerFromApp, FAILURE_WORDS, familyOf, grantCommand, moreInputs, outsideOf, SHAPES, type Generator, type Shape } from '../../core/corePictures';
 import { COPY_GLYPH, FAMILY_GLYPHS, LIVE_GLYPH, MORE_GLYPH, SHAPE_GLYPHS, STOP_GLYPH } from './corePictureGlyphs';
 import { isTextInput } from '../../core/projection';
-import { portWords, type Kind, type WorkflowHolds } from '../../core/protocol';
+import type { Kind, WorkflowHolds } from '../../core/protocol';
+import { portWords } from '../../core/portWords';
 import { HINTS, PICTURE_INPUT_HINTS } from '../../hints';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { CopyButton } from '../Collab/CopyButton';
@@ -353,9 +354,9 @@ export function MoreSettings({ node, manifest, kind, generator, driven }: { node
         {inside.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={inside} hints={hintOf} rows />}
         {(texts.length > 0 || switches.length > 0) && <div className="core-face__rows">
             {switches.map((port) => <Toggle key={port.name} label={portWords(port.name)} checked={Number(data[port.name] ?? port.default ?? 0) !== 0} onChange={(on) => updateNodeData<NodeData>(node.id, { [port.name]: on ? 1 : 0 })} />)}
-            {texts.map((port) => (holds[port.name] === 'choice'
-                ? <ChoiceRow key={port.name} node={node} port={port} value={textOf(data[port.name])} words={kind.comfyui?.choices?.[port.name] ?? []} />
-                : <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} hint={hintOf(port.name)} name={kind.comfyui ? portWords(port.name) : port.name} />))}
+            {texts.map((port) => (holds[port.name] === 'choice' || port.choices
+                ? <ChoiceRow key={port.name} node={node} port={port} value={textOf(data[port.name])} words={port.choices ?? kind.comfyui?.choices?.[port.name] ?? []} />
+                : <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} hint={hintOf(port.name)} />))}
         </div>}
     </div>;
 }

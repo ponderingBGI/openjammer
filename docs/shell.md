@@ -55,6 +55,10 @@ grey. No hand can turn it: pulled at, it gives a little and springs back (`PortD
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
 
+**A control is what it is.** What is on or off is a switch, what chooses shows its choices, what counts
+goes by ones, and only an amount between two ends is a dial ([node-standards.md](node-standards.md)).
+A switch that was flipped leaves the computer's keys to the instrument.
+
 **Its header has the colour of its lane** in the timeline, more of it while either is chosen
 ([timeline.md](timeline.md#a-card-and-its-lane-are-one-thing)).
 
@@ -236,9 +240,12 @@ track that plays only it, and the keyboard goes to the instrument that came in l
 stay. One `Ctrl+Z` brings all of it back.
 
 **What is added plays.** An effect goes behind the card that is chosen, else before the speaker;
-an instrument takes the keyboard and goes to the speaker beside what is there
+an instrument takes the keyboard and goes to the speaker beside what is there. A sequencer plays
+the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
+and the instrument, and a recorder listens beside the speaker
 (`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
-possible it stays loose, and so does a tone, because it would sound by itself.
+possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,
+because it would howl.
 
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie

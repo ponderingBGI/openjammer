@@ -214,7 +214,7 @@ test('two cables in one socket lie side by side, and the one that is taken comes
     // Beside the card they lie over each other. The one that is pointed at comes, and the other
     // goes on into the speakers by itself, in the middle of the socket.
     for (const [id, left] of [['mix.a', 'second.audio -> out.audio'], ['mix.b', 'synth.audio -> out.audio']] as const) {
-        const at = await on(id, 40);
+        const at = await on(id, 30);
         const under = await page.evaluate(({ x, y }) => document.elementsFromPoint(x, y).filter((one) => one.matches('.oj-cable__hit')).length, at);
         expect(under, 'both cables are under the pointer').toBe(2);
         await pull(at, [-20, 130]);
