@@ -179,7 +179,8 @@ export function groupsFlow(home: GroupsHome): void {
 
     it('refuses to take a panel away', () => {
         const before = notices.length;
-        store().removeNode('group/:inputs');
+        store().selectNodes(['group/:inputs']);
+        store().deleteSelected();
         expect(notices.slice(before).map((n) => n.text)).toEqual(['This inputs panel cannot be removed.']);
         notices.length = before;
     });

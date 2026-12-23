@@ -110,7 +110,6 @@ describe('before an engine is attached', () => {
         store().pasteClipboard();
         store().duplicateSelected();
         store().deleteSelected();
-        store().clearGraph();
         store().endGesture();
         return made;
     };

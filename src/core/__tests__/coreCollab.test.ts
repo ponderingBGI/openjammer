@@ -220,7 +220,7 @@ describe('two pages on one engine', () => {
 
     it('undoes a move only while nobody moved the node since', async () => {
         const { engine, b, notices } = await twoPages();
-        useGraphStore.getState().updateNodePosition('lfo', { x: 50, y: 60 });
+        useGraphStore.getState().moveNodes(new Map([['lfo', { x: 50, y: 60 }]]));
         await settle();
         expect(engine.layout.nodes.get('lfo')?.sets.get('x')).toBe('50');
         await b.edit(['layout set lfo.x 400']);

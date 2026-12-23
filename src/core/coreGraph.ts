@@ -115,9 +115,8 @@ const ECHOES_DRAWN_EVERY_MS = 250;
 
 /** The store actions this binding replaces while attached. */
 const REPLACED = [
-    'addNode', 'removeNode', 'updateNodePosition', 'moveNodes', 'updateNodeData', 'updateNodePorts', 'renamePort',
-    'updateNodeType', 'setNodePluginId', 'addConnection',
-    'reconnectConnection', 'removeConnection', 'deleteSelected', 'clearGraph', 'loadGraph', 'copySelected',
+    'addNode', 'moveNodes', 'updateNodeData', 'renamePort', 'updateNodeType', 'addConnection',
+    'reconnectConnection', 'removeConnection', 'deleteSelected', 'copySelected',
     'pasteClipboard', 'duplicateSelected', 'beginGesture', 'endGesture',
 ] as const;
 
@@ -1284,12 +1283,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, numbered())), record: true, label: `Add ${getNodeDefinition(type).name}` });
             return `${level.prefix}${id}`;
         },
-        removeNode: (nodeId: string) => {
-            const { holder, local } = splitStoreId(nodeId);
-            if (isPanel(local)) return refuse(`This ${local === PANEL_IN ? 'inputs' : 'outputs'} panel cannot be removed.`, nodeId);
-            enqueue({ build: () => deleteAt(holder, [local], []), record: true, label: 'Delete' });
-        },
-        updateNodePosition: (nodeId: string, position: Position) => moveNodes(new Map([[nodeId, position]])),
         moveNodes,
         updateNodeData: (nodeId, data, options) => {
             const found = where(nodeId);
@@ -1333,7 +1326,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 label: swap ? 'Change node' : 'Set value',
             });
         },
-        updateNodePorts: () => refuse('ports are fixed by a kind on the core'),
         renamePort: (nodeId: string, portId: string, name: string) => {
             const { holder, local } = splitStoreId(nodeId);
             const level = isPanel(local) ? scope(holder) : null;
@@ -1363,7 +1355,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if ('refused' in lines) return refuse(lines.refused, nodeId);
             enqueue({ build: () => scopedLines(found.level.kind, lines), record: true, label: 'Change node' });
         },
-        setNodePluginId: () => refuse('a node is its kind on the core'),
         addConnection: (sourceNodeId, sourcePortId, targetNodeId, targetPortId, replacingConnectionId) => {
             const source = splitStoreId(sourceNodeId);
             const target = splitStoreId(targetNodeId);
@@ -1458,8 +1449,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const holders = new Set([...nodesBy.keys(), ...cablesBy.keys()]);
             if (holders.size) enqueue({ build: () => [...holders].flatMap((holder) => deleteAt(holder, nodesBy.get(holder) ?? [], cablesBy.get(holder) ?? [])), record: true, label: 'Delete' });
         },
-        clearGraph: () => refuse('clearing the whole patch from here is not offered on the core: delete what is chosen'),
-        loadGraph: () => refuse('the patch is the file the engine serves: an old project cannot be loaded into it'),
         copySelected: () => {
             const chosen = [...store.getState().selectedNodeIds];
             const holder = chosen.length ? splitStoreId(chosen[0]!).holder : null;
@@ -1472,8 +1461,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             clip = { ...taken, from: level.kind };
             pastes = 0;
         },
-        pasteClipboard: (position, sourceClipboard) => {
-            if (sourceClipboard) return refuse('a copy made on the old engine cannot be pasted into a patch the core serves');
+        pasteClipboard: (position) => {
             if (!clip) return;
             // At the point asked for, by the copy's top left; else a step further each time.
             pastes++;

@@ -99,7 +99,8 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         const seen = () => Object.fromEntries([...store().nodes].map(([id, node]) => [id, node.position]));
         const before = seen();
         expect(layout().nodes.size).toBe(0);
-        store().removeNode('lp');
+        store().selectNodes(['lp']);
+        store().deleteSelected();
         await settle();
         // The others are written where they stand: the page lays out by the wires, and two of those went too.
         expect([...layout().nodes.keys()].sort()).toEqual(['lfo', 'osc', 'out', 'sweep']);

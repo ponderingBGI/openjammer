@@ -5,7 +5,7 @@
  */
 
 import { create } from 'zustand';
-import type { Connection, GraphNode, NodeType, PortDefinition, Position } from '../engine/types';
+import type { Connection, GraphNode, NodeType, Position } from '../engine/types';
 import { resolveNodeDefinition } from '../engine/registry';
 import { useCanvasNavigationStore } from './canvasNavigationStore';
 import { useHistoryStore } from './historyStore';
@@ -51,8 +51,6 @@ interface GraphStore {
 
     // Node Actions
     addNode: (type: NodeType, position: Position, parentId?: string | null, initialData?: Record<string, unknown>) => string;
-    removeNode: (nodeId: string) => void;
-    updateNodePosition: (nodeId: string, position: Position) => void;
     /** `record: false` for a move the player did not make (`updateNodeData`). */
     moveNodes: (positions: Map<string, Position>, options?: { record?: boolean }) => void;
     /**
@@ -64,10 +62,8 @@ interface GraphStore {
      * a caller says "this was not the player" in the call, where a reader sees it.
      */
     updateNodeData: <T extends object>(nodeId: string, data: Partial<T>, options?: { record?: boolean }) => void;
-    updateNodePorts: (nodeId: string, ports: PortDefinition[]) => void;
     renamePort: (nodeId: string, portId: string, name: string) => void;
     updateNodeType: (nodeId: string, type: NodeType) => void;
-    setNodePluginId: (nodeId: string, pluginId: string | undefined) => void;
 
     // Connection Actions
     addConnection: (
@@ -97,12 +93,10 @@ interface GraphStore {
 
     // Bulk Actions
     deleteSelected: () => void;
-    clearGraph: () => void;
-    loadGraph: (nodes: GraphNode[], connections: Connection[]) => void;
 
     // Clipboard Actions
     copySelected: () => void;
-    pasteClipboard: (position?: Position, sourceClipboard?: never) => void;
+    pasteClipboard: (position?: Position) => void;
     duplicateSelected: () => void;
 
     // History Actions
@@ -162,20 +156,14 @@ const nothing = (): void => undefined;
  */
 const NO_ENGINE = {
     addNode: () => '',
-    removeNode: nothing,
-    updateNodePosition: nothing,
     moveNodes: nothing,
     updateNodeData: nothing,
-    updateNodePorts: nothing,
     renamePort: nothing,
     updateNodeType: nothing,
-    setNodePluginId: nothing,
     addConnection: () => null,
     reconnectConnection: () => null,
     removeConnection: nothing,
     deleteSelected: nothing,
-    clearGraph: nothing,
-    loadGraph: nothing,
     copySelected: nothing,
     pasteClipboard: nothing,
     duplicateSelected: nothing,

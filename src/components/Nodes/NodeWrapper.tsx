@@ -20,8 +20,8 @@ import { announce } from '../../a11y/announce';
 // happen to be imported below would mean a harmless reorder of that list
 // silently restyles the canvas. So the cascade is pinned here instead, above
 // every component import, in the exact order these blocks had inside the former
-// single SchematicNodes.css. `SchematicBase.css` is first (it also pulls
-// `_sockets.css`) because every family may override its single-class rules.
+// single SchematicNodes.css. `SchematicBase.css` is first because every family
+// may override its single-class rules.
 import './SchematicBase.css';
 import './SpeakerNode.css';
 import './MicrophoneNode.css';
