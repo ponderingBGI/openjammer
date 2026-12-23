@@ -6,8 +6,9 @@
 //! but forgets them when it ends. The app remembers the last choice the page
 //! made in its own settings (`core-audio.json` in the app's config folder) and
 //! starts each engine on it with `--device`, `--input`, `--rate` and
-//! `--latency`, and `--or-default`, so that a card unplugged since gives way
-//! to the default device instead of keeping the engine from starting.
+//! `--latency`. The engine is started with `--or-default`, so that a card
+//! unplugged since gives way to the default device instead of keeping it from
+//! starting.
 //!
 //! The updater asks the engine whether the patch is in use (`audio`'s
 //! `sounding`, `recording` and `rolling`) over the engine's own meeting point
@@ -87,9 +88,6 @@ impl AudioChoice {
         }
         if let Some(ms) = self.latency_ms {
             args.extend(["--latency".into(), ms.to_string().into()]);
-        }
-        if !args.is_empty() {
-            args.push("--or-default".into());
         }
         args
     }
@@ -339,7 +337,6 @@ mod tests {
                 "96000",
                 "--latency",
                 "8",
-                "--or-default"
             ]
             .map(OsString::from)
         );

@@ -370,6 +370,7 @@ impl Recording {
             let started = std::thread::Builder::new()
                 .name("oj sound take".into())
                 .spawn(move || {
+                    crate::background::give_way();
                     let pair = held.lock().unwrap_or_else(|e| e.into_inner()).take();
                     if let Some((pass, take)) = pair {
                         let kept = Self::read_now(&take);

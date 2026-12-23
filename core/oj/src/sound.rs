@@ -736,6 +736,12 @@ pub struct Sound {
     /// a stand-in plays nothing in its place, and it is looked for again
     /// every second until it opens.
     pending: bool,
+    /// No device could be opened since the start: there is none to call
+    /// lost, and none is said until one plays.
+    nowhere: bool,
+    /// The device looked for plays, but not at the patch's rate: whoever
+    /// runs the patch moves it. Taken by [`Sound::take_other_rate`].
+    other_rate: bool,
     /// What was said the last time the device did not start, so that a
     /// device that keeps failing is said once.
     last_start: Option<String>,
@@ -784,6 +790,43 @@ impl Sound {
         Ok(sound)
     }
 
+    /// Play on no device yet: a stand-in takes the sound, as for a device
+    /// that was lost, and what `settings` name is looked for every second.
+    pub fn nowhere(settings: &Settings, rate: u32) -> Sound {
+        let format = Format::new(settings.rate.unwrap_or(rate), 2, settings.latency_ms);
+        let mut sound = Sound::new(Box::new(Away {
+            name: NOWHERE.to_string(),
+            null: Null::new(format, None),
+        }));
+        sound.settings = settings.clone();
+        sound.muted = settings.muted;
+        sound.level = if settings.muted { 0.0 } else { 1.0 };
+        (sound.pending, sound.nowhere) = (true, true);
+        sound
+    }
+
+    /// Whether a stand-in takes the sound while a device is looked for.
+    pub fn standing_in(&self) -> bool {
+        self.pending
+    }
+
+    /// Whether no device was there since the start.
+    pub fn is_nowhere(&self) -> bool {
+        self.nowhere
+    }
+
+    /// Open the device looked for with this latency once it is there.
+    pub fn set_latency(&mut self, ms: f32) {
+        self.settings.latency_ms = ms;
+        self.changed = true;
+    }
+
+    /// Whether the device looked for is there and plays at another rate
+    /// than the patch, since this was last asked.
+    pub fn take_other_rate(&mut self) -> bool {
+        std::mem::take(&mut self.other_rate)
+    }
+
     /// A ring for what `sink` plays. Nothing plays until [`Sound::start`].
     pub fn new(sink: Box<dyn Sink>) -> Sound {
         let format = sink.format();
@@ -806,6 +849,8 @@ impl Sound {
             pushed: 0,
             skipped: 0,
             pending: false,
+            nowhere: false,
+            other_rate: false,
             last_start: None,
             muted: false,
             level: 1.0,
@@ -899,7 +944,7 @@ impl Sound {
         self.format = format;
         self.block = vec![0.0; crate::BLOCK * format.channels];
         self.renew();
-        self.pending = false;
+        (self.pending, self.nowhere) = (false, false);
         self.last_loss = None;
         self.last_start = None;
         self.level = 0.0;
@@ -969,9 +1014,9 @@ impl Sound {
     }
 
     /// Open the device again, with a new ring, after it was lost. It starts
-    /// once the engine has filled the ring. A device that comes back at
-    /// another rate or with other channels is refused: the patch runs at
-    /// the rate it started with.
+    /// once the engine has filled the ring. A device that plays at another
+    /// rate only is not opened here: the patch has to move to that rate
+    /// ([`Sound::take_other_rate`]).
     fn reopen(&mut self) -> Result<(), String> {
         // A stand-in plays on while the device is looked for; a lost
         // device is let go before it is opened again.
@@ -980,21 +1025,15 @@ impl Sound {
         }
         let mut settings = self.settings.clone();
         settings.rate = Some(self.format.rate);
-        let sink = open(&settings, self.format.rate)?;
+        let sink = open(&settings, self.format.rate).inspect_err(|_| {
+            settings.rate = None;
+            let own = open(&settings, self.format.rate);
+            self.other_rate = own.is_ok_and(|sink| sink.format().rate != self.format.rate);
+        })?;
         let format = sink.format();
-        if (format.rate, format.channels) != (self.format.rate, self.format.channels) {
-            return Err(format!(
-                "{} came back at {} Hz with {} channels, and the patch runs at {} Hz with {}: \
-                 serve it again to play there",
-                sink.name(),
-                format.rate,
-                format.channels,
-                self.format.rate,
-                self.format.channels
-            ));
-        }
         let _ = self.sink.stop();
         (self.sink, self.format) = (sink, format);
+        self.block = vec![0.0; crate::BLOCK * format.channels];
         self.renew();
         self.changed = true;
         Ok(())
@@ -1130,6 +1169,10 @@ impl Sound {
                     false => "was lost",
                 };
                 let line = match self.reopen() {
+                    Ok(()) if self.nowhere => {
+                        (self.pending, self.nowhere) = (false, false);
+                        format!("problem it plays on {} now", self.sink.name())
+                    }
                     Ok(()) => {
                         self.pending = false;
                         format!(
@@ -1145,8 +1188,9 @@ impl Sound {
                         format!("problem the sound device {name} {how}: {e}")
                     }
                 };
-                // A device that stays away is said once, not every second.
-                if self.last_loss.as_deref() != Some(line.as_str()) {
+                // A device that stays away is said once, not every second,
+                // and one that never was there was said at the start.
+                if !self.nowhere && self.last_loss.as_deref() != Some(line.as_str()) {
                     lines.push(line.clone());
                 }
                 self.last_loss = Some(line);
@@ -1167,6 +1211,10 @@ impl Sound {
             }
         }
         let [_, underruns, silent, _] = self.counts();
+        if self.pending {
+            // Nobody hears what a stand-in misses.
+            self.said = (underruns, silent);
+        }
         let quiet = self
             .said_at
             .is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
@@ -1229,6 +1277,9 @@ pub fn ring_of(format: Format, frames: usize, stats: &Arc<Stats>) -> (rtrb::Prod
     };
     (ring, feed)
 }
+
+/// What the stand-in is called while no device was there yet.
+pub const NOWHERE: &str = "No sound card";
 
 /// What plays while a lost device is away: the null device's clock, under
 /// a name that says whose place it keeps.
@@ -1740,6 +1791,11 @@ pub(crate) mod card {
     }
 
     pub fn open(name: Option<&str>, settings: &Settings) -> Result<Box<dyn Sink>, String> {
+        // ALSA prints what it tried on the way to every answer: a card that
+        // is away would fill the log, asked for each second. What matters
+        // comes back as the error.
+        #[cfg(target_os = "linux")]
+        let _ = alsa::Output::local_error_handler();
         let host = cpal::default_host();
         let follows_default = matches!(name, None | Some("default"));
         let (name, device) = match name {
