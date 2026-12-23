@@ -31,7 +31,7 @@
 
 use oj_core::{abi::silence, Blob, Step};
 use oj_wire::{kind as wire, Event as WireEvent, Region, Shape};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -451,9 +451,12 @@ fn manifest(probed: &Probed, chosen: Option<&[u32]>) -> (String, Plugin) {
         None => portable.iter().take(MAX_PARAMS).collect(),
     };
     let more = portable.len() > ports.len();
-    let mut taken: Vec<String> = ["audio", "notes", "state", "ramp", "more"]
+    let mut taken: HashSet<String> = ["audio", "notes", "state", "ramp", "more"]
         .map(String::from)
-        .to_vec();
+        .into();
+    // The number each name was last given: those below it are taken, and a
+    // plugin can have thousands of parameters of one name.
+    let mut last: HashMap<String, u32> = HashMap::new();
     if plugin.main_in > 0 {
         text.push_str(&format!("in  audio stream formats={}\n", plugin.main_in));
     }
@@ -465,27 +468,29 @@ fn manifest(probed: &Probed, chosen: Option<&[u32]>) -> (String, Plugin) {
     if more {
         text.push_str("in  more value text\n");
     }
-    let name_of = |index: u32, name: &str, taken: &mut Vec<String>| {
+    let mut name_of = |index: u32, name: &str| {
         let mut port = port_name(name);
         if port.is_empty() {
             port = format!("p{index}");
         }
         // Ports are named by constants that ignore case, so two must differ
         // beyond it; the names above are already small letters.
-        let base = port.clone();
-        let mut n = 2;
-        while taken.contains(&port) {
-            port = format!("{base}_{n}");
-            n += 1;
+        if taken.contains(&port) {
+            let base = port.clone();
+            let n = last.entry(base.clone()).or_insert(1);
+            while taken.contains(&port) {
+                *n += 1;
+                port = format!("{base}_{n}");
+            }
         }
-        taken.push(port.clone());
+        taken.insert(port.clone());
         port
     };
     // Every parameter that could be a port is named first, in the plugin's
     // order, so that which are ports changes no name.
     let names: HashMap<u32, String> = portable
         .iter()
-        .map(|(index, .., name)| (*index, name_of(*index, name, &mut taken)))
+        .map(|(index, .., name)| (*index, name_of(*index, name)))
         .collect();
     let mut params = Vec::new();
     for (index, _, min, max, default, unit, _) in &ports {
