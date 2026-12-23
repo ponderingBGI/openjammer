@@ -1,17 +1,20 @@
-/* A track of sound on the canvas: its wave on its own colour, as its clips are in the timeline. */
+/* A track of sound on the canvas: its wave fills the card, on its own colour, as its clips are in the timeline. */
 
 .track-face {
     display: flex;
     align-items: center;
-    gap: var(--space-4);
+    justify-content: space-between;
+    margin: -12px -14px;
+    padding-right: 14px;
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+    background: color-mix(in oklab, var(--track-tint, var(--timeline-clip-bg)) 14%, var(--timeline-clip-bg));
 }
 
 .track-face__wave {
     position: relative;
     flex: none;
     overflow: hidden;
-    border-radius: var(--radius-sm);
-    background: color-mix(in oklab, var(--track-tint, var(--timeline-clip-bg)) 14%, var(--timeline-clip-bg));
+    border-radius: 0 0 0 var(--radius-lg);
     cursor: text;
     touch-action: none;
     transition: opacity var(--motion-fast);

@@ -530,7 +530,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip__edge::after { position: absolute; top: 50%; width: 4px; height: 16px; border-radius: 2px; background: var(--timeline-selection); opacity: 0; transform: translateY(-50%) scaleY(.5); transition: opacity var(--motion-fast), transform var(--motion-spring); content: ''; }
 .arrangement-clip__edge.is-left::after { left: 1px; }
 .arrangement-clip__edge.is-right::after { right: 1px; }
-.arrangement-clip.is-selected > .arrangement-clip__edge::after,
+.arrangement-surface:not([data-several]) .arrangement-clip.is-selected > .arrangement-clip__edge::after,
 .arrangement-clip.is-trimming > .arrangement-clip__edge::after,
 .arrangement-clip__edge:hover::after { opacity: 1; transform: translateY(-50%); }
 .arrangement-surface[data-tool="erase"] .arrangement-clip__edge,
@@ -539,8 +539,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 
 /*
  * A clip of sound's gain and fades (on the core). The overlay lies over the
- * clip and lets the pointer through but for its handles, which show on a
- * hovered or chosen clip. A fade is drawn as what it takes away: the sound
+ * clip and lets the pointer through but for its handles, which show on the clip
+ * under the hand, and on the chosen one while it is the only one. A fade is drawn as what it takes away: the sound
  * above its curve is veiled in the clip's own ground, and the curve is a
  * hairline. The gain line crosses the sound at its level; its grips are the
  * same squares as the trim grips.
@@ -556,8 +556,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip:hover + .arrangement-clip-shape:not(.is-locked) > .arrangement-clip-shape__gain,
 .arrangement-clip-shape:not(.is-locked):hover > .arrangement-clip-shape__fade,
 .arrangement-clip-shape:not(.is-locked):hover > .arrangement-clip-shape__gain,
-.arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__fade,
-.arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__gain,
+.arrangement-surface:not([data-several]) .arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__fade,
+.arrangement-surface:not([data-several]) .arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__gain,
 .arrangement-clip-shape__fade:focus-visible,
 .arrangement-clip-shape__gain:focus-visible { opacity: 1; pointer-events: auto; }
 /* A fade grip: a 7px square on the top of the sound, centred on where the fade ends. */

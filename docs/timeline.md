@@ -46,7 +46,7 @@ dB scale, red at full scale. `oj render` plays the same patch and song, so it he
 
 ### Clip gain and fades (on the core)
 
-A clip of sound shows, when it is hovered or chosen, a square grip at each top corner of its
+A clip of sound shows, under the hand or when it alone is chosen, a square grip at each top corner of its
 sound and a line across it at its level. Drag a corner grip along the clip to fade it in or
 out; double-click it (or press Enter on it) for the next curve: Linear, Constant power, Fast,
 Slow and S-curve, the same curves the engine plays (`core/README.md`, "Gain and fades"). Drag

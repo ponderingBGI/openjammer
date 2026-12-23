@@ -59,9 +59,9 @@ test('each sound has its card, is heard, and is moved through by its wave', asyn
     await expect(card(page, 'Bass')).toBeVisible();
     await expect(lanes(page)).toHaveCount(3);
     // In line under one another, over nothing.
-    const [drums, bass] = [(await card(page, 'Drums').boundingBox())!, (await card(page, 'Bass').boundingBox())!];
-    expect(Math.abs(drums.x - bass.x)).toBeLessThan(1);
-    expect(bass.y).toBeGreaterThan(drums.y + drums.height);
+    const [drums, bass] = await page.locator('.track-face').evaluateAll((faces) => faces.map((face) => face.closest('[data-canvas-node-root]')!.getBoundingClientRect().toJSON() as DOMRect));
+    expect(Math.abs(drums!.x - bass!.x)).toBeLessThan(1);
+    expect(bass!.y).toBeGreaterThan(drums!.y + drums!.height);
 
     await page.keyboard.press('Space');
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);

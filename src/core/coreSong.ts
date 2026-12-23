@@ -850,21 +850,26 @@ function fits(patch: CoreDoc, lines: readonly string[]): boolean {
     });
 }
 
-/** How many tracks of sound stand under one another before the next stands beside them. */
+/** How many tracks of sound stand under one another before the next stands beside them, and how far apart. */
 const IN_A_COLUMN = 4;
+const STACKED = 14;
 
 /** A place on the canvas for each card of the tracks `nodes` that has none: in line with the instrument in front of the speaker, under what is there. */
 function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[]): string[] {
     const cards = cardsAt(null);
     const stand: CardBox[] = [...cards.values()];
-    const apart = SOUND_TRACK_CARD.width + BESIDE * 2;
+    const { width, height } = SOUND_TRACK_CARD;
+    const apart = width + BESIDE * 2;
     const speaker = [...cards].find(([id]) => patch.nodes.get(id)?.kind === TRACK_OUT_KIND)?.[1] ?? { x: apart, y: 0, width: 0, height: 0 };
     const instrument = stand.filter((card) => card.x + card.width <= speaker.x && card.y < speaker.y + speaker.height && speaker.y < card.y + card.height).sort((a, b) => b.x - a.x)[0];
-    const first = instrument && instrument.x + SOUND_TRACK_CARD.width <= speaker.x ? instrument.x : speaker.x - apart;
-    return nodes.filter((node) => isSoundTrack(patch, node) && !layout.nodes.has(node)).map((node, at) => {
-        const place = freePlace({ x: first - apart * Math.floor(at / IN_A_COLUMN), y: speaker.y }, SOUND_TRACK_CARD, stand);
-        stand.push({ ...place, ...SOUND_TRACK_CARD });
-        return `layout node ${node} place x=${Math.round(place.x)} y=${Math.round(place.y)}`;
+    const x = instrument && instrument.x + width <= speaker.x ? instrument.x : speaker.x - apart;
+    const placeless = nodes.filter((node) => isSoundTrack(patch, node) && !layout.nodes.has(node));
+    const rows = Math.min(IN_A_COLUMN, placeless.length);
+    const block = { width: width + apart * (Math.ceil(placeless.length / IN_A_COLUMN) - 1), height: rows * (height + STACKED) - STACKED };
+    const at = freePlace({ x: x + width - block.width, y: speaker.y }, block, stand);
+    return placeless.map((node, index) => {
+        const column = Math.floor(index / IN_A_COLUMN);
+        return `layout node ${node} place x=${Math.round(at.x + block.width - width - apart * column)} y=${Math.round(at.y + (index % IN_A_COLUMN) * (height + STACKED))}`;
     });
 }
 

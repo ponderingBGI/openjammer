@@ -15,14 +15,14 @@ import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame
 import { trackTint } from '../Arrangement/trackTint';
 import './TrackFace.css';
 
-const WIDTH = 214;
-const HEIGHT = 48;
+const WIDTH = 216;
+const HEIGHT = 44;
 
 export function TrackFace({ id, sockets }: { id: string; sockets: ReactNode }) {
     const arrangement = useArrangementStore((state) => state.arrangement);
     const track = arrangement?.tracks.find((one) => songId(one.id ?? one.ref) === id);
     return (
-        <div className="track-face">
+        <div className="track-face" style={track && ({ '--track-tint': trackTint(track) } as React.CSSProperties)}>
             {arrangement && track?.clips.length ? <Wave arrangement={arrangement} track={track} /> : <span className="track-face__wave" style={{ width: WIDTH, height: HEIGHT }} />}
             {sockets}
         </div>
@@ -73,7 +73,7 @@ function Wave({ arrangement, track }: { arrangement: Arrangement; track: Arrange
         <div
             className="track-face__wave"
             data-heard={heard}
-            style={{ '--track-tint': trackTint(track), width: WIDTH, height: HEIGHT } as React.CSSProperties}
+            style={{ width: WIDTH, height: HEIGHT }}
             role="slider"
             tabIndex={0}
             aria-label={`${track.name ?? 'Track'}: where the song is`}

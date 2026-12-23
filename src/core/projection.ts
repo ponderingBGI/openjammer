@@ -448,7 +448,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'note.steps': 545, 'ctl.transport': 552 };
 
 /** The card of a track of sound: its wave, and one socket. */
-export const SOUND_TRACK_CARD = { width: 260, height: 112 } as const;
+export const SOUND_TRACK_CARD = { width: 260, height: 86 } as const;
 
 /** About how big a card is until it is opened ({@link nodeSize} is what it takes then). */
 export function restingSize(model: CoreModel, kindId: string, id?: string): { width: number; height: number } {
