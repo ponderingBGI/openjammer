@@ -7,6 +7,24 @@ const TRACK_GAIN_PARAM = 0;
 const TRACK_PAN_PARAM = 0;
 export const TRACK_GAIN_MIN_DB = -60;
 export const TRACK_GAIN_MAX_DB = 12;
+/** The most a track's gain may be in the song: four times (+12 dB). */
+const TRACK_GAIN_MAX = 4;
+
+/**
+ * A track's gain in dB as the song keeps it: linear, from 0 to 4. The bottom
+ * of the fader ({@link TRACK_GAIN_MIN_DB}) and below is silence.
+ */
+export function gainFromDb(db: number): number {
+    if (!Number.isFinite(db) || db <= TRACK_GAIN_MIN_DB) return 0;
+    return Math.min(TRACK_GAIN_MAX, 10 ** (Math.min(TRACK_GAIN_MAX_DB, db) / 20));
+}
+
+/** The dB a linear gain of the song shows as on the fader, to a hundredth: silence is the fader's bottom. */
+export function dbFromGain(gain: number): number {
+    if (!Number.isFinite(gain) || gain <= 0) return TRACK_GAIN_MIN_DB;
+    const db = Math.round(2000 * Math.log10(gain)) / 100;
+    return Math.max(TRACK_GAIN_MIN_DB, Math.min(TRACK_GAIN_MAX_DB, db));
+}
 
 export interface AddressableParam extends ParamDecl {
     ref: string;

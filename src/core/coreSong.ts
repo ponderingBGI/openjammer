@@ -69,9 +69,9 @@ import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
-import { attachCoreMixerLevels, busLines, dbFromGain, gainFromDb, mixChanged, mixLines, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
+import { attachCoreMixerLevels, busLines, mixChanged, mixLines, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
-import { setTrackParamSource, trackParamsChanged } from '../song/automation';
+import { dbFromGain, gainFromDb, setTrackParamSource, trackParamsChanged } from '../song/automation';
 import { settledOps } from './settledOps';
 
 /** The host kind that plays one track of the song. */

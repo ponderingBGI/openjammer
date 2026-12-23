@@ -36,7 +36,8 @@ import { effectLoweringFor, manifestFor, type ParamDecl } from '../engine/manife
 import { readArrangement } from '../song/project';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AudioSource, AutomationLane, Location, MidiSource, Source } from '../song/types';
 import { blobName, printBlobRef, sha256Hex } from './coreLive';
-import { gainFromDb, STRIP_GAIN_KIND as STRIP_GAIN, STRIP_GLIDE } from './coreMixer';
+import { STRIP_GAIN_KIND as STRIP_GAIN, STRIP_GLIDE } from './coreMixer';
+import { gainFromDb } from '../song/automation';
 import { readWav } from './coreSamples';
 import { CLIP_GAIN_MAX, songFromArrangement, songOps, TRACK_KIND } from './coreSong';
 import { songId } from './coreSongNotes';
