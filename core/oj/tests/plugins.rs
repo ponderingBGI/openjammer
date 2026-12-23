@@ -2085,6 +2085,32 @@ fn a_plugin_that_takes_long_leaves_the_rest_of_the_patch_playing() {
 }
 
 #[test]
+fn a_key_let_go_while_a_plugin_takes_a_state_is_let_go() {
+    let s = Scratch::new("let-go");
+    s.scan();
+    let patch = s.write(
+        "keys.oj",
+        &format!(
+            "node k keys.in\nnode t {TONE} level=0.5\nnode out audio.out\n\
+             wire k.notes -> t.notes\nwire t.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    served.tell(&["note", "k", "on", "69"]);
+    served.wait_for("audio", "sounding=yes", Duration::from_secs(5));
+    let state = s.write("slow.state", "ojtest1 value=0.5 shape=1 takes=800");
+    let (ok, said) = s.oj(&["blob", "add", &patch, &state, "t.state"]);
+    assert!(ok, "{said}");
+    std::thread::sleep(Duration::from_millis(300));
+    served.tell(&["note", "k", "off", "69"]);
+    served.wait_for("audio", "sounding=no", Duration::from_secs(20));
+    // It plays on: the next key is heard.
+    served.tell(&["note", "k", "on", "57"]);
+    served.wait_for("audio", "sounding=yes", Duration::from_secs(5));
+}
+
+#[test]
 fn a_plugin_is_kept_when_the_engine_ends_and_only_what_stayed_is() {
     let s = Scratch::new("preset-stop");
     s.scan();

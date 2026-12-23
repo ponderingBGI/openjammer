@@ -1481,6 +1481,8 @@ struct Process {
     /// What was asked without waiting, the oldest first: a host answers in
     /// the order it was asked.
     asked: VecDeque<Asked>,
+    /// When it last answered.
+    heard: Instant,
     /// The answers that came to it and nobody took yet, or why none will.
     came: Vec<(Asked, Result<Answer, String>)>,
     /// The folder of its regions, the one folder it may write when it is
@@ -1583,6 +1585,7 @@ impl Process {
         Ok(Process {
             child,
             asked: VecDeque::new(),
+            heard: Instant::now(),
             came: Vec::new(),
             dir,
             stdin,
@@ -1625,6 +1628,7 @@ impl Process {
 
     /// An answer to the oldest thing asked without waiting.
     fn take(&mut self, answer: Answer) {
+        self.heard = Instant::now();
         match self.asked.pop_front() {
             None | Some(Asked::Told) => {}
             Some(what) => self.came.push((what, Ok(answer))),
@@ -1822,6 +1826,9 @@ struct Node {
     /// When its host was asked to open it, or to give it the state it takes
     /// now: until it has, the node is quiet and the patch plays on.
     since: Option<Instant>,
+    /// The keys let go of in blocks its plugin did not run, a bit for each
+    /// by channel: it is told with its next block, or they would sound on.
+    let_go: [u128; 16],
     /// The patch let go of a value, so that the default went over what the
     /// state says: the state is to be kept again.
     owes: bool,
@@ -2011,6 +2018,7 @@ impl Hosts {
                     given: None,
                     gives: 0,
                     since: None,
+                    let_go: [0; 16],
                     owes: false,
                     loose: vec![false; plugin.params.len()],
                     events: Vec::with_capacity(oj_wire::MAX_EVENTS),
@@ -2180,6 +2188,7 @@ impl Hosts {
             _ => return Err("the plugin host said something it should not".to_string()),
         }
         n.since = None;
+        n.let_go = [0; 16];
         n.seq = 0;
         n.waiting = false;
         n.sent.fill(f32::NAN);
@@ -2444,7 +2453,10 @@ impl Hosts {
             Err(why) => return Some(Err(why)),
         };
         host.came(what).or_else(|| {
-            let late = since.is_none_or(|since| since.elapsed() > OPEN_PATIENCE);
+            // It does one thing after another: what was asked last waits for
+            // all before it, and only a host stuck in one of them is late.
+            let since = since.map_or(host.heard, |since| since.max(host.heard));
+            let late = since.elapsed() > OPEN_PATIENCE;
             late.then(|| Err(host.too_late()))
         })
     }
@@ -2710,6 +2722,21 @@ impl Hosts {
         }
     }
 
+    /// A block an open plugin does not run: it is quiet, and is told of the
+    /// keys let go of meanwhile with its next one.
+    fn sit_out(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) {
+        if let Some(n) = self.nodes.get_mut(node) {
+            if let Some(input) = n.ports.notes.and_then(|at| step.ins.get(at)) {
+                for event in io.events(input) {
+                    if let Some((false, key, channel)) = key_of(event) {
+                        n.let_go[channel as usize] |= 1 << key;
+                    }
+                }
+            }
+        }
+        silence(step, io);
+    }
+
     /// Run one block of a plugin node.
     pub fn run(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) {
         let Some(n) = self.nodes.get(node) else {
@@ -2736,7 +2763,7 @@ impl Hosts {
         // A state it was given while the patch played on.
         if self.nodes[node].status == Status::Running && self.nodes[node].since.is_some() {
             let Some(answer) = self.answered(node, Asked::Given(instance)) else {
-                return silence(step, io);
+                return self.sit_out(node, step, io);
             };
             if let Err(why) = self.gave(node, answer) {
                 if !self.not_given(node, &why) {
@@ -2766,7 +2793,7 @@ impl Hosts {
                     }
                 }
                 if self.nodes[node].since.is_some() {
-                    return silence(step, io);
+                    return self.sit_out(node, step, io);
                 }
             }
         }
@@ -2782,7 +2809,7 @@ impl Hosts {
                 n.waiting = false;
             } else {
                 n.late += 1;
-                silence(step, io);
+                self.sit_out(node, step, io);
                 if let Err(why) = self.alive(node) {
                     let file = self.nodes[node].plugin.file.clone().expect("running");
                     self.stop_file(&file, &why);
@@ -2851,7 +2878,9 @@ impl Hosts {
                 }
             }
         }
+        let let_go: u32 = n.let_go.iter().map(|keys| keys.count_ones()).sum();
         let notes = n.ports.notes.map_or(0, |at| io.events(&step.ins[at]).len());
+        let notes = notes + let_go as usize;
         let room = oj_wire::MAX_EVENTS.saturating_sub(notes);
         let ramps = |from: f32, to: f32| ramp && from.is_finite() && from != to;
         let ramped = n.changes.iter().filter(|c| ramps(c.1, c.2)).count();
@@ -2882,25 +2911,32 @@ impl Hosts {
                 }
             }
         }
+        for (channel, keys) in n.let_go.iter_mut().enumerate() {
+            while *keys != 0 && n.events.len() < oj_wire::MAX_EVENTS {
+                let key = keys.trailing_zeros();
+                *keys &= *keys - 1;
+                n.events.push(WireEvent {
+                    frame: 0,
+                    kind: wire::NOTE_OFF,
+                    a: key,
+                    b: channel as u32,
+                    value: 0.0,
+                });
+            }
+        }
         if let Some(at) = n.ports.notes {
             for event in io.events(&step.ins[at]) {
-                let first = event.data[0];
-                let status = first >> 20 & 0xf;
-                if first >> 28 != 0x4 || !(status == 0x8 || status == 0x9) {
+                let Some((on, key, channel)) = key_of(event) else {
                     continue;
-                }
+                };
                 if n.events.len() == oj_wire::MAX_EVENTS {
                     break;
                 }
                 n.events.push(WireEvent {
                     frame: event.frame,
-                    kind: if status == 0x9 {
-                        wire::NOTE_ON
-                    } else {
-                        wire::NOTE_OFF
-                    },
-                    a: first >> 8 & 0x7f,
-                    b: first >> 16 & 0xf,
+                    kind: if on { wire::NOTE_ON } else { wire::NOTE_OFF },
+                    a: key,
+                    b: channel,
                     value: (event.data[1] >> 16) as f64 / 65535.0,
                 });
             }
@@ -3010,6 +3046,18 @@ pub fn read_more(plugin: &Plugin, text: &[u8]) -> (Vec<(u32, f32)>, Vec<String>)
         }
     }
     (wanted, unknown)
+}
+
+/// The key an event presses (`true`) or lets go of, and its channel: none
+/// for an event that is no note.
+fn key_of(event: &oj_core::Event) -> Option<(bool, u32, u32)> {
+    let first = event.data[0];
+    let on = match (first >> 28, first >> 20 & 0xf) {
+        (0x4, 0x9) => true,
+        (0x4, 0x8) => false,
+        _ => return None,
+    };
+    Some((on, first >> 8 & 0x7f, first >> 16 & 0xf))
 }
 
 /// How a status reads.

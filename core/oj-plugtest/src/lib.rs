@@ -718,6 +718,11 @@ impl PluginStateImpl for Main<'_> {
                 "shape" => shared
                     .shape
                     .store(value.parse().unwrap_or(0), Ordering::Relaxed),
+                // A large one takes its time.
+                "takes" => {
+                    let ms = value.parse().unwrap_or(0);
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                }
                 "played" => shared
                     .played
                     .store(value.parse().unwrap_or(0), Ordering::Relaxed),
