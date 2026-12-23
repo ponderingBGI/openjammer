@@ -11,7 +11,6 @@ import type { CoreGraphBinding } from '../../core/coreGraph';
 import { barBeat, seekPlace, rollCoreTransport, setCoreTempo, useCoreTransport } from '../../core/coreTransport';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useGraphStore } from '../../store/graphStore';
-import { songEditsSent } from '../../core/coreSongQueue';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { changeAddons } from './addons';
 import { exportSong } from './exportSong';
@@ -119,11 +118,8 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
     const patch = music.rest.trim() || !music.ops.length ? await editPatch(binding, music.rest, music.ops, place) : { ok: true, text: '' };
     if (!patch.ok || !music.ops.length) return patch;
     const ops = renameNodes(music.ops, patch.renamed);
-    const written = writeMusic(binding, ops, place.label ?? 'Ask');
-    if (!written.ok) return { ...patch, ok: false, text: `${patch.changed ? 'The patch is changed, the music is not' : 'Nothing was changed'}: ${written.summary}` };
-    // The next edit, and the next look, find the track in the patch.
-    const refused = await songEditsSent();
-    if (refused.length) return { ...patch, ok: false, changed: true, text: `The engine did not take all of the music: ${refused.join('; ')}` };
+    const written = await writeMusic(binding, ops, place.label ?? 'Ask');
+    if (!written.ok) return { ...patch, ok: false, text: `${patch.changed ? 'The patch is changed, but the music: ' : ''}${written.summary}` };
     const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : []));
     return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...played])], changed: true };
 }

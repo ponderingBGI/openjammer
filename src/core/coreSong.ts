@@ -52,7 +52,7 @@ import { buildTempoMap, tickToSample } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
-import { TRACK_KIND } from './backstage';
+import { backstage, TRACK_KIND } from './backstage';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportState, type CoreTransportStatus } from './coreTransport';
 import { COUNTING_IN } from '../song/transportFrame';
 import { useCoreRuntime } from './coreRuntime';
@@ -710,6 +710,13 @@ export function untrackLines(patch: CoreDoc, id: string): string[] {
     return lines;
 }
 
+/** The ops that take away the transport the tracks `gone` were the last to listen to, which would come out on the canvas now. One that has a place there stays. */
+export function idleTransportLines(patch: CoreDoc, layout: CoreDoc, gone: ReadonlySet<string>): string[] {
+    const hidden = backstage(patch);
+    const heard = new Set([...patch.wires].filter(([to]) => !gone.has(splitRef(to)[0])).map(([, from]) => splitRef(from)[0]));
+    return [...patch.nodes].flatMap(([id, { kind }]) => (kind === TRANSPORT_KIND && hidden.has(id) && !heard.has(id) && !layout.nodes.has(id) ? [`del ${id}`] : []));
+}
+
 // ---- recording ----------------------------------------------------------------------
 
 /** The kinds a track hears live through its `input`, the hardware's first. */
@@ -1162,7 +1169,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         const gone = (before?.tracks ?? []).map((track) => track.id ?? track.ref).filter((id) => !stay.has(id)).map((id) => songId(id, names));
         if (gone.length) {
             for (const id of gone) asked.delete(id);
-            patchEdit(() => gone.flatMap((id) => untrackLines(session.patch, id)));
+            patchEdit(() => [...gone.flatMap((id) => untrackLines(session.patch, id)), ...idleTransportLines(session.patch, session.layout, new Set(gone))]);
         }
         const made = trackPatchLines(arr, session.patch, asked, names, session.kinds);
         for (const id of made.tracks) asked.add(id);

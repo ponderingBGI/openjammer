@@ -1,8 +1,9 @@
 /**
  * What the timeline works with and shows itself, so it is no card on the
  * canvas: the node each track plays through, whose face is its lane; the pan
- * and level a track's mix turns, whose face is its mixer strip; and the
- * transport that only tracks listen to, whose face is the transport pill. The
+ * and level a track's mix turns, whose face is its mixer strip; the metronome
+ * and its count-in; and the transport that only those listen to, whose face is
+ * the transport pill. The
  * patch is as it is; only the picture of it leaves them out, and draws what
  * goes through them as the one cable the hand made: keys to instrument,
  * instrument to speaker.
@@ -30,6 +31,7 @@ export function backstage(patch: CoreDoc): Set<string> {
     const hidden = new Set<string>();
     for (const [id, node] of patch.nodes) {
         if (node.kind === TRACK_KIND ? plays.has(id) : isStrip(patch, id)) hidden.add(id);
+        if (node.kind === 'audio.click' && isMetronome(patch, id)) for (const one of [id, ...(readers.get(id) ?? [])]) hidden.add(one);
     }
     if (!hidden.size) return hidden;
     for (const [id, node] of patch.nodes) {
@@ -38,6 +40,14 @@ export function backstage(patch: CoreDoc): Set<string> {
         if (reads?.every((reader) => hidden.has(reader))) hidden.add(id);
     }
     return hidden;
+}
+
+/** Whether the click `id` is the song's metronome or its count-in: it keeps the transport's time, into an output of its own that the page mutes (`clickLines`). */
+function isMetronome(patch: CoreDoc, id: string): boolean {
+    const level = patch.wires.get(`${id}.level`);
+    if (patch.wires.has(`${id}.click`) || (level && !(level.endsWith('.counting') && patch.nodes.get(splitRef(level)[0])?.kind === TRANSPORT_KIND))) return false;
+    const outs = [...patch.wires].filter(([, from]) => splitRef(from)[0] === id).map(([to]) => patch.nodes.get(splitRef(to)[0]));
+    return outs.length > 0 && outs.every((out) => out?.kind === 'audio.out' && out.sets.has('mute'));
 }
 
 /** Whether `id` is a pan or a level that a track's mix turns. */

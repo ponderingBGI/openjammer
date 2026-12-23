@@ -7,6 +7,7 @@
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { CORE_SONG_LACKS } from '../../core/coreSongNotes';
 import { whyNoTrack } from '../../core/coreSong';
+import { songEditsSent } from '../../core/coreSongQueue';
 import { firstTransport } from '../../core/coreTransport';
 import type { CoreDoc, Kind } from '../../core/protocol';
 import type { Arrangement } from '../../song/types';
@@ -48,7 +49,7 @@ import { useEditingContextStore, type GridUnit } from '../../store/editingContex
 import { copySelection, cutSelection, duplicateSelectedRange, paste } from '../../song/editingActions';
 import { useClipboardStore } from '../../store/clipboardStore';
 import { timebase } from '../../song/time';
-import { planMusic, type MusicOp, type Players } from './music';
+import { planMusic, type MusicOp, type PlannedMusic, type Players } from './music';
 import type { Found } from './runTool';
 
 /** Fill any missing stable id on a verb's ADDED entity (and nested notes), so the
@@ -153,21 +154,39 @@ export function whyNoMusic(ops: readonly MusicOp[], after: CoreDoc, kinds: Reado
 
 const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): Players => ({ whyNot: (node) => whyNoTrack(patch, node, kinds), taken: (id) => patch.nodes.has(id) });
 
-/** Change the song by the lines of `music.ts`: all of them, or none. */
-export function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string): Found {
+/** Change the song by the lines of `music.ts`: all of them, or none. Done when the engine has it. */
+export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string): Promise<Found> {
     const { patch, kinds } = binding.model();
-    return inSong(binding, label, () => {
-        const store = useArrangementStore.getState();
-        const plan = planMusic(store.arrangement!, ops, playersOf(patch, kinds), store.mintId);
+    const store = useArrangementStore.getState();
+    let plan: ReturnType<typeof planMusic> = { refused: '' };
+    const written = inSong(binding, label, () => {
+        plan = planMusic(useArrangementStore.getState().arrangement!, ops, playersOf(patch, kinds), store.mintId);
         if ('refused' in plan) return { ok: false, summary: plan.refused };
         const queued = plan.verbs.length > 0 && store.apply(plan.verbs).status === 'queued';
         if (plan.loop !== undefined) store.setLoopEnabled(plan.loop);
-        if (plan.then?.play) {
-            if (plan.then.from !== undefined) store.seek(plan.then.from);
-            store.play();
-        } else if (plan.then) store.stop();
         return { ok: true, summary: [queued ? 'The music comes once they let go of what they are dragging.' : '', ...plan.said].filter(Boolean).join(' ') };
     });
+    if (!written.ok || 'refused' in plan) return written;
+    const { then, click } = plan as PlannedMusic;
+    if (then && 'play' in then) {
+        if (then.play && then.from !== undefined) store.seek(then.from);
+        if (then.play) store.play();
+        else store.stop();
+    }
+    // The next edit, and the next look, find the tracks in the patch; so do the click and the record.
+    let refused = await songEditsSent();
+    if (!refused.length && click !== undefined) store.setClick(click);
+    if (!refused.length && then && 'record' in then) {
+        const armed = store.armTrack(then.record, true);
+        refused = armed.ok ? await songEditsSent() : [armed.message ?? 'the track could not be armed'];
+        if (!refused.length) {
+            store.setCountIn(then.countIn);
+            await store.record();
+            const { recordError } = useArrangementStore.getState();
+            if (recordError) refused = [recordError];
+        }
+    }
+    return refused.length ? { ok: false, summary: `the engine did not take all of it: ${refused.join('; ')}` } : written;
 }
 
 /** Do something to the song as one step of the person's undo, on a new song when there is none. */

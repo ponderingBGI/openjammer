@@ -30,6 +30,8 @@ const PLAIN = 96;
 /** The most notes one edit writes, and the most of one track an agent is shown. */
 const MOST_NOTES = 4000;
 const MOST_SHOWN = 240;
+/** How many bars a part that comes again may be long. */
+const REPEATS = [1, 2, 4, 8];
 
 /** What one of the lines may be, said when one is not. */
 export const MUSIC_LINES = [
@@ -42,6 +44,9 @@ export const MUSIC_LINES = [
     'loop off',
     'play [<bar>]',
     'stop',
+    'record <track> [<bars of count-in>]',
+    'click on',
+    'click off',
     'del <track>',
 ];
 
@@ -61,9 +66,11 @@ export type MusicOp =
     | { op: 'loop'; bars: [number, number] | null }
     | { op: 'play'; bar?: number }
     | { op: 'stop' }
+    | { op: 'record'; track: string; countIn: 0 | 1 | 2 }
+    | { op: 'click'; on: boolean }
     | { op: 'del'; track: string };
 
-const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop']);
+const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'click']);
 
 /** An edit's lines, those about the music read and the rest left for the patch, or why one is none. */
 export function splitMusic(text: string, song: Arrangement | null): { ops: MusicOp[]; rest: string } | { refused: string } {
@@ -126,7 +133,7 @@ export function parseMusic(line: string): MusicOp | string {
         case 'track':
             return words.length === 3 && words[1] === '->' && /^[A-Za-z][\w-]*$/.test(words[0]!) ? { op, id: words[0]!, to: words[2]!.replace(/\.notes$/, '') } : shape;
         case 'notes': {
-            const [track, at, ...rest] = words;
+            const [track, at, ...rest] = line.trim().replace(/\s+(?=[:!])/g, '').split(/\s+/).slice(1);
             const place = /^([1-9]\d{0,4})(?:\.(\d+(?:\.\d+)?))?$/.exec(at ?? '');
             if (!track || !place) return shape;
             const beat = Number(place[2] ?? 1);
@@ -166,6 +173,13 @@ export function parseMusic(line: string): MusicOp | string {
         }
         case 'stop':
             return words.length ? shape : { op };
+        case 'record': {
+            const [track, bars = '0'] = words;
+            if (!track || words.length > 2) return shape;
+            return /^[012]$/.test(bars) ? { op, track, countIn: Number(bars) as 0 | 1 | 2 } : 'the count-in is 0, 1 or 2 bars';
+        }
+        case 'click':
+            return words.length === 1 && /^(on|off)$/.test(words[0]!) ? { op, on: words[0] === 'on' } : shape;
         default:
             return shape;
     }
@@ -184,7 +198,9 @@ export interface PlannedMusic {
     /** The loop switched on or off, when it was asked for. */
     loop?: boolean;
     /** What the song does then: play, from a tick when one was said, or pause. */
-    then?: { play: true; from?: number } | { play: false };
+    then?: { play: true; from?: number } | { play: false } | { record: string; countIn: 0 | 1 | 2 };
+    /** The metronome switched on or off. */
+    click?: boolean;
     /** What was done, for the agent. */
     said: string[];
 }
@@ -265,6 +281,16 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 break;
             case 'stop':
                 plan.then = { play: false };
+                break;
+            case 'record': {
+                const track = find(op.track);
+                if (!track) return lacks(op.track);
+                plan.then = { record: nameOf(track), countIn: op.countIn };
+                break;
+            }
+            case 'click':
+                if (op.on && !now.tracks.length) return { refused: 'the click needs a song to keep the time of: add a track with it, track <id> -> <instrument they play>' };
+                plan.click = op.on;
                 break;
             case 'del': {
                 const track = find(op.track);
@@ -360,10 +386,16 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
     for (const track of song.tracks) {
         const id = songId(nameOf(track));
         lines.push(`track ${id} -> ${track.ref}${track.name && track.name.toLowerCase() !== id.toLowerCase() ? ` # ${track.name}` : ''}${track.mute ? ' # muted' : ''}`);
-        const keyName = (key: number) => (DRUM_KINDS.has(kindOf(track.ref) ?? '') && DRUM_NAMES.get(key)) || noteLabel(key);
-        const { voices, left } = voicesOf(song, track);
-        for (const voice of voices) lines.push(`notes ${id} ${placeOf(tb, voice[0]!.tick)} ${printVoice(tb, voice, keyName)}`);
-        if (left) lines.push(`# and ${left} more notes of ${id}: read_song`);
+        const drums = DRUM_KINDS.has(kindOf(track.ref) ?? '');
+        const keyName = (key: number) => (drums && DRUM_NAMES.get(key)) || noteLabel(key);
+        let shown = 0;
+        for (const { tick, times, chords, end } of voicesOf(song, track, drums).flatMap((voice) => partsOf(tb, voice))) {
+            if ((shown += chords.length) > MOST_SHOWN) {
+                lines.push(`# ${id} has more notes than these: read_song`);
+                break;
+            }
+            lines.push(`notes ${id} ${placeOf(tb, tick)} ${times > 1 ? `x${times} ` : ''}${printChords(tb, chords, tick, end, keyName)}`);
+        }
         for (const clip of track.clips) {
             if (song.sources?.[clip.sourceId]?.kind !== 'audio') continue;
             lines.push(`# ${id} has the recording ${clip.name ?? clip.id} from ${placeOf(tb, clip.startTick)} to ${placeOf(tb, clip.startTick + clip.lengthTick)}`);
@@ -384,8 +416,8 @@ interface Chord {
     vel: number;
 }
 
-/** A track's notes as lines that each play one thing after another. */
-function voicesOf(song: Arrangement, track: ArrangementTrack): { voices: Chord[][]; left: number } {
+/** A track's notes as voices that each play one thing after another: one for each drum, or as few as hold them all. */
+function voicesOf(song: Arrangement, track: ArrangementTrack, drums: boolean): Chord[][] {
     const heard = track.clips.flatMap((clip) => {
         const source = song.sources?.[clip.sourceId];
         if (source?.kind !== 'midi' || clip.mute) return [];
@@ -396,36 +428,83 @@ function voicesOf(song: Arrangement, track: ArrangementTrack): { voices: Chord[]
             .filter((note) => note.tick >= clip.startTick && note.tick < end);
     });
     heard.sort((a, b) => a.tick - b.tick || a.key - b.key);
-    const shown = heard.slice(0, MOST_SHOWN);
     const chords = new Map<string, Chord>();
-    for (const { tick, end, key, vel } of shown) {
-        const together = `${tick} ${end} ${vel}`;
+    for (const { tick, end, key, vel } of heard) {
+        const together = `${tick} ${end} ${vel}${drums ? ` ${key}` : ''}`;
         const chord = chords.get(together);
         if (chord) chord.keys.push(key);
         else chords.set(together, { tick, end, vel, keys: [key] });
     }
     const voices: Chord[][] = [];
     for (const chord of chords.values()) {
-        const free = voices.find((voice) => voice.at(-1)!.end <= chord.tick);
+        const free = voices.find((voice) => voice.at(-1)!.end <= chord.tick && (!drums || voice[0]!.keys[0] === chord.keys[0]));
         if (free) free.push(chord);
         else voices.push([chord]);
     }
-    return { voices, left: heard.length - shown.length };
+    return voices;
 }
 
-function printVoice(tb: Timebase, voice: readonly Chord[], keyName: (key: number) => string): string {
+/** A part of a voice, played `times` times one after another; `end` is where one time of it ends. */
+interface Part {
+    tick: number;
+    end: number;
+    times: number;
+    chords: Chord[];
+}
+
+/** A voice in parts: whole bars that come again are told once. */
+function partsOf(tb: Timebase, voice: readonly Chord[]): Part[] {
+    const barOf = (tick: number) => Math.floor(tick / tb.ticksPerBar);
+    const bars = new Map<number, Chord[]>();
+    for (const chord of voice) bars.set(barOf(chord.tick), [...(bars.get(barOf(chord.tick)) ?? []), chord]);
+    const last = barOf(voice.at(-1)!.tick);
+    const span = (from: number, count: number) => Array.from({ length: count }, (_, i) => bars.get(from + i) ?? []).flat();
+    const looks = (from: number, count: number) => {
+        const start = from * tb.ticksPerBar;
+        return span(from, count).map(({ tick, end, keys, vel }) => `${tick - start} ${end - start} ${keys} ${vel}`).join();
+    };
+    const parts: Part[] = [];
+    let once: Chord[] = [];
+    const flush = () => {
+        if (once.length) parts.push({ tick: once[0]!.tick, end: once.at(-1)!.end, times: 1, chords: once });
+        once = [];
+    };
+    for (let bar = barOf(voice[0]!.tick); bar <= last; ) {
+        let [long, times] = [0, 0];
+        for (const count of REPEATS) {
+            const one = looks(bar, count);
+            const chords = span(bar, count);
+            if (!one || chords.at(-1)!.end > (bar + count) * tb.ticksPerBar) continue;
+            let again = 1;
+            while (looks(bar + again * count, count) === one) again++;
+            if (again > 1 && again * count > long * times) [long, times] = [count, again];
+        }
+        if (!times) {
+            once.push(...(bars.get(bar++) ?? []));
+            continue;
+        }
+        flush();
+        parts.push({ tick: bar * tb.ticksPerBar, end: (bar + long) * tb.ticksPerBar, times, chords: span(bar, long) });
+        bar += long * times;
+    }
+    flush();
+    return parts;
+}
+
+function printChords(tb: Timebase, chords: readonly Chord[], from: number, to: number, keyName: (key: number) => string): string {
     const words: string[] = [];
-    let at = voice[0]!.tick;
+    let at = from;
     let long = '1';
     const word = (what: string, ticks: number, vel: number) => {
         const beats = short(ticks / tb.ticksPerBeat);
         words.push(`${what}${beats === long ? '' : `:${beats}`}${vel === PLAIN ? '' : `!${vel}`}`);
         long = beats;
     };
-    for (const { tick, end, keys, vel } of voice) {
+    for (const { tick, end, keys, vel } of chords) {
         if (tick > at) word('-', tick - at, PLAIN);
         word(keys.map(keyName).join('+'), end - tick, vel);
         at = end;
     }
+    if (to > at) word('-', to - at, PLAIN);
     return words.join(' ');
 }

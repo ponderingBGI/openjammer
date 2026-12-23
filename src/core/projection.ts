@@ -423,6 +423,20 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
     speaker: { width: 232, height: 262 },
 };
 
+/** The cards that are taller than the others until they are opened. */
+const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'note.steps': 545, 'ctl.transport': 552 };
+
+/** About how big a card is until it is opened ({@link nodeSize} is what it takes then). */
+export function restingSize(model: CoreModel, kindId: string, id?: string): { width: number; height: number } {
+    const { width, height } = nodeSize(model, kindId, id);
+    const kind = model.kinds.get(kindId);
+    if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
+    return { width, height: Math.min(height, TALL_AT_REST[kindId] ?? 240) };
+}
+
+/** How wide the generic face is with four dials in one row. */
+const FOUR_DIALS = 366;
+
 /**
  * About how big a node of a kind is drawn: the size the page's own layout
  * uses, and the Picture card when it puts a photo beside itself. `id` is the
@@ -447,10 +461,10 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
     if (generatorOf(kind)) return pictureCardSize(kind!, wired);
     if (kindId === 'picture.file') return { ...PHOTO_CARD };
     const live = liveFaceOf(kind, kindId);
-    // The dial panel lays its dials in rows of three, about 78 px each.
-    const dials = kind ? Math.min(3, kind.in.filter(isNumberInput).length) : 0;
+    // The dial panel lays its dials in rows of three, about 78 px each; four stand in one row.
+    const dials = kind ? kind.in.filter(isNumberInput).length : 0;
     return {
-        width: Math.max(live?.width ?? 200, 32 + 78 * dials),
+        width: Math.max(live?.width ?? 200, dials === 4 ? FOUR_DIALS : 32 + 78 * Math.min(3, dials)),
         height: (kind ? genericHeight(kind, wired) : 120) + (live?.extraHeight ?? 0),
     };
 }
