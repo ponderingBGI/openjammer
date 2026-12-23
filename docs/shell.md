@@ -68,7 +68,8 @@ the same (`src/core/names.ts`).
 - **The inside is in there.** A card you can go inside has a window with its inside in it, small,
   each card where it stands inside. Going in is one straight zoom into that window; coming out is
   the same way back, and ends at the card you went into.
-- **Three hands on one door:** press the window, press `E`, or pinch into the card. Out again with
+- **Three hands on one door:** press the window, press `E` (on the chosen card, or
+  with none chosen on the one under the pointer), or pinch into the card. Out again with
   `Escape`, the path in the top bar, or a pinch the other way.
 - **Nothing in there?** `E` brings the card itself up to fill the canvas, and `Q` goes back. So a
   MIDI device can be read and turned at full size (`cardRoom.ts`).
@@ -122,7 +123,9 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   be added, what was copied first.
 - The same verbs are found by name in that field, and by voice.
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
-  "play", "metronome", "90 bpm", "import". It is done at once, and no AI is asked.
+  "play", "metronome", "90 bpm", "3/4", "mute drums", "solo bass", "import", "full screen". What is
+  chosen on the timeline answers to "duplicate", "remove", "split", "quantize" and "mute", a chosen
+  card to "rename". It is done at once, and no AI is asked.
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.

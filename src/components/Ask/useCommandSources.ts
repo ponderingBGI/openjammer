@@ -19,13 +19,14 @@ import { registerAll } from "../../store/commandRegistry";
 import type { Action, Command } from "../../store/commandRegistry";
 import { useEditingContextStore } from "../../store/editingContextStore";
 import { useTrackLaneViewStore } from "../../store/trackLaneViewStore";
-import { quantizeChosenNotes, toggleDrumRows, toggleStepEntry } from "../PianoRoll/actions";
+import { toggleDrumRows, toggleStepEntry } from "../PianoRoll/actions";
 import { askDesktopProjectOrSay, requestNewProject } from "../Shell/newProjectDialog";
 import { useExamples, useOtherProjects, type OtherProject } from "../Shell/otherProjects";
 import { inDesktopCore } from "../../core/coreSwitch";
 import { loadAskWork } from "../../ai/ask/loadWork";
 import { openAsk } from "./openAsk";
-import { songCommands } from "./songCommands";
+import { useArrangementStore } from "../../store/arrangementStore";
+import { songCommands, trackCommands } from "./songCommands";
 
 /** What needs something chosen is offered only once it is. */
 const hasChosenTime = () => useEditingContextStore.getState().viewports.arrangement.selection.timeRange !== null;
@@ -41,16 +42,6 @@ const isInsideClip = () => useTrackLaneViewStore.getState().inside !== null;
  */
 function buildAppCommands(): Array<Command | Action> {
   return [
-    {
-      id: "pianoroll.quantize",
-      title: "Quantize selected notes",
-      group: "Inside a clip",
-      keywords: ["quantize", "notes", "grid", "tight"],
-      targets: ["global"],
-      surfaces: ["palette"],
-      enabled: isInsideClip,
-      run: quantizeChosenNotes,
-    },
     {
       id: "pianoroll.drums",
       title: "Drum rows",
@@ -115,7 +106,7 @@ function buildAppCommands(): Array<Command | Action> {
       id: "arrangement.export-as",
       title: "Export song as…",
       group: "Arrangement",
-      keywords: ["bounce", "render", "flac", "bit depth", "sample rate", "tail", "format"],
+      keywords: ["bounce", "render", "flac", "mp3", "export mp3", "bit depth", "sample rate", "tail", "format"],
       targets: ["global"],
       surfaces: ["palette"],
       run: () => window.dispatchEvent(new CustomEvent("openjammer:export-as")),
@@ -131,7 +122,7 @@ function buildAppCommands(): Array<Command | Action> {
       id: "app.settings.toggle",
       title: "Settings",
       group: "App",
-      keywords: ["preferences", "theme", "dark", "light", "audio", "keybindings"],
+      keywords: ["preferences", "theme", "dark mode", "light mode", "colours", "colors", "audio", "sound card", "keybindings"],
       run: () =>
         window.dispatchEvent(new CustomEvent("openjammer:toggle-settings")),
     },
@@ -206,7 +197,7 @@ function buildAppCommands(): Array<Command | Action> {
       id: "app.project.new",
       title: "New Project",
       group: "App",
-      keywords: ["new", "project", "create", "file"],
+      keywords: ["new", "project", "song", "new song", "create", "file"],
       // A direct call, not an event: `openjammer:new-project` had no listener
       // anywhere in the app, so this entry did nothing at all (UX-INV Q4).
       run: () => requestNewProject(),
@@ -247,4 +238,6 @@ export function useCommandSources(): void {
   const others = useOtherProjects();
   const examples = useExamples();
   useEffect(() => registerAll(projectCommands(others, examples)), [others, examples]);
+  const tracks = useArrangementStore((state) => state.arrangement?.tracks);
+  useEffect(() => registerAll(trackCommands(tracks ?? [])), [tracks]);
 }

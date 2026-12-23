@@ -9,7 +9,7 @@ import { PASTE } from '../Canvas/canvasVerbs';
 import { queryActions, type Action, type ActionCtx } from '../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../store/paletteLearningStore';
 import { score } from '../../store/paletteScore';
-import { tempoSaid } from './songCommands';
+import { timeSaid } from './songCommands';
 
 /** How many are shown at once. */
 const MOST = 5;
@@ -20,24 +20,27 @@ export interface Fitting {
     named: boolean;
 }
 
-const bare = (title: string) => title.toLowerCase().replace(/^(add|toggle|open)\s+/, '').replace(/…$/, '');
+/** "hi-hat" and "hi hat" are one word for it. */
+const plain = (words: string) => words.trim().toLowerCase().replace(/[-\s]+/g, ' ');
+const bare = (title: string) => plain(title).replace(/^(add|toggle|open)\s+/, '').replace(/…$/, '');
 
 /** 2 when the words are the command's name, 1 when a word of the name begins with them, else 0. */
 function names(query: string, title: string): 0 | 1 | 2 {
-    const said = query.trim().toLowerCase();
+    const said = plain(query);
     if (!said) return 0;
     const name = bare(title);
     // The name of an add-on does not name taking it out: only the words that say so do.
-    if (/^take out\s/i.test(title) && !title.toLowerCase().startsWith(said)) return 0;
-    if (name === said || title.toLowerCase() === said) return 2;
-    return title.toLowerCase().startsWith(said) || name.split(/\s+/).some((word) => word.startsWith(said)) || name.startsWith(said) ? 1 : 0;
+    if (/^take out\s/i.test(title) && !plain(title).startsWith(said)) return 0;
+    if (name === said || plain(title) === said) return 2;
+    return plain(title).startsWith(said) || name.split(' ').some((word) => word.startsWith(said)) || name.startsWith(said) ? 1 : 0;
 }
 
 /** 2 when the words are another name for it, 1 when one begins with them, else 0: two letters at least, for one is no name yet. */
 function calledSo(said: string, { aka = [] }: Action): 0 | 1 | 2 {
-    const name = said.toLowerCase();
-    if (name.length < 2 || !aka.some((other) => other.startsWith(name))) return 0;
-    return aka.includes(name) ? 2 : 1;
+    const name = plain(said);
+    const others = aka.map(plain);
+    if (name.length < 2 || !others.some((other) => other.startsWith(name))) return 0;
+    return others.includes(name) ? 2 : 1;
 }
 
 export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
@@ -45,10 +48,10 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     if (!said) return [];
     const learned = usePaletteLearningStore.getState();
     const winner = learned.prefixWins[said.slice(0, 3).toLowerCase()];
-    const tempo = tempoSaid(said);
-    if (tempo) return [{ action: tempo, named: true }];
+    const time = timeSaid(said);
+    if (time) return [{ action: time, named: true }];
     return queryActions(ctx, { surface: 'palette' })
-        .filter((action) => !action.disabledReason && (names(said, action.title) || calledSo(said, action) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
+        .filter((action) => !action.disabledReason && (names(said, action.title) || calledSo(said, action) || (action.keywords ?? []).some((word) => plain(word).startsWith(plain(said)))))
         .map((action) => {
             const key = action.frecencyKey ?? action.id;
             const fits = score(said, `${action.title} ${action.group} ${(action.keywords ?? []).join(' ')}`);
@@ -85,7 +88,7 @@ export function firstCommands(ctx: ActionCtx): Fitting[] {
 /** The command somebody said the name of, however the recogniser spelt it: "Undo." */
 export function commandNamed(said: string, ctx: ActionCtx): Action | undefined {
     const name = said.replace(/[.,!?…。]+$/u, '');
-    return fittingCommands(name, ctx).find(({ action }) => names(name, action.title) === 2 || action.aka?.includes(name.trim().toLowerCase()))?.action;
+    return fittingCommands(name, ctx).find(({ action }) => names(name, action.title) === 2 || calledSo(name, action) === 2)?.action;
 }
 
 export function pickCommand(action: Action, ctx: ActionCtx, query: string): void {

@@ -8,6 +8,10 @@ needsPageCore();
 
 const pill = (page: Page, name: string) => page.getByRole('group', { name: 'Transport' }).getByRole('button', { name, exact: true });
 
+type Core = { __ojCore: { session: { patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }> } } } };
+/** What the clock of the song is set to. */
+const clock = (page: Page, input: string) => page.evaluate((input) => [...(window as unknown as Core).__ojCore.session.patch.nodes.values()].find(({ kind }) => kind === 'ctl.transport')?.sets.get(input), input);
+
 async function byName(page: Page, words: string, title = words): Promise<void> {
     await page.keyboard.press('ControlOrMeta+k');
     await page.keyboard.type(words);
@@ -21,8 +25,7 @@ test('the first tempo of a project stays, and the song plays, stops, clicks and 
     await byName(page, '90 bpm', 'Tempo 90');
     await expect(pill(page, 'Tempo 90 BPM')).toBeVisible();
     // The clock the song brings with it, made at the same time, keeps it.
-    type Core = { __ojCore: { session: { patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }> } } } };
-    await expect.poll(() => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes.values()].find(({ kind }) => kind === 'ctl.transport')?.sets.get('bpm'))).toBe('90');
+    await expect.poll(() => clock(page, 'bpm')).toBe('90');
     await expect(pill(page, 'Tempo 90 BPM')).toBeVisible();
 
     await byName(page, 'tempo');
@@ -89,4 +92,29 @@ test('playing together opens by its name', async ({ page }) => {
     await bootCore(page, { project: 'example' });
     await byName(page, 'share');
     await expect(page.getByRole('dialog', { name: 'Share' })).toBeVisible();
+});
+
+test('a track is muted and the meter set by name, and a card is named and brought up', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    // The song begins with its first Play, and its track with it.
+    await byName(page, 'play');
+    await byName(page, 'stop');
+    await byName(page, 'mute synth');
+    await expect(page.getByRole('button', { name: 'Mute Synth' })).toHaveAttribute('aria-pressed', 'true');
+    await byName(page, 'unmute synth');
+    await expect(page.getByRole('button', { name: 'Mute Synth' })).toHaveAttribute('aria-pressed', 'false');
+    await byName(page, '3/4');
+    await expect.poll(() => clock(page, 'per_bar')).toBe('3');
+
+    // With none chosen, E is for the card the pointer is on.
+    const synth = page.locator('[data-canvas-node-root="synth"]');
+    await page.keyboard.press('Escape');
+    const small = (await synth.boundingBox())!;
+    await page.mouse.move(small.x + small.width / 2, small.y + 12);
+    await page.keyboard.press('e');
+    await expect.poll(async () => (await synth.boundingBox())!.width).toBeGreaterThan(small.width * 1.3);
+    await byName(page, 'rename');
+    await page.keyboard.type('Left wall');
+    await page.keyboard.press('Enter');
+    await expect(synth).toContainText('Left wall');
 });
