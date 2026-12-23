@@ -64,7 +64,6 @@
     fill: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: var(--text-xs);
-    text-anchor: end;
     white-space: pre;
     pointer-events: none;
 }

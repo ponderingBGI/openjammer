@@ -18,7 +18,7 @@ import { useGraphStore } from '../../../store/graphStore';
 import { useGestureBracket } from '../nodeControls';
 import { useSocket } from '../sockets';
 import { useDialled } from '../useDialled';
-import { EFFECT_DRAWINGS, HEIGHT, WIDTH, type Drawing, type Paths, type Sound, type Values } from './drawings';
+import { EFFECT_DRAWINGS, HEIGHT, WIDTH, type Drawing, type Paths, type Point, type Sound, type Values } from './drawings';
 import './EffectPicture.css';
 
 /** How near a bead a press takes hold of it. */
@@ -184,9 +184,12 @@ export function EffectPicture({ node, kind }: { node: GraphNode; kind: string })
     >
         {PARTS.map((part) => <path key={part} className={`effect-picture__${part}`} data-part={part} />)}
         {drawing.beads.map((_, i) => <g key={i} data-bead={i} className={`effect-picture__bead${near === i ? ' is-near' : ''}${loose(i) ? '' : ' is-driven'}`}><circle r="5.5" /></g>)}
-        {near !== null && <text className="effect-picture__reads" x={WIDTH - 8} y={HEIGHT - 8}>{drawing.beads[near]!.reads(values)}</text>}
+        {near !== null && <text className="effect-picture__reads" {...clearOf(drawing.beads[near]!.at(drawing.pose(values)))}>{drawing.beads[near]!.reads(values)}</text>}
     </svg>;
 }
+
+/** The upper right corner, or the left one while the bead is there. */
+const clearOf = ([x, y]: Point) => (x > WIDTH * 0.5 && y < 32 ? { x: 8, y: 16 } : { x: WIDTH - 8, y: 16, textAnchor: 'end' as const });
 
 /** Put the drawing on the screen as it is at a pose, with no React in between. */
 function draw(svg: SVGSVGElement | null, drawing: Drawing, at: readonly number[], sound: Sound | undefined): void {
