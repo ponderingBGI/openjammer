@@ -359,7 +359,41 @@
     border: 0;
     border-radius: 17px;
     box-shadow: var(--shadow-overlay);
+    grid-template-columns: auto 0fr;
+    align-items: center;
+    transition: grid-template-columns 320ms var(--ease-out, ease-out);
+}
+
+.ask-pebble__string {
+    display: grid;
     place-items: center;
+}
+
+/* What somebody could ask comes out of it under the pointer. */
+.ask-pebble__says {
+    min-width: 0;
+    overflow: hidden;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    text-align: left;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 160ms;
+}
+
+.ask-pebble__says > span {
+    padding-right: 18px;
+}
+
+@media (hover: hover) {
+    .ask-pebble:is(:hover, :focus-visible):not([data-pulled='true'], [data-open='true']) {
+        grid-template-columns: auto 1fr;
+    }
+
+    .ask-pebble:is(:hover, :focus-visible):not([data-pulled='true'], [data-open='true']) .ask-pebble__says {
+        opacity: 1;
+        transition-delay: 90ms;
+    }
 }
 
 .ask-pebble:hover {
