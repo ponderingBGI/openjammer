@@ -311,7 +311,7 @@ export interface CoreGraphBinding {
      * Call the node `nodeId` (a store id) by `name`, or by none what it is
      * called by itself. With `record: false` the step of undo is the caller's.
      */
-    rename(nodeId: string, name: string, record: boolean): Promise<CoreEditResult & { lines: string[] }>;
+    rename(nodeId: string, name: string, record: boolean, sets?: Readonly<Record<string, number>>): Promise<CoreEditResult & { lines: string[] }>;
     /**
      * Take back one step of this page's history (`entry`), as any undo is
      * (held back when another page changed what it would take back), only
@@ -1152,14 +1152,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
 
     /** Call a node by a name, which is the text of its place; by none, it is called what it is by itself. */
-    const rename = (nodeId: string, name: string, record: boolean) => new Promise<CoreEditResult & { lines: string[] }>((resolve) => {
+    const rename = (nodeId: string, name: string, record: boolean, sets: Readonly<Record<string, number>> = {}) => new Promise<CoreEditResult & { lines: string[] }>((resolve) => {
         const { holder, local } = splitStoreId(nodeId);
         enqueue({
             build: () => {
                 const level = scope(holder);
                 if (!level?.model.patch.nodes.has(local)) return [];
                 const places = hasPlace(level.model, local) ? [] : moveLines(level.model, overlayOf(levelOf(level)), new Map());
-                return scopedLines(level.kind, [...places, `layout set ${local}.text ${quoteText(name)}`]);
+                return scopedLines(level.kind, [...Object.entries(sets).map(([port, value]) => `set ${local}.${port} ${value}`), ...places, `layout set ${local}.text ${quoteText(name)}`]);
             },
             record,
             batch: null,

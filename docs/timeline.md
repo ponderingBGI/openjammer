@@ -74,7 +74,9 @@ drum kit for its drums. A file of one part let go on a track that plays an instr
 that instrument. The file's tempo and meter are taken by a song that has no clips yet; any other
 song keeps its own. All of it is one step of undo, and the instruments made for it go and come
 back with their tracks, unless a keyboard plays them by then (`instrumentLines`, `takenOutLines`
-in `src/core/coreSong.ts`).
+in `src/core/coreSong.ts`). Each part is as loud beside the others, and as far to a side, as the file
+has it when the part begins (volume, expression and pan), and all of them are turned down together by
+the root of how many they are, so a song of ten parts is about as loud as one instrument.
 
 **A track of sound has a card** on the canvas (`src/components/Nodes/TrackFace.tsx`): its clips as
 one wave on the track's colour, with the playhead; a press or a drag on the wave moves the song
@@ -165,6 +167,8 @@ There is no need to press Record. Whatever is played on a keyboard of the patch 
 instrument's lane while it is played, as ink that is still wet: it is on the timeline, not in
 the song.
 
+- **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
+  or in the kit's own.
 - **Press it, or press `Enter`, and it is a clip.** One step of undo, and undone it is ink again.
 - **Where it stands.** With the transport held, at the playhead, its first note first. While
   the song rolls, where it was heard.
@@ -194,7 +198,9 @@ the song.
 - **The lanes.** The name of the instrument, on a strip in the track's colour that fills with its
   sound; press the strip for another colour, double-click the name for another name, drag the
   header up or down to move the track. Mute, solo, arm and automation come when the hand does,
-  and stay while they are on. Header width 160 to 320 px, lane height 28 to 480 px.
+  and stay while they are on. A clip says a name only where it has another one than its lane, such
+  as a recording's or one it was given (`src/song/clipName.ts`); in a lane where none does, the
+  notes have the room. Header width 160 to 320 px, lane height 28 to 480 px.
 - **The mixer** is a drawer along the bottom, and an **automation lane** opens under its track.
 
 **One view of time.** The viewport in `editingContextStore` is the one truth. A scroll and a zoom
@@ -398,6 +404,13 @@ The menu key opens the ring on what is chosen, and a finger that stays opens it 
 When an edit, a paste or an undo leaves something chosen and none of it is in sight, the view glides
 to the nearest of it at the scale it has (`bringIntoSight`). While the song plays and the view follows
 the playhead, the view stays with the music.
+
+### A card and its lane are one thing
+
+The card of an instrument or of a sound wears the colour of its lane (`cardLanes.ts`), so the eye finds
+one from the other. A card that several tracks play wears none. Choose the card and its lane shows it
+and comes into sight; choose the lane, or a clip in it, and the card shows it. Clips, notes and tracks
+are chosen one kind at a time, so what Delete takes is what was chosen last.
 
 ### Track headers, lanes and time
 

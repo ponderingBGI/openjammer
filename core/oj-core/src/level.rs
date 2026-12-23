@@ -1,8 +1,9 @@
 //! What the host kinds at the edges of a patch do besides passing sound on:
-//! a meter, which says how loud a stream is a few times a second, and the
-//! fader of `audio.out`, which turns it up, down or off without a click.
+//! a meter, which says how loud a stream is a few times a second, the fader
+//! of `audio.out`, which turns it up, down or off without a click, and the
+//! soft ceiling under which all of it reaches the card.
 //!
-//! Both are here, in the core, so that the `oj` host and a page that runs
+//! They are here, in the core, so that the `oj` host and a page that runs
 //! the core give the same numbers and the same samples.
 
 use crate::compile::{Slot, Step};
@@ -15,6 +16,10 @@ pub const METER_RATE: f32 = 30.0;
 /// seconds. A change of `volume` or `mute` moves at this pace, so it never
 /// clicks; it goes from 0 to 4 in four times as long.
 pub const FADE_SECONDS: f32 = 0.01;
+
+/// Below this level a sample reaches the card untouched. Above it the soft
+/// clip bends it towards full scale, which it never reaches.
+pub const KNEE: f32 = 0.9;
 
 /// The peak and the root mean square of one or two channels over a window
 /// of about a thirtieth of a second.
@@ -191,9 +196,47 @@ fn toward(from: f32, to: f32, pace: f32) -> f32 {
     }
 }
 
+/// One sample, held to full scale. What is not a finite number becomes
+/// silence. Up to [`KNEE`] a sample is untouched; above it the curve bends
+/// smoothly towards 1, so a patch that is too loud is softened, not cut.
+pub fn clip(sample: f32) -> f32 {
+    if !sample.is_finite() {
+        return 0.0;
+    }
+    let level = sample.abs();
+    if level <= KNEE {
+        return sample;
+    }
+    // u / (1 + u) leaves the knee at the slope of a straight line and
+    // never reaches 1, with no function that differs between machines.
+    let room = 1.0 - KNEE;
+    let over = (level - KNEE) / room;
+    let bent = KNEE + room * over / (1.0 + over);
+    bent.min(1.0).copysign(sample)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_reaches_the_card_is_finite_and_never_past_full_scale() {
+        for x in [0.0, 0.5, -0.5, KNEE, -KNEE] {
+            assert_eq!(clip(x), x, "below the knee a sample is untouched");
+        }
+        for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(clip(x), 0.0);
+        }
+        let mut last = 0.0;
+        for i in 0..2000 {
+            let x = i as f32 * 0.01;
+            let y = clip(x);
+            assert!((0.0..=1.0).contains(&y) && y >= last, "{x} -> {y}");
+            assert_eq!(clip(-x), -y);
+            last = y;
+        }
+        assert!(clip(1e30) <= 1.0 && clip(1.0) < 1.0 && clip(1.0) > KNEE);
+    }
 
     #[test]
     fn the_root_is_close_to_the_true_one() {

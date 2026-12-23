@@ -398,7 +398,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 const to = Math.min(span.to, ...clips.filter((one) => one.startTick > note.tick).map((one) => one.startTick));
                 const sourceId = mint('src:midi');
                 const name = track.name ?? nameOf(track);
-                clip = { id: mint('clip'), sourceId, startTick: from, lengthTick: to - from, name };
+                clip = { id: mint('clip'), sourceId, startTick: from, lengthTick: to - from };
                 put({ kind: 'compound', verbs: [{ kind: 'addSource', source: { id: sourceId, kind: 'midi', name, notes: [], lengthTick: to - from } }, { kind: 'addClip', trackId: nameOf(track), clip }] });
             }
             inside.set(clip.id!, [...(inside.get(clip.id!) ?? []), { ...note, tick: note.tick - clip.startTick + (clip.sourceStart ?? 0) }]);

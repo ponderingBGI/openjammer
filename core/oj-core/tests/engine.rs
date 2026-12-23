@@ -1386,7 +1386,7 @@ fn a_tap_of_notes_counts_them_and_says_which_are_held() {
     }
     let voice = |status: u32, key: u32| Event {
         frame: 0,
-        data: [0x4000_0000 | status << 20 | key << 8, 0, 0],
+        data: [0x4000_0000 | status << 20 | key << 8, key << 25, 0],
     };
     let kinds: Kinds = ["kind keys\nout notes event note"]
         .iter()
@@ -1401,7 +1401,13 @@ fn a_tap_of_notes_counts_them_and_says_which_are_held() {
         vec![voice(8, 60)],
         vec![voice(9, 62), voice(8, 62)],
     ]);
-    for want in ["2 60 127", "2 127", "3 127"] {
+    // The last one is over before anybody looks, and is said all the same.
+    let wants = [
+        "2 60 127 +60:60 +127:127",
+        "2 127 +60:60 +127:127",
+        "3 127 +60:60 +127:127 +62:62",
+    ];
+    for want in wants {
         engine.block(&mut player, 64);
         assert_eq!(engine.listen(0, 0, true).unwrap().say(), want);
     }
@@ -1413,5 +1419,14 @@ fn a_tap_of_notes_counts_them_and_says_which_are_held() {
     let k = edited.nodes.iter().position(|n| n == "k").unwrap() as u32;
     let mut next = Engine::new(edited, 48_000.0, 64);
     next.carry(&engine);
-    assert_eq!(next.listen(k, 0, true).unwrap().say(), "4 64 127");
+    assert_eq!(
+        next.listen(k, 0, true).unwrap().say(),
+        "4 64 127 +60:60 +127:127 +62:62 +64:64"
+    );
+    // Of more than eight it says the last ones.
+    let mut player = Player(vec![(70..79).map(|key| voice(9, key)).collect(), vec![]]);
+    engine.block(&mut player, 64);
+    let said = engine.listen(0, 0, true).unwrap().say();
+    let began = said.split(" +").skip(1).collect::<Vec<_>>();
+    assert_eq!((began.len(), began[0], began[7]), (8, "71:71", "78:78"));
 }

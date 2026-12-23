@@ -108,8 +108,42 @@
 .core-voice {
     display: flex;
     flex-direction: column;
-    gap: var(--space-xs);
+    gap: 12px;
 }
+
+/* The voices before and after this one, in the corners the picture leaves free, while the hand is there. */
+.core-voice__picture { position: relative; }
+.core-voice__turn {
+    position: absolute;
+    bottom: 0;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity var(--motion-fast), color var(--motion-fast), translate var(--motion-spring);
+}
+.core-voice__turn--back { left: 0; }
+.core-voice__turn--on { right: 0; }
+.core-voice__turn svg { width: 16px; height: 16px; }
+.core-voice__turn--back svg { rotate: 180deg; }
+.core-voice__picture:hover > .core-voice__turn,
+.core-voice__turn:focus-visible { opacity: 1; }
+.core-voice__turn:hover { color: var(--text-primary); }
+.core-voice__turn--back:active { translate: -3px 0; }
+.core-voice__turn--on:active { translate: 3px 0; }
+.core-voice__turn:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+@media (hover: none) { .core-voice__turn { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .core-voice__turn { transition: none; } }
 
 /* audio.in: the old Microphone card's meter and route (MicrophoneNode.css),
    the device being the engine's one input. */

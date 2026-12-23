@@ -86,7 +86,7 @@ export function createClip(
             kind: 'compound',
             verbs: [
                 { kind: 'addSource', source: { id: sourceId, kind: 'midi', name, notes: [], lengthTick } },
-                { kind: 'addClip', trackId, clip: { id: clipId, sourceId, startTick, lengthTick, name } },
+                { kind: 'addClip', trackId, clip: { id: clipId, sourceId, startTick, lengthTick, ...(named ? { name: named } : {}) } },
             ],
         }],
         selectedClipIds: [clipId],

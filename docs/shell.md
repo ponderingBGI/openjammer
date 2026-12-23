@@ -28,7 +28,8 @@ the computer play its `keys.in` whichever card is chosen, and of several the one
 A card shows its name, its face and the sockets in use. One click opens it in place: every socket,
 the rarely turned dials, the numbers. A cable coming near opens the sockets it could land in, and so
 does keyboard focus. One card is open at a time; the canvas slides along so that it stays clear of
-the transport and the dock, and slides back as it closes.
+the transport and the dock, steps back for one that is taller than the window, and goes back to
+where it was as it closes.
 
 **An open card says each input once.** An input the card draws a control for has its socket at that
 control (`Jack`): under a dial, before the name of a row. The list at the top holds the others, such
@@ -39,6 +40,9 @@ is given (`src/components/Nodes/sockets.ts`).
 grey. No hand can turn it: pulled at, it gives a little and springs back (`PortDial.tsx`, `Knob`'s
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
+
+**Its header has the colour of its lane** in the timeline, more of it while either is chosen
+([timeline.md](timeline.md#a-card-and-its-lane-are-one-thing)).
 
 **Its name is changed where it stands** (`CardTitle.tsx`): a double click on it, or `F2` for the card
 that is chosen. The words do not move and the field has no frame, only a line under them. Enter or a

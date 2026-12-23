@@ -8,6 +8,9 @@ export interface PitchRange {
 const EMPTY_RANGE: PitchRange = { lo: 48, hi: 72 };
 export const LANE_HEIGHT = 72;
 
+/** The name a lane goes by while the instrument it plays has no track. */
+export const laneId = (instrument: string): string => `lane:${instrument}`;
+
 export function initialPitchRange(min: number, max: number): PitchRange {
     if (!Number.isFinite(min) || !Number.isFinite(max)) return EMPTY_RANGE;
     if (min === max) return { lo: min - 6, hi: max + 6 };

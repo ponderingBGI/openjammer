@@ -6,7 +6,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { CORE_DRIVEN_KEY } from '../../core/nodeKeys';
 import { PortDial } from '../Nodes/PortDial';
 import './AutoParamPanel.css';
-import { formatParam, KNOB_LIMIT, LONG_TABLE, seededParamIds, stepFor, togglePinnedParam } from './paramModel';
+import { formatParam, KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE, seededParamIds, stepFor, togglePinnedParam } from './paramModel';
 
 /*
  * Above KNOB_LIMIT parameters the panel is a TABLE and rows are the right shape:
@@ -99,7 +99,7 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
         <div className={long ? 'auto-param-panel__scroll auto-param-panel__scroll--long' : 'auto-param-panel__scroll'}>
             {long && <section className="auto-param-panel__pinned"><h3>Pinned</h3>{shownPinned.length ? shownPinned.map((param) => row(param, true)) : <p>⌐ pin the ones you play — click a name</p>}</section>}
             {asKnobs
-                ? <div className="auto-param-panel__dials">{params.map((param) => dial(param))}</div>
+                ? <div className={params.length > KNOBS_IN_A_ROW ? 'auto-param-panel__dials auto-param-panel__dials--many' : 'auto-param-panel__dials'}>{params.map((param) => dial(param))}</div>
                 : groupParams(params).map((group) => <section key={group.name || 'ungrouped'}>
                 {group.name && <button type="button" className="auto-param-panel__group" aria-expanded={!closedGroups.has(group.name)} onClick={() => setClosedGroups((current) => { const next = new Set(current); if (next.has(group.name)) next.delete(group.name); else next.add(group.name); return next; })}>{closedGroups.has(group.name) ? '▸' : '⌄'} {group.name}<span>{group.params.length} params</span></button>}
                 {!closedGroups.has(group.name) && group.params.map((param) => row(param))}
