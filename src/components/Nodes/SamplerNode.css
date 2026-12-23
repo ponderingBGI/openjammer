@@ -29,7 +29,7 @@
 
 /* "Let go here." The app already has one way of saying that — a 1.5px dashed
    accent edge, drawn as an OUTLINE so the box never resizes under the pointer
-   (`WaveformView.is-drop-target`, `.audio-clip.drop-target`). The slot says it
+   (`WaveformView.is-drop-target`). The slot says it
    the same way rather than inventing a green of its own; green is machine
    state, not an invitation. On a FULL slot the clip card draws that edge
    itself — the app hands `dropTarget` straight to `WaveformView` — so this rule

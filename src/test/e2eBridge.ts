@@ -6,7 +6,6 @@ import { useHistoryStore, type EditVerb } from '../store/historyStore';
 import { useGraphStore } from '../store/graphStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import type { AgentEvent, AgentTask } from '../ai';
-import { reportPluginFault, type PluginFaultKind } from '../store/pluginFaultStore';
 import type { AgentToolCall } from '../ai/types';
 
 type FixtureName = 'denseEdit' | 'firstLight' | 'hundredTracks' | 'paperSketch' | 'pathological';
@@ -19,7 +18,6 @@ interface E2EBridge {
     selection(): unknown;
     graphSnapshot(): { nodes: unknown[]; connections: unknown[] };
     addGraphNode(label: string): string;
-    pluginFault(pluginName: string, kind: PluginFaultKind, repeats?: number): void;
     setAgentScript(script: AgentEvent[] | ((task: AgentTask) => AgentEvent[])): Promise<void>;
     sendAgent(prompt: string): Promise<void>;
     agentSession(): Promise<{ messages: unknown[]; phase: string }>;
@@ -51,11 +49,6 @@ export function installE2EBridge(): void {
             return clone({ nodes: [...graph.nodes.values()], connections: [...graph.connections.values()] });
         },
         addGraphNode: (label) => useGraphStore.getState().addNode('effect', { x: 120, y: 120 }, null, { name: label }),
-        pluginFault: (pluginName, kind, repeats = 1) => {
-            for (let index = 0; index < repeats; index += 1) {
-                reportPluginFault({ nodeId: `e2e-${pluginName}`, pluginName, kind, corr: 4242 });
-            }
-        },
         // The agent's code loads on demand, as it does for a player: not with the first paint.
         setAgentScript: async (script) => {
             const { MockAgentBackend, setAgentBackend } = await import('../ai');
