@@ -63,7 +63,7 @@ async function recordIntoTheEngine(page: Page, midi: VirtualMidiInput): Promise<
     expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: { edit(lines: string[]): Promise<{ ok: boolean }> } } }).__ojCore.session.edit(['node keys midi.in', 'layout node keys place x=40 y=40']).then((a) => a.ok))).toBe(true);
     await showCanvas(page);
     await page.locator('[data-canvas-node-root="keys"]').getByRole('button', { name: 'MIDI' }).click();
-    await expect(page.locator('[data-canvas-node-root="keys"]').getByTestId('core-midi-pill')).toHaveText('MIDI 1');
+    await expect(page.locator('[data-canvas-node-root="keys"]').getByText('E2E Keys')).toBeVisible();
     await showArrangement(page);
     await editsSaved(page);
     const beforeNotes = noteCount(await snapshot(page) as Arrangement);

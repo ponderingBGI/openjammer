@@ -22,7 +22,9 @@ import type { GraphNode, EffectNodeData, EffectType } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { Button, IconChevronDown, Knob, Menu, MenuItem } from '@openjammer/oj-ui';
 import { useGestureBracket } from './nodeControls';
-import { drivenFacePaths } from '../../core/faces';
+import { drivenFacePaths, faceForKind } from '../../core/faces';
+import { CORE_KIND_KEY } from '../../core/nodeKeys';
+import { PortDial } from './PortDial';
 import './EffectNode.css';
 
 interface EffectNodeProps {
@@ -156,24 +158,24 @@ export function EffectNode({ node }: EffectNodeProps) {
                     // On the core, a wired input holds what the wire brings: its
                     // knob is shown, marked and still, and the driven list says from where.
                     const from = driven.get(`params.${param}`);
+                    const port = faceForKind(String((node.data as Record<string, unknown>)[CORE_KIND_KEY]))?.bind.find((binding) => binding.path[1] === param)?.port ?? param;
                     return (
-                        <Knob
-                            key={param}
-                            label={from ? `${param.toUpperCase()} ←` : param.toUpperCase()}
-                            disabled={Boolean(from)}
-                            className={from ? 'is-driven' : undefined}
-                            title={from ? `${param} is driven by ${from}` : undefined}
+                        <PortDial key={param} node={node.id} port={port} from={from} value={value}>{(now, turn) => <Knob
+                            label={from && !turn ? `${param.toUpperCase()} ←` : param.toUpperCase()}
+                            disabled={Boolean(from) && !turn}
+                            className={from && !turn ? 'is-driven' : undefined}
+                            title={from && !turn ? `${param} is driven by ${from}` : undefined}
                             data-driven-by={from}
-                            value={value}
+                            value={now}
                             min={config?.min ?? 0}
                             max={config?.max ?? 1}
                             log={config?.log ?? false}
                             defaultValue={config?.default}
                             size={44}
                             format={config?.format ?? ((v) => v.toFixed(2))}
-                            onChange={(v) => handleParamChange(param, v)}
+                            onChange={turn ?? ((v) => handleParamChange(param, v))}
                             onCommit={gesture.end}
-                        />
+                        />}</PortDial>
                     );
                 })}
             </div>

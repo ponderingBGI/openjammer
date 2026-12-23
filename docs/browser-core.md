@@ -73,11 +73,11 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 
 **Notes in the page.** `oj-web` takes `note` as `oj serve` does (`on`, `off`, `bend`, `cc`, `midi <hex>`, with `channel=` and `at=`), only for a `keys.in` or `midi.in` of the patch, and gives each note in the block of sound that holds its frame. A `note` to a `timeline.track` (on or off, no `at=`) sounds on the instrument the track plays from the next block and is never recorded: the piano roll's audition of a drawn or clicked note. The notes code is the `oj-notes` crate, shared with `oj`. Playing is not editing: nothing is stamped, kept or in undo. A read-only tab can play too.
 
-**Web MIDI.** The browser is asked for MIDI only when `MIDI` is pressed on a `keys.in` or `midi.in`, never on load. What its devices play goes to that node as `note <node> midi ...`. The state is a pill on the node (`MIDI 2`, with the devices in its hover hint, or `No MIDI` with the reason).
+**Web MIDI.** The browser asks a person once whether the page may use their MIDI devices, so the page asks only when `MIDI` is pressed on a `keys.in` or `midi.in`; where it was allowed before, it opens them by itself. What a device plays goes to the nodes that hear it as `note <node> midi ...`. In every other way a device is what it is on the desktop ([devices.md](devices.md)). The browser's sound itself starts at the first click or key on the page, and a MIDI message is neither.
 
-**No devices of its own.** On the page engine the device row and Choose… of a `midi.in` are hidden, and so is the engine's MIDI device browser. A control is not learned, since the engine does not learn one in a page; Alt-click still takes one out of the map. The speaker's output select is hidden. An `audio.in` shows `No input`. Settings ▸ Audio shows the browser's sound (latency, rate) and Key velocity, with no device, buffer or rate to choose.
+**No devices of its own.** On the page engine the `device` and `name` inputs of a `midi.in` are hidden. The speaker's output select is hidden. An `audio.in` shows `No input`. Settings ▸ Audio shows the browser's sound (latency, rate) and Key velocity, with no device, buffer or rate to choose.
 
-**What a page cannot do** is one hover hint, on the `In a browser` chip in the keys help: choosing a sound card, hearing an input or recording, opening MIDI devices itself, learning a control, plugins and kinds that reach the network, and making new kinds. Since step 6 the song plays in the page, and the hint no longer names it.
+**What a page cannot do** is one hover hint, on the `In a browser` chip in the keys help: choosing a sound card, hearing an input or recording, plugins and kinds that reach the network, and making new kinds. Since step 6 the song plays in the page, and the hint no longer names it.
 
 ## The sixth step
 

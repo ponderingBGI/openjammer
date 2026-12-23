@@ -1257,6 +1257,7 @@ dependencies = [
 name = "oj-notes"
 version = "0.0.0"
 dependencies = [
+ "libm",
  "oj-core",
 ]
 

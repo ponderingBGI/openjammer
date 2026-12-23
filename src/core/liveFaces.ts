@@ -64,9 +64,11 @@ const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root
  * family by name, a sampler's zones, roots, gain and
  * envelope as the old Sampler card drew them, a recorder's start and stop
  * and its gate by its Record button, a looper's mutes by its layers, a
- * sample's crop by the handles on its waveform.
+ * sample's crop by the handles on its waveform, a device's map by the cables
+ * from its controls.
  */
 export const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    'midi.in': new Set(['device', 'cc', 'map']),
     'audio.voice': new Set(['family']),
     'audio.sampler': new Set([...SAMPLER_PORTS, 'level', 'attack', 'decay', 'sustain', 'release']),
     'audio.recorder': new Set(['gate', 'start', 'stop']),
@@ -91,6 +93,7 @@ export const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['take', 'recording', 'length']),
     'audio.in': new Set(['peak']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
+    'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
 };
 
 /** Whether a kind's live panel shows an output itself. */
@@ -105,7 +108,7 @@ export function panelShows(kind: string, port: string): boolean {
  */
 export const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['channel', 'cc']),
-    'midi.in': new Set(['device', 'channel', 'cc', 'name', 'map']),
+    'midi.in': new Set(['channel', 'name']),
     'audio.click': new Set(['pitch', 'length']),
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'decay', 'sustain', 'pedal', 'bend', 'range']),

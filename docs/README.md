@@ -12,6 +12,7 @@
 - [ARCHITECTURE.md](ARCHITECTURE.md): the parts of the repository, how to build and test them, how it is released.
 - [BOUNDARY.md](BOUNDARY.md): what goes in the engine, in a kind, in the desktop shell and in the page.
 - [browser-core.md](browser-core.md): the engine in a browser page.
+- [devices.md](devices.md): MIDI devices, from plugging one in to playing it.
 - [plugins-hosting.md](plugins-hosting.md): CLAP, VST3 and AU.
 - [code-node-abi.md](code-node-abi.md): what the WebAssembly module of a kind exports.
 - [STABILITY.md](STABILITY.md): what may not break.

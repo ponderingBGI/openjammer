@@ -358,8 +358,8 @@ The system is still **crafted, immediate, and deep** — the same three words as
 carried by different means. The whimsy that used to live in a handwritten line now lives
 in **motion, physics, and sound-reactive light**, which is where a performer actually
 feels it: a button compresses under the thumb, a knob resists and springs, a key lights
-solid accent while it is held, and a cable *thickens and glows in proportion to the audio
-actually passing through it*.
+solid accent while it is held, and a cable *hangs like a rope and moves with the sound
+that is actually in it*.
 
 Four principles hold it together. They come from the approved handoff and they are
 absolute:
@@ -694,8 +694,8 @@ rule (no empty blocks, no re-added durations) are gated by
 
 ### Named Rules
 
-**The Nothing-Glows-Except-Live-Signal Rule.** `filter: drop-shadow(...)` and soft coloured
-halos exist in exactly one place in the library: `Cable`, driven by the real signal level.
+**The Nothing-Glows-Except-Live-Signal Rule.** A soft coloured halo exists in exactly one
+place in the library: `Cable`, driven by the real signal level.
 Meters brighten and clip-latch. **Ports never glow** — not on hover, not on connect, not
 when active. Neither do buttons, selections, node borders, or anything else. If it glows
 and it is not carrying audio right now, it is a bug.
@@ -778,19 +778,30 @@ components** (48 named + 12 icons).
   connection math resolves against the DOM, so never strip them.
 
 `Cable` → `.oj-cable`. **The one thing allowed to glow**, and only in proportion to the
-signal actually flowing. The app feeds the live level in as `--oj-cable-signal` (0–1,
-`signalLevel` clamped and written onto the path); the CSS does the rest:
+signal actually flowing. It shows what the engine measured at the output behind it, and
+nothing else (`src/components/Canvas/cableSignal.ts`):
+
+- **Sound** is its own wave, travelling from the output to the input.
+- **Notes** are a pulse for each one that begins; the cable stays lit while a key is held.
+- **A number that moves** is a ripple, as large as the move.
+
+Nothing in it, nothing moves: a cable at rest is a thin quiet line and costs no frames.
+
+It is also a thing with weight. It hangs between its sockets, swings when a card is moved
+or it is plugged in, and settles (`cableMotion.ts`, on the one `stepSpring`). With reduced
+motion it keeps its shape, and only its light says that there is signal.
+
+The app draws it through its handle, never through React: `draw({ line, wire, signal,
+middle })` writes the path and `--oj-cable-signal` (0 to 1), and the CSS does the rest:
 
 ```css
-stroke-width: calc(2.5px + var(--oj-cable-signal) * 2.5px);
-opacity:      calc(0.5 + var(--oj-cable-signal) * 0.5);
-filter:       drop-shadow(0 0 calc(var(--oj-cable-signal) * 7px) currentColor);
+.oj-cable       { stroke-width: calc(2.5px + var(--oj-cable-signal, 0) * 1.5px); opacity: calc(0.5 + var(--oj-cable-signal, 0) * 0.5); }
+.oj-cable__glow { stroke-width: calc(4px + var(--oj-cable-signal, 0) * 10px); opacity: calc(var(--oj-cable-signal, 0) * 0.22); }
 ```
 
-At rest `.is-quiet` pins it to 2.5px at 45% with `filter: none`. Selected adds 1px,
-bundled adds 2px; a temporary drag cable is dashed and marching. The hit path is a
-separate transparent 14px stroke — a cable is easy to grab and impossible to mistake for
-chrome.
+The glow is a second, wider stroke, not a `filter`: a filter is worked out again for every
+frame that the wave moves. The hit path is a separate transparent 14px stroke that follows
+the rope but not the wave, so a cable stays easy to grab while it plays.
 
 ### Controls
 
