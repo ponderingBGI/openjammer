@@ -42,11 +42,15 @@ import type {
 } from './Executor';
 import { getAudioContext } from '../audioContext';
 import {
-    commandsUpTo,
-    cursorAtOrAfter,
-    heldNoteOffs,
-    type ScheduledCommand,
-} from './arrangementScheduler';
+    encodeTimedCommand,
+    encodeTimelineDocuments,
+    type ArrangementCaptureResult,
+    type ArrangementPlayback,
+    type ArrangementStartOptions,
+    type LiveNoteCallback,
+    type TransportFrame,
+    type TransportFrameCallback,
+} from './timelinePlayback';
 import { classifyLatency, type LatencyReport } from './latency';
 import {
     DEFAULT_VOICE_INSTRUMENTS,
@@ -87,6 +91,10 @@ const WORKLET_BLOCK_SIZE = 128;
 /** Settle time for an agent `probeSignal` so at least one worklet meter frame lands
  *  before we read the cached peak (the worklet meters continuously). */
 const PROBE_SETTLE_MS = 80;
+
+/** The longest a Play pressed before `ready` waits for the default voices asked
+ *  for at `ready` (the same bound a sample load waits for its reply). */
+const VOICES_BEFORE_START_MS = 2000;
 
 /**
  * One-time-per-session, non-focus-stealing "whisper" when the browser engine
@@ -130,6 +138,7 @@ const MASTER_PARAM_VOLUME = 0;
 const MASTER_PARAM_MUTE = 1;
 
 export class OjcoreWasmExecutor implements Executor {
+    getTimelineBackend(): 'wasm' { return 'wasm'; }
     private getNodes: (() => Map<string, GraphNode>) | null = null;
     private getConnections: (() => Map<string, Connection>) | null = null;
     private unsub: Unsubscribe | null = null;
@@ -138,6 +147,24 @@ export class OjcoreWasmExecutor implements Executor {
     private ready = false;
     /** Graphs requested before the worklet was ready are coalesced to the last. */
     private pendingGraph: OjGraph | null = null;
+    /**
+     * A preview started before the worklet was ready (Play pressed while the
+     * engine's wasm still compiles): started once it is, with the latest song.
+     * Dropped, it left the transport waiting for an answer that never came.
+     */
+    private pendingStart: { playback: ArrangementPlayback; startSample: number; options: ArrangementStartOptions } | null = null;
+    /**
+     * The default voices asked for at `ready` whose `sample-stored` reply has not
+     * come back, while a start waits for them. A start replaces `reverseIndex`
+     * with the song's meters, and the replies are addressed by the canvas graph's
+     * node numbers, so a start before them would lose the voices. A start waits
+     * for them, as a Play pressed a moment after `ready` would have, and at most
+     * {@link VOICES_BEFORE_START_MS}.
+     */
+    private voicesBeforeStart: Set<string> | null = null;
+    private voicesBeforeStartTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Last audio IR sent/queued; canvas-only state must never repush audio. */
+    private lastPushedGraph: string | null = null;
     private index: NodeIdxMap = new Map();
     /** Reverse map NodeIdx -> visual node id, for routing meter frames back. */
     private reverseIndex = new Map<number, string>();
@@ -149,19 +176,8 @@ export class OjcoreWasmExecutor implements Executor {
     private levels = new Map<string, number>();
     private encoder = new TextEncoder();
 
-    // --- Timeline preview state (a main-thread look-ahead scheduler) ----------
-    /** The active preview's dispatch timer, or null when not previewing. */
-    private previewTimer: ReturnType<typeof setInterval> | null = null;
-    /** The conducted schedule being previewed (offsets in seconds from tick 0). */
-    private previewEvents: readonly ScheduledCommand[] = [];
-    /** Cursor into {@link previewEvents}: the next event to dispatch. */
-    private previewCursor = 0;
-    /** The cursor playback STARTED at (so a mid-song stop releases only sent notes). */
-    private previewStartCursor = 0;
-    /** Playback position (absolute seconds from tick 0) when the timer started. */
-    private previewStartSec = 0;
-    /** AudioContext.currentTime when the timer started (the wall-clock anchor). */
-    private previewAnchorSec = 0;
+    private transportCallbacks = new Set<TransportFrameCallback>();
+    private liveNoteCallbacks = new Set<LiveNoteCallback>();
     /** Pending recorder-capture resolvers, keyed by NodeIdx, for the worklet's
      *  `recorder-data` reply. */
     private captureResolvers = new Map<number, (blob: Blob | null) => void>();
@@ -300,6 +316,7 @@ export class OjcoreWasmExecutor implements Executor {
                 rootNote?: number;
                 bytes?: Uint8Array;
                 degradedNodeIds?: number[];
+                frame?: TransportFrame;
             };
             switch (data.type) {
                 case 'ready':
@@ -308,12 +325,20 @@ export class OjcoreWasmExecutor implements Executor {
                     node.port.postMessage({ type: 'meters', enabled: true });
                     // Flush any graph that arrived before the worklet was ready.
                     if (this.pendingGraph) {
-                        this.sendGraph(this.pendingGraph);
+                        if (this.sendGraph(this.pendingGraph)) {
+                            this.lastPushedGraph = JSON.stringify(this.pendingGraph);
+                        }
                         this.pendingGraph = null;
                     }
                     // Now that the worklet can receive PCM, give instrument nodes
                     // their built-in default voice (was a no-op while not ready).
                     this.loadDefaultInstrumentVoices();
+                    if (this.pendingStart && this.pendingDefaultVoiceNodes.size > 0) {
+                        this.voicesBeforeStart = new Set(this.pendingDefaultVoiceNodes);
+                        this.voicesBeforeStartTimer = setTimeout(() => this.startPending(), VOICES_BEFORE_START_MS);
+                    } else {
+                        this.startPending();
+                    }
                     break;
                 case 'graph-ack':
                     // Invariant #4a: badge the nodes that degraded to a passthrough
@@ -325,6 +350,11 @@ export class OjcoreWasmExecutor implements Executor {
                     break;
                 case 'meters':
                     this.onMeterFrame(data.levels ?? []);
+                    break;
+                case 'transport':
+                    if (data.frame) {
+                        for (const callback of this.transportCallbacks) callback(data.frame);
+                    }
                     break;
                 case 'looper':
                     this.onLooperFrames(data.frames);
@@ -428,10 +458,14 @@ export class OjcoreWasmExecutor implements Executor {
         }
         this.node = null;
         this.ready = false;
+        this.lastPushedGraph = null;
         this.pendingGraph = null;
-        // Kill any preview dispatch timer (the node is gone; nothing to restore).
-        this.clearPreviewTimer();
-        this.previewEvents = [];
+        this.pendingStart = null;
+        if (this.voicesBeforeStartTimer !== null) clearTimeout(this.voicesBeforeStartTimer);
+        this.voicesBeforeStartTimer = null;
+        this.voicesBeforeStart = null;
+        this.transportCallbacks.clear();
+        this.liveNoteCallbacks.clear();
         this.signalCallbacks.clear();
         this.levels.clear();
         this.caps.clear();
@@ -457,6 +491,7 @@ export class OjcoreWasmExecutor implements Executor {
      *  wasm path has no native plugin hosting, so this is a plain re-emit; it exists
      *  so the shared `Executor` surface is uniform. */
     resync(): void {
+        this.lastPushedGraph = null;
         this.pushGraph();
     }
 
@@ -492,8 +527,17 @@ export class OjcoreWasmExecutor implements Executor {
         // Re-apply any live sampler bindings so a loaded sample survives later
         // node/connection edits (mirrors native keeping the bind in `last_graph`).
         this.applySampleBindings(wasmGraph);
+        const serialized = JSON.stringify(wasmGraph);
+        if (serialized === this.lastPushedGraph) {
+            this.loadDefaultInstrumentVoices();
+            return;
+        }
         if (this.ready) {
-            this.sendGraph(wasmGraph);
+            if (this.sendGraph(wasmGraph)) {
+                // Record dedupe state only after publication succeeds. A failed or
+                // unavailable post must leave an identical next edit free to retry.
+                this.lastPushedGraph = serialized;
+            }
             // Give melodic instrument nodes a built-in default voice so they are
             // playable without a user-loaded sample (parity with native). Guarded
             // to load once per node — `applySampleBindings` then persists it across
@@ -639,6 +683,7 @@ export class OjcoreWasmExecutor implements Executor {
         }
         // Re-emit + push so the bound AssetRef reaches the worklet's recompile.
         this.pushGraph();
+        if (this.voicesBeforeStart?.delete(nodeId) && this.voicesBeforeStart.size === 0) this.startPending();
         const resolve = this.sampleLoadResolvers.get(nodeId);
         if (resolve) {
             this.sampleLoadResolvers.delete(nodeId);
@@ -779,10 +824,11 @@ export class OjcoreWasmExecutor implements Executor {
         resolve(monoPcmToWavBlob(pcm, sampleRate ?? ctx?.sampleRate ?? 48000));
     }
 
-    private sendGraph(graph: OjGraph): void {
-        if (!this.node) return;
+    private sendGraph(graph: OjGraph): boolean {
+        if (!this.node) return false;
         const bytes = this.encoder.encode(JSON.stringify(graph));
         this.node.port.postMessage({ type: 'graph', bytes }, [bytes.buffer]);
+        return true;
     }
 
     private send(cmd: RtCommand): void {
@@ -793,71 +839,98 @@ export class OjcoreWasmExecutor implements Executor {
 
     // --- Timeline preview --------------------------------------------------
 
-    /** Stop the dispatch timer (without restoring the graph or releasing notes). */
-    private clearPreviewTimer(): void {
-        if (this.previewTimer !== null) {
-            clearInterval(this.previewTimer);
-            this.previewTimer = null;
+    private publishArrangement(playback: ArrangementPlayback): void {
+        if (!this.node || !this.ready) return;
+        if (playback.meterIndex) {
+            this.reverseIndex = new Map(Object.entries(playback.meterIndex).map(([id, node]) => [node, id]));
         }
+        this.sendGraph(playback.graph);
+        const bytes = encodeTimelineDocuments(playback.tempoMap, playback.timeline);
+        this.node.port.postMessage({ type: 'load_tempo_map', bytes: bytes.tempoMap }, [bytes.tempoMap.buffer]);
+        this.node.port.postMessage({ type: 'load_timeline', bytes: bytes.timeline }, [bytes.timeline.buffer]);
     }
 
-    startArrangementPreview(
-        graph: OjGraph,
-        events: readonly ScheduledCommand[],
-        startSec: number,
-    ): void {
-        // Clean restart: release the old preview's notes + timer first.
-        this.stopArrangementPreview();
-        const ctx = getAudioContext();
-        if (!this.node || !this.ready || !ctx) return; // no engine yet — silent, no throw
+    /** Start the preview kept while the worklet warmed up, if it is still wanted. */
+    private startPending(): void {
+        if (this.voicesBeforeStartTimer !== null) clearTimeout(this.voicesBeforeStartTimer);
+        this.voicesBeforeStartTimer = null;
+        this.voicesBeforeStart = null;
+        if (!this.pendingStart) return;
+        const { playback, startSample, options } = this.pendingStart;
+        this.pendingStart = null;
+        this.startArrangementPreview(playback, startSample, options);
+    }
 
-        // Load the arrangement's graph (replaces the canvas graph in the worklet until
-        // stop restores it). The instruments now exist in the engine at the NodeIdx the
-        // schedule addresses.
-        this.sendGraph(graph);
+    startArrangementPreview(playback: ArrangementPlayback, startSample: number, options: ArrangementStartOptions = {}): void {
+        if (!this.node || !this.ready || this.voicesBeforeStart) {
+            this.pendingStart = { playback, startSample, options };
+            return;
+        }
+        this.publishArrangement(playback);
+        if (startSample > 0) this.send({ Seek: { samples: Math.round(startSample) } });
+        for (const [flag, on] of [[0, options.loop], [1, options.punch], [3, options.click], [4, options.countIn], [2, options.record]] as const) {
+            if (on !== undefined) this.send({ TransportSet: { flag, on } });
+        }
+        this.send('TransportPlay');
+    }
 
-        this.previewEvents = events;
-        this.previewStartSec = startSec;
-        this.previewAnchorSec = ctx.currentTime;
-        this.previewCursor = cursorAtOrAfter(events, startSec);
-        this.previewStartCursor = this.previewCursor;
-
-        // Look-ahead scheduler (the standard Web Audio "two clocks" pattern): a coarse
-        // ~25 ms timer dispatches every command that has entered a short horizon. This
-        // runs on the MAIN thread and only postMessages bytes to the worklet — the
-        // audio thread never allocates or blocks for it.
-        const LOOKAHEAD_SEC = 0.12;
-        const TICK_MS = 25;
-        this.previewTimer = setInterval(() => {
-            const c = getAudioContext();
-            if (!c) return;
-            const playbackSec = this.previewStartSec + (c.currentTime - this.previewAnchorSec);
-            const { commands, cursor } = commandsUpTo(
-                this.previewEvents,
-                this.previewCursor,
-                playbackSec + LOOKAHEAD_SEC,
-            );
-            this.previewCursor = cursor;
-            for (const cmd of commands) this.send(cmd);
-            // Once the whole schedule has been dispatched, stop the timer but KEEP the
-            // graph so tails (delay/reverb) ring out; the store stops on its own clock.
-            if (this.previewCursor >= this.previewEvents.length) this.clearPreviewTimer();
-        }, TICK_MS);
+    updateArrangementPreview(playback: ArrangementPlayback): void {
+        if (this.pendingStart) {
+            this.pendingStart = { ...this.pendingStart, playback };
+            return;
+        }
+        this.publishArrangement(playback);
     }
 
     stopArrangementPreview(): void {
-        this.clearPreviewTimer();
-        // Release exactly the notes still sounding, so nothing strands on the engine.
-        for (const off of heldNoteOffs(this.previewEvents, this.previewStartCursor, this.previewCursor)) {
-            this.send(off);
-        }
-        this.previewEvents = [];
-        this.previewCursor = 0;
-        this.previewStartCursor = 0;
-        // Restore the live canvas graph (a held note beats a glitch: leave the engine
-        // exactly as the canvas describes it).
+        this.pendingStart = null;
+        this.send('TransportPause');
         if (this.ready && this.node) this.resync();
     }
+
+    async stopArrangementRecording(): Promise<ArrangementCaptureResult | null> {
+        this.stopArrangementPreview();
+        return null;
+    }
+
+    subscribeLiveNotes(callback: LiveNoteCallback): Unsubscribe {
+        this.liveNoteCallbacks.add(callback);
+        return () => this.liveNoteCallbacks.delete(callback);
+    }
+
+    sendTimed(at: number, cmd: RtCommand): void {
+        if (!this.node || !this.ready) return;
+        const bytes = encodeTimedCommand(at, cmd);
+        this.node.port.postMessage({ type: 'command', bytes }, [bytes.buffer]);
+    }
+
+    subscribeTransport(callback: TransportFrameCallback): Unsubscribe {
+        this.transportCallbacks.add(callback);
+        return () => this.transportCallbacks.delete(callback);
+    }
+
+    seekArrangement(samples: number): void {
+        // A Play still waiting to start starts from here instead.
+        if (this.pendingStart) {
+            this.pendingStart = { ...this.pendingStart, startSample: Math.max(0, samples) };
+            return;
+        }
+        this.send({ Seek: { samples: Math.max(0, Math.round(samples)) } });
+    }
+
+    /** A transport switch: sent now, or kept in the Play still waiting to start. */
+    private setTransportOption(flag: 0 | 1 | 3 | 4, key: 'loop' | 'punch' | 'click' | 'countIn', on: boolean): void {
+        if (this.pendingStart) {
+            this.pendingStart = { ...this.pendingStart, options: { ...this.pendingStart.options, [key]: on } };
+            return;
+        }
+        this.send({ TransportSet: { flag, on } });
+    }
+
+    setArrangementLoop(on: boolean): void { this.setTransportOption(0, 'loop', on); }
+    setArrangementPunch(on: boolean): void { this.setTransportOption(1, 'punch', on); }
+    setArrangementClick(on: boolean): void { this.setTransportOption(3, 'click', on); }
+    setArrangementCountIn(on: boolean): void { this.setTransportOption(4, 'countIn', on); }
 
     // --- Note / control input ---------------------------------------------
 
@@ -874,7 +947,9 @@ export class OjcoreWasmExecutor implements Executor {
         for (const n of notes) {
             const idx = this.index.get(n.targetNodeId);
             if (idx === undefined) continue;
-            this.send({ NoteOn: { node: idx, note: n.midiNote, vel: Math.round(n.velocity * 127) } });
+            const vel = Math.round(n.velocity * 127);
+            this.send({ NoteOn: { node: idx, note: n.midiNote, vel } });
+            this.emitLiveNote(idx, n.midiNote, vel, true);
         }
     }
 
@@ -892,7 +967,23 @@ export class OjcoreWasmExecutor implements Executor {
             const idx = this.index.get(n.targetNodeId);
             if (idx === undefined) continue;
             this.send({ NoteOff: { node: idx, note: n.midiNote } });
+            this.emitLiveNote(idx, n.midiNote, 0, false);
         }
+    }
+
+    auditionNote(targetNodeId: string | number, pitch: number, velocity: number, on: boolean): void {
+        const node = typeof targetNodeId === 'number' ? targetNodeId : this.index.get(targetNodeId);
+        if (node === undefined) return;
+        const note = Math.max(0, Math.min(127, Math.round(pitch)));
+        const vel = Math.max(1, Math.min(127, Math.round(velocity)));
+        if (on) this.send({ NoteOn: { node, note, vel } });
+        else this.send({ NoteOff: { node, note } });
+        this.emitLiveNote(node, note, on ? vel : 0, on);
+    }
+
+    private emitLiveNote(node: number, note: number, velocity: number, on: boolean): void {
+        const event = { node, note, velocity, on, atMs: globalThis.performance?.now() ?? Date.now() };
+        for (const callback of this.liveNoteCallbacks) callback(event);
     }
 
     activateControlSignal(connectionId: string): void {

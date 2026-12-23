@@ -1,0 +1,4 @@
+kind picture.file
+in  file    value bytes
+out picture value picture
+out said    value text

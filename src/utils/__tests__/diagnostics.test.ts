@@ -1,88 +1,54 @@
 /**
- * Issue-report builder tests (L5). Pin the redaction of the attached log tail +
- * user text, the env block, the pre-filled URL shape, and the URL-length cap.
+ * The issue body and its link: the parts kept, in order, cleaned; the link
+ * carries exactly the body; a body too long for a link goes by the clipboard.
  */
 
 import { describe, expect, it } from 'vitest';
-import { buildIssueReport, githubIssueUrl, type DiagnosticSnapshot } from '../diagnostics';
-import type { LogEntry } from '../../store/logStore';
+import { buildIssueReport, githubIssueUrl, MAX_ISSUE_URL, PASTE_BODY } from '../diagnostics';
+import type { ReportPart } from '../reportParts';
 
-const SNAP: DiagnosticSnapshot = {
-    version: '0.0.0',
-    channel: 'stable',
-    executor: 'ojcore-wasm',
-    crossOriginIsolated: true,
-    platform: 'Win32',
-    userAgent: 'Mozilla/5.0 TestUA',
-};
-
-function entry(over: Partial<LogEntry> = {}): LogEntry {
-    return {
-        id: over.id ?? 1,
-        ts: over.ts ?? 0,
-        level: over.level ?? 'Info',
-        source: over.source ?? 'Ui',
-        scope: over.scope ?? 'app',
-        message: over.message ?? 'hello',
-        ...(over.fields !== undefined ? { fields: over.fields } : {}),
-        ...(over.corr !== undefined ? { corr: over.corr } : {}),
-    };
-}
+const part = (id: ReportPart['id'], name: string, lines: string[]): ReportPart => ({ id, name, lines });
 
 describe('buildIssueReport', () => {
-    it('renders env + a redacted log tail + a valid pre-filled URL', () => {
-        const logs = [
-            entry({ id: 1, level: 'Error', scope: 'audio', message: 'open /Users/milo/x.wav failed' }),
-            entry({ id: 2, level: 'Warn', scope: 'ai', message: 'OPENJAMMER_PROVIDER_KEY=sk-leak123 rejected' }),
-        ];
-        const r = buildIssueReport({ title: 'crash on load', whatHappened: 'it broke', snapshot: SNAP, logs });
-
-        expect(r.body).toContain('OpenJammer: 0.0.0 (stable)');
-        expect(r.body).toContain('Executor: ojcore-wasm');
+    it('puts the person’s words, then each kept part, and links exactly that body', () => {
+        const r = buildIssueReport({
+            title: 'crash on load',
+            whatHappened: 'it broke',
+            parts: [part('app', 'App', ['- OpenJammer: 1.0.0 (stable)']), part('audio', 'Audio', ['- Output: “Scarlett”'])],
+        });
+        expect(r.body.indexOf('## What happened')).toBeLessThan(r.body.indexOf('## App'));
+        expect(r.body.indexOf('## App')).toBeLessThan(r.body.indexOf('## Audio'));
         expect(r.body).toContain('it broke');
-        // The log tail is REDACTED in the report.
-        expect(r.body).not.toContain('/Users/milo/');
-        expect(r.body).not.toContain('sk-leak123');
+        expect(r.long).toBe(false);
         expect(r.url.startsWith('https://github.com/PonderingBGI/openjammer/issues/new?')).toBe(true);
-        // Title + body are URL-encoded params.
         const q = new URL(r.url).searchParams;
         expect(q.get('title')).toBe('crash on load');
-        expect(q.get('body')).toContain('## Environment');
-        expect(r.truncated).toBe(false);
+        expect(q.get('body')).toBe(r.body);
     });
 
-    it('redacts secrets the USER pastes into the description', () => {
-        const r = buildIssueReport({
-            title: 't',
-            whatHappened: 'my key is sk-abcdef123456 btw',
-            snapshot: SNAP,
-            logs: [],
-        });
+    it('carries no part when none is kept', () => {
+        const r = buildIssueReport({ title: 't', whatHappened: 'x', parts: [] });
+        expect(r.body).not.toMatch(/^## (?!What happened)/m);
+    });
+
+    it('cleans what the person types: keys out, home paths from ~', () => {
+        const r = buildIssueReport({ title: 'open /home/milo/a.oj', whatHappened: 'my key is sk-abcdef123456 at C:\\Users\\milo\\x', parts: [] });
         expect(r.body).not.toContain('sk-abcdef123456');
+        expect(r.body).toContain('~\\x');
+        expect(r.title).toBe('open ~/a.oj');
     });
 
-    it('caps the pre-filled URL body but keeps the full body intact', () => {
-        const logs = Array.from({ length: 600 }, (_, i) =>
-            entry({ id: i, message: `event number ${i} ${'x'.repeat(40)}` }),
-        );
-        const r = buildIssueReport({ title: 't', whatHappened: '', snapshot: SNAP, logs });
-        expect(r.truncated).toBe(true);
-        // Full body retains the whole tail; the URL is bounded well below it.
-        expect(r.body.length).toBeGreaterThan(6000);
-        const urlBodyLen = new URL(r.url).searchParams.get('body')!.length;
-        expect(urlBodyLen).toBeLessThan(6300);
-    });
-
-    it('honours a custom logTailCount (only the last N entries)', () => {
-        const logs = Array.from({ length: 10 }, (_, i) => entry({ id: i, message: `m${i}` }));
-        const r = buildIssueReport({ title: 't', whatHappened: '', snapshot: SNAP, logs, logTailCount: 3 });
-        expect(r.body).toContain('last 3');
-        expect(r.body).toContain('m9');
-        expect(r.body).not.toContain('m6');
+    it('sends a body too long for a link by the clipboard: the link asks for it to be pasted', () => {
+        const lines = Array.from({ length: 400 }, (_, i) => `- line ${i} ${'x'.repeat(40)}`);
+        const r = buildIssueReport({ title: 't', whatHappened: '', parts: [part('log', 'Log', lines)] });
+        expect(r.long).toBe(true);
+        expect(r.url.length).toBeLessThan(MAX_ISSUE_URL);
+        expect(new URL(r.url).searchParams.get('body')).toBe(PASTE_BODY);
+        expect(r.body).toContain('line 399');
     });
 
     it('falls back to a default title when blank', () => {
-        const r = buildIssueReport({ title: '   ', whatHappened: '', snapshot: SNAP, logs: [] });
+        const r = buildIssueReport({ title: '   ', whatHappened: '', parts: [] });
         expect(r.title).toBe('OpenJammer issue report');
     });
 });

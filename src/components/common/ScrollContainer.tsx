@@ -34,9 +34,7 @@
 import React, { forwardRef, useCallback } from 'react';
 import { useScrollCapture } from '../../hooks/useScrollCapture';
 import type { ScrollData, UseScrollCaptureOptions } from '../../hooks/useScrollCapture';
-
-/** Re-export ScrollData for convenience */
-export type { ScrollData } from '../../hooks/useScrollCapture';
+import './ScrollContainer.css';
 
 export interface ScrollContainerProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'onScroll'> {
     /**
@@ -62,7 +60,6 @@ export interface ScrollContainerProps extends Omit<React.HTMLAttributes<HTMLDivE
      * Callback for custom scroll handling.
      * Use the helper properties for correct direction:
      * - data.scrollingUp / data.scrollingDown
-     * - data.scrollingLeft / data.scrollingRight
      */
     onScroll?: (data: ScrollData) => void;
 
@@ -80,50 +77,10 @@ export interface ScrollContainerProps extends Omit<React.HTMLAttributes<HTMLDivE
      * @default true
      */
     enabled?: boolean;
-
-    /**
-     * Sensitivity multiplier for normalized scroll values
-     * @default 1
-     */
-    sensitivity?: number;
 }
 
 /**
  * A div wrapper that captures scroll events to prevent canvas panning.
- *
- * @example Dropdown with native scroll
- * ```tsx
- * <ScrollContainer mode="dropdown" className="dropdown-list" style={{ maxHeight: 200, overflowY: 'auto' }}>
- *     {devices.map(d => <div key={d.id}>{d.label}</div>)}
- * </ScrollContainer>
- * ```
- *
- * @example Zoom control
- * ```tsx
- * <ScrollContainer
- *     mode="custom"
- *     onScroll={(data) => {
- *         if (data.scrollingUp) setZoom(z => z + 0.5);
- *         if (data.scrollingDown) setZoom(z => z - 0.5);
- *     }}
- * >
- *     <div className="zoomable-content">...</div>
- * </ScrollContainer>
- * ```
- *
- * @example Pan control (horizontal scroll)
- * ```tsx
- * <ScrollContainer
- *     mode="custom"
- *     onScroll={(data) => {
- *         if (data.isHorizontal) {
- *             setOffset(o => o + (data.scrollingRight ? 0.1 : -0.1));
- *         }
- *     }}
- * >
- *     <div className="pannable-content">...</div>
- * </ScrollContainer>
- * ```
  */
 export const ScrollContainer = forwardRef<HTMLDivElement, ScrollContainerProps>(
     function ScrollContainer(
@@ -133,7 +90,7 @@ export const ScrollContainer = forwardRef<HTMLDivElement, ScrollContainerProps>(
             onScroll,
             capture,
             enabled = true,
-            sensitivity = 1,
+            className,
             ...divProps
         },
         forwardedRef
@@ -153,7 +110,6 @@ export const ScrollContainer = forwardRef<HTMLDivElement, ScrollContainerProps>(
             onScroll,
             capture: resolvedCapture,
             enabled,
-            sensitivity,
         };
 
         const { ref: scrollRef } = useScrollCapture<HTMLDivElement>(scrollOptions);
@@ -170,12 +126,14 @@ export const ScrollContainer = forwardRef<HTMLDivElement, ScrollContainerProps>(
             }
         }, [scrollRef, forwardedRef]);
 
+        // `oj-scroll` carries the Firefox `scrollbar-color` (the WebKit rules are
+        // global). Caller classes come after so they can still override anything.
+        const classes = ['oj-scroll', className].filter(Boolean).join(' ');
+
         return (
-            <div ref={mergedRef} {...divProps}>
+            <div ref={mergedRef} className={classes} {...divProps}>
                 {children}
             </div>
         );
     }
 );
-
-export default ScrollContainer;

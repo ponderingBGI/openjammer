@@ -91,8 +91,6 @@ interface ModelCatalogState {
     setCommands: (buster: string, commands: PiSlashCommand[]) => void;
     /** Drop the command cache (e.g. `/reload` re-discovers Pi commands). */
     clearCommands: () => void;
-    /** Drop everything. */
-    clear: () => void;
 }
 
 export const useModelCatalogStore = create<ModelCatalogState>()(
@@ -108,7 +106,6 @@ export const useModelCatalogStore = create<ModelCatalogState>()(
             setModels: (buster, models) => set({ models: models.map(slimModel), modelsBuster: buster }),
             setCommands: (buster, commands) => set({ commands, commandsBuster: buster }),
             clearCommands: () => set({ commands: [], commandsBuster: null }),
-            clear: () => set({ models: [], modelsBuster: null, commands: [], commandsBuster: null }),
         }),
         { name: 'openjammer-model-catalog', version: 1 },
     ),

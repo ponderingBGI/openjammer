@@ -1,0 +1,16 @@
+# Two looped samples across the keyboard, played by a step line. Each WAV
+# names its own root (with cents) and loop in its smpl chunk, so the
+# patch only says which zone holds which file (oj blob add ... smp.zone1).
+# Render it:  oj render examples/sampler.oj --seconds 4 --out sampler.wav
+
+node beat  ctl.pulse     rate=3
+node steps note.steps    s1=43 s2=50 s3=55 s4=62 s5=67 s6=74 s7=79 s8=-1 velocity=0.9
+node smp   audio.sampler loop=1 attack=0.01 decay=0.2 sustain=0.6 release=0.25 level=0.6
+node out   audio.out
+
+set smp.zone1 blob:75517d6bae74575314fcd02962379d49342e2d123d7dfbb391fe2ab5390761cd:low.wav
+set smp.zone2 blob:1b66bee884612e9955297f70b9fb6c961cfe5287649e003f6c37b8ffdfcc42b0:high.wav
+
+wire beat.tick   -> steps.step
+wire steps.notes -> smp.notes
+wire smp.audio   -> out.audio

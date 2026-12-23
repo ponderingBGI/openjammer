@@ -1,0 +1,4 @@
+kind audio.widen
+converts audio 1 -> 2
+in  audio  stream
+out audio  stream formats=2 fail=bypass

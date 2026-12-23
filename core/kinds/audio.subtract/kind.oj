@@ -1,0 +1,4 @@
+kind audio.subtract
+in  a     stream
+in  b     stream
+out audio stream

@@ -1,11 +1,14 @@
 /**
- * MIDI Device Card - Device preview card for browser grid
+ * MIDI Device Card — one device or preset in the browser grid.
  *
- * Shows device name, manufacturer, connection status, and icon
+ * A real button (so Tab, Enter and Space all work for free) wearing the New DNA
+ * card physics: surface fill, one hairline, sh1, a 2px hover lift and a spring
+ * press. "Connected" is the word `Connected` in a success StatusPill — never a
+ * dot, never a pulsing halo. Nothing glows here; only signal glows.
  */
 
 import { useMemo } from 'react';
-import { Button } from '@openjammer/oj-ui';
+import { StatusPill } from '@openjammer/oj-ui';
 import { getPresetRegistry } from '../../midi';
 import './MIDIDeviceCard.css';
 
@@ -31,7 +34,6 @@ export function MIDIDeviceCard({
     // Determine icon based on preset or default
     const icon = useMemo(() => {
         if (presetId === 'generic') return '\u{1F3B9}';  // Musical keyboard emoji
-        if (preset?.visualization?.svgPath) return null; // Will use SVG
         // Default icons based on controls
         if (preset?.controls?.pads && preset.controls.pads.length > 0) return '\u{1F3B5}';  // Drum pads
         if (preset?.controls?.keys) return '\u{1F3B9}';  // Piano/keyboard
@@ -42,29 +44,26 @@ export function MIDIDeviceCard({
     const displayManufacturer = manufacturer || preset?.manufacturer || 'Unknown';
 
     return (
-        <Button
-            className={`midi-device-card ${isConnected ? 'connected' : ''}`}
-            onClick={onClick}
+        <button
             type="button"
+            className={`midi-device-card ${isConnected ? 'is-connected' : ''}`}
+            aria-label={`${name}, ${displayManufacturer}${isConnected ? ', connected' : ''}`}
+            onClick={onClick}
         >
-            {/* Device icon/image */}
-            <div className="midi-device-card-icon">
-                {icon && <span className="midi-device-emoji">{icon}</span>}
-            </div>
+            <span className="midi-device-card-icon" aria-hidden="true">
+                <span className="midi-device-emoji">{icon}</span>
+            </span>
 
-            {/* Device info */}
-            <div className="midi-device-card-info">
+            <span className="midi-device-card-info">
                 <span className="midi-device-card-name">{name}</span>
                 <span className="midi-device-card-manufacturer">{displayManufacturer}</span>
-            </div>
+            </span>
 
-            {/* Connection indicator */}
             {isConnected && (
-                <div className="midi-device-card-status">
-                    <div className="midi-device-status-dot connected" />
-                    <span>Connected</span>
-                </div>
+                <StatusPill status="ok" className="midi-device-card-status">
+                    Connected
+                </StatusPill>
             )}
-        </Button>
+        </button>
     );
 }

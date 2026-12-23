@@ -1,0 +1,4 @@
+addon midi
+title MIDI
+says  Play from a MIDI controller
+kind  midi.in

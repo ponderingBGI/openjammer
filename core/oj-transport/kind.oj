@@ -1,0 +1,25 @@
+kind ctl.transport
+in  play        event trigger
+in  pause       event trigger
+in  stop        event trigger
+in  seek        event trigger
+in  bpm         value default=120 min=10 max=999 unit=BPM
+in  ramp        value default=0 min=0 max=1024 unit=beats
+in  per_bar     value default=4 min=1 max=64
+in  unit        value default=4 min=1 max=64
+in  count_in    value default=0 min=0 max=16 unit=bars
+in  loop        value default=0 min=0 max=1
+in  loop_from   value default=0 min=0 max=1000000 unit=beats
+in  loop_to     value default=4 min=0 max=1000000 unit=beats
+in  autoplay    value default=1 min=0 max=1
+in  map         value text
+out beat        event trigger
+out bar         event trigger
+out click       event trigger
+out playing     value
+out counting    value
+out position    value
+out bpm         value
+out bar_number  value
+out beat_number value
+out phase       stream

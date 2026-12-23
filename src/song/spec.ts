@@ -7,6 +7,7 @@
 // canvas does.
 
 import { getNodeDefinition } from '../engine/registry';
+import { currentPortName } from '../engine/portVocabulary';
 import type { Connection, GraphNode, NodeType, PortDefinition } from '../engine/types';
 
 /** A node in the friendly spec: a symbolic `ref`, a registry `type`, optional data. */
@@ -45,6 +46,52 @@ function resolvePort(
         : (candidates.find((p) => p.type === 'audio') ?? candidates[0]);
     if (!port) throw new Error(`node "${ref}" has no ${direction} port named "${portName}"`);
     return { nodeId: ref!, port };
+}
+
+/**
+ * Bring a saved graph spec's wire endpoints to the current port names.
+ *
+ * A song persists its graph by port NAME ("keys:Output" -> "spk:Audio In"), and
+ * the In/Out vocabulary (`engine/portVocabulary.ts`) renamed the generic pair.
+ * `graphStore.migrateNodePorts` migrates the canvas, which never sees this graph,
+ * so this is the arrangement's half of the same migration, read from the same
+ * map. It runs once, at the load boundary (`readArrangement`), and the song is
+ * held and saved under the current names from then on: `resolvePort` keeps
+ * matching exactly, with no retired spelling left on the lowering path.
+ *
+ * Only an endpoint whose name matches no current port is touched, and only when
+ * a generic port of that direction answers to it. Unknown nodes and real port
+ * names are left for `specToGraph` to report as it always has.
+ */
+export function migrateSpecPortNames(spec: GraphSpec): GraphSpec {
+    if (!spec.connections?.length) return spec;
+    const types = new Map(spec.nodes.map((node) => [node.ref, node.type]));
+    const migrate = (endpoint: string, direction: 'input' | 'output'): string => {
+        const colon = endpoint.indexOf(':');
+        if (colon < 0) return endpoint;
+        const ref = endpoint.slice(0, colon).trim();
+        const name = endpoint.slice(colon + 1).trim();
+        const type = types.get(ref);
+        if (type === undefined) return endpoint;
+        let ports: PortDefinition[];
+        try {
+            ports = getNodeDefinition(type as NodeType).defaultPorts.filter((port) => port.direction === direction);
+        } catch {
+            return endpoint;
+        }
+        if (ports.some((port) => port.name === name)) return endpoint;
+        const port = ports.find((candidate) => currentPortName(candidate.id, name, direction) === candidate.name);
+        return port ? `${ref}:${port.name}` : endpoint;
+    };
+    let changed = false;
+    const connections = spec.connections.map((connection) => {
+        const from = migrate(connection.from, 'output');
+        const to = migrate(connection.to, 'input');
+        if (from === connection.from && to === connection.to) return connection;
+        changed = true;
+        return { ...connection, from, to };
+    });
+    return changed ? { ...spec, connections } : spec;
 }
 
 /**

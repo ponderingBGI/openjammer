@@ -144,8 +144,7 @@ impl Kernel for NativeKernel {
         let n = n.min(self.max_block);
         // De-interleave host input -> faust's per-channel buffers.
         let num_in = self.num_in;
-        for ch in 0..num_in {
-            let buf = &mut self.in_bufs[ch];
+        for (ch, buf) in self.in_bufs.iter_mut().enumerate().take(num_in) {
             for (f, slot) in buf.iter_mut().take(n).enumerate() {
                 *slot = input.get(f * num_in + ch).copied().unwrap_or(0.0);
             }
@@ -164,8 +163,7 @@ impl Kernel for NativeKernel {
         }
         // Re-interleave faust's per-channel output -> interleaved host output.
         let num_out = self.num_out;
-        for ch in 0..num_out {
-            let buf = &self.out_bufs[ch];
+        for (ch, buf) in self.out_bufs.iter().enumerate().take(num_out) {
             for (f, &s) in buf.iter().take(n).enumerate() {
                 let idx = f * num_out + ch;
                 if idx < output.len() {

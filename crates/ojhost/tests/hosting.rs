@@ -1,10 +1,9 @@
-//! Integration tests for plugin hosting.
+//! The old engine's node over a real plugin.
 //!
-//! The no-plugin-safe paths run unconditionally (no real plugin needed). Tests
-//! that need an ACTUAL plugin on disk are `#[ignore]`d: this sandbox ships no
-//! plugins, and even with a backend feature on there is nothing to open. To run
-//! them, build with a backend feature, point `OJHOST_TEST_PLUGIN` at a real
-//! plugin file, and pass `--ignored`:
+//! The hosting alone is tested in core/oj-hosting/tests/hosting.rs. The test
+//! here needs an ACTUAL plugin on disk and is `#[ignore]`d: build with a
+//! backend feature, point `OJHOST_TEST_PLUGIN` at a real plugin file, and pass
+//! `--ignored`:
 //!
 //! ```text
 //! OJHOST_TEST_PLUGIN=/path/to/Synth.clap \
@@ -13,55 +12,7 @@
 
 use std::path::PathBuf;
 
-use ojhost::{scan, HostedPlugin, HostingBackend, PluginDescriptor};
-
-/// Scanning a non-existent directory is always safe and empty.
-#[test]
-fn scan_nonexistent_dir_is_empty() {
-    let got = scan(&[PathBuf::from("/definitely/not/a/plugin/dir")]).expect("scan ok");
-    assert!(got.is_empty());
-}
-
-/// In the scaffold build, scanning even a populated dir finds nothing (no
-/// backend). With a backend on, it finds whatever is really there.
-#[test]
-fn scan_reports_backend_consistent_results() {
-    let dirs = [std::env::temp_dir()];
-    let got = scan(&dirs).expect("scan ok");
-    match HostingBackend::current() {
-        HostingBackend::None => assert!(got.is_empty(), "scaffold finds nothing"),
-        // A real backend may or may not find plugins in tempdir; just ensure no
-        // panic and well-formed descriptors.
-        _ => {
-            for d in &got {
-                assert!(!d.path.is_empty());
-            }
-        }
-    }
-}
-
-/// Loading from a fabricated descriptor: in the scaffold this is Unavailable; a
-/// real backend would fail to load a non-existent file (not panic).
-#[test]
-fn load_bogus_descriptor_errors_gracefully() {
-    let desc = PluginDescriptor {
-        uid: "com.nope.nothing".into(),
-        name: "Nothing".into(),
-        vendor: "Nobody".into(),
-        path: "/no/such/plugin.clap".into(),
-        format: ojhost::PluginFormat::Clap,
-        is_instrument: false,
-        ports: ojhost::PortCounts {
-            audio_in: 2,
-            audio_out: 2,
-        },
-        param_count: 0,
-        params: Vec::new(),
-        latency_samples: 0,
-    };
-    let res = HostedPlugin::load(&desc, 48_000.0, 64);
-    assert!(res.is_err(), "loading a bogus plugin must error, not panic");
-}
+use ojhost::{scan, HostedPlugin};
 
 /// Load + process a REAL plugin pointed to by `OJHOST_TEST_PLUGIN`. Ignored by
 /// default (no plugin in the sandbox); requires a backend feature.

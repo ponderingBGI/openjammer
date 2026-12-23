@@ -17,9 +17,7 @@ import {
     register,
     registerAll,
     getCommand,
-    getCommands,
     queryActions,
-    actionIncludesPalette,
     effectiveSurfaces,
     _resetForTests,
     type Action,
@@ -64,18 +62,6 @@ describe('actionRegistry (M2)', () => {
     });
 
     describe('SUPERSET invariant', () => {
-        it('every registered action includes "palette" in its effective surfaces', () => {
-            registerAll([
-                makeAction('a'), // surfaces omitted → defaults to ['palette']
-                makeAction('b', { surfaces: ['palette'] }),
-                makeAction('c', { surfaces: ['palette', 'menu'] }),
-            ]);
-
-            for (const action of getCommands()) {
-                expect(actionIncludesPalette(action)).toBe(true);
-            }
-        });
-
         it('rejects an action whose surfaces opt OUT of palette', () => {
             expect(() =>
                 register(makeAction('menu-only', { surfaces: ['menu'] })),
@@ -172,7 +158,7 @@ describe('actionRegistry (M2)', () => {
         it('applies an optional substring query over title/group/keywords', () => {
             registerAll([
                 makeAction('looper', { title: 'Add Looper', keywords: ['loop'] }),
-                makeAction('piano', { title: 'Add Piano', group: 'Instruments' }),
+                makeAction('keys', { title: 'Add Keys', group: 'Instruments' }),
             ]);
 
             const result = queryActions(ctx(['global']), {

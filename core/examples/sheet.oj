@@ -1,0 +1,21 @@
+# Two crops side by side and a soft mask for the first crop.
+# Render both with oj render examples/sheet.oj --seconds 1 --pictures views
+# For your own photos, put picture.file nodes in place of the two plasmas
+# (oj blob add sheet.oj front.jpg first.file).
+
+node first  picture.plasma seed=3 width=72 height=72
+node second picture.plasma seed=7 width=72 height=72 low=0,0.1,0 high=0.3,0.9,0.4
+node left   picture.crop x=0.125 w=0.75
+node right  picture.crop x=0.25 w=0.75
+node row    picture.sheet gap=4
+node oval   picture.mask x=0.125 w=0.75 shape="ellipse" feather=0.1
+node sheet  picture.out
+node mask   picture.out
+
+wire first.picture  -> left.picture
+wire second.picture -> right.picture
+wire left.picture   -> row.image
+wire right.picture  -> row.image2
+wire left.picture   -> oval.picture
+wire row.picture    -> sheet.picture
+wire oval.mask      -> mask.picture

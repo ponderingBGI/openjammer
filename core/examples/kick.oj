@@ -1,0 +1,10 @@
+# A kick drum played twice a second. The patch names the sound by its hash;
+# the bytes lie beside it in kick.oj.blobs.
+# Render it:  oj render examples/kick.oj --seconds 2 --out kick.wav
+
+node beat ctl.pulse    rate=2
+node kick audio.sample sample=blob:e64574dc2c2eb8c2c4ef6d42daae2751d37c9d46055a51ebb98cdf836b316d0c:kick.wav
+node out  audio.out
+
+wire beat.tick  -> kick.play
+wire kick.audio -> out.audio

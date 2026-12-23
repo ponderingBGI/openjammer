@@ -1,0 +1,30 @@
+[package]
+name = "oj-plughost"
+description = "The plugin host: a process beside the oj engine that loads CLAP plugins (and, built with `juce`, VST3 and AU) and runs them over the shared-memory wire, so a plugin that crashes takes only itself down."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# VST3 (and AU on macOS) through the JUCE backend of oj-hosting, beside CLAP.
+# Off by default: it needs CMake and a C++ toolchain, downloads JUCE on its
+# first build, and links JUCE (AGPLv3) and Steinberg's VST3 SDK (MIT, bundled
+# with JUCE) into this program. The installer workflows turn it on
+# (`OPENJAMMER_CORE_JUCE=1`, see core/README.md, "VST3 and AU").
+#
+#   cargo build -p oj-plughost                  -> CLAP
+#   cargo build -p oj-plughost --features juce  -> CLAP, VST3 (and AU on macOS)
+juce = ["oj-hosting/juce"]
+
+[dependencies]
+oj-wire = { path = "../oj-wire" }
+# The CLAP host: scanning, loading, parameters, notes and state, over clack
+# (pure Rust, MIT OR Apache-2.0), with the editor, timer and descriptor support
+# this host's main loop needs.
+oj-hosting = { path = "../oj-hosting", features = ["clap-host"] }
+
+[target.'cfg(unix)'.dependencies]
+# poll(2) for the descriptors a plugin's editor asks to be woken by.
+libc = "0.2"

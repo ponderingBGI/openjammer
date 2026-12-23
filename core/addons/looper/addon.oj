@@ -1,0 +1,4 @@
+addon looper
+title Looper
+says  Record a phrase and loop it
+kind  audio.looper

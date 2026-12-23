@@ -1,0 +1,6 @@
+kind audio.sweep
+in  audio  stream                                       -> lp.audio
+in  rate   value default=0.5 min=0.001 max=100 unit=Hz    -> lfo.rate
+in  low    value default=200 min=20 max=20000 unit=Hz     -> span.low
+in  high   value default=2400 min=20 max=20000 unit=Hz    -> span.high
+out audio  stream                                       <- lp.audio

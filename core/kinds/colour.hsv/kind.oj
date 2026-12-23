@@ -1,0 +1,6 @@
+kind colour.hsv
+in  hue        value default=0
+in  saturation value default=1 min=0 max=1
+in  value      value default=1 min=0
+in  alpha      value default=1 min=0 max=1
+out colour     value colour

@@ -25,6 +25,11 @@ export interface PortDefinition {
     // For universal ports: what type they resolved to after connection
     resolvedType?: 'audio' | 'control' | null;
 
+    // An input that follows another node's output with no wire, as `node.port`
+    // (a core kind's `from=`: a metronome's click follows the transport). Shown
+    // as carrying something, with no cable drawn.
+    follows?: string;
+
     // Hide label on parent node's external port (label still shows inside panel)
     // Default: false (labels are shown on parent)
     hideExternalLabel?: boolean;
@@ -55,14 +60,6 @@ export interface PortLayoutConfig {
         startY: number;  // Start of vertical range
         endY: number;    // End of vertical range
     };
-}
-
-export interface KeyMapping {
-    keyId: string;             // 'key-q', 'key-w', etc.
-    sourcePort: string;        // which key port it comes from
-    note?: string;             // 'C4', 'D4', etc. (for custom mapping)
-    targetChannel?: number;    // which channel in the bundle (0-29)
-    enabled: boolean;          // can disable individual keys
 }
 
 // ============================================================================
@@ -126,8 +123,6 @@ export interface Connection {
 
     // Bundled connection support
     isBundled?: boolean;        // true if this represents multiple signals
-    bundleMapping?: KeyMapping[]; // only if isBundled=true
-    signalValue?: number;       // 0-1 normalized value
 }
 
 // ============================================================================
@@ -140,7 +135,9 @@ export type NodeCategory =
     | 'effects'
     | 'routing'
     | 'output'
-    | 'utility';
+    | 'utility'
+    /** A kind that makes pictures from words (the Picture card): its card shows no category chip. */
+    | 'picture';
 
 /**
  * How a node's control surface is presented (frozen v1, mirrors the manifest
@@ -154,7 +151,6 @@ export type UiKind = 'auto' | 'react';
 
 export type NodeType =
     | 'keyboard'
-    | 'keyboard-key'    // Individual keyboard key (signal generator)
     | 'keyboard-visual' // Visual keyboard with per-key outputs (internal node)
     | 'instrument-visual' // Visual instrument with row configuration (internal node)
     | 'microphone'
@@ -162,11 +158,6 @@ export type NodeType =
     | 'midi-visual'     // Visual MIDI device representation (internal node)
     | 'minilab-3'       // Arturia MiniLab 3 with per-control outputs
     | 'minilab3-visual' // Visual MiniLab 3 with per-control outputs (internal node)
-    | 'piano'
-    | 'cello'
-    | 'electricCello'
-    | 'violin'
-    | 'saxophone'
     | 'strings'
     | 'keys'
     | 'winds'
@@ -213,7 +204,6 @@ export type PluginId = NodeType & { readonly __brand: 'PluginId' };
  */
 export const KNOWN_PLUGIN_IDS = [
     'keyboard',
-    'keyboard-key',
     'keyboard-visual',
     'instrument-visual',
     'microphone',
@@ -221,11 +211,6 @@ export const KNOWN_PLUGIN_IDS = [
     'midi-visual',
     'minilab-3',
     'minilab3-visual',
-    'piano',
-    'cello',
-    'electricCello',
-    'violin',
-    'saxophone',
     'strings',
     'keys',
     'winds',
@@ -328,14 +313,6 @@ export interface InstrumentNodeData extends NodeData {
     voiceLoadError?: boolean;
 }
 
-export interface KeyConfig {
-    keyCode: string;           // 'q', 'w', 'KeyA', etc.
-    note?: string;             // 'C4', 'D4', etc. (for custom mapping)
-    octaveOffset?: number;     // octave adjustment
-    velocity?: number;         // fixed velocity (0-1) for this key
-    enabled: boolean;          // can disable individual keys
-}
-
 export interface KeyboardNodeData extends NodeData {
     assignedKey: number; // 2-9
     activeRow: number | null;
@@ -395,19 +372,6 @@ export interface SpeakerNodeData extends NodeData {
     volume: number; // 0-1
     isMuted: boolean;
     deviceId: string; // ID of selected output device
-    sinkIdApplied?: boolean; // Track if setSinkId succeeded
-}
-
-export interface RecorderNodeData extends NodeData {
-    isRecording: boolean;
-    recordings: RecordingData[];
-}
-
-export interface RecordingData {
-    id: string;
-    buffer: ArrayBuffer | null;
-    duration: number;
-    timestamp: number;
 }
 
 export interface LibraryItemRef {
@@ -416,9 +380,6 @@ export interface LibraryItemRef {
     displayName: string;
     libraryId: string;
 }
-
-// Keep old name as alias for backwards compatibility
-export type LibrarySampleRef = LibraryItemRef;
 
 export interface LibraryNodeData extends NodeData {
     // Library reference
@@ -436,8 +397,19 @@ export interface LibraryNodeData extends NodeData {
     // Volume (0-1)
     volume: number;
 
-    // Missing items detected on load
-    missingItemIds?: string[];
+    // NOTE: there is deliberately no missing-items list here. Which samples are
+    // gone is `LibraryItem.status` in `libraryStore` — written by
+    // `checkMissingItems`, rendered by `LibraryNode`'s struck-through row and
+    // counted by its banner. A copy on `node.data` would be a SECOND record of
+    // one fact, and `node.data` is PERSISTED project state: a `.oj` file would
+    // carry "these were missing last Tuesday on another machine", which is
+    // derived, environment-specific and wrong the moment it is opened
+    // elsewhere. Writing it from the walk would also push a `setNodeData` undo
+    // entry for a filesystem check the player never asked for. Removed in W6-Z
+    // and pinned by `engine/__tests__/libraryNodeData.test.ts`, which also holds
+    // the identifier out of the whole of `src/` — a save that still carries the
+    // key simply keeps it as an unread extra on `data` (neither load path
+    // whitelists node data), so there is no migration to write.
 
     // Tag panel state
     separatorPosition?: number;  // Position of pinned/other tags separator (0-1)
@@ -548,30 +520,6 @@ export interface GraphNode {
 }
 
 // ============================================================================
-// Graph State
-// ============================================================================
-
-export interface GraphState {
-    nodes: Map<string, GraphNode>;           // ALL nodes at all levels (flat)
-    connections: Map<string, Connection>;    // ALL connections at all levels (flat)
-    rootNodeIds: string[];                   // IDs of top-level nodes (parentId === null)
-    selectedNodeIds: Set<string>;
-    selectedConnectionIds: Set<string>;
-}
-
-// ============================================================================
-// Canvas State
-// ============================================================================
-
-export interface CanvasState {
-    pan: Position;
-    zoom: number;
-    isDragging: boolean;
-    isPanning: boolean;
-    dragStart: Position | null;
-}
-
-// ============================================================================
 // Workflow Serialization
 // ============================================================================
 
@@ -623,8 +571,6 @@ export interface SerializedConnection {
 
     // Bundled connection support (for serialization)
     isBundled?: boolean;
-    bundleMapping?: KeyMapping[];
-    signalValue?: number;
 }
 
 // ============================================================================
@@ -659,16 +605,6 @@ export interface NodeDefinition {
     // If false, pressing E will flash red instead of entering
     canEnter?: boolean;
 
-    /**
-     * What the node's INTERIOR is when entered (default: `'graph'`).
-     *   • `'graph'`    — the existing nested sub-canvas of child nodes (container,
-     *                    instrument, sampler…). Entering requires `childIds.length>0`.
-     *   • `'timeline'` — a hand-drawn DAW timeline (the `song` node). It has NO graph
-     *                    children, so the canvas enter-gate lets it in on this flag
-     *                    alone and renders `<SongInterior>` instead of the node layer.
-     * One discriminator, two interiors — depth, never a separate mode (BOUNDARY §9).
-     */
-    interior?: 'graph' | 'timeline';
 }
 
 // ============================================================================
@@ -761,15 +697,4 @@ export interface ClipDropTarget {
 
     /** Get drop zone bounds for hit testing during drag */
     getDropZoneBounds: () => DOMRect | null;
-}
-
-// ============================================================================
-// Audio Engine Types
-// ============================================================================
-
-export interface AudioNodeWrapper {
-    nodeId: string;
-    inputNode: AudioNode | null;
-    outputNode: AudioNode | null;
-    internalNodes: AudioNode[];
 }

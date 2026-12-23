@@ -63,10 +63,6 @@ playwright-report/
 # Scratch screenshots / browser-test prompts (ad-hoc dev artifacts, never ship)
 .tmp-shots/
 
-# Generated stereo test fixtures — regenerate on demand with
-# `bun test-assets/gen-test-wavs.ts` (the generator is tracked; the WAVs are not)
-test-assets/*.wav
-
 # Update-signing key material — NEVER commit (RCE-grade). Private keys live only
 # on the maintainer's offline backups + in GitHub Actions secrets. Public `.pub`
 # keys are embedded directly in tauri.conf.json / updater.rs instead.
@@ -84,3 +80,11 @@ ds-bundle/
 
 # Generated third-party Rust notice bundle (`just licenses`; bundled into installers at release)
 THIRD-PARTY-RUST.html
+perf-results/
+
+# The new core staged for the installers by `bun run build:core-bundle`.
+/src-tauri/core-bundle
+# The headless download of the core, by `bun run build:core-bundle --headless`.
+/dist-headless
+# The core for a page, staged by `bun run build:core-web`.
+/public/core-web

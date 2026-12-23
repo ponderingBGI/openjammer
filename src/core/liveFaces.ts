@@ -1,0 +1,117 @@
+/**
+ * The core kinds whose generic face carries a live panel above its dials:
+ * a piano to play, a MIDI door, the voices sounding, a sample to drop, what
+ * the engine hears, a recorder's takes, a looper's place, a plugin's host.
+ * The dials and the driven list stay those of the generic face; the panel
+ * adds what a kind's manifest cannot say. Sizes here so the projection lays
+ * cards out without React.
+ */
+
+import type { Kind } from './protocol';
+
+export interface LiveFace {
+    /** Height the panel adds to the generic card. */
+    extraHeight: number;
+    /** Card width, when the panel needs more than the generic 200. */
+    width?: number;
+}
+
+export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
+    'keys.in': { extraHeight: 150, width: 300 },
+    'midi.in': { extraHeight: 300, width: 300 },
+    'audio.poly': { extraHeight: 40 },
+    'audio.voice': { extraHeight: 80 },
+    'audio.sampler': { extraHeight: 560, width: 280 },
+    'audio.soundfont': { extraHeight: 80 },
+    'audio.string': { extraHeight: 40 },
+    'audio.sample': { extraHeight: 104, width: 240 },
+    'audio.in': { extraHeight: 170, width: 220 },
+    'audio.recorder': { extraHeight: 190, width: 220 },
+    'audio.looper': { extraHeight: 150, width: 240 },
+    'picture.out': { extraHeight: 130, width: 224 },
+};
+
+/** What every plugin kind (`clap.<id>`, `vst3.…`, `au.…`) adds to the generic card: its bar and footer (`CorePluginFace`). */
+export const PLUGIN_FACE: LiveFace = { extraHeight: 64, width: 240 };
+
+/** The live panel a kind's face carries, if any. */
+export function liveFaceOf(kind: Kind | undefined, id: string | undefined): LiveFace | undefined {
+    if (kind?.plugin) return PLUGIN_FACE;
+    return id ? LIVE_FACES[id] : undefined;
+}
+
+/** The families of `audio.voice`, by the number its `family` input takes (`kinds/audio.voice/README.md`). */
+export const VOICE_FAMILIES = ['Keys', 'Piano', 'E-piano', 'Organ', 'Mallet', 'Bell', 'Pluck', 'Bass', 'Strings', 'Brass', 'Reed', 'Flute', 'Lead', 'Pad', 'Percussion', 'World'] as const;
+
+/** What the `state` output of `audio.looper` says, by its number (`kinds/audio.looper/README.md`). */
+export const LOOPER_STATES = ['Empty', 'Waiting for the beat', 'Recording', 'Playing', 'Recording a layer', 'Stopped', 'Paused'] as const;
+
+/** The `state` of an `audio.looper` that a `pause` holds. */
+export const LOOPER_HELD = 6;
+
+/** The most layers an `audio.looper` has, each with its `mute<n>` input. */
+export const LOOPER_LAYERS = 8;
+
+/** The input that mutes layer `n` (from 1) of an `audio.looper`. */
+export const looperMute = (n: number) => `mute${n}`;
+
+/** The inputs of a sampler's eight zones: each a sample and its root. */
+const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat();
+
+/**
+ * Inputs a live panel above the generic face draws itself, by kind, so the
+ * face below gives them no dial, well or button of their own: a voice's
+ * family by name, a sampler's zones, roots, gain and
+ * envelope as the old Sampler card drew them, a recorder's start and stop
+ * and its gate by its Record button, a looper's mutes by its layers, a
+ * sample's crop by the handles on its waveform.
+ */
+export const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    'audio.voice': new Set(['family']),
+    'audio.sampler': new Set([...SAMPLER_PORTS, 'level', 'attack', 'decay', 'sustain', 'release']),
+    'audio.recorder': new Set(['gate', 'start', 'stop']),
+    'audio.looper': new Set(Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))),
+    'audio.sample': new Set(['sample', 'start', 'end']),
+};
+
+/** Whether a kind's live panel draws an input itself. */
+export function panelDraws(kind: string, port: string): boolean {
+    return PANEL_INPUTS[kind]?.has(port) ?? false;
+}
+
+/**
+ * Outputs a live panel already shows, by kind, so the readouts under the
+ * face do not say them again: a recorder's take, its recording and its
+ * length (the takes list, the Record button and the clock), the peak the
+ * engine hears (the Microphone's meter and dB; its rms is read out still).
+ * Their sockets stay, to be wired.
+ */
+export const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    'audio.recorder': new Set(['take', 'recording', 'length']),
+    'audio.in': new Set(['peak']),
+};
+
+/** Whether a kind's live panel shows an output itself. */
+export function panelShows(kind: string, port: string): boolean {
+    return PANEL_OUTPUTS[kind]?.has(port) ?? false;
+}
+
+/**
+ * Inputs a kind's face keeps behind More, closed at first: the ones a player
+ * seldom turns, so the card is the instrument and not its every setting.
+ */
+export const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    'audio.sampler': new Set(['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']),
+    // The picker names General MIDI's programs; a font of its own may keep presets in any bank.
+    'audio.soundfont': new Set(['bank', 'preset']),
+};
+
+/** What More holds, said on hover, where its names alone do not say it. */
+export const FOLD_HINTS: Readonly<Record<string, string>> = {
+    'audio.soundfont': 'Bank and preset by number, for a font whose presets are not the General MIDI ones the picker names',
+};
+
+/** Whether a kind's face keeps an input behind More. */
+export function folded(kind: string, port: string): boolean {
+    return FOLDED_INPUTS[kind]?.has(port) ?? false;
+}

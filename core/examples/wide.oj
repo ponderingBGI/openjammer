@@ -1,0 +1,21 @@
+# Two notes a fifth apart, one on each side, and a quiet bass in the middle.
+# The bass is mono and the output is stereo: nothing has to be said about it.
+# Render it:  oj render examples/wide.oj --seconds 3 --out wide.wav
+# See what each wire carries:  oj check examples/wide.oj --formats
+
+node low     audio.sine  freq=220 level=0.3
+node high    audio.sine  freq=330 level=0.3
+node bass    audio.sine  freq=55 level=0.4
+node left    audio.pan   pan=-0.8
+node right   audio.pan   pan=0.8
+node quiet   audio.gain  gain=0.5
+node first   audio.out
+node second  audio.out
+node third   audio.out
+
+wire low.audio   -> left.audio
+wire high.audio  -> right.audio
+wire left.audio  -> quiet.audio
+wire quiet.audio -> first.audio
+wire right.audio -> second.audio
+wire bass.audio  -> third.audio

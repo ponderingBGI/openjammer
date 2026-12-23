@@ -1,0 +1,7 @@
+# A lowpass whose cutoff moves between two frequencies.
+node lfo   ctl.lfo
+node span  ctl.scale
+node lp    audio.lowpass
+
+wire lfo.value  -> span.value
+wire span.value -> lp.cutoff

@@ -1,0 +1,6 @@
+addon patterns
+title Patterns
+says  Play steps, beats and a click
+kind  note.steps
+kind  ctl.pulse
+kind  audio.click

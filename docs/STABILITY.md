@@ -58,7 +58,7 @@ reappears. This is *a held note beats a glitch* applied to the load path — the
 > passthrough instead of taking down the app. `crates/ojhost/src/node.rs` `PluginHostNode` runs the
 > foreign `processBlock` through `HostedBackend::process_guarded`, whose JUCE backend wraps the call in
 > a per-OS fault boundary (Windows SEH / POSIX `sigsetjmp` + chained signal handlers,
-> `cpp/ojhost_juce.cpp`). On a fault the node sets `faulted` and runs the same dry passthrough as the
+> `core/oj-hosting/cpp/ojhost_juce.cpp`). On a fault the node sets `faulted` and runs the same dry passthrough as the
 > load-path stub for the rest of its life (latch-and-quarantine — never resume out of foreign C++ that
 > may hold the heap lock); `DspInstance::runtime_degraded()` lets the off-RT side poll + badge it (the
 > runtime twin of `degraded_stubs`, shared with `ojwasm`'s `bypassed` latch). **Still future:** the

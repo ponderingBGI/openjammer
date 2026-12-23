@@ -2,7 +2,7 @@
  * Node Internals - Initialize default internal structure for hierarchical nodes
  */
 
-import type { GraphNode, Connection, MIDIInputNodeData, PortDefinition } from '../engine/types';
+import type { GraphNode, Connection, MIDIInputNodeData } from '../engine/types';
 import { generateUniqueId } from './idGenerator';
 import { getPresetRegistry } from '../midi';
 
@@ -19,155 +19,6 @@ interface InternalStructure {
 }
 
 /**
- * Standard panel configuration for createStandardPanels()
- */
-interface StandardPanelConfig {
-    /** Labels for output panel ports (shows on parent's outputs) */
-    outputLabels?: string[];
-    /** Labels for input panel ports (shows on parent's inputs) */
-    inputLabels?: string[];
-    /** Position of output panel */
-    outputPosition?: { x: number; y: number };
-    /** Position of input panel */
-    inputPosition?: { x: number; y: number };
-    /** Always include one empty slot on output panel (default: true) */
-    includeEmptyOutputSlot?: boolean;
-    /** Always include one empty slot on input panel (default: true) */
-    includeEmptyInputSlot?: boolean;
-}
-
-/**
- * Create standardized input and output panels with consistent behavior
- *
- * This is the centralized factory for panels ensuring:
- * - "Always one empty slot" pattern on both panels
- * - Consistent port labeling
- * - Uniform structure across all node types
- *
- * @returns Input panel, output panel nodes and their IDs
- */
-export function createStandardPanels(config: StandardPanelConfig = {}): {
-    inputPanel: GraphNode;
-    outputPanel: GraphNode;
-    inputPanelId: string;
-    outputPanelId: string;
-} {
-    const {
-        outputLabels = [],
-        inputLabels = [],
-        outputPosition = { x: 700, y: 100 },
-        inputPosition = { x: 50, y: 100 },
-        includeEmptyOutputSlot = true,
-        includeEmptyInputSlot = true
-    } = config;
-
-    // Create OUTPUT PANEL
-    // Output panel has INPUT ports (receives from inside, outputs to parent)
-    const outputPanelId = generateUniqueId('output-panel-');
-    const outputPorts: PortDefinition[] = [];
-    const outputPortLabels: Record<string, string> = {};
-    const outputPortHideExternal: Record<string, boolean> = {};
-
-    // Add labeled output ports
-    outputLabels.forEach((label, index) => {
-        const portId = `port-${index + 1}`;
-        const yPos = 0.1 + (index / Math.max(outputLabels.length, 1)) * 0.7;
-        outputPorts.push({
-            id: portId,
-            name: label,
-            type: 'control',
-            direction: 'input',
-            position: { x: 0, y: yPos }
-        });
-        outputPortLabels[portId] = label;
-    });
-
-    // Add empty slot port for output panel
-    if (includeEmptyOutputSlot) {
-        const emptyPortId = generateUniqueId(EMPTY_PORT_PREFIX);
-        outputPorts.push({
-            id: emptyPortId,
-            name: '',
-            type: 'control',
-            direction: 'input',
-            position: { x: 0, y: 0.9 }
-        });
-        outputPortLabels[emptyPortId] = '';
-        outputPortHideExternal[emptyPortId] = true;  // Hide empty slot on parent
-    }
-
-    const outputPanel: GraphNode = {
-        id: outputPanelId,
-        type: 'output-panel',
-        category: 'routing',
-        position: outputPosition,
-        data: {
-            portLabels: outputPortLabels,
-            portHideExternalLabel: outputPortHideExternal
-        },
-        ports: outputPorts,
-        parentId: null,
-        childIds: []
-    };
-
-    // Create INPUT PANEL
-    // Input panel has OUTPUT ports (receives from parent, outputs to inside)
-    const inputPanelId = generateUniqueId('input-panel-');
-    const inputPorts: PortDefinition[] = [];
-    const inputPortLabels: Record<string, string> = {};
-    const inputPortHideExternal: Record<string, boolean> = {};
-
-    // Add labeled input ports
-    inputLabels.forEach((label, index) => {
-        const portId = `port-${index + 1}`;
-        const yPos = 0.1 + (index / Math.max(inputLabels.length, 1)) * 0.7;
-        inputPorts.push({
-            id: portId,
-            name: label,
-            type: 'control',
-            direction: 'output',
-            position: { x: 1, y: yPos }
-        });
-        inputPortLabels[portId] = label;
-    });
-
-    // Add empty slot port for input panel
-    if (includeEmptyInputSlot) {
-        const emptyPortId = generateUniqueId(EMPTY_PORT_PREFIX);
-        inputPorts.push({
-            id: emptyPortId,
-            name: '',
-            type: 'control',
-            direction: 'output',
-            position: { x: 1, y: 0.9 }
-        });
-        inputPortLabels[emptyPortId] = '';
-        inputPortHideExternal[emptyPortId] = true;  // Hide empty slot on parent
-    }
-
-    const inputPanel: GraphNode = {
-        id: inputPanelId,
-        type: 'input-panel',
-        category: 'routing',
-        position: inputPosition,
-        data: {
-            portLabels: inputPortLabels,
-            portHideExternalLabel: inputPortHideExternal
-        },
-        ports: inputPorts,
-        parentId: null,
-        childIds: []
-    };
-
-    return {
-        inputPanel,
-        outputPanel,
-        inputPanelId,
-        outputPanelId
-    };
-}
-
-/**
  * Create default internal structure for a node based on its type
  */
 export function createDefaultInternalStructure(parentNode: GraphNode): InternalStructure {
@@ -175,11 +26,6 @@ export function createDefaultInternalStructure(parentNode: GraphNode): InternalS
         case 'keyboard':
             return createKeyboardInternals();
 
-        case 'piano':
-        case 'cello':
-        case 'electricCello':
-        case 'violin':
-        case 'saxophone':
         case 'strings':
         case 'keys':
         case 'winds':
@@ -199,10 +45,8 @@ export function createDefaultInternalStructure(parentNode: GraphNode): InternalS
             return createSamplerInternals();
 
         case 'song':
-            // The song node's interior is the TIMELINE (SongInterior), not a graph —
-            // it has NO child nodes. Empty internals keep it childless so it is never
-            // mistaken for a sub-graph container (the canvas enters it on its
-            // `interior:'timeline'` flag, not on childIds).
+            // The Song node binds the peer arrangement surface and has no graph
+            // children of its own.
             return createEmptyInternals();
 
         default:
@@ -210,8 +54,7 @@ export function createDefaultInternalStructure(parentNode: GraphNode): InternalS
     }
 }
 
-/** No internal structure at all — for nodes whose interior is a bespoke view
- * (the song timeline), not a sub-canvas of child nodes. */
+/** No internal graph structure at all. */
 function createEmptyInternals(): InternalStructure {
     return {
         internalNodes: new Map<string, GraphNode>(),
@@ -457,7 +300,7 @@ function createInstrumentInternals(): InternalStructure {
         data: {},
         ports: [
             // Only audio output - key input ports are added dynamically per bundle
-            { id: 'audio-out', name: 'Audio', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } }
+            { id: 'audio-out', name: 'Out', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } }
         ],
         parentId: null,
         childIds: []
@@ -474,11 +317,11 @@ function createInstrumentInternals(): InternalStructure {
         position: { x: 800, y: 150 },
         data: {
             portLabels: {
-                'audio-out': 'Audio'
+                'audio-out': 'Out'
             }
         },
         ports: [
-            { id: 'audio-out', name: 'Audio', type: 'audio', direction: 'input', position: { x: 0, y: 0.5 } }
+            { id: 'audio-out', name: 'Out', type: 'audio', direction: 'input', position: { x: 0, y: 0.5 } }
         ],
         parentId: null,
         childIds: []
@@ -1231,7 +1074,7 @@ function createSamplerInternals(): InternalStructure {
         data: {},  // Inherits from parent sampler node via parentId
         ports: [
             // Only audio output - key input ports are added dynamically per bundle
-            { id: 'audio-out', name: 'Audio', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } }
+            { id: 'audio-out', name: 'Out', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } }
         ],
         parentId: null,
         childIds: []
@@ -1248,11 +1091,11 @@ function createSamplerInternals(): InternalStructure {
         position: { x: 800, y: 150 },
         data: {
             portLabels: {
-                'audio-out': 'Audio'
+                'audio-out': 'Out'
             }
         },
         ports: [
-            { id: 'audio-out', name: 'Audio', type: 'audio', direction: 'input', position: { x: 0, y: 0.5 } }
+            { id: 'audio-out', name: 'Out', type: 'audio', direction: 'input', position: { x: 0, y: 0.5 } }
         ],
         parentId: null,
         childIds: []

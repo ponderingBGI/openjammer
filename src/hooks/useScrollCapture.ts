@@ -15,34 +15,28 @@
  *
  * ### Mistake 2: Wrong scroll direction logic
  * - Trackpad "natural scrolling" and mouse wheel have OPPOSITE deltaY signs!
- * - Use the helper properties instead: scrollingUp, scrollingDown, scrollingLeft, scrollingRight
+ * - Use the helper properties instead: scrollingUp, scrollingDown, scrollingRight
  */
 
 import { useRef, useEffect, useState } from 'react';
 
-// Normalization constant (typical trackpad scroll is ~100px per gesture)
-const SCROLL_NORMALIZATION_FACTOR = 100;
-
 /**
- * Scroll event data with normalized values and gesture detection
+ * Scroll event data with gesture detection
  */
 export interface ScrollData {
+    /** Wheel position in viewport client coordinates. */
+    clientX: number;
+    clientY: number;
     /** Raw horizontal delta (negative = left, positive = right) */
     deltaX: number;
     /** Raw vertical delta (negative = up, positive = down for mouse wheel) */
     deltaY: number;
-    /** Normalized horizontal delta (-1 to 1) */
-    normalizedDeltaX: number;
-    /** Normalized vertical delta (-1 to 1) */
-    normalizedDeltaY: number;
 
     // === Direction helpers (use these instead of raw deltas!) ===
     /** True when scrolling up (works correctly for both trackpad and mouse) */
     scrollingUp: boolean;
     /** True when scrolling down */
     scrollingDown: boolean;
-    /** True when scrolling left */
-    scrollingLeft: boolean;
     /** True when scrolling right */
     scrollingRight: boolean;
 
@@ -53,14 +47,8 @@ export interface ScrollData {
     /** Whether scroll is primarily vertical */
     isVertical: boolean;
 
-    /** Ctrl key held */
-    ctrlKey: boolean;
-    /** Meta/Cmd key held */
-    metaKey: boolean;
     /** Shift key held */
     shiftKey: boolean;
-    /** Alt/Option key held */
-    altKey: boolean;
 }
 
 export interface UseScrollCaptureOptions {
@@ -88,13 +76,6 @@ export interface UseScrollCaptureOptions {
      * @default true
      */
     enabled?: boolean;
-
-    /**
-     * Sensitivity multiplier for normalized deltas.
-     * Higher = more sensitive, lower = less sensitive.
-     * @default 1
-     */
-    sensitivity?: number;
 }
 
 export interface UseScrollCaptureReturn<T extends HTMLElement = HTMLElement> {
@@ -103,11 +84,6 @@ export interface UseScrollCaptureReturn<T extends HTMLElement = HTMLElement> {
      * Can be used as ref={ref} in JSX.
      */
     ref: (node: T | null) => void;
-
-    /**
-     * Whether currently processing a scroll event (for visual feedback)
-     */
-    isCapturing: boolean;
 }
 
 /**
@@ -148,8 +124,7 @@ export interface UseScrollCaptureReturn<T extends HTMLElement = HTMLElement> {
  *         const step = data.shiftKey ? 0.1 : 1;
  *         if (data.scrollingUp) onChange(value + step);
  *         if (data.scrollingDown) onChange(value - step);
- *     },
- *     sensitivity: 0.5
+ *     }
  * });
  * ```
  */
@@ -160,12 +135,10 @@ export function useScrollCapture<T extends HTMLElement = HTMLElement>(
         onScroll,
         capture = true,
         enabled = true,
-        sensitivity = 1,
     } = options;
 
     // Use state to track the element so effect re-runs when it's attached
     const [element, setElement] = useState<T | null>(null);
-    const [isCapturing, setIsCapturing] = useState(false);
 
     // Callback ref that updates state when element is attached/detached
     const ref = useRef<T | null>(null);
@@ -179,11 +152,9 @@ export function useScrollCapture<T extends HTMLElement = HTMLElement>(
     // during render so the ref write is not a render-phase side effect.
     const onScrollRef = useRef(onScroll);
     const captureRef = useRef(capture);
-    const sensitivityRef = useRef(sensitivity);
     useEffect(() => {
         onScrollRef.current = onScroll;
         captureRef.current = capture;
-        sensitivityRef.current = sensitivity;
     });
 
     // Development warning for common mistakes
@@ -216,46 +187,32 @@ export function useScrollCapture<T extends HTMLElement = HTMLElement>(
                 e.preventDefault();
             }
 
-            setIsCapturing(true);
-
             // Detect pinch gesture (browsers report trackpad pinch as ctrl+wheel)
             const isPinch = e.ctrlKey || e.metaKey;
 
-            // Direction helpers - deltaY > 0 means "scroll down" gesture (content moves up)
-            // For zoom: "scroll up" (deltaY > 0 with natural scrolling) should zoom in
+            // Historical OpenJammer semantics are intentionally gesture-oriented:
+            // positive deltaY is `scrollingUp`. Eight value-scrubber consumers rely
+            // on this contract, so changing it would reverse their stage controls.
             const scrollingUp = e.deltaY > 0;
             const scrollingDown = e.deltaY < 0;
             const scrollingRight = e.deltaX > 0;
-            const scrollingLeft = e.deltaX < 0;
 
-            // Build normalized scroll data
             const scrollData: ScrollData = {
+                clientX: e.clientX,
+                clientY: e.clientY,
                 deltaX: e.deltaX,
                 deltaY: e.deltaY,
-                normalizedDeltaX: Math.max(-1, Math.min(1,
-                    (e.deltaX / SCROLL_NORMALIZATION_FACTOR) * sensitivityRef.current
-                )),
-                normalizedDeltaY: Math.max(-1, Math.min(1,
-                    (e.deltaY / SCROLL_NORMALIZATION_FACTOR) * sensitivityRef.current
-                )),
                 scrollingUp,
                 scrollingDown,
-                scrollingLeft,
                 scrollingRight,
                 isPinch,
                 isHorizontal: Math.abs(e.deltaX) > Math.abs(e.deltaY),
                 isVertical: Math.abs(e.deltaY) >= Math.abs(e.deltaX),
-                ctrlKey: e.ctrlKey,
-                metaKey: e.metaKey,
                 shiftKey: e.shiftKey,
-                altKey: e.altKey,
             };
 
             // Call handler if provided
             onScrollRef.current?.(scrollData);
-
-            // Reset capturing state after a brief delay
-            requestAnimationFrame(() => setIsCapturing(false));
         };
 
         // CRITICAL: Use { passive: false } to allow preventDefault()
@@ -268,7 +225,6 @@ export function useScrollCapture<T extends HTMLElement = HTMLElement>(
     }, [element, enabled]);
 
     // Return callback ref (can be used as ref={ref} in JSX)
-    return { ref: setRef, isCapturing };
+    return { ref: setRef };
 }
 
-export default useScrollCapture;

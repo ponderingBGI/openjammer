@@ -10,9 +10,6 @@ interface UIFeedbackState {
 
     // Flash a node red
     flashNode: (nodeId: string) => void;
-
-    // Clear flash for a node
-    clearFlash: (nodeId: string) => void;
 }
 
 // Track active timeouts to prevent leaks on rapid re-flashing
@@ -45,19 +42,4 @@ export const useUIFeedbackStore = create<UIFeedbackState>((set) => ({
         }, 400);
         flashTimeouts.set(nodeId, timeoutId);
     },
-
-    clearFlash: (nodeId: string) => {
-        // Cancel any pending timeout
-        const existingTimeout = flashTimeouts.get(nodeId);
-        if (existingTimeout) {
-            clearTimeout(existingTimeout);
-            flashTimeouts.delete(nodeId);
-        }
-
-        set((state) => {
-            const newFlashing = new Set(state.flashingNodes);
-            newFlashing.delete(nodeId);
-            return { flashingNodes: newFlashing };
-        });
-    }
 }));

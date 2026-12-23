@@ -1,0 +1,4 @@
+kind audio.limiter
+in  audio   stream formats=1,2
+in  ceiling value default=0.999 min=0.01 max=1
+out audio   stream formats=as:audio fail=bypass

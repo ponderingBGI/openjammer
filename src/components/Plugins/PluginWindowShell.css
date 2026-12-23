@@ -1,0 +1,89 @@
+/*
+ * The chrome around a hosted plugin's own window. One hairline strip, one
+ * identity, one control cluster — the plugin's GUI owns everything below it.
+ * In the tokenLiteralGate's scope: no literal colours.
+ */
+
+.plugin-window-shell {
+    --plugin-strip-h: 36px;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background: var(--bg-node);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+}
+
+.plugin-window-strip {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-md);
+    height: var(--plugin-strip-h);
+    padding: 0 var(--space-sm);
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-node-header);
+}
+
+.plugin-window-identity {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-xs);
+    min-width: 0;
+}
+
+.plugin-window-identity strong {
+    overflow: hidden;
+    font-size: var(--text-lg);
+    font-weight: 600;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* "on <node>" is sans prose, so it sits on the 13px floor, not the mono step. */
+.plugin-window-identity span {
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+}
+
+.plugin-window-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    flex-shrink: 0;
+}
+
+/* Unsaved state is the word in a warn StatusPill — never a dot. */
+.plugin-window-dirty {
+    margin-right: var(--space-xs);
+    font-size: var(--text-sm);
+}
+
+.plugin-window-menu {
+    position: absolute;
+    top: calc(var(--plugin-strip-h) - 2px);
+    right: var(--space-sm);
+    z-index: var(--z-popover);
+    width: 210px;
+}
+
+.plugin-window-menu-toggle {
+    padding: var(--space-xs) 10px;
+    border-top: 1px solid var(--border-subtle);
+    margin-top: 4px;
+}
+
+.plugin-window-content {
+    display: grid;
+    place-items: center;
+    height: calc(100vh - var(--plugin-strip-h));
+    padding: var(--space-lg);
+    background: var(--bg-canvas);
+}
+
+.plugin-window-nogui {
+    max-width: 44ch;
+}

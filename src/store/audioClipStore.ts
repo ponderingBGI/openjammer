@@ -105,30 +105,23 @@ interface AudioClipStore {
 
     // Clip CRUD
     addClip: (clip: Omit<AudioClip, 'id' | 'createdAt' | 'lastModifiedAt'>) => string;
-    updateClip: (clipId: string, updates: Partial<AudioClip>) => void;
     removeClip: (clipId: string, options?: { skipTrash?: boolean }) => void;
-    getClipById: (clipId: string) => AudioClip | undefined;
-    getClipsOnCanvas: () => AudioClip[];
 
     // Positioning
     setClipPosition: (clipId: string, position: Position | null) => void;
 
     // Selection
     selectClip: (clipId: string, addToSelection?: boolean) => void;
-    deselectClip: (clipId: string) => void;
     clearClipSelection: () => void;
-    isClipSelected: (clipId: string) => boolean;
 
     // Drag operations
     startDrag: (clipId: string, mousePosition: Position, clipBounds: DOMRect) => void;
     updateDrag: (mousePosition: Position) => void;
     endDrag: () => Promise<void>;
-    cancelDrag: () => void;
 
     // Drop targets
     registerDropTarget: (target: ClipDropTarget) => void;
     unregisterDropTarget: (nodeId: string) => void;
-    getDropTargetAt: (position: Position) => ClipDropTarget | null;
 
     // Crop operations
     updateCropRegion: (clipId: string, startFrame: number, endFrame: number) => void;
@@ -189,21 +182,6 @@ export const useAudioClipStore = create<AudioClipStore>((set, get) => ({
         return id;
     },
 
-    updateClip: (clipId, updates) => {
-        set((state) => {
-            const clip = state.clips.get(clipId);
-            if (!clip) return state;
-
-            const newClips = new Map(state.clips);
-            newClips.set(clipId, {
-                ...clip,
-                ...updates,
-                lastModifiedAt: Date.now(),
-            });
-            return { clips: newClips };
-        });
-    },
-
     removeClip: (clipId, options) => {
         // Get clip before removing to clean up buffer cache
         const clip = get().clips.get(clipId);
@@ -235,15 +213,6 @@ export const useAudioClipStore = create<AudioClipStore>((set, get) => ({
                 editingClipId: state.editingClipId === clipId ? null : state.editingClipId,
             };
         });
-    },
-
-    getClipById: (clipId) => {
-        return get().clips.get(clipId);
-    },
-
-    getClipsOnCanvas: () => {
-        const clips = get().clips;
-        return Array.from(clips.values()).filter((clip) => clip.position !== null);
     },
 
     // ========================================================================
@@ -281,20 +250,8 @@ export const useAudioClipStore = create<AudioClipStore>((set, get) => ({
         });
     },
 
-    deselectClip: (clipId) => {
-        set((state) => {
-            const newSelected = new Set(state.selectedClipIds);
-            newSelected.delete(clipId);
-            return { selectedClipIds: newSelected };
-        });
-    },
-
     clearClipSelection: () => {
         set({ selectedClipIds: new Set() });
-    },
-
-    isClipSelected: (clipId) => {
-        return get().selectedClipIds.has(clipId);
     },
 
     // ========================================================================
@@ -392,10 +349,6 @@ export const useAudioClipStore = create<AudioClipStore>((set, get) => ({
         set({ dragState: { ...initialDragState } });
     },
 
-    cancelDrag: () => {
-        set({ dragState: { ...initialDragState } });
-    },
-
     // ========================================================================
     // Drop Targets
     // ========================================================================
@@ -414,28 +367,6 @@ export const useAudioClipStore = create<AudioClipStore>((set, get) => ({
             newTargets.delete(nodeId);
             return { registeredDropTargets: newTargets };
         });
-    },
-
-    getDropTargetAt: (position) => {
-        const { registeredDropTargets, dragState, clips } = get();
-        const clip = dragState.draggedClipId ? clips.get(dragState.draggedClipId) : null;
-
-        for (const target of registeredDropTargets.values()) {
-            const bounds = target.getDropZoneBounds();
-            if (bounds) {
-                if (
-                    position.x >= bounds.left &&
-                    position.x <= bounds.right &&
-                    position.y >= bounds.top &&
-                    position.y <= bounds.bottom
-                ) {
-                    if (!clip || target.canAcceptClip(clip)) {
-                        return target;
-                    }
-                }
-            }
-        }
-        return null;
     },
 
     // ========================================================================

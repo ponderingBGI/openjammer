@@ -12,8 +12,7 @@
  * so display/params/canEnter can resolve from the dynamic def while audio keeps
  * flowing through the unchanged effect path.
  *
- * This module is deliberately DEPENDENCY-LIGHT — no React, no Zustand — mirroring
- * {@link commandRegistry}'s subscribe/getSnapshot style so any UI can refresh and
+ * This module is deliberately DEPENDENCY-LIGHT — no React, no Zustand — so
  * any non-React module (serialization, the agent session) can register/unregister
  * at any time.
  */
@@ -90,6 +89,9 @@ export interface HostedParamDescriptor {
     min: number;
     max: number;
     default: number;
+    module?: string;
+    flags?: number;
+    unit?: string;
 }
 
 export interface HostedPluginDescriptor {
@@ -103,6 +105,8 @@ export interface HostedPluginDescriptor {
     param_count: number;
     params?: HostedParamDescriptor[];
     latency_samples: number;
+    features?: string[];
+    has_gui?: boolean;
 }
 
 export const HOSTED_PLUGIN_DESCRIPTOR_KEY = 'hostedPluginDescriptor';
@@ -134,10 +138,10 @@ export function hostedPluginIdFor(desc: HostedPluginDescriptor): string {
 function hostedPorts(desc: HostedPluginDescriptor): PortDefinition[] {
     const ports: PortDefinition[] = [];
     if ((desc.ports?.audio_in ?? 0) > 0) {
-        ports.push({ id: 'audio-in', name: 'Audio In', type: 'audio', direction: 'input', position: { x: 0, y: 0.5 } });
+        ports.push({ id: 'audio-in', name: 'In', type: 'audio', direction: 'input', position: { x: 0, y: 0.5 } });
     }
     if ((desc.ports?.audio_out ?? 0) > 0) {
-        ports.push({ id: 'audio-out', name: 'Audio Out', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } });
+        ports.push({ id: 'audio-out', name: 'Out', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } });
     }
     return ports;
 }
@@ -165,7 +169,7 @@ export function makeHostedPluginDefinition(desc: HostedPluginDescriptor): NodeDe
             ...paramDefaults,
             [HOSTED_PLUGIN_DESCRIPTOR_KEY]: desc,
         },
-        dimensions: { width: 190, height: 120 },
+        dimensions: { width: 220, height: 120 },
         canEnter: false,
     };
 }
@@ -182,8 +186,8 @@ export function makeHostedPluginDefinition(desc: HostedPluginDescriptor): NodeDe
  * other way around.)
  */
 const EFFECT_DYNAMIC_PORTS: readonly PortDefinition[] = [
-    { id: 'audio-in', name: 'Audio In', type: 'audio', direction: 'input', position: { x: 0, y: 0.5 } },
-    { id: 'audio-out', name: 'Audio Out', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } },
+    { id: 'audio-in', name: 'In', type: 'audio', direction: 'input', position: { x: 0, y: 0.5 } },
+    { id: 'audio-out', name: 'Out', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } },
 ];
 
 /** The data fields an AI-authored DSP node carries (a subset of NodeData). */
@@ -250,13 +254,6 @@ export function makeDspNodeDefinition(desc: DspNodeDescriptor): NodeDefinition {
 /** Insertion-ordered map of open id -> dynamic NodeDefinition. */
 const plugins = new Map<string, NodeDefinition>();
 
-/** Subscribers notified whenever the dynamic plugin set changes. */
-const listeners = new Set<() => void>();
-
-function emit(): void {
-    for (const listener of listeners) listener();
-}
-
 // ============================================================================
 // Public API
 // ============================================================================
@@ -269,13 +266,12 @@ function emit(): void {
  */
 export function registerDynamicPlugin(id: string, def: NodeDefinition): () => void {
     plugins.set(id, def);
-    emit();
     return () => unregisterDynamicPlugin(id);
 }
 
 /** Remove a dynamic plugin by id. No-op if it isn't registered. */
 export function unregisterDynamicPlugin(id: string): void {
-    if (plugins.delete(id)) emit();
+    plugins.delete(id);
 }
 
 /** Look up a dynamic plugin definition by open id. */
@@ -288,21 +284,7 @@ export function hasDynamicPlugin(id: string): boolean {
     return plugins.has(id);
 }
 
-/** Snapshot of every registered dynamic plugin, in registration order. */
-export function listDynamicPlugins(): { id: string; def: NodeDefinition }[] {
-    return Array.from(plugins, ([id, def]) => ({ id, def }));
-}
-
-/** Subscribe to dynamic-registry changes. Returns an unsubscribe function. */
-export function subscribe(listener: () => void): () => void {
-    listeners.add(listener);
-    return () => {
-        listeners.delete(listener);
-    };
-}
-
 /** Test-only: drop every registered dynamic plugin. Not used by app code. */
 export function _resetDynamicRegistryForTests(): void {
     plugins.clear();
-    emit();
 }

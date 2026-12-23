@@ -1,0 +1,20 @@
+# A plucked bass line and a strummed arpeggio on two Karplus-Strong
+# strings, the old app's pluck and bass voices.
+# Render it:  oj render examples/pluck.oj --seconds 4 --out pluck.wav
+
+node beat   ctl.pulse    rate=4
+node slow   ctl.pulse    rate=1
+node arp    note.steps   s1=64 s2=67 s3=71 s4=76 s5=71 s6=67 length=6 velocity=0.7
+node bass   note.steps   s1=40 s2=40 s3=43 s4=38 length=4 velocity=1
+node high   audio.string damping=0.998 release=0.2 level=0.5
+node low    audio.string level=0.6
+node mix    audio.mix
+node out    audio.out
+
+wire beat.tick   -> arp.step
+wire slow.tick   -> bass.step
+wire arp.notes   -> high.notes
+wire bass.notes  -> low.notes
+wire high.audio  -> mix.a
+wire low.audio   -> mix.b
+wire mix.audio   -> out.audio

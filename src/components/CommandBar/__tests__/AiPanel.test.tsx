@@ -37,8 +37,13 @@ const piSessionsMock = vi.hoisted(() => ({
     loadSessionMessages: vi.fn(async () => ({ messages: [], incomplete: false })),
 }));
 
+/** The tier the panel sees: the desktop row, or the browser's (no agent). */
+const tierMock = vi.hoisted(() => ({ browser: false }));
+
 vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({ getCapabilities: () => DESKTOP_CAPABILITIES }),
+    getExecutor: () => ({
+        getCapabilities: () => (tierMock.browser ? { ...DESKTOP_CAPABILITIES, agent: 'none' } : DESKTOP_CAPABILITIES),
+    }),
 }));
 vi.mock('../../../ai', () => ({ getAgentBackend: () => ({ id: 'stub' }) }));
 vi.mock('../../../ai/piSessions', () => ({
@@ -347,7 +352,7 @@ describe('AiPanel chat', () => {
         const newSession = vi.fn();
         useAgentSessionStore.setState({ newSession });
         renderPanel();
-        fireEvent.click(screen.getByRole('button', { name: /\+ New/i }));
+        fireEvent.click(screen.getByRole('button', { name: /^New$/i }));
         expect(newSession).toHaveBeenCalledOnce();
     });
 
@@ -365,5 +370,52 @@ describe('AiPanel chat', () => {
         fireEvent.click(screen.getByRole('button', { name: /Enter YOLO/i }));
         expect(useSandboxStore.getState().mode).toBe('yolo');
         expect(screen.getByText(/YOLO Mode/i)).toBeInTheDocument();
+    });
+
+    /*
+     * HA-23 / U14 — no un-Escapable overlay, and no overlay that takes its
+     * PARENT with it. Escape declines this gate and stops there: the panel
+     * behind it must not also close, or answering "no" to a question costs the
+     * player the conversation they were in.
+     */
+    it('Escape declines the YOLO gate and does not reach the panel behind it', () => {
+        renderPanel();
+        fireEvent.click(screen.getByRole('button', { name: 'YOLO' }));
+        const confirm = screen.getByRole('alertdialog', { name: /Enter YOLO mode/i });
+
+        const reachedTheDocument = vi.fn();
+        document.addEventListener('keydown', reachedTheDocument);
+        fireEvent.keyDown(confirm, { key: 'Escape' });
+        document.removeEventListener('keydown', reachedTheDocument);
+
+        expect(screen.queryByRole('alertdialog', { name: /Enter YOLO mode/i })).toBeNull();
+        expect(useSandboxStore.getState().mode).toBe('jailed');
+        expect(reachedTheDocument).not.toHaveBeenCalled();
+    });
+});
+
+describe('AiPanel in the browser', () => {
+    afterEach(() => {
+        tierMock.browser = false;
+        cleanup();
+    });
+
+    it('says in one line what stays on this computer, and the rest on hover and focus', async () => {
+        const { getHintState, resetHints } = await import('@openjammer/oj-ui');
+        const { HINTS } = await import('../../../hints');
+        resetHints();
+        tierMock.browser = true;
+        renderPanel();
+        const note = screen.getByRole('note');
+        expect(within(note).getByText('AI requires the desktop app')).toBeTruthy();
+        // Same meaning as before: it runs here, with the player's key, and the session does not leave.
+        expect(note.textContent).toContain('Runs on this computer with your key. Your session stays here.');
+        expect(note.textContent).not.toContain('drives Pi');
+        fireEvent.pointerEnter(note, { pointerType: 'mouse' });
+        expect(getHintState().target?.explain).toBe(HINTS.aiPrivacy.explain);
+        expect(HINTS.aiPrivacy.explain).toMatch(/your own provider key/);
+        expect(HINTS.aiPrivacy.explain).toMatch(/Nothing about your session leaves your machine/);
+        // A keyboard reaches the same words on the download button.
+        expect(screen.getByRole('button', { name: 'Get the desktop app' })).toHaveAccessibleDescription(HINTS.aiPrivacy.explain!);
     });
 });

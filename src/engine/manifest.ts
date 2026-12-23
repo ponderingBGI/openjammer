@@ -9,12 +9,12 @@
  * loop lowers it to.
  *
  * ZERO DUPLICATION: manifests are DERIVED from {@link nodeDefinitions} (the
- * single source of truth) by {@link manifestFor} / {@link allManifests} — node
+ * single source of truth) by {@link manifestFor} — node
  * lists are never hand-duplicated here.
  */
 
 import type { EffectType, NodeDefinition, NodeType, UiKind } from './types';
-import { get as getNodeDefinition, nodeDefinitions } from './registry';
+import { get as getNodeDefinition } from './registry';
 import {
     AI_MANIFEST_PARAMS_KEY,
     HOSTED_PLUGIN_DESCRIPTOR_KEY,
@@ -57,6 +57,14 @@ export interface ParamDecl {
     min: number;
     max: number;
     default: number;
+    module?: string;
+    stepped?: boolean;
+    automatable?: boolean;
+    hidden?: boolean;
+    readOnly?: boolean;
+    valueText?: string;
+    /** The unit shown after its value ("s", "Hz"), from a kind's `unit=`. */
+    suffix?: string;
 }
 
 /** Declares a node's port topology (audio + control, in + out) + per-audio-port
@@ -132,11 +140,6 @@ export interface PluginManifest {
  */
 const KIND_BY_TYPE: Partial<Record<NodeType, PrimitiveKind>> = {
     // generators / instruments → Sampler (the sampled-instrument primitive)
-    piano: 'Sampler',
-    cello: 'Sampler',
-    electricCello: 'Sampler',
-    violin: 'Sampler',
-    saxophone: 'Sampler',
     strings: 'Sampler',
     keys: 'Sampler',
     winds: 'Sampler',
@@ -410,11 +413,6 @@ export function manifestFor(type: NodeType): PluginManifest {
     return manifestFromDefinition(getNodeDefinition(type));
 }
 
-/** Every node's manifest, derived from {@link nodeDefinitions}. */
-export function allManifests(): PluginManifest[] {
-    return (Object.keys(nodeDefinitions) as NodeType[]).map(manifestFor);
-}
-
 /**
  * Build the {@link PluginManifest} for an AI-authored DYNAMIC plugin (M6).
  *
@@ -448,6 +446,14 @@ export function manifestForDynamic(id: string, def: NodeDefinition): PluginManif
             min: p.min,
             max: p.max,
             default: p.default,
+            module: p.module,
+            // CLAP flags are retained losslessly in the descriptor. These
+            // conservative defaults avoid inventing widgets when a legacy
+            // cache did not carry the newer fields.
+            stepped: p.flags === undefined ? false : (p.flags & 1) !== 0,
+            automatable: p.flags === undefined ? true : (p.flags & (1 << 5)) !== 0,
+            hidden: p.flags === undefined ? false : (p.flags & (1 << 2)) !== 0,
+            readOnly: p.flags === undefined ? false : (p.flags & (1 << 3)) !== 0,
         }));
         return {
             id,

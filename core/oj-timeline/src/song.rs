@@ -1,0 +1,1236 @@
+//! The song file: what a timeline plays, kept beside the patch.
+//!
+//! A song is written in the core's own text format, the six ops a patch
+//! and a layout are written in, and the engine never runs it. `song.oj`
+//! keeps its song in `song.oj.song`:
+//!
+//! ```text
+//! node song  song  name="First light" ppq=960
+//! node bass  track name="Bass" order=0
+//! node m0    midi  name="Riff" len=3840
+//! node m0.n0 note  of="m0" at=0 len=480 key=40 vel=100
+//! node c0    clip  track="bass" source="m0" at=0 len=3840
+//! node l0    location type="loop" at=0 end=15360 name="Loop"
+//! ```
+//!
+//! Positions and lengths are in ticks, `ppq` to a beat (a quarter note,
+//! as the transport counts beats): whole numbers, which a number of the
+//! core holds exactly up to 2^24, about 17,000 beats at 960 ticks a beat.
+//! A track is played by the node of kind `timeline.track` of the patch
+//! that has the track's id; what that node is wired to is the track's
+//! instrument, so the patch keeps the routing and the song the music.
+//! A `midi` node is the notes a clip shows a window onto: a clip plays the
+//! notes of its `source` from `start` on, for `len` ticks, from `at` on the
+//! timeline. Several clips may show the same source.
+//!
+//! An `audio` node is a recorded sound, named by the hash of its bytes
+//! (`sound=blob:<hash>:<name>.wav`), with its frames, rate and channels and
+//! a picture of it (`peaks`) for a page to draw. A clip of an audio source
+//! plays the sound as it was recorded, whatever the tempo: from `start`
+//! (in frames of the sound, not ticks) at `at` on, until `len` ticks end it.
+//! The sound may be one recorded or a file brought into the song: a WAV
+//! file kept beside the patch, as any blob is. Its `gain` (1 when it does
+//! not say) scales it, and its `fade_in` and `fade_out` (ticks, from its
+//! start and up to its end) rise from and fall to silence, each on a
+//! [`Curve`] (`fade_in_curve`, `fade_out_curve`: `linear` when they do not
+//! say). A clip of notes keeps them, and plays its notes as they are.
+//!
+//! Clips of a track that overlap all play, unless one has a higher `layer`:
+//! where it lies, the clips under it are not heard. A take recorded over
+//! what a track had is put on the layer above it, and loop recording puts
+//! each pass on the layer above the last, so the newest take is the one
+//! heard and the ones under it are kept.
+//!
+//! An `automation` node is a lane: points (`at:value`, ticks and the
+//! value there) that move one value input of the patch, `target`
+//! (`node.port`), or the `gain` or `pan` of its `track`, as the playhead
+//! goes. Its `state` is `Play` (the default) or `Off`, which leaves the
+//! input alone; its `interp` is `Discrete` (the default: each point holds
+//! until the next) or `Linear` (a straight line from one point to the next,
+//! in ticks). A lane of a track's `gain` is in decibels, as the old app's
+//! were: -60 and below is silence.
+//!
+//! Nothing here belongs to the core: the kinds of a song are this
+//! plugin's, written as manifests and checked by the core's compiler as
+//! any manifest is.
+
+use oj_core::{compile, parse_kind, Const, Kinds, Node, Patch};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// The ticks a beat has when a song does not say.
+pub const PPQ: f64 = 960.0;
+
+/// The furthest tick a song may name: the largest whole number a number of
+/// the core holds exactly.
+pub const MAX_TICK: f64 = 16_777_216.0;
+
+/// The manifests of the kinds a song is made of.
+pub const SONG_KINDS: [&str; 8] = [
+    "kind song
+in ppq value default=960 min=1 max=100000
+in name value text",
+    "kind track
+in name value text
+in colour value colour default=0,0,0,0
+in order value default=0 min=-1000000 max=1000000
+in mute value default=0 min=0 max=1
+in solo value default=0 min=0 max=1
+in gain value default=1 min=0 max=4 unit=x
+in pan value default=0 min=-1 max=1",
+    "kind midi
+in name value text
+in len value default=3840 min=0 max=16777216 unit=ticks",
+    "kind audio
+in name value text
+in sound value bytes
+in frames value default=0 min=0 max=1000000000
+in rate value default=48000 min=1 max=1000000
+in channels value default=1 min=1 max=2
+in peaks value text",
+    "kind note
+in of value text
+in at value default=0 min=0 max=16777216 unit=ticks
+in len value default=240 min=0 max=16777216 unit=ticks
+in key value default=60 min=0 max=127
+in vel value default=100 min=0 max=127",
+    "kind clip
+in track value text
+in source value text
+in at value default=0 min=0 max=16777216 unit=ticks
+in len value default=3840 min=0 max=16777216 unit=ticks
+in start value default=0 min=-16777216 max=16777216 unit=ticks
+in mute value default=0 min=0 max=1
+in name value text
+in layer value default=0 min=0 max=1000000
+in gain value default=1 min=0 max=4 unit=x
+in fade_in value default=0 min=0 max=16777216 unit=ticks
+in fade_out value default=0 min=0 max=16777216 unit=ticks
+in fade_in_curve value text
+in fade_out_curve value text",
+    "kind location
+in type value text
+in at value default=0 min=0 max=16777216 unit=ticks
+in end value default=-1 min=-1 max=16777216 unit=ticks
+in name value text",
+    "kind automation
+in track value text
+in target value text
+in state value text
+in interp value text
+in points value text",
+];
+
+/// Where the song of a patch is kept: beside it, with `.song` added.
+pub fn file(patch: &Path) -> PathBuf {
+    let mut name = patch.as_os_str().to_owned();
+    name.push(".song");
+    PathBuf::from(name)
+}
+
+/// The song kinds, as the compiler takes them.
+pub fn song_kinds() -> Kinds {
+    let mut kinds = Kinds::new();
+    for text in SONG_KINDS {
+        let kind = parse_kind(text).expect("the song kinds are well formed");
+        kinds.insert(kind.id.clone(), kind);
+    }
+    kinds
+}
+
+/// The ports of the song kinds that count ticks, which are whole numbers.
+const TICKS: [(&str, &[&str]); 4] = [
+    ("midi", &["len"]),
+    ("note", &["at", "len"]),
+    ("clip", &["at", "len", "start", "fade_in", "fade_out"]),
+    ("location", &["at", "end"]),
+];
+
+/// What is wrong with a song, if anything: a kind that is not a song's,
+/// a value out of its range, a tick that is not a whole number, a fade's
+/// curve that is none of [`Curve`]'s, a lane whose target, state, way
+/// between points or points cannot be read, a wire (nothing in a song is wired),
+/// or more than one `song` node.
+pub fn check(song: &Patch) -> Result<(), Vec<String>> {
+    check_part(song, &[])
+}
+
+/// [`check`] of a part of a song: `part` holds some of its nodes, and
+/// `heads` are the ids of the nodes of kind `song` the rest of it holds.
+/// Nothing in a sound song is wired, so a node of it is wrong or not by
+/// itself, but for there being one `song` node: a song that was sound is
+/// sound after a change when the nodes the change touched are, checked
+/// here with the heads of the rest.
+pub fn check_part(part: &Patch, heads: &[&str]) -> Result<(), Vec<String>> {
+    let song = part;
+    let mut problems: Vec<String> = song
+        .wires
+        .iter()
+        .map(|w| format!("wire {} -> {}: nothing in a song is wired", w.from, w.to))
+        .collect();
+    let mut heads: Vec<&str> = heads.to_vec();
+    heads.extend(
+        (song.nodes.iter())
+            .filter(|n| n.kind == "song")
+            .map(|n| n.id.as_str()),
+    );
+    if heads.len() > 1 {
+        problems.push(format!(
+            "a song has one node of kind song, and this one has {} ({})",
+            heads.len(),
+            heads.join(", ")
+        ));
+    }
+    for node in song.nodes.iter().filter(|n| n.kind == "clip") {
+        for port in ["fade_in_curve", "fade_out_curve"] {
+            let set = node.sets.iter().rev().find(|(name, _)| name == port);
+            if let Some((_, Const::Text(name))) = set {
+                if Curve::parse(name).is_none() {
+                    problems.push(format!(
+                        "{}.{port} is \"{name}\": a fade's curve is one of {}",
+                        node.id,
+                        Curve::NAMES.join(", ")
+                    ));
+                }
+            }
+        }
+    }
+    for node in song.nodes.iter().filter(|n| n.kind == "automation") {
+        problems.extend(lane_problems(node));
+    }
+    for node in &song.nodes {
+        let Some((_, ports)) = TICKS.iter().find(|(kind, _)| *kind == node.kind) else {
+            continue;
+        };
+        for port in *ports {
+            let set = node.sets.iter().rev().find(|(name, _)| name == port);
+            let fraction = set.and_then(|(_, value)| value.number().filter(|v| v.fract() != 0.0));
+            if let Some(v) = fraction {
+                problems.push(format!(
+                    "{}.{port} is {v}: ticks are whole numbers",
+                    node.id
+                ));
+            }
+        }
+    }
+    if let Err(errors) = compile(song, &song_kinds()) {
+        problems.extend(errors.iter().map(|e| {
+            let text = e.to_string();
+            match text.contains("unknown kind") {
+                true => format!(
+                    "{text} (a song holds song, track, midi, audio, note, clip, location and automation)"
+                ),
+                false => text,
+            }
+        }));
+    }
+    match problems.is_empty() {
+        true => Ok(()),
+        false => Err(problems),
+    }
+}
+
+/// Read a song's text and check it. Problems start with `name`.
+pub fn read(name: &str, text: &str) -> Result<Patch, Vec<String>> {
+    let song = Patch::parse(text).map_err(|errors| {
+        let named = errors.iter().map(|e| format!("{name}: {e}"));
+        named.collect::<Vec<_>>()
+    })?;
+    check(&song).map_err(|problems| {
+        let named = problems.iter().map(|p| format!("{name}: {p}"));
+        named.collect::<Vec<_>>()
+    })?;
+    Ok(song)
+}
+
+/// One note as a track plays it, in beats from the start of the song.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Note {
+    /// Where it starts.
+    pub on: f64,
+    /// Where it ends, after `on`.
+    pub off: f64,
+    /// The MIDI key.
+    pub key: u8,
+    /// How hard, from just above 0 to 1.
+    pub velocity: f32,
+}
+
+/// The shape of a clip's fade, by the names the old timeline gave them.
+///
+/// A fade in rises from silence at the clip's start to the clip's gain at
+/// its end; a fade out is the same curve played backwards, so that the last
+/// frame of a fade out is as loud as the first of a fade in of its length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Curve {
+    /// Straight: the gain rises as the fade goes. The default.
+    #[default]
+    Linear,
+    /// A quarter of a sine: the power stays even when two clips cross.
+    ConstantPower,
+    /// Rises fast, then slows down: `1 - (1 - x)²`.
+    Fast,
+    /// Rises slowly, then fast: `x²`.
+    Slow,
+    /// An S, slow at both ends: half a cosine.
+    Symmetric,
+}
+
+impl Curve {
+    /// The names a song gives the curves, as `fade_in_curve` and
+    /// `fade_out_curve` take them.
+    pub const NAMES: [&'static str; 5] = ["linear", "constantPower", "fast", "slow", "symmetric"];
+
+    /// The curve a name gives, or nothing when it names none. No name is
+    /// a straight fade.
+    pub fn parse(name: &str) -> Option<Curve> {
+        match name {
+            "" | "linear" => Some(Curve::Linear),
+            "constantPower" => Some(Curve::ConstantPower),
+            "fast" => Some(Curve::Fast),
+            "slow" => Some(Curve::Slow),
+            "symmetric" => Some(Curve::Symmetric),
+            _ => None,
+        }
+    }
+
+    /// The gain of a fade in when `x` of it has gone, from 0 (its start,
+    /// silent) to 1 (its end, the clip's own gain).
+    pub fn gain(self, x: f32) -> f32 {
+        let x = x.clamp(0.0, 1.0);
+        match self {
+            Curve::Linear => x,
+            Curve::ConstantPower => libm::sinf(x * std::f32::consts::FRAC_PI_2),
+            Curve::Fast => 1.0 - (1.0 - x) * (1.0 - x),
+            Curve::Slow => x * x,
+            Curve::Symmetric => 0.5 - 0.5 * libm::cosf(x * std::f32::consts::PI),
+        }
+    }
+}
+
+/// What a lane moves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// The gain of its track, which its `timeline.track` node gives on its
+    /// `gain` output. The lane's values are decibels.
+    Gain,
+    /// The pan of its track, from -1 (left) to 1 (right): its node's `pan`.
+    Pan,
+    /// A value input of the patch, written `node.port` as an op names it.
+    Input(String),
+}
+
+impl Target {
+    /// The target a lane's `target` names: `gain`, `pan` or `node.port`.
+    /// Nothing for an empty text, which moves nothing, and an error for a
+    /// text that is none of those.
+    pub fn parse(text: &str) -> Result<Option<Target>, String> {
+        match text {
+            "" => Ok(None),
+            "gain" => Ok(Some(Target::Gain)),
+            "pan" => Ok(Some(Target::Pan)),
+            _ => {
+                // Node ids may hold dots, port names may not.
+                let fine = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+                match text.rsplit_once('.') {
+                    Some((node, port))
+                        if !node.is_empty()
+                            && !port.is_empty()
+                            && node.chars().all(fine)
+                            && port.chars().all(|c| c != '.' && fine(c)) =>
+                    {
+                        Ok(Some(Target::Input(text.to_string())))
+                    }
+                    _ => Err(format!(
+                        "\"{text}\" is no target: a lane moves `gain` or `pan` of its track, or a value input `node.port`"
+                    )),
+                }
+            }
+        }
+    }
+}
+
+/// The lowest gain a lane of a track's gain gives, in decibels: at or
+/// below it the track is silent, as in the old app.
+pub const LANE_FLOOR_DB: f64 = -60.0;
+
+/// One lane of automation, as the timeline plays it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lane {
+    /// The id of its `automation` node.
+    pub id: String,
+    /// The track it belongs to: its gain and pan, and the transport its
+    /// node follows.
+    pub track: String,
+    /// What it moves.
+    pub target: Target,
+    /// Whether it plays (`Play`); a lane that is `Off` leaves its target
+    /// alone.
+    pub playing: bool,
+    /// Whether it goes in a straight line from one point to the next
+    /// (`Linear`) rather than holding each until the next (`Discrete`).
+    pub linear: bool,
+    /// Its points, in beats and the value there, in the order of their
+    /// beats; points on the same beat in the order the song wrote them.
+    pub points: Vec<(f64, f32)>,
+}
+
+impl Lane {
+    /// The lane's own value at `beat`, as its points say: before the first
+    /// point the first one's, after the last the last one's. On a point's
+    /// beat it has that point's value (the last one's, where several share
+    /// it), and so a step of a `Discrete` lane falls on its beat. Nothing
+    /// for a lane of no points.
+    pub fn at(&self, beat: f64) -> Option<f32> {
+        let points = &self.points;
+        let first = points.first()?;
+        let k = points.partition_point(|(at, _)| *at <= beat);
+        if k == 0 {
+            return Some(first.1);
+        }
+        let (a, va) = points[k - 1];
+        let Some(&(b, vb)) = points.get(k) else {
+            return Some(va);
+        };
+        if !self.linear || b <= a {
+            return Some(va);
+        }
+        let x = (beat - a) / (b - a);
+        Some((va as f64 + (vb as f64 - va as f64) * x) as f32)
+    }
+
+    /// What the lane gives its target at `beat`: a gain from its decibels
+    /// (0 at [`LANE_FLOOR_DB`] and below, 4 at most), a pan from -1 to 1,
+    /// and an input's value as it is (the input clamps it to its range).
+    pub fn value(&self, beat: f64) -> Option<f32> {
+        let v = self.at(beat)?;
+        Some(match self.target {
+            Target::Gain => gain_of_db(v as f64),
+            Target::Pan => v.clamp(-1.0, 1.0),
+            Target::Input(_) => v,
+        })
+    }
+}
+
+/// A gain from decibels, as the old app's mixer and lanes read them.
+pub fn gain_of_db(db: f64) -> f32 {
+    if db <= LANE_FLOOR_DB {
+        return 0.0;
+    }
+    (libm::pow(10.0, db / 20.0) as f32).clamp(0.0, 4.0)
+}
+
+/// A lane's points as `points` writes them: `at:value` words, the tick
+/// first. An error says which word cannot be read.
+pub fn parse_points(text: &str) -> Result<Vec<(f64, f32)>, String> {
+    let mut points = Vec::new();
+    for word in text.split_whitespace() {
+        let read = word.split_once(':').and_then(|(at, value)| {
+            let at: f64 = at.parse().ok()?;
+            let value: f32 = value.parse().ok()?;
+            (at.is_finite() && value.is_finite()).then_some((at, value))
+        });
+        match read {
+            Some((at, _)) if at.fract() != 0.0 || !(0.0..=MAX_TICK).contains(&at) => {
+                return Err(format!(
+                    "the point \"{word}\" is at no whole tick from 0 to {MAX_TICK}"
+                ))
+            }
+            // A tick of -0 is the tick 0: it sorts with the others on 0, in
+            // the order they are written.
+            Some((at, value)) => points.push((at + 0.0, value)),
+            None => {
+                return Err(format!(
+                    "\"{word}\" is no point: a point is `tick:value`, such as 960:0.5"
+                ))
+            }
+        }
+    }
+    crate::sort_by(&mut points, |a, b| a.0.total_cmp(&b.0));
+    Ok(points)
+}
+
+/// What is wrong with the `automation` node `node`, if anything.
+fn lane_problems(node: &Node) -> Vec<String> {
+    let mut problems = Vec::new();
+    let id = &node.id;
+    if let Err(why) = Target::parse(text(node, "target")) {
+        problems.push(format!("{id}.target: {why}"));
+    }
+    let state = text(node, "state");
+    if !["", "Play", "Off"].contains(&state) {
+        problems.push(format!(
+            "{id}.state is \"{state}\": a lane is \"Play\" or \"Off\""
+        ));
+    }
+    let interp = text(node, "interp");
+    if !["", "Discrete", "Linear"].contains(&interp) {
+        problems.push(format!(
+            "{id}.interp is \"{interp}\": a lane is \"Discrete\" or \"Linear\""
+        ));
+    }
+    if let Err(why) = parse_points(text(node, "points")) {
+        problems.push(format!("{id}.points: {why}"));
+    }
+    problems
+}
+
+/// A stretch of a recorded sound as a track plays it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Audio {
+    /// Where it is heard from, in beats.
+    pub on: f64,
+    /// Where it stops being heard, after `on`.
+    pub off: f64,
+    /// Where its clip begins, in beats: the sound's frame `start` is heard
+    /// there, and the sound plays on at its own rate from it.
+    pub origin: f64,
+    /// The frame of the sound heard at `origin`.
+    pub start: f64,
+    /// Where its clip ends, in beats: where its fade out ends.
+    pub end: f64,
+    /// The clip's gain: 1 plays the sound as it is.
+    pub gain: f32,
+    /// How long the clip's fade in lasts from `origin`, in beats (0 for
+    /// none), and its curve.
+    pub fade_in: (f64, Curve),
+    /// How long the clip's fade out lasts up to `end`, in beats (0 for
+    /// none), and its curve.
+    pub fade_out: (f64, Curve),
+    /// The hash of the sound's bytes.
+    pub sound: [u8; 32],
+    /// Which clip it is a stretch of: the same for every stretch of one
+    /// clip and for that clip in the next song made of an edit, different
+    /// for two clips (see [`clip_key`]).
+    pub clip: u64,
+}
+
+/// A clip's key: FNV-1a of its node's id, the same on every machine and in
+/// every song the clip is in.
+pub fn clip_key(id: &str) -> u64 {
+    id.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// What one track plays.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Track {
+    /// Whether it is heard: not muted, and soloed when any track is.
+    pub audible: bool,
+    /// Its level in the mix, from 0 to 4 (1 is as it is): what its
+    /// `timeline.track` node gives on its `gain` output.
+    pub gain: f32,
+    /// Where it sits in stereo, from -1 (left) to 1 (right): its node's
+    /// `pan` output.
+    pub pan: f32,
+    /// Its notes in the order they start, by key where two start together.
+    /// Empty when it is not heard.
+    pub notes: Vec<Note>,
+    /// The stretches of sound it plays, in the order they start. Empty
+    /// when it is not heard.
+    pub audio: Vec<Audio>,
+}
+
+/// A song as the timeline plays it: each track's notes in beats, worked
+/// out from its clips and their sources. The song of no song file is the
+/// one of an empty file, so that [`Song::update`] can start from it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Song {
+    /// The ticks of a beat.
+    pub ppq: f64,
+    /// The tracks, by id.
+    pub tracks: BTreeMap<String, Track>,
+    /// The lanes of automation, in the order of their ids. A lane whose
+    /// target is empty is left out.
+    pub lanes: Vec<Lane>,
+}
+
+fn number(node: &Node, port: &str, default: f64) -> f64 {
+    let set = node.sets.iter().rev().find(|(name, _)| name == port);
+    match set.and_then(|(_, value)| value.number()) {
+        Some(value) => value as f64,
+        None => default,
+    }
+}
+
+fn text<'a>(node: &'a Node, port: &str) -> &'a str {
+    let set = node.sets.iter().rev().find(|(name, _)| name == port);
+    match set {
+        Some((_, Const::Text(text))) => text,
+        _ => "",
+    }
+}
+
+fn blob(node: &Node, port: &str) -> Option<[u8; 32]> {
+    let set = node.sets.iter().rev().find(|(name, _)| name == port);
+    match set {
+        Some((_, Const::Blob { hash, .. })) => Some(*hash),
+        _ => None,
+    }
+}
+
+/// What is left of `from..to` once each of `over` is taken out of it.
+fn uncovered(from: f64, to: f64, over: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut left = vec![(from, to)];
+    for (a, b) in over {
+        left = left
+            .into_iter()
+            .flat_map(|(x, y)| {
+                let before = (x, y.min(*a));
+                let after = (x.max(*b), y);
+                [before, after]
+            })
+            .filter(|(x, y)| y > x)
+            .collect();
+    }
+    left
+}
+
+impl Default for Song {
+    fn default() -> Song {
+        Song {
+            ppq: PPQ,
+            tracks: BTreeMap::new(),
+            lanes: Vec::new(),
+        }
+    }
+}
+
+impl Song {
+    /// The sounds the song's tracks play, by the hash of their bytes.
+    pub fn sounds(&self) -> std::collections::BTreeSet<[u8; 32]> {
+        // One by one, not `collect`: collecting sorts a copy first, and that
+        // sort alone is 30 KB of the page's engine.
+        let mut sounds = std::collections::BTreeSet::new();
+        for audio in self.tracks.values().flat_map(|t| t.audio.iter()) {
+            sounds.insert(audio.sound);
+        }
+        sounds
+    }
+
+    /// The song a checked song file holds, as tracks of notes.
+    ///
+    /// A clip plays the notes of its source that sound inside its window,
+    /// from `start` for `len` ticks: a note that began before the window is
+    /// played from the clip's start, and one that runs past its end is cut
+    /// there, as the old timeline did. A clip of an audio source plays its
+    /// sound where no clip of a higher layer lies, with its gain and fades,
+    /// which run over the whole clip whatever covers part of it. A muted clip, a clip of
+    /// no length and a clip whose source is missing play nothing.
+    pub fn from_patch(song: &Patch) -> Song {
+        Song::build(song, None)
+    }
+
+    /// The song after a change of `song`, a checked song file, from this
+    /// one, which it played before: `before` are the nodes the change
+    /// touched as they were (those that were there), `after` as they are
+    /// now. Only the tracks whose clips, sources or notes it touched are
+    /// worked out again, so an edit of a large song costs in proportion to
+    /// what it touched and to looking through the song once: the same song
+    /// as [`Song::from_patch`] makes of it.
+    pub fn update(&mut self, song: &Patch, before: &[Node], after: &[Node]) {
+        let touched = || before.iter().chain(after);
+        let solo = |n: &Node| n.kind == "track" && number(n, "solo", 0.0) >= 0.5;
+        // The beat's ticks, or which tracks are heard, change them all.
+        let solos = |nodes: &[Node]| nodes.iter().filter(|n| solo(n)).count();
+        if touched().any(|n| n.kind == "song") || solos(before) != solos(after) {
+            *self = Song::from_patch(song);
+            return;
+        }
+        let mut tracks: BTreeSet<&str> = BTreeSet::new();
+        let mut sources: BTreeSet<&str> = BTreeSet::new();
+        for node in touched() {
+            let (set, id) = match node.kind.as_str() {
+                "track" => (&mut tracks, node.id.as_str()),
+                "clip" => (&mut tracks, text(node, "track")),
+                "midi" | "audio" => (&mut sources, node.id.as_str()),
+                "note" => (&mut sources, text(node, "of")),
+                _ => continue,
+            };
+            set.insert(id);
+        }
+        // The tracks that show a source touched, through a clip.
+        if !sources.is_empty() {
+            for clip in song.nodes.iter().filter(|n| n.kind == "clip") {
+                if sources.contains(text(clip, "source")) {
+                    tracks.insert(text(clip, "track"));
+                }
+            }
+        }
+        let made = Song::build(song, Some(&tracks));
+        for id in &tracks {
+            self.tracks.remove(*id);
+        }
+        self.tracks.extend(made.tracks);
+        self.lanes = made.lanes;
+    }
+
+    /// The song `song` holds, with only the tracks `only` when given.
+    fn build(song: &Patch, only: Option<&BTreeSet<&str>>) -> Song {
+        let head = song.nodes.iter().find(|n| n.kind == "song");
+        let ppq = head.map_or(PPQ, |n| number(n, "ppq", PPQ)).max(1.0);
+        let any_solo = song
+            .nodes
+            .iter()
+            .any(|n| n.kind == "track" && number(n, "solo", 0.0) >= 0.5);
+        let built = |track: &str| only.is_none_or(|only| only.contains(track));
+        // The notes of the sources a clip of a track built shows.
+        let mut shown: BTreeSet<&str> = BTreeSet::new();
+        if only.is_some() {
+            for clip in song.nodes.iter().filter(|n| n.kind == "clip") {
+                if built(text(clip, "track")) {
+                    shown.insert(text(clip, "source"));
+                }
+            }
+        }
+        let mut notes_of: BTreeMap<&str, Vec<&Node>> = BTreeMap::new();
+        for node in song.nodes.iter().filter(|n| n.kind == "note") {
+            let of = text(node, "of");
+            if only.is_none() || shown.contains(of) {
+                notes_of.entry(of).or_default().push(node);
+            }
+        }
+        // Maps filled one by one, not collected: collecting sorts a copy
+        // first, and each such sort is kilobytes of the page's engine.
+        let mut sources: BTreeMap<&str, &Node> = BTreeMap::new();
+        let mut tracks: BTreeMap<String, Track> = BTreeMap::new();
+        for n in &song.nodes {
+            if n.kind == "midi" || (n.kind == "audio" && blob(n, "sound").is_some()) {
+                sources.insert(n.id.as_str(), n);
+            }
+        }
+        for n in song
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "track" && built(&n.id))
+        {
+            let muted = number(n, "mute", 0.0) >= 0.5;
+            let solo = number(n, "solo", 0.0) >= 0.5;
+            let audible = !muted && (!any_solo || solo);
+            let track = Track {
+                audible,
+                gain: number(n, "gain", 1.0).clamp(0.0, 4.0) as f32,
+                pan: number(n, "pan", 0.0).clamp(-1.0, 1.0) as f32,
+                notes: Vec::new(),
+                audio: Vec::new(),
+            };
+            tracks.insert(n.id.clone(), track);
+        }
+        // The clips each track plays, with where they lie and their layer.
+        let clips: Vec<&Node> = song
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "clip")
+            .filter(|clip| {
+                tracks.get(text(clip, "track")).is_some_and(|t| t.audible)
+                    && number(clip, "mute", 0.0) < 0.5
+                    && number(clip, "len", 3840.0) > 0.0
+                    && sources.contains_key(text(clip, "source"))
+            })
+            .collect();
+        let layer = |clip: &Node| number(clip, "layer", 0.0);
+        for clip in &clips {
+            let Some(track) = tracks.get_mut(text(clip, "track")) else {
+                continue;
+            };
+            let source = text(clip, "source");
+            let len = number(clip, "len", 3840.0);
+            let at = number(clip, "at", 0.0);
+            let start = number(clip, "start", 0.0);
+            let window_end = start + len;
+            // Where clips of a higher layer on the same track lie: this one
+            // is not heard there.
+            let over: Vec<(f64, f64)> = clips
+                .iter()
+                .filter(|other| {
+                    text(other, "track") == text(clip, "track") && layer(other) > layer(clip)
+                })
+                .map(|other| {
+                    let from = number(other, "at", 0.0);
+                    (from, from + number(other, "len", 3840.0))
+                })
+                .collect();
+            if let Some(sound) = sources.get(source).and_then(|n| blob(n, "sound")) {
+                // A fade lasts at most as long as its clip.
+                let fade = |port: &str, curve: &str| {
+                    let ticks = number(clip, port, 0.0).clamp(0.0, len);
+                    let curve = Curve::parse(text(clip, curve)).unwrap_or_default();
+                    (ticks / ppq, curve)
+                };
+                for (on, off) in uncovered(at, at + len, &over) {
+                    track.audio.push(Audio {
+                        on: on / ppq,
+                        off: off / ppq,
+                        origin: at / ppq,
+                        start: start.max(0.0),
+                        end: (at + len) / ppq,
+                        gain: number(clip, "gain", 1.0).clamp(0.0, 4.0) as f32,
+                        fade_in: fade("fade_in", "fade_in_curve"),
+                        fade_out: fade("fade_out", "fade_out_curve"),
+                        sound,
+                        clip: clip_key(&clip.id),
+                    });
+                }
+                continue;
+            }
+            for note in notes_of.get(source).into_iter().flatten() {
+                let tick = number(note, "at", 0.0);
+                let end = tick + number(note, "len", 240.0).max(1.0);
+                if end <= start || tick >= window_end {
+                    continue;
+                }
+                let on = at + (tick - start).max(0.0);
+                let mut off = at + len.min(end - start);
+                if over.iter().any(|(from, to)| on >= *from && on < *to) {
+                    continue;
+                }
+                // A note that runs under a higher layer stops where it begins.
+                for (from, _) in &over {
+                    if *from > on && *from < off {
+                        off = *from;
+                    }
+                }
+                if off <= on {
+                    continue;
+                }
+                let vel = number(note, "vel", 100.0).round().clamp(1.0, 127.0);
+                track.notes.push(Note {
+                    on: on / ppq,
+                    off: off / ppq,
+                    key: number(note, "key", 60.0).round().clamp(0.0, 127.0) as u8,
+                    velocity: (vel / 127.0) as f32,
+                });
+            }
+        }
+        let mut lanes: Vec<Lane> = song
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "automation")
+            .filter_map(|n| {
+                let target = Target::parse(text(n, "target")).ok()??;
+                Some(Lane {
+                    id: n.id.clone(),
+                    track: text(n, "track").to_string(),
+                    target,
+                    playing: text(n, "state") != "Off",
+                    linear: text(n, "interp") == "Linear",
+                    points: (parse_points(text(n, "points")).unwrap_or_default())
+                        .into_iter()
+                        .map(|(at, value)| (at / ppq, value))
+                        .collect(),
+                })
+            })
+            .collect();
+        crate::sort_by(&mut lanes, |a, b| a.id.cmp(&b.id));
+        for track in tracks.values_mut() {
+            crate::sort_by(&mut track.notes, |a, b| {
+                a.on.total_cmp(&b.on).then(a.key.cmp(&b.key))
+            });
+            crate::sort_by(&mut track.audio, |a, b| a.on.total_cmp(&b.on));
+        }
+        Song { ppq, tracks, lanes }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_song_is_checked_against_the_song_kinds() {
+        let good = "node song song ppq=960 name=\"Demo\"\nnode bass track name=\"Bass\" colour=1,0.5,0\nnode m0 midi len=3840\nnode m0.n0 note of=\"m0\" at=0 len=480 key=40\nnode c0 clip track=\"bass\" source=\"m0\" at=3840\nnode l0 location type=\"loop\" at=0 end=7680";
+        assert_eq!(read("s", good).unwrap().nodes.len(), 6);
+        for (bad, why) in [
+            ("node osc audio.saw", "unknown kind"),
+            ("node n note key=200", "key"),
+            ("node n note at=-5", "at"),
+            ("node t track depth=1", "depth"),
+            ("node a song\nnode b song", "one node of kind song"),
+            (
+                "node a track\nnode b track\nwire a.mute -> b.mute",
+                "nothing in a song is wired",
+            ),
+        ] {
+            let problems = read("s", bad).unwrap_err().join("\n");
+            assert!(problems.contains(why), "{bad}: {problems}");
+            assert!(problems.starts_with("s: "), "{problems}");
+        }
+    }
+
+    #[test]
+    fn ticks_are_whole_numbers() {
+        let base = "node m midi len=3840\nnode a note of=\"m\" at=0 len=960\nnode c clip start=-960\nnode l location end=-1";
+        assert!(check(&Patch::parse(base).unwrap()).is_ok());
+        let half = Patch::parse(&format!("{base}\nset a.at 0.5")).unwrap();
+        let problems = check(&half).unwrap_err();
+        assert_eq!(problems, ["a.at is 0.5: ticks are whole numbers"]);
+        let half = Patch::parse(&format!("{base}\nset l.end 1.25")).unwrap();
+        assert!(check(&half).is_err());
+    }
+
+    #[test]
+    fn the_file_lies_beside_the_patch() {
+        assert_eq!(
+            file(Path::new("/x/set.oj")),
+            PathBuf::from("/x/set.oj.song")
+        );
+    }
+
+    fn song(text: &str) -> Song {
+        Song::from_patch(&read("s", text).unwrap())
+    }
+
+    #[test]
+    fn a_clip_plays_the_notes_in_its_window_in_beats() {
+        // A source of four notes, a beat apart; the clip shows beats 1 to 3
+        // of it from bar 2 (beat 4) on.
+        let s = song(
+            "node t track
+node m midi len=3840
+node a note of=\"m\" at=0 len=960 key=60
+node b note of=\"m\" at=960 len=960 key=62 vel=127
+node c note of=\"m\" at=1920 len=1440 key=64
+node d note of=\"m\" at=2880 len=960 key=65
+node k clip track=\"t\" source=\"m\" at=3840 start=960 len=1920",
+        );
+        let notes = &s.tracks["t"].notes;
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert_eq!((notes[0].on, notes[0].off, notes[0].key), (4.0, 5.0, 62));
+        assert_eq!(notes[0].velocity, 1.0);
+        // The third note runs past the window, and is cut at its end.
+        assert_eq!((notes[1].on, notes[1].off, notes[1].key), (5.0, 6.0, 64));
+        assert!((notes[1].velocity - 100.0 / 127.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_note_begun_before_the_window_starts_with_the_clip() {
+        let s = song(
+            "node t track
+node m midi
+node a note of=\"m\" at=0 len=1920 key=60
+node k clip track=\"t\" source=\"m\" at=0 start=960 len=3840",
+        );
+        assert_eq!(s.tracks["t"].notes[0].on, 0.0);
+        assert_eq!(s.tracks["t"].notes[0].off, 1.0);
+    }
+
+    #[test]
+    fn muted_soloed_and_missing_play_nothing() {
+        let base = "node m midi
+node a note of=\"m\" at=0 len=960
+node t1 track
+node t2 track
+node c1 clip track=\"t1\" source=\"m\"
+node c2 clip track=\"t2\" source=\"m\"
+node c3 clip track=\"t2\" source=\"gone\" at=7680
+node c4 clip track=\"t1\" source=\"m\" at=3840 mute=1
+node c5 clip track=\"nobody\" source=\"m\"";
+        let s = song(base);
+        assert_eq!(s.tracks["t1"].notes.len(), 1);
+        assert_eq!(s.tracks["t2"].notes.len(), 1);
+        assert_eq!(s.tracks.len(), 2);
+        let s = song(&format!("{base}\nset t2.solo 1"));
+        assert!(!s.tracks["t1"].audible && s.tracks["t1"].notes.is_empty());
+        assert_eq!(s.tracks["t2"].notes.len(), 1);
+        let s = song(&format!("{base}\nset t1.mute 1"));
+        assert!(s.tracks["t1"].notes.is_empty());
+    }
+
+    #[test]
+    fn a_track_keeps_its_place_in_the_mix() {
+        let s = song("node t track gain=0.5 pan=-0.25\nnode u track");
+        assert_eq!((s.tracks["t"].gain, s.tracks["t"].pan), (0.5, -0.25));
+        assert_eq!((s.tracks["u"].gain, s.tracks["u"].pan), (1.0, 0.0));
+        for bad in [
+            "node t track gain=5",
+            "node t track gain=-1",
+            "node t track pan=2",
+        ] {
+            assert!(read("s", bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_higher_layer_is_heard_where_it_lies() {
+        // Two takes over beats 0 to 4, the second on the layer above, and a
+        // first clip that runs on past them.
+        let s = song(
+            "node t track
+node m midi
+node a note of=\"m\" at=0 len=960 key=60
+node b note of=\"m\" at=1920 len=3840 key=61
+node w midi
+node x note of=\"w\" at=960 len=960 key=70
+node c0 clip track=\"t\" source=\"m\" at=0 len=7680
+node c1 clip track=\"t\" source=\"w\" at=1920 len=1920 layer=1
+node o clip track=\"u\" source=\"w\" at=1920 len=1920 layer=1
+node u track",
+        );
+        let notes: Vec<(f64, f64, u8)> = s.tracks["t"]
+            .notes
+            .iter()
+            .map(|n| (n.on, n.off, n.key))
+            .collect();
+        // Key 61 starts under the higher layer: not heard. Key 60 is before
+        // it. The take's note sounds; a clip on another track does not cover.
+        assert_eq!(notes, [(0.0, 1.0, 60), (3.0, 4.0, 70)]);
+        // A note that runs into a higher layer stops where it begins.
+        let s = song(
+            "node t track
+node m midi
+node a note of=\"m\" at=0 len=3840 key=60
+node w midi
+node c0 clip track=\"t\" source=\"m\" at=0 len=7680
+node c1 clip track=\"t\" source=\"w\" at=1920 len=1920 layer=2",
+        );
+        assert_eq!(s.tracks["t"].notes[0].off, 2.0);
+        // A muted take does not cover what is under it.
+        let s = song(
+            "node t track
+node m midi
+node a note of=\"m\" at=1920 len=960 key=60
+node w midi
+node c0 clip track=\"t\" source=\"m\" at=0 len=7680
+node c1 clip track=\"t\" source=\"w\" at=1920 len=1920 layer=1 mute=1",
+        );
+        assert_eq!(s.tracks["t"].notes.len(), 1);
+    }
+
+    #[test]
+    fn an_audio_clip_plays_its_sound_where_no_higher_layer_lies() {
+        let hash = "ab".repeat(32);
+        let s = song(&format!(
+            "node t track
+node a audio name=\"Take 1\" sound=blob:{hash}:rec.wav frames=96000 rate=48000 channels=1
+node m midi
+node c0 clip track=\"t\" source=\"a\" at=960 len=3840 start=480
+node c1 clip track=\"t\" source=\"m\" at=1920 len=960 layer=1
+node c2 clip track=\"t\" source=\"a\" at=7680 len=960 mute=1"
+        ));
+        let audio = &s.tracks["t"].audio;
+        let pieces: Vec<(f64, f64, f64, f64)> = audio
+            .iter()
+            .map(|a| (a.on, a.off, a.origin, a.start))
+            .collect();
+        assert_eq!(pieces, [(1.0, 2.0, 1.0, 480.0), (3.0, 5.0, 1.0, 480.0)]);
+        assert_eq!(audio[0].sound, [0xab; 32]);
+        assert_eq!(s.sounds().len(), 1);
+        assert!(s.tracks["t"].notes.is_empty());
+        // An audio node without a sound is no source.
+        let s = song("node t track\nnode a audio\nnode c clip track=\"t\" source=\"a\"");
+        assert!(s.tracks["t"].audio.is_empty());
+    }
+
+    #[test]
+    fn an_audio_clip_carries_its_gain_and_fades_in_beats() {
+        let hash = "cd".repeat(32);
+        let s = song(&format!(
+            "node t track
+node a audio sound=blob:{hash}:f.wav frames=48000
+node w midi
+node c0 clip track=\"t\" source=\"a\" at=960 len=3840 gain=0.5 fade_in=480 fade_out=9000 fade_out_curve=\"constantPower\"
+node c1 clip track=\"t\" source=\"w\" at=1920 len=960 layer=1"
+        ));
+        let audio = &s.tracks["t"].audio;
+        // Two pieces around the layer above, each with the whole clip's
+        // fades and gain; a fade longer than its clip lasts as long as it.
+        assert_eq!(audio.len(), 2);
+        for piece in audio {
+            assert_eq!((piece.origin, piece.end, piece.gain), (1.0, 5.0, 0.5));
+            assert_eq!(piece.fade_in, (0.5, Curve::Linear));
+            assert_eq!(piece.fade_out, (4.0, Curve::ConstantPower));
+            // Both pieces are of one clip, by its id.
+            assert_eq!(piece.clip, clip_key("c0"));
+        }
+        assert_ne!(clip_key("c0"), clip_key("c1"));
+        // No gain is 1, and no fade is none.
+        let s = song(&format!(
+            "node t track\nnode a audio sound=blob:{hash}:f.wav\nnode c clip track=\"t\" source=\"a\""
+        ));
+        let piece = s.tracks["t"].audio[0];
+        assert_eq!(piece.gain, 1.0);
+        assert_eq!((piece.fade_in.0, piece.fade_out.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_fade_has_a_curve_the_song_names() {
+        let base = "node t track\nnode c clip track=\"t\" fade_in=10 fade_in_curve=\"slow\"";
+        assert!(read("s", base).is_ok());
+        let problems = read("s", &format!("{base}\nset c.fade_out_curve \"wobbly\""))
+            .unwrap_err()
+            .join("\n");
+        assert!(
+            problems.contains("c.fade_out_curve is \"wobbly\""),
+            "{problems}"
+        );
+        assert!(read("s", &format!("{base}\nset c.fade_in 0.5")).is_err());
+        assert!(read("s", &format!("{base}\nset c.gain 5")).is_err());
+        assert!(read("s", &format!("{base}\nset c.gain -1")).is_err());
+    }
+
+    #[test]
+    fn the_curves_rise_from_silence_to_the_full_gain() {
+        for name in Curve::NAMES {
+            let curve = Curve::parse(name).unwrap();
+            assert_eq!(curve.gain(0.0), 0.0, "{name}");
+            assert!((curve.gain(1.0) - 1.0).abs() < 1e-6, "{name}");
+            // Each rises all the way.
+            let mut last = 0.0;
+            for k in 1..=100 {
+                let g = curve.gain(k as f32 / 100.0);
+                assert!(g >= last, "{name} at {k}");
+                last = g;
+            }
+        }
+        let half = |name| Curve::parse(name).unwrap().gain(0.5);
+        assert_eq!(half("linear"), 0.5);
+        assert!((half("constantPower") - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        assert_eq!(half("fast"), 0.75);
+        assert_eq!(half("slow"), 0.25);
+        assert!((half("symmetric") - 0.5).abs() < 1e-6);
+        assert_eq!(Curve::parse(""), Some(Curve::Linear));
+        assert_eq!(Curve::parse("Linear"), None);
+    }
+
+    #[test]
+    fn ppq_says_how_long_a_beat_is() {
+        let s = song(
+            "node song song ppq=96
+node t track
+node m midi
+node a note of=\"m\" at=48 len=96
+node k clip track=\"t\" source=\"m\" len=960",
+        );
+        assert_eq!(
+            (s.tracks["t"].notes[0].on, s.tracks["t"].notes[0].off),
+            (0.5, 1.5)
+        );
+    }
+
+    #[test]
+    fn points_are_read_in_every_form_of_a_float_and_the_page_reads_the_same() {
+        // The same words as `readPoints` in `src/core/coreAutomation.ts`
+        // and its test: what one takes, the other takes.
+        assert_eq!(
+            parse_points("0:1e+3 960:2E3").unwrap(),
+            vec![(0.0, 1000.0), (960.0, 2000.0)]
+        );
+        assert_eq!(
+            parse_points("+960:-.5 0.0:5. 9.6e2:1e-3").unwrap(),
+            vec![(0.0, 5.0), (960.0, -0.5), (960.0, 0.001)]
+        );
+        assert_eq!(parse_points("").unwrap(), vec![]);
+        // A tick of -0 is the tick 0, in the order the points are written:
+        // the last one on a beat holds from it.
+        let zero = parse_points("0:1 -0:2").unwrap();
+        assert_eq!(zero, vec![(0.0, 1.0), (0.0, 2.0)]);
+        assert!(zero.iter().all(|p| p.0.is_sign_positive()));
+        assert_eq!(lane(false, &zero).at(0.0), Some(2.0));
+        let first = parse_points("-0:2 0:1").unwrap();
+        assert_eq!(first, vec![(0.0, 2.0), (0.0, 1.0)]);
+        assert_eq!(
+            parse_points("16777216:1").unwrap(),
+            vec![(16_777_216.0, 1.0)]
+        );
+        for bad in [
+            "960:1 x",
+            "0:abc",
+            "0.5:1",
+            "-960:1",
+            "16777217:1",
+            "0:1e39",
+            "0:inf",
+            "0:NaN",
+            "0:1_000",
+            "0:0x10",
+            ":1",
+            "0:",
+        ] {
+            assert!(parse_points(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_lane_is_read_and_checked() {
+        let s = song(
+            "node t track
+node b automation track=\"t\" target=\"lp.cutoff\" interp=\"Linear\" points=\"960:2000 0:200 1920:2000\"
+node a automation track=\"t\" target=\"gain\" state=\"Off\"
+node c automation track=\"t\"",
+        );
+        // In the order of their ids; one with no target is left out.
+        assert_eq!(s.lanes.len(), 2);
+        let (a, b) = (&s.lanes[0], &s.lanes[1]);
+        assert_eq!(
+            (a.id.as_str(), &a.target, a.playing, a.linear),
+            ("a", &Target::Gain, false, false)
+        );
+        assert_eq!(b.target, Target::Input("lp.cutoff".into()));
+        assert!(b.playing && b.linear);
+        // Points in beats, in order.
+        assert_eq!(b.points, [(0.0, 200.0), (1.0, 2000.0), (2.0, 2000.0)]);
+        for (bad, why) in [
+            ("target=\"cutoff\"", "is no target"),
+            ("target=\"lp.\"", "is no target"),
+            ("target=\"a b.c\"", "is no target"),
+            ("state=\"Latch\"", "\"Play\" or \"Off\""),
+            ("interp=\"Curved\"", "\"Discrete\" or \"Linear\""),
+            ("points=\"0:1 960\"", "\"960\" is no point"),
+            ("points=\"0.5:1\"", "no whole tick"),
+            ("points=\"-960:1\"", "no whole tick"),
+            ("points=\"0:inf\"", "is no point"),
+        ] {
+            let problems = read("s", &format!("node a automation {bad}"))
+                .unwrap_err()
+                .join("\n");
+            assert!(problems.contains(why), "{bad}: {problems}");
+        }
+        assert!(read(
+            "s",
+            "node a automation target=\"group.inner.port\" points=\"\""
+        )
+        .is_ok());
+    }
+
+    fn lane(linear: bool, points: &[(f64, f32)]) -> Lane {
+        Lane {
+            id: "a".into(),
+            track: "t".into(),
+            target: Target::Input("x.y".into()),
+            playing: true,
+            linear,
+            points: points.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_lane_holds_or_slides_between_its_points() {
+        let points = [(1.0, 10.0), (2.0, 20.0), (2.0, 5.0), (4.0, 15.0)];
+        let step = lane(false, &points);
+        let slide = lane(true, &points);
+        // Before the first point its value, after the last the last one's.
+        assert_eq!(step.at(0.0), Some(10.0));
+        assert_eq!(slide.at(9.0), Some(15.0));
+        // A discrete lane holds each until the next, which it has on its beat.
+        assert_eq!(step.at(1.999), Some(10.0));
+        assert_eq!(step.at(2.0), Some(5.0));
+        assert_eq!(step.at(3.9), Some(5.0));
+        // A linear one goes in a straight line; two points on one beat are a
+        // jump, the last one written holding from that beat.
+        assert_eq!(slide.at(1.5), Some(15.0));
+        assert_eq!(slide.at(2.0), Some(5.0));
+        assert_eq!(slide.at(3.0), Some(10.0));
+        assert_eq!(lane(true, &[]).at(1.0), None);
+        // A lane of a track's gain is in decibels; -60 and below are silence.
+        let mut gain = lane(true, &[(0.0, -60.0), (1.0, 0.0), (2.0, 12.0), (3.0, 20.0)]);
+        gain.target = Target::Gain;
+        assert_eq!(gain.value(0.0), Some(0.0));
+        assert_eq!(gain.value(1.0), Some(1.0));
+        assert!((gain.value(0.5).unwrap() - 0.031_622_78).abs() < 1e-7);
+        assert!((gain.value(2.0).unwrap() - 3.981_071_7).abs() < 1e-5);
+        assert_eq!(gain.value(3.0), Some(4.0));
+        gain.target = Target::Pan;
+        assert_eq!(gain.value(2.0), Some(1.0));
+    }
+}

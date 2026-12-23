@@ -1,7 +1,7 @@
 # .github/CODEOWNERS — review pairing for the cross-language wire contract and the
-# byte-exact golden corpus. (Plan: docs/plans/07-reference-configs.md §8.)
+# byte-exact golden corpus.
 # The handle below is the current single owner; broaden/extend on second-maintainer
-# onboarding (the documented bus-factor accommodation — docs/plans/00-overview.md Open Question 6).
+# onboarding.
 #
 # NOTE: CODEOWNERS only ENFORCES once branch protection is active with
 # "require review from code owners" — itself a Phase-0 governance must-fix.

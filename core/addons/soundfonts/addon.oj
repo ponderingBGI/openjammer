@@ -1,0 +1,5 @@
+addon soundfonts
+title SoundFonts
+says  Play SoundFont instruments
+kind  audio.soundfont
+opens .sf2 audio.soundfont.font

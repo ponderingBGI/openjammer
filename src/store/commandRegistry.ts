@@ -72,8 +72,6 @@ export interface ActionCtx {
     selectedIds: readonly string[];
     /** The single selected node, when exactly one is selected. */
     node?: GraphNode;
-    /** A port reference, when the context targets a port (context menu). */
-    portRef?: { nodeId: string; portId: string };
     /** A connection id, when the context targets a connection (context menu). */
     connectionId?: string;
 }
@@ -111,6 +109,8 @@ export interface Action {
     surfaces?: readonly Surface[];
     /** Optional gate: when it returns false the action is hidden in that context. */
     enabled?(ctx: ActionCtx): boolean;
+    /** Keep a known-future command visible but inert, with an explanatory tooltip. */
+    disabledReason?: string;
     /**
      * Invoked when the user selects the action, with the surface's context.
      *
@@ -197,14 +197,6 @@ function normalize(input: RegisterInput): Action {
  */
 export function effectiveSurfaces(action: Action): readonly Surface[] {
     return action.surfaces ?? ['palette'];
-}
-
-/**
- * SUPERSET invariant helper (used by the unit test): every registered action is
- * reachable from the palette, i.e. `(surfaces ?? ['palette']).includes('palette')`.
- */
-export function actionIncludesPalette(action: Action): boolean {
-    return effectiveSurfaces(action).includes('palette');
 }
 
 // ============================================================================

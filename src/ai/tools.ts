@@ -56,6 +56,9 @@ import { validatePlan, type PlanError, type PlanLookups } from './planValidator'
 // Tool descriptors (the catalogue Pi is told about)
 // ============================================================================
 
+/** What `write_node` says off the core: a written node is the core's, in the desktop app. */
+export const WRITE_NOT_HERE = 'write_node: writing a node is offered on the core, in the desktop app only.';
+
 /** One tool's name + description, for building the agent's system prompt. */
 export interface ToolDescriptor {
     name: AgentToolCall['name'];
@@ -101,6 +104,14 @@ export const TOOL_CATALOGUE: readonly ToolDescriptor[] = [
             'existing nodes first. On desktop this compiles the source to a .wasm + a ' +
             'validated manifest and registers a first-class node with its real params; ' +
             'in the browser the source is stored. Reversible by deleting the node.',
+    },
+    {
+        name: 'write_node',
+        description:
+            'On the core, in the desktop app: write a brand-new node as a small kind.sig program ' +
+            '(`name`, `ports` as its kind.oj, `source` as its kind.sig) when no kind can do the job; ' +
+            'with `language: "rust"` the source is a kind.rs, and Rust is installed first once the person says yes. ' +
+            'Answers with the compiler\'s error, or places one node of it, which plays once the person allows it on the node.',
     },
     {
         name: 'get_graph',
@@ -197,20 +208,34 @@ export const TOOL_CATALOGUE: readonly ToolDescriptor[] = [
         name: 'describe_arrangement',
         description:
             'Read the current SONG TIMELINE as a readable summary — tracks (by stable ' +
-            'id), clips, notes (count + pitch range), sections, tempo, and automation, ' +
-            'all at bar.beat. Side-effect-free. GROUND yourself with this before editing ' +
+            'id), clips, addressable note details (id/pitch/tick/duration/velocity, capped ' +
+            'per clip), sections, tempo, and automation, ' +
+            'selection, grid, edit mode, armed tracks, click, count-in, punch and record state, all at bar.beat. Side-effect-free. GROUND yourself with this before editing ' +
             'the timeline (the "read the song first" twin of get_graph for the node graph).',
     },
     {
         name: 'edit_timeline',
         description:
-            'Author the SONG TIMELINE with an ordered list of reversible `verbs` — the ' +
-            'SAME vocabulary a human GUI drag emits — applied live and undoable with ' +
-            'Ctrl+Z. Verb kinds: setTempo; setTrackMute/setTrackName; addTrack/removeTrack; ' +
-            'addClip/removeClip/moveClip; addNote/removeNote/editNote; addSection/' +
-            'removeSection; addAutomationLane/removeAutomationLane; setAutomationPoint/' +
-            'removeAutomationPoint. Ids for ADDED entities are minted for you (omit them). ' +
-            'Times are PPQN ticks — read ppq + bar positions from describe_arrangement first.',
+            'Author the SONG TIMELINE with reversible primitive `verbs` or shared high-level `ops` — ' +
+            'the SAME operation layer a human GUI drag emits — applied live and undoable with ' +
+            'Ctrl+Z. During a live performer gesture it returns `queued: true` and lands afterward; the next `describe_arrangement` reports the queued result. ' +
+            'Verb kinds: setTempo; setTrackMute/setTrackSolo/setTrackName/setTrackGain/setTrackPan/setTrackColor; setTrackRef (bind a track to the graph node that voices it); addGraphNode/removeGraphNode (the SONG graph, the one conduct lowers); addTrack/removeTrack/moveTrack; ' +
+            'addSource/removeSource; addClip/removeClip/moveClip/setClipWindow/splitClip; ' +
+            'setClipGain/setClipFades; addNote/removeNote/editNote; addLocation/removeLocation/' +
+            'moveLocation/setLocationName/setLoopRange/setPunchRange; rippleTracks/insertTime/removeTime; ' +
+            'stretchClip; compound; addAutomationLane/removeAutomationLane; setAutomationPoint/' +
+            'removeAutomationPoint/setAutomationRange/setAutomationLaneState/setAutomationLaneInterp. Ids for ADDED entities are minted for you (omit them). ' +
+            'Record operations: armTrack, setClick, setCountIn, record (start/stop). Timeline operations include `createClip { trackId, startTick, lengthTick, name? }` (the same atomic empty-lane Draw gesture), `addMarker { atTick, name? }` (the same marker Ctrl+M and a ruler double-click drop), moveClips, trimClip, splitAt, duplicateClips, deleteClips, setGrid, nudge, drawNote, note edits, automation edits, and range edits. Times are PPQN ticks — read ppq + bar positions from describe_arrangement first.',
+    },
+    {
+        name: 'export_song',
+        description:
+            'Export the current arrangement in the desktop app. Pass `outPath` plus the ' +
+            'native BounceSpec fields: sampleRate (44100/48000/88200/96000), bitDepth ' +
+            '(16/24/32f), format (wav/flac), and an auto or fixed-seconds tail. Native-only; ' +
+            'returns path, peak/clipping stats, frames, sample rate, and channels. On the core the ' +
+            'engine renders the song and keeps the file beside the patch: outPath is not used there, ' +
+            'and the answer gives where the file lies.',
     },
 ];
 
@@ -232,6 +257,10 @@ export function catalogueToMarkdown(): string {
 export interface AppliedToolResult {
     /** True if the mutation succeeded. */
     ok: boolean;
+    /** True when the edit is waiting for a live performer gesture to end. */
+    queued?: boolean;
+    /** The queued edit is applied atomically after that gesture closes. */
+    appliedAfterGesture?: boolean;
     /** Human-readable one-liner for the transcript ("Added Looper node …"). */
     summary: string;
     /** Reverts exactly this mutation. Safe to call once; idempotent thereafter. */
@@ -487,13 +516,14 @@ export interface AgentEnvPort {
  */
 export interface ArrangementToolPort {
     /** A readable summary of the current song (describeArrangement), or null when none. */
-    describe(): { text: string } | null;
+    describe(): { text: string; selection?: unknown; grid?: string; editMode?: string; clipboard?: unknown; lastQueuedEditResult?: unknown } | null;
     /**
      * Apply an ordered list of reversible timeline verbs, minting ids for ADDED
      * entities, through the shared command-log. Returns whether it applied, a
      * one-line summary, and a reversible `undo` (a single Ctrl+Z's worth).
      */
-    apply(verbs: Verb[]): { ok: boolean; summary: string; undo: () => void };
+    apply(verbs: Verb[]): { ok: boolean; summary: string; undo: () => void; queued?: boolean; appliedAfterGesture?: boolean };
+    applyOps?: (ops: import('../song/ops').TimelineOp[]) => { ok: boolean; summary: string; undo: () => void; queued?: boolean; appliedAfterGesture?: boolean };
 }
 
 /**
@@ -550,6 +580,12 @@ export function applyToolCall(
             return applyDescribeArrangement(arrangement);
         case 'edit_timeline':
             return applyEditTimeline(call.args, arrangement);
+        case 'export_song':
+            return {
+                ok: true,
+                summary: 'export_song is executed by the native host bridge.',
+                undo: NO_OP,
+            };
         // DIAGNOSTICS & SETTINGS: read logs/env/settings; write allowlisted settings.
         case 'get_logs':
             return applyGetLogs(call.args, env);
@@ -569,6 +605,8 @@ export function applyToolCall(
             return applyGetSettings(env);
         case 'update_settings':
             return applyUpdateSettings(call.args, env);
+        case 'write_node':
+            return { ok: false, summary: WRITE_NOT_HERE, undo: NO_OP };
         default: {
             const name = (call as { name?: unknown }).name;
             return {
@@ -1179,11 +1217,12 @@ function applyEditTimeline(args: EditTimelineArgs, arrangement?: ArrangementTool
         return { ok: false, summary: `edit_timeline failed: ${ARRANGEMENT_MISSING}.`, undo: NO_OP };
     }
     const verbs = args.verbs ?? [];
-    if (verbs.length === 0) {
+    const ops = args.ops ?? [];
+    if (verbs.length === 0 && ops.length === 0) {
         return { ok: true, summary: 'edit_timeline: no verbs to apply (no-op).', undo: NO_OP };
     }
-    const res = arrangement.apply(verbs);
-    return { ok: res.ok, summary: res.summary, undo: once(res.undo) };
+    const res = ops.length && arrangement.applyOps ? arrangement.applyOps(ops) : arrangement.apply(verbs);
+    return { ok: res.ok, summary: res.summary, undo: once(res.undo), queued: res.queued, appliedAfterGesture: res.appliedAfterGesture };
 }
 
 /** Wrap a side-effecting closure so it runs at most once (idempotent undo). */

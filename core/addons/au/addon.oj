@@ -1,0 +1,5 @@
+addon au
+title Audio Units
+says  Play the Audio Units on this Mac
+plugins au
+opens .component plugin

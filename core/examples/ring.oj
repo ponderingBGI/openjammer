@@ -1,0 +1,28 @@
+# A step line on audio.poly, ring-modulated by a slow sine, its low part
+# taken out by subtracting a low-passed copy, placed left of centre and
+# then narrowed by audio.width, and held under full level by audio.limiter.
+# Render it:  oj render examples/ring.oj --seconds 4 --out ring.wav
+
+node beat  ctl.pulse      rate=4
+node steps note.steps     s1=48 s2=55 s3=60 s4=63 length=4 velocity=0.9
+node synth audio.poly     release=0.2 level=0.8
+node mod   audio.sine     freq=31 level=1
+node ring  audio.multiply
+node low   audio.lowpass  cutoff=300
+node thin  audio.subtract
+node side  audio.pan      pan=-0.9
+node wide  audio.width    width=0.6
+node safe  audio.limiter  ceiling=0.8
+node out   audio.out
+
+wire beat.tick   -> steps.step
+wire steps.notes -> synth.notes
+wire synth.audio -> ring.a
+wire mod.audio   -> ring.b
+wire ring.audio  -> thin.a
+wire ring.audio  -> low.audio
+wire low.audio   -> thin.b
+wire thin.audio  -> side.audio
+wire side.audio  -> wide.audio
+wire wide.audio  -> safe.audio
+wire safe.audio  -> out.audio

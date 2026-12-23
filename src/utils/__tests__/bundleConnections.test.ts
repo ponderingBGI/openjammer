@@ -10,15 +10,11 @@ import type { GraphNode, Connection, PortDefinition } from '../../engine/types';
 import {
     syncPortsWithInternalNodes,
     getConnectionBundleCount,
-    isConnectionBundled,
-    getBundleSizeFromSourcePort,
     isInstrumentNode,
     detectBundleInfo,
-    expandTargetForBundle,
     checkDynamicPortAddition,
     checkDynamicPortRemoval,
-    isValidPortId,
-    isValidCompositePortId
+    isValidCompositePortId,
 } from '../portSync';
 
 // ============================================================================
@@ -309,118 +305,9 @@ describe('getConnectionBundleCount', () => {
     });
 });
 
-describe('isConnectionBundled', () => {
-    it('should return false for single connections', () => {
-        const nodes = new Map<string, GraphNode>();
-        const connections = new Map<string, Connection>();
-
-        const node = createTestNode({ id: 'source' });
-        nodes.set('source', node);
-
-        const conn = createConnection('source', 'out', 'target', 'in');
-
-        expect(isConnectionBundled(conn, nodes, connections)).toBe(false);
-    });
-
-    it('should return true when bundle count > 1', () => {
-        const nodes = new Map<string, GraphNode>();
-        const connections = new Map<string, Connection>();
-
-        const canvasOutput: GraphNode = {
-            id: 'canvas-output-1',
-            type: 'canvas-output',
-            category: 'routing',
-            position: { x: 0, y: 0 },
-            data: {},
-            ports: [],
-            childIds: [],
-            parentId: null
-        };
-        nodes.set('canvas-output-1', canvasOutput);
-
-        const parent = createTestNode({
-            id: 'keyboard',
-            specialNodes: ['canvas-output-1']
-        });
-        nodes.set('keyboard', parent);
-
-        // Two internal connections
-        connections.set('c1', createConnection('k1', 'o', 'canvas-output-1', 'in'));
-        connections.set('c2', createConnection('k2', 'o', 'canvas-output-1', 'in'));
-
-        const externalConn = createConnection('keyboard', 'canvas-output-1', 'inst', 'in');
-
-        expect(isConnectionBundled(externalConn, nodes, connections)).toBe(true);
-    });
-});
-
 // ============================================================================
 // Bundle Size Detection Tests
 // ============================================================================
-
-describe('getBundleSizeFromSourcePort', () => {
-    it('should return size 1 for non-panel ports', () => {
-        const nodes = new Map<string, GraphNode>();
-        const connections = new Map<string, Connection>();
-
-        const node = createTestNode({ id: 'source' });
-        nodes.set('source', node);
-
-        const result = getBundleSizeFromSourcePort('source', 'audio-out', nodes, connections);
-        expect(result.size).toBe(1);
-        expect(result.label).toBe('Input');
-    });
-
-    it('should detect bundle size from output-panel internal connections', () => {
-        const nodes = new Map<string, GraphNode>();
-        const connections = new Map<string, Connection>();
-
-        const outputPanel = createOutputPanel('output-panel-1', 4);
-        nodes.set('output-panel-1', outputPanel);
-
-        // Add keyboard node as source
-        const keyboard = createTestNode({
-            id: 'keyboard',
-            type: 'keyboard',
-            childIds: ['output-panel-1'],
-            specialNodes: ['output-panel-1']
-        });
-        nodes.set('keyboard', keyboard);
-
-        // 5 internal connections to port-1
-        for (let i = 0; i < 5; i++) {
-            const conn = createConnection(`key-${i}`, 'out', 'output-panel-1', 'port-1');
-            conn.id = `conn-${i}`;
-            connections.set(conn.id, conn);
-        }
-
-        const result = getBundleSizeFromSourcePort(
-            'keyboard',
-            'output-panel-1:port-1',
-            nodes,
-            connections
-        );
-
-        expect(result.size).toBe(5);
-        expect(result.label).toBe('Row 1');
-    });
-
-    it('should reject invalid port IDs', () => {
-        const nodes = new Map<string, GraphNode>();
-        const connections = new Map<string, Connection>();
-
-        // Try with malicious port ID
-        const result = getBundleSizeFromSourcePort(
-            'source',
-            '../../../etc/passwd',
-            nodes,
-            connections
-        );
-
-        expect(result.size).toBe(1);
-        expect(result.label).toBe('Input');
-    });
-});
 
 describe('detectBundleInfo', () => {
     it('should return bundle info for valid bundles', () => {
@@ -456,7 +343,7 @@ describe('detectBundleInfo', () => {
 // ============================================================================
 
 describe('isInstrumentNode', () => {
-    const instrumentTypes = ['piano', 'cello', 'electricCello', 'violin', 'saxophone', 'strings', 'keys', 'winds', 'instrument'];
+    const instrumentTypes = ['strings', 'keys', 'winds', 'instrument', 'sampler'];
     const nonInstrumentTypes = ['keyboard', 'microphone', 'output', 'effect', 'looper'];
 
     instrumentTypes.forEach(type => {
@@ -475,45 +362,6 @@ describe('isInstrumentNode', () => {
 });
 
 // ============================================================================
-// Target Expansion Tests
-// ============================================================================
-
-describe('expandTargetForBundle', () => {
-    it('should return null for nodes without input-panel', () => {
-        const nodes = new Map<string, GraphNode>();
-        const node = createTestNode({ id: 'target', childIds: [], specialNodes: [] });
-        nodes.set('target', node);
-
-        const result = expandTargetForBundle('target', 5, 'Keys', nodes);
-        expect(result).toBeNull();
-    });
-
-    it('should create new ports for bundle expansion', () => {
-        const nodes = new Map<string, GraphNode>();
-
-        const inputPanel = createInputPanel('input-panel-1', 1);
-        nodes.set('input-panel-1', inputPanel);
-
-        const target = createTestNode({
-            id: 'instrument-1',
-            type: 'instrument',
-            childIds: ['input-panel-1'],
-            specialNodes: ['input-panel-1']
-        });
-        nodes.set('instrument-1', target);
-
-        const result = expandTargetForBundle('instrument-1', 5, 'Piano Keys', nodes);
-
-        expect(result).not.toBeNull();
-        expect(result!.panelId).toBe('input-panel-1');
-        expect(result!.newPorts).toHaveLength(1);
-        expect(result!.newPorts[0].name).toBe('Piano Keys');
-        expect(result!.newPorts[0].direction).toBe('output');
-        expect(isValidPortId(result!.newPorts[0].id)).toBe(true);
-    });
-});
-
-// ============================================================================
 // Dynamic Port Addition Tests
 // ============================================================================
 
@@ -522,10 +370,10 @@ describe('checkDynamicPortAddition', () => {
         const nodes = new Map<string, GraphNode>();
         const connections = new Map<string, Connection>();
 
-        const node = createTestNode({ id: 'piano', type: 'piano' });
-        nodes.set('piano', node);
+        const node = createTestNode({ id: 'inst', type: 'instrument' });
+        nodes.set('inst', node);
 
-        const result = checkDynamicPortAddition('piano', nodes, connections);
+        const result = checkDynamicPortAddition('inst', nodes, connections);
         expect(result.newNode).toBeNull();
         expect(result.updatedNode).toBeNull();
     });
@@ -590,10 +438,10 @@ describe('checkDynamicPortRemoval', () => {
         const nodes = new Map<string, GraphNode>();
         const connections = new Map<string, Connection>();
 
-        const node = createTestNode({ id: 'piano', type: 'piano' });
-        nodes.set('piano', node);
+        const node = createTestNode({ id: 'inst', type: 'instrument' });
+        nodes.set('inst', node);
 
-        const result = checkDynamicPortRemoval('piano', nodes, connections);
+        const result = checkDynamicPortRemoval('inst', nodes, connections);
         expect(result.updatedNode).toBeNull();
     });
 
@@ -654,15 +502,6 @@ describe('checkDynamicPortRemoval', () => {
 // ============================================================================
 
 describe('Edge Cases', () => {
-    it('should handle missing source node gracefully', () => {
-        const nodes = new Map<string, GraphNode>();
-        const connections = new Map<string, Connection>();
-
-        const result = getBundleSizeFromSourcePort('missing', 'port', nodes, connections);
-        expect(result.size).toBe(1);
-        expect(result.label).toBe('Input');
-    });
-
     it('should handle empty connections map', () => {
         const nodes = new Map<string, GraphNode>();
         const connections = new Map<string, Connection>();
@@ -683,11 +522,5 @@ describe('Edge Cases', () => {
         const result = checkDynamicPortAddition('missing', nodes, connections);
         expect(result.newNode).toBeNull();
         expect(result.updatedNode).toBeNull();
-    });
-
-    it('should handle missing target node in expandTargetForBundle', () => {
-        const nodes = new Map<string, GraphNode>();
-        const result = expandTargetForBundle('missing', 5, 'Label', nodes);
-        expect(result).toBeNull();
     });
 });

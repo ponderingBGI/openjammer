@@ -1,0 +1,4 @@
+kind picture.average
+in  picture    value picture
+out colour     value colour
+out brightness value
