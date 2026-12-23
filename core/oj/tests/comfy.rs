@@ -84,6 +84,10 @@ impl Comfy {
             state.asked.push((path.to_string(), body.to_vec()));
         }
         match path {
+            "/" => (
+                200,
+                b"<html><head><title>ComfyUI</title></head></html>".to_vec(),
+            ),
             "/system_stats" => json(json!({ "system": { "comfyui_version": "0.50.0" } })),
             "/queue" => json(json!({ "queue_running": [], "queue_pending": [] })),
             "/object_info" => json(classes()),
@@ -504,4 +508,97 @@ fn a_patch_keeps_the_workflows_it_uses() {
     assert_eq!(found(&kinds)["comfyui"]["title"], "Fox");
     assert_eq!(found(&kinds)["comfyui"]["sockets"]["words"], "prompt");
     assert_eq!(found(&kinds)["comfyui"]["file"], Value::Null);
+}
+
+/// Ask the gate, as a browser would: the whole answer.
+fn knock(at: &str, path: &str, more: &str) -> String {
+    let mut to = TcpStream::connect(at).unwrap();
+    to.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let host = match more.contains("Host: ") {
+        true => String::new(),
+        false => format!("Host: {at}\r\n"),
+    };
+    write!(to, "GET {path} HTTP/1.1\r\n{host}{more}\r\n").unwrap();
+    let mut said = Vec::new();
+    let _ = to.read_to_end(&mut said);
+    String::from_utf8_lossy(&said).into_owned()
+}
+
+#[test]
+fn the_gate_shows_comfyui_to_our_page_and_to_no_other() {
+    let (folder, comfy) = (Folder::new("gate"), Comfy::start());
+    folder.scan(&comfy);
+    let server = oj::comfy::server::Server::at(&format!("http://127.0.0.1:{}", comfy.port));
+    // A workflow that came with a patch is given as well.
+    let beside = folder.0.join("kinds");
+    std::fs::create_dir_all(beside.join("comfy.theirs")).unwrap();
+    std::fs::write(beside.join("comfy.theirs/workflow.json"), "{\"theirs\":1}").unwrap();
+    let kinds = vec![beside, folder.index()];
+    let gate = oj::comfy::gate::Gate::open(server.unwrap(), "word", kinds).unwrap();
+    let at = gate.address().strip_prefix("http://").unwrap();
+    let at = at.strip_suffix("/word/").unwrap();
+
+    // Its page, with our script in it, said to be one that ours may show.
+    let framed = "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\n";
+    let page = knock(at, "/word/", framed);
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("<head><script src=\"./openjammer-inside.js\"></script><title>"));
+    assert!(page.contains("Cross-Origin-Embedder-Policy: credentialless\r\n"));
+    assert!(page.contains("Cross-Origin-Resource-Policy: cross-origin\r\n"));
+    assert!(knock(at, "/word/openjammer-inside.js", "").contains("Comfy.SaveWorkflow"));
+
+    // What the page asks goes to the server, and only the page is shown elsewhere.
+    let own = "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: cors\r\n";
+    let stats = knock(at, "/word/system_stats", own);
+    assert!(stats.contains("0.50.0"), "{stats}");
+    assert!(!stats.contains("Cross-Origin-Resource-Policy"), "{stats}");
+
+    // The workflow of a kind, and nothing beside it.
+    let kind = knock(at, "/word/openjammer-workflow/comfy.soften", own);
+    assert!(kind.contains("LoadImage"), "{kind}");
+    assert!(knock(at, "/word/openjammer-workflow/comfy.theirs", own).contains("theirs"));
+    for path in ["comfy.nothing", "comfy...", "../comfy.soften", "keys.in"] {
+        let said = knock(at, &format!("/word/openjammer-workflow/{path}"), own);
+        assert!(said.starts_with("HTTP/1.1 404"), "{path}: {said}");
+    }
+
+    // Without the word, by another name, or from another site: nothing is here.
+    let elsewhere = "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: cors\r\n";
+    for (path, more) in [
+        ("/", ""),
+        ("/system_stats", ""),
+        ("/other/system_stats", own),
+        ("/word/system_stats", elsewhere),
+        ("/word/system_stats", "Host: evil.example\r\n"),
+    ] {
+        let said = knock(at, path, more);
+        assert!(said.starts_with("HTTP/1.1 404"), "{path} {more}: {said}");
+        assert!(!said.contains("0.50.0") && !said.contains("ComfyUI"));
+    }
+
+    // It hears how a job goes, over the one connection that stays open.
+    let mut ears = TcpStream::connect(at).unwrap();
+    ears.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    write!(
+        ears,
+        "GET /word/ws?clientId=job HTTP/1.1\r\nHost: {at}\r\nConnection: Upgrade\r\n\
+         Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    )
+    .unwrap();
+    let mut asks = TcpStream::connect(at).unwrap();
+    let job = r#"{"prompt_id":"job"}"#;
+    write!(
+        asks,
+        "POST /word/prompt HTTP/1.1\r\nHost: {at}\r\nContent-Length: {}\r\n\r\n{job}",
+        job.len()
+    )
+    .unwrap();
+    let mut heard = Vec::new();
+    let _ = ears.read_to_end(&mut heard);
+    let heard = String::from_utf8_lossy(&heard);
+    assert!(heard.starts_with("HTTP/1.1 101"), "{heard}");
+    assert!(heard.contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), "{heard}");
+    assert!(heard.contains("execution_start"), "{heard}");
 }

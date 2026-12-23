@@ -21,7 +21,7 @@
 
 |  ▶ Play now in your browser  |  ⬇ Download the desktop app  |  📖 Read the docs  |
 |---|---|---|
-| Zero install — open it and start. The latency is what your browser gives. | The full instrument, with CLAP / VST3 / AU plugins. The engine runs **40 ms** ahead of the sound card, **10 ms** with Low latency on. | A living reference: guides, the node catalog, audio setup, and the architecture. |
+| Zero install — open it and start. The latency is what your browser gives. | The full instrument, with CLAP / VST3 / AU plugins. The engine runs **10 ms** ahead of the sound card, and further only when the computer needs it. | A living reference: guides, the node catalog, audio setup, and the architecture. |
 | **[→ openjammer.app](https://openjammer.app)** | **[→ Download](https://openjammer.app/download)** · [all builds on GitHub](https://github.com/ponderingBGI/openjammer/releases/latest) | **[→ ponderingbgi.github.io/openjammer](https://ponderingbgi.github.io/openjammer/)** |
 
 > New here? **Play in the browser first** — it's the whole instrument with nothing to
@@ -46,9 +46,9 @@ beliefs carry the whole project:
 - **Perception is the medium.** A musician feels latency in their fingers and hears a
   glitch before they read a spec. So the audio thread never blocks and editing never drops a
   sample. The aim is under 5 ms from key to sound, where the software disappears and only
-  the music is left. We are not there yet: the engine runs 40 ms ahead of the sound card by
-  default, 10 ms with Low latency on, 3 ms at the least, and no real sound card has been
-  measured.
+  the music is left. We are not there yet: the desktop app runs 10 ms ahead of the sound
+  card, further when the sound drops out, and 3 ms at the least. On the one laptop measured,
+  sound took 27 ms from its speaker to its microphone at 10 ms.
 - **A minimal core, made infinite by everyone.** The core stays small; *every*
   instrument, effect, AI-authored DSP node, and hosted plugin is community territory
   behind one shared contract. When in doubt, it's a plugin — and every user makes it

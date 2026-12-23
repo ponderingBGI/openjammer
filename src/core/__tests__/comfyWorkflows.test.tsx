@@ -7,9 +7,13 @@
 
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import ComfyInside from '../../components/ComfyInside/ComfyInside';
 import { CorePictureCard } from '../../components/Nodes/CorePictureCard';
+import { nodeKeys } from '../../components/Nodes/selectedNodeKeys';
+import { Breadcrumbs } from '../../components/Toolbar/Breadcrumbs';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
+import { useUiViewStore } from '../../store/uiViewStore';
 import { generatorKinds, generatorOf } from '../corePictures';
 import { _forgetJobsForTests, parseJobNews } from '../coreJobs';
 import { useCoreRuntime } from '../coreRuntime';
@@ -134,6 +138,91 @@ describe('the card of a workflow', () => {
             });
         }
         expect(session.request.mock.calls.some(([line]) => line.startsWith(`pixels ${hash} `))).toBe(true);
+    });
+});
+
+describe('inside a workflow', () => {
+    const PAGE = 'http://127.0.0.1:4999/word/';
+    let answer: { ok: boolean; lines: { head: string; rest: string }[]; reasons: string[] };
+
+    /** What ComfyUI's page says, from its own window unless told otherwise. */
+    const say = (data: object, from: { source?: unknown; origin?: string } = {}) => act(() => {
+        const frame = document.querySelector('iframe')!;
+        window.dispatchEvent(new MessageEvent('message', { data: { openjammer: true, ...data }, source: frame.contentWindow, origin: new URL(PAGE).origin, ...from } as MessageEventInit));
+    });
+
+    async function inside(line: string) {
+        const model: CoreModel = { kinds: KINDS, patch: docFromLines([line]), layout: docFromLines([]) };
+        useGraphStore.setState({ nodes: projectGraph(model, emptyOverlay()).nodes });
+        const plain = session.request.getMockImplementation()!;
+        session.request.mockImplementation(async (asked: string) => (asked === 'comfyui page' ? answer as never : plain(asked)));
+        useUiViewStore.getState().openComfy('gen');
+        render(<><Breadcrumbs /><ComfyInside /></>);
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        session.request.mockImplementation(plain);
+    }
+
+    beforeEach(() => {
+        answer = { ok: true, lines: [{ head: 'comfyui-page', rest: PAGE }], reasons: [] };
+    });
+
+    afterEach(() => {
+        act(() => useUiViewStore.setState({ surface: 'canvas', comfyNodeId: null }));
+        useGraphStore.setState({ nodes: new Map() });
+    });
+
+    it('is entered from the card, by its button and by the key for going inside', async () => {
+        await card('node gen comfy.snow-fox');
+        act(() => screen.getByRole('button', { name: 'Open in ComfyUI' }).click());
+        expect(useUiViewStore.getState()).toMatchObject({ surface: 'comfyui', comfyNodeId: 'gen' });
+        act(() => useUiViewStore.getState().setSurface('canvas'));
+        act(() => void nodeKeys('gen')?.inside?.());
+        expect(useUiViewStore.getState().surface).toBe('comfyui');
+    });
+
+    it('shows the page on the workflow of the node, and a blueprint by its kind', async () => {
+        await inside('node gen comfy.snow-fox');
+        const frame = document.querySelector('iframe')!;
+        expect(frame.getAttribute('src')).toBe(PAGE);
+        const told = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {});
+        say({ ready: true });
+        expect(told).toHaveBeenLastCalledWith({ openjammer: true, open: { path: kindOf('comfy.snow-fox').comfyui!.file } }, new URL(PAGE).origin);
+        cleanup();
+        await inside('node gen comfy.sharpen');
+        const again = vi.spyOn(document.querySelector('iframe')!.contentWindow!, 'postMessage').mockImplementation(() => {});
+        say({ ready: true });
+        expect(again).toHaveBeenLastCalledWith({ openjammer: true, open: { kind: 'comfy.sharpen', title: 'Sharpen' } }, new URL(PAGE).origin);
+    });
+
+    it('offers Save while the workflow has changes, and hears only ComfyUI\'s page', async () => {
+        await inside('node gen comfy.snow-fox');
+        const told = vi.spyOn(document.querySelector('iframe')!.contentWindow!, 'postMessage').mockImplementation(() => {});
+        say({ changed: true }, { source: window });
+        say({ changed: true }, { origin: 'https://elsewhere.example' });
+        expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+        say({ changed: true });
+        act(() => screen.getByRole('button', { name: 'Save' }).click());
+        expect(told).toHaveBeenLastCalledWith({ openjammer: true, save: true }, new URL(PAGE).origin);
+        say({ changed: false });
+        expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    });
+
+    it('is left through the path above, and its page is kept', async () => {
+        await inside('node gen comfy.snow-fox');
+        const frame = document.querySelector('iframe')!;
+        act(() => screen.getByRole('button', { name: 'main' }).click());
+        expect(useUiViewStore.getState().surface).toBe('canvas');
+        expect(document.querySelector('iframe')).toBe(frame);
+        expect(document.querySelector<HTMLElement>('.comfy-inside')!.hidden).toBe(true);
+    });
+
+    it('says so when ComfyUI is not open', async () => {
+        answer = { ok: false, lines: [], reasons: ['ComfyUI is not open'] };
+        await inside('node gen comfy.snow-fox');
+        expect(screen.getByRole('status').textContent).toBe('ComfyUI is not open');
+        expect(document.querySelector('iframe')).toBeNull();
     });
 });
 

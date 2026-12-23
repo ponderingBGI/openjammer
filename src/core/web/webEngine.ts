@@ -11,6 +11,7 @@
  */
 
 import { decodeUtf8, encodeUtf8 } from './utf8';
+import type { Engine } from './webDoor';
 
 /** What `oj-web` exports (`core/oj-web/src/lib.rs`). */
 export interface OjWebExports {
@@ -330,8 +331,11 @@ export interface RunsBlocks {
     give(hash: string, bytes: Uint8Array): string;
     giveSound(hash: string, sound: DecodedSound): string;
     unplayable(hash: string, why: string): string;
+    pixels(): Uint8Array;
     block(frames: number): Heard;
 }
+
+const NO_PIXELS = new Uint8Array(0);
 
 /**
  * An engine that stops for good the first time it throws. A WebAssembly
@@ -340,7 +344,7 @@ export interface RunsBlocks {
  * after that is refused with why, every block is silence, and `stopped` says
  * so once, for the page to show `No engine` and answer whoever waits.
  */
-export class GuardedEngine {
+export class GuardedEngine implements Required<Engine> {
     /** Why the engine stopped, once it did. */
     why: string | null = null;
     private readonly engine: RunsBlocks;
@@ -367,6 +371,17 @@ export class GuardedEngine {
     /** A sound of the song that could not be decoded, said once. */
     unplayable(hash: string, why: string): string {
         return this.guard(() => this.engine.unplayable(hash, why));
+    }
+
+    /** The pixels the last `pixels` request held, good until the next call; none once the engine stopped. */
+    pixels(): Uint8Array {
+        if (this.why !== null) return NO_PIXELS;
+        try {
+            return this.engine.pixels();
+        } catch (error) {
+            this.stop(error);
+            return NO_PIXELS;
+        }
     }
 
     /** One block, or null once the engine stopped (the page plays silence). */

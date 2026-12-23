@@ -4,6 +4,13 @@
     position: relative;
     overflow: hidden;
     background: var(--bg-primary);
+    /* A drag here moves things and never marks text: WebKit paints the gaps
+       between marked text too, which laid the accent over half the canvas. */
+    user-select: none;
+}
+
+.node-canvas :is(input, textarea) {
+    user-select: text;
 }
 
 .node-canvas-grid {

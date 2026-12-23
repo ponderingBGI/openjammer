@@ -189,6 +189,14 @@ fn a_blueprint_gets_places_for_its_files() {
     assert_eq!(face.ins[0].start, "");
     assert_eq!(face.outs.len(), 1);
     assert_eq!(face.outs[0].port, "picture");
+    // They stand beside the blueprint: what it takes on the left, what it makes on the right.
+    let x = |class: &str| {
+        let nodes = closed["nodes"].as_array().unwrap();
+        let node = nodes.iter().find(|n| n["type"] == class).unwrap();
+        node["pos"][0].as_f64().unwrap()
+    };
+    let own = closed["nodes"][0]["pos"][0].as_f64().unwrap_or(0.0);
+    assert!(x("LoadImage") < own && own < x("SaveImage"));
     // A workflow of more than the one node is left as it is.
     assert!(face::closed(&plain()).is_none());
 }

@@ -14,6 +14,19 @@ Ask in this order:
 3. Does it reach the computer (files, devices, processes)? Then it goes in `oj`, or in the shell when it is about the app and not the patch.
 4. Is it about how something looks or is edited? Then it stays in TypeScript.
 
+## Another program does it well already
+
+Then OpenJammer uses that program. It does not build its own version of it, however tempting. ComfyUI is the example to follow ([how it works](../core/README.md#your-comfyui-workflows-as-nodes)):
+
+- **What the person made there is a node here**, under its own name, with real sockets that fit everything else on the canvas. Nothing is exported by hand.
+- **Going inside the node is that program**, its own window or page, on that very thing. Saved there, it changes here.
+- **The program keeps what is its own**: its files, its models, its extensions, its settings. Nothing is installed in it without asking.
+- **When it is closed or lacks something**, the patch still opens and the node says so in the program's own words.
+
+Write something of our own only where it makes working with the program better, never to compete with it.
+
+## Where something is drawn and where it is worked out
+
 The interface never works out sound. It sends ops and requests and shows what the engine answers, so a file, an agent and a second page can do the same.
 
 ## 9. One core, two clocks — offline render is not a third executor
