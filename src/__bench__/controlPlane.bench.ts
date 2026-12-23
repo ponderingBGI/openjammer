@@ -1,4 +1,4 @@
-import { bench, describe } from 'vitest';
+import { test } from 'vitest';
 import { virtualizationWindow } from '../components/Arrangement/geometry';
 import { buildDenseEdit, buildHundredTracks } from '../song/fixtures';
 import { seededRandom } from '../song/fixtures/prng';
@@ -32,13 +32,13 @@ const verbStorm: Verb[] = Array.from({ length: 1_000 }, (_, index) => {
     }
 });
 
-describe('editing control plane', () => {
-    bench('applyVerbs(denseEdit, 1k mixed verbs)', () => {
+test('editing control plane', async ({ bench }) => {
+    await bench('applyVerbs(denseEdit, 1k mixed verbs)', () => {
         const result = applyVerbs(denseEdit, verbStorm);
         assertBench(result.inverse.length === 1_000, `verb storm produced ${result.inverse.length} inverses`);
         assertBench(result.next.tracks.length === denseEdit.tracks.length, 'verb storm lost tracks');
         assertBench(result.next !== denseEdit, 'verb storm returned its input');
-    });
+    }).run();
 
     const historyTransactions: Array<{
         verbs: EditVerb[];
@@ -62,7 +62,7 @@ describe('editing control plane', () => {
     let dispatchedHistoryVerbs = 0;
     registerHistoryDriver((verbs) => { dispatchedHistoryVerbs += verbs.length; });
 
-    bench('historyStore interleave(500 transactions + undo/redo sweeps)', () => {
+    await bench('historyStore interleave(500 transactions + undo/redo sweeps)', () => {
         const history = useHistoryStore.getState();
         history.clear();
         dispatchedHistoryVerbs = 0;
@@ -79,18 +79,18 @@ describe('editing control plane', () => {
         assertBench(result.entries.length === 500, `history retained ${result.entries.length} transactions`);
         assertBench(result.cursor === 450, `history cursor ended at ${result.cursor}`);
         assertBench(dispatchedHistoryVerbs === 200, `history dispatched ${dispatchedHistoryVerbs} verbs`);
-    });
+    }).run();
 });
 
 const normalizedHundredTracks = normalizeArrangement(hundredTracks);
 
-describe('normalization', () => {
-    bench('normalize(hundredTracks) idempotent second pass', () => {
+test('normalization', async ({ bench }) => {
+    await bench('normalize(hundredTracks) idempotent second pass', () => {
         const result = normalizeArrangement(normalizedHundredTracks);
         assertBench(result.tracks.length === 100, 'normalization lost tracks');
         assertBench(Object.keys(result.sources ?? {}).length === 2_000, 'normalization lost sources');
         assertBench(result.idCounter === normalizedHundredTracks.idCounter, 'second pass advanced the id counter');
-    });
+    }).run();
 });
 
 const ZOOM_LEVELS = [
@@ -105,14 +105,14 @@ const scrollSweep = Array.from({ length: 240 }, (_, index) => ({
     height: 900,
 }));
 
-describe('arrangement viewport math', () => {
-    bench('grid ladder across 20 zoom levels', () => {
+test('arrangement viewport math', async ({ bench }) => {
+    await bench('grid ladder across 20 zoom levels', () => {
         const results = ZOOM_LEVELS.map((pxPerTick) => getGridLadder(pxPerTick * 3_840, 4, 'adaptive'));
         assertBench(results.length === 20, 'grid ladder skipped a zoom level');
         assertBench(results[0]!.barStride === 4 && results.at(-1)!.drawBeats, 'grid ladder did not span coarse-to-fine detail');
-    });
+    }).run();
 
-    bench('virtualization window across scroll sweep', () => {
+    await bench('virtualization window across scroll sweep', () => {
         let checksum = 0;
         let finalWindow = { firstLane: 0, lastLane: 0 };
         for (const view of scrollSweep) {
@@ -121,5 +121,5 @@ describe('arrangement viewport math', () => {
         }
         assertBench(checksum > 10_000, `virtualization checksum was ${checksum}`);
         assertBench(finalWindow.lastLane <= 100 && finalWindow.lastLane > finalWindow.firstLane, 'virtualization returned an invalid lane range');
-    });
+    }).run();
 });

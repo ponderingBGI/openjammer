@@ -36,6 +36,17 @@ export function migrateSpecNodeTypes(spec: GraphSpec): GraphSpec {
 }
 
 /**
+ * A saved graph with the instrument types the old app retired (`piano`, `cello`)
+ * as what they became. Before {@link migrateSpecPortNames}: a retired type has no
+ * ports to find the wires' names in. The same graph back when it has none.
+ */
+export function migrateSpecNodeTypes(spec: GraphSpec): GraphSpec {
+    if (!Array.isArray(spec.nodes)) return spec;
+    const nodes = spec.nodes.map((node) => migrateLegacyInstrumentNode(node));
+    return nodes.some((node, index) => node !== spec.nodes[index]) ? { ...spec, nodes } : spec;
+}
+
+/**
  * Bring a saved graph spec's wire endpoints to the current port names.
  *
  * A song persists its graph by port NAME ("keys:Output" -> "spk:Audio In"), and
