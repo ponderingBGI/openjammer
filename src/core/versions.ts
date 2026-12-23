@@ -38,6 +38,8 @@ export interface Snapshot {
     layout: string;
     /** The song, as a song file holds it; none for a project that has none, or a version from before songs were kept. */
     song?: string;
+    /** The project's own kinds (its groups), as its engine says them; none for a project without, or a version from before there were any. */
+    own?: string;
 }
 
 export interface Version extends Snapshot {
@@ -128,7 +130,7 @@ export function readVersions(text: string): Version[] {
     const out: Version[] = [];
     for (const item of list as Array<Partial<Version>>) {
         if (!item || typeof item !== 'object') continue;
-        const { id, time, why, summary, patch, layout, at, song } = item;
+        const { id, time, why, summary, patch, layout, at, song, own } = item;
         if (typeof id !== 'string' || typeof time !== 'number' || !Number.isFinite(time)) continue;
         if (typeof patch !== 'string' || typeof layout !== 'string') continue;
         const version: Version = {
@@ -142,6 +144,7 @@ export function readVersions(text: string): Version[] {
             at: typeof at === 'number' && at >= 0 ? at : 0,
         };
         if (typeof song === 'string' && song) version.song = song;
+        if (typeof own === 'string' && own) version.own = own;
         const name = typeof item.name === 'string' ? cleanVersionName(item.name) : '';
         if (name) version.name = name;
         if (typeof item.to === 'number' && Number.isFinite(item.to)) version.to = item.to;
@@ -165,7 +168,7 @@ export interface KeeperHost {
     later(ms: number, run: () => void): () => void;
 }
 
-const same = (a: Snapshot | undefined, b: Snapshot) => !!a && a.patch === b.patch && a.layout === b.layout && (a.song ?? '') === (b.song ?? '');
+const same = (a: Snapshot | undefined, b: Snapshot) => !!a && a.patch === b.patch && a.layout === b.layout && (a.song ?? '') === (b.song ?? '') && (a.own ?? '') === (b.own ?? '');
 
 /**
  * Takes a project's versions as it is edited, keeps them bounded, and goes
@@ -294,6 +297,7 @@ export class VersionKeeper {
             at: taken.at,
         };
         if (taken.song) version.song = taken.song;
+        if (taken.own) version.own = taken.own;
         if (taken.to !== undefined) version.to = taken.to;
         this.versions = compact([...this.versions, version], time);
         this.phrases = [];

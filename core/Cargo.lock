@@ -1203,6 +1203,7 @@ dependencies = [
  "midir",
  "miniz_oxide",
  "oj-core",
+ "oj-group",
  "oj-notes",
  "oj-render",
  "oj-timeline",
@@ -1221,6 +1222,13 @@ dependencies = [
 [[package]]
 name = "oj-core"
 version = "0.0.0"
+
+[[package]]
+name = "oj-group"
+version = "0.0.0"
+dependencies = [
+ "oj-core",
+]
 
 [[package]]
 name = "oj-hosting"
@@ -1301,6 +1309,7 @@ name = "oj-web"
 version = "0.0.0"
 dependencies = [
  "oj-core",
+ "oj-group",
  "oj-notes",
  "oj-render",
  "oj-timeline",

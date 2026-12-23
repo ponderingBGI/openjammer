@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { newFromExample } from './helpers/newFromExample';
 import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
 import { touchPage } from './journeys/coreSupport';
@@ -353,13 +354,6 @@ test('the song this browser kept before comes in by itself, once, as a project o
     expect(await page.evaluate(() => localStorage.getItem('openjammer-graph-v2'))).toBe(kept);
     expect(errors).toEqual([]);
 });
-
-/** Open File ▸ New from Example ▸ `label`. */
-async function newFromExample(page: Page, label: string) {
-    await page.locator('.oj-topbar').getByText('File', { exact: true }).click();
-    await page.getByText('New from Example').hover();
-    await page.getByRole('menuitem', { name: label }).click();
-}
 
 const missingNow = (page: Page) => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.missingBlobs() ?? null);
 
