@@ -1202,6 +1202,7 @@ dependencies = [
  "libc",
  "midir",
  "miniz_oxide",
+ "oj-comfy",
  "oj-core",
  "oj-group",
  "oj-notes",

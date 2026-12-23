@@ -840,6 +840,8 @@ pub fn roots(patch: Option<&Path>, extra: &[PathBuf]) -> Vec<PathBuf> {
     // The plugins found on this computer, and then the copies of their
     // manifests a patch keeps, which stand in for a plugin that is missing.
     roots.extend(crate::plugins::index_dir());
+    // The workflows of this computer's ComfyUI.
+    roots.extend(crate::comfy::index_dir());
     if let Some(patch) = patch {
         roots.push(crate::plugins::kept_dir(patch));
     }
@@ -958,6 +960,7 @@ impl Library {
             dirs.sort();
             for dir in dirs {
                 match read(&dir).and_then(|found| with_module(found, &dir, frozen)) {
+                    Ok(found) if crate::comfy::follows_index(&found.spec.id, &dir) => {}
                     Ok(found) => {
                         lib.kinds.entry(found.spec.id.clone()).or_insert(found);
                     }
@@ -1136,7 +1139,17 @@ impl Library {
     /// Whether the person has allowed this exact version of a kind to run
     /// its worker with what its manifest needs.
     pub fn allowed(&self, id: &str) -> Result<bool, String> {
-        Ok(granted(id, &self.identity(id)?))
+        Ok(self.is_own_workflow(id) || granted(id, &self.identity(id)?))
+    }
+
+    /// Whether a kind is a workflow of this computer's own ComfyUI, which
+    /// runs without being allowed first ([`crate::comfy::is_own`]).
+    fn is_own_workflow(&self, id: &str) -> bool {
+        id.starts_with(crate::comfy::PREFIX)
+            && (self.kinds.get(id))
+                .filter(|found| crate::comfy::is_worker(&found.spec.worker))
+                .and_then(|found| found.dir.as_deref())
+                .is_some_and(crate::comfy::is_own)
     }
 
     /// Whether a written `kind.rs` is not built at all until its version on
@@ -1165,6 +1178,9 @@ impl Library {
         (self.kinds.iter())
             .filter(|(_, found)| !found.spec.worker.is_empty() || found.written())
             .filter(|(id, _)| {
+                if self.is_own_workflow(id) {
+                    return true;
+                }
                 self.identity(id).is_ok_and(|version| {
                     grants.contains(format!("allow {id} {}", crate::hash::hex(&version)).as_str())
                 })
@@ -1532,6 +1548,7 @@ impl Library {
     ) -> String {
         let shipped = shipped_root();
         let mut out = String::from("[");
+        let shelf = crate::comfy::index_dir().map(|index| crate::comfy::scan::Shelf::read(&index));
         for (i, (id, found)) in self.kinds.iter().enumerate() {
             let ports = oj_core::json::ports;
             let dir = found
@@ -1568,6 +1585,14 @@ impl Library {
                     );
                 }
             }
+            if crate::comfy::is_worker(&found.spec.worker) {
+                let on = shelf.as_ref().and_then(|shelf| shelf.kinds.get(id));
+                let _ = write!(
+                    more,
+                    ",\"comfyui\":{}",
+                    crate::comfy::json(found.dir.as_deref(), on)
+                );
+            }
             if found.written() {
                 let _ = write!(
                     more,
@@ -1592,7 +1617,9 @@ impl Library {
                 more.push_str(",\"shipped\":true");
             }
             let format = found.plugin.as_ref().map(|p| p.format.as_str());
-            if let Some(addon) = crate::addons::of(id, format).filter(|_| ours || format.is_some())
+            let workflow = crate::comfy::is_worker(&found.spec.worker);
+            if let Some(addon) =
+                crate::addons::of(id, format).filter(|_| ours || workflow || format.is_some())
             {
                 let _ = write!(more, ",\"addon\":{}", quote(addon));
             }

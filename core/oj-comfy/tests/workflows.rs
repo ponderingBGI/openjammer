@@ -198,9 +198,28 @@ fn a_workflow_nobody_set_up_shows_its_prompts_its_files_and_its_numbers() {
     let face = face_of(&plain());
     assert_eq!(ports(&face), ["prompt", "negative", "picture", "steps"]);
     assert_eq!(face.ins[0].start, "a {red|blue} fox");
-    assert_eq!(face.seeds, [("4".to_string(), "seed".to_string())]);
+    assert_eq!(
+        face.seeds,
+        [(("4".to_string(), "seed".to_string()), 1 << 60)]
+    );
     assert_eq!(face.dynamic.len(), 2);
     assert!(face.missing.is_empty() && !face.costs);
+}
+
+#[test]
+fn a_recipe_knows_where_the_saved_file_holds_each_value() {
+    let mut workflow = plain();
+    // The seed and the steps are saved as the same number.
+    workflow["nodes"][3]["widgets_values"] = json!([25, "fixed", 25, "heun"]);
+    let (graph, face) = (read(&workflow), face_of(&workflow));
+    let recipe = face::recipe("Fox", &workflow, &graph, &face, &classes());
+    let pens: Vec<&Value> = (recipe["ins"].as_array().unwrap().iter())
+        .map(|i| &i["pen"])
+        .collect();
+    let (prompt, negative) = (json!([3, "0"]), json!([2, "0"]));
+    let (picture, steps) = (json!([7, "0"]), json!([4, "2"]));
+    assert_eq!(pens, [&prompt, &negative, &picture, &steps]);
+    assert_eq!(recipe["outs"][0]["node"], "6");
 }
 
 #[test]

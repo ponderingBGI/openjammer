@@ -70,6 +70,12 @@ pub struct Graph {
     /// What a subgraph's author called a control on its node, where that
     /// is not the widget's name.
     pub labels: BTreeMap<Control, String>,
+    /// How far down its node each of those controls is.
+    pub rows: BTreeMap<Control, usize>,
+    /// What somebody called an input of a node, where that is not its name.
+    pub names: BTreeMap<Place, String>,
+    /// The lowest and highest somebody set for a node that is one number.
+    pub bounds: BTreeMap<String, (f64, f64)>,
     /// Node classes this server does not have.
     pub missing: BTreeSet<String>,
 }
@@ -324,15 +330,24 @@ impl<'a> Reader<'a> {
     fn lift(&mut self, level: usize, host: &'a Value) {
         let values = list(host, "widgets_values");
         let mut lifted = HashMap::new();
-        for (at, (node, widget)) in proxies(host).into_iter().enumerate() {
+        let all = proxies(host);
+        for (at, (node, widget)) in all.iter().cloned().enumerate() {
             if node == "-1" || self.input_behind(level, &node, &widget).is_some() {
                 continue;
             }
             // A name may carry the ids of the nodes it was lifted through.
             let widget = widget.rsplit(": ").next().unwrap_or(&widget).to_string();
+            // Of several with one name, each is told apart by its node.
+            let named = all
+                .iter()
+                .filter(|(_, w)| w.rsplit(": ").next() == Some(&widget));
+            let shown = match named.count() {
+                0 | 1 => widget.clone(),
+                _ => format!("{node}: {widget}"),
+            };
             let control = Control {
                 node: self.levels[level].path.clone(),
-                widget: widget.clone(),
+                widget: shown,
             };
             let value = values.get(at).filter(|v| !v.is_null()).cloned();
             lifted.insert((node, widget), (control, value));
@@ -430,6 +445,9 @@ impl<'a> Reader<'a> {
             if let Some(label) = self.label(control) {
                 graph.labels.insert(control.clone(), label.to_string());
             }
+            if let Some(row) = self.row(control) {
+                graph.rows.insert(control.clone(), row);
+            }
         }
         // What was wired to a node that does not run is not wired at all.
         let ids: HashSet<String> = graph.nodes.keys().cloned().collect();
@@ -449,6 +467,27 @@ impl<'a> Reader<'a> {
             let named = |i: &&Value| text(i, "name") == control.widget;
             let label = text(list(at, "inputs").iter().find(named)?, "label");
             (!label.is_empty()).then_some(label)
+        })
+    }
+
+    /// Where on the node of a subgraph a control is, counted from the top.
+    fn row(&self, control: &Control) -> Option<usize> {
+        let level = *self.inside.get(&control.node)?;
+        let (_, host) = self.levels[level].host?;
+        let lifted = |node: &String, widget: &String| {
+            let lifted = &self.levels[level].lifted;
+            let name = widget.rsplit(": ").next().unwrap_or(widget);
+            let own = lifted.get(&(node.clone(), name.to_string()));
+            own.is_some_and(|(c, _)| c == control)
+                || self.input_behind(level, node, widget) == Some(&control.widget)
+        };
+        let all = proxies(host);
+        let row = all.iter().position(|(node, widget)| lifted(node, widget));
+        row.or_else(|| {
+            let inputs = list(self.levels[level].canvas, "inputs");
+            inputs
+                .iter()
+                .position(|i| text(i, "name") == control.widget)
         })
     }
 
@@ -514,6 +553,10 @@ impl<'a> Reader<'a> {
                 _ => None,
             };
             let place = (path.clone(), name.to_string());
+            let label = text(input, "label");
+            if !label.is_empty() && label != name {
+                graph.names.insert(place.clone(), label.into());
+            }
             match given {
                 None => {}
                 Some(Given::Link(from, out)) => {
@@ -528,6 +571,10 @@ impl<'a> Reader<'a> {
                     }
                 }
             }
+        }
+        let bound = |name: &str| node.get("properties")?.get(name)?.as_f64();
+        if let (Some(min), Some(max)) = (bound("min"), bound("max")) {
+            graph.bounds.insert(path.clone(), (min, max));
         }
         let title = match text(node, "title") {
             "" => class,
@@ -571,7 +618,7 @@ impl<'a> Reader<'a> {
         }
         let here = &self.levels[level];
         if origin.node == FROM_OUTSIDE.to_string() {
-            return self.from_outside(level, origin.slot, kind, steps + 1);
+            return self.outside(level, origin.slot, kind, steps + 1);
         }
         let Some(node) = here.nodes.get(&origin.node).copied() else {
             return Ok(None);
@@ -642,7 +689,7 @@ impl<'a> Reader<'a> {
 
     /// What comes into a subgraph through one of its inputs: what is wired
     /// to its node there, or else the control its node shows.
-    fn from_outside(
+    fn outside(
         &self,
         level: usize,
         slot: usize,
@@ -844,6 +891,14 @@ fn widgets(node: &Value, info: &Value) -> Vec<(String, Value)> {
         }
     }
     found
+}
+
+/// The choices a `CustomCombo` was given by whoever made the workflow, by
+/// its inputs as the server runs them. No other node has any.
+pub fn own_choices(inputs: &Map<String, Value>) -> Vec<String> {
+    let option = |n: usize| inputs.get(&format!("option{n}"))?.as_str();
+    let all = (1..).map_while(option).filter(|o| !o.is_empty());
+    all.map(String::from).collect()
 }
 
 /// The values a node was saved with, taken one after the other.

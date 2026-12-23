@@ -28,10 +28,10 @@ pub enum Data {
     Choice,
     /// A number, and whether it is a whole one.
     Number {
-        /// The lowest it may be.
-        min: f64,
-        /// The highest it may be.
-        max: f64,
+        /// The lowest it may be, when the server says.
+        min: Option<f64>,
+        /// The highest it may be, when the server says.
+        max: Option<f64>,
         /// Whether it is a whole one.
         whole: bool,
     },
@@ -84,6 +84,8 @@ pub struct In {
     pub start: Value,
     /// Where it goes.
     pub places: Vec<Place>,
+    /// The control on ComfyUI's canvas that it is.
+    pub control: Control,
 }
 
 /// An output of the node.
@@ -95,6 +97,8 @@ pub struct Out {
     pub data: Data,
     /// The workflow's node that gives it.
     pub node: String,
+    /// The input of that node it goes into.
+    pub into: String,
 }
 
 /// The sockets of a workflow, and what running it takes.
@@ -105,8 +109,8 @@ pub struct Face {
     /// Its outputs, most wanted first.
     pub outs: Vec<Out>,
     /// The seeds that ComfyUI would change from run to run, which the
-    /// node's `take` changes.
-    pub seeds: Vec<Place>,
+    /// node's `take` changes, each with the highest it may be.
+    pub seeds: Vec<(Place, u64)>,
     /// The texts ComfyUI's page reads `{one|other}` and comments in.
     pub dynamic: Vec<Place>,
     /// Whether a node of it is a paid service's.
@@ -138,6 +142,10 @@ const TURNED: [&str; 16] = [
     "megapixels",
 ];
 
+/// A port's number is a 32-bit float, which holds every whole number up to
+/// this one.
+const EXACT: f64 = 16_777_215.0;
+
 /// The port that moves every seed on.
 pub const TAKE: &str = "take";
 
@@ -157,8 +165,9 @@ pub fn face(workflow: &Value, graph: &Graph, classes: &Classes) -> Face {
                 continue;
             };
             let place = (id.clone(), name.clone());
-            if is_seed(spec) {
-                face.seeds.push(place);
+            if is_seed(node, name, spec) {
+                let most = spec.pointer("/1/max").and_then(Value::as_u64);
+                face.seeds.push((place, most.unwrap_or(u64::MAX)));
             } else if flag(spec, "dynamicPrompts") {
                 face.dynamic.push(place);
             } else if let Some(file) = lacks(spec, value) {
@@ -269,8 +278,15 @@ fn flag(spec: &Value, name: &str) -> bool {
     spec.get(1).and_then(|s| s.get(name)) == Some(&Value::Bool(true))
 }
 
-fn is_seed(spec: &Value) -> bool {
+fn is_seed(node: &Node, name: &str, spec: &Value) -> bool {
+    // Any whole number may be one that ComfyUI changes from run to run: a
+    // width is one too, and stays what it is. A seed is called that.
+    let called = match name {
+        "value" => &node.title,
+        name => name,
+    };
     type_of(spec) == "INT"
+        && called.to_lowercase().contains("seed")
         && spec
             .pointer("/1/control_after_generate")
             .is_some_and(|c| c != false)
@@ -360,48 +376,48 @@ fn outs(workflow: &Value, graph: &Graph, classes: &Classes) -> Vec<Out> {
     let ends = |id: &String, node: &Node| {
         let info = info(classes, node)?;
         (info.get("output_node")? == true).then_some(())?;
-        Some((
-            id.clone(),
-            given(node, info)?,
-            info.pointer("/input/required/filename_prefix").is_some(),
-        ))
+        let saves = info.pointer("/input/required/filename_prefix").is_some();
+        let (data, into) = given(node, info)?;
+        Some(((id.clone(), data, into), saves))
     };
     let mut all: Vec<_> = graph
         .nodes
         .iter()
         .filter_map(|(id, node)| ends(id, node))
         .collect();
-    all.sort_by_key(|(id, _, _)| order(id));
+    all.sort_by_key(|((id, ..), _)| order(id));
     let named = workflow
         .pointer("/extra/linearData/outputs")
         .and_then(Value::as_array);
     let named: Vec<String> = named.into_iter().flatten().filter_map(id_of).collect();
     let is_named = |id: &str| named.iter().position(|n| n == id);
-    if all.iter().any(|(id, _, _)| is_named(id).is_some()) {
-        all.retain(|(id, _, _)| is_named(id).is_some());
-        all.sort_by_key(|(id, _, _)| is_named(id));
-    } else if all.iter().any(|(_, _, saves)| *saves) {
-        all.retain(|(_, _, saves)| *saves);
+    if all.iter().any(|((id, ..), _)| is_named(id).is_some()) {
+        all.retain(|((id, ..), _)| is_named(id).is_some());
+        all.sort_by_key(|((id, ..), _)| is_named(id));
+    } else if all.iter().any(|(_, saves)| *saves) {
+        all.retain(|(_, saves)| *saves);
     }
     let mut names = Names::default();
     // A job has these two of its own.
     names.take("busy");
     names.take("progress");
-    let out = |(id, data, _): (String, Data, bool)| {
-        let name = graph.nodes.get(&id).and_then(|n| own_title(n, classes));
+    let out = |((node, data, into), _): ((String, Data, String), bool)| {
+        let name = graph.nodes.get(&node).and_then(|n| own_title(n, classes));
         // Most people never name a node that saves: only then is it a name.
         let port = names.take(&name.unwrap_or_else(|| data.word().to_string()));
         Out {
             port,
             data,
-            node: id,
+            node,
+            into,
         }
     };
     all.into_iter().take(MOST).map(out).collect()
 }
 
-/// What a node that ends a workflow gives, by what goes into it.
-fn given(node: &Node, info: &Value) -> Option<Data> {
+/// What a node that ends a workflow gives, by what goes into it, and the
+/// input it goes into.
+fn given(node: &Node, info: &Value) -> Option<(Data, String)> {
     let named = node.class.to_lowercase();
     let moves = ["webm", "video", "animated"]
         .iter()
@@ -428,7 +444,9 @@ fn given(node: &Node, info: &Value) -> Option<Data> {
             };
             // A video with its sound is a video.
             match (&found, &data) {
-                (None, _) | (Some(Data::Sound), Data::Video) => found = Some(data),
+                (None, _) | (Some((Data::Sound, _)), Data::Video) => {
+                    found = Some((data, name.clone()))
+                }
                 _ => {}
             }
         }
@@ -536,16 +554,21 @@ impl<'a> Picker<'a> {
         let (node, place, spec) = self.place(control)?;
         let start = node.inputs.get(&place.1)?.clone();
         let number = |name: &str| spec.pointer(&format!("/1/{name}")).and_then(Value::as_f64);
+        // A node that is one number may have been given bounds of its own.
+        let own = self
+            .graph
+            .bounds
+            .get(&place.0)
+            .filter(|(min, max)| place.1 == "value" && min < max);
         let data = match (type_of(spec), upload(spec)) {
             (_, Some(file)) => file,
-            _ if is_seed(spec) => return None,
+            _ if is_seed(node, &place.1, spec) => return None,
             ("STRING", _) => Data::Text,
             ("COMBO", _) if start.is_string() => Data::Choice,
             ("BOOLEAN", _) => Data::Switch,
             (kind @ ("INT" | "FLOAT"), _) => Data::Number {
-                // A port's number is a 32-bit float, exact up to here.
-                min: number("min").unwrap_or(-16777215.0).max(-16777215.0),
-                max: number("max").unwrap_or(16777215.0).min(16777215.0),
+                min: own.map(|o| o.0).or(number("min")).filter(|n| *n > -EXACT),
+                max: own.map(|o| o.1).or(number("max")).filter(|n| *n < EXACT),
                 whole: kind == "INT",
             },
             _ => return None,
@@ -559,6 +582,7 @@ impl<'a> Picker<'a> {
                 data,
                 start,
                 places,
+                control: control.clone(),
             },
         ))
     }
@@ -573,14 +597,20 @@ impl<'a> Picker<'a> {
     ) -> String {
         // On a subgraph's own node its author named it.
         let lifted = !self.graph.nodes.contains_key(&control.node);
-        let label = self.graph.labels.get(control).map(|label| slug(label));
+        let label = self.graph.labels.get(control);
+        let label = label.or_else(|| self.graph.names.get(place));
+        let label = label
+            .map(|label| slug(label))
+            .filter(|label| !label.is_empty());
         let titled = || own_title(node, self.classes);
         let plain = slug(place.1.rsplit('.').next().unwrap_or(&place.1));
         let own = match lifted {
             // `value` says nothing: the node inside does, by its title.
-            true if label.is_none() && plain == "value" => titled().or(Some(plain.clone())),
+            true if label.is_none() && ["value", "choice", "text"].contains(&plain.as_str()) => {
+                titled().or(Some(plain.clone()))
+            }
             true => label.or_else(|| Some(slug(&control.widget))),
-            false => titled(),
+            false => label.or_else(titled),
         };
         let is_prompt = *data == Data::Text && flag(spec, "multiline");
         let name = match data {
@@ -608,11 +638,13 @@ impl<'a> Picker<'a> {
     /// The controls that become sockets when nobody picked any.
     fn guess(&self) -> Vec<Control> {
         let mut found: Vec<(&Control, u8)> = Vec::new();
+        let is_lifted = |c: &Control| !self.graph.nodes.contains_key(&c.node);
+        let any_lifted = self.graph.controls.keys().any(is_lifted);
         for control in self.graph.controls.keys() {
             let Some((node, place, spec)) = self.place(control) else {
                 continue;
             };
-            let lifted = !self.graph.nodes.contains_key(&control.node);
+            let lifted = is_lifted(control);
             let outer = !control.node.contains(':');
             let value = node
                 .inputs
@@ -623,7 +655,8 @@ impl<'a> Picker<'a> {
                 0
             } else if flag(spec, "multiline") {
                 // The code of a shader or a script is no prompt.
-                if value.contains("void main") || value.contains("return ") {
+                let code = ["Math", "Expression", "Script", "Code", "GLSL"];
+                if code.iter().any(|word| node.class.contains(word)) {
                     continue;
                 }
                 if outer {
@@ -643,15 +676,17 @@ impl<'a> Picker<'a> {
             };
             found.push((control, rank));
         }
-        // A prompt deep inside counts only when none is in sight.
-        let seen = found.iter().any(|(_, rank)| *rank == 1);
+        // A prompt deep inside counts only when none is in sight, and the
+        // author lifted nothing.
+        let seen = any_lifted || found.iter().any(|(_, rank)| *rank == 1);
         found.retain(|(_, rank)| *rank != 2 || !seen);
         let turned = |c: &Control| TURNED.iter().position(|t| *t == c.widget);
         let negative = |c: &Control| {
             self.place(c)
                 .is_some_and(|(_, place, _)| self.texts.get(&place.0) == Some(&true))
         };
-        found.sort_by_key(|(c, rank)| (*rank, negative(c), turned(c), order(&c.node)));
+        let row = |c: &Control| self.graph.rows.get(c);
+        found.sort_by_key(|(c, rank)| (*rank, negative(c), turned(c), order(&c.node), row(c)));
         found.into_iter().map(|(c, _)| c.clone()).collect()
     }
 }
@@ -692,6 +727,7 @@ pub fn closed(blueprint: &Value) -> Option<Value> {
         input["link"] = json!(next);
         next += 1;
     }
+    let mut ends = Vec::new();
     for (slot, output) in host.get("outputs")?.as_array()?.iter().enumerate() {
         let kind = output.get("type")?.as_str()?;
         let (class, into) = match kind {
@@ -702,14 +738,26 @@ pub fn closed(blueprint: &Value) -> Option<Value> {
             "STRING" => ("PreviewAny", "source"),
             _ => continue,
         };
-        nodes.push(json!({ "id": next, "type": class, "mode": 0, "outputs": [],
-            "inputs": [{ "name": into, "type": kind, "link": next }] }));
+        let mut end = json!({ "id": next, "type": class, "mode": 0, "outputs": [],
+            "inputs": [{ "name": into, "type": kind, "link": next }] });
+        // Most are called what they are, an IMAGE, which is no name.
+        let title = output.get("label").or(output.get("name"))?;
+        if title
+            .as_str()
+            .is_some_and(|t| !t.eq_ignore_ascii_case(kind))
+        {
+            end["title"] = title.clone();
+        }
+        nodes.push(end);
+        ends.push(next);
         links.push(json!([next, id, slot, next, 0, kind]));
         next += 1;
     }
-    if !links.iter().any(|link| link[1] == id) {
+    if ends.is_empty() {
         return None;
     }
+    // All of them count, the ones that only show something too.
+    workflow["extra"] = json!({ "linearData": { "outputs": ends } });
     workflow["nodes"][0]["inputs"] = Value::Array(host_inputs);
     workflow["nodes"].as_array_mut()?.extend(nodes);
     workflow["links"].as_array_mut()?.extend(links);
@@ -728,16 +776,13 @@ pub fn manifest(id: &str, face: &Face) -> String {
         let (port, kind) = (&input.port, input.data.port_type());
         let line = match &input.data {
             Data::Number { min, max, .. } => {
-                let start = input
-                    .start
-                    .as_f64()
-                    .unwrap_or(0.0)
-                    .clamp(*min, (*max).max(*min));
-                let bounds = if min < max {
-                    format!(" min={min} max={max}")
-                } else {
-                    String::new()
+                let start = input.start.as_f64().unwrap_or(0.0).clamp(-EXACT, EXACT);
+                let start = min.map_or(start, |min| start.max(min));
+                let start = max.map_or(start, |max| start.min(max));
+                let bound = |name: &str, at: &Option<f64>| {
+                    at.map_or(String::new(), |at| format!(" {name}={at}"))
                 };
+                let bounds = bound("min", min) + &bound("max", max);
                 format!("in {port} value default={start}{bounds}")
             }
             Data::Switch => {
@@ -756,7 +801,7 @@ pub fn manifest(id: &str, face: &Face) -> String {
         out.push('\n');
     }
     if !face.seeds.is_empty() {
-        out.push_str(&format!("in {TAKE} value default=1 min=1 max=16777215\n"));
+        out.push_str(&format!("in {TAKE} value default=1 min=1 max={EXACT}\n"));
     }
     for output in &face.outs {
         out.push_str(&format!(
@@ -786,34 +831,115 @@ fn quoted(text: &str) -> String {
 
 /// What running the node takes, kept beside its manifest: the graph, where
 /// each input goes in it, and which of its nodes gives each output.
-pub fn recipe(title: &str, graph: &Graph, face: &Face) -> Value {
-    let ins = face.ins.iter().map(
-        |i| json!({ "port": i.port, "data": i.data.word(), "start": i.start, "places": i.places }),
-    );
-    let outs = face
-        .outs
-        .iter()
-        .map(|o| json!({ "port": o.port, "data": o.data.word(), "node": o.node }));
+pub fn recipe(
+    title: &str,
+    workflow: &Value,
+    graph: &Graph,
+    face: &Face,
+    classes: &Classes,
+) -> Value {
+    let mut api = graph.api();
+    let ins = face.ins.iter().map(|i| {
+        let pen = pen(workflow, graph, i, classes);
+        json!({ "port": i.port, "data": i.data.word(), "start": i.start, "places": i.places, "pen": pen })
+    });
+    let ins: Vec<Value> = ins.collect();
+    let outs = face.outs.iter().map(|o| {
+        // A workflow may save in any format. One Openjammer does not read
+        // is taken from a preview beside it, which ComfyUI always has.
+        let class = graph.nodes.get(&o.node).map_or("", |n| n.class.as_str());
+        let look = match o.data {
+            Data::Picture if !["SaveImage", "PreviewImage", "MaskPreview"].contains(&class) => {
+                Some(("PreviewImage", "images"))
+            }
+            Data::Sound if !["SaveAudio", "PreviewAudio"].contains(&class) => {
+                Some(("PreviewAudio", "audio"))
+            }
+            _ => None,
+        };
+        let node = match look.filter(|(class, _)| classes.contains_key(*class)) {
+            Some((class, into)) => {
+                let id = format!("oj:{}", o.port);
+                let from = api[&o.node]["inputs"][&o.into].clone();
+                api[&id] = json!({ "class_type": class, "inputs": { into: from } });
+                id
+            }
+            None => o.node.clone(),
+        };
+        json!({ "port": o.port, "data": o.data.word(), "node": node, "saves": o.node })
+    });
+    let outs: Vec<Value> = outs.collect();
     json!({
         "title": title,
-        "ins": ins.collect::<Vec<_>>(),
-        "outs": outs.collect::<Vec<_>>(),
+        "ins": ins,
+        "outs": outs,
         "seeds": face.seeds,
         "dynamic": face.dynamic,
-        "graph": graph.api(),
+        "graph": api,
     })
+}
+
+/// Where the saved workflow itself holds an input's value: the node, and the
+/// key in its values. A picture made with another prompt then carries the
+/// workflow with that prompt in it, and opens in ComfyUI as it was made.
+fn pen(workflow: &Value, graph: &Graph, input: &In, classes: &Classes) -> Option<Value> {
+    let nodes = workflow.get("nodes")?.as_array()?;
+    let is_it = |n: &Value| n.get("id").and_then(id_of).as_ref() == Some(&input.control.node);
+    let at = nodes.iter().position(is_it)?;
+    let start = &input.start;
+    let is_start = |v: &Value| v == start || v.as_f64().is_some_and(|v| start.as_f64() == Some(v));
+    let keys: Vec<String> = match nodes[at].get("widgets_values")? {
+        Value::Array(all) => {
+            let same = all.iter().enumerate().filter(|(_, v)| is_start(v));
+            same.map(|(i, _)| i.to_string()).collect()
+        }
+        Value::Object(all) => {
+            let named =
+                |(name, v): &(&String, &Value)| **name == input.control.widget && is_start(v);
+            all.iter()
+                .filter(named)
+                .map(|(name, _)| name.clone())
+                .collect()
+        }
+        _ => return None,
+    };
+    // Where two widgets hold the same, the one that moves this input is it.
+    let place = input.places.first()?;
+    let held = |g: &Graph| g.nodes.get(&place.0)?.inputs.get(&place.1).cloned();
+    let other = match start {
+        Value::Bool(on) => json!(!on),
+        Value::String(text) => json!(format!("{text} ")),
+        _ => json!(start.as_f64()? + 1.0),
+    };
+    let moves = |key: &&String| {
+        let mut changed = workflow.clone();
+        match changed.pointer_mut(&format!("/nodes/{at}/widgets_values/{key}")) {
+            Some(value) => *value = other.clone(),
+            None => return false,
+        }
+        graph::read(&changed, classes).is_ok_and(|g| held(&g) != held(graph))
+    };
+    let key = match keys.as_slice() {
+        [one] => one,
+        many => many.iter().find(moves)?,
+    };
+    Some(json!([nodes[at].get("id")?, key]))
 }
 
 /// The words a server has for each choice of a node, by port.
 pub fn offered(graph: &Graph, face: &Face, classes: &Classes) -> BTreeMap<String, Vec<String>> {
     let words = |input: &In| {
         let (id, name) = input.places.first()?;
-        let spec = spec(classes, graph.nodes.get(id)?, name)?;
-        let words = graph::choices(spec).iter().filter_map(|w| {
-            let word = w.as_str().or_else(|| w.get("key").and_then(Value::as_str));
-            word.map(String::from)
-        });
-        Some((input.port.clone(), words.collect()))
+        let node = graph.nodes.get(id)?;
+        let mut all = graph::own_choices(&node.inputs);
+        if all.is_empty() {
+            let said = graph::choices(spec(classes, node, name)?).iter();
+            all = said
+                .filter_map(|w| w.as_str().or_else(|| w.get("key")?.as_str()))
+                .map(String::from)
+                .collect();
+        }
+        Some((input.port.clone(), all))
     };
     face.ins
         .iter()
