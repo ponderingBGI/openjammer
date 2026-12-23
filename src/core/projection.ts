@@ -32,6 +32,7 @@ import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, portWords, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { backstage, stripsAfter, throughCables } from './backstage';
+import { jointsOf, tidyLines, wireLines } from './joins';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
@@ -290,6 +291,23 @@ export function kindTitle(kind: Kind): string {
     return kind.plugin?.name || kindLabel(kind.id);
 }
 
+const idWords = new WeakMap<ReadonlyMap<string, Kind>, Set<string>>();
+
+/**
+ * The name in a node's id, where somebody chose one: the `bass` an assistant or
+ * a file wrote is "Bass". An id made from a kind's last word (`poly2`), one that
+ * is no word (`fx1`, `gen_ref`), and a plugin, which has a name, give none.
+ */
+export function chosenName(kinds: ReadonlyMap<string, Kind>, kind: Kind | undefined, id: string): string | undefined {
+    const [, words, number] = id.match(/^([a-z]+(?:-[a-z]+)*)-?(\d*)$/i) ?? [];
+    if (!words || words.length < 3 || !/[aeiouy]/i.test(words) || !kind || kind.plugin) return undefined;
+    let made = idWords.get(kinds);
+    if (!made) idWords.set(kinds, made = new Set([...kinds.keys(), 'x.node', 'x.group'].map((one) => one.split('.').pop()!.toLowerCase())));
+    if (made.has(words.toLowerCase())) return undefined;
+    const said = words.replace(/-/g, ' ');
+    return `${said.charAt(0).toUpperCase()}${said.slice(1)}${number ? ` ${number}` : ''}`;
+}
+
 /** The definition a generic face is registered with: `AutoParamPanel` over the kind's number inputs. */
 export function genericDefinition(kind: Kind): NodeDefinition {
     const params = kindParams(kind);
@@ -400,6 +418,22 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
     speaker: { width: 232, height: 262 },
 };
 
+/** The cards that are taller than the others until they are opened. */
+const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'note.steps': 545, 'ctl.transport': 552 };
+
+/** About how big a card is until it is opened ({@link nodeSize} is what it takes then). */
+export function restingSize(model: CoreModel, kindId: string, id?: string): { width: number; height: number } {
+    const { width, height } = nodeSize(model, kindId, id);
+    const kind = model.kinds.get(kindId);
+    if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
+    // The dials of a card at rest stand in one row, those it keeps folded left out.
+    const dials = faceForKind(kindId) ? 0 : (kind?.in ?? []).filter((port) => isNumberInput(port) && !folded(kindId, port.name)).length;
+    return { width: dials > 3 && dials <= KNOB_LIMIT ? Math.max(width, 32 + 78 * dials) : width, height: Math.min(height, TALL_AT_REST[kindId] ?? 240) };
+}
+
+/** How wide the generic face is with four dials in one row. */
+const FOUR_DIALS = 366;
+
 /**
  * About how big a node of a kind is drawn: the size the page's own layout
  * uses, and the Picture card when it puts a photo beside itself. `id` is the
@@ -424,10 +458,10 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
     if (generatorOf(kind)) return pictureCardSize(kind!, wired);
     if (kindId === 'picture.file') return { ...PHOTO_CARD };
     const live = liveFaceOf(kind, kindId);
-    // The dial panel lays its dials in rows of three, about 78 px each.
-    const dials = kind ? Math.min(3, kind.in.filter(isNumberInput).length) : 0;
+    // The dial panel lays its dials in rows of three, about 78 px each; four stand in one row.
+    const dials = kind ? kind.in.filter(isNumberInput).length : 0;
     return {
-        width: Math.max(live?.width ?? 200, 32 + 78 * dials),
+        width: Math.max(live?.width ?? 200, dials === 4 ? FOUR_DIALS : 32 + 78 * Math.min(3, dials)),
         height: (kind ? genericHeight(kind, wired) : 120) + (live?.extraHeight ?? 0),
     };
 }
@@ -550,6 +584,8 @@ function projectNode(
         specialNodes: [],
     };
     if (pluginId) projected.pluginId = pluginId;
+    const name = chosenName(model.kinds, kind, id);
+    if (name) projected.name = name;
     return projected;
 }
 
@@ -673,14 +709,22 @@ export interface CoreClip {
 /** Copy nodes as they are now: what `taken()` in `canvas.js` takes. Null when none is a node. */
 export function takeCopy(model: CoreModel, overlay: CoreOverlay, ids: Iterable<string>): CoreClip | null {
     const nodes: CoreClip['nodes'] = [];
-    for (const id of ids) {
+    const chosen = new Set(ids);
+    // Two cables in a socket of a copy are two cables again: what adds them up comes along.
+    const joints = jointsOf(model.patch);
+    for (let more = true; more;) {
+        more = false;
+        for (const [id, to] of joints) if (!chosen.has(id) && chosen.has(splitRef(to)[0])) more = Boolean(chosen.add(id));
+    }
+    for (const id of chosen) {
         const node = model.patch.nodes.get(id);
         if (node) nodes.push({ id, kind: node.kind, sets: [...node.sets], at: { ...positionOf(model, overlay, id) } });
     }
     if (!nodes.length) return null;
     const copied = new Set(nodes.map((node) => node.id));
     const wires = [...model.patch.wires].filter(([to]) => copied.has(splitRef(to)[0])).map(([to, from]) => ({ from, to }));
-    const corner = { x: Math.min(...nodes.map((node) => node.at.x)), y: Math.min(...nodes.map((node) => node.at.y)) };
+    const seen = nodes.filter((node) => !joints.has(node.id));
+    const corner = { x: Math.min(...seen.map((node) => node.at.x)), y: Math.min(...seen.map((node) => node.at.y)) };
     return { nodes, wires, corner };
 }
 
@@ -703,6 +747,7 @@ export function againLines(
     const names = new Map<string, string>();
     const claimed = new Set(reserved);
     const lines: string[] = [];
+    const joints = jointsOf({ ...model.patch, nodes: new Map(clip.nodes.map((node) => [node.id, { kind: node.kind, sets: new Map(node.sets) }])), wires: new Map(clip.wires.map(({ from, to }) => [to, from])) });
     // A pasted keys.in is a new keyboard: the next free number, not the original's.
     const modes: number[] = [];
     for (const node of clip.nodes) {
@@ -710,6 +755,7 @@ export function againLines(
         claimed.add(name);
         names.set(node.id, name);
         lines.push([`node ${name} ${node.kind}`, ...node.sets.map(([port, value]) => `${port}=${value}`)].join(' '));
+        if (joints.has(node.id)) continue;
         const key = node.kind === KEYS_KIND ? newKeysMode(model, modes) : undefined;
         if (key !== undefined) modes.push(key);
         lines.push(`layout node ${name} place x=${round(node.at.x + dx)} y=${round(node.at.y + dy)}${key !== undefined ? ` key=${key}` : ''}`);
@@ -722,6 +768,9 @@ export function againLines(
         if (!names.has(source) && (!sameLevel || !model.patch.nodes.has(source))) continue;
         lines.push(`wire ${names.get(source) ?? source}.${output} -> ${names.get(target)}.${input}`);
     }
+    lines.push(...tidyLines(model.patch, lines, [...joints.keys()].map((id) => names.get(id)!)));
+    // What adds two cables up is nothing to choose.
+    for (const id of joints.keys()) names.delete(id);
     return { lines, names };
 }
 
@@ -771,9 +820,12 @@ export function kindForNewNode(type: NodeType): FaceEntry | Refusal {
     return rows[0]!;
 }
 
-/** Wire an output into an input, replacing what was wired there. */
-export function connectLines(model: CoreModel, from: string, to: string): string[] {
-    return [...(model.patch.wires.has(to) ? [`unwire ${to}`] : []), `wire ${from} -> ${to}`];
+/**
+ * Wire an output into an input, beside the sounds or the notes that go in
+ * there already ({@link wireLines}), or in the place of a value.
+ */
+export function connectLines(model: CoreModel, from: string, to: string, reserved: ReadonlySet<string> = new Set()): string[] {
+    return wireLines(model.patch, model.kinds, from, to, (base) => freeName(model, base, reserved));
 }
 
 /** Remove nodes (and their places) and wires. Wires of removed nodes go with them. */

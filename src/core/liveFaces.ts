@@ -27,7 +27,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 170, width: 220 },
     'audio.recorder': { extraHeight: 190, width: 220 },
-    'audio.looper': { extraHeight: 150, width: 240 },
+    'audio.looper': { extraHeight: 150, width: 332 },
     'picture.out': { extraHeight: 130, width: 224 },
     'audio.filter': { extraHeight: 160, width: 258 },
     'audio.distortion': { extraHeight: 116, width: 258 },
@@ -122,6 +122,9 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['channel', 'cc']),
     'midi.in': new Set(['channel', 'name']),
     'audio.click': new Set(['pitch', 'length']),
+    // Position and tempo follow the song with no wire.
+    'ctl.cycle': new Set(['position', 'bpm']),
+    'note.arp': new Set(['gate', 'hold', 'position', 'bpm']),
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'decay', 'sustain', 'pedal', 'bend', 'range']),
     'audio.string': new Set(['transpose', 'attack', 'pedal']),

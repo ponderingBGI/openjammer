@@ -1,0 +1,108 @@
+/** Two cables in one socket: they add up, no card shows for it, and pulling one out leaves the other as it was. */
+
+import { describe, expect, it } from 'vitest';
+import { throughTrack } from '../backstage';
+import { jointsOf, patchAfter, tidyLines, withJoints } from '../joins';
+import { againLines, connectLines, deleteLines, emptyOverlay, projectGraph, takeCopy, type CoreModel } from '../projection';
+import { docFromLines, type CoreDoc, type Kind } from '../protocol';
+import shipped from './fixtures/kinds.json';
+
+const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+const model = (patch: CoreDoc): CoreModel => ({ kinds: KINDS, patch, layout: docFromLines([]) });
+const START = docFromLines(['node a audio.sine', 'node b audio.sine', 'node c audio.sine', 'node lfo ctl.lfo', 'node out audio.out', 'wire a.audio -> out.audio']);
+
+const connect = (patch: CoreDoc, from: string, to: string) => patchAfter(patch, connectLines(model(patch), from, throughTrack(patch, to)));
+const edited = (patch: CoreDoc, lines: string[]) => patchAfter(patch, [...lines, ...tidyLines(patch, lines)]);
+const cables = (patch: CoreDoc) => [...projectGraph(model(patch), emptyOverlay()).connections.values()];
+const seen = (patch: CoreDoc) => cables(patch).map((wire) => `${wire.sourceNodeId} -> ${wire.targetNodeId}.${wire.targetPortId}`).sort();
+const cards = (patch: CoreDoc) => [...projectGraph(model(patch), emptyOverlay()).nodes.keys()];
+const wires = (patch: CoreDoc) => [...patch.wires].map(([to, from]) => `${from} -> ${to}`).sort();
+const pull = (patch: CoreDoc, from: string) => edited(patch, [`unwire ${cables(patch).find((wire) => wire.sourceNodeId === from)!.id}`]);
+
+describe('two cables in one socket', () => {
+    const two = connect(START, 'b.audio', 'out.audio');
+    const three = connect(two, 'c.audio', 'out.audio');
+
+    it('add up, however many, and show as cables with no card between', () => {
+        expect(seen(three)).toEqual(['a -> out.audio', 'b -> out.audio', 'c -> out.audio']);
+        expect(cards(three)).toEqual(cards(START));
+        expect(new Set(cables(three).map((wire) => wire.id)).size).toBe(3);
+        expect([...jointsOf(three).keys()].map((id) => three.nodes.get(id)!.kind)).toEqual(['audio.mix', 'audio.mix']);
+        // The one that is there already is not put in again.
+        expect(connectLines(model(three), 'b.audio', 'out.audio')).toEqual([]);
+    });
+
+    it('leave the patch as it was when one is pulled out, whichever it is', () => {
+        expect(wires(pull(two, 'b'))).toEqual(wires(START));
+        expect(pull(two, 'b').nodes.size).toBe(START.nodes.size);
+        for (const gone of ['a', 'b', 'c']) expect(seen(pull(three, gone))).toEqual(['a', 'b', 'c'].filter((id) => id !== gone).map((id) => `${id} -> out.audio`));
+        const last = pull(pull(three, 'a'), 'c');
+        expect(wires(last)).toEqual(['b.audio -> out.audio']);
+        expect(jointsOf(last).size).toBe(0);
+        expect(last.nodes.size).toBe(START.nodes.size);
+    });
+
+    it('go with what they come from, and with what hears them', () => {
+        const without = (ids: string[]) => edited(three, deleteLines(model(three), ids));
+        expect(seen(without(['b']))).toEqual(['a -> out.audio', 'c -> out.audio']);
+        expect(wires(without(['a', 'b']))).toEqual(['c.audio -> out.audio']);
+        expect([...without(['out']).nodes.keys()]).toEqual(['a', 'b', 'c', 'lfo']);
+    });
+
+    it('are for sounds and notes: a value takes the place of the old one', () => {
+        const patch = docFromLines(['node k1 keys.in', 'node k2 keys.in', 'node l1 ctl.lfo', 'node l2 ctl.lfo', 'node v audio.voice', 'node f audio.filter', 'wire k1.notes -> v.notes', 'wire l1.value -> f.cutoff']);
+        const after = connect(connect(patch, 'k2.notes', 'v.notes'), 'l2.value', 'f.cutoff');
+        expect(seen(after)).toEqual(['k1 -> v.notes', 'k2 -> v.notes', 'l2 -> f.cutoff']);
+    });
+
+    it('let an effect take the place of the sound it hears, and no other', () => {
+        const patch = patchAfter(two, ['node fx audio.delay', 'wire a.audio -> fx.audio']);
+        const through = connect(patch, 'fx.audio', 'out.audio');
+        expect(seen(through)).toEqual(['a -> fx.audio', 'b -> out.audio', 'fx -> out.audio']);
+        // The dry sound beside it is one more cable.
+        expect(seen(connect(through, 'a.audio', 'out.audio'))).toEqual(['a -> fx.audio', 'a -> out.audio', 'b -> out.audio', 'fx -> out.audio']);
+    });
+
+    it('take a track\'s mix off an output that a second sound goes into', () => {
+        const patch = docFromLines([
+            'node t timeline.track', 'node v audio.voice', 'node p audio.pan', 'node out audio.out', 'node b audio.sine',
+            'wire t.notes -> v.notes', 'wire v.audio -> p.audio', 'wire t.pan -> p.pan', 'wire p.audio -> out.audio', 'wire t.gain -> out.volume', 'wire t.muted -> out.mute',
+        ]);
+        const after = connect(patch, 'b.audio', 'out.audio');
+        expect(after.wires.has('out.volume') || after.wires.has('out.mute')).toBe(false);
+        expect(after.wires.get('t-gain.gain')).toBe('t.level');
+        expect(seen(after).filter((wire) => wire.endsWith('out.audio'))).toEqual(['b -> out.audio', 'v -> out.audio']);
+        expect(cards(after).sort()).toEqual(['b', 'out', 'v']);
+    });
+
+    it('play a track from two keyboards', () => {
+        const patch = docFromLines(['node k1 keys.in', 'node k2 keys.in', 'node t timeline.track', 'node v audio.voice', 'wire k1.notes -> t.input', 'wire t.notes -> v.notes']);
+        const after = connect(patch, 'k2.notes', 'v.notes');
+        expect(cables(after).map((wire) => [wire.sourceNodeId, wire.targetNodeId, wire.track])).toEqual([['k1', 'v', 't'], ['k2', 'v', 't']]);
+        expect(wires(pull(after, 'k1'))).toEqual(['k2.notes -> t.input', 't.notes -> v.notes']);
+    });
+
+    it('come along with a copy, and into a group', () => {
+        const again = (ids: string[], sameLevel = true) => {
+            const { lines, names } = againLines(model(three), takeCopy(model(three), emptyOverlay(), ids)!, 0, 0, new Set(), sameLevel);
+            return { patch: patchAfter(three, lines), names };
+        };
+        const { patch, names } = again(['out', 'b']);
+        expect([...names.keys()].sort()).toEqual(['b', 'out']);
+        expect(seen(patch)).toEqual([...seen(three), 'a -> out2.audio', 'b2 -> out2.audio', 'c -> out2.audio'].sort());
+        // On another level only what was copied is there to hear.
+        const elsewhere = again(['out', 'b'], false).patch;
+        expect(elsewhere.wires.get('out2.audio')).toBe('b2.audio');
+        expect(jointsOf(elsewhere).size).toBe(2);
+
+        const [inner, outer] = [three.wires.get('mix2.a')!.split('.')[0]!, 'mix2'];
+        expect(withJoints(three, ['a', 'b'])).toEqual(['a', 'b', inner]);
+        expect(withJoints(three, ['a', 'out']).sort()).toEqual(['a', inner, outer, 'out'].sort());
+        expect(withJoints(three, ['out'])).toEqual(['out']);
+    });
+
+    it('stay a card where what they add up goes to two places', () => {
+        const patch = patchAfter(two, ['node rec audio.delay', 'wire mix.audio -> rec.audio']);
+        expect(cards(patch)).toContain('mix');
+    });
+});
