@@ -2,18 +2,15 @@
  * TransportPillHost — the app's one transport, wired to the real engine.
  *
  * The pill itself (`oj-ui`) is presentational; this is where it meets the truth:
- *   • the gesture goes through `transportStore.toggleGlobalPause()`, the SAME
+ *   • the gesture goes through `toggleCoreTransport` or `toggleCoreSound`, the SAME
  *     call Space makes on the canvas, so the key and the button can never
  *     disagree about what just happened;
- *   • on the browser tier it also unlocks audio, synchronously, because a click
- *     on the play button IS the user gesture the autoplay policy is waiting for;
  *   • the bar.beat readout and the meter are written straight onto the DOM from
  *     the app's shared animation frame — never through React state, so a rolling
  *     transport costs zero renders.
  *
  * Zones appear only when they are TRUE. Without a Song there is no timeline, so
- * there is no position, no loop, no click and no record — and the tempo says why
- * it is inert rather than pretending to be a number you can change.
+ * there is no position, no loop, no click, no tempo and no meter; Record starts one.
  */
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
@@ -72,7 +69,7 @@ export function TransportPillHost() {
     const countInBars = useArrangementStore((state) => state.countInBars);
     /**
      * Spec §7's second Stop. `stopReturnsToOrigin` is the SAME predicate
-     * `transportStore.toggleGlobalPause` consults before it decides what this
+     * `toggleCoreTransport` consults before it decides what this
      * button's click means, read here through the fields it depends on so the
      * glyph re-renders the instant the arm changes. The pill may not show a play
      * triangle over a press that will rewind instead.

@@ -216,8 +216,7 @@
      light  4-7%   (8% drops the label to 4.47)   → 7% = fill 1.398:1, ink 4.599:1
      dark   7-11%  (6% drops the fill  to 1.289)  → 7% = fill 1.327:1, ink 5.033:1
 
-   Re-measure with plans/redesign-new-dna/.scratch/w4-p5b/probe2.mjs if the
-   accent or surface tokens ever move. */
+   Re-measure if the accent or surface tokens ever move. */
 .command-bar-item[data-selected='true'] {
     background: color-mix(in oklab, var(--text-primary) 7%, var(--bg-tertiary));
     color: var(--accent-ink);

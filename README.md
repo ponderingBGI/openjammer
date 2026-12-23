@@ -4,8 +4,8 @@
 
 ### Patch instruments and effects on a canvas, then play live.
 
-**A node-driven instrument — not a web app, not a dashboard.** One real-time-safe Rust
-core (`ojcore`) runs native on the desktop and compiled to WebAssembly in your browser.
+**A node-driven instrument — not a web app, not a dashboard.** One Rust engine
+([`core/`](core/README.md)) runs native on the desktop and compiled to WebAssembly in your browser.
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-0.0.0-orange.svg)](package.json)
@@ -21,7 +21,7 @@ core (`ojcore`) runs native on the desktop and compiled to WebAssembly in your b
 
 |  ▶ Play now in your browser  |  ⬇ Download the desktop app  |  📖 Read the docs  |
 |---|---|---|
-| Zero install — open it and start. Honest browser tier, **~15–25 ms** latency. | The full instrument, native low latency: **< 5 ms** MIDI→audio, plus VST3 / AU / CLAP hosting. | A living reference: guides, the node catalog, audio setup, and the architecture. |
+| Zero install — open it and start. The latency is what your browser gives. | The full instrument, with CLAP / VST3 / AU plugins. The engine runs **40 ms** ahead of the sound card, **10 ms** with Low latency on. | A living reference: guides, the node catalog, audio setup, and the architecture. |
 | **[→ openjammer.app](https://openjammer.app)** | **[→ Download](https://openjammer.app/download)** · [all builds on GitHub](https://github.com/ponderingBGI/openjammer/releases/latest) | **[→ ponderingbgi.github.io/openjammer](https://ponderingbgi.github.io/openjammer/)** |
 
 > New here? **Play in the browser first** — it's the whole instrument with nothing to
@@ -44,11 +44,12 @@ OpenJammer is an **instrument**, and an instrument is judged by how it *feels*. 
 beliefs carry the whole project:
 
 - **Perception is the medium.** A musician feels latency in their fingers and hears a
-  glitch before they read a spec. So the audio thread never blocks, editing never drops a
-  sample, and `< 5 ms` MIDI→audio (native) is the threshold below which the software
-  disappears and only the music is left. The browser tier is an honest `~15–25 ms` — we
-  never dress it up as sub-5 ms.
-- **A minimal core, made infinite by everyone.** `ojcore` stays tiny and perfect; *every*
+  glitch before they read a spec. So the audio thread never blocks and editing never drops a
+  sample. The aim is under 5 ms from key to sound, where the software disappears and only
+  the music is left. We are not there yet: the engine runs 40 ms ahead of the sound card by
+  default, 10 ms with Low latency on, 3 ms at the least, and no real sound card has been
+  measured.
+- **A minimal core, made infinite by everyone.** The core stays small; *every*
   instrument, effect, AI-authored DSP node, and hosted plugin is community territory
   behind one shared contract. When in doubt, it's a plugin — and every user makes it
   their own.
@@ -60,17 +61,17 @@ your MIDI hardware can take any control or any verb, and the monitor goes dark.
 
 What you get:
 
-- 🎹 **133 instruments out of the box** — distinct procedural voices (piano, strings,
-  reed, bell, pluck…), zero sample downloads.
-- 🤖 **A Ctrl/Cmd+K AI co-pilot** that builds graphs *and* reads your on-device logs +
+- 🎹 **Sixteen families of built-in voices** (piano, strings, reed, bell, pluck…), found by
+  the names of 133 instruments, zero sample downloads.
+- 🤖 **A Ctrl/Cmd+K AI co-pilot** in the desktop app that builds graphs *and* reads your on-device logs +
   audio diagnostics to fix "there's no sound" — reversibly, undone with plain Ctrl+Z.
 - 🩺 **Built for the stage** — an on-device DevLog and one-screen Audio-health readout; a
   panic-safe boundary keeps your audio playing if the UI ever glitches.
-- 🎛️ **Bring your own sound** — samples, SoundFonts, Faust/code-node DSP, and your
-  installed CLAP/VST3 plugins.
+- 🎛️ **Bring your own sound** — samples, SoundFonts, nodes you write yourself, and, in the
+  desktop app, your installed CLAP/VST3 plugins.
 - 🔁 **Layer-based looping** — stack loops as layers, with per-layer mute/delete/effects.
 - 🎼 **A real on-canvas DAW** — arrange clips, edit MIDI in the piano roll, mix and
-  automate tracks, record, and export 24-bit WAV or FLAC from the same Song document.
+  automate tracks, record, and export WAV or FLAC from the same song.
 - 📴 **Offline-capable PWA** — works after first visit, no external API calls.
 
 ## The look
@@ -100,22 +101,21 @@ The timeline is docked below the canvas; **Tab** opens and closes it. It include
 piano roll, track mixer and playback automation, MIDI/native-audio recording, section and
 loop markers, live preview, project persistence, and finished-file export. Humans and the
 Ctrl/Cmd+K agent use the same reversible song verbs, so every change is visible and one
-Ctrl+Z away. Start with the compact **Paper Sketch** or the 24-bar **First Light** demo.
+Ctrl+Z away.
 
 See **[docs/timeline.md](docs/timeline.md)** for the full editing contracts, export paths,
-agent parity, and the honest remaining gaps (comping UI, Write/Touch capture, and PDC).
+agent parity, and the honest remaining gaps (comping UI, Write/Touch capture, stems).
 
 ## Hosted plugins
 
-The desktop app hosts CLAP as its first-class third-party format through the pure-Rust
-`clack` backend. VST3 and Audio Unit support are available in JUCE-enabled builds (AU is
-macOS-only). Scanning is quarantined, every output block passes through the permanent
-OutputGuard, and a late instance is auto-bypassed with held-note release while other tracks
-keep flowing. Vendor GUI embedding on the CLAP-only path is still pending; its generic named
-parameter surface remains available.
+The desktop app hosts CLAP plugins in every build, and VST3 and AU (macOS only) in the
+installers. CLAP is tested on every pull request, VST3 on Linux only, and AU has never been
+run. A page in a browser hosts none. Plugins run in a process of their own, so a crash stays
+small: the plugin's nodes stop, the rest of the patch plays on, and Restart starts it again.
+Its editor opens in a window of its own.
 
-See **[docs/plugins-hosting.md](docs/plugins-hosting.md)** for the exact reliability promises,
-support tiers, Bench model, troubleshooting, and the pinned OSS compatibility matrix.
+See **[docs/plugins-hosting.md](docs/plugins-hosting.md)** for what you can rely on, the
+plugins tested every night, and troubleshooting.
 
 ---
 
@@ -126,17 +126,13 @@ You only need this to hack on OpenJammer itself — players use the links above.
 ```bash
 bun install   # bun only — one toolchain, one lockfile
 bun dev       # browser dev server (Vite), prints a localhost URL
-bun native        # desktop app, native low-latency engine (first run: bun run oj setup)
-bun native --all  # heavy JUCE hosted-plugin loop: VST3 (+ AU on macOS)
+bun native        # desktop app, hosts CLAP plugins (first run: bun run oj setup)
+bun native --all  # hosts VST3 (+ AU on macOS) too; needs CMake, the first build takes minutes
 ```
 
-For the browser tier, open the printed URL and click **Start OpenJammer**. For the desktop
-tier, `bun native` opens the app window on its own with the fast scaffold plugin host (no
-JUCE/CMake build); use `bun native --clap` for CLAP or `bun native --all` for the heavy JUCE
-VST3 path (+ AU on macOS). `bun native --plugins` remains an alias for the JUCE host.
-First workflow: right-click the canvas → add a Keyboard node and an Instrument (Keys,
-Strings or Winds), connect them, and play the Q–P row — or press **Ctrl/Cmd+K** and ask the AI to build it
-for you. Native setup + prerequisites: **[CONTRIBUTING.md](CONTRIBUTING.md#native-desktop-tauri)**.
+For the browser, build the engine once with `bun run build:core-web`, start `bun dev` and open
+the printed URL. It opens on a keyboard, a synth and a speaker, already wired: press `Z`.
+Native setup and prerequisites: **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 > OpenJammer uses **`bun`** for every package operation — never `npm`, `yarn`, or `pnpm`
 > (one toolchain, one lockfile). See **[CONTRIBUTING.md](CONTRIBUTING.md)**.
@@ -145,15 +141,14 @@ for you. Native setup + prerequisites: **[CONTRIBUTING.md](CONTRIBUTING.md#nativ
 
 ## How it works — the core
 
-OpenJammer is powered by **`ojcore`**: one minimal, real-time-safe **Rust** audio core
-that compiles to **native** (low-latency `cpal`; VST3/AU via JUCE or CLAP via pure-Rust
-feature flags) **and** to **WebAssembly** (the zero-install AudioWorklet PWA),
-driven by one shared **React 19 + TypeScript** control plane and selected by `VITE_OJ_EXECUTOR`. The
-audio thread never allocates, locks, or blocks — a guarantee enforced mechanically in CI.
+One **Rust** engine, in [`core/`](core/README.md), plays a patch: a text file of nodes and
+wires. The desktop app runs it as a program of its own, and a page runs the same engine as
+**WebAssembly** in an AudioWorklet. One shared **React + TypeScript** interface edits the
+patch and shows what the engine says. Everything that makes sound is a *kind*, a small
+folder: the built-in ones are written the way yours are.
 
-**Stack:** Bun · React 19 + TypeScript · Rust `ojcore` · Zustand · Tauri (desktop) ·
-Vercel (static PWA). The crate map, build/run/test commands, and the cross-platform
-release setup live in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+**Stack:** Bun · React + TypeScript · Rust · Zustand · Tauri (desktop) · Vercel (static PWA).
+How the parts fit is in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ---
 
@@ -176,7 +171,7 @@ Full guides, the node catalog, audio setup, and the architecture live at the
 We welcome contributions — new nodes, instruments, effects, and themes. See
 **[CONTRIBUTING.md](CONTRIBUTING.md)** for development setup, code guidelines, the PR
 process (open PRs against `canari`), and testing requirements. The contributor covenant —
-the two beliefs, the code values, and the playbook — is in **[agents.md](agents.md)**.
+the two beliefs, the code values, and the playbook — is in **[AGENTS.md](AGENTS.md)**.
 
 ---
 

@@ -1,6 +1,6 @@
 # The timeline — OpenJammer's DAW
 
-OpenJammer's `Song` node opens into a complete arrangement surface: tracks and clips,
+The timeline docked below the canvas is a complete arrangement surface: tracks and clips,
 MIDI editing, mixer and automation, recording, and finished-file export. It follows the
 same architectural rule as the canvas: the human interface and the agent edit one shared
 document with one reversible vocabulary. There is no agent-only song model and no second
@@ -9,9 +9,9 @@ audio engine.
 For the architectural boundary, see [BOUNDARY.md §9](BOUNDARY.md#9-one-core-two-clocks--offline-render-is-not-a-third-executor).
 For the agent's callable contract, see [agent-tools.md](agent-tools.md).
 
-## On the core (the desktop app's default, `?core=1` in a browser)
+## The song and the engine
 
-On the core the arrangement and the piano roll edit the song the engine keeps beside the
+The arrangement and the piano roll edit the song the engine keeps beside the
 served patch (`<patch>.song`, see "The timeline" in `core/README.md`), and the patch's
 transport plays it. Recording MIDI and audio, loop takes, punch in and out, the click and
 count-in work on the core (see "Recording" below), and recorded audio clips play and are
@@ -21,6 +21,9 @@ works on the core (see "The mixer (on the core)" below), and so do exporting the
 sound and automation lanes (see "Automation (on the core)" below). What this page says about
 a gain envelope drawn inside a clip is not on the core yet: that control is hidden there and
 says so.
+
+"On the core" below means in the engine that plays, on the desktop and in a page alike. There is
+no other.
 
 ### The mixer (on the core)
 
@@ -250,11 +253,9 @@ sources own media; clips are windows onto those sources; tracks bind clips to gr
 locations describe sections, marks, loop/punch and song ranges; automation lanes target
 addressable graph or mixer parameters.
 
-`conduct(arrangement, backend)` is the single pure lowering. It emits the same native or
-wasm `OjGraph`, normalized `TempoMap`, and immutable sample-addressed `Timeline` used by
-preview and offline bounce. Backend remapping changes engine manifest ids, not musical
-time. Playback publishes those documents to the active executor; the transport freezes
-honestly on stop and auto-stops after the authored release tail.
+The engine keeps the song beside the patch and plays it. `src/core/coreSong.ts` writes each
+edit as lines of that song and reads the engine's own changes back, so preview and export play
+the same song. Stop freezes the playhead where it is, and playback stops at the authored end.
 
 **The transport gesture is three states, not a toggle.** One gesture — `Space`, or the
 pill's button — and what it means depends on where the transport is. Rolling: **Stop**, and
@@ -264,7 +265,7 @@ solid rewind mark and the name "Return to where playback started" rather than a 
 that would not play. Anywhere else: **Play**. So stop-stop rewinds and a further press plays
 from the origin it just returned to, and there is no "return on stop" preference to find.
 `stopReturnsToOrigin()` in `arrangementStore` is the one predicate all four callers read —
-`transportStore.toggleGlobalPause` (the pill and canvas `Space`), `arrangement.transport`,
+`toggleCoreTransport` (the pill and canvas `Space`), `arrangement.transport`,
 `pianoroll.transport`, and the pill's glyph — so the key and the button can never disagree
 about what the next press does. The arm is cleared by anything that re-aims the transport
 (`play`, `seek`, `record`) and by the honest end-of-song halt, because a rewind nobody asked
@@ -273,8 +274,8 @@ unless the document contains a `loop` location. Enabling Loop without such a ran
 not create an implicit whole-song loop: playback still stops at the authored end.
 
 Saved projects carry the normalized arrangement alongside the visual graph. Entity ids
-are deterministic and `normalizeArrangement` is idempotent, so reopening and conducting
-a song preserves its result.
+are deterministic and `normalizeArrangement` is idempotent, so reopening a song preserves
+its result.
 
 ## Arrangement editing contracts
 
@@ -298,10 +299,9 @@ reported in the transport status and in the next `describe_arrangement` result.
 
 ### A track's voice: `setTrackRef`, `addGraphNode`, `removeGraphNode`
 
-A track's `ref` names a node in the SONG's own graph (`arrangement.graph`, the half
-`conduct` lowers — not the canvas graph). A track whose ref resolves to nothing is
-**unbound**: `conduct` puts it in `skipped` and it makes no sound, whatever else is true of
-it. A track drawn on an empty page starts that way by construction.
+A track's `ref` names a node in the SONG's own graph (`arrangement.graph`: on the core, the
+instrument its `timeline.track` node is wired to). A track whose ref resolves to nothing is
+**unbound**: it makes no sound, whatever else is true of it. A track drawn on an empty page starts that way by construction.
 
 Three verbs make binding an ordinary reversible edit:
 
@@ -314,42 +314,20 @@ Three verbs make binding an ordinary reversible edit:
   Both write `graph.connections` unconditionally, even empty: an optional key that appears
   and disappears cannot round-trip.
 
-`song/bindTrack.ts` composes them into the one gesture the UI performs — add the voice,
-give the song a master out if it has none, point the track at it, drop the voice it used to
-have if nobody else wants it — applied as ONE array, so choosing a wrong instrument costs
-exactly one Ctrl+Z. `trackIsBound` / `unboundTracks` are the same predicate the lane header
-and the transport's error message read, so they can never disagree about which tracks are
-silent.
+`trackIsBound` and `unboundTracks` (`src/song/trackBinding.ts`) are the same predicate the lane
+header and the transport's error message read, so they can never disagree about which tracks
+are silent.
 
 **In the UI.** An unbound track's header says so before Play — the instrument chip reads
 *"No instrument yet"* in warning ink beside its `⌄`, and the full sentence, *"No instrument
 yet on Track 1 — choose one"*, is the button's accessible name (the visible half is what
 fits at the 13px type floor; the `title` adds *"…so it makes no sound"*). Clicking either
-half opens the Plugins browser in `pick` context with the track's id. Mute, Solo and Automation are hidden
-while unbound: all three act on a voice that does not exist. `pick` lists only what can
-actually be a voice — built-in instrument node types, since keyboards and `-visual` mirrors
-are flattened away by lowering, and a hosted plugin cannot carry a `pluginId` through
-`specToGraph` yet.
+half goes to the track's node on the canvas, where its notes are wired to an instrument. Mute,
+Solo and Automation are hidden while unbound: all three act on a voice that does not exist.
 
 The editing context owns grid, snap, tools, selection, focused viewport, and clipboard.
 That keeps arrangement commands deterministic whether invoked by mouse, keyboard,
 command bar, or agent.
-
-### Known limitation: one studio per browser, and no one is elected
-
-The song's durable tier today is `localStorage` (`openjammer-emergency-backup`), which is
-**origin-wide and last-writer-wins**. Two tabs of OpenJammer are two writers of one document:
-tab A holds a one-clip song, tab B a three-clip song, both close, and the next boot restores
-whichever wrote last — the other song is destroyed with no word. This predates the clean-boot
-restore (the canvas has always been shared this way), but that restore promotes it from "my
-patch" to the thing that answers *where is my song*.
-
-The topbar shows a **"2nd tab open"** chip while another tab is holding the studio
-(`Shell/studioPresence.ts`, a `BroadcastChannel` hello/here/bye). It is advisory only: it
-blocks nothing and changes no behaviour. The real fix is **leader election over that same
-channel** — one writer, the others read-only or explicitly forked — plus moving the durable
-tier onto the OPFS journal that already exists in `src/persistence/journal/` and has no
-importers. Until then: **work in one tab at a time.**
 
 ### Wave 3 gesture and navigation contract
 
@@ -554,7 +532,7 @@ second viewport rather than a row of the first one — see "one document, two vi
 
 The **full surface opens fitted**: `surfaceOpeningPxPerTick` gives the clip's own span the
 field's width, with the same 24 px-per-half-beat floor and never below the Song's axis, so
-`E` no longer opens 128 notes at 4.8 px on the shipped starter. It keeps its own ruler and
+`E` no longer opens 128 notes at 4.8 px on a full clip. It keeps its own ruler and
 its own scroller, which is why it never had the lane's alignment problem.
 
 The zoom is reachable on both: a `− +` pair on the surface's toolbar and on the inline lane's
@@ -572,36 +550,28 @@ The velocity lane supports one-gesture paint and Alt-ramp. The piano-roll playhe
 arrangement playhead, record ghost, mixer meters, and per-track level beads all write from
 the shared timeline animation frame rather than independent loops.
 
-Structural edits while playing preview visually. Parameter/automation previews currently
-re-conduct the authored preview document at a bounded 20 Hz; there is not yet a direct
-real-time parameter-preview command. Failure preserves the last good sound. Agent edits that
+Structural edits while playing preview visually. A mixer drag is heard
+while it moves; a dragged automation point is heard once it is let go. Failure preserves the last good sound. Agent edits that
 arrive during a performer gesture queue and apply atomically afterward as their own undo.
 
 The note laws are BC-30–37: drawing is one overlap-aware batch; a multi-note move uses one
 clamped delta; edge handles follow the shared hit-zone rule; velocity and transpose reject
 an invalid whole gesture instead of partially corrupting it; step entry lowers to ordinary
-note verbs; quantize uses fully quantized edges for duration. Piano-roll audition conducts
-through the active executor rather than introducing a preview synth.
+note verbs; quantize uses fully quantized edges for duration. Piano-roll audition plays
+the track's own instrument in the engine rather than introducing a preview synth.
 
 ## Mixer and automation
 
-The mixer is a view over each track's conducted output stage. Gain is stored in dB and pan
-as `-1…+1`; mute and solo affect the same stage. Conduct inserts a Gain and Pan between a
-track's reachable signal chain and its consumer, preserving shared downstream buses.
-Meters address those exact output stages plus the master output.
-
-Automation lanes target a graph ref and numeric parameter. `Play` and `Off` are the editing
-states exposed today. Discrete points play directly; Linear segments are deterministically
-densified at conduct time and ride engine smoothers. Point movement and guarded range
-replacement follow BC-39/40, including collision stops and commit-time thinning. Mixer
-gain automation stores dB and is converted to linear gain only during lowering.
+How the mixer and the lanes reach the engine is above, in "The mixer" and "Automation". Gain is
+stored in dB and pan as `-1…+1` in the document. Point movement and guarded range replacement
+follow BC-39/40, including collision stops and commit-time thinning.
 
 **Write and Touch automation recording are not shipped.** Their document enum values are
 reserved and protected on save/open, but the UI does not claim to capture them yet.
 
 ## Recording
 
-Tracks can be armed for MIDI on both executors and for audio on native. Count-in and click
+Tracks can be armed for MIDI everywhere and for audio in the desktop app; a page hears no input. Count-in and click
 belong to the transport timeline. A recording pass commits clips and sources through the
 same reversible arrangement verbs as manual editing. Loop recording stacks takes with
 increasing `layerIndex`; the highest layer is the current take.
@@ -642,29 +612,21 @@ still pending**; the stored layers and clip verbs are the seam that future UI wi
 
 ## Export
 
-**Export** opens the finished-file dialog. Native export supports WAV or FLAC, 16/24-bit or
-32-bit float where applicable, 44.1–96 kHz, and fixed or automatic release tails. Browser
-export renders faster than real time through the wasm engine and downloads stereo 24-bit
-WAV. Both paths assemble the same conducted graph, `TempoMap`, and `Timeline`, and report
-duration, peak and clipping instead of hiding a bad bounce.
+**Export** opens the finished-file dialog: WAV or FLAC, 16 or 24 bit, or 32-bit float for WAV,
+44.1 to 96 kHz, with a fixed or automatic release tail, on the desktop and in a page. The engine
+renders the patch and its song while the patch plays on (`render` in
+[core/README.md](../core/README.md)), and the dialog reports duration, peak and clipping instead
+of hiding a bad bounce.
 
-The device-free native CLI accepts those same documents:
+`oj render`, from `core/`, writes a patch and the song beside it without a sound card:
 
 ```bash
-cargo run -p ojcore-native --features demo --bin render -- \
-  --graph song.graph.json --timeline song.timeline.json \
-  --tempo-map song.tempo-map.json --rate 48000 --bits 24 \
-  --format wav --tail auto --out song.wav
+cargo run --release -p oj -- render my.oj --seconds 30 --out song.wav
 ```
 
-Export does not yet provide a stem batch or track freeze. **Plugin delay compensation
-(PDC) is also pending**, so tracks through latent hosted plugins are not time-aligned by a
-DAW compensation layer.
-
-Hosted instruments and effects use the same track-chain, automation, project-state, and
-export path. Their format tiers and failure behavior are specified in the
-[plugin hosting reliability contract](plugins-hosting.md); a faulted instance is benched or
-auto-bypassed without muting unrelated tracks.
+Export does not yet provide a stem batch or track freeze. A hosted plugin's latency is made up
+for, so tracks stay in time with each other. What a plugin that stops does to the sound is in
+[plugins-hosting.md](plugins-hosting.md).
 
 ## Agent parity
 
@@ -676,7 +638,7 @@ recording controls. `addMarker { atTick, name? }` is the marker operation shared
 Ctrl+M and ruler double-click. Validation and application are atomic; one bad operation lands none of
 the batch, and a successful batch is one Ctrl+Z step.
 
-`export_song` uses the native export contract rather than a special agent renderer. Tool
+`export_song` asks the engine for the same render as the dialog. Tool
 registration, advertised schemas, and this documentation are guarded by the agent parity
 and documentation drift tests.
 
@@ -687,7 +649,6 @@ preview, save/reopen, and export. The remaining named gaps are deliberately narr
 
 - take-lane expansion and comping UI;
 - Write/Touch automation capture;
-- a direct RT automation-preview command (preview is currently authored-document, 20 Hz);
 - Settings catalogue/conflict entries for the newest binding-set-local timeline shortcuts
   (about 25 ids, including every `arrangement.tool.*` and `pianoroll.*` action), so those
   cannot be rebound or conflict-checked yet;
@@ -710,8 +671,6 @@ preview, save/reopen, and export. The remaining named gaps are deliberately narr
   (`ArrangementSurface.tsx` returns `true` from that handler regardless of the selection);
 - Step entry is disarmed only from the toolbar Step button — no key disarms it;
 - group-edge magnetic anchors for multi-clip drags;
-- plugin delay compensation;
 - stems and reversible track freeze.
 
-These extend the shared `Arrangement`/Verb/Timeline path; none requires a parallel DAW
-model or changes the real-time core boundary.
+These extend the shared `Arrangement` and verbs; none requires a parallel DAW model.
