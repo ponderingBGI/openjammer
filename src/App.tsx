@@ -23,6 +23,7 @@ const SettingsPanel = lazy(() =>
 );
 // Studio (one generator and its pictures, on the core) is its own chunk, loaded
 // the first time it is opened: a page that never opens it never downloads it.
+const ComfyInside = lazy(() => import('./components/ComfyInside/ComfyInside'));
 const StudioSurface = lazy(() => import('./components/Studio/StudioSurface'));
 // The rooms of the dock (timeline, piano roll) are chunks of their own too, but
 // rendered from the first frame: React asks for them right after first paint.
@@ -48,7 +49,7 @@ const PluginsPanel = lazy(() =>
 import { useCoreUsbLowLatencyDefault } from './hooks/useCoreUsbLowLatencyDefault';
 import { useAudioStore } from './store/audioStore';
 import { getSavedThemeId } from '@openjammer/oj-tokens';
-import { useUiViewStore, type DockRoom, type EditingSurfaceId } from './store/uiViewStore';
+import { coversCanvas, useUiViewStore, type DockRoom, type EditingSurfaceId } from './store/uiViewStore';
 import { DockEdge } from './components/Dock/DockEdge';
 import { useFollowsDock, useTimelineAddon } from './components/Dock/dockMotion';
 import { chromeHidden, showsTransport, useSurfaceMemory } from './components/Shell/surfaceMemory';
@@ -158,6 +159,9 @@ function App() {
   // Studio mounts the first time it is opened and stays, so its field and takes are as they were.
   const [studioOpened, setStudioOpened] = useState(surface === 'studio');
   if (surface === 'studio' && !studioOpened) setStudioOpened(true);
+  // So does ComfyUI's page: what is not saved there is still there on the way back in.
+  const [comfyOpened, setComfyOpened] = useState(false);
+  if (surface === 'comfyui' && !comfyOpened) setComfyOpened(true);
 
   // Default Low Latency Mode ON when a USB / pro audio interface is in use — a
   // default, never an override, and never a mid-set restart (see the hook).
@@ -221,12 +225,12 @@ function App() {
 
   return (
     <>
-      {/* The canvas is the whole window, always. Studio alone covers it. */}
+      {/* The canvas is the whole window, always. Only Studio and ComfyUI's page cover it. */}
       <div
         className="surface-layer"
         data-surface-root="canvas"
         tabIndex={-1}
-        inert={surface === 'studio' ? true : undefined}
+        inert={coversCanvas(surface) ? true : undefined}
       >
         <NodeCanvas />
       </div>
@@ -263,8 +267,14 @@ function App() {
         </Suspense>
       )}
 
+      {comfyOpened && (
+        <Suspense fallback={null}>
+          <ComfyInside />
+        </Suspense>
+      )}
+
       <div className="sr-only" aria-live="polite">
-        {surface === 'studio' ? 'Studio' : !timeline ? '' : dockOpen ? (dockRoom === 'pianoroll' ? 'Piano roll open' : 'Timeline open') : 'Timeline closed'}
+        {surface === 'studio' ? 'Studio' : surface === 'comfyui' ? 'ComfyUI' : !timeline ? '' : dockOpen ? (dockRoom === 'pianoroll' ? 'Piano roll open' : 'Timeline open') : 'Timeline closed'}
       </div>
 
       {/* The app's few controls, in the top corners, and the one transport, riding on the dock. Neither with `?chrome=0`. */}
@@ -306,7 +316,7 @@ function App() {
       {/* Plugins (§3) — discover your installed CLAP/VST3 plugins (desktop host). */}
       <PluginsPanelHost />
 
-      {surface !== 'studio' && <HelpPanel />}
+      {!coversCanvas(surface) && <HelpPanel />}
 
       {/* The engine connection and its refusals, on screen. */}
       {CoreStatusHost && <CoreStatusHost />}

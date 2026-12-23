@@ -1006,6 +1006,8 @@ struct Service {
     scanning: bool,
     /// Where the person's ComfyUI is, while it is there.
     comfyui: Option<String>,
+    /// The way into its page, once a client asked for it.
+    gate: Option<crate::comfy::gate::Gate>,
     /// When the kinds were last read here rather than by the thread that
     /// looks at the files: a library that thread began to read before then
     /// is older, and is not taken.
@@ -1568,6 +1570,7 @@ pub fn serve(
         live_asked: 0,
         known_addons,
         comfyui: None,
+        gate: None,
         addon_asks: None,
         addon_asked: 0,
         sides: crate::side::Sides::new(sample_rate),
@@ -2742,6 +2745,25 @@ impl Service {
     /// Where the person's ComfyUI is, as clients read it.
     fn comfyui_line(&self) -> String {
         format!("comfyui {}", self.comfyui.as_deref().unwrap_or("away"))
+    }
+
+    /// The address of ComfyUI's own page, for a client to show
+    /// ([`crate::comfy::gate`]).
+    fn comfyui_page(&mut self) -> Result<Vec<String>, Vec<String>> {
+        let Some(at) = &self.comfyui else {
+            return Err(vec!["ComfyUI is not open".to_string()]);
+        };
+        if self.gate.is_none() {
+            let server = crate::comfy::server::Server::at(at).map_err(|e| vec![e])?;
+            // A patch that came from somebody else brings its workflows along.
+            let beside = self.own_kinds().ok();
+            let kinds = beside.into_iter().chain(crate::comfy::index_dir());
+            let gate = crate::comfy::gate::Gate::open(server, &secret(), kinds.collect())
+                .map_err(|e| vec![format!("the way into ComfyUI could not be opened: {e}")])?;
+            self.gate = Some(gate);
+        }
+        let gate = self.gate.as_ref().map_or("", |gate| gate.address());
+        Ok(vec![format!("comfyui-page {gate}")])
     }
 
     /// Look for plugins on this computer on a thread of its own, as `oj
@@ -4438,6 +4460,11 @@ impl Service {
             Said::Addons(now) => self.take_addons(now),
             Said::ComfyUi(at) => {
                 self.comfyui = at;
+                if let (Some(gate), Some(at)) = (&self.gate, &self.comfyui) {
+                    if let Ok(server) = crate::comfy::server::Server::at(at) {
+                        gate.lead_to(server);
+                    }
+                }
                 self.tell_all(&self.comfyui_line());
             }
             Said::AddonDone(client, id, done) => {
@@ -5726,6 +5753,7 @@ impl Service {
             }
             ["missing"] => Ok(self.missing()),
             ["comfyui"] => Ok(vec![self.comfyui_line()]),
+            ["comfyui", "page"] => self.comfyui_page(),
             ["plugins"] => {
                 let mut lines = self.player.sandbox.plugins.report();
                 lines.push(format!("latency {}", self.player.latency()));

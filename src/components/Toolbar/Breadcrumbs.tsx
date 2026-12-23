@@ -8,9 +8,12 @@
 import { useCallback } from 'react';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useGraphStore } from '../../store/graphStore';
-import { getNodeDefinition } from '../../engine/registry';
+import { resolveNodeDefinition } from '../../engine/registry';
 import type { GraphNode } from '../../engine/types';
 import { Button } from '@openjammer/oj-ui';
+import { useUiViewStore } from '../../store/uiViewStore';
+import { useComfyInside } from '../../core/comfyInside';
+import { HINTS } from '../../hints';
 import './Breadcrumbs.css';
 
 /**
@@ -21,8 +24,7 @@ function getNodeDisplayName(node: GraphNode): string {
     const own = node.data?.displayName;
     if (typeof own === 'string' && own) return own;
     if (node.type === 'container') return 'Untitled';
-    const definition = getNodeDefinition(node.type);
-    return definition?.name || node.type;
+    return resolveNodeDefinition(node).name || node.type;
 }
 
 export function Breadcrumbs() {
@@ -44,13 +46,21 @@ export function Breadcrumbs() {
         return said.join('\u0000');
     });
 
+    const inComfy = useUiViewStore((s) => s.surface === 'comfyui');
+    const comfyNodeId = useUiViewStore((s) => s.comfyNodeId);
+    const setSurface = useUiViewStore((s) => s.setSurface);
+    const { changed, save } = useComfyInside();
+
     // Get the navigation path (read again whenever `names` changes)
     void names;
     const path = getCurrentPath();
-    const isAtRoot = currentViewNodeId === null;
+    // Inside a workflow's card is ComfyUI's own page (`ComfyInside`): one step further in.
+    const workflow = useGraphStore((s) => (inComfy && comfyNodeId ? s.nodes.get(comfyNodeId) : undefined));
+    const isAtRoot = currentViewNodeId === null && !inComfy;
 
     // Navigate to a specific level in the path
     const navigateToLevel = useCallback((index: number) => {
+        setSurface('canvas');
         // index -1 means root
         if (index === -1) {
             exitToRoot();
@@ -80,7 +90,7 @@ export function Breadcrumbs() {
                 }
             }
         }
-    }, [path, exitToRoot, enterNode]);
+    }, [path, exitToRoot, enterNode, setSurface]);
 
     // If at root and no navigation history, don't show breadcrumbs
     if (isAtRoot) {
@@ -93,7 +103,7 @@ export function Breadcrumbs() {
             <Button
                 variant="ghost"
                 className="breadcrumb-item"
-                onClick={() => exitToRoot()}
+                onClick={() => navigateToLevel(-1)}
                 title="Go to main canvas"
             >
                 main
@@ -105,7 +115,7 @@ export function Breadcrumbs() {
                 return (
                     <span key={node.id} className="breadcrumb-segment">
                         <span className="breadcrumb-separator">&gt;</span>
-                        {index === path.length - 1 ? (
+                        {index === path.length - 1 && !inComfy ? (
                             // Current level - not clickable
                             <span className="breadcrumb-item breadcrumb-current">
                                 {displayName}
@@ -124,6 +134,14 @@ export function Breadcrumbs() {
                     </span>
                 );
             })}
+
+            {inComfy && workflow && (
+                <span className="breadcrumb-segment">
+                    <span className="breadcrumb-separator">&gt;</span>
+                    <span className="breadcrumb-item breadcrumb-current">{getNodeDisplayName(workflow)}</span>
+                    {changed && save && <Button variant="secondary" className="breadcrumb-save" hint={HINTS.workflowSave} onClick={save}>Save</Button>}
+                </span>
+            )}
         </div>
     );
 }

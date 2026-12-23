@@ -328,6 +328,8 @@ const ANSWER_HEADS = new Set([
     'making',
     // `hash <node.port>` answers which bytes an output holds.
     'hash',
+    // `comfyui page` answers where the page shows ComfyUI's own.
+    'comfyui-page',
 ]);
 
 interface Waiting {

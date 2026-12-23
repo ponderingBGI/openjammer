@@ -51,8 +51,8 @@
  * `CorePictureParts.tsx`, shared with Studio: this file is the card's layout.
  */
 
-import { memo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Hint, IconButton } from '@openjammer/oj-ui';
+import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Hint, IconButton, IconInside } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { useOnScreen } from '../../core/useCorePicture';
@@ -67,6 +67,7 @@ import { GeneratorMark, MakeButton, MoreSettings, MoreToggle, PictureStatus, Sha
 import { EMPTY_GLYPH, FILE_GLYPH, hasMore, LINK_GLYPH, SOUND_GLYPH, STUDIO_GLYPH, TEXT_GLYPH, VIDEO_GLYPH } from './corePictureGlyphs';
 import { usePictureMaker, type PictureMaker } from './usePictureMaker';
 import { EmptyCue } from './EmptyCue';
+import { setNodeKeys } from './selectedNodeKeys';
 import { PictureCanvas } from './CorePicture';
 import { BlobRow } from './CoreFace';
 import { CoreMade, FLAT } from './CoreMade';
@@ -106,7 +107,15 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     const frameRatio = Math.max(0.5, Math.min(2, isPicture || maker.preview ? ratio : madeRatio));
     const empty = <div className="core-picture-card__empty"><EmptyCue glyph={isPicture ? EMPTY_GLYPH : MADE_GLYPHS[holds] ?? FILE_GLYPH} words={kind.comfyui ? HINTS.workflowEmpty : HINTS.pictureEmpty}>{null}</EmptyCue></div>;
     // Studio shows the generators at the top of the patch: one inside a group opens nowhere.
-    const studio = splitStoreId(node.id).holder === null && isPicture;
+    const studio = splitStoreId(node.id).holder === null && isPicture && !kind.comfyui;
+    // Inside a workflow's card is ComfyUI itself, by the same key as inside a group.
+    const isWorkflow = Boolean(kind.comfyui);
+    useEffect(() => (isWorkflow ? setNodeKeys(node.id, {
+        inside: () => {
+            useUiViewStore.getState().openComfy(node.id);
+            return true;
+        },
+    }) : undefined), [isWorkflow, node.id]);
 
     return <div
         ref={root}
@@ -135,6 +144,15 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                 onClick={() => useUiViewStore.getState().openStudio(node.id)}
             >
                 {STUDIO_GLYPH}
+            </IconButton>}
+            {kind.comfyui && <IconButton
+                className={`core-picture-card__studio${kind.comfyui.missing?.length ? ' is-needed' : ''}`}
+                label="Open in ComfyUI"
+                hint={HINTS.workflowInside}
+                data-picture-inside={node.id}
+                onClick={() => useUiViewStore.getState().openComfy(node.id)}
+            >
+                <IconInside size={14} />
             </IconButton>}
         </div>
         {sockets && <div className="core-picture-card__sockets" data-picture-sockets>{sockets}</div>}
