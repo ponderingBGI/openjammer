@@ -17,7 +17,7 @@ import { resolve } from 'node:path';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGraphStore } from '../../../store/graphStore';
-import { meterScale } from '../../Shell/masterSignal';
+import { meterScale } from '../../../utils/meterScale';
 
 /** The shared frame writer, captured so a level can be pushed synchronously. */
 let levelWriter: ((levels: ReadonlyMap<string, number>) => void) | null = null;
@@ -65,7 +65,7 @@ afterEach(() => {
 
 describe('W6-CLEAN — one meter scale, imported not copied', () => {
     it('imports the shared meterScale and defines none of its own', () => {
-        expect(SPEAKER_SOURCE).toContain("from '../Shell/masterSignal'");
+        expect(SPEAKER_SOURCE).toContain("from '../../utils/meterScale'");
         expect(SPEAKER_SOURCE).not.toMatch(/function\s+meterScale\s*\(/);
     });
 
