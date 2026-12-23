@@ -105,6 +105,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - **On the paper, the right button asks there**: the field opens under the hand with all that can
   be added, what was copied first.
 - The same verbs are found by name in that field, and by voice.
+- So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
+  "play", "metronome", "90 bpm", "import". It is done at once, and no AI is asked.
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
