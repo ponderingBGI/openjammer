@@ -21,8 +21,9 @@ use super::process::{Door, Engine, EngineSpec};
 /// The argument that starts `oj serve` in Safe Mode.
 pub const SAFE_ARG: &str = "--safe";
 
-/// How often the supervisor looks at its engine.
-const TICK: Duration = Duration::from_millis(100);
+/// How often the supervisor looks at its engine. One that crashed is silence
+/// until it is noticed.
+const TICK: Duration = Duration::from_millis(20);
 
 /// What the engine process is doing, as the page is told it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -96,7 +97,8 @@ pub const STOP_PATIENCE: Duration = Duration::from_secs(8);
 /// When to start again and when to give up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
-    /// The wait before the first restart; it doubles each time.
+    /// The wait before the first restart; it doubles each time. An engine
+    /// that ran well is started again at once: a set may be on.
     pub first_delay: Duration,
     /// The longest wait.
     pub max_delay: Duration,
@@ -140,7 +142,8 @@ impl Backoff {
     /// next start, or `None` to give up.
     pub fn failed(&mut self, ran_for: Duration) -> Option<Duration> {
         if ran_for >= self.policy.healthy_after {
-            self.failures = 0;
+            self.failures = 1;
+            return Some(Duration::ZERO);
         }
         self.failures += 1;
         if self.failures > self.policy.max_attempts {
@@ -597,9 +600,10 @@ mod tests {
         assert_eq!(backoff.failures(), 4);
         assert_eq!(
             backoff.failed(Duration::from_secs(60)),
-            Some(Duration::from_millis(500))
+            Some(Duration::ZERO)
         );
         assert_eq!(backoff.failures(), 1);
+        assert_eq!(backoff.failed(Duration::ZERO), Some(Duration::from_secs(1)));
     }
 
     #[test]
