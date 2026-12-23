@@ -113,8 +113,6 @@ export interface Kind {
     pinned?: boolean;
     /** The add-on it belongs to; a kind of the project's own, or a written one, has none. */
     addon?: string;
-    /** Of a kind with a `workflows/` folder: each workflow by its name, with the `$` names it says, sorted. */
-    workflows?: Record<string, string[]>;
     /** Of a kind that is a ComfyUI workflow: what this computer's ComfyUI says of it. */
     comfyui?: KindWorkflow;
 }

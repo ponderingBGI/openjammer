@@ -78,6 +78,9 @@ pub struct Graph {
     pub bounds: BTreeMap<String, (f64, f64)>,
     /// Node classes this server does not have.
     pub missing: BTreeSet<String>,
+    /// What the file itself says of each node of such a class, in the
+    /// server's form: what is wired into it, and whether it is an end.
+    pub stand_ins: BTreeMap<String, Value>,
 }
 
 impl Graph {
@@ -149,6 +152,19 @@ pub fn link_of(value: &Value) -> Option<(&str, u64)> {
         [Value::String(node), output] => Some((node, output.as_u64()?)),
         _ => None,
     }
+}
+
+/// What a file says of a node the server does not have, as the server would.
+fn stand_in(node: &Value, end: bool) -> Value {
+    let wired = list(node, "inputs").iter().filter(|i| {
+        let link = i.get("link").is_some_and(|link| !link.is_null());
+        link && !matches!(text(i, "type"), "" | "*")
+    });
+    let wired = wired.map(|i| (text(i, "name").into(), serde_json::json!([text(i, "type")])));
+    serde_json::json!({
+        "input": { "required": wired.collect::<Map<_, _>>() },
+        "output_node": end,
+    })
 }
 
 /// An id, which files write as a number or as a text.
@@ -513,20 +529,22 @@ impl<'a> Reader<'a> {
         }
         let id = node.get("id").and_then(id_of).unwrap_or_default();
         let path = here.path_of(&id);
-        let Some(info) = self.classes.get(class) else {
+        let info = self.classes.get(class);
+        if info.is_none() {
             // A label or a button of some pack's page has no output that is
-            // used and does not count; a node that works does.
-            let works = !list(node, "inputs").is_empty()
-                || list(node, "outputs")
-                    .iter()
-                    .any(|o| !list(o, "links").is_empty());
-            if works {
-                graph.missing.insert(class.into());
+            // used and does not count; a node that works does. It stays with
+            // its wires, so that what is before and behind it is found.
+            let used = |o: &Value| !list(o, "links").is_empty();
+            let end = !list(node, "outputs").iter().any(used);
+            if end && list(node, "inputs").is_empty() {
+                return Ok(());
             }
-            return Ok(());
-        };
+            graph.missing.insert(class.into());
+            graph.stand_ins.insert(path.clone(), stand_in(node, end));
+        }
         let mut inputs = Map::new();
-        for (name, value) in widgets(node, info) {
+        // Which value is whose, only the server can say.
+        for (name, value) in info.map(|info| widgets(node, info)).unwrap_or_default() {
             let own = Control {
                 node: path.clone(),
                 widget: name.clone(),

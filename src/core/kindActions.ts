@@ -10,6 +10,7 @@
  */
 
 import type { Action, ActionCtx } from '../store/commandRegistry';
+import { REPLACED_KINDS } from './corePictures';
 import { JOINT_KINDS } from './joins';
 import { wordsForKind } from './kindWords';
 import { kindTitle } from './projection';
@@ -61,12 +62,13 @@ const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
 /**
  * One "Add <kind>" action per kind, grouped by prefix and sorted within a group
  * by name. `add` runs with the surface's context (the clicked canvas point).
+ * One that another replaced is not offered.
  * A kind of an add-on that is not on (`on`) is found by searching and is in no
  * menu: choosing it adds it.
  */
 export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void, on: (kind: Kind) => boolean = () => true): Action[] {
     // Two cables in one socket add up by themselves: what does it is no card to pick.
-    const sorted = [...kinds].filter(({ id }) => !JOINT_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
+    const sorted = [...kinds].filter(({ id }) => !JOINT_KINDS.has(id) && !REPLACED_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
     return sorted.map((kind): Action => {
         const group = kindGroup(kind.id);
         return {

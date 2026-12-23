@@ -141,6 +141,19 @@ pub struct Settings {
     pub muted: bool,
 }
 
+/// The shortest period a sound card is asked for at `rate`, in frames.
+/// PipeWire, which plays the sound of most Linux computers, wakes a program
+/// for 64 frames at 48 kHz and never for fewer. One that asked for less,
+/// with a buffer of two such periods, writes once and is never woken again.
+#[cfg(any(feature = "cpal", test))]
+fn least_period(rate: u32) -> u32 {
+    if cfg!(target_os = "linux") {
+        (u64::from(rate) * 64).div_ceil(48_000).next_power_of_two() as u32
+    } else {
+        1
+    }
+}
+
 /// What the device plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Format {
@@ -726,6 +739,9 @@ pub struct Sound {
     said_at: Option<Instant>,
     /// When the device was last asked whether it is lost.
     looked_at: Instant,
+    /// When the card had last taken sound the last time it was looked at,
+    /// as [`Stats::called_at`] says, and how many looks that has stood.
+    stood: (u64, u32),
     /// What was said the last time it was lost.
     last_loss: Option<String>,
     /// The longest one request to the engine held it, which the engine
@@ -770,6 +786,9 @@ pub struct Replaced {
 pub const SILENCE: f32 = 1e-4;
 /// How long after its last sound the card counts as quiet.
 pub const QUIET_AFTER: Duration = Duration::from_secs(2);
+/// How many looks in a row, a second apart, find a card that asked for no
+/// sound before it counts as stopped and is opened again.
+const STALLED: u32 = 3;
 /// The longest the engine waits for the old card to play out what it holds
 /// when a client moves the patch to another device.
 pub const PLAY_OUT: Duration = Duration::from_millis(250);
@@ -801,6 +820,7 @@ impl Sound {
             said: (0, 0),
             said_at: None,
             looked_at: Instant::now(),
+            stood: (0, 0),
             last_loss: None,
             held: Duration::ZERO,
             pushed: 0,
@@ -958,6 +978,7 @@ impl Sound {
     fn renew(&mut self) {
         let (ring, feed) = ring(self.format, &self.stats);
         (self.ring, self.feed) = (ring, Some(feed));
+        self.stood.1 = 0;
         let played = self.stats.played.load(Ordering::Relaxed);
         self.skipped = self.pushed.saturating_sub(played);
     }
@@ -1096,6 +1117,19 @@ impl Sound {
         ]
     }
 
+    /// Whether the card plays and has not asked for sound over the last
+    /// [`STALLED`] looks. Looks are counted and not time, so that a
+    /// computer that was held for a while does not count as a card that was.
+    fn stalled(&mut self) -> bool {
+        let called = self.stats.called_at.load(Ordering::Acquire);
+        if self.waiting() || self.pending || called != self.stood.0 {
+            self.stood = (called, 0);
+            return false;
+        }
+        self.stood.1 += 1;
+        self.stood.1 >= STALLED
+    }
+
     /// The lines to say to every client: problems of the device, and at
     /// most once a second how often the card was given silence because the
     /// engine was late, as `underrun <times> <milliseconds of silence>`.
@@ -1108,13 +1142,18 @@ impl Sound {
             .collect();
         if self.looked_at.elapsed() >= Duration::from_secs(1) {
             self.looked_at = Instant::now();
-            if self.pending || self.sink.lost() {
+            let stalled = self.stalled();
+            if self.pending || self.sink.lost() || stalled {
                 let name = self.sink.name().to_string();
+                let how = match stalled {
+                    true => "stopped asking for sound",
+                    false => "was lost",
+                };
                 let line = match self.reopen() {
                     Ok(()) => {
                         self.pending = false;
                         format!(
-                            "problem the sound device {name} was lost: it plays on {} now",
+                            "problem the sound device {name} {how}: it plays on {} now",
                             self.sink.name()
                         )
                     }
@@ -1123,7 +1162,7 @@ impl Sound {
                             self.stand_in();
                             self.pending = true;
                         }
-                        format!("problem the sound device {name} was lost: {e}")
+                        format!("problem the sound device {name} {how}: {e}")
                     }
                 };
                 // A device that stays away is said once, not every second.
@@ -1437,7 +1476,9 @@ impl Drop for Null {
 pub(crate) mod card {
     use super::{Feed, Format, Settings, Sink};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    use cpal::{BufferSize, SampleFormat, StreamConfig, SupportedBufferSize};
+    use cpal::{
+        BufferSize, SampleFormat, StreamConfig, SupportedBufferSize, SupportedStreamConfig,
+    };
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::Arc;
@@ -1655,6 +1696,69 @@ pub(crate) mod card {
         lines(false)
     }
 
+    /// The periods a device can be opened with, from the least to the most,
+    /// when it says.
+    pub(crate) fn periods(
+        device: &cpal::Device,
+        config: &SupportedStreamConfig,
+        input: bool,
+    ) -> Option<(u32, u32)> {
+        let listed = match config.buffer_size() {
+            SupportedBufferSize::Range { min, max } => (*min, *max),
+            SupportedBufferSize::Unknown => return None,
+        };
+        #[cfg(target_os = "linux")]
+        let (least, most) = at_rate(device, config, input).unwrap_or(listed);
+        #[cfg(not(target_os = "linux"))]
+        let (least, most) = {
+            let _ = (device, input);
+            listed
+        };
+        let wakes = super::least_period(config.sample_rate());
+        Some((least.max(wakes).min(most), most))
+    }
+
+    /// The periods an ALSA device takes at the very rate it is opened at.
+    /// cpal lists them for all its rates together: a card behind ALSA's
+    /// mixer, which has one period only, seems to take shorter ones there
+    /// and is then refused.
+    #[cfg(target_os = "linux")]
+    fn at_rate(
+        device: &cpal::Device,
+        config: &SupportedStreamConfig,
+        input: bool,
+    ) -> Option<(u32, u32)> {
+        use alsa::pcm::{Access, Format, HwParams, PCM};
+        let format = match config.sample_format() {
+            SampleFormat::F32 => Format::float(),
+            SampleFormat::I16 => Format::s16(),
+            SampleFormat::U16 => Format::u16(),
+            SampleFormat::I32 => Format::s32(),
+            _ => return None,
+        };
+        let side = match input {
+            true => alsa::Direction::Capture,
+            false => alsa::Direction::Playback,
+        };
+        // Not blocking: a card in use says so at once, as cpal asks too.
+        let pcm = PCM::new(device.id().ok()?.id(), side, true).ok()?;
+        let hw = HwParams::any(&pcm).ok()?;
+        hw.set_access(Access::RWInterleaved).ok()?;
+        hw.set_format(format).ok()?;
+        hw.set_channels(config.channels().into()).ok()?;
+        hw.set_rate(config.sample_rate(), alsa::ValueOr::Nearest)
+            .ok()?;
+        // cpal opens a card with a buffer of two periods.
+        let most = hw
+            .get_period_size_max()
+            .ok()?
+            .min(hw.get_buffer_size_max().ok()? / 2);
+        let least = hw.get_period_size_min().ok()?.max(1);
+        let most = u32::try_from(most).unwrap_or(u32::MAX);
+        let least = u32::try_from(least).ok()?;
+        (least <= most).then_some((least, most))
+    }
+
     pub fn open(name: Option<&str>, settings: &Settings) -> Result<Box<dyn Sink>, String> {
         let host = cpal::default_host();
         let follows_default = matches!(name, None | Some("default"));
@@ -1715,10 +1819,7 @@ pub(crate) mod card {
                 )
             })?
             .with_sample_rate(rate);
-        let range = match best.buffer_size() {
-            SupportedBufferSize::Range { min, max } => Some((*min, *max)),
-            SupportedBufferSize::Unknown => None,
-        };
+        let range = periods(&device, &best, false);
         let format = Format::for_card(rate, best.channels() as usize, settings.latency_ms, range);
         let buffer_size = match range {
             Some(_) => BufferSize::Fixed(format.period as u32),
@@ -1890,6 +1991,48 @@ mod tests {
             started: started.clone(),
         };
         (Sound::new(Box::new(sink)), started)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_card_is_never_asked_for_a_period_pipewire_does_not_wake_for() {
+        for (rate, least) in [(44_100, 64), (48_000, 64), (96_000, 128), (192_000, 256)] {
+            assert_eq!(least_period(rate), least);
+        }
+    }
+
+    #[test]
+    fn a_card_that_stops_asking_for_sound_is_said_and_opened_again() {
+        let mut sound = Sound::open(
+            &Settings {
+                device: Some(NULL.into()),
+                latency_ms: 40.0,
+                ..Settings::default()
+            },
+            48_000,
+        )
+        .unwrap();
+        // A card that starts and never asks.
+        let (sink, _) = flaky(0, 0);
+        sound.sink = sink.sink;
+        fill(&mut sound);
+        sound.start().unwrap();
+        let mut said = Vec::new();
+        for _ in 0..STALLED {
+            assert!(said.is_empty());
+            sound.looked_at = Instant::now() - Duration::from_secs(2);
+            said = sound.news();
+        }
+        assert_eq!(
+            said,
+            ["problem the sound device flaky stopped asking for sound: it plays on null now"]
+        );
+        // The one opened again waits for a full ring, and then plays.
+        fill(&mut sound);
+        assert!(sound.news().is_empty());
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(sound.counts()[0] > 0);
+        sound.sink.stop().unwrap();
     }
 
     fn fill(sound: &mut Sound) {

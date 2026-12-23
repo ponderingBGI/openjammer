@@ -15,7 +15,7 @@ Two things add up: how far ahead the engine runs, and the sound card itself.
 
 | Where | The engine | The sound card |
 |---|---|---|
-| **Desktop** | 40 ms, or 10 ms with **Low latency** on | its own, a few ms on a USB interface and more on built-in sound |
+| **Desktop** | 10 ms, and 20 or 40 ms by itself when the sound drops out | its own, a few ms on a USB interface and more on built-in sound |
 | **Browser** | works block by block, in the audio thread | set by the browser |
 
 These are the engine's settings. The full delay from key to sound has not been measured on a real
@@ -45,7 +45,7 @@ converters, and class-compliant USB that works without drivers on every platform
    are bus-powered (no external power needed).
 2. **Choose it.** In the desktop app, open **Settings → Audio** and pick it from the list. A page
    plays on the output your system uses, so choose it in the system's sound settings.
-3. **Turn on Low latency** in the desktop app ([Buffer size](#buffer-size)).
+3. **Play.** The desktop app begins at Low latency by itself ([Buffer size](#buffer-size)).
 
 ## Why the browser can't use ASIO
 
@@ -85,9 +85,11 @@ The buffer is how much sound the computer prepares at a time. A smaller buffer m
 latency but less room for the computer to keep up; when it cannot, you hear crackles or
 dropouts.
 
-On the desktop app it is set in **Settings → Audio**, in this order:
+The desktop app finds it by itself: it begins at **Low latency**, 10 ms ahead of the card, and goes
+to 20 and then 40 ms when the sound keeps dropping out. To choose it yourself, in
+**Settings → Audio**:
 
-1. Turn on **Low latency**: the engine runs 10 ms ahead of the card.
+1. **Low latency** on: 10 ms, and it stays there.
 2. If you hear crackles, turn it off and choose **Advanced → Buffer**: **Interactive**
    (20 ms), then **Balanced** (40 ms), then **Playback** (80 ms), one step at a time until it
    plays cleanly.

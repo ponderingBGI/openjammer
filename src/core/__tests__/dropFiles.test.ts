@@ -39,7 +39,7 @@ function engine(answer: (line: string) => CoreAnswer = () => ok) {
         addon('clap', false, '.clap', 'plugin.', { kinds: [], plugins: ['clap'] }),
         addon('synths', false, '.none', 'audio.saw.none'),
         addon('effects', false, '.none', 'audio.lowpass.none'),
-        addon('comfyui', false, '.json', 'picture.comfyui.workflow', { desktop: true, opens: [{ ending: '.json', into: 'picture.comfyui.workflow', like: 'comfyui-workflow' }] }),
+        addon('comfyui', false, '.json', 'workflow', { desktop: true, opens: [{ ending: '.json', into: 'workflow', like: 'comfyui-workflow' }] }),
     ];
     let always = false;
     const kinds = new Map(KINDS);
@@ -58,12 +58,13 @@ function engine(answer: (line: string) => CoreAnswer = () => ok) {
         },
         addons: async () => ({ addons, always }),
         keepBlob: async () => ok,
+        loadKinds: async () => kinds.set('comfy.flux', { id: 'comfy.flux', in: [], out: [] } as unknown as Kind),
         request: async (line: string) => {
             asked.push(line);
             const said = answer(line);
             if (said.ok && line.startsWith('addon add ')) addons.find((a) => a.id === line.slice(10))!.on = true;
             if (line === 'addon always on') always = true;
-            return line.startsWith('workflow add') && said === ok ? { ok: true, reasons: [], lines: [{ head: 'workflow', rest: 'flux-1' }] } : said;
+            return line.startsWith('workflow add') && said === ok ? { ok: true, reasons: [], lines: [{ head: 'workflow', rest: 'comfy.flux' }] } : said;
         },
     };
     const model = (): CoreModel => ({ kinds, patch: doc, layout: docFromLines([]) });
@@ -129,7 +130,7 @@ describe('a file whose add-on is not on', () => {
         await dropFiles([flux()], AT, null);
         expect(asks()).toEqual([]);
         expect(asked.filter((line) => line.startsWith('addon'))).toEqual(['addon add soundfonts', 'addon always on', 'addon add comfyui']);
-        expect(edits[1]!.lines[0]).toBe('node comfyui picture.comfyui workflow="flux-1"');
+        expect(edits[1]!.lines[0]).toBe('node flux comfy.flux');
     });
 
     it('says so when always was not kept, and takes the file all the same', async () => {

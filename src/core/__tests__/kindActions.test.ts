@@ -20,8 +20,8 @@ afterEach(_resetForTests);
 describe('kind actions', () => {
     it('groups by the id prefix, in a fixed order, sorted by name within a group', () => {
         const actions = kindActions(kinds, () => {});
-        // What adds up two cables in one socket is no card to pick.
-        expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual([kindActionId('audio.mix'), kindActionId('note.mix')]);
+        // What adds up two cables in one socket is no card to pick, and one that another replaced only runs where a patch has it.
+        expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual([kindActionId('audio.mix'), kindActionId('note.mix'), kindActionId('picture.comfyui')]);
         const groups = [...new Set(actions.map((a) => a.group))];
         // A family the table does not know (the song's `timeline.track`) comes last, its prefix title-cased.
         expect(groups).toEqual(['Sound', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Timeline']);
@@ -63,7 +63,7 @@ describe('kind actions', () => {
         registerAll(kindActions(kinds, add));
         const ctx = buildMenuCtx({ point: { x: 120, y: 80 } });
         const offered = firstCommands(ctx).map(({ action }) => action);
-        expect(offered).toHaveLength(kinds.length - JOINT_KINDS.size);
+        expect(offered).toHaveLength(kinds.length - JOINT_KINDS.size - 1);
         offered.find((action) => action.title === 'Add Filter')!.run(ctx);
         expect(add).toHaveBeenCalledWith('audio.filter', expect.objectContaining({ point: { x: 120, y: 80 } }));
     });

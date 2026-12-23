@@ -29,17 +29,18 @@ describe('the Audio tab on the core', () => {
         _resetCoreAudioSettings();
     });
 
-    it('stages Low latency for a USB interface, and Apply asks the engine for 10 ms', async () => {
+    it('stages nothing by itself, and a latency applied here is the choice of the player', async () => {
         const asked: string[] = [];
         live(asked);
         render(<CoreAudioSettings />);
         expect(screen.getByText('USB interface')).toBeInTheDocument();
-        // Proposed, not applied: the card reopens only when the player says so.
-        expect(asked).toEqual([]);
+        expect(screen.queryByRole('button', { name: /Apply/ })).toBeNull();
+        fireEvent.click(screen.getByRole('checkbox', { name: /Low latency/ }));
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: /Apply/ }));
         });
         expect(asked).toEqual(['latency 10']);
+        expect(useAudioStore.getState().lowLatencyUserSet).toBe(true);
     });
 
     it('keeps a toggle the player made staged until Apply', async () => {
