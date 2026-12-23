@@ -55,7 +55,10 @@ describe('reading a transport', () => {
         expect(alone(played)).toBe(false);
         // Lying there unwired, it feeds nothing.
         expect(alone([...played, 'node osc audio.saw'])).toBe(false);
-        expect(alone([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend'])).toBe(true);
+        // A slow wave on the wheel makes no sound, and a microphone is sung into: Play and the tempo stay.
+        expect(alone([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend'])).toBe(false);
+        expect(alone([...played, 'node mic audio.in', 'node room audio.reverb', 'wire mic.audio -> room.audio', 'wire room.audio -> out.audio'])).toBe(false);
+        expect(alone(['node osc audio.saw', 'node lfo ctl.lfo', 'node out audio.out', 'wire lfo.out -> osc.freq', 'wire osc.audio -> out.audio'])).toBe(true);
         expect(alone(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio'])).toBe(true);
         // A kit under the hand is as silent as a synth under its keyboard, and so are a sample nothing starts and an effect nothing runs into.
         expect(alone([...played, 'node kit audio.drums', 'wire kit.audio -> out.audio'])).toBe(false);

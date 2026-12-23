@@ -27,6 +27,7 @@ import { PLAYABLE_KINDS } from './coreKeys';
 import { formatNumber, splitRef, type CoreDoc, type Kind } from './protocol';
 import { silentAlone, waitsForSong } from './playsAtOnce';
 import { TRANSPORT_KIND } from './backstage';
+import { AUDIO_IN_KIND } from './nodeKeys';
 import { songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { beginSong } from '../song/beginSong';
@@ -94,17 +95,21 @@ export function firstTransport(patch: CoreDoc): string | null {
 
 /**
  * Whether the patch goes on by itself: something in it starts a chain and is
- * not played by a hand. A keyboard into a synth is silent until a key is
- * pressed, a drum kit until it is hit and a sample until it is started; an oscillator, a clock or a
- * microphone is not. With a sequencer that waits for the song, and that nothing
+ * not played by a person. A keyboard into a synth is silent until a key is
+ * pressed, a drum kit until it is hit, a sample until it is started and a
+ * microphone until someone sings; an oscillator or a clock is not. A slow wave
+ * on a dial, like all that only moves values, starts nothing. With a sequencer that waits for the song, and that nothing
  * else steps, it is Play that starts it, whatever else sounds.
  */
 export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): boolean {
+    const movesValues = (id: string) => Boolean(kinds.get(patch.nodes.get(id)?.kind ?? '')?.out.every((port) => port.flow === 'value'));
     const fed = new Set<string>();
     const feeding = new Set<string>();
     for (const [to, from] of patch.wires) {
+        const source = splitRef(from)[0];
+        if (movesValues(source)) continue;
         fed.add(splitRef(to)[0]);
-        feeding.add(splitRef(from)[0]);
+        feeding.add(source);
     }
     const waits = (id: string) => {
         const kind = kinds.get(patch.nodes.get(id)?.kind ?? '');
@@ -113,7 +118,7 @@ export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>)
     if ([...feeding].some(waits)) return false;
     return [...feeding].some((id) => {
         const kind = patch.nodes.get(id)?.kind ?? '';
-        return !fed.has(id) && !PLAYABLE_KINDS.has(kind) && !silentAlone(kinds.get(kind));
+        return !fed.has(id) && !PLAYABLE_KINDS.has(kind) && kind !== AUDIO_IN_KIND && !silentAlone(kinds.get(kind));
     });
 }
 
