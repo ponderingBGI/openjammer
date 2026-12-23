@@ -3,8 +3,9 @@ import { useAudioStore } from '../store/audioStore';
 import { inDesktopCore, inWebCore } from '../core/coreSwitch';
 import { useCoreLive } from '../core/coreLiveStore';
 import { useCoreRuntime } from '../core/coreRuntime';
-import { BUFFER_MS, ENGINE_LATENCY_MS, LOW_LATENCY_MS, changeAudio, loadRemembered, useCoreAudioSettings, type AudioChoice } from '../core/coreAudioSettings';
+import { BUFFER_MS, ENGINE_LATENCY_MS, LOW_LATENCY_MS, changeAudio, loadRemembered, rememberFound, useCoreAudioSettings, type AudioChoice } from '../core/coreAudioSettings';
 import type { CoreAudio } from '../core/coreLive';
+import type { CoreSession } from '../core/CoreSession';
 
 /** The latencies a sound card is tried at, from the shortest: the next one when it drops out. */
 const STEPS = [LOW_LATENCY_MS, BUFFER_MS.interactive, ENGINE_LATENCY_MS];
@@ -98,6 +99,13 @@ export function useCoreLatency(): void {
         if (desktop) void loadRemembered();
     }, [desktop]);
 
+    // An engine started again, after a crash too, begins anew.
+    useEffect(() => {
+        if (live) return;
+        tried.current.clear();
+        drops.current = new Drops();
+    }, [live]);
+
     useEffect(() => {
         if (!live || !session || !audio || inWebCore() || audio.device === 'null') return;
         // In the desktop app wait for the remembered choice, which may be the player's own.
@@ -106,14 +114,20 @@ export function useCoreLatency(): void {
         const longer = drops.current.next(audio);
         if (longer !== null) {
             keep(audio.device, longer);
-            void changeAudio(session, 'latency', longer, null);
+            void move(session, longer);
             return;
         }
         const begins = beginsAt(audio.device);
+        if (askedOf(audio) === begins) void rememberFound(begins);
         if (tried.current.has(audio.device) || !mayShorten(audio, begins)) return;
         tried.current.add(audio.device);
-        void changeAudio(session, 'latency', begins, null);
+        void move(session, begins);
     }, [desktop, live, session, audio, userSet, remembered, changing]);
+}
+
+/** Move the card to a latency found by itself, and begin there the next time. */
+async function move(session: CoreSession, ms: number): Promise<void> {
+    if (await changeAudio(session, 'latency', ms, null)) await rememberFound(ms);
 }
 
 const chosen = (remembered: AudioChoice | null) => remembered?.latencyMs !== undefined;

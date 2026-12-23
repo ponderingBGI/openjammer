@@ -22,8 +22,6 @@ const HIDDEN: Readonly<Record<string, readonly string[]>> = {
     'audio.recorder': ['start', 'stop', 'gate'],
     // It follows the song with no wire.
     'note.steps': STEPS_CLOCK,
-    // In a page the browser chooses what is heard.
-    'audio.in': ['channel'],
     // A Photo's file is dropped, pasted or chosen on its picture.
     'picture.file': ['file'],
 };

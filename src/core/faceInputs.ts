@@ -15,11 +15,10 @@ import { isBytesInput, isColourInput, isNumberInput, isTextInput, triggerInputs 
 /**
  * The inputs that choose a device of the computer: no control for them on the
  * engine in a page, which opens none (the browser's MIDI reaches a node from
- * its MIDI button, and a page hears no input).
+ * its MIDI button).
  */
 const DEVICE_INPUTS: Readonly<Record<string, readonly string[]>> = {
     'midi.in': ['device', 'name'],
-    'audio.in': ['channel'],
 };
 
 /** Whether the generic face draws an input. `params` are the parameters a plugin has on its face. */

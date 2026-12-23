@@ -31,9 +31,9 @@ import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { isKey, leastWord, portWords } from './portWords';
-import { backstage, isSoundTrack, stripsAfter, throughCables, TRACK_KIND } from './backstage';
+import { backstage, isSoundTrack, stripsAfter, throughCables, trackHearing, TRACK_KIND } from './backstage';
 import { jointsOf, tidyLines, wireLines } from './joins';
-import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
+import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
@@ -672,6 +672,8 @@ function projectNode(
         // A kind the engine does not know shows the "missing plugin" badge.
         if (!kind) data.pluginLoadError = true;
     }
+    const track = node.kind === AUDIO_IN_KIND ? trackHearing(model.patch, id) : null;
+    if (track) data[CORE_MIC_TRACK_KEY] = track;
     Object.assign(data, overlay.ui.get(id));
     const projected: GraphNode = {
         id,
@@ -934,6 +936,13 @@ export function deleteLines(model: CoreModel, nodeIds: Iterable<string>, inputs:
         const from = model.patch.wires.get(to)!;
         if (gone.has(splitRef(to)[0]) || gone.has(splitRef(from)[0])) continue;
         lines.push(`unwire ${to}`);
+    }
+    // What was sung into a microphone stays: its track stands where the microphone was.
+    for (const [to, from] of model.patch.wires) {
+        const [track, port] = splitRef(to);
+        const at = port === 'sound' ? model.layout.nodes.get(splitRef(from)[0]) : undefined;
+        if (!at || !gone.has(splitRef(from)[0]) || gone.has(track) || hasPlace(model, track)) continue;
+        lines.push(`layout node ${track} place x=${at.sets.get('x') ?? 0} y=${at.sets.get('y') ?? 0}`);
     }
     for (const id of gone) {
         lines.push(`del ${id}`);

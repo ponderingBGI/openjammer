@@ -380,7 +380,7 @@ pub fn can_confine(oj: &Path) -> bool {
     let mut command = Command::new(oj);
     command.arg(HELPER_WORD).arg(CAN_CONFINE).env_clear();
     matches!(
-        output_within(&mut command, Duration::from_secs(10)),
+        output_within(command, Duration::from_secs(10)),
         Ok(Some(out)) if out.status.success() && out.stdout.trim_ascii() == b"yes"
     )
 }
@@ -606,19 +606,19 @@ fn read_source(path: &Path) -> Result<String, String> {
 /// (one that left the group, or any one where only the process itself is
 /// killed) is not waited for, and the run ran out of time.
 pub(crate) fn output_within(
-    command: &mut Command,
+    mut command: Command,
     limit: Duration,
 ) -> std::io::Result<Option<std::process::Output>> {
     use std::io::Read;
     use std::process::Stdio;
     use std::sync::mpsc;
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(command, 0);
-    let mut child = command
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    let mut child = crate::background::spawn(command)?;
     let started = Instant::now();
     let deadline = started + limit;
     // Both outputs are read as they come, so that a process that says much
@@ -1524,7 +1524,7 @@ impl Library {
             .arg("-o")
             .arg(build.join("kind.wasm"))
             .arg(&wrapper_path);
-        let output = match output_within(&mut command, limit) {
+        let output = match output_within(command, limit) {
             Ok(Some(output)) => output,
             Ok(None) => {
                 return Err(format!(
@@ -2230,7 +2230,7 @@ mod tests {
             .arg("sh")
             .arg(&pid);
         let started = Instant::now();
-        let ran = output_within(&mut slow, Duration::from_millis(300)).unwrap();
+        let ran = output_within(slow, Duration::from_millis(300)).unwrap();
         assert!(ran.is_none());
         assert!(
             started.elapsed() < Duration::from_secs(5),
@@ -2262,7 +2262,7 @@ mod tests {
 
         let mut quick = Command::new("sh");
         quick.args(["-c", "echo said; echo told >&2; exit 3"]);
-        let output = output_within(&mut quick, Duration::from_secs(30))
+        let output = output_within(quick, Duration::from_secs(30))
             .unwrap()
             .unwrap();
         assert_eq!(output.status.code(), Some(3));
@@ -2291,7 +2291,7 @@ mod tests {
                 .arg("sh")
                 .arg(&pid);
             let started = Instant::now();
-            let ran = output_within(&mut command, Duration::from_millis(500)).unwrap();
+            let ran = output_within(command, Duration::from_millis(500)).unwrap();
             let took = started.elapsed();
             let pid = std::fs::read_to_string(&pid).unwrap();
             let _ = Command::new("kill").args(["-KILL", pid.trim()]).status();

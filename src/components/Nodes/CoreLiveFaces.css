@@ -139,13 +139,17 @@
 @media (hover: none) { .core-voice__turn { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .core-voice__turn { transition: none; } }
 
-/* audio.in: the old Microphone card's meter and route (MicrophoneNode.css),
-   the device being the engine's one input. */
 .core-input {
     display: flex;
     flex-direction: column;
-    gap: var(--space-sm);
+    /* What `NodeFold` takes back while it is folded. */
+    gap: 12px;
     min-width: 0;
+}
+.core-input__route {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
 }
 
 /* audio.recorder: the old Recorder card (RecorderNode.css); a take is dragged out. */

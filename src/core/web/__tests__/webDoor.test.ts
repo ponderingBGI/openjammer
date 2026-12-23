@@ -159,7 +159,7 @@ describe('WebHub', () => {
         const fake = engine({});
         const hub = new WebHub(fake, 'w', () => SOUND);
         const a = client(hub);
-        for (const line of ['song load', 'devices', 'render 1 out.wav', 'sync', 'audio device "USB"', 'patch extra']) a.say(line);
+        for (const line of ['song load', 'devices extra', 'render 1 out.wav', 'sync', 'audio device "USB"', 'patch extra']) a.say(line);
         const refused = a.heard.filter((l) => l === 'refused');
         expect(refused).toHaveLength(6);
         expect(a.heard.filter((l) => l.startsWith('why ')).length).toBe(6);
@@ -224,6 +224,39 @@ describe('WebHub', () => {
         sound = SOUND;
         a.say('audio');
         expect(a.heard[3]).toMatch(/^audio device="This browser" .*muted=no$/);
+    });
+
+    it('opens the page’s sound input aside, and says it as the desktop says one', async () => {
+        const asked: string[] = [];
+        const hub: WebHub = new WebHub(engine({}), 'w', () => SOUND, {
+            aside: async (line) => {
+                asked.push(line);
+                if (line.includes('off')) return { text: 'why it is held\nrefused' };
+                hub.inputIs({ device: 'My "best" mic', channels: 2, latencyMs: 9.8 }, [{ name: 'My "best" mic', isDefault: true }, { name: 'Line', isDefault: false }]);
+                return { text: 'ok' };
+            },
+        });
+        const a = client(hub);
+        a.say('audio');
+        expect(a.heard).toHaveLength(3);
+        a.say('audio input default');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(a.heard.slice(3)).toEqual([
+            'audio changed',
+            expect.stringMatching(/^audio device="This browser"/),
+            'input device="My \\"best\\" mic" rate=48000 channels=2 latency_ms=9.8 taken=4800 dropped=0',
+            'ok',
+        ]);
+        a.say('devices');
+        expect(a.heard.slice(7)).toEqual([
+            'input "My \\"best\\" mic" default=yes current=yes channels=2 rate=48000 rates=48000',
+            'input "Line" default=no current=no channels=0 rate=48000 rates=48000',
+            'ok',
+        ]);
+        a.say('audio input off');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(a.heard.slice(10)).toEqual(['why it is held', 'refused']);
+        expect(asked).toEqual(['audio input default', 'audio input off']);
     });
 
     it('mutes and unmutes the page, telling everyone', () => {

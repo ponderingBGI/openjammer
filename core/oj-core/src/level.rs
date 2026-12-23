@@ -200,6 +200,50 @@ impl Outlet {
     }
 }
 
+/// One `audio.in` node: the channels it takes of a sound input, and its
+/// meter.
+///
+/// Its input is `channel` and its outputs `audio`, `stereo`, `peak` and
+/// `rms`, in that order.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Inlet {
+    meter: Meter,
+}
+
+impl Inlet {
+    /// Run the node for one block of what the input took, the samples of
+    /// each frame's `channels` channels side by side: `audio` is the channel
+    /// that `channel` names, counted from 1, and `stereo` that one and the
+    /// next. A channel the input does not have is silent, except that an
+    /// input with one channel is heard on both sides of `stereo`. The meter
+    /// measures `audio`.
+    pub fn hear(&mut self, step: &Step, io: &mut Io<'_>, samples: &[f32], channels: usize) {
+        let first = step.ins.first().map_or(1.0, |input| io.value(input));
+        // Rounded by hand: the core has no `std`. A cast keeps to 0 and up.
+        let first = ((first + 0.5) as usize).max(1) - 1;
+        let read = |channel: usize, frame: usize| match channel < channels {
+            true => samples.get(frame * channels + channel).copied(),
+            false => None,
+        };
+        let sides = [first, if channels == 1 { first } else { first + 1 }];
+        for (out, wanted) in [(0, &sides[..1]), (1, &sides[..])] {
+            for (channel, &from) in wanted.iter().enumerate() {
+                let into = io.channel_out(step, out, channel);
+                for (frame, sample) in into.iter_mut().enumerate() {
+                    *sample = read(from, frame).unwrap_or(0.0);
+                }
+            }
+        }
+        let heard = (0..io.frames).map(|frame| read(first, frame).unwrap_or(0.0));
+        self.meter.take(0, heard);
+        if let Some(level) = self.meter.end(io.frames, 1, io.sample_rate) {
+            for (slot, value) in step.outs.iter().skip(2).zip([level.peak[0], level.rms[0]]) {
+                io.set_value(*slot, value);
+            }
+        }
+    }
+}
+
 /// Whether every sample is zero: such a block adds nothing to what is heard
 /// and nothing to a meter.
 fn silent(samples: &[f32]) -> bool {
