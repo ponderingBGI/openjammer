@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 const LOOK: Duration = Duration::from_millis(2);
 
 /// How long the card waits for the sound's thread to run ahead of others.
-const ASKED: Duration = Duration::from_millis(300);
+const ASKED: Duration = Duration::from_millis(100);
 
 pub struct Stage {
     pub player: Player,
@@ -71,10 +71,7 @@ impl Playing {
             .name("oj sound".into())
             .spawn(move || {
                 first::come_first(first::Carries::Blocks);
-                let asked = Instant::now();
-                while !first::have_come() && asked.elapsed() < ASKED {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
+                first::come_first_within(ASKED);
                 let _ = ready.send(());
                 keep_playing(stage, &stopped);
             })

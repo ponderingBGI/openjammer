@@ -61,6 +61,12 @@ impl<T> Hold<T> {
         self.shared.gate.leave();
     }
 
+    /// Count anew how long this end holds it.
+    pub fn forget(&mut self) {
+        self.leave();
+        self.longest.set(Duration::ZERO);
+    }
+
     /// The longest this end held it.
     pub fn longest(&self) -> Duration {
         let now = self.held.get().map(|(_, since)| since.elapsed());

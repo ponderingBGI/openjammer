@@ -1705,8 +1705,8 @@ pub fn serve(
             return Err(vec![e]);
         }
     }
-    // The card plays from here on.
-    service.stage.leave();
+    // The card plays from here on, and no request held its sound yet.
+    service.stage.forget();
     for (door, word, page) in doors {
         greet_at(door, service.said.clone(), word, page);
     }
@@ -4982,19 +4982,30 @@ impl Service {
         // Its kinds are read, and compiled where they are new, while the
         // sound goes on.
         let looked = self.looker.look(&program, &self.library);
+        // So are the hosts of plugins started that no node has yet.
+        let kinds = (program.kinds.iter()).filter_map(|id| self.library.kinds.get(id));
+        let mut files: Vec<_> = kinds
+            .filter_map(|kind| kind.plugin.as_ref()?.file.clone())
+            .collect();
+        if !files.is_empty() {
+            let plugins = &self.stage.player.sandbox.plugins;
+            files.retain(|file| !plugins.knows(file));
+            self.stage.leave();
+            let ahead = crate::plugins::start_ahead(files);
+            self.stage.player.sandbox.plugins.take_ahead(ahead);
+        }
         // The bytes it names in small files are given at once; larger ones
         // are read beside the engine (`restock`).
-        self.stage
-            .player
-            .swap_stocked_within(
-                program,
-                &self.library,
-                &looked,
-                &mut self.store,
-                READ_IN_PLACE,
-            )
-            .map_err(|e| vec![e])?;
+        let swapped = self.stage.player.swap_stocked_within(
+            program,
+            &self.library,
+            &looked,
+            &mut self.store,
+            READ_IN_PLACE,
+        );
+        self.stage.player.sandbox.plugins.drop_ahead();
         self.stage.leave();
+        swapped.map_err(|e| vec![e])?;
         self.running.clone_from(&self.specs);
         self.broken = false;
         crate::plugins::keep(&self.path, &self.patch, &self.library);

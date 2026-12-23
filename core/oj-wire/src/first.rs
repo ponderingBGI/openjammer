@@ -14,9 +14,9 @@
 //! thread asks for itself.
 
 #[cfg(target_os = "linux")]
-pub use linux::{come_first, come_last, have_come, start};
+pub use linux::{come_first, come_first_within, come_last, have_come, start};
 #[cfg(not(target_os = "linux"))]
-pub use other::{come_first, come_last, have_come, start};
+pub use other::{come_first, come_first_within, come_last, have_come, start};
 
 /// What a thread carries. A thread that the next one waits for comes before
 /// it.
@@ -38,7 +38,7 @@ mod linux {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
     use std::sync::OnceLock;
     use std::thread::{Builder, Thread};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     /// How long a real-time thread may run without a pause before the
     /// threads rest: many times what a block takes.
@@ -131,6 +131,20 @@ mod linux {
     pub fn have_come() -> bool {
         HELD.with(|held| held.0.get().is_some_and(|p| p.raised.load(SeqCst)))
             && !RESTING.load(SeqCst)
+    }
+
+    /// Wait until the calling thread, which asked, is ahead of ordinary ones
+    /// or was refused, but no longer than `most`.
+    pub fn come_first_within(most: Duration) {
+        let began = Instant::now();
+        let waits = || {
+            HELD.with(|held| {
+                (held.0.get()).is_some_and(|p| !p.raised.load(SeqCst) && p.asked.load(SeqCst) == 0)
+            })
+        };
+        while waits() && began.elapsed() < most {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Run the calling thread only when no other needs the processor: work
@@ -305,7 +319,6 @@ mod linux {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use std::time::Instant;
 
         fn policy() -> i32 {
             // SAFETY: asks how the calling thread is run.
@@ -374,6 +387,9 @@ mod other {
     pub fn have_come() -> bool {
         COME.get() == Some(true)
     }
+
+    /// Nothing to wait for: a thread that asks is answered at once.
+    pub fn come_first_within(_: std::time::Duration) {}
 
     /// Run the calling thread only when no other needs the processor.
     pub fn come_last() {
