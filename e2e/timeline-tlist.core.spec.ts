@@ -1014,7 +1014,8 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
             heights.push((await at()).y);
             await page.waitForTimeout(120);
         }
-        expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(4);
+        // As far as the hand went, or nearly: twelve looks may miss the very top.
+        expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(14);
 
         // A hand on it writes over the line, in one step.
         const [drawn] = await lines();

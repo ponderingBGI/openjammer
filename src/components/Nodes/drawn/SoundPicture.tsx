@@ -1,7 +1,7 @@
 /**
  * An instrument or an effect as a picture of its sound (`drawing.ts`), with beads
- * to take hold of. A bead goes exactly where the hand goes. What a cable or a device's
- * control turns moves here by itself, and what changes in any other way, by a
+ * to take hold of. A bead goes exactly where the hand goes. What a cable, a device's
+ * control or the song turns moves here by itself, and what changes in any other way, by a
  * dial or an undo, goes there on a spring. It is lit by the sound that comes
  * out, as loud as that is.
  */
@@ -50,6 +50,9 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
         return Object.fromEntries(drawing.ports.map((port, i) => [port, numbers[i]!]));
     }, [drawing, held]);
 
+    /** Something else than a hand on this card turns it: a cable, a device, the song. */
+    const led = drawing.ports.some((port) => turners[port]!.driven || turners[port]!.turn);
+
     const spec = useCoreRuntime((state) => state.binding?.session.kinds.get(kind));
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const { begin, end } = useGestureBracket();
@@ -74,9 +77,9 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
     useLayoutEffect(() => {
         const target = drawing.pose(values);
         if (hold.current) pose.jump(target);
-        else if (pose.from(target) > FAR) pose.to(target, { response: 0.36, damping: 0.62 });
+        else if (!led && pose.from(target) > FAR) pose.to(target, { response: 0.36, damping: 0.62 });
         else pose.to(target, { response: 0.12 });
-    }, [drawing, pose, values]);
+    }, [drawing, led, pose, values]);
 
     /** Whether a bead goes anywhere under a hand: not where cables turn all of it. */
     const loose = (index: number) => [drawing.beads[index]!.x, drawing.beads[index]!.y].some((way) => way && !turners[way.port]!.driven);
