@@ -232,13 +232,8 @@ jobs:
           # The core's kinds are built ahead of time to WebAssembly.
           targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin,wasm32-unknown-unknown' || 'wasm32-unknown-unknown' }}
 
-      - name: Rust cache
-        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3
-        with:
-          prefix-key: v1-rust
-          workspaces: |
-            . -> target
-            core -> target
+      # No Rust cache: a release is built from nothing. `main` cannot read what
+      # canari saved, and its own would push canari's out of the shared 10 GB.
 
       # JUCE's CMake build tree (the pinned JUCE source and its compiled
       # objects), shared by the two builds below that link it: the core's
@@ -276,7 +271,7 @@ jobs:
           jq '.bundle.createUpdaterArtifacts = true' "$conf" > "$tmp" && mv "$tmp" "$conf"
 
       - name: Build + release (tauri-action)
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.OJ_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -319,12 +314,6 @@ jobs:
         with:
           toolchain: stable
           targets: x86_64-unknown-linux-musl,wasm32-unknown-unknown
-      - name: Rust cache
-        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3
-        with:
-          prefix-key: v1-rust
-          workspaces: core -> target
-          key: headless-x86_64-unknown-linux-musl
       # wasmtime's build script compiles a small C helper: for musl it needs
       # musl-gcc. The program is linked statically, so it runs on Alpine and
       # on any glibc Linux alike.
@@ -348,7 +337,7 @@ jobs:
             dist-headless/oj-*.tar.xz.sha256
 
       - name: Preserve the headless core for the release
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: headless-x86_64-unknown-linux-musl
           if-no-files-found: error
@@ -367,7 +356,7 @@ jobs:
       contents: write
     steps:
       - name: Download the headless core
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: headless-x86_64-unknown-linux-musl
           path: headless
