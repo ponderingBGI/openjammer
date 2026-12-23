@@ -19,7 +19,9 @@ afterEach(_resetForTests);
 describe('kind actions', () => {
     it('groups by the id prefix, in a fixed order, sorted by name within a group', () => {
         const actions = kindActions(kinds, () => {});
-        expect(actions).toHaveLength(kinds.length);
+        // All but the one another replaced: it only runs where a patch has it.
+        expect(actions.map((a) => a.id)).not.toContain(kindActionId('picture.comfyui'));
+        expect(actions).toHaveLength(kinds.length - 1);
         const groups = [...new Set(actions.map((a) => a.group))];
         // A family the table does not know (the song's `timeline.track`) comes last, its prefix title-cased.
         expect(groups).toEqual(['Sound', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Timeline']);
@@ -61,7 +63,7 @@ describe('kind actions', () => {
         registerAll(kindActions(kinds, add));
         const ctx = buildMenuCtx({ point: { x: 120, y: 80 } });
         const offered = firstCommands(ctx).map(({ action }) => action);
-        expect(offered).toHaveLength(kinds.length);
+        expect(offered).toHaveLength(kinds.length - 1);
         offered.find((action) => action.title === 'Add Filter')!.run(ctx);
         expect(add).toHaveBeenCalledWith('audio.filter', expect.objectContaining({ point: { x: 120, y: 80 } }));
     });

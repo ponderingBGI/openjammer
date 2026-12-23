@@ -133,7 +133,9 @@ describe('generators, by their ports', () => {
     });
 
     it('lists the generators by family, and names each as a person knows it', () => {
-        expect(generatorKinds(KINDS.values()).map((kind) => kind.id)).toEqual(['picture.codex', 'picture.comfyui', 'picture.banana', 'picture.openai']);
+        expect(generatorKinds(KINDS.values()).map((kind) => kind.id)).toEqual(['picture.codex', 'picture.banana', 'picture.openai']);
+        // One that another replaced is there only for a node that has it.
+        expect(generatorKinds(KINDS.values(), 'picture.comfyui').map((kind) => kind.id)).toContain('picture.comfyui');
         expect(familyOf('picture.codex').name).toBe('ChatGPT');
         expect(familyOf('picture.banana').name).toBe('Gemini');
         expect(familyOf('picture.comfyui').name).toBe('ComfyUI');

@@ -48,8 +48,8 @@ async function card(lines: string[], id = 'gen', sockets?: ReactNode, allowed = 
 }
 
 const setInput = vi.fn(async (..._args: unknown[]) => true);
-const swapKind = vi.fn(async (_node: string, kind: string) => (kind === 'picture.comfyui'
-    ? { ok: false, undo: [], reasons: ["kind 'picture.comfyui' is run by a program on this computer ('python3 -B -E -s worker.py') and needs: net. If you trust this version of it, allow it with: oj grant picture.comfyui"] }
+const swapKind = vi.fn(async (_node: string, kind: string) => (kind === 'picture.banana'
+    ? { ok: false, undo: [], reasons: ["kind 'picture.banana' is run by a program on this computer ('python3 -B -E -s worker.py') and needs: net. If you trust this version of it, allow it with: oj grant picture.banana"] }
     : { ok: true, undo: [], reasons: [] }));
 const notices = new Set<(notice: CoreNotice) => void>();
 const heard = new Map<string, Set<(...args: unknown[]) => void>>();
@@ -259,14 +259,13 @@ describe('the Picture card', () => {
         await card(OPENAI);
         fireEvent.click(screen.getByRole('button', { name: 'Generator: Images API' }));
         const menu = screen.getByRole('menu', { name: 'Generators' });
-        expect(within(menu).getByText('ComfyUI')).toBeTruthy();
-        // ComfyUI, ChatGPT and Gemini are not allowed on this computer yet.
-        expect(within(menu).getAllByText('Not allowed')).toHaveLength(3);
-        fireEvent.click(within(menu).getByText('ComfyUI'));
-        expect(swapKind).toHaveBeenCalledWith('gen', 'picture.comfyui', 'Change generator');
+        // ChatGPT and Gemini are not allowed on this computer yet.
+        expect(within(menu).getAllByText('Not allowed')).toHaveLength(2);
+        fireEvent.click(within(menu).getByText('Gemini'));
+        expect(swapKind).toHaveBeenCalledWith('gen', 'picture.banana', 'Change generator');
         const pill = await screen.findByRole('button', { name: 'gen: Not allowed yet' });
         fireEvent.click(pill);
-        expect(screen.getByText('oj grant picture.comfyui')).toBeTruthy();
+        expect(screen.getByText('oj grant picture.banana')).toBeTruthy();
         expect(screen.getByRole('button', { name: /Copy/ })).toBeTruthy();
     });
 
@@ -274,9 +273,9 @@ describe('the Picture card', () => {
         useCoreRuntime.setState({ engine: { state: 'running', patch: '/home/me/Songs/one.oj', door: { url: 'ws://127.0.0.1:1', word: 'w' }, pid: 1, restarts: 0 } as never });
         await card(OPENAI);
         fireEvent.click(screen.getByRole('button', { name: 'Generator: Images API' }));
-        fireEvent.click(within(screen.getByRole('menu', { name: 'Generators' })).getByText('ComfyUI'));
+        fireEvent.click(within(screen.getByRole('menu', { name: 'Generators' })).getByText('Gemini'));
         fireEvent.click(await screen.findByRole('button', { name: 'gen: Not allowed yet' }));
-        expect(screen.getByText('oj grant picture.comfyui /home/me/Songs/one.oj')).toBeTruthy();
+        expect(screen.getByText('oj grant picture.banana /home/me/Songs/one.oj')).toBeTruthy();
     });
 
     it('keeps everything else under More', async () => {
@@ -450,7 +449,7 @@ describe('the Picture card', () => {
         // The mark lists every generator, this one chosen; the others swap in place.
         fireEvent.click(mark);
         const menu = screen.getByRole('menu', { name: 'Generators' });
-        expect(within(menu).getAllByRole('menuitem').map((item) => item.getAttribute('data-generator-choice'))).toEqual(['picture.codex', 'picture.comfyui', 'picture.banana', 'picture.openai']);
+        expect(within(menu).getAllByRole('menuitem').map((item) => item.getAttribute('data-generator-choice'))).toEqual(['picture.codex', 'picture.banana', 'picture.openai']);
         expect(within(menu).getByRole('menuitem', { current: true }).getAttribute('data-generator-choice')).toBe('picture.banana');
         fireEvent.click(within(menu).getByText('ChatGPT'));
         expect(swapKind).toHaveBeenCalledWith('gen', 'picture.codex', 'Change generator');

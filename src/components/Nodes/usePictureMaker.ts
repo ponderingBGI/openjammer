@@ -490,7 +490,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     }, [yeses, notAllowed, kind.id, nodeId, words]);
 
     const kinds = useCoreRuntime((s) => s.binding?.session.kinds);
-    const generators = useMemo(() => generatorKinds(kinds?.values() ?? []), [kinds]);
+    const generators = useMemo(() => generatorKinds(kinds?.values() ?? [], kind.id), [kinds, kind.id]);
     const swap = (to: string) => {
         if (!binding || !nodeId) return;
         void run(async () => {

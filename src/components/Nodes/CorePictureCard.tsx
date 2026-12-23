@@ -134,7 +134,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                 ? <Hint hint={showSaid}><span className="core-picture-card__picture" tabIndex={showSaid ? 0 : undefined}><PictureCanvas picture={picture} label={showSaid ?? (prompt || 'Picture')} /></span></Hint>
                 : isPicture ? empty : <CoreMade node={node.id} port={made.name} holds={holds} label={`${node.id}: ${made.name}`} empty={empty} onRatio={setMadeRatio} />}
             {busy && <div className="core-picture-card__wash" aria-hidden="true" />}
-            {generatorKinds([kind]).length > 0 && <GeneratorMark kind={kind} kinds={maker.generators} onChoose={maker.swap} />}
+            {generatorKinds([kind], kind.id).length > 0 && <GeneratorMark kind={kind} kinds={maker.generators} onChoose={maker.swap} />}
             <PictureStatus maker={maker} label={node.id} missing={kind.comfyui?.missing} />
             {studio && <IconButton
                 className="core-picture-card__studio"

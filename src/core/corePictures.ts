@@ -397,12 +397,19 @@ export function allowHint(kind: Pick<Kind, 'id' | 'needs' | 'sends' | 'costs'>):
 export const generatorName = (kind: Kind): string => kind.comfyui?.title || familyOf(kind.id).name;
 
 /**
+ * Kinds that only run for the patches that have them, and are offered nowhere:
+ * a workflow of the person's own ComfyUI is a kind itself now.
+ */
+export const REPLACED_KINDS: ReadonlySet<string> = new Set(['picture.comfyui']);
+
+/**
  * The generators a Picture can be made with, by name: each makes a picture
  * from words, and a workflow is one the person saved (a ComfyUI blueprint is
- * a tool, added by its name).
+ * a tool, added by its name). `now` is the kind a node has already.
  */
-export function generatorKinds(kinds: Iterable<Kind>): Kind[] {
+export function generatorKinds(kinds: Iterable<Kind>, now?: string): Kind[] {
     const swaps = (kind: Kind) => {
+        if (REPLACED_KINDS.has(kind.id) && kind.id !== now) return false;
         const generator = generatorOf(kind);
         return Boolean(generator?.prompt) && generator?.holds === 'picture' && (!kind.comfyui || Boolean(kind.comfyui.file));
     };
