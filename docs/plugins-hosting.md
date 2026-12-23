@@ -39,4 +39,4 @@ OJ_REALWORLD_PLUGINS=1 OJ_PLUGIN_IDS=your-id cargo test --manifest-path core/Car
 - **A plugin is not listed.** Install it in a standard folder and press Re-scan. The panel lists the files that were left out and why.
 - **VST3 or AU is not found.** `oj-plughost formats` prints what a build hosts. A plain `bun native` hosts CLAP only.
 - **A track went silent.** Its plugin stopped. Its node says so and offers Restart.
-- **Its files are out of reach.** The confined host on Linux cannot read presets kept elsewhere. `OJ_PLUGINS_UNCONFINED=1` lets it.
+- **Its files are out of reach.** The confined host on Linux reads and writes the plugin's own home, and the folders well-known plugins share with other programs ([core/README.md](../core/README.md#plugins), A plugin's home). It cannot read a sample library or presets kept elsewhere. `OJ_PLUGINS_UNCONFINED=1` lets it.

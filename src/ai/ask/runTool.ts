@@ -26,8 +26,9 @@ import { planAll, printLevels } from './levels';
 import { firstNoOp, KINDS_LEGEND, printKinds, type PlannedEdit } from './patchText';
 import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
 import { chosenInSong, type ChosenInSong } from '../../song/chosen';
+import type { Arrangement } from '../../song/types';
 import { heldOf } from './chosen';
-import { printChosen, printMusic, splitMusic, type MusicOp } from './music';
+import { isCalled, printChosen, printMusic, splitMusic, type MusicOp } from './music';
 import { editSong, readSong, whyNoMusic, writeMusic } from './song';
 import { isAskToolName } from './toolbox';
 import { writeNode } from './writeNode';
@@ -134,14 +135,18 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
     const chosen = place.inSong ?? chosenInSong();
     const song = useArrangementStore.getState().arrangement;
     // What played the clips before they were changed: one that is taken out has no track to ask afterwards.
-    const held = song && chosen && ops.some((op) => op.op === 'chosen') ? heldOf(song, chosen).map(({ track }) => track.ref) : [];
+    const held = song && chosen && ops.some((op) => op.op === 'chosen' && !op.bars) ? heldOf(song, chosen).map(({ track }) => track.ref) : [];
     const written = await writeMusic(binding, ops, place.label ?? 'Ask', chosen);
     if (!written.ok) return { ...patch, ok: false, text: `${patch.changed ? 'The patch is changed, but the music: ' : ''}${written.summary}` };
     const wired = late ? await editPatch(binding, renamed(late, new Map([...(patch.renamed ?? []), ...[...(written.tracks ?? [])].filter(([asked]) => made.has(asked))])), [], place) : null;
     if (wired && !wired.ok) return { ...patch, ok: false, changed: true, text: `All but the wires from the new track is in. ${wired.text}` };
-    const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : op.op === 'automate' ? [op.node] : []));
+    const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : op.op === 'automate' ? [op.node] : op.op === 'chosen' ? playersIn(song, op.bars) : []));
     return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...(wired?.touched ?? []), ...held, ...played])], changed: true };
 }
+
+/** What plays the tracks that a change of some bars is about. */
+const playersIn = (song: Arrangement | null, bars: Extract<MusicOp, { op: 'chosen' }>['bars']) =>
+    (bars && song ? song.tracks.filter((track) => !bars.tracks.length || bars.tracks.some((word) => isCalled(track, word))).map(({ ref }) => ref) : []);
 
 /**
  * A track is in the patch once the music is written: the wires from one the

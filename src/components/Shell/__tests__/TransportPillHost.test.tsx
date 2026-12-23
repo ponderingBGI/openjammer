@@ -291,7 +291,7 @@ describe('TransportPillHost', () => {
             useCoreLive.setState({ audio: { muted: false } as never, audioKnown: true });
             useCoreTransport.setState({
                 node: 'clock',
-                status: { node: 'clock', state: 'playing', position: 4, bar: 2, beat: 2, bpm: 96, meter: [3, 4], map: false },
+                status: { node: 'clock', state: 'playing', position: 4, bar: 2, beat: 2, bpm: 96, meter: [3, 4], map: false, loop: false },
                 asked: null,
             });
         });

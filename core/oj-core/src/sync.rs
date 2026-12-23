@@ -267,6 +267,21 @@ fn covers(new: &Stamped, old: &Stamped) -> bool {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Doc {
     ops: BTreeMap<Stamp, Stamped>,
+    /// Which ops are about one thing (see [`about`]), so that an edit looks
+    /// at those alone and not at the whole log: it is made on the audio
+    /// thread of a page.
+    of: BTreeMap<String, BTreeSet<Stamp>>,
+    /// The additions a `del` has removed.
+    removed: BTreeSet<Stamp>,
+}
+
+/// What an op adds or writes, by name: a node, a value or the wire into an
+/// input. A `del` and a `kind` do neither.
+fn about(op: &Op) -> Option<String> {
+    match op {
+        Op::Node { id, .. } => Some(format!("node {id}")),
+        _ => slot(op).map(|(port, wire)| format!("{} {port}", if wire { "wire" } else { "set" })),
+    }
 }
 
 impl Doc {
@@ -310,10 +325,27 @@ impl Doc {
     /// A write that a later write to the same slot makes pointless is not
     /// kept, so moving one control for an hour does not grow the log.
     pub fn merge(&mut self, op: Stamped) -> bool {
-        if self.ops.contains_key(&op.stamp) || self.ops.values().any(|known| covers(known, &op)) {
+        if self.ops.contains_key(&op.stamp) {
             return false;
         }
-        self.ops.retain(|_, known| !covers(&op, known));
+        if let Some(name) = about(&op.op) {
+            let same = self.of.entry(name).or_default();
+            // At least one is there when one covers the op, so no empty set stays.
+            if same.iter().any(|s| covers(&self.ops[s], &op)) {
+                return false;
+            }
+            same.retain(|s| {
+                let gone = covers(&op, &self.ops[s]);
+                if gone {
+                    self.ops.remove(s);
+                }
+                !gone
+            });
+            same.insert(op.stamp.clone());
+        }
+        if let Op::Del { .. } = op.op {
+            self.removed.extend(op.about.iter().cloned());
+        }
         self.ops.insert(op.stamp.clone(), op);
         true
     }
@@ -322,13 +354,13 @@ impl Doc {
     /// about the additions of its nodes that are alive now. Pass the result
     /// to [`Doc::merge`] and send it to the other peers.
     pub fn stamp(&self, op: &Op, stamp: Stamp) -> Stamped {
-        let alive = self.alive();
         let of = |node: &str| -> Vec<Stamp> {
-            alive
-                .iter()
-                .filter(|(_, (id, _))| *id == node)
-                .map(|(stamp, _)| (*stamp).clone())
-                .collect()
+            let added = self.of.get(&format!("node {node}"));
+            let alive = added
+                .into_iter()
+                .flatten()
+                .filter(|s| !self.removed.contains(s));
+            alive.cloned().collect()
         };
         let (about, from) = match op {
             Op::Node { .. } => (Vec::new(), Vec::new()),
@@ -348,13 +380,8 @@ impl Doc {
 
     /// The additions no `del` has removed: stamp, node id and kind.
     fn alive(&self) -> BTreeMap<&Stamp, (&str, &str)> {
-        let removed: BTreeSet<&Stamp> = gathered(
-            (self.ops.values())
-                .filter(|s| matches!(s.op, Op::Del { .. }))
-                .flat_map(|s| &s.about),
-        );
         gathered(self.ops.values().filter_map(|s| match &s.op {
-            Op::Node { id, kind, .. } if !removed.contains(&s.stamp) => {
+            Op::Node { id, kind, .. } if !self.removed.contains(&s.stamp) => {
                 Some((&s.stamp, (id.as_str(), kind.as_str())))
             }
             _ => None,

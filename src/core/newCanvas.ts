@@ -4,11 +4,13 @@
  * The song is not the canvas's: the dock goes on showing its tracks, so the
  * nodes they play through stay, and the transport they run on with them. A
  * track's pan and level go with the instruments they were for, so that every
- * track has its card and can be wired to what comes next.
+ * track has its card and can be wired to what comes next. A device that is
+ * plugged in comes back when it is played, as it does in a new project.
  */
 
 import { useGraphStore } from '../store/graphStore';
 import { TRACK_KIND, TRANSPORT_KIND } from './backstage';
+import { welcomeDevices } from './coreDevices';
 import { useCoreRuntime } from './coreRuntime';
 import { splitRef, type CoreDoc } from './protocol';
 
@@ -25,6 +27,7 @@ function cleared(patch: CoreDoc): string[] {
 
 /** Empty the canvas. Nothing is asked first: one undo brings all of it back. */
 export function newCanvas(): void {
+    welcomeDevices();
     const patch = useCoreRuntime.getState().binding?.model().patch;
     const nodes = patch ? cleared(patch) : [];
     if (!nodes.length) return;

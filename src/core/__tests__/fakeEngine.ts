@@ -8,12 +8,30 @@
  * the engine does. Enough of the engine for the collaboration tests, not more.
  */
 
-import { applyOp, docFromLines, emptyDoc, parseOp, printOp, splitRef, type CoreDoc, type CoreOp } from '../protocol';
+import { applyOp, cloneDoc, docFromLines, emptyDoc, parseOp, printOp, splitOps, splitRef, type CoreDoc, type CoreOp } from '../protocol';
 import type { SocketLike } from '../CoreSession';
 import { parseStamped } from '../coreRemoteRelay';
 
 /** The test kind every node is: an `ctl.lfo` with a `rate` input and a `value` output. */
 export const LFO = '{"id":"ctl.lfo","dir":null,"in":[{"name":"rate","flow":"value","type":"number","default":1,"min":0.001,"max":100}],"out":[{"name":"value","flow":"value","type":"number","default":0,"fail":"hold"}]}';
+
+/**
+ * The answer to `ops <op>; <op>; ...` of an engine that answers each op by
+ * itself with `one`: what it told, the `undo` lines of the last op first, and
+ * whose they are; or the first refusal, and then nothing was told. An engine
+ * that keeps a patch puts it back itself.
+ */
+export function answerOps(line: string, one: (op: string) => string[]): string[] {
+    const answers: string[][] = [];
+    for (const op of splitOps(line.slice('ops '.length))) {
+        const answer = one(op);
+        if (answer.at(-1) !== 'ok') return answer;
+        answers.push(answer);
+    }
+    const undo = answers.map((answer) => answer.filter((l) => l.startsWith('undo ')));
+    const told = answers.flatMap((answer) => answer.filter((l) => l !== 'ok' && !l.startsWith('undo ')));
+    return [...told, ...[...undo].reverse().flat(), `undos ${undo.map((u) => u.length).join(' ')}`, 'ok'];
+}
 
 export class FakeEngine {
     patch: CoreDoc;
@@ -67,6 +85,19 @@ export class FakeEngine {
             from.here = line.slice('here '.length);
             for (const client of this.clients) if (client !== from && client.greeted) client.say([`here ${from.id} ${from.here}`]);
             return answer(['ok']);
+        }
+        if (line.startsWith('ops ')) {
+            const before = cloneDoc(this.patch);
+            const said = answerOps(line, (op) => {
+                const undo = undoOf(this.patch, parseOp(op)!);
+                if (typeof undo === 'string') return [`why ${undo}`, 'refused'];
+                applyOp(this.patch, parseOp(op)!);
+                return [`op ${op}`, ...undo.map((u) => `undo ${u}`), 'ok'];
+            });
+            if (said.at(-1) !== 'ok') this.patch = before;
+            const told = said.filter((l) => l.startsWith('op '));
+            if (told.length) for (const client of this.clients) if (client.greeted) client.say(told);
+            return answer(said.filter((l) => !l.startsWith('op ')));
         }
         const layout = line.startsWith('layout ');
         let text = layout ? line.slice('layout '.length) : line;

@@ -18,7 +18,7 @@ import { CoreSession, type CoreAnswer } from '../CoreSession';
 import { backstage } from '../backstage';
 import { attachCoreSong, songBeingRead } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
-import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitSongOps, type CoreDoc, type Kind } from '../protocol';
+import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitOps, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -208,11 +208,11 @@ describe('the arrangement following a core session', () => {
         expect(session.requests).toHaveLength(1);
         const first = session.requests[0]!.line;
         expect(first.startsWith('song ops node ')).toBe(true);
-        expect(splitSongOps(first.slice('song ops '.length))).toHaveLength(SONG_OPS_MOST);
+        expect(splitOps(first.slice('song ops '.length))).toHaveLength(SONG_OPS_MOST);
         session.requests[0]!.answer(OK);
         await flush();
         const second = session.requests[1]!.line;
-        expect(splitSongOps(second.slice('song ops '.length)).length).toBeGreaterThanOrEqual(6000 - SONG_OPS_MOST);
+        expect(splitOps(second.slice('song ops '.length)).length).toBeGreaterThanOrEqual(6000 - SONG_OPS_MOST);
         const refusals = songEditsSent();
         session.requests[1]!.answer({ ok: false, lines: [], reasons: ["op 7 of 1904 ('node m.n4102 note'): no room"] });
         expect(await refusals).toEqual(["The song refused an edit: op 7 of 1904 ('node m.n4102 note'): no room"]);

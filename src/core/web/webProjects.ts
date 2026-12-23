@@ -21,7 +21,9 @@
  *   disk) the page plays the example and shows `unsaved`.
  */
 
+import type { WebExample } from './webAssets';
 import type { ProjectStart } from './webBoot';
+import { exampleTitle } from './webProjectStore';
 import { logText, readLog, wholeLog, type Stamped } from './webLog';
 import { byOpened, isProjectId, type ProjectMeta, type ProjectStorage } from './webStorage';
 
@@ -133,9 +135,9 @@ export function startText(note: StartNote): string {
     return JSON.stringify({ v: 1, ...note });
 }
 
-/** An example's name as a project's: `sampler` is `Sampler`, then `Sampler 2`, ... while one is taken. */
+/** An example's name as a project's: `loop-station` is `Loop station`, then `Loop station 2`, ... while one is taken. */
 export function exampleProjectName(example: string, all: readonly ProjectMeta[]): string {
-    const base = example ? example[0]!.toUpperCase() + example.slice(1) : 'Song';
+    const base = exampleTitle(example) || 'Song';
     const taken = new Set(all.map((p) => p.name));
     if (!taken.has(base)) return base;
     let n = 2;
@@ -145,13 +147,14 @@ export function exampleProjectName(example: string, all: readonly ProjectMeta[])
 
 /**
  * A new project that starts from an example: the bytes it names in the
- * project's folder (under their hashes, which the caller checked), its patch
- * as the start (`start.json`). The caller opens it.
+ * project's folder (under their hashes, which the caller checked), its patch,
+ * layout and song as the start (`start.json`). It is called `name`, else after
+ * the example. The caller opens it.
  */
-export async function projectFromExample(storage: ProjectStorage, example: { name: string; patch: string; blobs: ReadonlyArray<{ hash: string; bytes: Uint8Array }> }): Promise<ProjectMeta> {
-    const meta = await storage.create(exampleProjectName(example.name, await storage.list()));
+export async function projectFromExample(storage: ProjectStorage, example: WebExample, name?: string): Promise<ProjectMeta> {
+    const meta = await storage.create(name ?? exampleProjectName(example.name, await storage.list()));
     for (const blob of example.blobs) await storage.writeBlob(meta.id, blob.hash, blob.bytes);
-    await storage.writeNote(meta.id, 'start.json', startText({ patch: example.patch, layout: '', summary: 'New' }));
+    await storage.writeNote(meta.id, 'start.json', startText({ patch: example.patch, layout: example.layout, song: example.song, summary: 'New' }));
     return meta;
 }
 

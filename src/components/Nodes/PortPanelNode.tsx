@@ -17,11 +17,12 @@
 
 import { useCallback, useMemo, useState, memo } from 'react';
 import { Button, EditableLabel, NodeShell, PortRow } from '@openjammer/oj-ui';
-import type { GraphNode, PortDefinition } from '../../engine/types';
+import type { GraphNode } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useIsAgentPending } from '../../store/askStore';
 import { NodeFeedback } from './NodeFeedback';
 import { useNodeRefusal } from './nodeControls';
+import { isEmptyPort } from './landing';
 import './PortPanelNode.css';
 
 export interface PortPanelNodeProps {
@@ -77,9 +78,6 @@ const CONFIG: Record<PanelDirection, Config> = {
         addText: '+ Add output',
     },
 };
-
-/** The empty slot of a panel: a cable landing on it makes a port. */
-const isEmptyPort = (port: PortDefinition) => port.id.startsWith('empty-') || port.name === '';
 
 export const PortPanelNode = memo(function PortPanelNode({
     direction,
@@ -253,7 +251,7 @@ export const PortPanelNode = memo(function PortPanelNode({
                     )}
                 </div>
             )}
-            <NodeFeedback active={isRefusing} message={`This ${config.title.toLowerCase()} panel cannot be removed.`} />
+            <NodeFeedback active={isRefusing === 'other'} message={`This ${config.title.toLowerCase()} panel cannot be removed.`} />
         </NodeShell>
     );
 });
