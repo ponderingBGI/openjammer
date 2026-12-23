@@ -28,9 +28,7 @@ export interface GraphSpec {
  *
  * A song persists its graph by port NAME ("keys:Output" -> "spk:Audio In"), and
  * the In/Out vocabulary (`engine/portVocabulary.ts`) renamed the generic pair.
- * `graphStore.migrateNodePorts` migrates the canvas, which never sees this graph,
- * so this is the arrangement's half of the same migration, read from the same
- * map. It runs once, at the load boundary (`readArrangement`), and the song is
+ * This brings them over, read from that map. It runs once, at the load boundary (`readArrangement`), and the song is
  * held under the current names from then on: the importer (`importOldSong.ts`)
  * matches exactly, with no retired spelling left on its path.
  *

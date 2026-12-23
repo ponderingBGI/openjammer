@@ -15,17 +15,9 @@
  * names stay verbose ("Audio output"): the label is for the eye, the aria string
  * is for the ear.
  *
- * **Why one module.** The rename has to reach three seams that would otherwise
- * each carry their own list:
- *
- *  1. `registry.ts` / `dynamicRegistry.ts` — what a NEW node
- *     is born with (built-in, hosted VST3/AU/CLAP, AI-authored);
- *  2. `nodeInternals.ts` / `portSync.ts` — what a CONTAINER card derives from its
- *     internal children (this is where the Sampler's `Input`/`Audio` came from,
- *     and why renaming the registry alone left the screen unchanged);
- *  3. `graphStore.migrateNodePorts` — what a SAVED project comes back as, and
- *     `song/spec.ts` `migrateSpecPortNames` — what a SAVED song's own graph
- *     (wired by port NAME) comes back as, at `readArrangement`.
+ * **Why one module.** `registry.ts` is what an old song's wires are matched
+ * against, and `song/spec.ts` `migrateSpecPortNames` brings the names such a song
+ * was saved with to these, at `readArrangement`.
  */
 
 /**
@@ -42,7 +34,7 @@ const GENERIC_PORT_IDS: ReadonlySet<string> = new Set(['audio-in', 'audio-out', 
  *
  * Direction matters and the first version of this map ignored it, which was a real
  * bug rather than a tidiness point: `'Audio'` means `Out` on a node's audio output
- * but `In` on the receiving side of an `output-panel`, and `nodeInternals` produces
+ * but `In` on the receiving side of an `output-panel`, and the old app saved
  * exactly the pair `{ id: 'audio-out', name: 'Audio', direction: 'input' }`. A
  * direction-blind map migrated that saved port to `Out` — the wrong word, on a real
  * shape that exists in this tree.

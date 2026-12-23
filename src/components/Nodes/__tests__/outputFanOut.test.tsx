@@ -9,8 +9,7 @@
  * could send one output to two places.
  *
  * The asymmetry is the topology, not a special case: a cable is uniquely
- * identified by its INPUT end (an audio input holds one, enforced in
- * `graphStore.addConnection`), while an output end has no cardinality at all.
+ * identified by its INPUT end (an input holds one, as the engine keeps it), while an output end has no cardinality at all.
  *
  * The compensating half is here too, and it is the one the gate review caught
  * missing (1C-02): with the output grab now fanning out, the documented way to

@@ -1,25 +1,10 @@
 /**
  * The two connection VERBS — begin a cable, land a cable — as functions.
  *
- * These bodies used to live inside `NodeWrapper`'s `handlePortMouseDown` /
- * `handlePortMouseUp` closures, which meant the only way to reach them from
- * anywhere else was to impersonate a mouse. U8's keyboard route did exactly
- * that: it dispatched a real `MouseEvent` at the socket so the card's own
- * handler would run. That got the RIGHT answer for the right reason — this is a
- * 150-line accretion (ghost ports becoming real ports, an instrument growing
- * inputs for a multi-source drop, the pending reconnect resolving, the
- * `beginGesture`/`endGesture` bracket that makes all of it one `Ctrl+Z`) and a
- * second keyboard implementation of it would be a second set of bugs forever —
- * but it shared the wrong thing. The seam is the VERB, not the event.
- *
- * So the bodies live here, the pointer handlers are two lines of event plumbing
- * around them, and the keyboard calls the same functions directly. No synthetic
- * events, byte-identical behaviour, and — the part that actually failed review —
- * ONE opinion about what is legal. The keyboard used to carry a private
- * pre-flight refusal set, which made it a second opinion: it refused a card
- * wiring to itself while the identical pointer drag created the loop. That rule
- * now lives in `graphStore.addConnection`, where both routes read it, and
- * `completeConnectionAt` reports the store's answer instead of pre-judging it.
+ * The card's pointer handlers and the canvas's keyboard route both call them,
+ * so there is ONE opinion about what is legal and one set of words for it. The
+ * keyboard once had rules of its own: it refused a card wired to itself while
+ * the same drag with a pointer made the loop.
  *
  * Everything here RE-READS the stores at call time (mutation discipline) and
  * touches no React state, so it is callable from a handler, an effect, or a test.
@@ -52,8 +37,7 @@ function cardName(nodeId: string): string {
  *
  * U5 — OUTPUTS FAN OUT. The pending-disconnect lookup is ASYMMETRIC, and that is
  * the topology rather than a special case: a cable is uniquely identified by its
- * INPUT end (an audio input holds exactly one, enforced in
- * `graphStore.addConnection`), while an output end is a fan-out point with no
+ * INPUT end (an input holds exactly one, as the engine keeps it), while an output end is a fan-out point with no
  * cardinality at all. It used to be symmetric, so grabbing an output always
  * MOVED its cable and never added a second one — measured on the shipping build
  * as six connections before and six after, with the speaker silently unfed. One
