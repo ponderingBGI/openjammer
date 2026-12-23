@@ -10,7 +10,7 @@ import { useCoreRuntime } from '../core/coreRuntime';
 import { offerToRemember, remembered, signOut, useAccount, type Account } from '../ai/ask/account';
 import { loadAskWork } from '../ai/ask/loadWork';
 import type { AskBefore, AskWords } from '../ai/ask/loop';
-import type { Conversation, TalkError } from '../ai/ask/talk';
+import type { Conversation, Link, TalkError } from '../ai/ask/talk';
 import type { AskTool } from '../ai/ask/toolbox';
 import { isTauri } from '../ai/tauri';
 import { recognise } from '../ai/voice/recognise';
@@ -24,6 +24,8 @@ export interface Ask extends AskWords {
     phase: AskPhase;
     /** What the model says, or why it failed. */
     text: string;
+    /** Where the person can change why it failed. */
+    link?: Link;
     /** The nodes it worked on, the latest last. */
     touched: string[];
     changed: boolean;
@@ -112,12 +114,12 @@ export const useAskStore = create<AskState>()((set, get) => {
             if (!told) logError('ask', 'An ask failed.', { error: error instanceof Error ? error.message : String(error) });
             if (told?.account && useAccount.getState().account === account) {
                 // The account does not pay: the ask waits for one that does.
-                signOut();
+                void signOut().catch(() => {});
                 get().clear(ask.id);
                 set({ held: { ...wordsOf(ask), why: told.message } });
                 return;
             }
-            change(ask.id, { phase: 'failed', text: told ? told.message : 'That did not work.' });
+            change(ask.id, { phase: 'failed', text: told ? told.message : 'That did not work.', link: told?.link });
         } finally {
             running.delete(ask.id);
         }

@@ -43,7 +43,7 @@ Re-scan in the Plugins panel. Add one effect and one instrument. Open, use and c
 
 ## 4. The agent
 
-Set up a provider in Ctrl+K and ask for a small patch. Take it back with Ctrl+Z.
+Ctrl+K at a node, type or hold and talk. Sign in where it asks, and the ask goes off by itself. One Ctrl+Z takes back what it did. How it works: [agent-tools.md](agent-tools.md).
 
 ## 5. Two computers
 

@@ -46,8 +46,22 @@ tauri-plugin-dialog = "2.7.3"
 # Whether a save destination is the rendered file itself under another name (a
 # hard link), on Windows too. Already in the tree through walkdir; Unlicense OR MIT.
 same-file = "1.0.6"
-# The SHA-256 of the Rust installer the app downloads (`core_engine::rust`).
+# The SHA-256 of the Rust installer the app downloads (`core_engine::rust`), and
+# of the secret a sign-in keeps (`chatgpt`).
 sha2 = "0.10.9"
+# Sign in with ChatGPT (`chatgpt`): the page the browser comes back to, OpenAI's
+# signature on who signed in, and the system's own keychain for what renews it.
+# None of it stands in the page or in a file.
+base64 = "0.22.1"
+getrandom = "0.4.3"
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
+keyring = "4.2.0"
+tokio = { version = "1.52.3", features = ["io-util", "net", "macros", "rt", "sync", "time"] }
+uuid = { version = "1.23.3", features = ["v4"] }
+
+[dev-dependencies]
+# Signs what the stand-in for OpenAI says in `chatgpt`'s tests.
+aws-lc-rs = "1.17.0"
 
 [features]
 # This feature must be enabled when building the app in production, so the
@@ -74,13 +88,12 @@ unwrap_used = "deny"
 expect_used = "deny"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-landlock = "0.4"
 # `PR_SET_PDEATHSIG` for the core engine (`oj serve`): the kernel kills it when
 # the app dies, so a killed app leaves no engine playing behind it.
 libc = "0.2.186"
 
 # --- Windows process hygiene (Phase 4) ---------------------------------------
-# Job Object APIs so the Pi agent child is reaped WHOLE-TREE on kill/drop (a bare
+# Job Object APIs so the core engine's process is reaped WHOLE-TREE on kill/drop (a bare
 # `Child::kill()` orphans descendants on Windows). Win-only; the same crate Tauri
 # already pulls transitively (no new toolchain). CONTROL-PLANE only, never on the
 # audio RT path. `CREATE_NO_WINDOW` itself needs no crate (it's in `std`).
@@ -104,7 +117,7 @@ windows-sys = { version = "0.61.2", features = [
 # Owner-enabled: needs the split stable/canary minisign keys + endpoints
 # (OWNER-PROVISIONING.md §3).
 [target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
-reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
+reqwest = { version = "0.13.4", default-features = false, features = ["form", "json", "rustls"] }
 semver = "1.0.28"
 tauri-plugin-updater = "2.10.1"
 url = "2.5.8"

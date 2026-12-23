@@ -6,7 +6,7 @@
  */
 
 import type AnthropicClient from '@anthropic-ai/sdk';
-import type { Account } from './account';
+import { CHATGPT_USAGE, chatGptToken, type Account } from './account';
 import type { AskTool } from './toolbox';
 
 export interface Call {
@@ -34,13 +34,20 @@ export interface Conversation {
     next(signal: AbortSignal, onText: (delta: string) => void): Promise<Reply>;
 }
 
-/** Why a service did not answer, for the person to read. `account` when it is about who pays. */
+/** Why a service did not answer, for the person to read. `account` when it is about who pays, `link` when there is a page to change it. */
 export class TalkError extends Error {
     readonly account: boolean;
-    constructor(message: string, account = false) {
+    readonly link?: Link;
+    constructor(message: string, account = false, link?: Link) {
         super(message);
         this.account = account;
+        this.link = link;
     }
+}
+
+export interface Link {
+    words: string;
+    url: string;
 }
 
 /** The most a model may write in one turn. */
@@ -56,6 +63,14 @@ function whyNot(status: number | undefined, said: string): TalkError {
     if (status === 429) return new TalkError('The service is busy or its limit is reached. Try again in a moment.');
     if (status && status >= 500) return new TalkError('The service has trouble right now. Try again in a moment.');
     return new TalkError(said || 'The service did not answer.');
+}
+
+/** The same for a ChatGPT plan, which has limits of its own and names them. */
+function whyNotThePlan(status: number | undefined, code: string | undefined): TalkError {
+    if (code === 'subscription_sharing_usage_limit_exceeded') return new TalkError('Your ChatGPT limit is reached.', false, { words: 'Manage usage', url: CHATGPT_USAGE });
+    if (status === 401) return new TalkError('ChatGPT asks you to sign in again.', true);
+    if (status === 403 || code === 'subscription_sharing_user_not_eligible') return new TalkError('Your ChatGPT plan cannot be used here.', true);
+    return whyNot(status, 'ChatGPT did not answer.');
 }
 
 // ---- Claude ---------------------------------------------------------------------------
@@ -123,7 +138,7 @@ function parsed(text: string): Record<string, unknown> | null {
 
 // ---- the Responses API ----------------------------------------------------------------
 
-const ADDRESSES = { openrouter: 'https://openrouter.ai/api/v1', openai: 'https://api.openai.com/v1' };
+const ADDRESSES = { openrouter: 'https://openrouter.ai/api/v1', openai: 'https://api.openai.com/v1', chatgpt: 'https://api.openai.com/v1' };
 
 /** What of an output item is read here; the whole of it goes back untouched. */
 interface Item {
@@ -134,24 +149,35 @@ interface Item {
     content?: Array<{ type: string; text?: string }>;
 }
 
+interface Failure {
+    message?: string;
+    code?: string;
+}
+
 interface StreamEvent {
     type: string;
     delta?: string;
     message?: string;
-    error?: { message?: string };
+    code?: string;
+    error?: Failure;
     item?: Item;
-    response?: { output?: Item[]; error?: { message?: string } | null; incomplete_details?: { reason?: string } | null };
+    response?: { output?: Item[]; error?: Failure | null; incomplete_details?: { reason?: string } | null };
 }
 
 function responses(account: Account, system: string, tools: readonly AskTool[]): Conversation {
-    const url = account.service === 'own' ? account.url! : ADDRESSES[account.service as 'openrouter' | 'openai'];
+    const url = account.service === 'own' ? account.url! : ADDRESSES[account.service as keyof typeof ADDRESSES];
+    const plan = account.service === 'chatgpt';
+    const why = (status: number | undefined, error: Failure | null | undefined) => (plan ? whyNotThePlan(status, error?.code) : whyNot(status, error?.message ?? ''));
+    const functions = tools.map((tool) => ({ type: 'function', name: tool.name, description: tool.description, parameters: tool.parameters, strict: false }));
     const input: unknown[] = [];
     const session = crypto.randomUUID();
     const body = {
         model: account.model,
         instructions: system,
-        tools: tools.map((tool) => ({ type: 'function', name: tool.name, description: tool.description, parameters: tool.parameters, strict: false })),
-        max_output_tokens: MOST_TOKENS,
+        // A plan takes tools only in a group, and no limit on the length.
+        ...(plan
+            ? { tools: [{ type: 'namespace', name: 'openjammer', description: 'What can be done in the open patch.', tools: functions }] }
+            : { tools: functions, max_output_tokens: MOST_TOKENS }),
         stream: true,
         // Nothing is kept at the service: the reasoning travels with us instead.
         store: false,
@@ -164,11 +190,17 @@ function responses(account: Account, system: string, tools: readonly AskTool[]):
             for (const { id, ok, text } of results) input.push({ type: 'function_call_output', call_id: id, output: ok ? text : `Failed: ${text}` });
         },
         async next(signal, onText) {
+            const key = plan
+                ? await chatGptToken().catch((error: unknown) => {
+                      throw new TalkError(String(error));
+                  })
+                : account.key;
+            if (plan && !key) throw whyNotThePlan(401, undefined);
             const answer = await fetch(`${url}/responses`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    ...(account.key ? { Authorization: `Bearer ${account.key}` } : {}),
+                    ...(key ? { Authorization: `Bearer ${key}` } : {}),
                     ...(account.service === 'openrouter' ? { 'X-Title': 'Openjammer' } : {}),
                 },
                 body: JSON.stringify({ ...body, input }),
@@ -177,8 +209,8 @@ function responses(account: Account, system: string, tools: readonly AskTool[]):
                 throw signal.aborted ? error : new TalkError('No connection to the service.');
             });
             if (!answer.ok || !answer.body) {
-                const said = (await answer.json().catch(() => null)) as { error?: { message?: string } } | null;
-                throw whyNot(answer.status, said?.error?.message ?? '');
+                const said = (await answer.json().catch(() => null)) as { error?: Failure } | null;
+                throw why(answer.status, said?.error);
             }
             const items: Item[] = [];
             let whole: Item[] | undefined;
@@ -187,8 +219,8 @@ function responses(account: Account, system: string, tools: readonly AskTool[]):
                 else if (event.type === 'response.output_item.done' && event.item) items.push(event.item);
                 else if (event.type === 'response.completed') whole = event.response?.output ?? [];
                 else if (event.type === 'response.incomplete') throw new TalkError('That was too much at once. Ask for less.');
-                else if (event.type === 'response.failed') throw whyNot(undefined, event.response?.error?.message ?? '');
-                else if (event.type === 'error') throw whyNot(undefined, event.error?.message ?? event.message ?? '');
+                else if (event.type === 'response.failed') throw why(undefined, event.response?.error);
+                else if (event.type === 'error') throw why(undefined, event.error ?? event);
             }
             if (!whole) throw new TalkError('The answer broke off. Try again.');
             const output = whole.length ? whole : items;
