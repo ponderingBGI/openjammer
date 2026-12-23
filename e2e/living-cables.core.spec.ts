@@ -203,8 +203,8 @@ test('two cables in one socket lie side by side, and the one that is taken comes
     await page.mouse.up();
     // The other goes on into the speakers by itself, in the middle of the socket.
     await expect(sounds).toHaveCount(1);
-    await expect.poll(async () => (await wires(page)).filter((wire) => wire.endsWith('-> out.audio')).length).toBe(1);
-    expect((await wires(page)).some((wire) => wire.startsWith('mix.'))).toBe(false);
+    await expect.poll(async () => (await wires(page)).some((wire) => wire.startsWith('mix.'))).toBe(false);
+    expect((await wires(page)).filter((wire) => wire.endsWith('-> out.audio'))).toHaveLength(1);
     await page.keyboard.press('Control+z');
     await expect.poll(() => wires(page)).toEqual(before);
     await expect(sounds).toHaveCount(2);
