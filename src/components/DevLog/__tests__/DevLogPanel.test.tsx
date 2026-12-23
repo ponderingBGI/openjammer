@@ -39,19 +39,19 @@ describe('DevLogPanel', () => {
         expect(screen.getByText('no audio device')).toBeTruthy();
     });
 
-    it('"Ask AI to fix this" dispatches a seeded openjammer:ask-ai event', () => {
+    it('"Ask AI to fix this" dispatches a seeded openjammer:ask event', () => {
         render(<DevLogPanel />);
         openPanel();
         const seen: string[] = [];
         const onAsk = (e: Event) => {
-            const prompt = (e as CustomEvent<{ prompt?: string }>).detail?.prompt ?? '';
+            const prompt = (e as CustomEvent<{ words?: string }>).detail?.words ?? '';
             seen.push(prompt);
         };
-        window.addEventListener('openjammer:ask-ai', onAsk);
+        window.addEventListener('openjammer:ask', onAsk);
         try {
             fireEvent.click(screen.getByRole('button', { name: /ask ai to fix this/i }));
         } finally {
-            window.removeEventListener('openjammer:ask-ai', onAsk);
+            window.removeEventListener('openjammer:ask', onAsk);
         }
         expect(seen).toHaveLength(1);
         expect(seen[0]).toMatch(/fix it/);

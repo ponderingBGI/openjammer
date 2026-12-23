@@ -54,7 +54,8 @@ export async function listen(): Promise<Listening> {
     return {
         level: () => {
             meter.getFloatTimeDomainData(window);
-            return Math.min(1, 7 * Math.sqrt(window.reduce((sum, x) => sum + x * x, 0) / window.length));
+            // Ears hear loudness much as its root: a quiet voice moves the string too.
+            return Math.min(1, 2.4 * (window.reduce((sum, x) => sum + x * x, 0) / window.length) ** 0.25);
         },
         stop: async () => {
             await new Promise((resolve) => setTimeout(resolve, TAIL_MS));

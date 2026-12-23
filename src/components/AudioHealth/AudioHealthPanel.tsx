@@ -26,6 +26,7 @@ import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
 import { inWebCore, isCoreMode } from '../../core/coreSwitch';
 import { useCoreFacts } from '../../core/useCoreFacts';
 import { coreHealthView, type CoreFacts } from '../../core/coreHealth';
+import { openAsk } from '../Ask/openAsk';
 
 type Status = StatusPillStatus;
 
@@ -105,7 +106,7 @@ export function AudioHealthPanel() {
 
     const askAi = () => {
         setOpen(false);
-        window.dispatchEvent(new CustomEvent('openjammer:ask-ai', { detail: { prompt: ASK_AI_SEED } }));
+        openAsk({ words: ASK_AI_SEED });
     };
     const openSettings = () => {
         setOpen(false);

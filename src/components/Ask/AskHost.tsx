@@ -18,6 +18,7 @@ import { AskTrace } from './AskTrace';
 import { commandNamed, pickCommand } from './commands';
 import { useCommandSources } from './useCommandSources';
 import { canvasBox, middleOf, nodeOnScreen } from './onScreen';
+import type { OpenAsk } from './openAsk';
 import { useHold } from './useHold';
 import type { Box } from './useMorph';
 import './Ask.css';
@@ -159,16 +160,14 @@ export function AskHost() {
         return () => window.removeEventListener('keydown', again, true);
     }, [isOpen, combo, press]);
 
-    // Other places in the app that hand a question over, or lead to the account.
+    // Other places in the app that open it (`openAsk`).
     useEffect(() => {
-        const ask = (event: Event) => openAt(null, { words: (event as CustomEvent<{ prompt?: string }>).detail?.prompt ?? '' });
-        const who = () => openAt(null, { start: 'who' });
-        window.addEventListener('openjammer:ask-ai', ask);
-        window.addEventListener('openjammer:configure-ai', who);
-        return () => {
-            window.removeEventListener('openjammer:ask-ai', ask);
-            window.removeEventListener('openjammer:configure-ai', who);
+        const ask = (event: Event) => {
+            const { at, words, who } = (event as CustomEvent<OpenAsk>).detail;
+            openAt(at ? useCanvasStore.getState().canvasToScreen(at) : null, { words, start: who ? 'who' : 'words' });
         };
+        window.addEventListener('openjammer:ask', ask);
+        return () => window.removeEventListener('openjammer:ask', ask);
     }, [openAt]);
 
     // An ask whose account did not pay comes back for another one, where it was asked.

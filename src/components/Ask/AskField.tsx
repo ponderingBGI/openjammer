@@ -94,8 +94,8 @@ export function AskField({ from, place, start, words, context, talking, onSaid, 
     );
 }
 
-/** While they talk the string is as wide as the field. */
-const LISTENING_WIDTH = 310;
+/** While they talk the string is as wide as the field, and swings over all of its height. */
+const LISTENING = { width: 310, height: 40 };
 
 // ---- the words ----------------------------------------------------------------------------
 
@@ -148,7 +148,7 @@ function Words({ text, level, onText, context, onAsk, onClose }: { text: string;
     return (
         <>
             <div className="ask-field__words" data-chosen={chosen === -1 && text.trim() !== ''} data-listening={level !== null}>
-                <Strand mood={level ? 'listening' : 'still'} level={level ?? undefined} width={level ? LISTENING_WIDTH : undefined} pluck={plucked} />
+                <Strand mood={level ? 'listening' : 'still'} level={level ?? undefined} width={level ? LISTENING.width : undefined} height={level ? LISTENING.height : undefined} pluck={plucked} />
                 <textarea
                     ref={input}
                     rows={1}

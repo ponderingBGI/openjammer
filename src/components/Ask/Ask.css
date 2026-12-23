@@ -70,6 +70,10 @@
     gap: 0;
 }
 
+.ask-field__words[data-listening='true'] .ask-strand {
+    margin-block: -9px;
+}
+
 .ask-field__words[data-listening='true'] textarea {
     opacity: 0;
 }

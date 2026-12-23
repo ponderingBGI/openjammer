@@ -19,6 +19,7 @@ import { Button, Callout, Chip, IconWarning, Hint } from '@openjammer/oj-ui';
 import { useAudioStore } from '../../store/audioStore';
 import { diagnoseLatency, shouldShowLatencyWarning } from '../../utils/latencyDiagnostics';
 import './LatencyChip.css';
+import { openAsk } from '../Ask/openAsk';
 
 const DISMISSED_KEY = 'latency-warning-dismissed';
 
@@ -98,13 +99,7 @@ export function LatencyChip({ onOpenSettings }: { onOpenSettings?: () => void })
     // diagnostics/settings tools rather than guessing.
     const handleAskAi = () => {
         handleDismiss();
-        window.dispatchEvent(
-            new CustomEvent('openjammer:ask-ai', {
-                detail: {
-                    prompt: 'What I play comes out late. Find out why, and make it quicker.',
-                },
-            }),
-        );
+        openAsk({ words: 'What I play comes out late. Find out why, and make it quicker.' });
     };
 
     const primaryIssue = diagnosis.issues[0];

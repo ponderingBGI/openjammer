@@ -48,6 +48,7 @@ import {
     type LogView,
 } from '../../store/logStore';
 import './DevLogPanel.css';
+import { openAsk } from '../Ask/openAsk';
 
 /** Severities in display order, for the level facet chips. */
 const LEVELS: readonly Severity[] = ['Trace', 'Debug', 'Info', 'Warn', 'Error'];
@@ -190,9 +191,7 @@ function DevLogPanelInner() {
 
     const askAi = useCallback(() => {
         setOpen(false);
-        window.dispatchEvent(
-            new CustomEvent('openjammer:ask-ai', { detail: { prompt: ASK_AI_SEED } }),
-        );
+        openAsk({ words: ASK_AI_SEED });
     }, []);
 
     // Copy exactly what is on screen — the filtered view, one tab-separated line

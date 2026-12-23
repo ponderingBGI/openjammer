@@ -37,6 +37,7 @@ import { placeInSight } from "../../utils/canvasInSight";
 import { spawnCardSize } from "../../utils/spawnPlacement";
 import { requestNewProject } from "../Shell/newProjectDialog";
 import { isCoreMode } from "../../core/coreSwitch";
+import { openAsk } from "./openAsk";
 
 // Human-readable group label per category (matches the menu's casing).
 const CATEGORY_LABEL: Record<NodeCategory, string> = {
@@ -287,8 +288,7 @@ function buildAppCommands(): Array<Command | Action> {
       title: "Who does the asking",
       group: "AI",
       keywords: ["ai", "sign in", "sign out", "account", "provider", "key", "login", "openrouter", "claude", "anthropic", "openai", "model"],
-      run: () =>
-        window.dispatchEvent(new CustomEvent("openjammer:configure-ai")),
+      run: () => openAsk({ who: true }),
     },
   ];
 }

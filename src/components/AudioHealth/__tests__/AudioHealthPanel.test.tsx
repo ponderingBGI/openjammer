@@ -58,17 +58,17 @@ describe('AudioHealthPanel', () => {
         expect(screen.getByText(/9 ms \(excellent\)/)).toBeTruthy();
     });
 
-    it('"Ask AI to fix" dispatches a seeded openjammer:ask-ai event', () => {
+    it('"Ask AI to fix" dispatches a seeded openjammer:ask event', () => {
         render(<AudioHealthPanel />);
         open();
         const seen: string[] = [];
         const onAsk = (e: Event) =>
-            seen.push((e as CustomEvent<{ prompt?: string }>).detail?.prompt ?? '');
-        window.addEventListener('openjammer:ask-ai', onAsk);
+            seen.push((e as CustomEvent<{ words?: string }>).detail?.words ?? '');
+        window.addEventListener('openjammer:ask', onAsk);
         try {
             fireEvent.click(screen.getByRole('button', { name: /ask ai to fix/i }));
         } finally {
-            window.removeEventListener('openjammer:ask-ai', onAsk);
+            window.removeEventListener('openjammer:ask', onAsk);
         }
         expect(seen).toHaveLength(1);
         expect(seen[0]).toMatch(/sound/);
