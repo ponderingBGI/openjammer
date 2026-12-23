@@ -7,10 +7,11 @@
  *
  * Nothing a patch says chooses what is fetched: the files are the index's,
  * and each name in it must be one of the few shapes below (`oj_web.wasm`,
- * `kinds/<id>.oj|.wasm|.patch.oj`, `examples/<name>.oj`), resolved under the
+ * `addons.json`, `kinds/<id>.oj|.wasm|.patch.oj`, `examples/<name>.oj`), resolved under the
  * one folder on the page's own origin, with redirects refused.
  */
 
+import { isAddon, type Addon } from '../protocol';
 import type { WebKind } from './webEngine';
 
 /** A file the index lists: its path under the folder and the hash of its bytes. */
@@ -23,6 +24,7 @@ export interface Listed {
 export interface WebIndex {
     version: 1;
     engine: Listed;
+    addons: Listed;
     kinds: Array<{ id: string; manifest: Listed; inside?: Listed; module?: Listed }>;
     examples: Array<{ name: string; patch: Listed; blobs?: Listed[] }>;
 }
@@ -37,6 +39,8 @@ export interface WebExample {
 /** Everything the engine needs to start: its module, the kinds and a patch. */
 export interface WebBundle {
     engine: ArrayBuffer;
+    /** The add-ons, `on` as on a first run. */
+    addons: Addon[];
     kinds: WebKind[];
     patch: string;
     example: string;
@@ -47,7 +51,7 @@ export interface WebBundle {
 }
 
 /** The shapes a listed file may have: nothing outside the folder, no other kind of file. */
-const SHAPE = /^(oj_web\.wasm|kinds\/[a-z0-9][a-z0-9._-]*\.(oj|wasm|patch\.oj)|examples\/[a-z0-9][a-z0-9_-]*\.oj|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64})$/;
+const SHAPE = /^(oj_web\.wasm|addons\.json|kinds\/[a-z0-9][a-z0-9._-]*\.(oj|wasm|patch\.oj)|examples\/[a-z0-9][a-z0-9_-]*\.oj|examples\/[a-z0-9][a-z0-9_-]*\.blobs\/[0-9a-f]{64})$/;
 const EXAMPLE = /^[a-z0-9][a-z0-9_-]*$/;
 const HASH = /^[0-9a-f]{64}$/;
 const KIND_ID = /^[a-z0-9][a-z0-9._-]*$/;
@@ -86,6 +90,7 @@ export function readIndex(text: string): WebIndex {
     if (index?.version !== 1) throw new Error('the engine’s index is not one this page reads (version 1)');
     listed(index.engine, 'engine');
     if (index.engine.file !== 'oj_web.wasm') throw new Error('the engine’s index names another file as the engine');
+    if (listed(index.addons, 'addons').file !== 'addons.json') throw new Error('the engine’s index names another file as the add-ons');
     if (!Array.isArray(index.kinds) || !Array.isArray(index.examples)) throw new Error('the engine’s index has no lists of kinds and examples');
     for (const kind of index.kinds) {
         if (typeof kind.id !== 'string' || !KIND_ID.test(kind.id)) throw new Error(`the engine's index names a kind badly: ${String(kind.id)}`);
@@ -154,6 +159,12 @@ async function checked(base: string, fetcher: Fetcher, listed: Listed): Promise<
 
 const decode = (bytes: ArrayBuffer) => new TextDecoder().decode(bytes);
 
+function readAddons(text: string): Addon[] {
+    const addons: unknown = JSON.parse(text);
+    if (!Array.isArray(addons) || !addons.every(isAddon)) throw new Error('addons.json does not list add-ons this page reads');
+    return addons;
+}
+
 async function exampleOf(base: string, fetcher: Fetcher, index: WebIndex, name: string): Promise<WebExample> {
     const chosen = index.examples.find((e) => e.name === name);
     if (!chosen) throw new Error(`the engine for this page has no example patch '${name}'`);
@@ -171,8 +182,9 @@ async function exampleOf(base: string, fetcher: Fetcher, index: WebIndex, name: 
  */
 export async function loadBundle(base: string, example: string, fetcher: Fetcher = pageFetcher(), pin: string | null = null): Promise<WebBundle> {
     const index = await fetchIndex(base, fetcher, pin);
-    const [engine, chosen, kinds] = await Promise.all([
+    const [engine, addons, chosen, kinds] = await Promise.all([
         checked(base, fetcher, index.engine),
+        checked(base, fetcher, index.addons).then(decode).then(readAddons),
         exampleOf(base, fetcher, index, example),
         Promise.all(
             index.kinds.map(async (kind): Promise<WebKind> => {
@@ -187,7 +199,7 @@ export async function loadBundle(base: string, example: string, fetcher: Fetcher
             }),
         ),
     ]);
-    return { engine, kinds, patch: chosen.patch, example, blobs: chosen.blobs, examples: index.examples.map((e) => e.name) };
+    return { engine, addons, kinds, patch: chosen.patch, example, blobs: chosen.blobs, examples: index.examples.map((e) => e.name) };
 }
 
 /** One example, to start a new project from: its patch and its bytes, checked like the rest. */

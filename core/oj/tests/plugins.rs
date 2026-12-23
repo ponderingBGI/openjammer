@@ -2050,6 +2050,7 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     std::fs::create_dir_all(s.0.join("elsewhere")).unwrap();
     std::fs::copy(&built().1, s.0.join("elsewhere/other.clap")).unwrap();
     let elsewhere = s.path("elsewhere");
+    let addons = s.path("addons");
     let served = Serving::start_with(
         &s,
         &patch,
@@ -2057,9 +2058,14 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
         &[
             ("OJ_CLAP_DIRS", clap.as_str()),
             ("CLAP_PATH", elsewhere.as_str()),
+            ("OJ_ADDONS", addons.as_str()),
         ],
     );
     let listener = Listener::join(&patch);
+    // With no plugin add-on on there is nothing to look for.
+    let refused = served.tell(&["scan"]);
+    assert!(refused.contains("why add the CLAP, VST3"), "{refused}");
+    served.tell(&["addon", "add", "clap"]);
     // Nothing is known yet: the kinds have no plugin.
     assert!(!served.tell(&["kinds"]).contains(GAIN));
     let said = served.tell(&["scan"]);
@@ -2119,6 +2125,26 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
         "{heard:#?}"
     );
     assert!(served.tell(&["plugins"]).contains(GAIN));
+    // With another format's add-on in its place, the CLAPs found stay: a
+    // patch runs with what it uses, on or off.
+    served.tell(&["addon", "add", "vst3"]);
+    served.tell(&["addon", "remove", "clap"]);
+    served.tell(&["scan"]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(
+        heard.contains(&"scanned kinds=0 probed=0 known=0 left-out=0".to_string()),
+        "{heard:#?}"
+    );
+    assert!(served.tell(&["kinds"]).contains("\"addon\":\"clap\""));
+    assert!(served.tell(&["check"]).trim_end().ends_with("ok"));
+    // And they are known still once it is back.
+    served.tell(&["addon", "add", "clap"]);
+    served.tell(&["scan"]);
+    let heard = listener.until("scanned ", Duration::from_secs(60));
+    assert!(
+        heard.contains(&"scanned kinds=8 probed=0 known=2 left-out=0".to_string()),
+        "{heard:#?}"
+    );
 }
 
 #[test]
@@ -2126,7 +2152,13 @@ fn a_served_scan_in_the_locked_mode_says_why_it_did_not_scan() {
     let s = Scratch::new("served-scan-locked");
     // An empty patch: the locked mode runs no kind it was not told to pin.
     let patch = s.write("p.oj", "");
-    let served = Serving::start_with(&s, &patch, &[], &[("OJ_TRUST", "locked")]);
+    let addons = s.write("addons", "add clap\n");
+    let served = Serving::start_with(
+        &s,
+        &patch,
+        &[],
+        &[("OJ_TRUST", "locked"), ("OJ_ADDONS", addons.as_str())],
+    );
     let listener = Listener::join(&patch);
     served.tell(&["scan"]);
     let heard = listener.until("scanned ", Duration::from_secs(20));

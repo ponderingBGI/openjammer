@@ -44,7 +44,7 @@ try {
   fail(`index.json: ${error instanceof Error ? error.message : String(error)}`);
 }
 
-const listed = [index.engine, ...index.kinds.flatMap((k) => [k.manifest, k.inside, k.module]), ...index.examples.flatMap((e) => [e.patch, ...(e.blobs ?? [])])].filter((f) => f !== undefined);
+const listed = [index.engine, index.addons, ...index.kinds.flatMap((k) => [k.manifest, k.inside, k.module]), ...index.examples.flatMap((e) => [e.patch, ...(e.blobs ?? [])])].filter((f) => f !== undefined);
 const named = new Set(listed.map((f) => f.file));
 
 // Every file listed is there, and its bytes are the ones listed.
@@ -78,6 +78,11 @@ if (!first) fail('index.json lists no example for a page to start with');
 try {
   const bundle = await loadBundle('', first, files);
   await WebAssembly.compile(bundle.engine);
+  // Every kind a page has belongs to one add-on.
+  for (const { id } of bundle.kinds) {
+    const homes = bundle.addons.filter((a) => a.kinds.includes(id)).length;
+    if (homes !== 1) throw new Error(`the kind '${id}' is in ${homes} add-ons of addons.json`);
+  }
   // Every example, with the bytes it names.
   for (const name of bundle.examples.slice(1)) await loadExample('', name, files);
   console.log(`[core-web] ${listed.length} files match index.json; ${bundle.kinds.length} kinds and ${bundle.examples.length} examples load as a page loads them`);

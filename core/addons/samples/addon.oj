@@ -1,0 +1,12 @@
+addon samples
+title Samples
+says  Play sound files
+kind  audio.sample
+kind  audio.sampler
+opens .wav audio.sample.sample
+opens .mp3 audio.sample.sample
+opens .flac audio.sample.sample
+opens .ogg audio.sample.sample
+opens .aif audio.sample.sample
+opens .aiff audio.sample.sample
+opens .m4a audio.sample.sample

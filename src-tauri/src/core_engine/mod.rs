@@ -474,7 +474,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
             .app_local_data_dir()
             .map_err(|e| e.to_string())
             .and_then(|data| {
-                locate::mirror_kinds(&installed.clone().unwrap_or_default(), &data.join("core"))
+                locate::mirror_shipped(&installed.clone().unwrap_or_default(), &data.join("core"))
             });
         match mirrored {
             Ok(home) => files.oj_home = Some(home),

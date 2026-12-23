@@ -1,0 +1,5 @@
+addon clap
+title CLAP
+says  Play the CLAP plugins on this computer
+plugins clap
+opens .clap plugin
