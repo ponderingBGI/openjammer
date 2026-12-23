@@ -77,13 +77,6 @@
     box-shadow: var(--shadow-overlay), inset 0 0 0 1px var(--accent-primary);
 }
 
-/* An audio clip is being dragged over this card. */
-.schematic-node.clip-drop-target,
-.oj-node.clip-drop-target {
-    border-color: var(--accent-success);
-    box-shadow: var(--shadow-overlay), inset 0 0 0 1px var(--accent-success);
-}
-
 /* ---- Refusal feedback (UI-029) ----------------------------------------
  * `.flashing` (a panel refused an edit) and `.deletion-attempted` (a protected
  * node refused a delete, or a node that cannot be entered refused `E`) were

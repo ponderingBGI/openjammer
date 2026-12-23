@@ -1,7 +1,7 @@
 /**
  * Node faces keyed by kind id.
  *
- * The React faces were written for the old engine's node types, each with its
+ * The bespoke faces were written for the old app's node types, each with its
  * own free-form `data`. A core node is a kind with fixed ports, and a parameter
  * is a value input that holds a constant. This table says, for each core kind
  * that an existing face already fits, WHICH face draws it and WHICH field of
@@ -107,9 +107,7 @@ export const FACE_TABLE: readonly FaceEntry[] = [
 
 /**
  * Old node types that a core kind now stands for, drawn by the generic face
- * with a live panel (`liveFaces.ts`) rather than by the old face, which is
- * bound to the old engine's keyboard modes and buffers. Adding one of these
- * with the core switch on makes the kind. `lacks` says plainly what the old
+ * with a live panel (`liveFaces.ts`). Adding one of these makes the kind. `lacks` says plainly what the old
  * face had that the kind does not.
  */
 export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, LiveKind>>> = {
@@ -152,7 +150,7 @@ export const OLD_TYPES_AS_PANEL: Readonly<Partial<Record<NodeType, string>>> = {
 
 /**
  * Old node types that have no core kind yet, each with what stands in the way.
- * Adding one of these with the core switch on is refused with this reason.
+ * Adding one of these is refused with this reason.
  */
 export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<NodeType, string>>> = {
     container: 'a container is a group on the core: a kind made of a patch (Add Empty Node, or Group selection), not a node of one kind',

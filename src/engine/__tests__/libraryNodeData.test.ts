@@ -3,9 +3,8 @@
  * carries it opens anyway.
  *
  * The field was a SECOND record of a fact `LibraryItem.status` already owns:
- * `libraryStore.checkMissingItems` writes the status, `LibraryNode` renders the
- * struck-through row from it and counts the banner from it. Nothing has ever
- * written the node-data copy — and it must not, for two reasons W6-P7D worked
+ * the panel strikes the row through and counts the banner from it. Nothing has
+ * ever written the node-data copy — and it must not, for two reasons W6-P7D worked
  * out and this file pins:
  *
  *  1. `node.data` is PERSISTED project state. A `.oj` file carrying
@@ -31,13 +30,6 @@ import { useGraphStore } from '../../store/graphStore';
 
 /** Built, not written, so this file does not match its own grep. */
 const FIELD = 'missing' + 'ItemIds';
-
-/**
- * The ONE surviving use of the identifier in the app, and it is not this field:
- * `checkMissingItems` names its local return array `missingItemIds`. That is a
- * function-scoped variable holding the walk's answer, never persisted state.
- */
-const ALLOWED = ['src/store/libraryStore.ts'];
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
     for (const entry of readdirSync(dir)) {
@@ -87,12 +79,11 @@ describe('LibraryNodeData has no missing-items copy', () => {
         expect(Object.keys(data)).not.toContain(FIELD);
     });
 
-    it('names the identifier in no source file but the walk that owns the local', () => {
+    it('names the identifier in no source file', () => {
         const root = resolve(process.cwd(), 'src');
         const offenders = sourceFiles(root)
             .filter((file) => readFileSync(file, 'utf8').includes(FIELD))
-            .map((file) => file.slice(resolve(process.cwd()).length + 1).replace(/\\/g, '/'))
-            .filter((file) => !ALLOWED.includes(file));
+            .map((file) => file.slice(resolve(process.cwd()).length + 1).replace(/\\/g, '/'));
         expect(offenders).toEqual([]);
     });
 });

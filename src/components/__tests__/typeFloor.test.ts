@@ -95,8 +95,6 @@ const DECLARES_MONO = /font-family:\s*var\(--font-mono\)|font:[^;]*var\(--font-m
 const NOT_TEXT: ReadonlyMap<string, string> = new Map([
     ['src/components/Canvas/NodeCanvas.css', 'a 48px back-arrow GLYPH, not a text run'],
     ['src/components/MIDI/MIDIDeviceCard.css', 'a 26px device EMOJI, and a status chip in the micro voice'],
-    ['src/components/Nodes/MiniLab3Visual.css', 'legends printed on a DEPICTION of an Arturia MiniLab — a picture of hardware, not app chrome'],
-    ['src/components/Nodes/KeyboardVisualNode.css', 'key legends on a DRAWN keyboard; the same depiction rule'],
     ['src/components/Shell/HintBubble.css', '13.5px is ABOVE the floor — it is off the scale, not under it'],
     ['src/components/Shell/SurfaceSwitcher.css', '10.5px keycap hint; a keycap, like the transport pill s'],
     ['src/components/CommandBar/CommandBar.css', 'the two off-scale values are RELATIVE (0.9em / 0.92em) inside markdown output'],
@@ -140,8 +138,6 @@ const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
     ['src/components/Export/ExportDialog.css', ['.export-stats__cell > span:not(.oj-status-pill)']],
     ['src/components/MIDI/MIDIDeviceBrowser.css', ['.midi-browser-section h3', '.midi-browser-footer']],
     ['src/components/MIDI/MIDIDeviceCard.css', ['.midi-device-card-status']],
-    ['src/components/Nodes/InstrumentNode.css', ['.instrument-node .inst-voice-error']],
-    ['src/components/Nodes/LooperNode.css', ['.looper-layer__name .oj-editable-label__text']],
     ['src/components/Nodes/PortPanelNode.css', ['.port-panel__name .oj-input']],
     ['src/components/Plugins/PluginsPanel.css', ['.plugin-browser__status-text']],
     ['packages/oj-ui/src/components/DeviceSelect/DeviceSelect.css', ['.oj-device-select__latency']],
@@ -149,8 +145,6 @@ const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
     ['packages/oj-ui/src/components/OffscreenPointer/OffscreenPointer.css', ['.oj-offscreen-pointer__label']],
     ['packages/oj-ui/src/components/ValueScrubber/ValueScrubber.css', ['.oj-value-scrubber__input']],
     ['packages/oj-ui/src/components/TransportPill/TransportPill.css', ['.oj-transport__hint']],
-    ['src/components/Nodes/KeyboardVisualNode.css', ['.keyboard-visual-node .keyboard-visual-key']],
-    ['src/components/Nodes/MiniLab3Visual.css', ['.minilab3-arturia']],
 ]);
 
 describe.each(SHEETS)('%s', (path) => {

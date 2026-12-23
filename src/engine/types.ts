@@ -313,38 +313,6 @@ export interface InstrumentNodeData extends NodeData {
     voiceLoadError?: boolean;
 }
 
-export interface KeyboardNodeData extends NodeData {
-    assignedKey: number; // 2-9
-    activeRow: number | null;
-    rowOctaves: [number, number, number];
-}
-
-export interface MicrophoneNodeData extends NodeData {
-    isMuted: boolean;
-    isActive: boolean;
-    deviceId?: string;
-    lowLatencyMode?: boolean; // Override global setting per node
-}
-
-export interface LooperNodeData extends NodeData {
-    duration: number; // in seconds, default 10
-    isRecording: boolean;
-    loops: LoopData[];
-    currentTime: number;
-    /** Loop-level wet gain (0..1): balances the summed loop layers against the
-     *  live/dry signal — drives SetParam(WET) on the looper. Default 1. */
-    loopVolume?: number;
-}
-
-export interface LoopData {
-    id: string;
-    buffer: ArrayBuffer | null;
-    startTime: number;
-    duration: number;
-    isMuted: boolean;
-    effects: string[]; // Effect node IDs applied to this loop
-}
-
 /**
  * Audio effect kinds an EffectNode can apply. Each lowers to a REAL ojcore DSP
  * primitive (see {@link EFFECT_KIND_BY_TYPE} in the emitter): distortion ->
@@ -398,9 +366,7 @@ export interface LibraryNodeData extends NodeData {
     volume: number;
 
     // NOTE: there is deliberately no missing-items list here. Which samples are
-    // gone is `LibraryItem.status` in `libraryStore` — written by
-    // `checkMissingItems`, rendered by `LibraryNode`'s struck-through row and
-    // counted by its banner. A copy on `node.data` would be a SECOND record of
+    // gone is `LibraryItem.status` in `libraryStore`. A copy on `node.data` would be a SECOND record of
     // one fact, and `node.data` is PERSISTED project state: a `.oj` file would
     // carry "these were missing last Tuesday on another machine", which is
     // derived, environment-specific and wrong the moment it is opened
@@ -619,8 +585,7 @@ export interface NodeDefinition {
  * original audio is never modified.
  *
  * Usage:
- * - Drag from LooperNode loops onto canvas
- * - Drag from LibraryNode samples onto canvas
+ * - Drag library samples onto canvas
  * - Drag clips into compatible drop target nodes
  * - Double-click to open waveform editor for cropping
  */
@@ -672,7 +637,6 @@ export interface AudioClip {
  *         nodeId: node.id,
  *         targetName: 'Looper',
  *         onClipDrop: async (clip) => {
- *             const buffer = await loadClipAudio(clip);
  *             // Add as new loop layer
  *         },
  *         canAcceptClip: () => true,

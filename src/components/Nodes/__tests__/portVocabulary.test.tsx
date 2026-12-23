@@ -217,9 +217,7 @@ describe('no source still authors a retired port name', () => {
     });
 
     it('every faceplate that hard-codes a socket label uses the pair', () => {
-        // `InstrumentNode` and `InstrumentVisualNode` passed 'AUDIO' straight into
-        // their socket helper, bypassing the registry — which is why unifying the
-        // registry alone would not have closed this.
+        // A label passed straight into a socket helper bypasses the registry.
         const root = join(process.cwd(), 'src/components/Nodes');
         const offenders: string[] = [];
         for (const name of readdirSync(root).filter((file) => file.endsWith('.tsx'))) {
@@ -230,11 +228,5 @@ describe('no source still authors a retired port name', () => {
             }
         }
         expect(offenders).toEqual([]);
-    });
-
-    it('keeps the accessible name descriptive — terse is for the eye only', () => {
-        // The 9.5px label is `OUT`; a screen reader still hears "Audio output".
-        const instrument = readFileSync(join(process.cwd(), 'src/components/Nodes/InstrumentNode.tsx'), 'utf8');
-        expect(instrument).toContain("socket(outputPort, 'OUT', 'Audio output')");
     });
 });

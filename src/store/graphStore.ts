@@ -16,7 +16,6 @@ import { createDefaultInternalStructure } from '../utils/nodeInternals';
 import { syncPortsWithInternalNodes, checkDynamicPortAddition, checkDynamicPortRemoval, isInstrumentNode, detectBundleInfo, expandTargetForBundleWithInfo } from '../utils/portSync';
 import { useUIFeedbackStore } from './uiFeedbackStore';
 import { useCanvasNavigationStore } from './canvasNavigationStore';
-import { useMIDIStore } from './midiStore';
 import type { InstrumentRow, InstrumentNodeData, SamplerRow, SamplerNodeData } from '../engine/types';
 import { applyGraphVerbs, diffGraph, type GraphStateSlice } from './graphVerbs';
 import { allocateKeyboardMode, claimedKeyboardModes, isKeyboardKind, keyboardModeOf, normalizeKeyboardModes } from './keyboardModes';
@@ -170,13 +169,6 @@ interface GraphStore {
      * execution/serialization stay on the existing path.
      */
     setNodePluginId: (nodeId: string, pluginId: string | undefined) => void;
-
-    // Instrument Row Actions
-    updateInstrumentRow: (nodeId: string, rowId: string, updates: Partial<InstrumentRow>) => void;
-    updateKeyGain: (nodeId: string, rowId: string, keyIndex: number, gain: number) => void;
-
-    // Sampler Row Actions
-    updateSamplerRow: (nodeId: string, rowId: string, updates: Partial<SamplerRow>) => void;
 
     // Connection Actions
     addConnection: (
@@ -497,19 +489,6 @@ export const useGraphStore = create<GraphStore>()(
                         }
                     });
 
-                    // Clean up MIDI device signatures for deleted MIDI nodes
-                    // This allows the toast to show again when the device reconnects
-                    nodesToDelete.forEach(id => {
-                        const n = newNodes.get(id);
-                        if (n && (n.type === 'midi' || n.type === 'minilab-3')) {
-                            const deviceId = (n.data as { deviceId?: string })?.deviceId;
-                            if (deviceId) {
-                                // Release the device signature so toast can show again
-                                useMIDIStore.getState().releaseDeviceSignature(deviceId);
-                            }
-                        }
-                    });
-
                     // Remove all nodes
                     nodesToDelete.forEach(id => {
                         newNodes.delete(id);
@@ -654,96 +633,6 @@ export const useGraphStore = create<GraphStore>()(
                     // type/category are intentionally unchanged — the open identity
                     // is additive (M5); execution stays on the closed-type path.
                     newNodes.set(nodeId, { ...node, pluginId });
-                    return { nodes: newNodes, version: state.version + 1 };
-                });
-            },
-
-            // Instrument Row Actions
-            updateInstrumentRow: (nodeId, rowId, updates) => {
-                set((state) => {
-                    const node = state.nodes.get(nodeId);
-                    if (!node) return state;
-
-                    const instrumentData = node.data as InstrumentNodeData;
-                    const rows = instrumentData.rows || [];
-                    const rowIndex = rows.findIndex(r => r.rowId === rowId);
-                    if (rowIndex === -1) return state;
-
-                    const updatedRow = { ...rows[rowIndex], ...updates };
-
-                    // If spread changed, recalculate keyGains
-                    if (updates.spread !== undefined && updates.spread !== rows[rowIndex].spread) {
-                        const newSpread = updates.spread;
-                        updatedRow.keyGains = Array.from(
-                            { length: updatedRow.portCount },
-                            (_, i) => i * newSpread
-                        );
-                    }
-
-                    const newRows = [...rows];
-                    newRows[rowIndex] = updatedRow;
-
-                    const newNodes = new Map(state.nodes);
-                    newNodes.set(nodeId, {
-                        ...node,
-                        data: { ...node.data, rows: newRows }
-                    });
-                    return { nodes: newNodes, version: state.version + 1 };
-                });
-            },
-
-            updateKeyGain: (nodeId, rowId, keyIndex, gain) => {
-                set((state) => {
-                    const node = state.nodes.get(nodeId);
-                    if (!node) return state;
-
-                    const instrumentData = node.data as InstrumentNodeData;
-                    const rows = instrumentData.rows || [];
-                    const rowIndex = rows.findIndex(r => r.rowId === rowId);
-                    if (rowIndex === -1) return state;
-
-                    const row = rows[rowIndex];
-                    if (keyIndex < 0 || keyIndex >= row.keyGains.length) return state;
-
-                    const newKeyGains = [...row.keyGains];
-                    newKeyGains[keyIndex] = gain;
-
-                    const newRows = [...rows];
-                    newRows[rowIndex] = { ...row, keyGains: newKeyGains };
-
-                    const newNodes = new Map(state.nodes);
-                    newNodes.set(nodeId, {
-                        ...node,
-                        data: { ...node.data, rows: newRows }
-                    });
-                    return { nodes: newNodes, version: state.version + 1 };
-                });
-            },
-
-            // Sampler Row Actions
-            updateSamplerRow: (nodeId, rowId, updates) => {
-                set((state) => {
-                    const node = state.nodes.get(nodeId);
-                    if (!node || node.type !== 'sampler') return state;
-
-                    const samplerData = node.data as SamplerNodeData;
-                    const rows = samplerData.rows || [];
-                    const rowIndex = rows.findIndex(r => r.rowId === rowId);
-                    if (rowIndex === -1) return state;
-
-                    const updatedRow = { ...rows[rowIndex], ...updates };
-
-                    // If spread changed, keyGains stay at 1 for sampler (gain is per-row, not per-key based on spread)
-                    // Unlike instrument where spread affects keyGains, sampler spread controls pitch interval
-
-                    const newRows = [...rows];
-                    newRows[rowIndex] = updatedRow;
-
-                    const newNodes = new Map(state.nodes);
-                    newNodes.set(nodeId, {
-                        ...node,
-                        data: { ...node.data, rows: newRows }
-                    });
                     return { nodes: newNodes, version: state.version + 1 };
                 });
             },

@@ -13,11 +13,6 @@ export function extensionFor(spec: Pick<BounceSpec, 'format'>): string {
     return spec.format === 'flac' ? 'flac' : 'wav';
 }
 
-export function joinExportPath(directory: string, filename: string, spec: BounceSpec): string {
-    const separator = directory.includes('\\') && !directory.includes('/') ? '\\' : '/';
-    return `${directory.replace(/[\\/]+$/, '')}${separator}${safeExportFilename(filename)}.${extensionFor(spec)}`;
-}
-
 export function peakWarning(peakDbfs: number): boolean {
     return Number.isFinite(peakDbfs) && peakDbfs > -1;
 }
