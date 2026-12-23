@@ -96,6 +96,8 @@ test('what is played over a loop joins its round', async ({ page }) => {
     await pull(page, width * 3);
     // The hand is still on the roll, and the keys are the song's.
     await page.keyboard.press('Space');
+    // The keyboard is switched on, and the letters are notes.
+    await page.keyboard.press('2');
     await page.waitForTimeout(2_500);
     await page.keyboard.down('b');
     await page.waitForTimeout(200);
