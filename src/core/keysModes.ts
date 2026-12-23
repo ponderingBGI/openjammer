@@ -144,7 +144,7 @@ export function keysOfHolds(holds: readonly number[]): number[] {
 }
 
 /** The wires of a patch, by the input they reach: what {@link playsRows} reads. */
-export interface RowsModel {
+interface RowsModel {
     patch: { wires: ReadonlyMap<string, string> };
 }
 
@@ -157,7 +157,7 @@ export function playsRows(model: RowsModel, id: string): boolean {
 }
 
 /** A level of the patch for {@link playsRowsAt}: its wires, and the kind made of a patch it is inside (null at the root). */
-export interface RowsLevel {
+interface RowsLevel {
     kind: string | null;
     model: RowsModel & { kinds: ReadonlyMap<string, { out: readonly { inside?: readonly string[] }[] }> };
 }

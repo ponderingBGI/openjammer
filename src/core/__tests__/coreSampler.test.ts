@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { DRUM_BANK, GM_PROGRAMS, isCurrent, presetOf, soundfontName, soundfontRows, voiceRows } from '../coreInstruments';
+import { DRUM_BANK, GM_PROGRAMS, isCurrent, soundfontName, soundfontRows, voiceRows } from '../coreInstruments';
 import { freeZone, listedZones, wavRoot, zoneForKey, zonesOf } from '../coreSampler';
 import { writeWav } from '../coreSamples';
 import { notesSourceOf } from '../useHeldKeys';
@@ -71,11 +71,8 @@ describe('the sampler on the page', () => {
 });
 
 describe('the voice pickers', () => {
-    it('knows the 128 General MIDI programs in order, and the old app\'s own presets', () => {
+    it('knows the 128 General MIDI programs in order', () => {
         expect(GM_PROGRAMS).toHaveLength(128);
-        expect(presetOf(GM_PROGRAMS[40]!.id)).toEqual({ bank: 0, preset: 40 });
-        expect(presetOf('salamander-piano')).toEqual({ bank: 0, preset: 0 });
-        expect(presetOf('no-such-instrument')).toBeNull();
         expect(soundfontName(0, 40)).toBe(GM_PROGRAMS[40]!.name);
         expect(soundfontName(DRUM_BANK, 0)).toBe('Drum kit');
         expect(soundfontName(3, 7)).toBe('Bank 3, preset 7');

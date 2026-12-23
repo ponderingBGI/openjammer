@@ -52,7 +52,7 @@ export const TAKE_DRAG_TYPE = 'application/x-oj-take';
 export const SLOT_DRAG_TYPE = 'application/x-oj-picture-ref';
 
 /** What became of a photo: read and in place, or why not, in the engine's words (`stale`: a newer one for the same node was chosen since, and this one was let go). */
-export type PhotoOutcome = { ok: true; node?: string } | { ok: false; why: string; stale?: true };
+type PhotoOutcome = { ok: true; node?: string } | { ok: false; why: string; stale?: true };
 
 /** The level a node is at and its id there (`g/gen` is `gen` inside `g`). */
 function levelOf(storeId: string): { holder: string | null; local: string } {
@@ -60,7 +60,7 @@ function levelOf(storeId: string): { holder: string | null; local: string } {
 }
 
 /** The patch at a level as the engine last answered it (a group's inside for `holder`), or null when not read yet. */
-export function levelModel(binding: Pick<CoreGraphBinding, 'model' | 'session'>, holder: string | null): CoreModel | null {
+function levelModel(binding: Pick<CoreGraphBinding, 'model' | 'session'>, holder: string | null): CoreModel | null {
     return scopeOf(binding.model(), binding.session.insides ?? new Map(), holder)?.model ?? null;
 }
 
@@ -153,7 +153,7 @@ function drawnAt(holder: string | null): (id: string) => Position | undefined {
  * Send a photo beside the patch: its bytes as a kept blob. Resolves to the
  * constant a `picture.file` reads it by (`blob:<hash>:<name>`), or why not.
  */
-export async function sendPhoto(session: CoreSession, file: File): Promise<{ constant: string } | { why: string }> {
+async function sendPhoto(session: CoreSession, file: File): Promise<{ constant: string } | { why: string }> {
     if (file.size > BLOB_MAX) return { why: 'larger than a photo may be (256 MiB)' };
     const bytes = await file.arrayBuffer().then((buffer) => new Uint8Array(buffer), () => null);
     if (!bytes) return { why: 'the file could not be read' };
@@ -418,7 +418,7 @@ export function takeThumb(session: Pick<CoreSession, 'request'>, hash: string, s
 }
 
 /** What going back to a take came to: changed, already there, refused, or not possible for free (`gone`). */
-export type BackOutcome = 'changed' | 'same' | 'refused' | 'gone';
+type BackOutcome = 'changed' | 'same' | 'refused' | 'gone';
 
 /** What `goBackToTake` reads of a binding's session. */
 type ReadSession = Pick<CoreSession, 'request'> & Partial<Pick<CoreSession, 'watched' | 'values'>>;
@@ -431,7 +431,7 @@ type ReadSession = Pick<CoreSession, 'request'> & Partial<Pick<CoreSession, 'wat
  * asks the engine again (its watch is kept). A read refused, or not
  * answered, is null.
  */
-export async function readNow(session: ReadSession, reads: readonly NowRead[], fresh = false): Promise<Map<string, string | null>> {
+async function readNow(session: ReadSession, reads: readonly NowRead[], fresh = false): Promise<Map<string, string | null>> {
     const now = new Map<string, string | null>();
     const asked = new Map<string, NowRead>();
     for (const read of reads) asked.set(`${read.how}:${read.ref}`, read);

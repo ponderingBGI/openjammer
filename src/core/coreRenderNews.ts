@@ -39,7 +39,7 @@ export type RenderNews =
     | { kind: 'cancelled' };
 
 /** Read a `rendered <n> ...` line (after `rendered `). */
-export function parseRendered(rest: string): Rendered | null {
+function parseRendered(rest: string): Rendered | null {
     const [id, constant, path, ...fields] = words(rest);
     const blob = /^blob:([0-9a-f]{64}):(.+)$/.exec(constant ?? '');
     if (!id || !/^\d+$/.test(id) || !blob || !path) return null;

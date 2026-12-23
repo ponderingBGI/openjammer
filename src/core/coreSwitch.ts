@@ -43,10 +43,10 @@ export function readCoreTarget(location: { search: string; hash: string }): Core
 }
 
 /** The engine a page runs: the one in the page, or one on this computer behind a door. */
-export type PageEngine = 'web' | 'served';
+type PageEngine = 'web' | 'served';
 
 /** What decides the default: whether this is the desktop app. */
-export interface PageDefaults {
+interface PageDefaults {
     desktopApp: boolean;
 }
 

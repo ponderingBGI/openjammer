@@ -14,7 +14,7 @@ import type { Kind } from './protocol';
 /** How many takes are asked for at first, and how many more each time the strip is scrolled to its end. */
 const TAKES_AT_FIRST = 12;
 /** The most a node's takes are asked for at once (`results` gives at most 64). */
-export const TAKES_MOST = 64;
+const TAKES_MOST = 64;
 const NONE = { takes: [] as Take[], here: new Map<string, string>() };
 
 /** When the takes are asked for again after a job is done: the history writes a large picture a few seconds late. */

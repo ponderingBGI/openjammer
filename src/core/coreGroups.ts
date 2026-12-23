@@ -35,8 +35,8 @@ export const PANEL_IN = ':inputs';
 /** The Outputs panel's name inside a holder. */
 export const PANEL_OUT = ':outputs';
 /** The empty slot of each panel: a cable landing on it makes a port (`isEmptyPort`). */
-export const EMPTY_IN = 'empty-in';
-export const EMPTY_OUT = 'empty-out';
+const EMPTY_IN = 'empty-in';
+const EMPTY_OUT = 'empty-out';
 /** How deep the store shows groups inside groups. */
 const MOST_DEPTH = 8;
 
@@ -168,7 +168,7 @@ function portOfNode(model: CoreModel, ref: string, side: 'in' | 'out'): KindPort
  * lead first; one left leading nowhere is taken away, with its own uses, and
  * after a rename put back leading to the new name, its uses taken back too.
  */
-export function portUses(
+function portUses(
     root: CoreModel,
     insides: ReadonlyMap<string, CoreInside>,
     kind: string,
@@ -236,7 +236,7 @@ export function portUses(
 }
 
 /** Lines that take a port of a group away, letting go of it where nodes of the kind hold it first. */
-export function removePortLines(root: CoreModel, insides: ReadonlyMap<string, CoreInside>, kind: string, side: 'in' | 'out', port: string): string[] {
+function removePortLines(root: CoreModel, insides: ReadonlyMap<string, CoreInside>, kind: string, side: 'in' | 'out', port: string): string[] {
     return [...portUses(root, insides, kind, side, port).before, `inside ${kind} remove ${side} ${port}`];
 }
 

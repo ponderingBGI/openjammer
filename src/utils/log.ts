@@ -55,7 +55,7 @@ const ORIGINAL_CONSOLE: Record<'debug' | 'info' | 'warn' | 'error', (...a: unkno
  * @param message human-readable message
  * @param fields  optional structured key/values (shown expanded in the panel)
  */
-export function log(level: Severity, scope: string, message: string, fields?: LogFields): void {
+function log(level: Severity, scope: string, message: string, fields?: LogFields): void {
     // 1) Structured sink: the DevLog ring buffer.
     useLogStore.getState().append({
         level,
@@ -83,7 +83,7 @@ export function logError(scope: string, message: string, fields?: LogFields): vo
 }
 
 /** A scope-bound logger: every method is pre-filled with `scope`. */
-export interface ScopedLogger {
+interface ScopedLogger {
     debug: (message: string, fields?: LogFields) => void;
     info: (message: string, fields?: LogFields) => void;
     warn: (message: string, fields?: LogFields) => void;

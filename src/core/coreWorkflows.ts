@@ -22,7 +22,7 @@ export const OPENS_WORKFLOW = 'workflow';
 export const WORKFLOW_MAX = 32 << 20;
 
 /** What became of one workflow file: the kind it is now. */
-export type WorkflowOutcome = { kind: string } | { why: string };
+type WorkflowOutcome = { kind: string } | { why: string };
 
 /** Send one workflow file beside the patch and have the engine make it a kind. */
 export async function importWorkflow(session: Pick<CoreSession, 'keepBlob' | 'request' | 'loadKinds'>, file: File): Promise<WorkflowOutcome> {

@@ -13,7 +13,7 @@ export const PAST = 132;
 const BESIDE = 40;
 
 /** The way from the middle to a place, in degrees from straight up, clockwise. */
-export const wayOf = (dx: number, dy: number): number => (Math.atan2(dx, -dy) * 180) / Math.PI;
+const wayOf = (dx: number, dy: number): number => (Math.atan2(dx, -dy) * 180) / Math.PI;
 
 /** The shortest turn from one way to another, -180 to 180. */
 export const turn = (from: number, to: number): number => ((((to - from + 180) % 360) + 360) % 360) - 180;

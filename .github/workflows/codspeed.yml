@@ -4,14 +4,24 @@ name: CodSpeed
 # benches (`bun run bench:web`), counted in CPU instructions by CodSpeed's
 # simulation, and the Long Set browser journey as wall time where a macro runner
 # is provisioned. CodSpeed authenticates over OIDC (id-token below) — no token
-# secret required. The engine (`core/`) has no CodSpeed benches yet; the Core job
-# in ci.yml reports the block time for 1,000 nodes.
+# secret required. The engine (`core/`) has no CodSpeed benches yet; the
+# nightly run reports the block time for 1,000 nodes.
 
 on:
   push:
     branches: [main, canari]
   pull_request:
     branches: [main, canari]
+    # Only what the page's benches measure or are built with.
+    paths:
+      - 'src/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'bun.lock'
+      - 'vite.config.ts'
+      - 'vitest.bench.config.ts'
+      - 'codspeed.perf.yml'
+      - '.github/workflows/codspeed.yml'
   workflow_dispatch:
 
 permissions:

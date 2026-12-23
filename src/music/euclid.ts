@@ -25,7 +25,7 @@ export function euclid(pulses: number, steps: number, rotation = 0): boolean[] {
     return out.slice(r).concat(out.slice(0, r));
 }
 
-export type ArpStyle = 'up' | 'down' | 'updown' | 'downup';
+type ArpStyle = 'up' | 'down' | 'updown' | 'downup';
 
 /** Arpeggiate a chord into a pitch sequence of `length` notes in the given style. */
 export function arpeggiate(chord: number[], length: number, style: ArpStyle = 'up'): number[] {

@@ -76,7 +76,7 @@ const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** Defer the first check so we never compete with first paint / audio init. */
 const INITIAL_CHECK_DELAY_MS = 4000;
 
-export interface NativeUpdater {
+interface NativeUpdater {
     /** Desktop build on a platform with the updater compiled in (Win/Linux). */
     supported: boolean;
     status: UpdateStatus | null;
@@ -91,7 +91,7 @@ export interface NativeUpdater {
     refreshStatus: () => Promise<void>;
 }
 
-export interface UseNativeUpdaterOptions {
+interface UseNativeUpdaterOptions {
     /**
      * Own the app-wide background behaviour: mirror the preference into the shell
      * and run periodic checks. Pass `true` from exactly ONE mount near the app

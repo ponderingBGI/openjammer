@@ -13,7 +13,7 @@
  */
 
 /** How many samples an `audio.sampler` holds. */
-export const SAMPLER_ZONES = 8;
+const SAMPLER_ZONES = 8;
 
 /** The bytes input of zone `n` (from 1). */
 export const zonePort = (n: number) => `zone${n}`;
@@ -22,10 +22,10 @@ export const zonePort = (n: number) => `zone${n}`;
 export const rootPort = (n: number) => `root${n}`;
 
 /** Zone numbers, 1 to 8. */
-export const ZONE_NUMBERS: readonly number[] = Array.from({ length: SAMPLER_ZONES }, (_, i) => i + 1);
+const ZONE_NUMBERS: readonly number[] = Array.from({ length: SAMPLER_ZONES }, (_, i) => i + 1);
 
 /** The root a zone plays from when neither its input nor its file says one: middle C. */
-export const DEFAULT_ROOT = 60;
+const DEFAULT_ROOT = 60;
 
 /**
  * The root note a WAV's `smpl` chunk names, with its cents as a fraction, or

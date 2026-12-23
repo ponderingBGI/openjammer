@@ -538,15 +538,3 @@ export function parseValueLine(rest: string): { ref: string; value: string } {
     const at = rest.indexOf(' ');
     return at < 0 ? { ref: rest, value: '' } : { ref: rest.slice(0, at), value: rest.slice(at + 1) };
 }
-
-/**
- * The kinds a patch uses that the engine does not know. The engine has no
- * `missing` request: a patch whose kind is gone does not compile, so a served
- * patch only meets one when a kind folder disappears while it runs or when a
- * merge brings one in. The client works it out from `patch` and `kinds`.
- */
-export function missingKinds(doc: CoreDoc, kinds: ReadonlyMap<string, Kind>): string[] {
-    const missing = new Set<string>();
-    for (const node of doc.nodes.values()) if (!kinds.has(node.kind)) missing.add(node.kind);
-    return [...missing].sort();
-}

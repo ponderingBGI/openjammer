@@ -16,12 +16,6 @@
 interface TauriGlobal {
     core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> };
     invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
-    event?: {
-        listen?: (
-            event: string,
-            handler: (e: { payload: unknown }) => void,
-        ) => Promise<() => void>;
-    };
     /** tauri-plugin-opener's global API (app sets `withGlobalTauri`). */
     opener?: { openUrl?: (url: string) => Promise<void> };
 }
@@ -45,19 +39,6 @@ export function getInvoke():
     if (t.core?.invoke) return t.core.invoke.bind(t.core);
     if (t.invoke) return t.invoke.bind(t);
     return null;
-}
-
-/**
- * Subscribe to a Tauri event channel. Resolves to an unlisten function, or null
- * when the event API is unavailable (not under Tauri).
- */
-export async function listen<T>(
-    event: string,
-    handler: (payload: T) => void,
-): Promise<(() => void) | null> {
-    const t = tauri();
-    if (!t?.event?.listen) return null;
-    return t.event.listen(event, (e) => handler(e.payload as T));
 }
 
 /**
