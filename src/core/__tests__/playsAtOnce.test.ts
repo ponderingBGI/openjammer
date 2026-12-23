@@ -43,6 +43,30 @@ describe('an effect', () => {
     });
 });
 
+describe('what changes notes', () => {
+    it('goes between the keyboard and what it plays', () => {
+        expect(add('note.chord')).toEqual(['node chord note.chord', 'wire keys.notes -> chord.notes', 'unwire voice.notes', 'wire chord.notes -> voice.notes']);
+    });
+
+    it('goes behind the track, so that what is kept is what the hand did', () => {
+        const track = ['node keys keys.in', 'node voice audio.voice', 'node lane timeline.track', 'wire keys.notes -> lane.input', 'wire lane.notes -> voice.notes'];
+        for (const chosen of [undefined, 'voice']) {
+            expect(add('note.arp', track, chosen)).toEqual(['node arp note.arp', 'wire lane.notes -> arp.notes', 'unwire voice.notes', 'wire arp.notes -> voice.notes']);
+        }
+    });
+
+    it('goes behind what changes the notes already', () => {
+        const chords = ['node keys keys.in', 'node chord note.chord', 'node voice audio.voice', 'wire keys.notes -> chord.notes', 'wire chord.notes -> voice.notes'];
+        for (const chosen of [undefined, 'chord', 'voice']) {
+            expect(add('note.arp', chords, chosen)).toEqual(['node arp note.arp', 'wire chord.notes -> arp.notes', 'unwire voice.notes', 'wire arp.notes -> voice.notes']);
+        }
+    });
+
+    it('stays loose where no notes go', () => {
+        expect(add('note.chord', ['node voice audio.voice', 'node out audio.out'])).toBeNull();
+    });
+});
+
 describe('an instrument', () => {
     it('hears the keyboard, its bend and its pedal, and goes to the speaker', () => {
         expect(add('audio.voice', ['node keys keys.in', 'node out audio.out'], undefined, new Map([['family', 1]]))).toEqual([

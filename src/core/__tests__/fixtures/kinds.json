@@ -3333,6 +3333,51 @@
     "addon": "patterns"
   },
   {
+    "id": "note.chord",
+    "dir": "core/kinds/note.chord",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "key",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 11
+      },
+      {
+        "name": "scale",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "size",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 2
+      }
+    ],
+    "out": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "patterns"
+  },
+  {
     "id": "note.colour",
     "dir": "core/kinds/note.colour",
     "in": [

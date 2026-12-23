@@ -46,7 +46,7 @@ export function playerOf(model: CoreModel): string | undefined {
 function joins(model: CoreModel, player: string, instrument: string): string[] {
     const { wires, nodes } = model.patch;
     // Its notes go into what changes them first, such as the chords of one finger.
-    const into = (input: string) => (input === 'notes' ? notesInto(model.patch, instrument) : `${instrument}.${input}`);
+    const into = (input: string) => (input === 'notes' ? notesInto(model, instrument) : `${instrument}.${input}`);
     const trackOf = (input: string) => {
         const from = wires.get(into(input));
         const track = from && splitRef(from)[0];

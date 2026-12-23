@@ -609,7 +609,7 @@ function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyMap<stri
     const heard = (node: string) => playedBy(wiresOut(patch), node)[0] ?? node;
     if (named) {
         const by = heard(ref!);
-        const to = notesInto(patch, ref!);
+        const to = notesInto({ patch, kinds }, ref!);
         const from = patch.wires.get(to);
         if (from) return patch.nodes.get(splitRef(from)[0])?.kind === TRACK_KIND ? null : { from, to, by };
         return kinds?.get(named.kind)?.in.some((port) => port.name === 'notes' && port.flow === 'event') ? { to, by } : null;
@@ -678,7 +678,7 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             );
             // What else the same keys play is played by the track too: it sounds again as it was played.
             for (const other of played.from ? track.also ?? [] : []) {
-                const to = notesInto(patch, other);
+                const to = notesInto({ patch, kinds }, other);
                 if (patch.wires.get(to) !== played.from || joined.has(to)) continue;
                 joined.add(to);
                 lines.push(`unwire ${to}`, `wire ${id}.notes -> ${to}`, ...busLines(patch, id, other, taken, kinds));

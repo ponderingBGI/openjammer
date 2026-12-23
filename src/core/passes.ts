@@ -76,14 +76,15 @@ export function notesReach(out: WiresOut, node: string): { on: Set<string>; ends
 /** What plays the notes of `node`, a track above all. */
 export const playedBy = (out: WiresOut, node: string): string[] => [...notesReach(out, node).ends];
 
-/** The input the notes for `instrument` go into: its own, or that of the first node that changes them on the way. */
-export function notesInto(patch: CoreDoc, instrument: string): string {
+/** The input the notes for `instrument` go into: its own, or that of the first node that changes them on the way, whether they reach it now or not. */
+export function notesInto({ patch, kinds }: Pick<Wired, 'patch'> & Partial<Wired>, instrument: string): string {
+    const waits = (input: string) => Boolean(noteEffectOf(kinds?.get(patch.nodes.get(splitRef(input)[0])?.kind ?? '')));
     let into = `${instrument}.notes`;
     const seen = new Set<string>();
     for (;;) {
         // An output and an input of one name: what only changes notes takes them in where it was asked for them.
         const before = patch.wires.get(into);
-        if (!before?.endsWith('.notes') || seen.has(before) || !patch.wires.has(before)) return into;
+        if (!before?.endsWith('.notes') || seen.has(before) || !(patch.wires.has(before) || waits(before))) return into;
         seen.add(before);
         into = before;
     }
