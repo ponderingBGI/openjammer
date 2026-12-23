@@ -21,6 +21,18 @@ pub type Blob = Arc<[u8]>;
 pub trait Runner {
     /// Run one node for `io.frames` frames: read its inputs, write its outputs.
     fn run(&mut self, step: &Step, io: &mut Io<'_>);
+
+    /// Begin one node, for a runner whose nodes may work beside the engine.
+    /// `true` says that what its streams carry comes later: it has read its
+    /// inputs, and [`Runner::finish`] is called for it before anything reads
+    /// them, at the latest when the block ends.
+    fn begin(&mut self, step: &Step, io: &mut Io<'_>) -> bool {
+        self.run(step, io);
+        false
+    }
+
+    /// Write the outputs of a node that was begun.
+    fn finish(&mut self, _step: &Step, _io: &mut Io<'_>) {}
 }
 
 /// The most events one output can carry in one block. More are dropped.
@@ -373,6 +385,9 @@ pub struct Engine {
     /// next one of the current block to take a copy of.
     taps: Vec<Tap>,
     tapped: usize,
+    /// The steps of the current block that were begun and work beside, in
+    /// the order they were.
+    beside: Vec<usize>,
     /// The keys held on every wire of notes.
     held: Held,
 }
@@ -382,6 +397,7 @@ impl Engine {
     /// frames. This is the only place the engine allocates.
     pub fn new(program: Program, sample_rate: f32, max_block: usize) -> Engine {
         let own = program.latencies.clone();
+        let program_steps = program.steps.len();
         let mut engine = Engine {
             held: Held::new(&program),
             streams: vec![0.0; program.streams as usize * max_block],
@@ -404,6 +420,7 @@ impl Engine {
             filled: 0,
             taps: Vec::new(),
             tapped: 0,
+            beside: Vec::with_capacity(program_steps),
         };
         engine.line_up();
         engine
@@ -1130,6 +1147,9 @@ impl Engine {
         self.next_block(frames);
         let mut io;
         for index in 0..self.program.steps.len() {
+            if !self.beside.is_empty() {
+                self.finish(runner, Some(index), frames);
+            }
             if !self.delays.is_empty() {
                 self.fill(index, frames);
             }
@@ -1143,8 +1163,49 @@ impl Engine {
                 counts: &mut self.counts,
                 blobs: &mut self.blobs,
             };
-            runner.run(&self.program.steps[index], &mut io);
+            if runner.begin(&self.program.steps[index], &mut io) {
+                self.beside.push(index);
+            }
             self.tap(index + 1);
+        }
+        self.finish(runner, None, frames);
+    }
+
+    /// Have the steps that work beside write what they made: those the step
+    /// `before` waits for, or all. It waits for one whose output it reads, or
+    /// whose buffer it takes, which it does when nothing reads that output.
+    fn finish(&mut self, runner: &mut dyn Runner, before: Option<usize>, frames: usize) {
+        let mut at = 0;
+        while let Some(&index) = self.beside.get(at) {
+            let step = &self.program.steps[index];
+            let needed = before.is_none_or(|before| {
+                let next = &self.program.steps[before];
+                next.from.contains(&Some(step.node))
+                    || next.outs.iter().any(|out| step.outs.contains(out))
+            });
+            if !needed {
+                at += 1;
+                continue;
+            }
+            self.beside.remove(at);
+            let mut io = Io {
+                frames,
+                sample_rate: self.sample_rate,
+                block: self.block,
+                streams: &mut self.streams,
+                values: &mut self.values,
+                events: &mut self.events,
+                counts: &mut self.counts,
+                blobs: &mut self.blobs,
+            };
+            runner.finish(step, &mut io);
+            // Whoever looks at it was passed over when it was begun.
+            let first = self.taps.partition_point(|tap| tap.step < index);
+            let mut taps = core::mem::take(&mut self.taps);
+            for tap in taps[first..].iter_mut().take_while(|t| t.step == index) {
+                self.hear(tap);
+            }
+            self.taps = taps;
         }
     }
 
@@ -1164,9 +1225,11 @@ impl Engine {
     #[inline]
     fn tap(&mut self, done: usize) {
         while self.tapped < self.taps.len() && self.taps[self.tapped].step < done {
-            let mut taps = core::mem::take(&mut self.taps);
-            self.hear(&mut taps[self.tapped]);
-            self.taps = taps;
+            if !self.beside.contains(&self.taps[self.tapped].step) {
+                let mut taps = core::mem::take(&mut self.taps);
+                self.hear(&mut taps[self.tapped]);
+                self.taps = taps;
+            }
             self.tapped += 1;
         }
         while (self.held.sources.get(self.held.next)).is_some_and(|source| source.step < done) {

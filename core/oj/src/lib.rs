@@ -16,6 +16,10 @@ mod card_watch;
 mod cards;
 pub mod comfy;
 pub mod confine;
+mod cover;
+/// Only Linux gives a card to one program directly.
+#[cfg(any(test, all(feature = "cpal", target_os = "linux")))]
+mod direct;
 pub mod flac;
 pub mod freeze;
 pub use oj_group as group;
@@ -24,6 +28,7 @@ pub mod history;
 mod hold;
 pub mod input;
 pub mod install;
+mod kept_takes;
 pub mod kinds;
 pub mod layout;
 mod looked;
@@ -33,6 +38,7 @@ pub mod midi;
 pub use oj_notes as notes;
 pub mod picture_file;
 pub mod play;
+pub mod plughome;
 pub mod plugins;
 pub mod png;
 pub mod prebuilt;

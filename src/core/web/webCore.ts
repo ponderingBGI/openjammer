@@ -30,6 +30,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { SongStart } from './webSongStart';
 import { songBeingRead } from '../coreSong';
 import { songEditsSent } from '../coreSongQueue';
+import { setPageSound } from '../audition';
 import { setRenderSource } from './webRender';
 import { engineKinds, soundDecoder } from './webDecode';
 import { WebPictures } from './webPictures';
@@ -217,7 +218,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     // Going back gives the engine the sounds the version names first, so it never lacks them.
     const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, saving, ask, (named) => give(namedBlobs(named).keys())) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
-    showProject(project, writer, keeper, shownVersions, bundle.examples);
+    // The first is what a new project is, so it is not offered beside it.
+    showProject(project, writer, keeper, shownVersions, bundle.examples.filter((name) => name !== FIRST_EXAMPLE));
     // A project an import just made says what of the old song did not come.
     const report = project.meta ? importReportFor(project.meta.id) : null;
     if (report) useImportReport.getState().show(report);
@@ -325,14 +327,15 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         },
         bytes: (hash) => desk.bytes(hash),
     });
+    setPageSound({ context, bytes: (hash) => desk.bytes(hash) });
     // Once the project as it opened is a version, a sound no version, the patch nor the library names is let go.
     void keeper
         ?.opened(project.firstSummary)
         .then(() => desk.collect(keeper.list().map((v) => v.patch + insidesText(v.own ?? '') + (v.song ?? ''))))
         .catch(() => undefined);
     // For a browser test: the page's audio and the engine's node, to listen to what it plays,
-    // and `saved`, to know that what the page shows is the engine's and on disk.
-    if (navigator.webdriver) (window as unknown as { __ojWebCore?: unknown }).__ojWebCore = { context, node, saved: () => savedForTest(ask, writer) };
+    // `saved`, to know that what the page shows is the engine's and on disk, and `from`, to open an example, one that nobody is offered too.
+    if (navigator.webdriver) (window as unknown as { __ojWebCore?: unknown }).__ojWebCore = { context, node, saved: () => savedForTest(ask, writer), from: (name: string) => useWebProject.getState().actions?.createFrom(name) };
     return {
         socket: portSocketFactory((port) => node.port.postMessage({ type: 'connect', port }, [port]), ended),
         word,
@@ -349,6 +352,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             unlisten();
             endEngine('the engine in this page was closed');
             setRenderSource(null);
+            setPageSound(null);
             decoder.close();
             pictures.close();
             inputs.end();
@@ -543,7 +547,7 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
         versions: rows(keeper ? keeper.list() : (versions ?? [])),
         actions: storage
             ? {
-                  create: async () => go((await storage.create(newName(await storage.list()))).id),
+                  create: async () => go((await projectFromExample(storage, await loadExample(folder(), FIRST_EXAMPLE, undefined, corePin()), newName(await storage.list()))).id),
                   open: go,
                   // A tab without the project's lock writes nothing, its name included: its meta may be stale.
                   rename: async (name) => {

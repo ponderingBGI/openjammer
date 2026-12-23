@@ -1,5 +1,5 @@
 /**
- * Export Patch Folder in a browser: which stored bytes a patch names, and the
+ * Save a Copy in a browser: which stored bytes a patch names, and the
  * folder written through the File System Access shape.
  */
 

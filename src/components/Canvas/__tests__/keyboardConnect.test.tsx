@@ -103,16 +103,16 @@ describe('keyboard connect', () => {
         expect(useHistoryStore.getState().cursor).toBeGreaterThan(0);
     });
 
-    it('refuses an incompatible socket without wiring anything', async () => {
-        const { aId, bId, aOut } = await twoCards();
-        const bOut = shown(bId).ports.find((p) => p.id === 'audio:out')!;
+    it('refuses a card that takes nothing of it, without wiring anything', async () => {
+        await openPatch(['node a audio.filter', 'node b keys.in', 'layout node a place x=0 y=0', 'layout node b place x=400 y=0']);
+        render(<><NodeCanvas /><LiveAnnouncer /></>);
 
-        act(() => { fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }); });
-        act(() => { fireEvent.keyDown(socket(bId, bOut.id), { key: 'Enter' }); });
+        act(() => { fireEvent.keyDown(socket('a', 'audio:out'), { key: 'Enter' }); });
+        act(() => { fireEvent.keyDown(socket('b', 'notes'), { key: 'Enter' }); });
         await settled();
 
         expect(useGraphStore.getState().connections.size).toBe(0);
-        expect(live()).toContain('Two outputs cannot connect');
+        expect(live()).toContain('has no input for');
         // Still armed — a refusal drops the target, never the cable in hand.
         expect(useCanvasStore.getState().isConnecting).toBe(true);
     });

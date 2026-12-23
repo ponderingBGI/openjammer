@@ -77,6 +77,9 @@ import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, 
 import { dbFromGain, gainFromDb, setTrackParamSource, trackParamsChanged } from '../song/automation';
 import { settledOps } from './settledOps';
 
+/** The nodes of the tracks that songs begun on this page put in with no step of undo (`underSong.ts`). */
+export const begunTracks = new Set<string>();
+
 /** The host kind that plays one track of the song. */
 export { TRACK_KIND };
 
@@ -215,7 +218,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
     let head = header && free(header) ? header : 'song';
     for (let n = 2; !free(head); n++) head = `song-${n}`;
     const body = [...doc.nodes];
-    doc.nodes = new Map([[head, node('song', [['name', quoteText(arr.name ?? '')], ['ppq', int(arr.ppq ?? PPQ)]])], ...body]);
+    doc.nodes = new Map([[head, node('song', [['name', quoteText(arr.name ?? '')], ['ppq', int(arr.ppq ?? PPQ)], ['key', arr.key ? quoteText(arr.key) : null]])], ...body]);
     return doc;
 }
 
@@ -400,6 +403,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         tracks: tracks.map(({ order: _order, ...track }) => track),
     };
     const all: Source[] = [...sources.values(), ...sounds.values()];
+    const key = head && text(head, 'key');
+    if (key) arr.key = key;
     if (all.length) arr.sources = Object.fromEntries(all.map((source) => [source.id, source]));
     if (locations.length) arr.locations = locations;
     return arr;
@@ -605,7 +610,7 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
  * `ref` names, whether something plays it yet or not, or for a patch's first
  * track the first the keys play. Null when there is none, or a track plays it.
  */
-function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyMap<string, Kind>): { from?: string; to: string; by: string } | null {
+export function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyMap<string, Kind>): { from?: string; to: string; by: string } | null {
     const named = ref === undefined ? undefined : patch.nodes.get(ref);
     /** What is heard of the notes `node` gets: itself, where it only hands them on what plays them. */
     const heard = (node: string) => playedBy(wiresOut(patch), node)[0] ?? node;
@@ -1220,6 +1225,7 @@ export function songBeingRead(): boolean {
  */
 export function attachCoreSong(session: CoreSession, passOver?: (line: string, undo: string[]) => void): () => void {
     const store = useArrangementStore;
+    begunTracks.clear();
     /** The song as the engine holds it once every op sent so far is taken. */
     let sent: CoreDoc = emptyDoc();
     /** Song ops sent here and not answered yet. */
@@ -1243,6 +1249,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     let madeHere = false;
     let meterSent: string | null = null;
     let loopSent: string | null = null;
+    /** Whether the loop switch was set as the transport was found. */
+    let loopRead = false;
     let queue: Promise<void> = Promise.resolve();
     /** The edits queued, answered and refused, for an export that waits for them. */
     const edits = new EditLog();
@@ -1471,6 +1479,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         for (const id of made.tracks) {
             asked.add(id);
             coming.add(id);
+            if (!before?.tracks.length) begunTracks.add(id);
         }
         // A change of a track's mix, or of a lane of its gain or pan, is heard through its strip.
         const mixed = before ? [...new Set([...mixChanged(before, arr), ...mixLanesChanged(before, arr)])].filter((id) => !made.tracks.includes(songId(id, names))) : [];
@@ -1643,6 +1652,14 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         });
     };
 
+    /** A song opened on a transport that goes round its loop shows the loop on. */
+    const readLoop = () => {
+        const arr = store.getState().arrangement;
+        if (loopRead || !loaded || !status || !arr) return;
+        loopRead = true;
+        if (status.loop && arr.locations?.some((location) => location.kind === 'loop')) store.setState({ loopEnabled: true, loopOn: true });
+    };
+
     const read = async () => {
         if (disposed || session.status !== 'live') return;
         const song = await session.loadSong();
@@ -1662,6 +1679,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         void session.request('record');
         // Where the transport is, now that there is a song to show it on.
         if (status) frame(status.position, status.state);
+        readLoop();
     };
 
     /** Takes being ended: a jump of the playhead before one has ended would begin another pass of it, so it waits. */
@@ -1950,6 +1968,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                 }
             }
             frame(next.position, next.state);
+            readLoop();
         }),
         store.subscribe((state, before) => {
             if (adopting || !loaded) return;

@@ -1,6 +1,6 @@
 /**
- * A patch dropped on the canvas: a `.oj` file, or the folder "Export Patch
- * Folder" writes. All of it lands beside what is there, wired as it was, each
+ * A patch dropped on the canvas: a `.oj` file, or the folder "Save a
+ * Copy" writes. All of it lands beside what is there, wired as it was, each
  * node under a name that is free, as one step of undo. From a folder come its
  * places, the sounds it names and its groups too, each group as a new one: a
  * group of that name here may be another. Its song stays behind, and the tracks

@@ -51,6 +51,9 @@ function isSeparator(item: MenuItemOrSeparator): item is MenuSeparatorConfig {
     return 'type' in item && item.type === 'separator';
 }
 
+/** How long an open submenu waits for a pointer that crosses other rows on its way there. */
+const ON_THE_WAY_MS = 250;
+
 /** The rows arrow navigation can land on — enabled, direct children only. */
 const ENABLED_ROW = '.oj-menu > .oj-menu-item:not([aria-disabled="true"])';
 
@@ -60,10 +63,20 @@ export function DropdownMenu({ label, items, disabled = false }: DropdownMenuPro
     const [focusedId, setFocusedId] = useState<string | null>(null);
     const menuRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
+    const leaving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    useEffect(() => () => clearTimeout(leaving.current), []);
+
+    /** Show the submenu of the row the pointer is on, or none: at once, unless another one is open and may be where it is going. */
+    const pointAt = (submenuId: string | null) => {
+        clearTimeout(leaving.current);
+        if (openSubmenuId === null || openSubmenuId === submenuId) setOpenSubmenuId(submenuId);
+        else leaving.current = setTimeout(() => setOpenSubmenuId(submenuId), ON_THE_WAY_MS);
+    };
 
     const actionableItems = items.filter((item): item is MenuItemConfig => !isSeparator(item));
 
     const close = useCallback((restoreFocus = false) => {
+        clearTimeout(leaving.current);
         setIsOpen(false);
         setOpenSubmenuId(null);
         setFocusedId(null);
@@ -158,7 +171,7 @@ export function DropdownMenu({ label, items, disabled = false }: DropdownMenuPro
                 onFocus={() => setFocusedId(item.id)}
                 onMouseEnter={() => {
                     setFocusedId(item.id);
-                    setOpenSubmenuId(hasSubmenu ? item.id : null);
+                    pointAt(hasSubmenu ? item.id : null);
                 }}
                 {...rowHandlers}
                 submenu={

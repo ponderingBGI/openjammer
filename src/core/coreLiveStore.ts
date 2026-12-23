@@ -131,7 +131,9 @@ export function attachCoreLive(session: CoreSession): () => void {
         }),
         session.on('recorded', (node, constant, seconds) => {
             const takes = useCoreLive.getState().takes;
-            useCoreLive.setState({ takes: { ...takes, [node]: [...(takes[node] ?? []), { constant, seconds }].slice(-TAKES_KEPT) } });
+            // One that was cut short is said to each page that comes, so to this one again when it comes back.
+            const others = (takes[node] ?? []).filter((take) => take.constant !== constant);
+            useCoreLive.setState({ takes: { ...takes, [node]: [...others, { constant, seconds }].slice(-TAKES_KEPT) } });
         }),
         session.on('muted', (muted) => {
             const audio = useCoreLive.getState().audio;

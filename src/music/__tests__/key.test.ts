@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest';
+import { findKey, inKey, invertChord, keyName, nextChord, readKey, stepInKey, stepsBetween, toKey, type Key } from '../key';
+
+const C: Key = { root: 0, mode: 'major' };
+const Am: Key = { root: 9, mode: 'minor' };
+const Cm: Key = { root: 0, mode: 'minor' };
+const played = (...pitches: number[]) => pitches.map((pitch) => ({ pitch, durTick: 480 }));
+
+describe('the key of a song', () => {
+    it('is found from what is heard longest', () => {
+        expect(findKey(played(60, 62, 64, 65, 67, 69, 71, 72, 67, 60))).toEqual(C);
+        expect(findKey(played(57, 60, 64, 57, 62, 65, 57, 64, 68, 71, 57))).toEqual(Am);
+        expect(findKey(played(48, 51, 55, 44, 48, 51, 46, 50, 53, 48))).toEqual(Cm);
+        expect(findKey(played(48, 60, 55, 67))).toBeNull();
+        expect(findKey([])).toBeNull();
+    });
+
+    it('goes to words and back', () => {
+        for (const key of [C, Am, { root: 3, mode: 'majorPentatonic' }, { root: 6, mode: 'harmonicMinor' }] as Key[]) expect(readKey(keyName(key))).toEqual(key);
+        for (const word of [undefined, '', 'C', 'H minor', 'C loud']) expect(readKey(word)).toBeNull();
+    });
+
+    it('says what is in it, and what is nearest', () => {
+        expect([60, 61, 62, 63].map((pitch) => inKey(pitch, C))).toEqual([true, false, true, false]);
+        expect([61, 63, 66, 0, 127].map((pitch) => toKey(pitch, C))).toEqual([60, 62, 65, 0, 127]);
+    });
+
+    it('is walked in steps, over octaves and under its own root, and never out of reach', () => {
+        expect([0, 1, 2, 7, -1, -7].map((steps) => stepInKey(60, steps, C))).toEqual([60, 62, 64, 72, 59, 48]);
+        expect(stepInKey(57, 2, Am)).toBe(60);
+        expect(stepInKey(8, -1, { root: 9, mode: 'major' })).toBe(6);
+        expect(stepInKey(126, 40, C)).toBe(127);
+        expect(stepInKey(2, -40, C)).toBe(0);
+        for (const [from, to] of [[60, 67], [67, 60], [59, 61], [48, 84]] as const) expect(stepInKey(from, stepsBetween(from, to, C), C)).toBe(toKey(to, C));
+    });
+});
+
+describe('a chord on a note', () => {
+    it('grows by thirds of the key, and is the one note again', () => {
+        const chords: number[][] = [[62]];
+        for (let i = 0; i < 4; i++) chords.push(nextChord(chords.at(-1)!, C)!);
+        expect(chords).toEqual([[62], [62, 65, 69], [62, 65, 69, 72], [62, 65, 69, 72, 76], [62]]);
+        expect(nextChord([57], Am)).toEqual([57, 60, 64]);
+    });
+
+    it('is built on a note beside the key too, and stays whole in a scale of five', () => {
+        expect(nextChord([61], C)).toEqual([61, 64, 67]);
+        expect(nextChord([57], { root: 9, mode: 'minorPentatonic' })).toEqual([57, 60, 64]);
+    });
+
+    it('leaves a chord alone that is none of these', () => {
+        expect(nextChord([60, 65, 67], C)).toBeNull();
+        expect(nextChord([60, 64], C)).toBeNull();
+        expect(nextChord([], C)).toBeNull();
+    });
+
+    it('turns over, its lowest note on top each time, and comes back to where it began', () => {
+        let chord = [60, 64, 67];
+        const seen = [chord];
+        for (let i = 0; i < 3; i++) {
+            const to = invertChord(chord, C);
+            chord = chord.map((pitch) => to.get(pitch)!).sort((a, b) => a - b);
+            seen.push(chord);
+        }
+        expect(seen).toEqual([[60, 64, 67], [64, 67, 72], [67, 72, 76], [60, 64, 67]]);
+        expect(invertChord([60], C).size).toBe(0);
+    });
+});

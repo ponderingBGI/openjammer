@@ -186,7 +186,7 @@ function portOfNode(model: CoreModel, ref: string, side: 'in' | 'out'): KindPort
  * lead first; one left leading nowhere is taken away, with its own uses, and
  * after a rename put back leading to the new name, its uses taken back too.
  */
-function portUses(
+export function portUses(
     root: CoreModel,
     insides: ReadonlyMap<string, CoreInside>,
     kind: string,

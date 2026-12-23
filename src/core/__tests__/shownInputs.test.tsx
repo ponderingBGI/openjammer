@@ -147,7 +147,7 @@ describe('the inputs a Picture card shows while a wire is dragged', () => {
         try {
             const { container } = card(['node gen picture.codex', 'node box group.pics'], 'gen');
             const nodes = new Map(useGraphStore.getState().nodes);
-            nodes.set('box/__in', { id: 'box/__in', type: 'input-panel', category: 'routing', position: { x: 0, y: 0 }, data: { portLabels: { photo: 'photo', rate: 'rate' } }, ports: [], parentId: 'box', childIds: [], specialNodes: [] });
+            nodes.set('box/__in', { id: 'box/__in', type: 'input-panel', category: 'routing', position: { x: 0, y: 0 }, data: { portLabels: { photo: 'photo', rate: 'rate' } }, ports: ['photo', 'rate'].map((id) => ({ id, name: id, type: 'control' as const, direction: 'output' as const })), parentId: 'box', childIds: [], specialNodes: [] });
             act(() => useGraphStore.setState({ nodes }));
             act(() => useCanvasStore.getState().startConnecting('box/__in', 'photo'));
             expect(inputs(container)).toEqual([]);
@@ -161,13 +161,13 @@ describe('the inputs a Picture card shows while a wire is dragged', () => {
         }
     });
 
-    it('a Photo does not open its file socket for a picture wire either: it takes bytes', () => {
+    it('a Photo opens its file socket only for a wire that brings one', () => {
         const photoInputs = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.oj-port[data-node-id="photo"][data-port-id="file"]')];
-        const { container } = card(['node photo picture.file', 'node other picture.file', 'node lfo ctl.lfo'], 'photo');
+        const { container } = card(['node photo picture.file', 'node other picture.file', 'node rec audio.recorder'], 'photo');
         act(() => useCanvasStore.getState().startConnecting('other', 'picture'));
         expect(photoInputs(container)).toHaveLength(0);
         act(() => useCanvasStore.getState().stopConnecting());
-        act(() => useCanvasStore.getState().startConnecting('lfo', 'value'));
+        act(() => useCanvasStore.getState().startConnecting('rec', 'take'));
         expect(photoInputs(container)).toHaveLength(1);
         act(() => useCanvasStore.getState().stopConnecting());
     });

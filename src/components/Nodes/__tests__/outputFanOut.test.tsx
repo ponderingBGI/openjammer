@@ -14,8 +14,8 @@
  * The compensating half is here too, and it is the one the gate review caught
  * missing (1C-02): with the output grab now fanning out, the documented way to
  * MOVE a cable is to grab it at its input end and drop it on another input. That
- * gesture did nothing at all — `addConnection(input, input)` is refused by
- * `canConnect` — so the most natural DAW gesture in the app failed silently.
+ * gesture did nothing at all — `addConnection(input, input)` was refused —
+ * so the most natural DAW gesture in the app failed silently.
  *
  * These tests drive the real `NodeWrapper` port handlers on a served patch
  * (`corePatch.ts`): the engine answers after the hand has let go, so what is
@@ -140,7 +140,7 @@ describe('U5 — outputs fan out', () => {
     });
 
     /* 1C-05 — the pointer and the keyboard get the same answer (`keyboardConnect.test.tsx`). */
-    it('refuses a card wired to itself and two outputs, and asks the engine for neither', async () => {
+    it('refuses a card wired to itself, and on an output takes the input of that card that fits', async () => {
         const { engine } = await rig();
         const heard = engine.heard.length;
         grabOutput();
@@ -149,10 +149,10 @@ describe('U5 — outputs fan out', () => {
 
         grabOutput();
         render(<NodeWrapper node={shown('mix')} />);
-        letGo('mix:audio');
-        expect(spoken).toContain('Two outputs cannot connect. Reach for an input.');
-        await settled();
-        expect(cables()).toEqual([]);
         expect(engine.heard.slice(heard).filter(({ line }) => /wire/.test(line))).toEqual([]);
+        // The first one let go of nothing here: no canvas is there to end it.
+        letGo('mix:audio');
+        await settled();
+        expect(cables()).toEqual(['fx.audio:out > mix.a']);
     });
 });

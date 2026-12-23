@@ -129,8 +129,8 @@ interface CoreBootOptions {
     /** Click the page once, so its sound may start. Default `true`. */
     touch?: boolean;
     /**
-     * Which project the journey plays in. `empty` (the default) makes a new,
-     * empty project first (File ▸ New Project), so the canvas holds only what
+     * Which project the journey plays in. `empty` (the default) makes a new
+     * project first (File ▸ New Project) and empties it, so the canvas holds only what
      * the journey puts there, as the old engine's empty canvas did; `example`
      * stays on the patch the app starts with, whose keyboard plays.
      */
@@ -392,7 +392,7 @@ export async function loadCoreFixture(
     if (options.bound !== false) await waitForSongBound(page, options.within ?? 30_000);
 }
 
-/** A new, empty project (File ▸ New Project), which the page opens as it opens any project. */
+/** A new project (File ▸ New Project), which the page opens as it opens any project, with what it begins with taken out. */
 export async function openEmptyCoreProject(page: Page): Promise<void> {
     const before = await page.evaluate(() => performance.timeOrigin);
     await page.locator('.oj-topbar').getByText('File', { exact: true }).click();
@@ -400,15 +400,13 @@ export async function openEmptyCoreProject(page: Page): Promise<void> {
     // Opening a project is a reload of the page (docs/browser-core.md).
     await expect.poll(() => page.evaluate(() => performance.timeOrigin).catch(() => before), { timeout: 30_000 }).not.toBe(before);
     await pageCoreReady(page);
-    await expect
-        .poll(() => page.evaluate(() => (window as unknown as { __ojCore: { session: PageSession } }).__ojCore.session.patch.nodes.size).catch(() => -1))
-        .toBe(0);
+    await emptyThePatch(page);
 }
 
 /**
- * In a browser that keeps no files there are no projects to make: the
- * example's nodes are taken out instead, through the engine's session, so the
- * canvas is as empty as a new project's.
+ * Take out the keys, the synth and the speaker a project begins with, through
+ * the engine's session, so the canvas is empty. In a browser that keeps no
+ * files, where no project can be made, this is all that is done.
  */
 async function emptyThePatch(page: Page): Promise<void> {
     await page.evaluate(async () => {

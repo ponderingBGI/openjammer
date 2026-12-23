@@ -1,0 +1,9 @@
+node keys place x=0 y=0 key=2
+node piano place x=360 y=0
+node warm place x=700 y=0
+node room place x=1020 y=0
+node breath place x=120 y=280
+node sweep place x=420 y=280
+node bass place x=1020 y=400
+node kit place x=700 y=318
+node out place x=1370 y=190

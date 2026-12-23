@@ -8,7 +8,8 @@
 
 import type { Connection } from '../engine/types';
 import type { CoreGraphBinding } from './coreGraph';
-import { parseLeadConnection, splitStoreId } from './coreGroups';
+import { parseLeadConnection, scopeOf, splitStoreId } from './coreGroups';
+import type { CoreModel } from './projection';
 import { corePortName } from './nodeKeys';
 import { bundleLines, moveRopeLines } from './cables';
 
@@ -43,23 +44,33 @@ export function movable(wires: readonly string[]): boolean {
     return wires.length > 0 && wires.every((id) => !parseLeadConnection(id) && !splitStoreId(id).local.startsWith(':'));
 }
 
+/** The lines a bundle dropped on a node (a store id) comes to, or null when the node is at another level, is the source or is no place for a cable. */
+function dropLines(bundle: BundleInHand, target: string, start?: string): ((model: CoreModel) => string[] | null) | null {
+    const from = splitStoreId(bundle.source);
+    const to = splitStoreId(target);
+    if (from.holder !== to.holder || from.local === to.local || to.local.startsWith(':')) return null;
+    const prefix = from.holder === null ? '' : `${from.holder}/`;
+    const inputs = bundle.wires.map((id) => id.slice(prefix.length));
+    if (bundle.wires.length && !movable(bundle.wires)) return null;
+    return (model) => (inputs.length ? moveRopeLines(model, inputs, to.local, start, bundle.from) : bundleLines(model, from.local, bundle.outputs, to.local, { start }));
+}
+
+/** The inputs of a node a bundle would go into if it were dropped there now. */
+export function bundleAims({ session, model }: CoreGraphBinding, bundle: BundleInHand, target: string, start?: string): string[] {
+    const level = scopeOf(model(), session.insides, splitStoreId(target).holder);
+    const node = `${splitStoreId(target).local}.`;
+    const lines = level && dropLines(bundle, target, start)?.(level.model);
+    return (lines ?? []).flatMap((line) => line.match(/^wire \S+ -> (\S+)$/)?.[1] ?? []).filter((input) => input.startsWith(node)).map((input) => input.slice(node.length));
+}
+
 /**
  * Drop a bundle on a node (a store id), from the input `start` if it was
  * dropped on one. Resolves to whether anything was wired; nothing is asked
- * when the node is at another level, is the source, or has nothing that
- * matches.
+ * when nothing of it goes in there.
  */
 export async function dropBundle(binding: CoreGraphBinding, bundle: BundleInHand, target: string, start?: string): Promise<boolean> {
-    const from = splitStoreId(bundle.source);
-    const to = splitStoreId(target);
-    if (from.holder !== to.holder || from.local === to.local || to.local.startsWith(':')) return false;
-    const prefix = from.holder === null ? '' : `${from.holder}/`;
-    const inputs = bundle.wires.map((id) => id.slice(prefix.length));
-    if (bundle.wires.length && !movable(bundle.wires)) return false;
-    const result = await binding.applyEdit(
-        (model) => (inputs.length ? moveRopeLines(model, inputs, to.local, start, bundle.from) : bundleLines(model, from.local, bundle.outputs, to.local, { start })),
-        inputs.length ? 'Move cable' : 'Connect',
-        { holder: from.holder, together: true },
-    );
+    const build = dropLines(bundle, target, start);
+    if (!build) return false;
+    const result = await binding.applyEdit(build, bundle.wires.length ? 'Move cable' : 'Connect', { holder: splitStoreId(bundle.source).holder, together: true });
     return result.ok && result.lines.length > 0;
 }

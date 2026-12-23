@@ -118,7 +118,7 @@ export function MathNode({
                 {isAdd ? 'In 1 + In 2' : 'In 1 − In 2'}
             </p>
             <NodeFeedback
-                active={isRefusing}
+                active={isRefusing === 'other'}
                 message="This node has nothing inside — it cannot be entered."
             />
         </NodeShell>

@@ -68,6 +68,14 @@ export const HINTS = {
     laneDisarm: { hint: 'No longer record into it' },
     laneAutomation: { hint: 'Automation', explain: 'A line below the track, for its level or another dial to follow through the song.' },
     notesOnGrid: { hint: 'Onto the grid' },
+    notesChord: { hint: 'A chord on it', explain: 'Again for a seventh, a ninth, and the one note. Shift turns it over.' },
+    notesChop: { hint: 'Chop along the grid' },
+    notesJoin: { hint: 'Join', explain: 'The same note again and again becomes one. A tune is held from note to note.' },
+    notesStretch: { hint: 'Slower or faster' },
+    notesStrum: { hint: 'Strum', explain: 'Right begins with the lowest note, left with the highest.' },
+    songKey: { hint: 'The song’s key', explain: 'Found from its notes until you set it.' },
+    stayInKey: { hint: 'Only notes of the key' },
+    findKey: { hint: 'Find it from the notes' },
 
     // ── Nodes and library ───────────────────────────────────────────────────
     bundleHandle: { hint: 'Wire them all', explain: 'Drag onto a node: each goes to the input of its name, or to the next free one that takes it.' },
@@ -91,7 +99,7 @@ export const HINTS = {
     cropWired: { hint: 'Wired', explain: 'A wire sets this edge. Unwire it to drag it.' },
     samplerEmpty: { hint: 'Choose or drop', explain: 'Choose a file, or drop a file, a take or a library sample here.' },
     samplerMissing: { hint: 'Not on this computer', explain: 'Its bytes are not here: drop the file or choose it.' },
-    samplerNoSamples: { hint: 'No samples yet', explain: 'Add samples in View > Library, or drop a file on the sampler.' },
+    samplerNoSamples: { hint: 'No samples yet', explain: 'Add sounds in View > Library, or drop a file on the sampler.' },
     inputOpen: { hint: 'Listen' },
     inputRoute: { hint: 'Engine input', explain: 'The one input the engine hears, for the whole patch.' },
     inputLive: { hint: 'Hear what you sing while you sing it', explain: 'For headphones: a microphone that hears its own speakers howls.' },
@@ -113,7 +121,9 @@ export const HINTS = {
     loopDrop: { hint: 'Take this layer away' },
     loopClear: { hint: 'Clear' },
     recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
-    libraryShared: { hint: 'Shared', explain: 'Its audio is in the shared folder of every project.' },
+    librarySound: { hint: 'Hear it', explain: 'Press it, or walk with the arrows. Enter or a drag puts it to use; double-click its name to change it, and #word there tags it.' },
+    libraryMissing: { hint: 'Not on this computer', explain: 'Press it to find the file.' },
+    libraryEmpty: { hint: 'Drop sounds', explain: 'Drop sound files or a folder here, or press +.' },
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────
     setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },

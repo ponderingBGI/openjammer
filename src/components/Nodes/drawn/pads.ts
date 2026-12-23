@@ -33,11 +33,10 @@ export function padAt(pads: readonly Pad[], x: number, y: number): { pad: number
     return { pad, velocity: Number((1 - 0.4 * out ** 2).toFixed(3)) };
 }
 
-/** A wave as one closed shape about the middle of its pad: as loud as it can be drawn, so a soft sound has a shape too. */
-export function wavePath(peaks: readonly number[], { x, y, width, height }: Pad): string {
+/** A wave as one closed shape about the middle of its pad: as loud as it can be drawn, so a soft sound has a shape too. `inset` and `air` are kept free at its sides and above it. */
+export function wavePath(peaks: readonly number[], { x, y, width, height }: Pad, inset = 9, air = 14): string {
     if (!peaks.length) return '';
-    const inset = 9;
-    const tall = height / 2 - 14;
+    const tall = height / 2 - air;
     const most = Math.max(...peaks, 0.001);
     const step = (width - 2 * inset) / Math.max(1, peaks.length - 1);
     const points = peaks.map((peak, i) => [x + inset + i * step, Math.max(0.6, (peak / most) * tall)] as const);

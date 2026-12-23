@@ -305,6 +305,10 @@ its result.
 
 ## Arrangement editing contracts
 
+The song that the first Play begins is no step of undo. `Ctrl+Z` after it takes back the player's own
+last step, a card added before Play for one: the step is moved on the patch as it was without the
+song's track, and the track is put round what is left (`src/core/underSong.ts`). The song plays on.
+
 Every committed edit is a serializable `Verb` from `src/song/verbs.ts`. `applyVerb` returns
 an exact inverse and `applyVerbs` makes a batch one undo step. Pointer previews may be
 transient, but drop/commit always enters this command log. The same laws are pinned by the
@@ -540,11 +544,37 @@ scale, the same height, the clip chosen. All of it can be turned round at any mo
   is kept](#what-you-play-is-kept)).
 
 The hand on the notes: a drag takes a note, by its ends it gets longer or shorter, `Alt` leaves
-the note and takes a copy, `Ctrl` is free of the grid, `Shift` adds to what is chosen. Empty ground
-is a frame that chooses. A double click puts a note where there is none and takes it away where
-there is one, and before that a faint one shows where it would go. The wheel goes up and down the
+the note and takes a copy, `Ctrl` is free of the grid, `Shift` adds to what is chosen. **A press on
+empty ground puts a note there**, as long and as loud as the note that was touched last, and never
+over the next one on its key; before that a faint one shows where it would go. **Held a moment, it
+stays in the hand**: it is heard and goes up and down with it until it fits, and sideways it gets
+longer or shorter. A quick pull over empty
+ground is a frame that chooses, and with several notes chosen a press only lets go of them. A double
+click on a note takes it away. `Ctrl` and a pull, or the pencil (`B`), draws a note as long as the
+hand goes; on a kit it paints hits along the grid, and with `Shift` it paints notes one behind the
+other on a key. The wheel goes up and down the
 keys, `Shift` along the song, `Ctrl` zooms time, `Ctrl`+`Shift` the rows, and `Alt` plays what is
 chosen harder or softer.
+
+**The song has a key.** It is found from how long each pitch is heard (`src/music/key.ts`), and it
+stays while notes are put in until another is clearly likelier. Its name stands beside the clip's
+cross, the rows that are not in it are shaded and its root has a line. A press on the name opens one
+octave of keys and the scales to set it, which the song keeps (`key` on its `song` node); Find goes
+back to what the notes say. Stay in key holds the hand: a note goes up and down by the key's steps,
+all that is chosen with it by as many, and a new one lands on the nearest of them.
+
+**`C` makes a chord on every chosen note**: the key's triad, again for the seventh, the ninth, and
+the one note. `Shift+C` puts its lowest note on top, and once round it is where it was. A chord of
+another build is left alone.
+
+**Several notes are taken as one.** A frame stands round them (`HandFrame.tsx`). The grip at its end
+draws them apart or together in time, on the grid; the leaning one at its lower corner strums the
+chords in it, to the right from the lowest note, to the left from the highest, and they still end
+together. `U` chops notes along the grid, and `J` joins them: what is struck again and again becomes
+one note, and a tune is held from note to note. Chord, chop and join are in the ring too.
+
+**The other tracks show through**, faint and in their own colours, behind the notes (`GhostNotes.tsx`),
+but for drums, whose rows are no pitches. `Alt+V` sends them away.
 
 **A key sounds once at a time.** A note put on a key that another note holds takes its place,
 whether it was drawn, moved, copied, made longer, transposed or put on the grid: what was there

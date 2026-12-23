@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { intoPads, nodesOfSounds, noteIn, type KeptSound } from '../dropSounds';
+import { intoPads, nodesOfSounds, noteIn, soundInput, type KeptSound } from '../dropSounds';
 import { freePad, padsOf, zonesOf } from '../coreSampler';
 
 const sound = (name: string, seconds = 0.4, root: number | null = null): KeptSound => ({ name, constant: `blob:${name.replaceAll(' ', '-')}`, seconds, root });
@@ -7,6 +7,13 @@ const sound = (name: string, seconds = 0.4, root: number | null = null): KeptSou
 const read = (sounds: readonly KeptSound[]) => nodesOfSounds(sounds).map(({ kind, set, byHand = false }) => ({ kind, byHand, in: Object.fromEntries(set.split(' ').map((one) => one.split('='))) as Record<string, string> }));
 const zones = (ports: Record<string, string>) => Array.from({ length: 8 }, (_, i) => ports[`zone${i + 1}`]).filter(Boolean);
 const roots = (ports: Record<string, string>) => zones(ports).map((_, i) => Number(ports[`root${i + 1}`]));
+
+it('a sound let go on a card goes into a sample or a sampler, and on pads it is one more of them', () => {
+    expect(soundInput('audio.sample', new Map())).toBe('sample');
+    expect(soundInput('audio.sampler', new Map([['zone1', 'blob:a']]))).toBe('zone1');
+    expect(soundInput('audio.sampler', new Map([['zone1', 'blob:a'], ['root1', '60'], ['pedal', '1']]))).toBeUndefined();
+    expect(soundInput('audio.drums', new Map())).toBeUndefined();
+});
 
 it('reads the note a name says, middle C as C4', () => {
     expect(noteIn('Piano C4.wav')).toMatchObject({ note: 60, rest: 'Piano ' });
