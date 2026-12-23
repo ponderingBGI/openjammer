@@ -41,7 +41,7 @@ const EMPTY_OUT = 'empty-out';
 const MOST_DEPTH = 8;
 
 /** The kinds the group command makes: `group.1`, `group.2`, ... */
-const GROUP_PREFIX = 'group.';
+export const GROUP_PREFIX = 'group.';
 
 /** Whether a kind is drawn as a container: a kind made of a patch that a group made. */
 export function isGroupKind(kind: Kind | undefined): boolean {

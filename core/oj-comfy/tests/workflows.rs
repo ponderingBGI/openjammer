@@ -272,6 +272,23 @@ fn what_the_server_lacks_and_what_costs_is_said() {
 }
 
 #[test]
+fn a_node_the_server_lacks_hides_nothing_before_or_behind_it() {
+    // On the way to what is saved.
+    let mut workflow = plain();
+    workflow["nodes"][4]["type"] = json!("Unknown");
+    let face = face_of(&workflow);
+    assert_eq!(ports(&face), ["prompt", "negative", "image", "steps"]);
+    assert_eq!(face.outs[0].node, "6");
+    // It saves itself: what goes into it is what comes out.
+    let mut workflow = plain();
+    workflow["nodes"][5]["type"] = json!("VideoCombine");
+    let face = face_of(&workflow);
+    assert_eq!(face.outs[0].port, "video");
+    assert_eq!(ports(&face)[0], "prompt");
+    assert!(face.missing.contains("VideoCombine"));
+}
+
+#[test]
 fn the_manifest_is_one_the_core_reads() {
     let mut workflow = plain();
     workflow["nodes"][2]["widgets_values"] = json!(["a \"quoted\"\r\nfox \\ hen"]);

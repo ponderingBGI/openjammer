@@ -13,7 +13,7 @@ const BYTES = 'core/examples/soundfont.oj.blobs';
 const piano = readFileSync(`${BYTES}/${readdirSync(BYTES)[0]}`).toString('base64');
 
 /** The page's own connection to its engine (`coreGraph.ts`). */
-type Core = { session: { status: string; patch: { nodes: { size: number } }; request(line: string): Promise<unknown> } };
+type Core = { session: { status: string; patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> }; layout: { nodes: Map<string, { sets: Map<string, string> }> }; request(line: string): Promise<unknown>; edit(lines: string[]): Promise<unknown> } };
 declare global {
     interface Window { __ojCore?: Core }
 }
@@ -24,13 +24,13 @@ const nodes = (page: Page) => page.evaluate(() => window.__ojCore!.session.patch
 /** Ask the engine something, as a terminal or an agent would. */
 const tell = (page: Page, line: string) => page.evaluate(async (said) => { await window.__ojCore!.session.request(said); }, line);
 
-async function drop(page: Page, name: string, at: { x: number; y: number }) {
+async function drop(page: Page, name: string, at: { x: number; y: number }, bytes = piano) {
     await page.evaluate(({ name, bytes, at }) => {
         const dataTransfer = new DataTransfer();
         dataTransfer.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], name));
         const canvas = document.querySelector('.node-canvas')!;
         for (const type of ['dragover', 'drop']) canvas.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: at.x, clientY: at.y }));
-    }, { name, bytes: piano, at });
+    }, { name, bytes, at });
 }
 
 test('a dropped file asks for its add-on once, and never again after Always', async ({ page }) => {
@@ -51,6 +51,24 @@ test('a dropped file asks for its add-on once, and never again after Always', as
     await drop(page, 'piano.sf2', { x: 760, y: 200 });
     await expect.poll(() => nodes(page)).toBe(before + 2);
     await expect(ask).toHaveCount(0);
+});
+
+test('a dropped patch asks once for all it needs and lands wired, and one undo takes it back', async ({ page }) => {
+    await activateCore(page);
+    const ask = page.locator('.addon-ask');
+    const before = await nodes(page);
+    await drop(page, 'wobble.oj', { x: 300, y: 120 }, readFileSync('core/examples/wobble.oj').toString('base64'));
+    await ask.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(ask).toHaveCount(0);
+    await expect.poll(() => nodes(page)).toBe(before + 5);
+    const cutoff = () => page.evaluate(() => {
+        const { nodes, wires } = window.__ojCore!.session.patch;
+        const kindOf = (ref?: string) => nodes.get(ref?.split('.')[0] ?? '')?.kind;
+        return [...wires].filter(([to]) => kindOf(to) === 'audio.lowpass').map(([to, from]) => `${kindOf(from)} -> ${to.split('.')[1]}`).sort();
+    });
+    await expect.poll(cutoff).toEqual(['audio.saw -> audio', 'ctl.scale -> cutoff']);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => nodes(page)).toBe(before);
 });
 
 test('a file nothing opens says so and makes nothing', async ({ page }) => {
@@ -74,4 +92,46 @@ test('the timeline taken out leaves with its key, also after a reload, and comes
     await expect(edge).toHaveCount(0);
     await tell(page, 'addon add timeline');
     await expect(edge).toHaveCount(1);
+});
+
+test('a right-click finds a node by its name and brings its add-on, and on a chosen cable it goes in between', async ({ page }) => {
+    await activateCore(page);
+    const wiring = () => page.evaluate(() => {
+        const { nodes, wires } = window.__ojCore!.session.patch;
+        const reverb = [...nodes].find(([, node]) => node.kind === 'audio.reverb')?.[0];
+        return { reverb, fed: [...wires.keys()].some((to) => to.startsWith(`${reverb}.`)), feeds: [...wires.values()].some((from) => from.startsWith(`${reverb}.`)) };
+    });
+    const before = await nodes(page);
+    const canvas = page.locator('.node-canvas');
+    const words = page.locator('.ask-field__words textarea');
+
+    await canvas.click({ button: 'right', position: { x: 120, y: 120 } });
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await words.fill('reverb');
+    await words.press('Enter');
+    await expect.poll(wiring).toEqual({ reverb: expect.any(String), fed: false, feeds: false });
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => nodes(page)).toBe(before);
+
+    await page.evaluate(async () => { await window.__ojCore!.session.edit(['node hum audio.sine', 'node end audio.out', 'wire hum.audio -> end.audio']); });
+    const cable = page.locator('.oj-cable-group:has(.oj-cable--audio) .oj-cable__hit').last();
+    await expect(cable).toBeAttached();
+    await cable.dispatchEvent('click');
+    await page.keyboard.press('Control+k');
+    await words.fill('reverb');
+    await words.press('Enter');
+    await expect.poll(wiring).toEqual({ reverb: expect.any(String), fed: true, feeds: true });
+
+    // The cards it joins made room, and undo puts them back.
+    const card = async (id: string) => (await page.locator(`[data-canvas-node-root="${id}"] .oj-node`).first().boundingBox())!;
+    const reverb = (await wiring()).reverb!;
+    await expect.poll(async () => {
+        const [from, on, to] = [await card('hum'), await card(reverb), await card('end')];
+        return from.x + from.width < on.x && on.x + on.width < to.x;
+    }).toBe(true);
+    const places = () => page.evaluate(() => ['hum', 'end'].map((id) => [...window.__ojCore!.session.layout.nodes.get(id)?.sets ?? []].filter(([key]) => key === 'x' || key === 'y')));
+    const roomy = await places();
+    await page.keyboard.press('Control+z');
+    await expect.poll(wiring).toEqual({ reverb: undefined, fed: false, feeds: false });
+    expect(await places()).not.toEqual(roomy);
 });
