@@ -128,6 +128,16 @@ const LOCK: &str = "rust.lock";
 /// Said when another copy of the app holds [`LOCK`].
 const ELSEWHERE: &str = "Rust is being installed or removed in another window of the app";
 
+/// The taken [`LOCK`]. Dropping it says so to the system instead of only closing the file: a program the app starts at that moment (the engine) has a copy
+/// of every open file until it runs, and would keep the lock that long.
+struct Held(std::fs::File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// The host Rust is installed for here, which is also the installer's.
 /// Windows takes the GNU host, so no Visual Studio is needed (a wasm build
 /// links with `rust-lld`, which the toolchain carries).
@@ -415,8 +425,8 @@ impl Rust {
 
     /// Take the lock every copy of the app takes before it changes the
     /// folders ([`LOCK`]), without waiting: `None` while another holds it.
-    /// It is let go when the file is dropped, or the copy ends.
-    fn hold(&self) -> Result<Option<std::fs::File>, String> {
+    /// It is let go when the [`Held`] is dropped, or the copy ends.
+    fn hold(&self) -> Result<Option<Held>, String> {
         let at = self.data.join(LOCK);
         let said = |e: std::io::Error| format!("cannot use {}: {e}", at.display());
         std::fs::create_dir_all(&self.data).map_err(said)?;
@@ -427,14 +437,14 @@ impl Rust {
             .open(&at)
             .map_err(said)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(Held(file))),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(std::fs::TryLockError::Error(e)) => Err(said(e)),
         }
     }
 
     /// [`Rust::hold`], with another copy holding it an error.
-    fn hold_or_say(&self) -> Result<std::fs::File, String> {
+    fn hold_or_say(&self) -> Result<Held, String> {
         self.hold()?.ok_or_else(|| ELSEWHERE.to_string())
     }
 
@@ -1658,6 +1668,19 @@ echo "info: installing component 'rustc'" >&2
         assert!(at.rust.declined());
         std::fs::remove_dir_all(&at.dir).unwrap();
         std::fs::remove_dir_all(&log_dir).unwrap();
+    }
+
+    #[test]
+    fn a_lock_let_go_is_free_though_a_starting_program_has_a_copy_of_the_file() {
+        let at = place("rust-lock-copy", true, routes(Vec::new(), None));
+        let held = at.rust.hold().unwrap().unwrap();
+        // What a process has between its start and its program.
+        let copy = held.0.try_clone().unwrap();
+        assert!(at.rust.hold().unwrap().is_none());
+        drop(held);
+        assert!(at.rust.hold().unwrap().is_some());
+        drop(copy);
+        std::fs::remove_dir_all(&at.dir).unwrap();
     }
 
     #[test]
