@@ -415,7 +415,7 @@ export function installCoreKeys(
         pressKey(node, key, velocity(), played.row);
     };
     const up = (event: KeyboardEvent) => {
-        if (event.code === 'Space' && useCoreKeys.getState().pedal) {
+        if (event.code === 'Space' && pedalHeldBy.has('keys')) {
             event.preventDefault();
             event.stopImmediatePropagation();
             releasePedal('keys');
