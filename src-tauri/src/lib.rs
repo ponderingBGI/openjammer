@@ -184,6 +184,7 @@ pub fn run() {
             core_engine::core_audio_remember,
             core_engine::core_allow_worker,
             core_engine::core_allow_written,
+            core_engine::core_install_plugins,
             core_engine::core_write_kind,
             core_engine::core_read_kind,
             core_engine::core_rust_state,

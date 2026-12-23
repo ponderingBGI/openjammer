@@ -60,10 +60,19 @@ export function stepBackFor(made: CardBox): void {
 /** How long a card that was just made may take to be drawn, in frames. */
 const DRAWN_WITHIN = 60;
 
-/** The same for a card that came by itself, once it is drawn. */
-export function stepBackForCard(id: string, frames = 0): void {
-    const size = cardsOnScreen().get(id);
-    const at = useGraphStore.getState().nodes.get(id)?.position;
-    if (size && at) stepBackFor({ ...at, ...size });
-    else if (frames < DRAWN_WITHIN) requestAnimationFrame(() => stepBackForCard(id, frames + 1));
+/** The same for cards that just came, or moved for one that did, once they are drawn. */
+export function stepBackForCards(ids: readonly string[], frames = 0): void {
+    const drawn = cardsOnScreen();
+    const boxes = ids.flatMap((id) => {
+        const size = drawn.get(id);
+        const at = useGraphStore.getState().nodes.get(id)?.position;
+        return size && at ? { ...at, ...size } : [];
+    });
+    if (boxes.length < ids.length && frames < DRAWN_WITHIN) {
+        requestAnimationFrame(() => stepBackForCards(ids, frames + 1));
+        return;
+    }
+    if (!boxes.length) return;
+    const [x, y] = [Math.min(...boxes.map((box) => box.x)), Math.min(...boxes.map((box) => box.y))];
+    stepBackFor({ x, y, width: Math.max(...boxes.map((box) => box.x + box.width)) - x, height: Math.max(...boxes.map((box) => box.y + box.height)) - y });
 }

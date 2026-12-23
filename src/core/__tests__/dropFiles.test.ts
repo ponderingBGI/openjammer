@@ -2,10 +2,12 @@
  * Files dropped on the canvas (`dropFiles.ts`), on a fake engine: a file whose
  * add-on is on becomes its node at once; one whose add-on is not waits where it
  * was let go until the person says yes, or always; one nothing opens, one a
- * page cannot open and one refused say so on the spot and make nothing.
+ * page cannot open and one refused say so on the spot and make nothing. A plugin
+ * is installed by the desktop app, here one that answers as told.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { strToU8, zipSync } from 'fflate';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const web = vi.hoisted(() => ({ on: false }));
 vi.mock('../coreSwitch', async (original) => ({ ...(await original<typeof import('../coreSwitch')>()), inWebCore: () => web.on }));
@@ -13,6 +15,7 @@ vi.mock('../coreSwitch', async (original) => ({ ...(await original<typeof import
 const toasts = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock('sonner', () => ({ toast: toasts }));
 
+import { useGraphStore } from '../../store/graphStore';
 import { useCorePlugins } from '../corePlugins';
 import { useCoreRuntime } from '../coreRuntime';
 import type { CoreGraphBinding } from '../coreGraph';
@@ -20,6 +23,7 @@ import type { CoreAnswer } from '../CoreSession';
 import type { CoreModel } from '../projection';
 import { applyOp, docFromLines, parseOp, type Addon, type Kind } from '../protocol';
 import { acceptAsk, dismissAsk, dropFiles, useAddonAsks } from '../dropFiles';
+import { packed, pluginsIn } from '../dropPlugin';
 import { writeWav } from '../coreSamples';
 import shipped from './fixtures/kinds.json';
 
@@ -36,7 +40,7 @@ function engine(answer: (line: string) => CoreAnswer = () => ok) {
         addon('samples', true, '.wav', 'audio.sample.sample'),
         addon('pictures', false, '.png', 'picture.file.file'),
         addon('soundfonts', false, '.sf2', 'audio.soundfont.font'),
-        addon('clap', false, '.clap', 'plugin.', { kinds: [], plugins: ['clap'] }),
+        addon('clap', false, '.clap', 'plugin', { kinds: [], plugins: ['clap'] }),
         addon('synths', false, '.none', 'audio.saw.none'),
         addon('effects', false, '.none', 'audio.lowpass.none'),
         addon('comfyui', false, '.json', 'workflow', { desktop: true, opens: [{ ending: '.json', into: 'workflow', like: 'comfyui-workflow' }, { ending: '.png', into: 'workflow', like: 'comfyui-picture' }] }),
@@ -264,8 +268,16 @@ describe('a patch', () => {
 
     it('with a node nothing here has says which, and makes nothing', async () => {
         const { edits } = engine();
-        await dropFiles([file('odd.oj', 'node a my.thing\nnode g group.4\n')], AT, null);
-        expect(asks()).toMatchObject([{ state: 'failed', why: 'it needs my.thing, group.4' }]);
+        await dropFiles([file('odd.oj', 'node a my.thing\nnode b your.thing\n')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'failed', why: 'it needs my.thing, your.thing' }]);
+        expect(edits).toEqual([]);
+    });
+
+    it('without the groups it is made of asks for its folder, also when a group of that name is here', async () => {
+        const { edits } = engine();
+        (useCoreRuntime.getState().binding!.session.kinds as Map<string, Kind>).set('group.1', { id: 'group.1', in: [], out: [] } as unknown as Kind);
+        await dropFiles([file('beat.oj', 'node drums group.1\nnode out audio.out\nwire drums.audio -> out.audio\n')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'failed', why: expect.stringContaining('folder') }]);
         expect(edits).toEqual([]);
     });
 
@@ -297,5 +309,165 @@ describe('a patch', () => {
         const { edits } = engine();
         await dropFiles([file('song.oj', 'node bass timeline.track\nnode out audio.out\nwire bass.audio -> out.audio\n')], AT, null);
         expect(edits[0]!.lines.map((line) => line.split(' ').slice(0, 3).join(' '))).toEqual(['node out audio.out', 'layout node out']);
+    });
+});
+
+describe('a plugin', () => {
+    const at = (path: string, body: BlobPart = 'bytes') => ({ path, file: file(path.split('/').pop()!, body) });
+    /** The desktop app, which answers for the person. */
+    const app = (answer: (sent: Uint8Array) => unknown) => {
+        const invoke = vi.fn(async (_command: string, sent: Uint8Array) => answer(sent));
+        vi.stubGlobal('__TAURI__', { core: { invoke }, event: { listen: async () => () => {} } });
+        return invoke;
+    };
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('is installed by the app with its format, then stands where it was let go; the page asks nothing', async () => {
+        const { edits, asked } = engine();
+        const invoke = app(() => {
+            expect(asks()).toMatchObject([{ state: 'adding', at: AT, needs: [], files: [{ name: 'Surge.clap' }] }]);
+            return { kinds: ['clap.org.surge'], refused: [] };
+        });
+        await dropFiles([file('Surge.clap')], AT, null);
+        expect(invoke).toHaveBeenCalledExactlyOnceWith('core_install_plugins', expect.any(Uint8Array));
+        expect(asked).toEqual(['addon add clap', 'scan']);
+        expect(edits).toEqual([{ holder: null, lines: [expect.stringMatching(/^node \S+ clap\.org\.surge$/), expect.stringMatching(/place x=100 y=50$/)] }]);
+        expect(asks()).toEqual([]);
+    });
+
+    it('is not there after a no, and nothing is said', async () => {
+        const { edits, asked } = engine();
+        app(() => ({ kinds: [], refused: [] }));
+        await dropFiles([file('Surge.clap')], AT, null);
+        expect([asks(), edits, asked]).toEqual([[], [], []]);
+    });
+
+    it('that does not load says why where it was let go', async () => {
+        const { edits, asked } = engine();
+        app(() => Promise.reject('it does not load on this computer\nplugin load failed: /tmp/x'));
+        await dropFiles([file('Surge.clap')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'failed', at: AT, why: 'it does not load on this computer' }]);
+        expect([edits, asked]).toEqual([[], []]);
+    });
+
+    it('with many in one file lets the person pick among them there', async () => {
+        const { edits } = engine();
+        const kinds = useCoreRuntime.getState().binding!.session.kinds as Map<string, Kind>;
+        for (const id of ['clap.a', 'clap.b']) kinds.set(id, { id, in: [], out: [], plugin: { format: 'clap', vendor: 'LSP' } } as unknown as Kind);
+        app(() => ({ kinds: ['clap.a', 'clap.b'], refused: [] }));
+        const heard = vi.fn();
+        window.addEventListener('openjammer:ask', heard, { once: true });
+        await dropFiles([file('lsp.clap')], AT, null);
+        expect(heard.mock.calls[0]![0].detail).toEqual({ at: AT, words: 'LSP' });
+        expect(edits).toEqual([]);
+    });
+
+    it('let go on a cable goes into it, when sound runs through both', async () => {
+        const { edits } = engine();
+        const binding = useCoreRuntime.getState().binding!;
+        const insertKind = vi.fn(async () => 'hall');
+        Object.assign(binding, { insertKind });
+        const kinds = binding.session.kinds as Map<string, Kind>;
+        kinds.set('clap.hall', { ...KINDS.get('audio.reverb')!, id: 'clap.hall' });
+        kinds.set('clap.organ', { ...KINDS.get('audio.sine')!, id: 'clap.organ' });
+        const before = useGraphStore.getState().connections;
+        useGraphStore.setState({ connections: new Map([['out.audio', { type: 'audio' }], ['synth.pitch', { type: 'control' }]]) as unknown as typeof before });
+        const chosen = () => [...useGraphStore.getState().selectedConnectionIds];
+        const drop = async (kind: string, wire: string) => {
+            let shown: string[] = [];
+            app(() => {
+                shown = chosen();
+                return { kinds: [kind], refused: [] };
+            });
+            await dropFiles([file('Some.clap')], AT, null, { wire });
+            return shown;
+        };
+        expect(await drop('clap.hall', 'out.audio')).toEqual(['out.audio']);
+        expect(insertKind).toHaveBeenCalledExactlyOnceWith('clap.hall', 'out.audio');
+        expect([...useGraphStore.getState().selectedNodeIds]).toEqual(['hall']);
+        expect([chosen(), edits]).toEqual([[], []]);
+
+        await drop('clap.organ', 'out.audio');
+        expect(await drop('clap.hall', 'synth.pitch')).toEqual([]);
+        expect(insertKind).toHaveBeenCalledOnce();
+        expect(edits).toHaveLength(2);
+        useGraphStore.setState({ connections: before, selectedNodeIds: new Set(), selectedConnectionIds: new Set() });
+    });
+
+    it('needs the desktop app', async () => {
+        const { asked } = engine();
+        await dropFiles([file('Surge.clap')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'desktop' }]);
+        expect(asked).toEqual([]);
+    });
+
+    it('that is a folder is one plugin, however deep it came in, and goes with every file in it', async () => {
+        const clap = addon('clap', true, '.clap', 'plugin');
+        const vst3 = addon('vst3', false, '.vst3', 'plugin');
+        const { plugins, rest } = pluginsIn([at('0/new/Dexed.vst3/Contents/x86_64-linux/Dexed.so', 'code'), at('0/new/Dexed.vst3/moduleinfo.json', '{}'), at('0/new/read me.txt'), at('1/Dexed.vst3/a'), at('Kick.CLAP'), at('kick.wav'), at('2/hat.wav')], [clap, vst3]);
+        expect(plugins.map(([plugin]) => [plugin.file.name, plugin.addon.id, plugin.parts.map(({ path }) => path)])).toEqual([
+            ['Dexed.vst3', 'vst3', ['Dexed.vst3/Contents/x86_64-linux/Dexed.so', 'Dexed.vst3/moduleinfo.json']],
+            ['Dexed.vst3', 'vst3', ['Dexed.vst3/a']],
+            ['Kick.CLAP', 'clap', ['Kick.CLAP']],
+        ]);
+        // What lies beside a plugin is its own.
+        expect(rest.map(({ path }) => path)).toEqual(['kick.wav', '2/hat.wav']);
+        const sent = await packed(plugins.slice(0, 1));
+        const length = new DataView(sent.buffer).getUint32(0, true);
+        const text = new TextDecoder().decode(sent.subarray(4));
+        expect(JSON.parse(text.slice(0, length))).toEqual([[[['Dexed.vst3/Contents/x86_64-linux/Dexed.so', 4], ['Dexed.vst3/moduleinfo.json', 2]]]]);
+        expect(text.slice(length)).toBe('code{}');
+    });
+
+    it('that came in a zip goes to the app in every format and for every system it came in, the one to take first before the others', async () => {
+        const { edits } = engine();
+        const sent: string[] = [];
+        app((bytes) => {
+            sent.push(new TextDecoder().decode(bytes.subarray(4)));
+            return { kinds: ['clap.org.surge'], refused: [] };
+        });
+        const zip = zipSync({ 'Surge/Manual.pdf': strToU8('pages'), 'Surge/shot.png': strToU8('picture'), 'Surge/Windows/Surge.clap': strToU8('exe'), 'Surge/Linux/Surge.clap': strToU8('elf'), '__MACOSX/Surge/._Surge.clap': strToU8('shadow') });
+        await dropFiles([file('Surge-1.3.zip', zip.slice())], AT, null);
+        expect(sent).toEqual(['[[[["Surge.clap",3]],[["Surge.clap",3]]]]exeelf']);
+        expect(edits.map(({ lines }) => lines[0])).toEqual([expect.stringMatching(/ clap\.org\.surge$/)]);
+        expect(asks()).toEqual([]);
+    });
+
+    it('dropped with others is one question; the person picks among them, and one that is refused says why', async () => {
+        const { edits } = engine();
+        const kinds = useCoreRuntime.getState().binding!.session.kinds as Map<string, Kind>;
+        for (const [id, vendor] of [['clap.Hall', 'Willis'], ['clap.Room', 'Willis'], ['clap.Plate', 'Else']]) kinds.set(id!, { id, in: [], out: [], plugin: { format: 'clap', vendor, name: `Dragonfly ${id!.slice(5)}` } } as unknown as Kind);
+        const words: unknown[] = [];
+        const heard = (event: Event) => words.push((event as CustomEvent<{ words: string }>).detail.words);
+        window.addEventListener('openjammer:ask', heard);
+        const zip = () => file('Dragonfly.zip', zipSync({ 'D/Hall.clap': strToU8('a'), 'D/Room.clap': strToU8('b'), 'D/Win.clap': strToU8('c') }).slice());
+        const invoke = app(() => ({ kinds: ['clap.Hall', 'clap.Room'], refused: [['Win.clap', 'it is made for Windows']] }));
+        await dropFiles([zip()], AT, null);
+        expect(invoke).toHaveBeenCalledOnce();
+        expect(asks()).toMatchObject([{ state: 'failed', why: 'it is made for Windows', files: [{ name: 'Win.clap' }] }]);
+        app(() => ({ kinds: ['clap.Hall', 'clap.Plate'], refused: [] }));
+        await dropFiles([zip()], AT, null);
+        window.removeEventListener('openjammer:ask', heard);
+        expect(words).toEqual(['Willis', 'Dragonfly']);
+        expect(edits).toEqual([]);
+    });
+});
+
+describe('a zip', () => {
+    it('is what it holds, and says nothing of what goes with it', async () => {
+        const { edits } = engine();
+        const kick = new Uint8Array(writeWav([new Float32Array([0, 0.5])], 48000));
+        await dropFiles([file('Drums.zip', zipSync({ 'Drums/': new Uint8Array(), 'Drums/kick.wav': kick, 'Drums/hat.wav': kick, 'Drums/Licence.txt': strToU8('free') }).slice())], AT, null);
+        expect(edits).toHaveLength(1);
+        expect(edits[0]!.lines.filter((line) => line.startsWith('node ')).map((line) => line.split(':').at(-1))).toEqual(['kick.wav', 'hat.wav']);
+        expect(asks()).toEqual([]);
+    });
+
+    it('that cannot be read, or holds nothing to open, says so', async () => {
+        const { edits } = engine();
+        await dropFiles([file('torn.zip')], AT, null);
+        await dropFiles([file('notes.zip', zipSync({ 'notes.txt': strToU8('words') }).slice())], AT, null);
+        expect(asks()).toMatchObject([{ state: 'unknown', files: [{ name: 'torn.zip' }] }, { state: 'unknown', files: [{ name: 'notes.txt' }] }]);
+        expect(edits).toEqual([]);
     });
 });

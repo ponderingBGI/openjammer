@@ -19,6 +19,7 @@ pub use oj_group as group;
 pub mod hash;
 pub mod history;
 pub mod input;
+pub mod install;
 pub mod kinds;
 pub mod layout;
 pub mod make;

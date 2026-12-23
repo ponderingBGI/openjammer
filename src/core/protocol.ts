@@ -168,7 +168,7 @@ export interface Addon {
     plugins: string[];
     /** The part of the app it brings that is no node (`timeline`). */
     surface: string | null;
-    /** The files it opens: `into` is the `<kind>.<input>` that takes the bytes, or `plugin`; `like` what the file must also look like inside. */
+    /** The files it opens: `into` is the `<kind>.<input>` that takes the bytes, or `plugin`, `workflow` or `song`; `like` what the file must also look like inside. */
     opens: Array<{ ending: string; into: string; like: string | null }>;
     /** What its kinds ask to reach outside themselves, as `needs` of a {@link Kind}. */
     needs: string[];

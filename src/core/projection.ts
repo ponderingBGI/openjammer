@@ -467,8 +467,9 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
         return groupCard(dials.length, Math.max([...shown.in].filter((name) => !dials.includes(name)).length, shown.out.size));
     }
     if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
-    // The dials of a card at rest stand in one row.
-    const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter(isNumberInput);
+    // The dials of a card at rest stand in one row; a plugin's are those its face shows.
+    const face = kind?.plugin && pluginFaceParams(kind, shown?.in ?? [], {});
+    const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter((port) => (face ? face.has(port.name) : isNumberInput(port)));
     const out = numbers.filter((port) => !folded(kindId, port.name)).length;
     const dials = out + numbers.filter((port) => folded(kindId, port.name) && shown?.in.has(port.name)).length;
     const drawn = kind && shown ? faceInputs(kind) : new Set<string>();
