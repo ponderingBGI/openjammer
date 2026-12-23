@@ -151,8 +151,17 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: nextest@0.9.154
+      # The tests `cargo test --workspace` runs. nextest runs those of all the
+      # test programs together, one per processor core, and not one program after
+      # the other. More at once is faster still, but then a kind misses the 5 ms
+      # it may take. It leaves out the examples in the documentation.
       - name: Test
-        run: cargo test --workspace
+        run: |
+          cargo nextest run --workspace --no-fail-fast
+          cargo test --workspace --doc
       # The workspace build above unifies oj-hosting's features with
       # oj-plughost's, so it is built and tested with its CLAP backend only.
       # Alone it is the scaffold (no backend).
