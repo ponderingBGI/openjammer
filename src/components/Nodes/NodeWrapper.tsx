@@ -65,10 +65,11 @@ import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescri
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { NodeFrame, NodeShell, PortRow, Hint, StatusPill } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
-import { isMappedOutput } from '../../core/coreControllers';
+import { isMappedOutput, outputShownAtRest } from '../../core/coreControllers';
 import { panelShows } from '../../core/liveFaces';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
+import { useCoreWritten } from '../../core/coreWritten';
 import { useInputShown } from '../../core/shownInputs';
 import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
 
@@ -128,6 +129,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     }, []);
 
     const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
+    // A written node's source, shown in place of its face (`CoreWritten.tsx`).
+    const sourceOpen = useCoreWritten((state) => state.source === node.id);
     const selectNode = useGraphStore((s) => s.selectNode);
     const moveNodes = useGraphStore((s) => s.moveNodes);
     const beginGesture = useGraphStore((s) => s.beginGesture);
@@ -449,7 +452,18 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const onField = (portId: string) => pictureGenerator !== null && portId === pictureGenerator.prompt.name;
     const inputPorts = node.ports.filter(p => p.direction === 'input' && onFace(p.id) && !isSlot(p.id) && !onField(p.id));
     const onPictureRow = (portId: string) => (pictureGenerator !== null && (portId === pictureGenerator.picture.name || portId === pictureGenerator.said?.name)) || Boolean(photo);
-    const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id));
+    // An output a kind shows only once wired (a `keys.in`'s rows) shows too while a wire from an input is in
+    // hand, since it could end there; a wire from an output could not, so it does not grow the card.
+    const wireFromInput = isConnecting && Boolean(connectingFrom?.length) && connectingFrom!.every((from) =>
+        useGraphStore.getState().nodes.get(from.nodeId)?.ports.find((port) => port.id === from.portId)?.direction === 'input');
+    const outputOnFace = (portId: string) => wireFromInput || hasConnection(portId) || outputShownAtRest(coreKind?.id, portId);
+    const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && outputOnFace(p.id));
+    // The outputs the old app bundled (a keyboard's rows), picked up as one from a handle under the sockets.
+    const cableParts = coreKind ? coreParts()?.cables : undefined;
+    const bundled = cableParts && coreKind ? cableParts.bundleOutputs(coreKind) : [];
+    const bundleHandle = cableParts && bundled.length > 1
+        ? <cableParts.BundleHandle key=":bundle" nodeId={node.id} outputs={bundled} kind={cableParts.bundleColour(coreKind, bundled)} />
+        : null;
 
     // M5: resolve the DISPLAY definition — prefers the OPEN dynamic plugin (set via
     // node.pluginId) so an AI-authored node shows its own name; falls back to the
@@ -500,6 +514,11 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
 
     const coreForHeader = coreKind && !pictureGenerator ? coreParts() : null;
     const downstreamMake = coreForHeader ? <coreForHeader.CoreMakeDownstream nodeId={node.id} /> : null;
+    // A written node's one pill (Allow, Doesn't build), or Stopped on any node the engine stopped: in the header,
+    // where a node's one action goes, so the card keeps its height.
+    const nodePill = coreForHeader && coreKind ? <coreForHeader.CoreNodePill nodeId={node.id} kind={coreKind} /> : null;
+    // A written node shows its source in place of its face (E; Q leaves).
+    const sourceShown = sourceOpen && coreKind?.written === true;
 
     const renderNodeContent = () => {
         // The core's parts come with its lazy chunk (`core/coreMode.ts`), loaded before a kind can resolve.
@@ -532,6 +551,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 return <span key={port.id} className="core-photo-card__more-socket" data-socket-at-rest={hasConnection(port.id) ? 'shown' : 'hidden'}>{socket}</span>;
             });
             return <><core.CorePhotoCard node={node} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /></>;
+        }
+        if (dynamic && node.pluginId && sourceShown) {
+            return <core.CoreWrittenSource node={node} kind={coreKind} />;
         }
         if (dynamic && node.pluginId) {
             return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
@@ -689,6 +711,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                     {/* A node whose changes a worker's job below has not made yet: one small Make, in the header,
                         so the node keeps its height and its wires stay where they are when it comes and goes. A
                         Picture card has its own Make. */}
+                    {nodePill}
                     {downstreamMake}
                     {hosted ? <Hint {...HINTS.pluginWindow} hint={corePlugin?.editor ? 'Close plugin window' : 'Open plugin window'}><button
                     type="button"
@@ -705,7 +728,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 agentPending={isAgentPending}
                 headerProps={{ onMouseDown: handleHeaderMouseDown }}
                 inputs={inputPorts.map((port) => renderPort(port, 'input'))}
-                outputs={outputPorts.map((port) => renderPort(port, 'output'))}
+                outputs={bundleHandle ? [...outputPorts.map((port) => renderPort(port, 'output')), bundleHandle] : outputPorts.map((port) => renderPort(port, 'output'))}
             >
                 {renderNodeContent()}
             </NodeShell>

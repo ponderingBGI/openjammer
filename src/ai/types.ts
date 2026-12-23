@@ -79,6 +79,8 @@ export const AGENT_TOOL_NAMES = [
     'remove_connection',
     'author_dsp_node',
     'author_code_node',
+    // On the core, in the desktop app: a node written in kind.sig (`coreTools.ts`).
+    'write_node',
     'get_graph',
     'list_node_types',
     'find_nodes',
@@ -387,6 +389,20 @@ export interface ExportSongArgs {
     tail: { mode: 'auto' } | { mode: 'fixed'; seconds: number };
 }
 
+/**
+ * Arguments for `write_node` (on the core, in the desktop app): a node written
+ * as a small program. `name` makes the kind `made.<name>`; `ports` is its
+ * `kind.oj` (one port a line), `source` its `kind.sig`, or its `kind.rs` with
+ * `language: 'rust'`.
+ */
+export interface WriteNodeArgs {
+    name: string;
+    ports: string;
+    source: string;
+    /** `'sig'` when not given. */
+    language?: 'sig' | 'rust';
+}
+
 /** Discriminated union of every concrete tool call an agent may emit. */
 export type AgentToolCall =
     | { name: 'add_node'; args: AddNodeArgs }
@@ -396,6 +412,7 @@ export type AgentToolCall =
     | { name: 'remove_connection'; args: RemoveConnectionArgs }
     | { name: 'author_dsp_node'; args: AuthorDspNodeArgs }
     | { name: 'author_code_node'; args: AuthorCodeNodeArgs }
+    | { name: 'write_node'; args: WriteNodeArgs }
     | { name: 'get_graph'; args: GetGraphArgs }
     | { name: 'list_node_types'; args: ListNodeTypesArgs }
     | { name: 'find_nodes'; args: FindNodesArgs }

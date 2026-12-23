@@ -234,6 +234,117 @@ fn expected(patch: &str, notes: &[(u64, Play)], frames: usize) -> Vec<f32> {
     out.iter().map(|s| oj::sound::clip(*s)).collect()
 }
 
+/// A patch whose voice hears only the first row of the computer's keyboard.
+const ROW_ONE: &str = "node keys keys.in\nnode synth audio.poly release=0.01 attack=0.001\n\
+                       node out audio.out\nwire keys.row1 -> synth.notes\n\
+                       wire synth.audio -> out.audio\n";
+
+/// What a patch gives for notes put in for `keys` on rows (0 for none).
+fn rendered(patch: &str, notes: &[(u64, Play, u8)], frames: usize) -> Vec<f32> {
+    let loaded = oj::load(Path::new(patch), &[]).unwrap();
+    let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+    let mut player = oj::play::Player::new(program, &loaded.library, RATE as u32).unwrap();
+    for (frame, play, row) in notes {
+        let to = To::Node("keys".into());
+        let notes = &mut player.sandbox.notes;
+        notes.put_row(*frame, to, *play, *row, false).unwrap();
+    }
+    // The song beside it, if any, which its `timeline.track` nodes play.
+    let (song, problems) = oj::timeline::load_file(Path::new(patch));
+    assert!(problems.is_empty(), "{problems:?}");
+    player
+        .sandbox
+        .set_song(oj::timeline::Song::from_patch(&song));
+    player.prime();
+    let mut out = Vec::new();
+    while player.done() < frames {
+        player.advance(oj::BLOCK, &mut |_, _| {});
+        out.append(&mut player.sandbox.output);
+    }
+    // The first channel, a sample a frame.
+    let channels = player.sandbox.channels.max(1);
+    out.into_iter().step_by(channels).take(frames).collect()
+}
+
+#[test]
+fn a_row_output_gives_the_notes_of_its_row_alone_and_notes_gives_them_all() {
+    let scratch = Scratch::new("rows");
+    let rows = scratch.write("rows.oj", ROW_ONE);
+    let all = scratch.write("all.oj", PLAYED);
+    let frames = 24_000;
+    let silent = |s: &[f32]| s.iter().all(|s| *s == 0.0);
+    // A key of row 1, let go without saying its row: row1 gives both, as
+    // `notes` does, sample for sample.
+    let one = [(100, Play::On(0, 60, 1.0), 1), (4_900, Play::Off(0, 60), 0)];
+    let heard = rendered(&rows, &one, frames);
+    assert!(!silent(&heard[..9_000]), "row 1 is heard on row1");
+    assert!(silent(&heard[9_000..]), "its key-up reaches row1 too");
+    assert_eq!(heard, rendered(&all, &one, frames));
+    // A key of row 2 is not on row1, and is on notes.
+    let two = [(100, Play::On(0, 64, 1.0), 2), (4_900, Play::Off(0, 64), 2)];
+    assert!(
+        silent(&rendered(&rows, &two, frames)),
+        "row 2 is not on row1"
+    );
+    assert!(!silent(&rendered(&all, &two, frames)));
+    // The rows change nothing on notes: the same notes with no rows.
+    let plain: Vec<_> = two.iter().map(|(f, p, _)| (*f, *p, 0)).collect();
+    assert_eq!(rendered(&all, &two, frames), rendered(&all, &plain, frames));
+    // A key-up said for another row leaves row 1's key down: one for none,
+    // or for its own row, lets it go.
+    let other = [
+        (100, Play::On(0, 60, 1.0), 1),
+        (2_000, Play::Off(0, 60), 2),
+        (12_000, Play::Off(0, 60), 1),
+    ];
+    let heard = rendered(&rows, &other, frames);
+    assert!(
+        !silent(&heard[6_000..12_000]),
+        "row 2's key-up is not row 1's"
+    );
+    assert!(silent(&heard[15_000..]), "row 1's own key-up ends it");
+    // Letting go of everything lets go of the rows.
+    let all_off = [(100, Play::On(0, 60, 1.0), 1), (4_900, Play::Release, 0)];
+    assert!(silent(&rendered(&rows, &all_off, frames)[9_000..]));
+}
+
+#[test]
+fn a_key_two_rows_hold_into_a_track_ends_on_its_instrument_when_both_let_go() {
+    let scratch = Scratch::new("rowstrack");
+    let patch = scratch.write(
+        "track.oj",
+        "node keys keys.in\nnode bass timeline.track\n\
+         node synth audio.poly release=0.01 attack=0.001\nnode out audio.out\n\
+         wire keys.notes -> bass.input\nwire bass.notes -> synth.notes\n\
+         wire synth.audio -> out.audio\n",
+    );
+    scratch.write(
+        "track.oj.song",
+        "node song song ppq=960\nnode bass track name=\"Bass\"\n",
+    );
+    let silent = |s: &[f32]| s.iter().all(|s| *s == 0.0);
+    // One key down on row 1 and row 2, let go on each: the track's
+    // instrument hears it begin, and end once both rows let go.
+    let both = [
+        (100, Play::On(0, 60, 1.0), 1),
+        (200, Play::On(0, 60, 1.0), 2),
+        (2_000, Play::Off(0, 60), 1),
+        (4_000, Play::Off(0, 60), 2),
+    ];
+    let heard = rendered(&patch, &both, 24_000);
+    assert!(!silent(&heard[..4_000]), "the key is heard");
+    assert!(silent(&heard[9_000..]), "it ends when both rows let go");
+    // And a key played after it begins and ends as one does.
+    let mut then = both.to_vec();
+    then.extend([
+        (12_000, Play::On(0, 64, 1.0), 1),
+        (14_000, Play::Off(0, 64), 1),
+    ]);
+    let heard = rendered(&patch, &then, 36_000);
+    assert!(!silent(&heard[12_000..14_000]), "the next key is heard");
+    assert!(silent(&heard[19_000..]), "and ends");
+}
+
 #[test]
 fn a_note_is_heard_on_its_frame_its_off_ends_it_and_nothing_is_written() {
     let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
@@ -872,6 +983,22 @@ fn a_page_that_leaves_before_its_note_is_due_leaves_it_silent() {
         on + RATE / 10
     });
     assert!(silent, "the note of a page that left sounds on");
+}
+
+#[test]
+fn a_page_that_leaves_lets_go_of_a_key_one_row_still_holds_when_another_let_it_go() {
+    let silent = heard_after("leaves-rows", |patch, client| {
+        let mut page = Page::open(patch);
+        // One pitch on two rows (an octave key moved one row onto the
+        // other's), let go on row 1: row 2 holds it, on notes too.
+        page.ask("note keys on 69 1 row=1");
+        page.ask("note keys on 69 1 row=2");
+        page.ask("note keys off 69 row=1");
+        let then = client.now();
+        drop(page);
+        then + RATE / 10
+    });
+    assert!(silent, "the key row 2 holds sounds on after its page left");
 }
 
 #[test]

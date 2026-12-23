@@ -22,6 +22,10 @@ oj-render = { path = "../oj-render" }
 oj-wire = { path = "../oj-wire" }
 # The sandbox engine: the core's one heavy dependency, kept behind `sandbox.rs`.
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime"] }
+# Writes the modules `oj` compiles itself from a kind's `kind.sig`
+# (`sig.rs`): an encoder only, already in the tree through wasmtime.
+# Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
+wasm-encoder = { version = "0.263", default-features = false, features = ["std"] }
 # The ring between the engine thread and the sound card's callback: one
 # writer, one reader, no locks and no allocation once made.
 rtrb = "0.3.4"
@@ -47,7 +51,7 @@ midir = { version = "0.11.2", optional = true }
 # not only the program the engine started. Already in the tree (wasmtime
 # uses it); its safe calls keep this crate free of unsafe code.
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process", "fs"] }
 # Ctrl-C and SIGTERM end `oj make` and `oj serve` cleanly, workers first,
 # instead of leaving them running. A safe flag set from the handler.
 signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }

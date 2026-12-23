@@ -230,7 +230,7 @@ fn make_runs_one_kind_says_its_plan_and_reports_what_came_out() {
     let fill = place.oj(&["grant", "picture.fill", "--show", "--json"]);
     assert_eq!(
         fill.out.trim(),
-        r#"{"kind":"picture.fill","worker":false,"allowed":true}"#
+        r#"{"kind":"picture.fill","worker":false,"written":false,"allowed":true}"#
     );
 
     // It runs: progress lines as it works, one report at the end.
@@ -3450,4 +3450,1931 @@ fn a_live_node_taken_away_is_no_longer_live_and_a_new_one_of_its_name_is_not() {
     std::thread::sleep(Duration::from_millis(1500));
     assert!(!jobs_line(&serving, &place, "live gen"));
     assert_eq!(takes_of(&serving, &place, "gen"), 0);
+}
+
+// A typed source for imported and deliberately malformed sets. A patch
+// stores a file on a bytes port. The jobs under test always receive the
+// archive over a dataset.images wire, just as in examples/dataset.oj.
+fn dataset_place(name: &str) -> Place {
+    let place = Place::new(name);
+    place.write(
+        "kinds/test.source/kind.oj",
+        "kind test.source\nin file value bytes\nout dataset value dataset.images\n",
+    );
+    place.write(
+        "kinds/test.source/kind.rs",
+        "pub struct State;\npub fn process(_: &mut State, p: &Ports) {\n\
+         let data = p.bytes(IN_FILE);\n\
+         p.new_bytes(OUT_DATASET, data.len()).copy_from_slice(data);\n}\n",
+    );
+    place.write("kinds/test.source/README.md", "The bytes under test.\n");
+    for (kind, ports) in [
+        (
+            "add",
+            "in image value picture -> job.image\n\
+                 in caption value text default=\"\" -> job.caption\n\
+                 in size value default=1024 min=256 max=2048 -> job.size\n\
+                 out dataset value dataset.images <- job.dataset\nout count value <- job.count",
+        ),
+        (
+            "sheet",
+            "in columns value default=6 min=1 max=12 -> job.columns\n\
+                   in side value default=192 min=64 max=512 -> job.side\n\
+                   out picture value picture <- job.picture",
+        ),
+    ] {
+        let dir = format!("kinds/test.{kind}");
+        place.write(&format!("{dir}/README.md"), "One job with a typed input.\n");
+        place.write(
+            &format!("{dir}/kind.oj"),
+            &format!("kind test.{kind}\nin file value bytes -> src.file\n{ports}\nout said value text <- job.said\n"),
+        );
+        place.write(
+            &format!("{dir}/patch.oj"),
+            &format!(
+                "node src test.source\nnode job dataset.{kind}\nwire src.dataset -> job.dataset\n"
+            ),
+        );
+    }
+    place
+}
+
+fn dataset_job(place: &Place, kind: &str, inputs: &[&str]) -> String {
+    let mut args = vec!["make", kind, "--out", "out", "--json"];
+    args.extend(inputs);
+    let ran = place.oj(&args);
+    assert!(ran.ok, "{kind}: {}{}", ran.out, ran.err);
+    std::fs::read_to_string(place.dir.join("out/said.txt")).unwrap()
+}
+
+// Use independent ustar, deflate and checksum implementations.
+fn dataset_python(place: &Place, script: &str) {
+    const HELPERS: &str = r#"
+import io, pathlib, struct, tarfile, zlib
+
+def chunk(tag, data):
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+def pack(name, files):
+    with tarfile.open(name+".tar", "w", format=tarfile.USTAR_FORMAT) as archive:
+        for path, data in files:
+            item = tarfile.TarInfo(path)
+            item.size = len(data)
+            archive.addfile(item, io.BytesIO(data))
+
+def training_set(pairs):
+    files = []
+    for i, (photo, text) in enumerate(pairs, 1):
+        files.append((f"{i:04}.png", photo))
+        files.append((f"{i:04}.txt", (text+"\n").encode()))
+    pack("set", files)
+"#;
+    let ran = Command::new("python3")
+        .current_dir(&place.dir)
+        .args(["-I", "-c", &format!("{HELPERS}\n{script}")])
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+#[test]
+fn make_recognises_ustar_at_its_offset_and_clears_only_its_own_endings() {
+    let place = dataset_place("ustar");
+    let file = place.dir.join("given");
+    let tar = place.dir.join("out/dataset.tar");
+    let bin = place.dir.join("out/dataset.bin");
+    place.write("out/other.tar", "keep me");
+    let make = |bytes: &[u8]| {
+        std::fs::write(&file, bytes).unwrap();
+        let ran = place.oj(&[
+            "make",
+            "test.source",
+            "file=@given",
+            "--out",
+            "out",
+            "--json",
+        ]);
+        assert!(ran.ok, "{}{}", ran.out, ran.err);
+        assert!(ran.out.contains(r#""type":"dataset.images""#));
+    };
+    make(b"ustar");
+    assert!(bin.exists() && !tar.exists());
+    let mut header = [0u8; 512];
+    header[257..262].copy_from_slice(b"ustar");
+    // The magic alone is not enough: the header checksum must add up.
+    make(&header);
+    assert!(bin.exists() && !tar.exists());
+    let sum: u32 = header.iter().map(|b| u32::from(*b)).sum::<u32>() + 8 * 32;
+    header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    make(&header);
+    assert!(!bin.exists());
+    assert_eq!(std::fs::read(&tar).unwrap(), header);
+    make(&header[..261]);
+    assert!(bin.exists() && !tar.exists());
+    assert_eq!(
+        std::fs::read(place.dir.join("out/other.tar")).unwrap(),
+        b"keep me"
+    );
+}
+
+#[test]
+fn dataset_add_appends_pairs_and_compares_the_pixels_after_resizing() {
+    let place = dataset_place("dataset-pairs");
+    let tar = place.dir.join("out/dataset.tar");
+    let count = || std::fs::read_to_string(place.dir.join("out/count.txt")).unwrap();
+    let said = dataset_job(&place, "dataset.add", &[]);
+    assert_eq!(said, "wire a picture into 'image'");
+    assert!(!tar.exists());
+    assert_eq!(count(), "0\n");
+
+    // Fractional coverage and transparent green, checked against picture.resize.
+    let row = [[255, 0, 0, 255], [0, 255, 0, 0], [0, 0, 255, 255]].concat();
+    oj::png::write(&place.dir.join("in.png"), 384, 9, &row.repeat(128 * 9)).unwrap();
+    let expected = make_picture(&place, "picture.resize", &["width=256"]);
+    assert_eq!((expected.0, expected.1), (256, 6));
+    dataset_job(
+        &place,
+        "dataset.add",
+        &["image=@in.png", "size=256", "caption=nqzr horse at a café."],
+    );
+    assert_eq!(count(), "1\n");
+    let first = std::fs::read(&tar).unwrap();
+    std::fs::write(place.dir.join("first.tar"), &first).unwrap();
+    let said = dataset_job(
+        &place,
+        "test.add",
+        &["file=@first.tar", "image=@out/picture.png", "caption=other"],
+    );
+    assert!(said.contains("0001"), "{said}");
+    assert_eq!(std::fs::read(&tar).unwrap(), first);
+    assert_eq!(count(), "1\n");
+    let said = dataset_job(&place, "test.add", &["file=@first.tar"]);
+    assert_eq!(said, "wire a picture into 'image'");
+    assert_eq!(std::fs::read(&tar).unwrap(), first);
+    assert_eq!(count(), "1\n");
+    oj::png::write(&place.dir.join("tiny.png"), 1, 1, &[2, 3, 4, 0]).unwrap();
+    let said = dataset_job(&place, "test.add", &["file=@first.tar", "image=@tiny.png"]);
+    assert!(said.contains("empty caption"), "{said}");
+    assert_eq!(count(), "2\n");
+    dataset_python(
+        &place,
+        r#"
+with tarfile.open("out/dataset.tar", "r:") as archive:
+    assert archive.getnames() == ["0001.png", "0001.txt", "0002.png", "0002.txt"]
+    for item in archive:
+        assert item.isfile() and not item.pax_headers
+        pathlib.Path(item.name).write_bytes(archive.extractfile(item).read())
+assert pathlib.Path("0001.txt").read_bytes() == "nqzr horse at a café.\n".encode()
+assert pathlib.Path("0002.txt").read_bytes() == b"\n"
+"#,
+    );
+    let read = |name: &str| oj::png::read(&std::fs::read(place.dir.join(name)).unwrap()).unwrap();
+    assert_eq!(read("0001.png"), expected);
+    assert_eq!(read("0002.png"), (1, 1, vec![2, 3, 4, 0]));
+}
+
+#[test]
+fn dataset_kinds_share_one_reader_and_the_blob_limit() {
+    let shared = |code: &'static str| code.split_once("// Shared by dataset.add").unwrap().1;
+    let add = shared(include_str!("../../kinds/dataset.add/kind.rs"));
+    assert_eq!(
+        add,
+        shared(include_str!("../../kinds/dataset.sheet/kind.rs"))
+    );
+    assert_eq!(oj_core::abi::MAX_BLOB, 1 << 28);
+    assert!(add.contains("const MAX_BLOB: usize = 1 << 28;"));
+}
+
+#[test]
+fn dataset_sheet_reads_stored_fixed_and_dynamic_pngs_and_lists_the_tiles() {
+    let place = dataset_place("dataset-sheet");
+    assert_eq!(dataset_job(&place, "dataset.sheet", &[]), "0 pictures");
+    let picture = place.dir.join("out/picture.png");
+    assert!(!picture.exists());
+    dataset_python(
+        &place,
+        r#"
+def png(w, h, pixel, block):
+    raw = bytearray()
+    prior = bytes(4*w)
+    for y in range(h):
+        row = bytes(v for x in range(w) for v in pixel(x, y))
+        raw.append(y % 5)
+        for i, v in enumerate(row):
+            a, b, c = row[i-4] if i >= 4 else 0, prior[i], prior[i-4] if i >= 4 else 0
+            p = a + b - c
+            paeth = min((a,b,c), key=lambda k: abs(p-k))
+            raw.append((v - [0,a,b,(a+b)//2,paeth][y % 5]) & 255)
+        prior = row
+    z = zlib.compressobj(0 if block == 0 else 9, strategy=zlib.Z_FIXED if block == 1 else 0)
+    data = z.compress(bytes(raw)) + z.flush()
+    assert (data[2] >> 1) & 3 == block
+    # Every byte in a separate chunk, including the zlib header and Adler.
+    header = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
+            b"".join(chunk(b"IDAT", bytes([v])) for v in data) + chunk(b"IEND", b""))
+training_set([
+    (png(1, 1, lambda x,y: [1,2,3,255], 0), "first\nline"),
+    (png(4, 8, lambda x,y: [x,y,x+y,255], 1), "é" * 81),
+    (png(128, 64, lambda x,y: [255,0,0,255] if x % 2 else [0,0,255,0], 2), "last"),
+])
+"#,
+    );
+    let said = dataset_job(
+        &place,
+        "test.sheet",
+        &["file=@set.tar", "columns=2", "side=64"],
+    );
+    assert_eq!(
+        said,
+        format!(
+            "3 pictures\n0001 first line\n0002 {}\n0003 last",
+            "é".repeat(80)
+        )
+    );
+    let (w, h, pixels) = oj::png::read(&std::fs::read(picture).unwrap()).unwrap();
+    assert_eq!((w, h), (128, 128));
+    let mut expected = vec![0u8; 128 * 128 * 4];
+    let mut set = |x, y, rgba: [u8; 4]| {
+        let i: usize = 4 * (y * 128usize + x);
+        expected[i..i + 4].copy_from_slice(&rgba);
+    };
+    set(31, 31, [1, 2, 3, 255]);
+    let mut small = Vec::new();
+    for y in 0..8 {
+        for x in 0..4 {
+            let rgba = [x, y, x + y, 255];
+            set(94 + x as usize, 28 + y as usize, rgba);
+            small.extend_from_slice(&rgba);
+        }
+    }
+    for y in 80..112 {
+        for x in 0..64 {
+            set(x, y, [255, 0, 0, 128]);
+        }
+    }
+    assert_eq!(pixels, expected);
+    // Different PNG encoding, same decoded pixels in the second file.
+    oj::png::write(&place.dir.join("same.png"), 4, 8, &small).unwrap();
+    let said = dataset_job(&place, "test.add", &["file=@set.tar", "image=@same.png"]);
+    assert!(said.contains("0002"), "{said}");
+    assert_eq!(
+        std::fs::read(place.dir.join("set.tar")).unwrap(),
+        std::fs::read(place.dir.join("out/dataset.tar")).unwrap()
+    );
+}
+
+#[test]
+fn dataset_sheet_reads_other_eight_bit_pngs_but_add_requires_rgba_pairs() {
+    let place = dataset_place("dataset-colours");
+    dataset_python(
+        &place,
+        r#"
+rows = [
+    (0, bytes([1,2]), chunk(b"tRNS", bytes([0,1]))),
+    (2, bytes([3,4,5,6,7,8]), chunk(b"tRNS", bytes([0,6,0,7,0,8]))),
+    (3, bytes([1,0]), chunk(b"PLTE", bytes([9,10,11,12,13,14])) + chunk(b"tRNS", bytes([99]))),
+    (4, bytes([15,16,17,18]), b""),
+]
+def png(colour, row, other):
+    header = struct.pack(">IIBBBBB", 2, 1, 8, colour, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + other +
+            chunk(b"IDAT", zlib.compress(b"\0"+row)) + chunk(b"IEND", b""))
+training_set((png(*row), "pair") for row in rows)
+"#,
+    );
+    let said = dataset_job(&place, "test.sheet", &["file=@set.tar", "side=64"]);
+    assert!(said.starts_with("4 pictures\n"), "{said}");
+    let (w, h, rgba) =
+        oj::png::read(&std::fs::read(place.dir.join("out/picture.png")).unwrap()).unwrap();
+    assert_eq!((w, h), (256, 64));
+    for (i, pair) in [
+        [1, 1, 1, 0, 2, 2, 2, 255],
+        [3, 4, 5, 255, 6, 7, 8, 0],
+        [12, 13, 14, 255, 9, 10, 11, 99],
+        [15, 15, 15, 16, 17, 17, 17, 18],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let start = 4 * (31 * 256 + i * 64 + 31);
+        assert_eq!(&rgba[start..start + 8], pair);
+    }
+    let said = dataset_job(&place, "test.add", &["file=@set.tar"]);
+    assert!(said.contains("0001.png: expected an RGBA PNG"), "{said}");
+    assert!(!place.dir.join("out/dataset.tar").exists());
+}
+
+#[test]
+fn dataset_jobs_explain_bad_archives_and_bad_pngs_without_giving_partial_results() {
+    let place = dataset_place("dataset-damage");
+    oj::png::write(&place.dir.join("in.png"), 1, 1, &[0; 4]).unwrap();
+    dataset_python(
+        &place,
+        r#"
+good = pathlib.Path("in.png").read_bytes()
+first = [("0001.png", good), ("0001.txt", b"one\n")]
+pack("traversal", [("../x.png", good)])
+pack("unpaired", first[:1])
+pack("order", first + [("0003.png", good)])
+pack("text", first[:1] + [("0001.txt", b"\xff\n")])
+pack("newline", first[:1] + [("0001.txt", b"missing")])
+pack("crc", [("0001.png", good[:-1]+b"x"), first[1]])
+pack("good", first)
+original = pathlib.Path("good.tar").read_bytes()
+pathlib.Path("cut.tar").write_bytes(original[:2048])
+pathlib.Path("magic.tar").write_bytes(original[:257]+b"X"+original[258:])
+pathlib.Path("padding.tar").write_bytes(original[:1023]+b"X"+original[1024:])
+link = tarfile.TarInfo("0001.png")
+link.type, link.linkname = tarfile.SYMTYPE, "outside"
+pathlib.Path("link.tar").write_bytes(link.tobuf(format=tarfile.USTAR_FORMAT)+original[512:])
+pathlib.Path("checksum.tar").write_bytes(b"1"+original[1:])
+pathlib.Path("after.tar").write_bytes(original+original)
+def replace_data(name, data):
+    photo = good[:33] + chunk(b"IDAT", data) + good[-12:]
+    pack(name, first+[("0002.png", photo), ("0002.txt", b"two\n")])
+raw = zlib.compress(bytes(5))
+replace_data("adler", raw[:-1]+bytes([raw[-1]^1]))
+replace_data("over", zlib.compress(bytes(1000000)))
+replace_data("under", zlib.compress(bytes(4)))
+replace_data("filter", zlib.compress(b"\x05"+bytes(4)))
+replace_data("reserved", b"\x78\x01\x07")
+replace_data("trees", b"\x78\x01\x05\x00\x92\x04")
+"#,
+    );
+    for (file, why) in [
+        ("traversal", "0001.png: wrong name"),
+        ("unpaired", "0001.txt: missing"),
+        ("order", "0002.png: wrong name"),
+        ("text", "0001.txt: caption is not UTF-8"),
+        ("newline", "0001.txt: caption has no final newline"),
+        ("magic", "POSIX ustar"),
+        ("padding", "nonzero file padding"),
+        ("link", "regular file"),
+        ("cut", "zero blocks"),
+        ("checksum", "checksum"),
+        ("after", "after the end"),
+        ("crc", "CRC"),
+    ] {
+        let file = format!("file=@{file}.tar");
+        let said = dataset_job(&place, "test.add", &[&file, "image=@in.png"]);
+        assert!(
+            said.contains(why) && said.lines().count() == 1,
+            "{file}: {said}"
+        );
+        assert!(!place.dir.join("out/dataset.tar").exists());
+        assert_eq!(
+            std::fs::read(place.dir.join("out/count.txt")).unwrap(),
+            b"0\n"
+        );
+    }
+    for (file, why) in [
+        ("adler", "Adler-32"),
+        ("over", "more pixels"),
+        ("under", "fewer pixels"),
+        ("filter", "row filter"),
+        ("reserved", "reserved deflate"),
+        ("trees", "Huffman"),
+    ] {
+        let file = format!("file=@{file}.tar");
+        let said = dataset_job(&place, "test.sheet", &[&file]);
+        assert!(
+            said.contains("0002.png") && said.contains(why),
+            "{file}: {said}"
+        );
+        assert!(!place.dir.join("out/picture.png").exists());
+    }
+    // The first photo matches. The last one is corrupt, so even the
+    // duplicate path must report an error and publish no archive.
+    let said = dataset_job(&place, "test.add", &["file=@adler.tar", "image=@in.png"]);
+    assert!(
+        said.contains("0002.png") && said.contains("Adler-32"),
+        "{said}"
+    );
+    assert!(!place.dir.join("out/dataset.tar").exists());
+}
+
+#[test]
+fn picture_sheet_keeps_reference_order_and_fits_without_enlarging() {
+    let place = Place::new("reference-sheet");
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let white = [255; 4];
+    oj::png::write(&place.dir.join("small.png"), 1, 1, &red).unwrap();
+    oj::png::write(&place.dir.join("tall.png"), 2, 6, &blue.repeat(12)).unwrap();
+    let make = |inputs: &[&str]| {
+        let mut args = vec!["make", "picture.sheet", "--out", "sheet", "--json"];
+        args.extend(inputs);
+        let made = place.oj(&args);
+        assert!(made.ok, "{}{}", made.out, made.err);
+        let count = std::fs::read_to_string(place.dir.join("sheet/count.txt")).unwrap();
+        let file = place.dir.join("sheet/picture.png");
+        if file.exists() {
+            let (w, h, pixels) = oj::png::read(&std::fs::read(file).unwrap()).unwrap();
+            (count, w, h, pixels)
+        } else {
+            (count, 0, 0, vec![])
+        }
+    };
+    let (count, w, h, pixels) =
+        make(&["image4=@tall.png", "gap=1", "height=3", "image=@small.png"]);
+    assert_eq!(count, "2\n");
+    assert_eq!((w, h), (3, 3));
+    assert_eq!(
+        pixels,
+        [white, white, blue, red, white, blue, white, white, blue].concat()
+    );
+
+    // A transparent blue pixel contributes no colour when reduced.
+    oj::png::write(
+        &place.dir.join("alpha.png"),
+        1,
+        2,
+        &[red, [0, 0, 255, 0]].concat(),
+    )
+    .unwrap();
+    let (_, w, h, pixels) = make(&["image2=@alpha.png", "height=1"]);
+    assert_eq!((w, h), (1, 1));
+    assert_eq!(pixels, [255, 0, 0, 128]);
+
+    // A flat picture reduced to one pixel keeps its colour: the sums of a
+    // million samples are kept in f64, where f32 drifts brighter.
+    let grey = [128, 128, 128, 255];
+    oj::png::write(
+        &place.dir.join("grey.png"),
+        1024,
+        1024,
+        &grey.repeat(1024 * 1024),
+    )
+    .unwrap();
+    let (_, w, h, pixels) = make(&["image=@grey.png", "height=1"]);
+    assert_eq!((w, h), (1, 1));
+    assert_eq!(pixels, grey);
+
+    oj::png::write(&place.dir.join("wide.png"), 4096, 1, &red.repeat(4096)).unwrap();
+    let (count, w, h, _) = make(&[
+        "image=@wide.png",
+        "image2=@wide.png",
+        "image3=@wide.png",
+        "image4=@wide.png",
+    ]);
+    assert_eq!(count, "4\n");
+    assert_eq!((w, h), (4096, 1));
+    // No pictures: don't leave the old sheet behind.
+    assert_eq!(make(&[]), ("0\n".into(), 0, 0, vec![]));
+}
+
+#[test]
+fn picture_same_separates_exact_copies_from_similar_or_missing_photos() {
+    let place = Place::new("picture-same");
+    let white = [255; 4];
+    let black = [0, 0, 0, 255];
+    oj::png::write(&place.dir.join("small.png"), 1, 1, &white).unwrap();
+    oj::png::write(&place.dir.join("white.png"), 2, 1, &white.repeat(2)).unwrap();
+    oj::png::write(&place.dir.join("half.png"), 2, 1, &[white, black].concat()).unwrap();
+    oj::png::write(
+        &place.dir.join("transparent.png"),
+        1,
+        1,
+        &[255, 255, 255, 0],
+    )
+    .unwrap();
+
+    let compare = |left: &str, right: &str| {
+        let mut args = vec!["make", "picture.same", "--out", "score", left];
+        if !right.is_empty() {
+            args.push(right);
+        }
+        let made = place.oj(&args);
+        assert!(made.ok, "{}{}", made.out, made.err);
+        ["valid", "same", "similarity"].map(|key| {
+            std::fs::read_to_string(place.dir.join(format!("score/{key}.txt")))
+                .unwrap()
+                .trim()
+                .parse::<f32>()
+                .unwrap()
+        })
+    };
+    assert_eq!(compare("a=@small.png", ""), [0.0, 0.0, 0.0]);
+    assert_eq!(compare("a=@white.png", "b=@white.png"), [1.0, 1.0, 1.0]);
+    assert_eq!(compare("a=@white.png", "b=@small.png"), [1.0, 0.0, 1.0]);
+    assert_eq!(compare("a=@white.png", "b=@half.png"), [1.0, 0.0, 0.5]);
+    assert_eq!(
+        compare("a=@small.png", "b=@transparent.png"),
+        [1.0, 0.0, 0.0]
+    );
+}
+
+fn make_picture(place: &Place, kind: &str, inputs: &[&str]) -> (u32, u32, Vec<u8>) {
+    let mut args = vec!["make", kind, "picture=@in.png", "--out", "out"];
+    args.extend(inputs);
+    let made = place.oj(&args);
+    assert!(made.ok, "{}{}", made.out, made.err);
+    let file = if kind == "picture.mask" {
+        "out/mask.png"
+    } else {
+        "out/picture.png"
+    };
+    let png = std::fs::read(place.dir.join(file)).unwrap_or_else(|_| panic!("{}", made.out));
+    oj::png::read(&png).unwrap()
+}
+
+#[test]
+fn picture_crop_copies_rows_clips_edges_and_clears_an_empty_result() {
+    let place = Place::new("crop");
+    let pixels: Vec<u8> = (0..64).collect();
+    oj::png::write(&place.dir.join("in.png"), 4, 4, &pixels).unwrap();
+    let crop = |args: &[&str]| make_picture(&place, "picture.crop", args);
+    assert_eq!(crop(&[]), (4, 4, pixels.clone()));
+    assert_eq!(
+        crop(&["x=0.25", "y=0.25", "w=0.5", "h=0.5"]),
+        (2, 2, [&pixels[20..28], &pixels[36..44]].concat())
+    );
+    assert_eq!(
+        crop(&["x=0.5", "y=0.75", "w=0.75", "h=0.5"]),
+        (2, 1, pixels[56..].to_vec())
+    );
+
+    for empty in ["x=1", "h=0", "w=0.01"] {
+        let made = place.oj(&[
+            "make",
+            "picture.crop",
+            "picture=@in.png",
+            empty,
+            "--out",
+            "out",
+        ]);
+        assert!(made.ok && made.out.contains("empty crop"), "{}", made.out);
+        assert!(!place.dir.join("out/picture.png").exists());
+    }
+}
+
+#[test]
+fn picture_resize_keeps_proportions_pads_or_crops_and_limits_the_inferred_side() {
+    let place = Place::new("resize-fit");
+    let row = [
+        [10, 20, 30, 0],
+        [40, 50, 60, 255],
+        [70, 80, 90, 255],
+        [100, 110, 120, 255],
+    ]
+    .concat();
+    oj::png::write(&place.dir.join("in.png"), 4, 2, &row.repeat(2)).unwrap();
+    let resize = |args: &[&str]| make_picture(&place, "picture.resize", args);
+    assert_eq!(resize(&[]), (4, 2, row.repeat(2)));
+    let clear = [0u8; 16];
+    assert_eq!(
+        resize(&["width=4", "height=4", "fit=contain"]),
+        (4, 4, [&clear[..], &row, &row, &clear].concat())
+    );
+    assert_eq!(
+        resize(&["width=2", "height=2", "fit=cover"]),
+        (2, 2, row[4..12].repeat(2))
+    );
+    let (w, h, _) = resize(&["width=6", "height=0"]);
+    assert_eq!((w, h), (6, 3));
+    let (w, h, _) = resize(&["width=0", "height=4", "fit=stretch"]);
+    assert_eq!((w, h), (8, 4));
+    oj::png::write(&place.dir.join("in.png"), 1024, 1, &row.repeat(256)).unwrap();
+    let (w, h, _) = resize(&["height=5"]);
+    assert_eq!((w, h), (4096, 4));
+}
+
+#[test]
+fn picture_resize_weights_partial_pixels_and_interpolates_in_linear_light() {
+    let place = Place::new("resize-pixels");
+    let input = place.dir.join("in.png");
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let clear = [0, 255, 0, 0];
+    oj::png::write(&input, 3, 1, &[red, clear, blue].concat()).unwrap();
+    // Each pixel spans one opaque pixel and half the transparent one.
+    let resize = |args: &[&str]| make_picture(&place, "picture.resize", args);
+    assert_eq!(
+        resize(&["width=2", "height=1", "fit=stretch"]),
+        (2, 1, vec![255, 0, 0, 170, 0, 0, 255, 170])
+    );
+    oj::png::write(&input, 2, 2, &[red, blue, blue, red].concat()).unwrap();
+    let purple = [188, 0, 188, 255];
+    assert_eq!(resize(&["width=1"]), (1, 1, purple.to_vec()));
+    assert_eq!(
+        resize(&["width=3", "height=3"]),
+        (
+            3,
+            3,
+            [red, purple, blue, purple, purple, purple, blue, purple, red].concat()
+        )
+    );
+    assert_eq!(
+        resize(&["width=1", "height=3", "fit=stretch"]),
+        (1, 3, purple.repeat(3))
+    );
+}
+
+#[test]
+fn picture_mask_keeps_the_size_and_draws_opaque_boxes_and_ellipses() {
+    let place = Place::new("mask");
+    oj::png::write(&place.dir.join("in.png"), 4, 4, &[0; 64]).unwrap();
+    let mask = |args: &[&str]| make_picture(&place, "picture.mask", args);
+    let b = [0, 0, 0, 255];
+    let w = [255; 4];
+    assert_eq!(
+        mask(&["shape=box", "x=0.5", "y=0.25", "w=1", "h=0.5"]),
+        (
+            4,
+            4,
+            [b, b, b, b, b, b, w, w, b, b, w, w, b, b, b, b].concat()
+        )
+    );
+    assert_eq!(mask(&["w=0"]), (4, 4, b.repeat(16)));
+    assert_eq!(
+        mask(&["shape=ellipse"]),
+        (
+            4,
+            4,
+            [b, w, w, b, w, w, w, w, w, w, w, w, b, w, w, b].concat()
+        )
+    );
+}
+
+#[test]
+fn picture_mask_fades_to_black_over_a_fraction_of_the_shorter_side() {
+    let place = Place::new("feather");
+    oj::png::write(&place.dir.join("in.png"), 16, 8, &[0; 512]).unwrap();
+    for shape in ["shape=box", "shape=ellipse"] {
+        let (w, h, pixels) = make_picture(
+            &place,
+            "picture.mask",
+            &[shape, "x=0.25", "w=0.5", "feather=0.25"],
+        );
+        assert_eq!((w, h), (16, 8));
+        for p in pixels.as_chunks::<4>().0 {
+            assert_eq!(*p, [p[0], p[0], p[0], 255]);
+        }
+        let grey = |x: usize| pixels[(4 * 16 + x) * 4];
+        assert_eq!((grey(9), grey(12)), (255, 0));
+        assert!(grey(9) > grey(10) && grey(10) > grey(11) && grey(11) > grey(12));
+        if shape == "shape=box" {
+            assert_eq!((grey(10), grey(11)), (191, 64));
+        }
+    }
+}
+
+#[test]
+fn picture_jobs_explain_missing_inputs_and_unknown_choices() {
+    let place = Place::new("picture-inputs");
+    oj::png::write(&place.dir.join("in.png"), 1, 1, &[255; 4]).unwrap();
+    for (kind, args, hint) in [
+        ("picture.crop", &[][..], "connect a picture"),
+        ("picture.resize", &[], "connect a picture"),
+        ("picture.mask", &[], "connect a picture"),
+        (
+            "picture.resize",
+            &["picture=@in.png", "fit=fill"],
+            "stretch, contain or cover",
+        ),
+        (
+            "picture.mask",
+            &["picture=@in.png", "shape=circle"],
+            "box or ellipse",
+        ),
+    ] {
+        let mut command = vec!["make", kind, "--out", "out"];
+        command.extend(args);
+        let made = place.oj(&command);
+        assert!(made.ok, "{}{}", made.out, made.err);
+        let said = std::fs::read_to_string(place.dir.join("out/said.txt")).unwrap();
+        assert!(said.contains(hint) && said.lines().count() == 1, "{said}");
+        assert!(!place.dir.join("out/picture.png").exists());
+        assert!(!place.dir.join("out/mask.png").exists());
+    }
+}
+
+/// Four steps. Each is saved before the worker says how far it got. A
+/// failure at step k can happen only once for the same inputs. A test can
+/// hold the first step until it puts a file called "go" beside the counter.
+const STEPS: &str = "kind test.steps\nclock job\nworker python3 -B -E -s steps.py\n\
+resume\nlimit time 6h\n\
+in fail value default=0\nin take value default=1\nin mode value text\n\
+out start value\nout made value\n";
+
+const STEP_WORKER: &str = r#"import os, pathlib, struct, sys, time
+src, dst = sys.stdin.buffer, sys.stdout.buffer
+def say(line):
+    dst.write(line + b"\n")
+    dst.flush()
+def preview(red, w=2, h=1):
+    pic = struct.pack("<IIII", w, h, 1, 0) + bytes([red, 0, 0, 255]) * (w * h)
+    say(b"preview picture %d\n" % len(pic) + pic)
+def number(port, n):
+    body = str(n).encode()
+    say(b"out %s number %d\n" % (port, len(body)) + body)
+
+assert src.readline() == b"run\n"
+name, size = src.readline().split()
+assert name == b"work"
+work = pathlib.Path(src.read(int(size)).decode("utf-8"))
+assert src.read(1) == b"\n" and work.is_absolute() and work.is_dir()
+assert len(work.name) == 64 and work.name == ("%064x" % int(work.name, 16))
+inputs = {}
+while True:
+    line = src.readline()
+    if line == b"end\n":
+        break
+    name, port, ty, size = line.split()
+    assert name == b"in"
+    inputs[port.decode()] = src.read(int(size)).decode()
+    assert src.read(1) == b"\n"
+take, fail, mode = int(inputs["take"]), int(inputs["fail"]), inputs["mode"]
+counter = work / "step"
+start = int(counter.read_text()) if counter.exists() else 0
+if mode == "scratch":
+    assert pathlib.Path(os.environ["TMPDIR"]) in work.parents
+if mode.startswith("sibling-"):
+    assert os.environ["OJ_CONFINED"] == "yes"
+    try:
+        (work.parent / mode[8:] / "step").write_text("changed")
+    except PermissionError:
+        pass
+    else:
+        say(b"fail the worker could write another key")
+        sys.exit()
+for step in range(start + 1, 5):
+    counter.write_text(str(step))
+    say(b"progress %.2f working" % (step / 4))
+    if step == start + 1:
+        if mode == "burst":
+            for red in range(1, 21):
+                preview(red)
+                time.sleep(.01)
+        elif mode == "wide":
+            preview(1, 1025)
+        elif mode != "quiet":
+            preview(take)
+        if mode in ("hold", "burst") and not start:
+            while not (work / "go").exists():
+                time.sleep(.01)
+    if step == fail:
+        say(b"fail stopped at step %d" % step)
+        sys.exit()
+number(b"start", start)
+number(b"made", take)
+say(b"done")
+"#;
+
+fn steps(name: &str) -> Place {
+    let place = Place::new(name);
+    place.write("kinds/test.steps/kind.oj", STEPS);
+    place.write("kinds/test.steps/steps.py", STEP_WORKER);
+    place.write(
+        "kinds/test.steps/README.md",
+        "A worker that saves each step.\n",
+    );
+    let grant = place.oj(&["grant", "test.steps"]);
+    assert!(
+        grant.ok && grant.out.contains("resume"),
+        "{} {}",
+        grant.out,
+        grant.err
+    );
+    place
+}
+
+/// The folders alone: each lies beside the lock that keeps one program in it.
+fn work_folders(place: &Place) -> Vec<PathBuf> {
+    std::fs::read_dir(place.dir.join("store/work"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_none())
+        .collect()
+}
+
+#[test]
+fn a_job_resumes_in_another_run_and_keeps_only_its_result_once_done() {
+    use std::os::unix::fs::MetadataExt;
+    let place = steps("resume");
+    let shown = place.oj(&["grant", "test.steps", "--show", "--json"]);
+    assert_eq!(field(&shown.out, "resume"), "true");
+    let kinds = place.oj(&["kinds", "--json"]);
+    assert!(kinds.ok, "{}", kinds.err);
+    let facts = kinds
+        .out
+        .lines()
+        .find(|line| line.contains(r#""id":"test.steps""#))
+        .unwrap();
+    assert_eq!(field(facts, "resume"), "true");
+    assert_eq!(field(facts, "time"), "21600");
+
+    let plan = || place.oj(&["make", "test.steps", "fail=2", "--plan", "--json"]);
+    let before = plan();
+    assert_eq!(field(&before.out, "resume"), "true");
+    assert!(!before.out.contains(r#""resumes":true"#));
+    assert!(!place.dir.join("store/work").exists());
+
+    let make = || place.oj(&["make", "test.steps", "fail=2", "--out", "out", "--json"]);
+    let failed = make();
+    assert_eq!(failed.code, Some(1), "{} {}", failed.out, failed.err);
+    assert!(failed.out.contains("stopped at step 2"), "{}", failed.out);
+    let folders = work_folders(&place);
+    assert_eq!(folders.len(), 1);
+    let work = &folders[0];
+    let meta = std::fs::symlink_metadata(work).unwrap();
+    assert_eq!(meta.uid(), rustix::process::getuid().as_raw());
+    assert_eq!(meta.mode() & 0o777, 0o700);
+    assert_eq!(std::fs::read_to_string(work.join("step")).unwrap(), "2");
+    let key = work.file_name().unwrap();
+    let result = place.dir.join("store").join(key);
+    assert!(!result.exists());
+    assert!(plan().out.contains(r#""resumes":true"#));
+    let human = place.oj(&["make", "test.steps", "fail=2", "--plan"]);
+    assert!(
+        human.out.contains("resumes from earlier work"),
+        "{}",
+        human.out
+    );
+    // The take and sample rate are both part of the key.
+    for change in [&["take=2"][..], &["--rate", "44100"][..]] {
+        let mut args = vec!["make", "test.steps", "fail=2", "--plan", "--json"];
+        args.extend(change);
+        let other = place.oj(&args);
+        assert!(
+            other.ok && !other.out.contains(r#""resumes":true"#),
+            "{} {}",
+            other.out,
+            other.err
+        );
+    }
+    let preview = place.dir.join("out/preview.png");
+    let event = failed
+        .out
+        .lines()
+        .find(|l| l.contains(r#""event":"preview""#))
+        .unwrap();
+    assert_eq!(field(event, "node"), "make");
+    assert_eq!(Path::new(field(event, "file")), preview);
+    assert_eq!((field(event, "width"), field(event, "height")), ("2", "1"));
+    assert_eq!(
+        oj::png::read(&std::fs::read(&preview).unwrap()).unwrap().2[0],
+        1
+    );
+    std::fs::create_dir(work.join("checkpoints")).unwrap();
+    std::fs::write(work.join("checkpoints/part"), "saved").unwrap();
+    let again = make();
+    assert!(again.ok, "{} {}", again.out, again.err);
+    assert_eq!(
+        std::fs::read_to_string(place.dir.join("out/start.txt")).unwrap(),
+        "2\n"
+    );
+    assert!(result.is_file() && !work.exists());
+    assert!(!preview.exists());
+    assert_eq!(field(&plan().out, "kept"), "true");
+
+    // A hit clears an earlier preview too. It has no work folder to open.
+    place.write("out/preview.png", "old");
+    std::fs::remove_dir_all(place.dir.join("store/work")).unwrap();
+    let kept = make();
+    assert!(
+        kept.ok && kept.out.contains(r#""status":"kept""#),
+        "{}",
+        kept.out
+    );
+    assert!(!kept.out.contains(r#""event":"preview""#));
+    assert!(!place.dir.join("store/work").exists() && !preview.exists());
+}
+
+#[test]
+fn the_last_checkpoint_survives_a_result_that_cannot_be_kept() {
+    let place = steps("resume-unwritten");
+    let make = || place.oj(&["make", "test.steps", "fail=1", "--out", "out", "--json"]);
+    let failed = make();
+    assert!(failed.out.contains("stopped at step 1"), "{}", failed.out);
+    let work = work_folders(&place).pop().unwrap();
+    // A plan knows the key even before the kind is allowed to run again.
+    assert!(place.oj(&["grant", "--revoke", "test.steps"]).ok);
+    let plan = place.oj(&["make", "test.steps", "fail=1", "--plan", "--json"]);
+    assert_eq!(field(&plan.out, "resumes"), "true");
+    assert!(place.oj(&["grant", "test.steps"]).ok);
+
+    // The result cannot be moved into place over a directory. The job
+    // still succeeds, but a later engine must be able to finish from 4.
+    let result = place.dir.join("store").join(work.file_name().unwrap());
+    std::fs::create_dir(&result).unwrap();
+    let done = make();
+    assert!(done.ok, "{} {}", done.out, done.err);
+    assert_eq!(std::fs::read_to_string(work.join("step")).unwrap(), "4");
+    assert!(!place.dir.join("out/preview.png").exists());
+    std::fs::remove_dir(&result).unwrap();
+    let again = make();
+    assert!(again.ok, "{} {}", again.out, again.err);
+    assert_eq!(
+        std::fs::read_to_string(place.dir.join("out/start.txt")).unwrap(),
+        "4\n"
+    );
+    assert!(result.is_file() && !work.exists());
+}
+
+fn step_news(patch: &str, commands: &[&str], last: &str) -> String {
+    let (said, got) = say_within(patch, commands, last, 12);
+    assert!(got, "waiting for {last} after {commands:?}: {said}");
+    said
+}
+
+/// The hash names all the worker's bytes, while pixels gives just RGBA.
+fn sample(red: u8) -> String {
+    let mut bytes: Vec<_> = [2u32, 1, 1, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    bytes.extend([red, 0, 0, 255].repeat(2));
+    sha256_hex(&bytes)
+}
+
+#[test]
+fn served_previews_follow_the_job_without_becoming_outputs_or_results() {
+    let place = steps("previews");
+    let patch = place.write("s.oj", "node gen test.steps mode=\"quiet\" take=7\n");
+    let serving = Serving::start(&place, &patch);
+    let tell = |line: &str| serving.tell(&place, line);
+    step_news(&patch, &["make gen"], "job gen done ran");
+    until("the earlier result", || {
+        takes_of(&serving, &place, "gen") == 1
+    });
+    let hash = sample(20);
+    let preview = format!("job gen preview 2x1 {hash}");
+    let started = Instant::now();
+    let said = step_news(
+        &patch,
+        &["set gen.mode \"burst\"", "set gen.take 8", "make gen"],
+        &preview,
+    );
+    // All twenty were sent within 0.2 s, then nothing. The newest is
+    // passed on a second after the first, without another line to wake it.
+    assert!(started.elapsed() >= Duration::from_secs(1), "{said}");
+    assert_eq!(count(&said, "job gen preview "), 2, "{said}");
+    assert!(
+        said.contains(&format!("job gen preview 2x1 {}", sample(1))),
+        "{said}"
+    );
+    assert!(said.contains("job gen progress 0.250 working"), "{said}");
+    let jobs = tell("jobs").out;
+    assert!(
+        jobs.contains(&format!(
+            "running gen 0.250 working\npreview gen 2x1 {hash}\n"
+        )),
+        "{jobs}"
+    );
+    let pixels = format!("pixels {hash}");
+    let rgba = [20, 0, 0, 255];
+    assert!(tell(&pixels)
+        .out
+        .contains(&format!("{pixels} 2x1 {}", oj::ws::base64(&rgba.repeat(2)))));
+    assert!(tell(&format!("{pixels} 1"))
+        .out
+        .contains(&format!("{pixels} 1x1 {}", oj::ws::base64(&rgba))));
+    assert!(!tell(&format!("pixels {}", sample(1))).ok);
+    assert!(!tell(&format!("results keep {hash}")).ok);
+    let values = say_all(
+        &patch,
+        &["watch gen.made", "watch gen.busy", "watch gen.progress"],
+    );
+    for line in [
+        "value gen.made 7",
+        "value gen.busy 1",
+        "value gen.progress 0.25",
+    ] {
+        assert!(
+            values.lines().any(|l| l == line),
+            "{line} missing: {values}"
+        );
+    }
+    assert_eq!(takes_of(&serving, &place, "gen"), 1);
+    let work = work_folders(&place).pop().unwrap();
+    std::fs::write(work.join("go"), "").unwrap();
+    until("the new result", || {
+        takes_of(&serving, &place, "gen") == 2 && !work.exists()
+    });
+    assert!(tell("watch gen.made").out.contains("value gen.made 8"));
+    assert!(!tell("jobs").out.contains("preview"));
+    assert!(tell(&pixels).ok);
+    assert!(!tell("results gen").out.contains(&hash));
+    for dir in ["store", "s.oj.results", "s.oj.blobs"] {
+        assert!(!place.dir.join(dir).join(&hash).exists());
+    }
+    // Replacing the job clears the old hash. Stopping it leaves the new
+    // preview available, even if a client asked for it before the stop.
+    step_news(
+        &patch,
+        &["set gen.mode \"hold\"", "set gen.take 9", "make gen"],
+        "job gen preview",
+    );
+    assert!(!tell(&pixels).ok);
+    let other = format!("pixels {}", sample(9));
+    assert!(tell(&other).ok && tell("cancel gen").ok);
+    assert!(tell(&other).ok);
+    assert!(tell("del gen").ok);
+    assert!(!tell(&other).ok);
+}
+
+#[test]
+fn the_next_press_resumes_after_failure_cancel_a_newer_press_or_the_node_going() {
+    let place = steps("press-resume");
+    let patch = place.write("s.oj", "node gen test.steps fail=3\n");
+    let serving = Serving::start(&place, &patch);
+    let tell = |line: &str| serving.tell(&place, line);
+    let why = step_news(&patch, &["make gen"], "job gen failed");
+    assert!(why.contains("stopped at step 3"), "{why}");
+    let first = work_folders(&place).pop().unwrap();
+    assert!(tell(&format!("pixels {}", sample(1))).ok);
+    step_news(&patch, &["make gen"], "job gen done ran");
+    assert!(tell("watch gen.start").out.contains("value gen.start 3"));
+    until("finished work removed", || !first.exists());
+
+    step_news(
+        &patch,
+        &["set gen.mode \"hold\"", "set gen.fail 0", "make gen"],
+        "job gen preview",
+    );
+    let cancelled = work_folders(&place).pop().unwrap();
+    assert!(tell("cancel gen").ok);
+    let saved = |dir: &Path| assert_eq!(std::fs::read_to_string(dir.join("step")).unwrap(), "1");
+    saved(&cancelled);
+    step_news(&patch, &["set gen.take 2", "make gen"], "job gen preview");
+    let second = work_folders(&place)
+        .into_iter()
+        .find(|p| *p != cancelled)
+        .unwrap();
+    let said = step_news(&patch, &["set gen.take 3", "make gen"], "job gen preview");
+    assert!(said.contains("job gen stopped"), "{said}");
+    assert_eq!(work_folders(&place).len(), 3);
+    assert!(tell("del gen").ok);
+    for work in work_folders(&place) {
+        saved(&work);
+    }
+    step_news(
+        &patch,
+        &["node gen test.steps mode=\"hold\" take=2", "make gen"],
+        "job gen done ran",
+    );
+    assert!(tell("watch gen.start").out.contains("value gen.start 1"));
+    until("only the finished key went", || !second.exists());
+    saved(&cancelled);
+    step_news(&patch, &["set gen.take 1", "make gen"], "job gen done ran");
+    assert!(tell("watch gen.start").out.contains("value gen.start 1"));
+    until("cancelled work finished", || !cancelled.exists());
+    assert_eq!(work_folders(&place).len(), 1);
+
+    // The engine itself goes away with a job in flight. Another engine
+    // finds the same checkpoint.
+    step_news(&patch, &["set gen.take 4", "make gen"], "job gen preview");
+    drop(serving);
+    assert_eq!(work_folders(&place).len(), 2);
+    let again = Serving::start(&place, &patch);
+    step_news(&patch, &["make gen"], "job gen done ran");
+    assert!(again
+        .tell(&place, "watch gen.start")
+        .out
+        .contains("value gen.start 1"));
+    until("work found by the next engine finished", || {
+        work_folders(&place).len() == 1
+    });
+}
+
+#[test]
+fn only_a_worker_job_can_resume_and_only_once_without_arguments() {
+    for manifest in [
+        "kind t\nresume\n",
+        "kind t\nclock job\nresume\n",
+        "kind t\nworker test\nresume\n",
+        "kind t\nclock job\nworker test\nresume yes\n",
+        "kind t\nclock job\nworker test\nresume\nresume\n",
+    ] {
+        let errors = oj_core::parse_kind(manifest).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].to_string().contains("resume"));
+    }
+}
+
+#[test]
+fn old_work_is_swept_at_start_only_when_every_entry_is_old() {
+    let place = Place::new("sweep-work");
+    let root = place.dir.join("store/work");
+    let now = std::time::SystemTime::now();
+    let age = |path: &Path, days: u64| {
+        let old = now - Duration::from_secs(days * 86400);
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    };
+    let folder = |name: &str, days| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        age(&dir, days);
+        dir
+    };
+    let stale = folder(&"1".repeat(64), 15);
+    std::fs::write(stale.join("step"), "old").unwrap();
+    age(&stale.join("step"), 15);
+    age(&stale, 15);
+    let young = folder(&"2".repeat(64), 13);
+    let updated = folder(&"3".repeat(64), 15);
+    let nested = updated.join("checkpoints");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::write(nested.join("step"), "fresh").unwrap();
+    age(&nested, 15);
+    age(&updated, 15);
+    let other = folder("unrelated", 15);
+    let link = root.join("4".repeat(64));
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+    // A lock goes with its folder: alone and old it is removed, beside
+    // work that is kept it stays.
+    let lock = |name: &str, days| {
+        let file = root.join(format!("{name}.lock"));
+        std::fs::write(&file, "").unwrap();
+        age(&file, days);
+        file
+    };
+    let orphan = lock(&"5".repeat(64), 15);
+    let held = lock(&"2".repeat(64), 15);
+
+    // No press or even a worker is needed to collect old work.
+    let patch = place.write("empty.oj", "");
+    let _serving = Serving::start(&place, &patch);
+    until("the old work is gone", || {
+        !stale.exists() && !orphan.exists()
+    });
+    assert!(young.is_dir() && nested.join("step").is_file());
+    assert!(other.is_dir() && link.is_symlink());
+    assert!(held.is_file());
+}
+
+#[test]
+fn a_work_folder_is_never_opened_through_a_link() {
+    let place = steps("work-links");
+    let run = || place.oj(&["make", "test.steps", "fail=1", "--out", "out", "--json"]);
+    assert!(run().out.contains("stopped at step 1"));
+    let work = work_folders(&place).pop().unwrap();
+    let saved = place.dir.join("elsewhere");
+    std::fs::rename(&work, &saved).unwrap();
+    std::os::unix::fs::symlink(&saved, &work).unwrap();
+    let plan = place.oj(&["make", "test.steps", "fail=1", "--plan", "--json"]);
+    assert!(!plan.out.contains(r#""resumes":true"#));
+    let refused = || {
+        let ran = run();
+        assert!(
+            !ran.ok && ran.out.contains("work folder") && ran.out.contains("link"),
+            "{} {}",
+            ran.out,
+            ran.err
+        );
+        assert_eq!(std::fs::read_to_string(saved.join("step")).unwrap(), "1");
+    };
+    refused();
+    std::fs::remove_file(&work).unwrap();
+    let root = place.dir.join("store/work");
+    std::fs::remove_dir_all(&root).unwrap();
+    std::os::unix::fs::symlink(&saved, &root).unwrap();
+    refused();
+    // The store itself is the person's folder: a link on the way to it is
+    // theirs (a home folder on another disk, /tmp on macOS) and is followed.
+    let real = place.dir.join("real-store");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, place.dir.join("via")).unwrap();
+    let through_store = place
+        .command(&["make", "test.steps", "fail=1", "--out", "out", "--json"])
+        .env("OJ_STORE", "via/")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&through_store.stdout).contains("stopped at step 1"),
+        "{through_store:?}"
+    );
+    let kept: Vec<_> = std::fs::read_dir(real.join("work"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_none())
+        .collect();
+    assert_eq!(kept.len(), 1);
+    let kept = &kept[0];
+    assert!(!kept.is_symlink());
+    assert_eq!(std::fs::read_to_string(kept.join("step")).unwrap(), "1");
+}
+
+#[test]
+fn one_program_at_a_time_works_in_a_jobs_folder() {
+    let place = steps("work-lock");
+    let mut first = place
+        .command(&["make", "test.steps", "mode=hold", "--out", "a", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let work = loop {
+        let found = std::fs::read_dir(place.dir.join("store/work"))
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.join("step").is_file());
+        if let Some(work) = found {
+            break work;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the first run never began"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let second = place.oj(&["make", "test.steps", "mode=hold", "--out", "b", "--json"]);
+    assert!(
+        !second.ok
+            && second
+                .out
+                .contains("an earlier run of this job is still ending"),
+        "{} {}",
+        second.out,
+        second.err
+    );
+    assert_eq!(std::fs::read_to_string(work.join("step")).unwrap(), "1");
+    std::fs::write(work.join("go"), "").unwrap();
+    assert!(first.wait().unwrap().success());
+    // Once the first has ended and its result is kept, the folder and the
+    // hold on it are gone, and the same job is answered from that result.
+    assert!(!work.exists());
+    let again = place.oj(&["make", "test.steps", "mode=hold", "--out", "b", "--json"]);
+    assert!(
+        again.ok && again.out.contains(r#""kept":true"#),
+        "{}",
+        again.out
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_confined_worker_can_write_only_its_own_key() {
+    let place = steps("work-confined");
+    let stopped = place.oj(&["make", "test.steps", "fail=1", "--out", "out"]);
+    assert_eq!(stopped.code, Some(1));
+    let other = work_folders(&place).pop().unwrap();
+    let mode = format!(
+        "mode=sibling-{}",
+        other.file_name().unwrap().to_str().unwrap()
+    );
+    let own = place
+        .command(&["make", "test.steps", &mode, "--out", "out", "--json"])
+        .env("OJ_REQUIRE_SANDBOX", "1")
+        .output()
+        .unwrap();
+    assert!(
+        own.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&own.stdout),
+        String::from_utf8_lossy(&own.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(other.join("step")).unwrap(), "1");
+    assert_eq!(work_folders(&place), [other]);
+}
+
+#[test]
+fn an_empty_store_gives_only_scratch_and_a_relative_store_gives_an_absolute_utf8_path() {
+    let place = steps("work-store");
+    let run = |store: &str| {
+        place
+            .command(&[
+                "make",
+                "test.steps",
+                "fail=1",
+                if store.is_empty() {
+                    "mode=scratch"
+                } else {
+                    "mode=save"
+                },
+                "--out",
+                "out",
+                "--json",
+            ])
+            .env("OJ_STORE", store)
+            .output()
+            .unwrap()
+    };
+    for _ in 0..2 {
+        let tmp = run("");
+        assert!(
+            String::from_utf8_lossy(&tmp.stdout).contains("stopped at step 1"),
+            "{tmp:?}"
+        );
+        assert!(!std::fs::read_dir(&place.dir).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("oj-worker-")));
+    }
+    assert!(!place.dir.join("store").exists());
+    let relative = "earlier études";
+    let failed = run(relative);
+    assert!(
+        String::from_utf8_lossy(&failed.stdout).contains("stopped at step 1"),
+        "{failed:?}"
+    );
+    assert!(place.dir.join(relative).join("work").is_dir());
+    assert!(run(relative).status.success());
+}
+
+#[test]
+fn a_worker_without_resume_gets_the_same_bytes_and_can_send_a_preview_even_to_render() {
+    let place = Place::new("plain-protocol");
+    place.write(
+        "kinds/test.raw/kind.oj",
+        "kind test.raw\nclock job\nworker python3 -B -E -s raw.py\n\
+        in words value text default=\"tea\"\nin gain value default=2.5\n\
+        in take value default=1\nout n value\n",
+    );
+    place.write(
+        "kinds/test.raw/README.md",
+        "The worker checks every byte.\n",
+    );
+    place.write(
+        "kinds/test.raw/raw.py",
+        r#"import struct, sys
+src, dst = sys.stdin.buffer, sys.stdout.buffer
+for take in (1, 2):
+    expected = b"run\nin words text 3\ntea\nin gain number 3\n2.5\nin take number 1\n%d\nend\n" % take
+    got = src.read(len(expected))
+    if not got:
+        break
+    assert got == expected, got
+    pic = struct.pack("<IIII", 1, 1, 1, 0) + b"\x12\x34\x56\xff"
+    dst.write(b"preview picture 20\n" + pic + b"\nout n number 1\n1\ndone\n")
+    dst.flush()
+"#,
+    );
+    assert!(place.oj(&["grant", "test.raw"]).ok);
+    let patch = place.write("r.oj", "node gen test.raw\n");
+    let rendered = place.oj(&["render", &patch, "--seconds", "0.1"]);
+    assert!(
+        rendered.ok && !rendered.out.contains("preview"),
+        "{} {}",
+        rendered.out,
+        rendered.err
+    );
+    assert!(!place.dir.join("preview.png").exists());
+    assert!(!place.dir.join("store/work").exists());
+    // Reusing the same program, each job shows its first preview at once.
+    let made = place
+        .command(&["make", "test.raw", "--out", "out", "--takes", "2", "--json"])
+        .env("OJ_STORE", "")
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let lines = String::from_utf8_lossy(&made.stdout);
+    assert_eq!(count(&lines, r#"{"event":"preview""#), 2, "{lines}");
+    for take in [1, 2] {
+        assert!(!place
+            .dir
+            .join(format!("out/take-{take}/preview.png"))
+            .exists());
+    }
+}
+
+#[test]
+fn a_preview_too_wide_fails_the_job_with_the_limit() {
+    let place = steps("preview-limit");
+    let made = place.oj(&["make", "test.steps", "mode=wide", "--out", "out", "--json"]);
+    assert_eq!(made.code, Some(1), "{} {}", made.out, made.err);
+    let failed = made
+        .out
+        .lines()
+        .find(|l| l.contains(r#""event":"failed""#))
+        .unwrap();
+    for word in ["preview", "1025", "1024"] {
+        assert!(failed.contains(word), "{failed}");
+    }
+    assert!(!place.dir.join("out/preview.png").exists());
+    assert!(!place.dir.join("out/made.txt").exists());
+    assert_eq!(work_folders(&place).len(), 1);
+}
+
+#[test]
+fn make_writes_each_preview_before_saying_so_and_keeps_it_on_stop() {
+    let place = steps("preview-during");
+    let file = place.dir.join("o/preview.png");
+    let other = place.write("other", "theirs");
+    std::fs::create_dir(place.dir.join("o")).unwrap();
+    std::os::unix::fs::symlink(&other, &file).unwrap();
+    let mut child = place
+        .command(&["make", "test.steps", "mode=burst", "--out", "o", "--json"])
+        .env("OJ_JOB_SECONDS", "15")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+    for red in [1, 20] {
+        let event = output
+            .by_ref()
+            .map(Result::unwrap)
+            .find(|l| l.contains(r#""event":"preview""#))
+            .expect("preview while the job runs");
+        assert_eq!(Path::new(field(&event, "file")), file);
+        assert!(!file.is_symlink());
+        let (w, h, rgba) = oj::png::read(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!((w, h, rgba), (2, 1, [red, 0, 0, 255].repeat(2)));
+    }
+    assert_eq!(std::fs::read_to_string(other).unwrap(), "theirs");
+    assert!(Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap()
+        .success());
+    assert_eq!(child.wait().unwrap().code(), Some(130));
+    assert!(output
+        .map(Result::unwrap)
+        .any(|l| l.contains(r#""event":"stopped""#)));
+    assert!(file.is_file() && !place.dir.join("o/start.txt").exists());
+    assert_eq!(work_folders(&place).len(), 1);
+}
+
+#[test]
+fn make_keeps_a_failed_preview_in_each_take_and_removes_it_when_that_job_finishes() {
+    let place = steps("preview-takes");
+    let make = || {
+        place.oj(&[
+            "make",
+            "test.steps",
+            "fail=1",
+            "--takes",
+            "2",
+            "--out",
+            "o",
+            "--json",
+        ])
+    };
+    let failed = make();
+    assert_eq!(failed.code, Some(1), "{}", failed.out);
+    assert!(!place.dir.join("o/preview.png").exists());
+    for take in [1, 2] {
+        let file = place.dir.join(format!("o/take-{take}/preview.png"));
+        let event = failed
+            .out
+            .lines()
+            .find(|l| l.contains(&format!(r#""event":"preview","node":"take{take}""#)))
+            .unwrap();
+        assert_eq!(Path::new(field(event, "file")), file);
+        assert_eq!(
+            oj::png::read(&std::fs::read(&file).unwrap()).unwrap().2[0],
+            take
+        );
+    }
+    let done = make();
+    assert!(done.ok, "{} {}", done.out, done.err);
+    assert_eq!(done.out.matches(r#""event":"preview""#).count(), 2);
+    for take in [1, 2] {
+        let folder = place.dir.join(format!("o/take-{take}"));
+        assert!(!folder.join("preview.png").exists());
+        assert_eq!(
+            std::fs::read_to_string(folder.join("start.txt")).unwrap(),
+            "1\n"
+        );
+    }
+}
+
+#[test]
+fn a_job_inside_a_take_previews_there_and_plans_only_for_known_inputs() {
+    let place = steps("preview-inside");
+    place.write(
+        "kinds/test.flow/kind.oj",
+        "kind test.flow\nin take value default=1 -> first.take\nout made value <- next.made\n",
+    );
+    place.write(
+        "kinds/test.flow/patch.oj",
+        "node first test.steps mode=\"quiet\"\nnode next test.steps fail=1\n\
+         wire first.made -> next.take\n",
+    );
+    place.write("kinds/test.flow/README.md", "A chain.\n");
+    // Until first has run, its output holds 0. Even an exact match for
+    // those temporary inputs must not make the plan promise a resume.
+    let other = place.oj(&["make", "test.steps", "take=0", "fail=1", "--out", "other"]);
+    assert_eq!(other.code, Some(1), "{}", other.out);
+    let plan = || {
+        place.oj(&[
+            "make",
+            "test.flow",
+            "--takes",
+            "1",
+            "--out",
+            "o",
+            "--plan",
+            "--json",
+        ])
+    };
+    let before = plan();
+    assert!(before.ok, "{}", before.err);
+    assert!(before
+        .out
+        .contains(r#""kept":null,"after":["take1/first"]"#));
+    assert!(!before.out.contains(r#""resumes":true"#));
+
+    let make = || place.oj(&["make", "test.flow", "--takes", "1", "--out", "o", "--json"]);
+    let failed = make();
+    let file = place.dir.join("o/take-1/preview.png");
+    assert!(
+        failed
+            .out
+            .contains(r#""event":"preview","node":"take1/next""#),
+        "{} {}",
+        failed.out,
+        failed.err
+    );
+    assert!(file.is_file() && !place.dir.join("o/preview.png").exists());
+    let known = plan();
+    assert_eq!(field(&known.out, "resumes"), "true");
+    assert!(file.is_file());
+    let done = make();
+    assert!(done.ok && !file.exists(), "{} {}", done.out, done.err);
+}
+
+#[test]
+fn limits_take_minutes_and_hours_and_the_worker_waits_for_its_own_deadline() {
+    for (length, seconds) in [
+        ("90m", 5400.0),
+        ("6h", 21600.0),
+        ("21600", 21600.0),
+        ("0.5m", 30.0),
+    ] {
+        for clock in ["", "clock job\n", "clock job\nworker ./w\n"] {
+            let kind = oj_core::parse_kind(&format!("kind t\n{clock}limit time {length}")).unwrap();
+            assert_eq!(kind.time_limit, Some(seconds));
+        }
+    }
+    for wrong in ["1s", "6hr", "90min", "3d", "0h", "-1m", "NaNh", "1e38h"] {
+        let errors = oj_core::parse_kind(&format!("kind t\nlimit time {wrong}")).unwrap_err();
+        let why = errors[0].to_string();
+        assert!(
+            why.contains("limit time") && why.contains("minutes") && why.contains("hours"),
+            "{why}"
+        );
+    }
+
+    // Scale time down by 6,000. Ten minutes is 0.1 s and six hours is
+    // 3.6 s. The worker takes 0.4 s and says progress along the way.
+    let place = Place::new("long");
+    place.write("kinds/test.free/kind.oj", &format!("{FREE}limit time 6h\n"));
+    assert!(place.oj(&["grant", "test.free"]).ok);
+    let run = |limit: &str| {
+        place
+            .command(&["make", "test.free", "pause=0.4", "--out", "out", "--json"])
+            .env("OJ_JOB_SECONDS", limit)
+            .output()
+            .unwrap()
+    };
+    let short = run("0.1");
+    assert!(
+        !short.status.success()
+            && String::from_utf8_lossy(&short.stdout)
+                .contains("the worker did not finish in 0.1 s"),
+        "{short:?}"
+    );
+    let long = run("3.6");
+    assert!(long.status.success(), "{long:?}");
+    assert!(std::fs::read_to_string(place.dir.join("out/said.txt"))
+        .unwrap()
+        .contains("made"));
+}
+
+// All the fixtures have real tensor extents and a recognisable payload.
+// JSON order is independent of data order.
+fn safetensors(header: &str, size: usize) -> Vec<u8> {
+    let n = header.len().next_multiple_of(8);
+    let mut bytes = (n as u64).to_le_bytes().to_vec();
+    bytes.extend_from_slice(header.as_bytes());
+    bytes.resize(8 + n, b' ');
+    bytes.extend((0..size).map(|i| i as u8));
+    bytes
+}
+
+fn lora_file(down: &str, up: &str, metadata: Option<serde_json::Value>) -> Vec<u8> {
+    let mut header = serde_json::json!({
+        (format!("block.{down}")): {"dtype":"BF16","shape":[2,6],"data_offsets":[12,36]},
+        (format!("block.{up}")): {"dtype":"BF16","shape":[3,2],"data_offsets":[0,12]},
+        "block.alpha": {"dtype":"F32","shape":[],"data_offsets":[36,40]}
+    });
+    if let Some(metadata) = metadata {
+        header["__metadata__"] = metadata;
+    }
+    safetensors(&header.to_string(), 40)
+}
+
+fn read_lora(place: &Place, bytes: &[u8], valid: bool) -> [String; 5] {
+    std::fs::write(place.dir.join("x.safetensors"), bytes).unwrap();
+    let made = place.oj(&[
+        "make",
+        "lora.read",
+        "file=@x.safetensors",
+        "--out",
+        "d",
+        "--json",
+    ]);
+    assert!(made.ok, "{}{}", made.out, made.err);
+    let report: serde_json::Value = serde_json::from_str(made.out.lines().last().unwrap()).unwrap();
+    assert_eq!(report["status"], "done", "{report}");
+    assert_eq!(report["jobs"][0]["worker"], false);
+    let text = ["base", "trigger", "rank", "licence", "said"]
+        .map(|key| std::fs::read_to_string(place.dir.join(format!("d/{key}.txt"))).unwrap());
+    assert_eq!(report["jobs"][0]["said"], text[4]);
+    let out = place.dir.join("d/lora.safetensors");
+    assert!(!place.dir.join("d/lora.bin").exists());
+    if valid {
+        assert_eq!(report["outputs"][0]["port"], "lora", "{report}");
+        assert_eq!(report["outputs"][0]["type"], "model.lora");
+        assert_eq!(std::fs::read(out).unwrap(), bytes);
+    } else {
+        assert!(!out.exists(), "{report}");
+        assert_eq!(report["outputs"].as_array().unwrap().len(), 5);
+        assert_eq!(text[4].lines().count(), 1, "{report}");
+        assert_eq!(text[2], "0\n");
+    }
+    text
+}
+
+#[test]
+fn lora_read_keeps_the_file_and_prefers_modelspec_to_training_metadata() {
+    let place = Place::new("model-spec");
+    let bytes = lora_file(
+        "lora_A.weight",
+        "lora_B.weight",
+        Some(serde_json::json!({
+            "modelspec.architecture": "flux-1-dev/lora",
+            "modelspec.title": "Waves",
+            "modelspec.trigger_phrase": "sea \"glass\" 🌊",
+            "modelspec.license": "Example licence",
+            "ss_base_model_version": "sdxl_base_v1-0",
+            "ss_trigger_word": "other",
+            "license": "another"
+        })),
+    );
+    let [base, trigger, rank, licence, said] = read_lora(&place, &bytes, true);
+    assert_eq!(base, "flux-1-dev");
+    assert_eq!(trigger, "sea \"glass\" 🌊");
+    assert_eq!(rank, "2\n");
+    assert_eq!(licence, "Example licence");
+    assert!(
+        said.starts_with("LoRA for flux-1-dev, rank 2, 1 layer, "),
+        "{said}"
+    );
+    assert!(
+        said.contains(" MB\n") && said.contains(&trigger) && said.contains(&licence),
+        "{said}"
+    );
+}
+
+#[test]
+fn lora_read_uses_kohya_names_and_the_largest_down_rank_including_convolutions() {
+    let place = Place::new("kohya");
+    let file = safetensors(
+        r#"{
+        "__metadata__":{"ss_base_model_version":"flux1","ss_sd_model_name":"flux1-schnell.safetensors",
+            "ss_network_dim":"64","ss_tag_frequency":"{\"set\":{\"cloud\":42}}"},
+        "lora_unet_a.lora_down.weight":{"dtype":"F16","shape":[1,4],"data_offsets":[0,8]},
+        "lora_unet_a.lora_up.weight":{"dtype":"F16","shape":[4,1],"data_offsets":[8,16]},
+        "lora_unet_b.lora_down.weight":{"shape":[3,4,1,1],"dtype":"F16","data_offsets":[16,40]},
+        "lora_unet_b.lora_up.weight":{"dtype":"F16","shape":[5,3,1,1],"data_offsets":[40,70]}
+    }"#,
+        70,
+    );
+    let [base, trigger, rank, licence, said] = read_lora(&place, &file, true);
+    assert_eq!(base, "flux-1-schnell");
+    assert!(trigger.is_empty() && licence.is_empty());
+    assert_eq!(rank, "3\n");
+    assert!(
+        said.contains("2 layers") && said.contains("rank varies"),
+        "{said}"
+    );
+}
+
+#[test]
+fn lora_read_does_not_invent_a_base_trigger_or_licence() {
+    let place = Place::new("lora-unknown");
+    for metadata in [
+        None,
+        Some(serde_json::json!({
+            "modelspec.title":"flux-1-dev", "ss_base_model_version":"flux.1",
+            "ss_sd_model_name":"my-flux1-dev-mix.safetensors", "ss_output_name":"cat"
+        })),
+    ] {
+        let file = lora_file("lora.down.weight", "lora.up.weight", metadata);
+        let [base, trigger, rank, licence, said] = read_lora(&place, &file, true);
+        assert_eq!(base, "unknown");
+        assert_eq!(rank, "2\n");
+        assert!(trigger.is_empty() && licence.is_empty());
+        assert!(said.contains("licence of the base not stated"), "{said}");
+    }
+}
+
+#[test]
+fn lora_read_understands_toolkit_diffusers_and_lycoris() {
+    let place = Place::new("toolkit");
+    let toolkit = lora_file(
+        "lora_A.default.weight",
+        "lora_B.default.weight",
+        Some(serde_json::json!({
+            "ss_base_model_version":"flux2_klein_4b",
+            "ss_tag_frequency": r#"{"1_pear":{"pear":1}}"#,
+            "software": r#"{"name":"ai-toolkit"}"#
+        })),
+    );
+    let [base, trigger, ..] = read_lora(&place, &toolkit, true);
+    assert_eq!(base, "flux-2-klein-4b");
+    assert_eq!(trigger, "pear");
+    let peft = lora_file(
+        "lora_A",
+        "lora_B",
+        Some(serde_json::json!({
+            "format":"pt",
+            "lora_adapter_metadata": r#"{"unet.r":2,"target_modules":["a","b"],"transformer.base_model_name_or_path":"Qwen/Qwen-Image"}"#
+        })),
+    );
+    assert_eq!(read_lora(&place, &peft, true)[0], "qwen-image");
+    let lokr = lora_file("lokr_w1", "lokr_w2", None);
+    let [_, _, rank, _, said] = read_lora(&place, &lokr, true);
+    assert_eq!(rank, "0\n");
+    assert!(said.contains("LoKr"), "{said}");
+}
+
+#[test]
+fn lora_read_handles_split_factors_and_preserves_metadata_text() {
+    let place = Place::new("split");
+    let file = safetensors(
+        r#"{
+        "__metadata__":{"modelspec.trigger_phrase":"wave \uD83C\uDF0A",
+          "modelspec.license":"one\ntwo","ss_base_model_version":"sdxl_base_v1-0"},
+        "one.lokr_w1":{"dtype":"F32","shape":[3,3],"data_offsets":[0,36]},
+        "one.lokr_w2_a":{"dtype":"F32","shape":[5,2],"data_offsets":[36,76]},
+        "one.lokr_w2_b":{"dtype":"F32","shape":[2,4],"data_offsets":[76,108]},
+        "two.hada_w1_a":{"dtype":"F16","shape":[5,2],"data_offsets":[108,128]},
+        "two.hada_w1_b":{"dtype":"F16","shape":[2,4],"data_offsets":[128,144]},
+        "two.hada_w2_a":{"dtype":"F16","shape":[5,2],"data_offsets":[144,164]},
+        "two.hada_w2_b":{"dtype":"F16","shape":[2,4],"data_offsets":[164,180]},
+        "three.to_q_lora.down.weight":{"dtype":"F16","shape":[6,2],"data_offsets":[180,204]},
+        "three.to_q_lora.up.weight":{"dtype":"F16","shape":[8,6],"data_offsets":[204,300]}
+    }"#,
+        300,
+    );
+    let [base, trigger, rank, licence, said] = read_lora(&place, &file, true);
+    assert_eq!(base, "sdxl");
+    assert_eq!(trigger, "wave 🌊");
+    assert_eq!(licence, "one\ntwo");
+    assert_eq!(rank, "2\n");
+    assert!(
+        said.contains("3 layers") && !said.contains("varies"),
+        "{said}"
+    );
+    assert_eq!(said.lines().last(), Some("licence one"));
+}
+
+#[test]
+fn lora_read_rejects_bad_files_with_a_reason_and_clears_earlier_weights() {
+    let place = Place::new("bad-lora");
+    place.write("d/lora.safetensors", "earlier");
+    let layer = lora_file("lora_A.weight", "lora_B.weight", None);
+    let bad = |bytes: &[u8], reason: &str| {
+        let said = &read_lora(&place, bytes, false)[4];
+        assert!(said.contains(reason), "expected {reason:?} in {said:?}");
+    };
+    bad(&layer[..7], "8 bytes");
+    bad(&[], "give file");
+    bad(&[0; 8], "JSON object");
+    bad(&layer[..20], "header length runs past");
+    bad(&100_000_001u64.to_le_bytes(), "100 MB");
+    bad(&layer[..layer.len() - 1], "past the end");
+    bad(&safetensors("{invalid}", 0), "invalid JSON");
+    bad(&safetensors("{} other", 0), "extra bytes");
+    let mut non_utf8 = layer.clone();
+    non_utf8[10] = 0xff;
+    bad(&non_utf8, "UTF-8");
+    bad(
+        &safetensors(r#"{"__metadata__":{"x":3}}"#, 0),
+        "__metadata__",
+    );
+    bad(
+        &safetensors(r#"{"__metadata__":{"x":"\uD800"}}"#, 0),
+        "__metadata__",
+    );
+    bad(
+        &safetensors(r#"{"__metadata__":{"x":"a","\u0078":"b"}}"#, 0),
+        "duplicate key",
+    );
+    let model = lora_file("to_q.weight", "to_v.weight", None);
+    bad(&model, "not a LoRA");
+    bad(&lora_file("notlora.down", "notlora.up", None), "not a LoRA");
+    let header = std::str::from_utf8(&layer[8..layer.len() - 40]).unwrap();
+    for (was, now, reason) in [
+        ("[12,36]", "[11,35]", "overlap"),
+        ("[12,36]", "[13,37]", "gap"),
+        ("[12,36]", "[36,12]", "end before"),
+        ("[12,36]", "[12,35]", "dtype and shape"),
+        ("[36,40]", "[36,44]", "past the end"),
+        ("F32", "not-a-type", "dtype"),
+        ("F32", "F4", "whole number of bytes"),
+        ("[2,6]", "[-2,6]", "shape"),
+        ("[2,6]", "[12]", "two non-empty dimensions"),
+        ("[2,6]", "[18446744073709551615,2]", "overflows"),
+        ("[2,6]", "[18446744073709551615,0]", "overflows"),
+        ("block.lora_B", "another.lora_B", "incomplete"),
+        ("block.lora_B", "block.lora_up", "incomplete"),
+        ("lora_B.weight", "lora_B.default.weight", "incomplete"),
+        ("block.lora_B", r#"block.lora_\u0041"#, "duplicate tensor"),
+    ] {
+        assert!(header.contains(was));
+        bad(&safetensors(&header.replace(was, now), 40), reason);
+    }
+    bad(&safetensors(header, 41), "unused bytes");
+}
+
+#[test]
+fn make_sniffs_safetensors_on_plain_bytes_and_clears_the_previous_ending() {
+    let place = Place::new("sniff");
+    place.write(
+        "kinds/test.copy/kind.oj",
+        "kind test.copy\nin data value bytes\nout data value bytes\n",
+    );
+    place.write(
+        "kinds/test.copy/kind.rs",
+        "pub struct State;\npub fn process(_: &mut State, p: &Ports) {
+        let bytes = p.bytes(IN_DATA);
+        p.new_bytes(OUT_DATA, bytes.len()).copy_from_slice(bytes);
+    }",
+    );
+    place.write("kinds/test.copy/README.md", "Just the bytes.");
+    let model = lora_file("to_q.weight", "to_v.weight", None);
+    for (bytes, ext) in [
+        (model.as_slice(), "safetensors"),
+        (&model[..model.len() - 1], "bin"),
+        (b"RIFF1234WAVE", "wav"),
+        (b"fLaC", "flac"),
+    ] {
+        std::fs::write(place.dir.join("anything"), bytes).unwrap();
+        let made = place.oj(&["make", "test.copy", "data=@anything", "--out", "d"]);
+        assert!(made.ok, "{}{}", made.out, made.err);
+        assert_eq!(
+            std::fs::read(place.dir.join(format!("d/data.{ext}"))).unwrap(),
+            bytes
+        );
+        assert_eq!(std::fs::read_dir(place.dir.join("d")).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn only_a_model_lora_input_takes_the_wire_and_only_file_takes_a_blob() {
+    let place = Place::new("lora-wire");
+    place.write(
+        "kinds/test.use/kind.oj",
+        "kind test.use\nin weights value model.lora\nout said value text\n",
+    );
+    place.write(
+        "kinds/test.use/kind.rs",
+        r#"pub struct State;
+        pub fn process(_: &mut State, p: &Ports) {
+            p.write(OUT_SAID, format_args!("{} bytes", p.bytes(IN_WEIGHTS).len()));
+        }"#,
+    );
+    place.write("kinds/test.use/README.md", "Read a LoRA.");
+    let patch = place.write(
+        "song.oj",
+        "node r lora.read\nnode use test.use\nnode say ctl.print\n\
+        wire r.lora -> use.weights\nwire use.said -> say.text\n",
+    );
+    let checked = place.oj(&["check", &patch]);
+    assert!(checked.ok, "{}", checked.err);
+    let bytes = lora_file("lora_A.weight", "lora_B.weight", None);
+    std::fs::write(place.dir.join("x.safetensors"), &bytes).unwrap();
+    let added = place.oj(&["blob", "add", &patch, "x.safetensors", "r.file"]);
+    assert!(added.ok, "{}", added.err);
+    let rendered = place.oj(&["render", &patch, "--seconds", "0.1"]);
+    assert!(
+        rendered.ok
+            && rendered
+                .out
+                .contains(&format!("say: {} bytes", bytes.len())),
+        "{}{}",
+        rendered.out,
+        rendered.err
+    );
+    let wrong = place.write(
+        "wrong.oj",
+        "node a lora.read\nnode b lora.read\nwire a.lora -> b.file\n",
+    );
+    let refused = place.oj(&["check", &wrong]);
+    assert!(!refused.ok && refused.err.contains("the output carries 'model.lora' and the input takes 'bytes' (put a converter node between them)"), "{}", refused.err);
+    let direct = place.write(
+        "direct.oj",
+        &format!("node use test.use weights=blob:{}\n", "0".repeat(64)),
+    );
+    let refused = place.oj(&["check", &direct]);
+    assert!(
+        !refused.ok && refused.err.contains("model.lora"),
+        "{}",
+        refused.err
+    );
 }

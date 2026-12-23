@@ -17,7 +17,7 @@ import { manifestForDynamic } from '../../engine/manifest';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import type { CoreNotice } from '../coreGraph';
-import { askPromptFocus, generatorOf } from '../corePictures';
+import { allowHint, askPromptFocus, generatorOf, setAllowWorker, type AllowSaid } from '../corePictures';
 import { _forgetPicturesForTests, SETTLE_AGAIN_MS } from '../corePictureFeed';
 import { _forgetJobsForTests, parseJobNews } from '../coreJobs';
 import { useCoreJob, useCorePicture } from '../useCorePicture';
@@ -26,14 +26,17 @@ import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 import older from './fixtures/olderGenerators.json';
 
-const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+/** The shipped kinds as an engine lists them where the images API is allowed and ComfyUI, ChatGPT and Gemini are not yet. */
+const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind.id === 'picture.openai' ? { ...kind, allowed: true } : kind]));
 /** Generators of the shape the images API and ComfyUI had before the contract (`my.sized`: width and height; `my.paint`: one picture, a seed, no sends). They are not in the session's list of generators. */
 const WITH_OLDER = new Map([...KINDS, ...(older as Kind[]).map((kind) => [kind.id, kind] as const)]);
 
-async function card(lines: string[], id = 'gen', sockets?: ReactNode) {
+/** A card for the node `id`; its kind allowed on this computer unless `allowed` says not. */
+async function card(lines: string[], id = 'gen', sockets?: ReactNode, allowed = true) {
     const model: CoreModel = { kinds: WITH_OLDER, patch: docFromLines(lines), layout: docFromLines([]) };
     const node = projectGraph(model, emptyOverlay()).nodes.get(id)!;
-    const kind = WITH_OLDER.get(model.patch.nodes.get(id)!.kind)!;
+    const listed = WITH_OLDER.get(model.patch.nodes.get(id)!.kind)!;
+    const kind = listed.worker === undefined ? listed : { ...listed, allowed };
     const manifest = manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind));
     session.patch = model.patch;
     const shown = render(<CorePictureCard node={node} kind={kind} generator={generatorOf(kind)!} manifest={manifest} sockets={sockets} />);
@@ -179,7 +182,7 @@ describe('the Picture card', () => {
             expect(setInput).not.toHaveBeenCalled();
             // The long side changes (ComfyUI's `size`); the exact size still wins over it until Make sets it back.
             const model: CoreModel = { kinds: WITH_OLDER, patch: docFromLines([`node gen ${kindId} prompt="a quiet harbour" width=768 height=512${size}`]), layout: docFromLines([]) };
-            const kind = WITH_OLDER.get(kindId)!;
+            const kind = { ...WITH_OLDER.get(kindId)!, allowed: true };
             rerender(<CorePictureCard node={projectGraph(model, emptyOverlay()).nodes.get('gen')!} kind={kind} generator={generatorOf(kind)!} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} />);
             expect(screen.getByRole('button', { name: 'Wide' }).getAttribute('aria-pressed')).toBe('true');
             fireEvent.click(screen.getByRole('button', { name: 'Make' }));
@@ -778,6 +781,249 @@ describe('the Picture card on an engine that runs only what is pressed', () => {
         expect(container.querySelector<HTMLElement>('[data-picture-card="gen"]')!.dataset.pictureState).not.toBe('busy');
         expect(screen.getByRole('button', { name: 'Make' }).getAttribute('aria-disabled')).toBe('false');
         expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    });
+
+    describe('a generator not allowed yet', () => {
+        const CODEX = ['node gen picture.codex'];
+        const DESKTOP = { state: 'running', patch: '/home/me/Songs/one.oj', door: { url: 'ws://127.0.0.1:1', word: 'w' }, pid: 1, restarts: 0 } as never;
+        /**
+         * The engine said `allowed picture.codex` and the session read the kinds again (`kinds`):
+         * the card is not drawn again from outside, its node did not change.
+         */
+        function allowedNow() {
+            session.kinds = new Map([...KINDS].map(([id, kind]) => [id, id === 'picture.codex' ? { ...kind, allowed: true } : kind]));
+            act(() => heard.get('kinds')?.forEach((listener) => listener(session.kinds)));
+        }
+        afterEach(() => {
+            setAllowWorker(null);
+            session.kinds = KINDS;
+        });
+
+        it('shows Allow in Make\'s place before any press, with what it runs and where it sends on hover', async () => {
+            pressing('started');
+            setAllowWorker(vi.fn(async () => 'no' as const));
+            useCoreRuntime.setState({ engine: DESKTOP });
+            const { container } = await card(CODEX, 'gen', undefined, false);
+            expect(screen.queryByRole('button', { name: 'Make' })).toBeNull();
+            const allow = screen.getByRole('button', { name: 'Allow' });
+            expect(allow.closest('.core-picture-card__make-group')).toBeTruthy();
+            expect(allow.classList.contains('core-picture-card__make')).toBe(true);
+            // No failure pill, no long toast: nothing was pressed.
+            expect(container.querySelector('[data-picture-failure]')).toBeNull();
+            expect(allowHint(WITH_OLDER.get('picture.codex')!)).toBe('Runs codex on this computer. Sends to OpenAI. Uses your plan.');
+        });
+
+        it('sends no press while not allowed: Enter and Allow ask the app, nothing else', async () => {
+            pressing('started');
+            const allowWorker = vi.fn(async () => 'no' as const);
+            setAllowWorker(allowWorker);
+            useCoreRuntime.setState({ engine: DESKTOP });
+            await card(CODEX, 'gen', undefined, false);
+            fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+            fireEvent.keyDown(prompt(), { key: 'Enter' });
+            await wait(0);
+            fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+            await wait(0);
+            expect(allowWorker).toHaveBeenCalledWith('picture.codex', '/home/me/Songs/one.oj');
+            expect(allowWorker).toHaveBeenCalledTimes(2);
+            expect(presses()).toHaveLength(0);
+            expect(setInput).not.toHaveBeenCalled();
+        });
+
+        it('after a yes, once the kinds say allowed, the Enter that asked makes the picture once', async () => {
+            pressing('started');
+            let yes: (said: AllowSaid) => void = () => {};
+            const allowWorker = vi.fn(() => new Promise<AllowSaid>((resolve) => {
+                yes = resolve;
+            }));
+            setAllowWorker(allowWorker);
+            useCoreRuntime.setState({ engine: DESKTOP });
+            await card(CODEX, 'gen', undefined, false);
+            fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+            fireEvent.keyDown(prompt(), { key: 'Enter' });
+            // While the dialog is open, Allow asks nothing more.
+            fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+            expect(allowWorker).toHaveBeenCalledTimes(1);
+            await act(async () => yes('yes'));
+            expect(presses()).toHaveLength(0);
+            // The engine says `allowed picture.codex`; the kinds are read again.
+            allowedNow();
+            await wait(0);
+            expect(screen.getByRole('button', { name: 'Make' })).toBeTruthy();
+            expect(setInput).toHaveBeenCalledTimes(1);
+            expect(setInput).toHaveBeenCalledWith('gen', 'prompt', '"a lighthouse"', 'Make picture', {});
+            expect(presses()).toHaveLength(1);
+            // Read again, nothing more is made.
+            allowedNow();
+            await wait(0);
+            expect(presses()).toHaveLength(1);
+        });
+
+        it('makes nothing after a no, or after an Allow pressed with no words', async () => {
+            pressing('started');
+            setAllowWorker(vi.fn(async () => 'no' as const));
+            useCoreRuntime.setState({ engine: DESKTOP });
+            await card(CODEX, 'gen', undefined, false);
+            fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+            fireEvent.keyDown(prompt(), { key: 'Enter' });
+            await wait(0);
+            allowedNow();
+            await wait(0);
+            expect(presses()).toHaveLength(0);
+            cleanup();
+            session.kinds = KINDS;
+            setAllowWorker(vi.fn(async () => 'yes' as const));
+            await card(CODEX, 'gen', undefined, false);
+            fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+            await wait(0);
+            allowedNow();
+            await wait(0);
+            expect(presses()).toHaveLength(0);
+            expect(setInput).not.toHaveBeenCalled();
+        });
+
+        /** An Allow whose dialog answers when the test says. */
+        function dialogOpen() {
+            let answer: (said: AllowSaid) => void = () => {};
+            let fail: (why: Error) => void = () => {};
+            const allowWorker = vi.fn(() => new Promise<AllowSaid>((resolve, reject) => {
+                answer = resolve;
+                fail = reject;
+            }));
+            setAllowWorker(allowWorker);
+            return { allowWorker, answer: (said: AllowSaid) => act(async () => answer(said)), fail: (why: string) => act(async () => fail(new Error(why))) };
+        }
+
+        it('a kind allowed from elsewhere while the dialog is open makes nothing; only this dialog\'s yes makes', async () => {
+            pressing('started');
+            const dialog = dialogOpen();
+            useCoreRuntime.setState({ engine: DESKTOP });
+            await card(CODEX, 'gen', undefined, false);
+            fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+            fireEvent.keyDown(prompt(), { key: 'Enter' });
+            // A terminal's `oj grant` (or another window) while the dialog is open.
+            allowedNow();
+            await wait(0);
+            expect(presses()).toHaveLength(0);
+            expect(setInput).not.toHaveBeenCalled();
+            // Not now: nothing, ever.
+            await dialog.answer('no');
+            allowedNow();
+            await wait(0);
+            expect(presses()).toHaveLength(0);
+            expect(setInput).not.toHaveBeenCalled();
+        });
+
+        it('a yes after the kind was allowed from elsewhere makes once; an Allow answered with no dialog makes nothing', async () => {
+            pressing('started');
+            const dialog = dialogOpen();
+            useCoreRuntime.setState({ engine: DESKTOP });
+            await card(CODEX, 'gen', undefined, false);
+            fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+            fireEvent.keyDown(prompt(), { key: 'Enter' });
+            allowedNow();
+            await wait(0);
+            expect(presses()).toHaveLength(0);
+            await dialog.answer('yes');
+            await wait(0);
+            expect(setInput).toHaveBeenCalledWith('gen', 'prompt', '"a lighthouse"', 'Make picture', {});
+            expect(presses()).toHaveLength(1);
+            cleanup();
+            session.kinds = KINDS;
+            setInput.mockClear();
+            // Allowed already when asked: no dialog said yes, so nothing is made.
+            setAllowWorker(vi.fn(async () => 'already' as const));
+            await card(CODEX, 'gen', undefined, false);
+            fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+            fireEvent.keyDown(prompt(), { key: 'Enter' });
+            await wait(0);
+            allowedNow();
+            await wait(0);
+            expect(presses()).toHaveLength(1);
+            expect(setInput).not.toHaveBeenCalled();
+        });
+
+        it('a yes makes nothing when the words changed while the dialog was open', async () => {
+            pressing('started');
+            const dialog = dialogOpen();
+            useCoreRuntime.setState({ engine: DESKTOP });
+            await card(CODEX, 'gen', undefined, false);
+            fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+            fireEvent.keyDown(prompt(), { key: 'Enter' });
+            fireEvent.change(prompt(), { target: { value: 'a lighthouse at night' } });
+            await dialog.answer('yes');
+            allowedNow();
+            await wait(0);
+            expect(presses()).toHaveLength(0);
+            expect(setInput).not.toHaveBeenCalled();
+        });
+
+        it('an Allow that fails says why where failures are said, with no words held; Not now says nothing', async () => {
+            pressing('started');
+            const dialog = dialogOpen();
+            useCoreRuntime.setState({ engine: DESKTOP });
+            const { container } = await card(CODEX, 'gen', undefined, false);
+            fireEvent.change(prompt(), { target: { value: 'a lighthouse' } });
+            fireEvent.keyDown(prompt(), { key: 'Enter' });
+            const why = 'picture.codex is no longer the version that was shown (aa): it is bb now, so nothing was allowed. Show it again';
+            await dialog.fail(why);
+            const pill = await screen.findByText('Failed');
+            expect(pill.closest('[data-picture-failure]')?.getAttribute('data-picture-failure')).toBe('failed');
+            expect(pill.closest('[role="status"]')).toBeTruthy();
+            const described = pill.closest('[aria-describedby]')!.getAttribute('aria-describedby')!.split(' ');
+            expect(described.map((id) => document.getElementById(id)?.textContent).join(' ')).toContain(why);
+            expect(presses()).toHaveLength(0);
+            // Not now: no failure.
+            const again = dialogOpen();
+            fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+            await again.answer('no');
+            expect(container.querySelector('[data-picture-failure]')).toBeNull();
+        });
+
+        it('where the page cannot copy, the command shows as text to select', async () => {
+            pressing('started');
+            useCoreRuntime.setState({ engine: DESKTOP });
+            const writeText = vi.fn(async () => {
+                throw new Error('not allowed');
+            });
+            Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+            const { container } = await card(CODEX, 'gen', undefined, false);
+            expect(container.querySelector('[data-grant-command]')).toBeNull();
+            fireEvent.click(screen.getByRole('button', { name: 'Copy the command that allows it' }));
+            await wait(0);
+            const shown = container.querySelector<HTMLElement>('[data-grant-command]');
+            expect(shown?.textContent).toBe('oj grant picture.codex /home/me/Songs/one.oj');
+            expect(shown?.tagName).toBe('CODE');
+            // A click elsewhere puts it away.
+            fireEvent.pointerDown(document.body);
+            expect(container.querySelector('[data-grant-command]')).toBeNull();
+            // No clipboard at all: the same.
+            Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+            fireEvent.click(screen.getByRole('button', { name: 'Copy the command that allows it' }));
+            await wait(0);
+            expect(container.querySelector('[data-grant-command]')?.textContent).toBe('oj grant picture.codex /home/me/Songs/one.oj');
+        });
+
+        it('outside the desktop app, offers the command to copy in the same place, and no Allow', async () => {
+            pressing('started');
+            useCoreRuntime.setState({ engine: DESKTOP });
+            const writeText = vi.fn(async () => undefined);
+            Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+            await card(CODEX, 'gen', undefined, false);
+            expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
+            expect(screen.queryByRole('button', { name: 'Make' })).toBeNull();
+            const copy = screen.getByRole('button', { name: 'Copy the command that allows it' });
+            expect(copy.closest('.core-picture-card__make-group')).toBeTruthy();
+            expect(copy.dataset.pictureCopyGrant).toBe('oj grant picture.codex /home/me/Songs/one.oj');
+            // No sentence on the card: the command is the hover's.
+            expect(screen.queryByText('oj grant picture.codex /home/me/Songs/one.oj')).toBeNull();
+            fireEvent.click(copy);
+            await wait(0);
+            expect(writeText).toHaveBeenCalledWith('oj grant picture.codex /home/me/Songs/one.oj');
+            fireEvent.keyDown(prompt(), { key: 'Enter' });
+            await wait(0);
+            expect(presses()).toHaveLength(0);
+        });
     });
 });
 

@@ -1,0 +1,21 @@
+# Three views, one invented word. No sign-in or photos needed.
+# oj render examples/dataset.oj --seconds 1 --pictures views
+node dawn  picture.plasma seed=3 width=288 height=192 low=0.03,0,0.13 high=1,0.45,0.12
+node noon  picture.plasma seed=7 width=192 height=288 low=0,0.09,0.2 high=0.35,0.95,0.7
+node dusk  picture.plasma seed=9 width=240 height=240 low=0.01,0.02,0.15 high=0.8,0.2,0.5
+
+node first  dataset.add caption="nqzr pattern in orange and purple, in a wide frame."
+node second dataset.add caption="nqzr pattern in green and blue, in a tall frame."
+node third  dataset.add caption="nqzr pattern in pink and dark blue, in a square frame."
+wire dawn.picture   -> first.image
+wire noon.picture   -> second.image
+wire dusk.picture   -> third.image
+wire first.dataset  -> second.dataset
+wire second.dataset -> third.dataset
+
+node grid dataset.sheet columns=3
+node show picture.out
+node list ctl.print
+wire third.dataset -> grid.dataset
+wire grid.picture  -> show.picture
+wire grid.said     -> list.text

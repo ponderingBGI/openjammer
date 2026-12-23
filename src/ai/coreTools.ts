@@ -19,7 +19,15 @@
  *   File ▸ Export dialog's request). The engine keeps the file only beside the
  *   patch, in its folder of stored bytes: `outPath` is not used here, and the
  *   answer says where the file lies.
- * - `author_code_node` says why it is not offered here.
+ * - `write_node` writes a node as a small program (a written kind,
+ *   `kinds/made.<name>/` with `kind.oj` and `kind.sig`, or `kind.rs` with
+ *   `language: "rust"`), in the desktop app only, through the app's write
+ *   (`writeKindFromApp`): it names no path and allows nothing. For Rust it
+ *   first makes sure the app has the compiler (`ensureRust`: the app's own
+ *   dialog, once; a no is remembered). It answers with the compiler's error,
+ *   or places one node of the kind, which plays once the person allows it on
+ *   the node.
+ *   `author_code_node` and `author_dsp_node` point to it.
  *
  * Every tool call is async here: the engine answers over a socket.
  */
@@ -58,6 +66,10 @@ import { SIGNAL_SILENCE_FLOOR, type AgentToolCall, type EditTimelineArgs, type S
 import type { Verb } from '../song/verbs';
 import type { WorkflowPlan } from './plan';
 import type { Arrangement } from '../song/types';
+import { writeKindFromApp, type KindLanguage } from '../core/desktopEngine';
+import { ensureRust, RUST_INSTALL_WAIT_MS } from '../core/coreRust';
+import { useCoreRemote } from '../core/coreRemoteStore';
+import { beginWrite, buildError, claimBuild, problemOf, textsHash, wroteKind, WRITTEN_PREFIX } from '../core/coreWritten';
 
 const NO_OP = (): void => {};
 
@@ -66,11 +78,55 @@ export function coreBinding(): CoreGraphBinding | null {
     return useCoreRuntime.getState().binding;
 }
 
-/** Why authoring a node is not offered on the core yet (N33 / AI6). */
-export const AUTHOR_ON_CORE =
-    'Authoring a node is not offered on the core yet. On the core a new node is a kind: a folder kinds/<id>/ beside the patch with kind.oj, kind.rs and README.md, which oj builds and sandboxes and swaps in while the patch plays. ' +
-    'The engine offers a page no way to write a kind.rs (a page may only edit the patch, its layout, its song and the patch inside a group), and letting one would let a page put code on the computer that then runs, so that is left for the owner to decide. ' +
-    'Build what is asked from the kinds that exist (list_node_types); if none can do it, tell the person what kind is missing and that they can write it with `oj` (core/SKILL.md, "Writing a kind").';
+/** What `author_code_node` and `author_dsp_node` say on the core: one sentence, pointing to `write_node`. */
+export const AUTHOR_ON_CORE = 'On the core a new node is written in kind.sig with write_node, in the desktop app; build from the kinds list_node_types lists first.';
+
+/** What `write_node` says outside the desktop app: a page never writes a kind. */
+export const WRITE_OFF_DESKTOP = 'write_node: writing a node is offered in the desktop app only; build it from the kinds list_node_types lists.';
+
+/** What `write_node` says while the patch is linked with another person's: a written kind never travels over the link. */
+export const WRITE_OVER_LINK = 'write_node: writing a node is not offered while this patch is linked with another person\'s; build it from the kinds list_node_types lists.';
+
+/** What `write_node` answers when the kind was written and builds. */
+export const WRITTEN = 'Written. It plays once the person allows it.';
+
+/**
+ * What `write_node` answers for a Rust kind where the compiler is not fenced
+ * in: the engine builds it only once the person allowed it, so whether it
+ * builds is not known yet.
+ */
+export const WRITTEN_UNBUILT = 'Written. It is built once the person allows it; a build error then shows on the node and in get_diagnostics.';
+
+/**
+ * What `write_node` answers for a Rust kind the engine cannot build yet: Rust
+ * was installed, but the engine starts again with it only once no take is
+ * recorded and no transport rolls (`renew_when_free` in the app).
+ */
+export const writtenForLater = (kind: string) => `write_node: ${kind} was written. The engine takes the new Rust once no take is recorded and the transport has stopped, and builds it then; read get_diagnostics after that, then place its node with add_node.`;
+
+/** What the engine says of a kind.rs it has no compiler for (`core/oj/src/kinds.rs`). */
+const NO_COMPILER = /there is no Rust compiler to build it|cannot run rustc to build/;
+
+/**
+ * How long one `write_node` takes at most, from the call to its answer: its
+ * turn behind another call for the same kind, the write, and the wait for the
+ * engine's verdict. Under the 10 s the Pi extension waits for an answer.
+ */
+export const WRITE_VERDICT_MS = 6_000;
+/**
+ * The same for a Rust kind, once the compiler is there: a build may take up
+ * to 30 s (`core/README.md`, "What the engine guarantees"). The install
+ * before it has a deadline of its own (`RUST_INSTALL_WAIT_MS`); the Pi
+ * extension waits for both.
+ */
+export const RUST_WRITE_VERDICT_MS = 45_000;
+/** How often it reads the kinds again meanwhile. */
+const WRITE_LOOK_MS = 250;
+
+/** A name the engine takes in a kind's id: letters, digits, `_`, `-` and `.`, never starting with `-` or `.`. */
+const WRITTEN_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+/** The longest id the app writes (`MOST_ID` in `src-tauri/src/core_engine/write.rs`). */
+const MOST_ID = 100;
 
 /** What `export_song` says on the core of an `outPath`: the engine writes nowhere but beside the patch. */
 export const EXPORT_PATH_ON_CORE = 'On the core the engine keeps the file beside the patch, in its folder of stored bytes; outPath is not used. The person saves a copy elsewhere with File, Export.';
@@ -165,6 +221,8 @@ async function apply(call: AgentToolCall, binding: CoreGraphBinding): Promise<Ap
         case 'author_code_node':
         case 'author_dsp_node':
             return { ok: false, summary: AUTHOR_ON_CORE, undo: NO_OP };
+        case 'write_node':
+            return writeNode(binding, args);
         case 'export_song':
             return exportSong(binding, args);
         case 'get_logs':
@@ -204,6 +262,12 @@ function labelOf(call: AgentToolCall): string {
     }
 }
 
+/** An edit's deadline: whether it has passed, and what to call once its lines go to the engine. */
+interface Until {
+    over: () => boolean;
+    sent: () => void;
+}
+
 /** The calls of an edit, or how to make them when its turn comes (against the patch then, and the names claimed then). */
 type Calls = readonly AgentToolCall[] | ((model: CoreModel, claimed: ReadonlySet<string>) => readonly AgentToolCall[]);
 
@@ -211,16 +275,24 @@ type Calls = readonly AgentToolCall[] | ((model: CoreModel, claimed: ReadonlySet
  * Build the calls into lines when the edit's turn comes and ask for them as
  * one edit: all or nothing, one step of undo.
  */
-async function edit(binding: CoreGraphBinding, asked: Calls, label: string, batch: boolean): Promise<AppliedToolResult> {
+async function edit(binding: CoreGraphBinding, asked: Calls, label: string, batch: boolean, until?: Until): Promise<AppliedToolResult> {
     let built: ReturnType<typeof buildBatch> | null = null;
     let calls: readonly AgentToolCall[] = typeof asked === 'function' ? [] : asked;
+    let over = false;
     const result = await binding.applyEdit((model, claimed) => {
+        // Its turn came after the caller's deadline: nothing is asked for.
+        if (until?.over()) {
+            over = true;
+            return null;
+        }
         if (typeof asked === 'function') calls = asked(model, claimed);
         built = buildBatch(model, claimed, calls);
+        if (built.lines?.length) until?.sent();
         return built.lines;
     }, label);
     const made = built as ReturnType<typeof buildBatch> | null;
     const name = batch ? 'batch_apply' : (calls[0]?.name ?? 'edit');
+    if (over) return { ok: false, summary: `${name}: its turn came after the deadline, so nothing was applied.`, undo: NO_OP, data: { late: true } };
     if (!made) return { ok: false, summary: `${name}: ${result.reasons.join('; ') || 'the edit was not asked for'}`, undo: NO_OP };
     if (!made.lines) {
         const failed = made.status[made.status.length - 1]!;
@@ -282,6 +354,173 @@ async function emitPlan(binding: CoreGraphBinding, plan: WorkflowPlan): Promise<
         undo: NO_OP,
         data,
     };
+}
+
+// ---- write_node ------------------------------------------------------------------
+
+/** What a promise gives, or `TIMED_OUT` once `end` (a `Date.now()`) has passed. */
+const TIMED_OUT = Symbol('timed out');
+function before<T>(promise: Promise<T>, end: number): Promise<T | typeof TIMED_OUT> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<typeof TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(TIMED_OUT), Math.max(0, end - Date.now()));
+    });
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/** The last `write_node` of each kind: the next one waits for it, so one node is ever placed. */
+const WRITING = new Map<string, Promise<void>>();
+
+/**
+ * `write_node { name, ports, source, language? }`: write the kind
+ * `made.<name>` through the app, wait a bounded time for the engine's verdict
+ * on it, and answer with the compiler's error, or place one node of it (when
+ * the patch has none yet) in one step of undo. Never a path, never a process,
+ * never a grant: the person allows it on the node. `language: "rust"` first
+ * makes sure the app has Rust (`ensureRust`), within its own deadline.
+ */
+async function writeNode(binding: CoreGraphBinding, args: Record<string, unknown>): Promise<AppliedToolResult> {
+    if (useCoreRemote.getState().status !== 'off') return { ok: false, summary: WRITE_OVER_LINK, undo: NO_OP };
+    const write = writeKindFromApp();
+    if (!write) return { ok: false, summary: WRITE_OFF_DESKTOP, undo: NO_OP };
+    const language: KindLanguage | null = args.language === undefined || args.language === 'sig' ? 'sig' : args.language === 'rust' ? 'rust' : null;
+    if (!language) return { ok: false, summary: `write_node: language is "sig" or "rust", not ${JSON.stringify(args.language)}.`, undo: NO_OP };
+    const file = language === 'rust' ? 'kind.rs' : 'kind.sig';
+    const asked = typeof args.name === 'string' ? args.name.trim() : '';
+    const name = asked.startsWith(WRITTEN_PREFIX) ? asked.slice(WRITTEN_PREFIX.length) : asked;
+    const kind = `${WRITTEN_PREFIX}${name}`;
+    if (!WRITTEN_NAME.test(name) || kind.length > MOST_ID) {
+        return { ok: false, summary: `write_node: a name is letters, digits, _, - and . (starting with a letter, a digit or _), at most ${MOST_ID - WRITTEN_PREFIX.length} long, not ${JSON.stringify(asked)}.`, undo: NO_OP };
+    }
+    if (typeof args.ports !== 'string' || typeof args.source !== 'string' || !args.source.trim()) {
+        return { ok: false, summary: `write_node needs \`ports\` (its kind.oj: one port a line) and \`source\` (its ${file}).`, undo: NO_OP };
+    }
+    // The manifest names the kind itself: a `kind` line the agent wrote is replaced by this one.
+    const body = args.ports.split('\n').filter((line) => !/^\s*kind\s/.test(line)).join('\n').trim();
+    const ports = `kind ${kind}\n${body}\n`;
+    const source = args.source.endsWith('\n') ? args.source : `${args.source}\n`;
+
+    // Rust first needs the compiler: asked for once, and waited for within its own deadline.
+    let built = true;
+    if (language === 'rust') {
+        const rust = await ensureRust(undefined, RUST_INSTALL_WAIT_MS);
+        if (!rust.ok) return { ok: false, summary: `write_node: ${rust.summary}`, undo: NO_OP, data: { kind, rust: false } };
+        // Not fenced in here: the engine builds it only once allowed.
+        built = rust.confined;
+    }
+    const end = Date.now() + (language === 'rust' ? RUST_WRITE_VERDICT_MS : WRITE_VERDICT_MS);
+
+    // One call for a kind at a time, the whole of it: a second waits for the first's node.
+    const ahead = WRITING.get(kind) ?? Promise.resolve();
+    let done = () => {};
+    const mine = new Promise<void>((resolve) => {
+        done = resolve;
+    });
+    const tail = ahead.then(() => mine);
+    WRITING.set(kind, tail);
+    // A placement still on its way when this call answers: the next call waits for it too.
+    let placing: Promise<unknown> = Promise.resolve();
+    try {
+        if ((await before(ahead, end)) === TIMED_OUT) {
+            return { ok: false, summary: `write_node: another write of ${kind} is still under way; read get_diagnostics before writing it again.`, undo: NO_OP, data: { kind } };
+        }
+        return await writeNodeNow(binding, write, { kind, ports, source, language, built }, end, (still) => {
+            placing = still;
+        });
+    } finally {
+        void placing.then(done, done);
+        if (WRITING.get(kind) === tail) void tail.then(() => WRITING.get(kind) === tail && WRITING.delete(kind));
+    }
+}
+
+/** One kind to write: its id, its two texts, its language, and whether the engine builds it before Allow. */
+interface Writing {
+    kind: string;
+    ports: string;
+    source: string;
+    language: KindLanguage;
+    built: boolean;
+}
+
+async function writeNodeNow(
+    binding: CoreGraphBinding,
+    write: NonNullable<ReturnType<typeof writeKindFromApp>>,
+    { kind, ports, source, language, built }: Writing,
+    end: number,
+    hold: (placing: Promise<unknown>) => void,
+): Promise<AppliedToolResult> {
+    const session = binding.session;
+    const seconds = (language === 'rust' ? RUST_WRITE_VERDICT_MS : WRITE_VERDICT_MS) / 1000;
+    const answer = built ? WRITTEN : WRITTEN_UNBUILT;
+    // Unfenced, the engine has not built it before Allow: no "builds" said of it.
+    const written = built ? 'was written and builds' : 'was written';
+    const late = { ok: false, summary: `write_node: ${kind} was written, but the engine has not taken it within ${seconds} s; read get_diagnostics before writing it again.`, undo: NO_OP, data: { kind } } satisfies AppliedToolResult;
+    // A problem the engine says of this kind that is not its build (its folder, its manifest).
+    let other: string | null = null;
+    // Its build failures are said here, not in a toast.
+    const release = claimBuild(kind);
+    const off = session.on('problem', (rest) => {
+        if (!problemOf(rest) && new RegExp(`(^|[^A-Za-z0-9_.-])${kind.replace(/[.]/g, '\\.')}([^A-Za-z0-9_-]|$)`).test(rest)) other = rest;
+    });
+    try {
+        // Linked while it waited (for the install, or another write of this kind): not written now.
+        if (useCoreRemote.getState().status !== 'off') return { ok: false, summary: WRITE_OVER_LINK, undo: NO_OP, data: { kind } };
+        const turn = beginWrite(kind);
+        try {
+            if ((await before(write(kind, ports, source, language), end)) === TIMED_OUT) {
+                return { ok: false, summary: `write_node: the app has not said within ${seconds} s that ${kind} was written; read get_diagnostics before writing it again.`, undo: NO_OP, data: { kind } };
+            }
+        } catch (error) {
+            return { ok: false, summary: `write_node: ${error instanceof Error ? error.message : String(error)}`, undo: NO_OP };
+        }
+        // The engine's `kinds` answer gives each written kind's version as the hash of its two
+        // texts: only the answer for this very version says whether it builds.
+        const want = await textsHash(ports, source);
+        // Its nodes' stops were of the version before, as on the editor's save.
+        const nodes = [...binding.model().patch.nodes].filter(([, node]) => node.kind === kind).map(([id]) => id);
+        wroteKind(kind, turn, nodes, want);
+        let verdict: { problem?: string } | null = null;
+        while (Date.now() < end && !verdict && !other) {
+            if ((await before(new Promise((resolve) => setTimeout(resolve, WRITE_LOOK_MS)), end)) === TIMED_OUT) break;
+            const kinds = await before(session.loadKinds(), end);
+            if (kinds === TIMED_OUT) break;
+            const now = kinds?.get(kind);
+            if (now?.written === true && now.texts === want) verdict = { problem: now.problem };
+        }
+        if (other) return { ok: false, summary: `write_node: the engine said: ${other as string}`, undo: NO_OP, data: { kind } };
+        if (!verdict || Date.now() >= end) return late;
+        if (typeof verdict.problem === 'string') {
+            if (language === 'rust' && NO_COMPILER.test(verdict.problem)) return { ok: false, summary: writtenForLater(kind), undo: NO_OP, data: { kind, built: false } };
+            const error = buildError(verdict.problem);
+            return { ok: false, summary: `write_node: ${kind} does not build: ${error.text}`, undo: NO_OP, data: { kind, error } };
+        }
+        // One node of it, where add_node puts one, unless the patch has one already.
+        const model = binding.model();
+        const there = [...model.patch.nodes].find(([, node]) => node.kind === kind)?.[0];
+        if (there) return { ok: true, summary: answer, undo: NO_OP, nodeId: there, data: { kind, nodeId: there, placed: false } };
+        const call = { name: 'add_node', args: { type: kind } } as AgentToolCall;
+        // Placed within the deadline too: not asked for once it passed, and not waited on past it.
+        let gaveUp = false;
+        let sent = false;
+        const placing = edit(binding, [call], labelOf(call), false, {
+            over: () => gaveUp || Date.now() >= end,
+            sent: () => {
+                sent = true;
+            },
+        });
+        hold(placing);
+        const placed = await before(placing, end);
+        if (placed === TIMED_OUT) {
+            gaveUp = true;
+            if (!sent) return { ok: false, summary: `write_node: ${kind} ${written}, but its node was not placed within ${seconds} s, and will not be; read get_graph before placing one.`, undo: NO_OP, data: { kind, placed: false } };
+            return { ok: false, summary: `write_node: ${kind} ${written}, but the engine has not said within ${seconds} s whether it took its node, so it may or may not be in the patch; read get_graph before placing one.`, undo: NO_OP, data: { kind, unknown: true } };
+        }
+        if (!placed.ok) return { ...placed, summary: `write_node: ${kind} ${written}, but its node could not be placed: ${placed.summary}`, data: { kind, ...(placed.data as object | undefined) } };
+        return { ...placed, summary: answer, data: { kind, placed: true, ...(placed.data as object | undefined) } };
+    } finally {
+        off();
+        release();
+    }
 }
 
 // ---- diagnostics ---------------------------------------------------------------
@@ -653,7 +892,8 @@ export function runCoreTool(call: AgentToolCall, side: 'stream' | 'bridge', bind
     return run.result;
 }
 
-/** For tests: forget the runs. */
+/** For tests: forget the runs, and the write_node calls under way. */
 export function _resetCoreToolRuns(): void {
     runs.length = 0;
+    WRITING.clear();
 }

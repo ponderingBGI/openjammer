@@ -35,7 +35,7 @@ import { useCorePicture } from '../../core/useCorePicture';
 import { jobsOf } from '../../core/coreJobs';
 import { takeFile } from '../../core/corePhotos';
 import type { Take } from '../../core/pictureRefs';
-import { generatorPlace, kindAllowed, newGeneratorKind, newGeneratorLines, shownNode, takeFileName } from '../../core/studio';
+import { generatorPlace, newGeneratorKind, newGeneratorLines, shownNode, takeFileName } from '../../core/studio';
 import { nextCount, TakeSeries, type SeriesState } from '../../core/pictureSeries';
 import type { Kind } from '../../core/protocol';
 import { HINTS } from '../../hints';
@@ -44,10 +44,10 @@ import { HISTORY_ENTRIES } from '../../keymap/history';
 import type { BindingSet } from '../../keymap/types';
 import { PictureCanvas } from '../Nodes/CorePicture';
 import { ReferenceSlots, TakesStrip } from '../Nodes/CorePictureRefs';
-import { FailurePill, GeneratorMark, MakeButton, MoreSettings, MoreToggle, PictureStatus, ShapeIcons } from '../Nodes/CorePictureParts';
+import { GeneratorMark, MakeButton, MoreSettings, MoreToggle, PictureStatus, ShapeIcons } from '../Nodes/CorePictureParts';
 import { EMPTY_GLYPH, hasMore, LINK_GLYPH, PLUS_GLYPH } from '../Nodes/corePictureGlyphs';
 import { PhotoPicker } from '../Nodes/CorePictureCard';
-import { usePictureMaker, type Failure } from '../Nodes/usePictureMaker';
+import { usePictureMaker } from '../Nodes/usePictureMaker';
 import { EmptyCue } from '../Nodes/EmptyCue';
 import '../Nodes/CorePictureCard.css';
 import './StudioSurface.css';
@@ -172,14 +172,12 @@ interface MakerProps {
     node: GraphNode | null;
     kind: Kind;
     generator: Generator;
-    /** Whether the kind a new generator would be is allowed; with no node and false, Allow shows. */
-    allowed: boolean;
     nodes: GraphNode[];
     active: boolean;
 }
 
 /** One generator, alone: its picture, its takes and its row. */
-function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerProps) {
+function StudioMaker({ node, kind, generator, nodes, active }: MakerProps) {
     const binding = useCoreRuntime((state) => state.binding);
     const session = binding?.session ?? null;
     const narrow = useNarrow();
@@ -259,6 +257,11 @@ function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerPro
      * the row starts over for them; the same words ask nothing.
      */
     const press = () => {
+        // Not allowed yet: the press is Allow; with words typed, the yes presses this row after.
+        if (maker.notAllowed) {
+            maker.allow?.();
+            return;
+        }
         if (busy && !(maker.canReplace && maker.nodeId)) return;
         if (!maker.hasWords) {
             field.current?.focus();
@@ -273,6 +276,10 @@ function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerPro
         // A job running now is replaced by this press: the engine says its end before the new one begins.
         void takes.begin(count, () => maker.make(), { replacing: maker.job !== null });
     };
+    // A yes to Allow pressed with words typed presses this row, as Enter would have.
+    // A layout effect: it holds this render's press before the hook's effect runs it.
+    const { pressAfterAllow } = maker;
+    useLayoutEffect(() => pressAfterAllow(press));
     const stop = () => {
         if (running) row.current?.stop();
         else maker.stop();
@@ -312,10 +319,6 @@ function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerPro
     const manifest = manifestOf(node, kind);
     const more = node !== null && manifest !== null && hasMore(kind, generator, maker.driven, maker.data);
 
-    // No node and the kind not allowed: the card's Allow, before anything is asked.
-    const notAllowed: Failure | null = !node && !allowed
-        ? { kind: 'grant', reason: `${kind.id} runs a program on this computer. If you trust it, allow it with: oj grant ${kind.id}`, about: kind.id }
-        : null;
     const label = nodeId ?? kind.id;
     const frameRatio = Math.max(0.4, Math.min(2.5, ratio));
     const shownMaker = { ...maker, busy, canStop: maker.canStop || running };
@@ -337,9 +340,7 @@ function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerPro
                         ? <Hint hint={showSaid}><span className="studio__picture" tabIndex={showSaid ? 0 : undefined}><PictureCanvas picture={picture} label={showSaid ?? (prompt || 'Picture')} /></span></Hint>
                         : <div className="studio__empty"><EmptyCue glyph={EMPTY_GLYPH} words={HINTS.studioEmpty}>{null}</EmptyCue></div>}
                     {busy && <div className="core-picture-card__wash" aria-hidden="true" />}
-                    {notAllowed && !busy
-                        ? <div className="core-picture-card__status" role="status" aria-live="polite"><FailurePill failure={notAllowed} nodeId={label} /></div>
-                        : <PictureStatus maker={shownMaker} label={label} />}
+                    <PictureStatus maker={shownMaker} label={label} />
                 </div>
             </div>
             {generator.job && <aside className="studio__sheet" aria-label="Contact sheet">
@@ -405,7 +406,7 @@ function StudioMaker({ node, kind, generator, allowed, nodes, active }: MakerPro
                     </Hint>}
                 </div>
                 {canRow && <CountStepper count={count} onCount={setCount} disabled={running} />}
-                <MakeButton maker={{ ...shownMaker, makeReady: maker.makeReady && !running }} onMake={press} onStop={stop} stopping={running} />
+                <MakeButton maker={{ ...shownMaker, makeReady: maker.makeReady && !running }} kind={kind} onMake={press} onStop={stop} stopping={running} />
                 {maker.canShape && <ShapeIcons shape={maker.shape} onShape={maker.chooseShape} />}
                 {maker.generators.length > 0 && <GeneratorMark className="studio__mark" kind={kind} kinds={maker.generators} onChoose={(to) => {
                     // A node changes its kind in place; with none yet, the kind its first Make adds.
@@ -449,15 +450,14 @@ function StudioContent({ active }: { active: boolean }) {
     if (node) {
         const kind = kinds.get((node.data as Record<string, unknown>)[CORE_KIND_KEY] as string);
         const generator = generatorOf(kind);
-        if (kind && generator) return <StudioMaker key={pick} node={node} kind={kind} generator={generator} allowed={kindAllowed(kind)} nodes={nodes} active={active} />;
+        if (kind && generator) return <StudioMaker key={pick} node={node} kind={kind} generator={generator} nodes={nodes} active={active} />;
     }
     // No generator yet: the one its first Make adds.
     const offered = newGeneratorKind(kinds.values());
     if (!offered) return <QuietState words={HINTS.studioNone} state="none" />;
     const pickedKind = picked ? kinds.get(picked) : undefined;
     const kind = pickedKind && generatorOf(pickedKind) ? pickedKind : offered.kind;
-    const allowed = kind === offered.kind ? offered.allowed : kindAllowed(kind);
-    return <StudioMaker key={pick} node={null} kind={kind} generator={generatorOf(kind)!} allowed={allowed} nodes={nodes} active={active} />;
+    return <StudioMaker key={pick} node={null} kind={kind} generator={generatorOf(kind)!} nodes={nodes} active={active} />;
 }
 
 /**

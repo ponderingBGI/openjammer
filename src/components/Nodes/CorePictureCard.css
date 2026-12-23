@@ -278,6 +278,15 @@
     box-shadow: var(--shadow-overlay);
 }
 
+/* The command to select by hand, where the page could not copy it: under the control, over what is below. */
+.core-picture-card__grant-box--under {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 2;
+    width: max-content;
+}
+
 .core-picture-card__command {
     display: block;
     padding: 6px 8px;

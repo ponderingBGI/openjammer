@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { applyToolCall, type DspNodeRegistrar, type PlanEnv } from '../tools';
+import { applyToolCall, WRITE_NOT_HERE, type DspNodeRegistrar, type PlanEnv } from '../tools';
 import type { GraphStoreApi, NodeSnapshot } from '../graphAdapter';
 import type { Connection, GraphNode, NodeType, Position, PortDefinition } from '../../engine/types';
 import type { PlanLookups } from '../planValidator';
@@ -493,6 +493,17 @@ describe('applyToolCall — author_dsp_node', () => {
         // undo is idempotent — calling again does nothing.
         res.undo();
         expect(unregister).toHaveBeenCalledOnce();
+    });
+});
+
+describe('applyToolCall — write_node off the core', () => {
+    it('refuses and changes nothing: a written node is the core\'s, in the desktop app', () => {
+        const { api, nodes } = makeFakeStore();
+        const registrar: DspNodeRegistrar = { registerDspNode: vi.fn(() => () => {}), registerCodeNode: vi.fn(() => () => {}) };
+        const res = applyToolCall({ name: 'write_node', args: { name: 'wobble', ports: 'out audio stream', source: 'audio = 0' } }, api, registrar);
+        expect(res).toMatchObject({ ok: false, summary: WRITE_NOT_HERE });
+        expect(nodes.size).toBe(0);
+        expect(registrar.registerCodeNode).not.toHaveBeenCalled();
     });
 });
 

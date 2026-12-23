@@ -1,0 +1,10 @@
+kind lora.read
+clock job
+limit memory 2048
+in  file    value bytes
+out lora    value model.lora
+out base    value text
+out trigger value text
+out rank    value number
+out licence value text
+out said    value text

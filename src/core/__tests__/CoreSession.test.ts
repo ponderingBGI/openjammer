@@ -110,6 +110,18 @@ describe('CoreSession', () => {
         expect(loaded.mock.calls[0]![0].patch.nodes.get('lfo').sets.get('rate')).toBe('2');
     });
 
+    it('reads the kinds again when the engine says a worker was allowed', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'secret', socket: engine.open });
+        await session.connect();
+        const asked = () => engine.doors[0]!.heard.filter((line) => line === 'kinds').length;
+        expect(asked()).toBe(1);
+        // `oj grant` in a terminal, or the desktop app for the person.
+        engine.doors[0]!.say('allowed picture.codex');
+        await settle();
+        expect(asked()).toBe(2);
+    });
+
     it('is turned away with a wrong word and does not knock again', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'wrong', socket: engine.open, maxBackoffMs: 1 });
@@ -280,6 +292,7 @@ describe('CoreSession', () => {
         session.on('failed', (text) => seen.push(`failed ${text}`));
         session.on('print', (node, text) => seen.push(`print ${node}:${text}`));
         session.on('problem', (text) => seen.push(`problem ${text}`));
+        session.on('allowed', (kind) => seen.push(`allowed ${kind}`));
         session.on('layout', (_op, line) => seen.push(`layout ${line}`));
         session.on('stamped', (line) => seen.push(`stamped ${line}`));
         const door = engine.doors[0]!;
@@ -290,6 +303,7 @@ describe('CoreSession', () => {
         door.say('failed node \'lfo\' ran out of time');
         door.say('print label "hello there"');
         door.say('problem the patch file is being saved, try again');
+        door.say('allowed made.wobble');
         door.say('layout node lfo place x=1 y=2');
         door.say('something new');
         const synced = await session.request('sync');
@@ -300,6 +314,7 @@ describe('CoreSession', () => {
             'failed node \'lfo\' ran out of time',
             'print label:"hello there"',
             'problem the patch file is being saved, try again',
+            'allowed made.wobble',
             'layout node lfo place x=1 y=2',
             'stamped 1.0@p ... node lfo ctl.lfo',
         ]);

@@ -93,6 +93,8 @@ export interface ActionChip {
     /** A SELF-EDIT (Philia editing its own memory/skills) rather than a canvas edit:
      *  rendered distinctly and reversed via Ctrl+K forget, not a canvas Ctrl+Z. */
     self?: boolean;
+    /** On the core: the engine (or the app) has not answered this call yet. */
+    pending?: boolean;
 }
 
 /** A user's prompt turn. */
@@ -379,6 +381,16 @@ function toConversationEntries(msgs: DisplayMessage[]): ConversationEntry[] {
 // Store
 // ============================================================================
 
+/**
+ * A chip as it is saved: a call still pending has no answer that will ever
+ * reach it after a reload (its callback is gone), so it is saved as not answered.
+ */
+function settled(chip: ActionChip): ActionChip {
+    if (!chip.pending) return chip;
+    const { pending: _pending, ...rest } = chip;
+    return { ...rest, summary: 'not answered', ok: false };
+}
+
 export const useAgentSessionStore = create<AgentSessionStore>()(
     persist(
         (set, get) => ({
@@ -442,7 +454,7 @@ export const useAgentSessionStore = create<AgentSessionStore>()(
                                 if (core) {
                                     // On the core the engine answers: the chip says so once it has.
                                     const silent = SILENT_TOOLS.has(event.call.name);
-                                    const pending: ActionChip = { name: event.call.name, summary: 'asking the engine…', ok: true };
+                                    const pending: ActionChip = { name: event.call.name, summary: 'asking the engine…', ok: true, pending: true };
                                     if (!silent) patch((a) => ({ ...a, actions: [...a.actions, pending] }));
                                     void runCoreTool(event.call, 'stream', core, Date.now(), event.id || undefined).then((result) => {
                                         if (silent) return;
@@ -560,9 +572,18 @@ export const useAgentSessionStore = create<AgentSessionStore>()(
             partialize: (s) => ({
                 sessionId: s.sessionId,
                 messages: s.messages.slice(-MAX_PERSISTED).map((m) =>
-                    m.role === 'assistant' ? { ...m, streaming: false } : m,
+                    m.role === 'assistant' ? { ...m, streaming: false, actions: m.actions.map(settled) } : m,
                 ),
             }),
+            // A save from before `settled` (or written by another tab) is settled as it is read.
+            merge: (saved, current) => {
+                const s = (saved ?? {}) as Partial<AgentSessionStore>;
+                return {
+                    ...current,
+                    ...s,
+                    ...(Array.isArray(s.messages) ? { messages: s.messages.map((m) => (m.role === 'assistant' && Array.isArray(m.actions) ? { ...m, actions: m.actions.map(settled) } : m)) } : {}),
+                };
+            },
         },
     ),
 );

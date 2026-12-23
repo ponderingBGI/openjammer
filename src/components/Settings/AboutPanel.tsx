@@ -4,9 +4,11 @@ import { HINTS } from '../../hints';
 import { RowLabel } from './RowLabel';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreAboutLines, countKinds } from '../../core/coreHealth';
+import { tauriBridge } from '../../core/desktopBridge';
+import { CoreRustRow } from './CoreRustRow';
 import './SettingsPanel.css';
 
-/** On the core: which engine plays, and the kinds it offers (G5). */
+/** On the core: which engine plays, the kinds it offers (G5), and in the desktop app its Rust. */
 function CoreEngineSection() {
     const status = useCoreRuntime((s) => s.status);
     const engine = useCoreRuntime((s) => s.engine);
@@ -24,6 +26,8 @@ function CoreEngineSection() {
         };
     }, [session]);
     const kinds = session?.kinds ?? null;
+    // Rust for the assistant's Rust nodes: the desktop app only.
+    const [bridge] = useState(() => tauriBridge());
     const lines = coreAboutLines({ status, engine, kinds: kinds && kinds.size ? countKinds(kinds) : null });
     return (
         <section className="oj-set-section">
@@ -42,6 +46,7 @@ function CoreEngineSection() {
                     </span>
                 </div>
             </div>
+            {bridge && <CoreRustRow bridge={bridge} />}
         </section>
     );
 }

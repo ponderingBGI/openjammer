@@ -22,6 +22,7 @@ import { restartDesktopEngine } from '../../core/desktopEngine';
 import { inWebCore } from '../../core/coreSwitch';
 import { READ_ONLY } from '../../core/web/webDoor';
 import { FAILURE_WORDS, failureKind, failuresClaimed, grantCommand, swapping } from '../../core/corePictures';
+import { buildClaimed, failureClaimed } from '../../core/coreWritten';
 import './CoreStatusHost.css';
 
 export function CoreStatusHost() {
@@ -38,6 +39,10 @@ export function CoreStatusHost() {
             if (notice.level === 'refused' && notice.text.includes(READ_ONLY)) return;
             // A Picture card on screen says its node's failures, and a refused generator, itself.
             if (failuresClaimed(notice.node) && (notice.level === 'failed' || (notice.level === 'refused' && (failureKind(notice.text) === 'grant' || swapping(notice.node))))) return;
+            // A written kind that does not build: its node on screen says so, or the agent's tool waits for the answer.
+            if (notice.level === 'problem' && buildClaimed(notice.text)) return;
+            // A node on screen that says its own wait, build failure or stop with its pill.
+            if (notice.level === 'failed' && failureClaimed(notice.text)) return;
             const shown = noticeToast(notice);
             if (!shown) return;
             const show = shown.kind === 'error' ? toast.error : toast.warning;

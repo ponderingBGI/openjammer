@@ -1,0 +1,18 @@
+kind caption.codex
+clock job
+worker python3 -B -E -s worker.py
+needs net
+needs program codex
+needs files write ~/.codex
+needs env OJ_CODEX
+sends openai
+costs attempt
+in  image   value picture
+in  subject value text default=""
+in  trigger value text default=""
+in  style   value text default="training"
+in  take    value default=1 min=0 max=16777215
+in  model   value text default=""
+in  wait    value default=300 min=1 max=590 unit=s
+out caption value text
+out said    value text
