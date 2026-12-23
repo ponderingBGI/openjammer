@@ -561,13 +561,25 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             // Inside a group too: a keys.in there is `<holder>/<name>`, as the engine runs it.
             () => playedNode(store.getState().selectedNodeIds, kindAt, viewed()),
             (listener) => {
+                // Going into a group lets go of the choice, then changes the view: heard once, after both, so a held note goes on.
+                let heard = true;
+                let gone = false;
+                const hear = () => {
+                    if (!heard) return;
+                    heard = false;
+                    queueMicrotask(() => {
+                        heard = true;
+                        if (!gone) listener();
+                    });
+                };
                 const offChosen = store.subscribe((state, before) => {
-                    if (state.selectedNodeIds !== before.selectedNodeIds) listener();
+                    if (state.selectedNodeIds !== before.selectedNodeIds) hear();
                 });
                 const offViewed = useCanvasNavigationStore.subscribe((state, before) => {
-                    if (state.currentViewNodeId !== before.currentViewNodeId) listener();
+                    if (state.currentViewNodeId !== before.currentViewNodeId) hear();
                 });
                 return () => {
+                    gone = true;
                     offChosen();
                     offViewed();
                 };

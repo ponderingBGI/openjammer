@@ -168,7 +168,7 @@ export function ContainerNode({
                     <Chip>no ports published</Chip>
                 </div>
             )}
-            <Porthole nodeId={node.id} name={displayName} onEnter={open} />
+            <Porthole nodeId={node.id} name={displayName || 'Untitled'} onEnter={open} />
             <NodeFeedback active={isRefusing} message={`${displayName} is empty — there is nothing to open yet.`} />
         </NodeShell>
     );

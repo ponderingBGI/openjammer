@@ -4,6 +4,7 @@ import { registerBindingSet } from '../../keymap/registry';
 import { doorsNow, installCoreKeys, keyForCode, labelForKey, modeNode, playedNode, rowKeyForCode, setKeysInside, setKeysMode, setKeysModes, togglePlaying, useCoreKeys } from '../coreKeys';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore } from '../../store/audioStore';
+import { useKeybindingsStore, type KeyCombo } from '../../store/keybindingsStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 
 function fakeSession(sent: string[]): CoreSession {
@@ -133,9 +134,10 @@ describe('the keys of the computer', () => {
         expect(playedNode(none, kindOf)).toBeNull();
         expect(playedNode(new Set(['h']), kindOf)).toBe('h/keys');
         expect(playedNode(none, kindOf, 'g')).toBe('g/keys');
-        // The one keyboard at the top is the one meant, wherever the eyes are.
+        // The one at the top is meant where no group with one is chosen or on view.
         setKeysModes(new Map([['keys', 2]]));
-        expect(playedNode(none, kindOf, 'g')).toBe('keys');
+        expect(playedNode(none, kindOf)).toBe('keys');
+        expect(playedNode(none, kindOf, 'g')).toBe('g/keys');
         expect(playedNode(new Set(['h']), kindOf)).toBe('h/keys');
         setKeysModes(new Map());
         setKeysInside([]);
@@ -159,6 +161,8 @@ describe('the keys of the computer', () => {
         for (const listener of listeners) listener();
         expect(letters()).toEqual([',', 'E']);
         press('KeyE', 'keydown', { key: 'e' });
+        // Q is the way out now, but this one began as a note: held on, it does not leave the group.
+        expect(press('KeyQ', 'keydown', { key: 'q', repeat: true }).defaultPrevented).toBe(true);
         press('KeyQ', 'keyup', { key: 'q' });
         expect(press('KeyQ', 'keydown', { key: 'q' }).defaultPrevented).toBe(false);
         expect(sent.slice(1)).toEqual(['note g/keys on 64 0.8', 'note g/keys off 60']);
@@ -167,6 +171,37 @@ describe('the keys of the computer', () => {
         for (const listener of listeners) listener();
         expect(letters()).toEqual(['Q', 'E']);
         expect(press('KeyQ', 'keydown', { key: 'q' }).defaultPrevented).toBe(true);
+    });
+
+    it('a key held while another keyboard takes over is let go, and its repeats are still not the canvas\'s', () => {
+        const sent: string[] = [];
+        let chosen = 'keys';
+        let doors: KeyCombo[] = [];
+        const listeners = new Set<() => void>();
+        off = installCoreKeys(fakeSession(sent), () => chosen, (listener) => (listeners.add(listener), () => listeners.delete(listener)), undefined, undefined, () => doors);
+        press('KeyQ', 'keydown', { key: 'q' });
+        chosen = 'g/keys';
+        doors = [{ key: 'q' }];
+        for (const listener of listeners) listener();
+        expect(press('KeyQ', 'keydown', { key: 'q', repeat: true }).defaultPrevented).toBe(true);
+        press('KeyQ', 'keyup', { key: 'q' });
+        expect(sent).toEqual(['note keys on 60 0.8', 'note keys off 60']);
+        expect(press('KeyQ', 'keydown', { key: 'q' }).defaultPrevented).toBe(false);
+    });
+
+    it('the piano\'s letters follow a way in or out that is bound anew; one with Shift leaves the letter a note', () => {
+        const kindOf = (id: string) => (id === 'g' ? 'group.1' : undefined);
+        off = installCoreKeys(fakeSession([]), () => 'g/keys', () => () => undefined, undefined, undefined, () => doorsNow(new Set(['g']), kindOf, null));
+        const letters = () => [48, 64].map((key) => labelForKey(key, 0, useCoreKeys.getState().doors));
+        try {
+            expect(letters()).toEqual(['Z', '/']);
+            useKeybindingsStore.getState().setBinding('canvas.enterNode', { key: 'z' });
+            expect(letters()).toEqual([undefined, 'E']);
+            useKeybindingsStore.getState().setBinding('canvas.enterNode', { key: 'z', shift: true });
+            expect(letters()).toEqual(['Z', 'E']);
+        } finally {
+            useKeybindingsStore.getState().resetBinding('canvas.enterNode');
+        }
     });
 
     it('Play on a face wins over the choice, and Esc stops it', () => {
