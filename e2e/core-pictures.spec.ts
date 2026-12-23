@@ -14,11 +14,27 @@ const edit = (page: Page, lines: string[]) =>
 const middle = (page: Page, screen: string) =>
     page.locator(`[data-picture-out="${screen}"] canvas`).evaluate((canvas: HTMLCanvasElement) => [...canvas.getContext('2d')!.getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data]);
 
-test('a Screen shows a colour, a blend of two pictures, and follows one that moves', async ({ page }) => {
+/** The page with its engine up and playing: it runs once a person touches the page. */
+async function open(page: Page) {
     await page.goto('/?core=web');
     await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
-    // The engine runs once a person touches the page.
     await page.mouse.click(1000, 120);
+}
+
+/** How many different colours one pixel of a Screen has in two seconds. */
+const coloursIn2s = (page: Page, screen: string) =>
+    page.locator(`[data-picture-out="${screen}"] canvas`).evaluate(async (canvas: HTMLCanvasElement) => {
+        const colours = new Set<string>();
+        const until = performance.now() + 2000;
+        while (performance.now() < until) {
+            colours.add(canvas.getContext('2d')!.getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data.join());
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+        return colours.size;
+    });
+
+test('a Screen shows a colour, a blend of two pictures, and follows one that moves', async ({ page }) => {
+    await open(page);
     const made = await edit(page, [
         'node red picture.fill colour=1,0,0 width=64 height=64',
         'node blue picture.fill colour=0,0,1 width=64 height=64',
@@ -35,15 +51,59 @@ test('a Screen shows a colour, a blend of two pictures, and follows one that mov
     // Nothing is edited from here on: the picture moves by itself.
     const moving = await edit(page, ['node lfo ctl.lfo rate=1', 'wire lfo.value -> both.mix']);
     expect(moving.ok, moving.text).toBe(true);
-    const seen = await page.locator('[data-picture-out="screen"] canvas').evaluate(async (canvas: HTMLCanvasElement) => {
-        const colours = new Set<string>();
-        const until = performance.now() + 2000;
-        while (performance.now() < until) {
-            colours.add(canvas.getContext('2d')!.getImageData(32, 32, 1, 1).data.join());
-            await new Promise((resolve) => requestAnimationFrame(resolve));
-        }
-        return colours.size;
+    expect(await coloursIn2s(page, 'screen')).toBeGreaterThan(12);
+});
+
+test('a large picture that moves takes nothing from the sound', async ({ page }) => {
+    await open(page);
+    const made = await edit(page, [
+        'node one picture.plasma width=1024 height=1024',
+        'node two picture.fill colour=0,0,1 width=1024 height=1024',
+        'node both picture.blend',
+        'node screen picture.out',
+        'node lfo ctl.lfo rate=1',
+        'wire one.picture -> both.a',
+        'wire two.picture -> both.b',
+        'wire lfo.value -> both.mix',
+        'wire both.picture -> screen.picture',
+    ]);
+    expect(made.ok, made.text).toBe(true);
+    await expect(page.locator('[data-picture-out="screen"] canvas')).toBeVisible();
+    // The page's sound goes on in step with the clock on the wall: a block that comes late holds it up.
+    const context = () => page.evaluate(() => {
+        const { context } = (window as unknown as { __ojWebCore: { context: AudioContext } }).__ojWebCore;
+        const played = (window as unknown as { __ojCore: { session: { audio(): Promise<{ played?: number; rate?: number } | null> } } }).__ojCore.session.audio();
+        return played.then((audio) => ({ at: performance.now() / 1000, played: (audio?.played ?? 0) / context.sampleRate }));
     });
-    // Two a second, as a still picture is asked for, would be four.
-    expect(seen).toBeGreaterThan(12);
+    const before = await context();
+    expect(await coloursIn2s(page, 'screen')).toBeGreaterThan(4);
+    const after = await context();
+    expect((after.played - before.played) / (after.at - before.at)).toBeGreaterThan(0.95);
+});
+
+test('a photo dropped on the canvas is there, and goes behind a picture on a Screen', async ({ page }) => {
+    await open(page);
+    // A photo as a phone keeps one: a JPEG, its left quarter red, the rest green.
+    await page.evaluate(async () => {
+        const canvas = Object.assign(document.createElement('canvas'), { width: 3000, height: 2000 });
+        const brush = canvas.getContext('2d')!;
+        for (const [at, colour] of ['#f00', '#0f0'].entries()) {
+            brush.fillStyle = colour;
+            brush.fillRect(at * 750, 0, 3000, 2000);
+        }
+        const photo = await new Promise<Blob>((done) => canvas.toBlob((blob) => done(blob!), 'image/jpeg', 0.95));
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File([photo], 'beach.jpg', { type: 'image/jpeg' }));
+        const target = document.querySelector('.node-canvas')!;
+        for (const type of ['dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: 420, clientY: 200 }));
+    });
+    await page.locator('.addon-ask').getByRole('button', { name: 'Add', exact: true }).click();
+    const card = page.locator('[data-photo-card]');
+    await expect(card).toHaveAttribute('data-photo-state', 'done');
+    const photo = await card.getAttribute('data-photo-card');
+    const made = await edit(page, ['node blue picture.fill colour=0,0,1 width=64 height=64', 'node both picture.blend mix=0', 'node screen picture.out', `wire ${photo}.picture -> both.a`, 'wire blue.picture -> both.b', 'wire both.picture -> screen.picture']);
+    expect(made.ok, made.text).toBe(true);
+    await expect(page.locator('[data-picture-out="screen"] canvas')).toBeVisible();
+    // Green, as well as a JPEG keeps it.
+    await expect.poll(async () => (await middle(page, 'screen')).map((byte) => Math.round(byte / 16))).toEqual([0, 16, 0, 16]);
 });

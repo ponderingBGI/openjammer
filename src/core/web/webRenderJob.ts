@@ -12,6 +12,7 @@
  * bytes. Who receives them (`webRender.ts`) holds the file once.
  */
 
+import { readPhoto } from './pictureEngine';
 import { WebEngine, reasons, type WebKind } from './webEngine';
 
 /** What a render is made of. */
@@ -56,7 +57,7 @@ function notesOf(told: string, notes: string[]): void {
  * what goes wrong is the `failed` news. Pieces are posted with their buffer
  * to transfer.
  */
-export function runRender(engine: WebEngine, job: RenderJob, post: (news: RenderNews, transfer?: Transferable[]) => void, now: () => number = Date.now): void {
+export async function runRender(engine: WebEngine, job: RenderJob, post: (news: RenderNews, transfer?: Transferable[]) => void, now: () => number = Date.now): Promise<void> {
     const notes: string[] = [];
     const fail = (why: string) => post({ type: 'failed', why, notes });
     // A kind the page cannot run is silent here as it is when the page plays.
@@ -134,6 +135,8 @@ export function runRender(engine: WebEngine, job: RenderJob, post: (news: Render
         }
         keep(engine.bytesView());
         engine.block(Number(frames[1]));
+        // A photo the patch reads is waited for, so what is made of it is in from the next block on.
+        for (let file = engine.photoWanted(); file; file = engine.photoWanted()) await readPhoto(engine, file);
         if (now() - said >= PROGRESS_MS) {
             said = now();
             post({ type: 'progress', made: Number(frames[2]), total: Number(frames[3]) });

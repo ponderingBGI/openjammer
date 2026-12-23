@@ -152,11 +152,12 @@ describe('a file that cannot be opened here', () => {
         expect(edits).toEqual([]);
     });
 
-    it('in a page, points to the desktop app for a photo and a workflow, and adds nothing', async () => {
+    it('in a page, points to the desktop app for a workflow, and takes a photo', async () => {
         web.on = true;
         const { asked } = engine();
         await dropFiles([file('boat.png'), flux()], AT, null);
-        expect(asks().map((ask) => ask.state)).toEqual(['desktop', 'desktop']);
+        // The photo asks for its add-on, as anywhere.
+        expect(asks().map((ask) => ask.state)).toEqual(['asking', 'desktop']);
         expect(asked).toEqual([]);
     });
 

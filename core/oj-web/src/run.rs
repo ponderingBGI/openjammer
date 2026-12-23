@@ -16,6 +16,12 @@ use oj_core::abi::{self, Layout, Placed, Shelf};
 use oj_core::{Beat, Blob, Const, Engine, Io, Kinds, Program, Slot, Step, AUDIO};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
+#[path = "photo.rs"]
+mod photo;
+#[path = "split.rs"]
+mod split;
+pub use split::Half;
+
 /// The most frames one block may have: the size a page's audio thread asks for.
 pub const BLOCK: usize = 128;
 /// How often the main clock ticks, in Hz.
@@ -107,6 +113,8 @@ enum Target {
     Print,
     /// `picture.out`: keeps the picture it reads, for the page to show.
     Picture,
+    /// `picture.file`: gives the picture of a file the page decoded.
+    Photo,
     /// `ctl.probe`, which a page reads with `watch`.
     Quiet,
     /// `ctl.transport`: plays, and gives beats, as on the `oj` host.
@@ -176,6 +184,8 @@ struct Going {
     /// The outputs of each kind as the running program was compiled with
     /// them: the name and the type, in the order of its slots.
     outs: BTreeMap<String, Vec<(String, String)>>,
+    /// Which of its clocks another engine runs.
+    split: split::Split,
 }
 
 /// The kinds a page loaded and the patch it runs with them.
@@ -251,6 +261,21 @@ pub struct Stage {
     /// What each track leads to, and the notes a track or its wire taken
     /// away left on, let go of on the instrument itself.
     left: oj_timeline::host::Left,
+    /// Which clocks this engine runs; the page has another for the rest.
+    half: Half,
+    /// The ticks the other engine was not asked for yet: the clock and its
+    /// frames.
+    owed: Vec<(u32, usize)>,
+    /// What is said to the other engine, kept for its room.
+    message: Vec<u8>,
+    sizes: split::Sizes,
+    /// Stored blobs the other engine holds and this one does not.
+    elsewhere: BTreeSet<[u8; 32]>,
+    /// The last picture shown of each output, and the number it was given.
+    marks: BTreeMap<String, (Blob, u32)>,
+    marked: u32,
+    /// The pictures of the photo files the patch reads, decoded by the page.
+    photos: photo::Photos,
 }
 
 impl Stage {
@@ -358,8 +383,9 @@ impl Stage {
     }
 
     /// Run `program`, the patch compiled, from now on, at this sample rate.
-    pub fn start(&mut self, program: Program, kinds: &Kinds, sample_rate: u32) {
+    pub fn start(&mut self, program: Program, kinds: &Kinds, sample_rate: u32, half: Half) {
         self.sample_rate = sample_rate;
+        self.half = half;
         self.going = None;
         self.unprimed.clear();
         self.states.clear();
@@ -367,6 +393,8 @@ impl Stage {
         self.shown.clear();
         self.absent.clear();
         self.failed.clear();
+        self.sizes.clear();
+        self.marks.clear();
         // An output starts again at its volume, with its meter at rest.
         self.outlets.clear();
         self.pending = None;
@@ -463,6 +491,17 @@ impl Stage {
             .map(|step| program.nodes[step.node as usize].as_str())
             .collect();
         self.outlets.retain(|node, _| outs.contains(node.as_str()));
+        self.marks.retain(|what, _| {
+            let node = what
+                .rsplit_once('.')
+                .map_or(what.as_str(), |(node, _)| node);
+            named.contains_key(node) || named.contains_key(what.as_str())
+        });
+        self.keep_sizes(|node| named.contains_key(node));
+        let split = match self.half {
+            Half::Both => Default::default(),
+            _ => split::Split::new(&program, kinds),
+        };
         let mut absent = BTreeMap::new();
         let mut outs = BTreeMap::new();
         // Whether each module still fits its kind, found once per module.
@@ -476,6 +515,10 @@ impl Stage {
                 let ports = spec.outs.iter();
                 let named: Vec<_> = ports.map(|p| (p.name.clone(), p.ty.clone())).collect();
                 outs.insert(id.clone(), named);
+            }
+            if let Some(target) = self.plan_half(&split, program.clocks[step.node as usize]) {
+                plan[step.node as usize].target = target;
+                continue;
             }
             // A module is used only for the kind it was loaded for: after
             // its kind.oj changed, its ports lie elsewhere.
@@ -498,15 +541,7 @@ impl Stage {
                 // A take is made by an engine, which keeps it beside the
                 // patch: a page records nothing.
                 ("audio.recorder", _) => Target::Silent,
-                // A picture file is read by an engine on a computer, which
-                // keeps the file beside the patch: a page reads none yet.
-                ("picture.file", _) => {
-                    why = Some(
-                        "a picture from a file is read by the engine on a computer: a page does not read picture files yet"
-                            .to_string(),
-                    );
-                    Target::Silent
-                }
+                ("picture.file", _) => Target::Photo,
                 // Notes the page plays (`note`): the keys of the computer,
                 // and the browser's MIDI devices passed on by the page.
                 ("keys.in", _) => Target::Notes(oj_notes::Source::Keys),
@@ -614,7 +649,7 @@ impl Stage {
             .max()
             .unwrap_or(0);
         let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
-        self.stock(&mut engine);
+        self.stock(&mut engine, &split);
         match self.going.take() {
             Some(mut going) => {
                 let fresh = going.beat.swap(going.engine.program(), engine.program());
@@ -630,6 +665,7 @@ impl Stage {
                     channels,
                     primed: going.primed,
                     outs,
+                    split,
                 }));
             }
             None => {
@@ -640,6 +676,7 @@ impl Stage {
                     channels,
                     primed: false,
                     outs,
+                    split,
                 }));
             }
         }
@@ -699,6 +736,8 @@ impl Stage {
         } else {
             self.clocks.extend(unprimed);
         }
+        let (half, split) = (self.half, &going.split);
+        self.clocks.retain(|(clock, _)| split.runs(half, *clock));
         self.clocks.push_back((AUDIO, frames.min(BLOCK)));
         self.audio_done = false;
     }
@@ -796,6 +835,10 @@ impl Stage {
             let Some((clock, frames)) = next else {
                 return false;
             };
+            if !going.split.runs(self.half, clock) {
+                self.owe(clock, frames);
+                return true;
+            }
             going.engine.begin(clock, frames);
             if clock == AUDIO {
                 // Notes are given in the block of sound that holds their frame.
@@ -872,6 +915,10 @@ impl Stage {
                     let blob = io.blob(input).clone();
                     self.shown.insert(self.node(step), blob);
                 }
+                return false;
+            }
+            Target::Photo => {
+                self.run_photo(step, io);
                 return false;
             }
             Target::Quiet => return false,
@@ -1096,8 +1143,12 @@ impl Stage {
     /// Keep a line for the page. A page that never asks loses the oldest.
     /// Give `engine` the bytes the page gave for its `blob:` constants, and
     /// tell the page once about each it has not given.
-    fn stock(&mut self, engine: &mut Engine) {
+    fn stock(&mut self, engine: &mut Engine, split: &split::Split) {
         for (hash, given) in engine.stored() {
+            // What only the other engine reads is asked for there.
+            if !split.needs(self.half, &hash) {
+                continue;
+            }
             match self.given.get(&hash) {
                 Some(blob) => drop(engine.give(&hash, blob)),
                 None if !given && self.said_missing.insert(hash) => {
@@ -1254,9 +1305,13 @@ impl Stage {
         self.sample_rate
     }
 
-    /// Whether the page gave the bytes of this hash.
+    /// Whether the page gave the bytes of this hash, here or to the other
+    /// engine when that one alone reads them.
     pub fn has(&self, hash: &[u8; 32]) -> bool {
-        self.given.contains_key(hash)
+        let split = self.going.as_ref().map(|going| &going.split);
+        let left = split.is_some_and(|split| !split.needs(self.half, hash));
+        let there = self.half == Half::Pictures || self.elsewhere.contains(hash);
+        self.given.contains_key(hash) || (left && there)
     }
 
     fn tell(&mut self, line: String) {
@@ -1315,6 +1370,45 @@ impl Stage {
     /// are at [`Stage::pixels`] until this is asked again. A picture that
     /// was never made has no pixels.
     pub fn picture(&mut self, what: &str) -> Result<(u32, u32), String> {
+        self.pixels = Some(self.held(what)?);
+        let held = self
+            .pixels
+            .as_ref()
+            .and_then(|blob| abi::picture_size(blob));
+        held.ok_or("it is not a picture the page can show".to_string())
+    }
+
+    /// The picture `what` names, as [`Stage::picture`] holds it, and a number
+    /// that tells it from the ones shown before: nothing when it is still the
+    /// one of the number `since`.
+    pub fn picture_since(
+        &mut self,
+        what: &str,
+        since: u32,
+    ) -> Result<Option<(u32, u32, u32)>, String> {
+        let (width, height) = self.picture(what)?;
+        let held = self.pixels.clone().unwrap_or_default();
+        let last = self.marks.get(what);
+        let mark = match last {
+            Some((was, mark)) if Blob::ptr_eq(was, &held) || *was == held => *mark,
+            _ => {
+                self.marked = self.marked.wrapping_add(1).max(1);
+                self.marks.insert(what.to_string(), (held, self.marked));
+                self.marked
+            }
+        };
+        Ok((mark != since).then_some((width, height, mark)))
+    }
+
+    /// Whether another engine holds the picture `what` names.
+    pub fn picture_elsewhere(&self, what: &str) -> bool {
+        let node = self.names.iter().position(|name| name == what);
+        let node = node.map(|at| at as u32);
+        let of = node.or_else(|| self.output(what).ok().map(|(_, _, _, node, _)| node));
+        of.is_some_and(|node| self.is_elsewhere(node))
+    }
+
+    fn held(&self, what: &str) -> Result<Blob, String> {
         let going = self.going.as_ref();
         let going = going.ok_or("nothing runs: say 'run <sample rate>' first")?;
         // An id may hold dots, so a node of that very name comes first.
@@ -1336,10 +1430,7 @@ impl Stage {
                 ));
             }
         };
-        let blob = blob.unwrap_or_else(|| Blob::from(&[][..]));
-        let size = abi::picture_size(&blob).ok_or("it is not a picture the page can show")?;
-        self.pixels = Some(blob);
-        Ok(size)
+        Ok(blob.unwrap_or_else(|| Blob::from(&[][..])))
     }
 
     /// The pixels of the picture [`Stage::picture`] last held: four bytes
@@ -1352,6 +1443,14 @@ impl Stage {
     /// What an output holds or carries now, as it is written in a `value` line.
     pub fn read(&mut self, port: &str) -> Result<String, String> {
         let (going, ty, slot, node, at) = self.output(port)?;
+        if ty != "text" && matches!(slot, Slot::Blob(_)) && self.is_elsewhere(node) {
+            let of = (self.names[node as usize].clone(), at);
+            let held = self.sizes.get(&of).cloned();
+            return Ok(held.unwrap_or_else(|| match ty {
+                "picture" => "picture 0x0".to_string(),
+                _ => format!("{ty} 0 bytes"),
+            }));
+        }
         if matches!(slot, Slot::Stream(_) | Slot::Event(_)) {
             let notes = ty == "note";
             let engine = self.going.as_mut().map(|going| &mut going.engine);

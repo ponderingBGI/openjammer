@@ -25,7 +25,6 @@ import { importWorkflow, WORKFLOW_KIND } from './coreWorkflows';
 import { scanPlugins } from './corePlugins';
 import { addNodeLines } from './projection';
 import { quoteText, splitRef } from './protocol';
-import { PHOTO_KIND } from './pictureRefs';
 
 /** Files waiting on the canvas for an answer, or saying why they were not taken. */
 export interface AddonAsk {
@@ -59,8 +58,8 @@ export const dismissAsk = (id: string) => useAddonAsks.setState(({ asks }) => ({
 /** How far apart nodes made by one drop stand, top to top. */
 const STEP = 280;
 
-/** A page's engine reads no photo and runs nothing of the computer. */
-const needsDesktop = ({ addon, opens }: Opener) => inWebCore() && (addon.desktop || splitRef(opens.into)[0] === PHOTO_KIND);
+/** A page's engine runs nothing of the computer. */
+const needsDesktop = ({ addon }: Opener) => inWebCore() && addon.desktop;
 
 /** What a file's input is set to once its bytes are kept, or why they are not. */
 async function constantOf(binding: CoreGraphBinding, file: File, kind: string): Promise<{ constant: string } | { why: string }> {
