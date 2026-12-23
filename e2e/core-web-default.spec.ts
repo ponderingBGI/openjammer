@@ -176,6 +176,8 @@ test('an old song that comes in late never stops what plays: the Old song chip o
     // The page did not wait past its limit: it opened what it had, and the person plays it.
     await expect(page.getByTestId('web-project-name')).toHaveText('Untitled', { timeout: 30_000 });
     await expect.poll(() => onPageEngine(page), { timeout: 30_000 }).toBe(true);
+    // The engine is up a moment before its patch is read: a key pressed in between has no keyboard to play.
+    await expect(page.locator('[data-canvas-node-root="keys"]')).toBeVisible();
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await page.evaluate(() => ((window as unknown as { e2eSameDocument?: boolean }).e2eSameDocument = true));

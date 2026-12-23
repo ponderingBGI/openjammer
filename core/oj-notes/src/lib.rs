@@ -150,7 +150,7 @@ impl Mapped {
     /// What it gives at a place between its ends, 0 to 1.
     fn at(&self, place: f32) -> f32 {
         if self.ratio {
-            self.low * (self.high / self.low).powf(place)
+            self.low * libm::powf(self.high / self.low, place)
         } else {
             self.low + place * (self.high - self.low)
         }
@@ -159,7 +159,7 @@ impl Mapped {
     /// The place that gives a value: what an endless knob turns from.
     fn place(&self, value: f32) -> f32 {
         let place = if self.ratio {
-            (value / self.low).ln() / (self.high / self.low).ln()
+            libm::logf(value / self.low) / libm::logf(self.high / self.low)
         } else {
             (value - self.low) / (self.high - self.low)
         };
