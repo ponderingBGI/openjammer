@@ -9,17 +9,12 @@
  */
 
 import type { PointerEvent, ReactNode } from 'react';
-import { turnedBy } from '../../core/coreDevices';
-import { useCoreRuntime } from '../../core/coreRuntime';
-import { useCoreValue } from '../../core/useCoreValue';
 import { holdDial } from '../../midi/deviceStore';
 import { useSocket } from './sockets';
+import { useDialled, type Held } from './useDialled';
 
 /** What a dial or a row shows of its input, spread on a `Knob` or a `ParamRow`. */
-export interface Dialled {
-    value: number;
-    /** A cable turns it, not a hand. */
-    driven: boolean;
+export interface Dialled extends Held {
     socket: ReactNode;
 }
 
@@ -37,13 +32,11 @@ export interface PortDialProps {
 
 export function PortDial({ node, port, from, value, children }: PortDialProps) {
     const socket = useSocket(port);
-    const binding = useCoreRuntime((state) => state.binding);
-    const by = binding && from ? turnedBy(binding, node, from) : null;
-    const given = Number(useCoreValue(by?.from ?? from ?? null) ?? NaN);
+    const { turn, ...dialled } = useDialled(node, from, value);
     const hold = (event: PointerEvent) => {
         if (!(event.target as Element).closest('[data-port-id]')) holdDial(node, port);
     };
     return <span style={{ display: 'contents' }} onPointerDownCapture={hold}>
-        {children({ value: Number.isFinite(given) ? given : value, driven: Boolean(from) && !by, socket }, by?.turn ?? null)}
+        {children({ ...dialled, socket }, turn)}
     </span>;
 }

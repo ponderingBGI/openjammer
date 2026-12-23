@@ -9,6 +9,7 @@
  */
 
 import type { Connection, ConnectionType } from '../engine/types';
+import { afterStrip, seenCables } from './backstage';
 import type { CoreModel } from './projection';
 import { splitRef, type Kind, type KindPort } from './protocol';
 import { isGroupKind } from './coreGroups';
@@ -183,16 +184,16 @@ function readsFrom(model: CoreModel, ref: string): boolean {
 /**
  * The lines that wire `outputs` of `source` to `target` (local names at one
  * level), matched by {@link matchBundle}; `unwire` inputs are let go first,
- * in the same edit (a cable moved from another node). Null when nothing
- * matches: nothing is asked for. Inputs that `unwire` frees on the target
- * count as free.
+ * in the same edit (a cable moved from another node, whose wires came from
+ * the outputs `moving`). Null when nothing matches: nothing is asked for.
+ * Inputs that `unwire` frees on the target count as free.
  */
 export function bundleLines(
     model: CoreModel,
     source: string,
     outputs: readonly string[],
     target: string,
-    options: { start?: string; unwire?: readonly string[] } = {},
+    options: { start?: string; unwire?: readonly string[]; moving?: readonly string[] } = {},
 ): string[] | null {
     const from = kindOf(model, source);
     const to = kindOf(model, target);
@@ -201,28 +202,29 @@ export function bundleLines(
     const freed = new Set(unwire);
     const ports = outputs.map((name) => from.out.find((port) => port.name === name)).filter((port): port is KindPort => port !== undefined);
     const free = (input: string) => !model.patch.wires.has(`${target}.${input}`) || freed.has(`${target}.${input}`);
-    const moving = new Set(unwire.map((ref) => model.patch.wires.get(ref)));
+    const moving = new Set(options.moving);
     const wired = (output: string) => !moving.has(`${source}.${output}`) && readsFrom(model, `${source}.${output}`);
     const pairs = matchBundle(ports, to.in, free, wired, options.start);
     if (!pairs.length) return null;
-    return [...unwire.map((ref) => `unwire ${ref}`), ...pairs.map(([output, input]) => `wire ${source}.${output} -> ${target}.${input}`)];
+    return [...unwire.map((ref) => `unwire ${ref}`), ...pairs.map(([output, input]) => `wire ${afterStrip(model.patch, `${source}.${output}`)} -> ${target}.${input}`)];
 }
 
 /**
- * The lines that move a cable's wires (`inputs`, each `node.port`, all from
- * one node) to another node: the outputs they come from, matched there.
+ * The lines that move a cable's wires (`inputs`, the ids of its cables on the
+ * canvas, all from one node) to another node: the outputs they come from, matched there.
  * Null when the target is where they are, or nothing there matches. With
  * `from` (what each input came from when the cable was picked up), also null
  * when any of them has changed since: the move is all or nothing, and never
  * carries a wire someone else put there in the meantime.
  */
 export function moveRopeLines(model: CoreModel, inputs: readonly string[], target: string, start?: string, from?: readonly string[]): string[] | null {
-    if (from && (from.length !== inputs.length || inputs.some((ref, at) => model.patch.wires.get(ref) !== from[at]))) return null;
-    const sources = inputs.map((ref) => model.patch.wires.get(ref)).filter((ref): ref is string => ref !== undefined);
+    const seen = seenCables(model.patch);
+    if (from && (from.length !== inputs.length || inputs.some((ref, at) => seen.get(ref)?.from !== from[at]))) return null;
+    const sources = inputs.map((ref) => seen.get(ref)?.from).filter((ref): ref is string => ref !== undefined);
     if (!sources.length) return null;
     const [source] = splitRef(sources[0]!);
     if (sources.some((ref) => splitRef(ref)[0] !== source)) return null;
-    if (inputs.some((ref) => splitRef(ref)[0] === target)) return null;
+    if (inputs.some((ref) => splitRef(seen.get(ref)?.to ?? ref)[0] === target)) return null;
     const outputs = [...new Set(sources.map((ref) => splitRef(ref)[1]))];
-    return bundleLines(model, source, outputs, target, { start, unwire: inputs });
+    return bundleLines(model, source, outputs, target, { start, unwire: inputs, moving: sources });
 }

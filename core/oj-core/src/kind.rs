@@ -106,9 +106,10 @@ pub struct PortSpec {
     /// counts for audio (`1`, `2`), pixel formats for a picture (`rgba8`).
     /// Empty for a type that has no formats.
     pub formats: Vec<String>,
-    /// For an output: the input whose format it always has, written
-    /// `formats=as:<input>`. Its `formats` are then that input's.
-    pub follows: Option<String>,
+    /// For an output: the inputs whose format it always has, written
+    /// `formats=as:<input>` or `formats=as:<input>,<input>`: that of the one
+    /// with the most channels. Its `formats` are then those inputs'.
+    pub follows: Vec<String>,
     /// For an input: the output it reads when the patch neither wires nor
     /// sets it, on the patch's one node of a kind, written
     /// `from=<kind>.<output>` (`from=ctl.transport.beat`). The compiler puts
@@ -492,7 +493,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 fail: Fail::Zero,
                 inner: Vec::new(),
                 formats: Vec::new(),
-                follows: None,
+                follows: Vec::new(),
                 shared: None,
             });
         }
@@ -505,19 +506,23 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             )));
         }
     }
-    // An output that follows an input has that input's formats.
-    for out in &mut outs {
-        let Some(followed) = out.follows.clone() else {
-            continue;
-        };
-        match ins.iter().find(|p| p.name == followed) {
-            Some(input) if (input.flow, &input.ty) == (out.flow, &out.ty) => {
-                out.formats = input.formats.clone();
+    // An output that follows inputs has those inputs' formats.
+    for out in outs.iter_mut().filter(|p| !p.follows.is_empty()) {
+        out.formats.clear();
+        for followed in &out.follows {
+            match ins.iter().find(|p| p.name == *followed) {
+                Some(input) if (input.flow, &input.ty) == (out.flow, &out.ty) => {
+                    for format in &input.formats {
+                        if !out.formats.contains(format) {
+                            out.formats.push(format.clone());
+                        }
+                    }
+                }
+                _ => errors.push(Error::new(format!(
+                    "port '{}': formats=as:{followed} names no input that carries {}",
+                    out.name, out.ty
+                ))),
             }
-            _ => errors.push(Error::new(format!(
-                "port '{}': formats=as:{followed} names no input that carries {}",
-                out.name, out.ty
-            ))),
         }
     }
     if let Some((ty, from, to)) = &mut converts {
@@ -533,7 +538,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             let mut of_type = ports.iter().filter(|p| p.ty == *ty);
             let fits = of_type
                 .next()
-                .is_some_and(|p| p.formats == [format.clone()] && p.follows.is_none());
+                .is_some_and(|p| p.formats == [format.clone()] && p.follows.is_empty());
             fits && of_type.next().is_none()
         };
         if from == to || !one(&ins, from) || !one(&outs, to) {
@@ -729,7 +734,7 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
         },
         inner,
         formats: default_formats(ty),
-        follows: None,
+        follows: Vec::new(),
         shared: None,
     };
     if !p.inner.is_empty() {
@@ -764,13 +769,13 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
                 "port '{name}': only audio (channel counts such as 1,2) and a picture (rgba8) have formats"
             )));
         }
-        if let Some(input) = list.strip_prefix("as:") {
-            if w[0] != "out" || !is_name(input) {
+        if let Some(inputs) = list.strip_prefix("as:") {
+            if w[0] != "out" || !inputs.split(',').all(is_name) {
                 return Err(Error::new(format!(
-                    "port '{name}': formats=as:<input> is for an output that has the format of one of the kind's inputs"
+                    "port '{name}': formats=as:<input> is for an output that has the format of one of the kind's inputs, or the widest of several (as:<input>,<input>)"
                 )));
             }
-            p.follows = Some(input.to_string());
+            p.follows = inputs.split(',').map(ToString::to_string).collect();
             continue;
         }
         p.formats.clear();

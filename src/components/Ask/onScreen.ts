@@ -22,8 +22,12 @@ export function canvasBox(): Box {
 export function onCanvas({ x, y }: { x: number; y: number }): boolean {
     const whole = wholeCanvas();
     if (x < whole.x || x > whole.x + whole.width || y < whole.y || y > whole.y + whole.height) return false;
-    return !document.elementFromPoint(x, y)?.closest('.oj-dock-edge, [data-surface-root]:not([data-surface-root="canvas"])');
+    return !onDock({ x, y });
 }
+
+/** Whether a place on the screen is on the dock. */
+export const onDock = ({ x, y }: { x: number; y: number }): boolean =>
+    Boolean(document.elementFromPoint(x, y)?.closest('.oj-dock-edge, [data-surface-root]:not([data-surface-root="canvas"])'));
 
 const PEBBLE = 46;
 const FROM_EDGE = { x: 20, y: 12 };

@@ -870,6 +870,11 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   clip or a note, around the hand. A 46px band of `--text-primary` with its glyphs in `--bg-node`: the one thing
   on the canvas that is ink and not paper, so it stands off anything it lies on. An accent bead
   rolls to the tool that is meant.
+- **Effect picture** (`.effect-picture`, `src/components/Nodes/effects/`) — what an effect does
+  to a sound, drawn on `--bg-canvas` in the colour of sound: a filter's curve, a bent wave, echoes,
+  a tail. What came in is `--border-strong`. A 13px paper bead with a 2px ring of the sound's
+  colour is where a hand takes hold; it fills while it is held, and is small and full where a
+  cable has hold of it. The fill is as strong as the sound that comes out is loud.
 - **Modal** (`.oj-modal`) — `--overlay-scrim` with a guarded 14px backdrop blur, an
   `--radius-xl` (20px) overlay card, and a 14px spring rise. Reduced motion *or* reduced
   transparency removes both the blur and the animation.

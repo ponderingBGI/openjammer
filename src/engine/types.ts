@@ -316,17 +316,8 @@ export interface InstrumentNodeData extends NodeData {
     voiceLoadError?: boolean;
 }
 
-/**
- * Audio effect kinds an EffectNode can apply. Each is a kind of the core:
- * `audio.distortion`, `audio.filter`, `audio.reverb`, `audio.delay`
- * (`FACE_TABLE` in `core/faces.ts`).
- */
+/** What the old app's one Effect node could be (`core/oldEffects.ts`). */
 export type EffectType = 'distortion' | 'filter' | 'reverb' | 'delay';
-
-export interface EffectNodeData extends NodeData {
-    effectType: EffectType;
-    params: Record<string, number>;
-}
 
 export interface MultiplierNodeData extends NodeData {
     /** The on-node multiplier, used when the second input ('in-2') is unconnected.
@@ -432,6 +423,9 @@ export interface GraphNode {
      * unchanged. Absent for ordinary built-in nodes — their identity IS `type`.
      */
     pluginId?: string;
+
+    /** What somebody called it, where that says more than its kind does ("Bass", not "Voice"). */
+    name?: string;
 
     position: Position;  // Position relative to parent's coordinate space
     data: NodeData;

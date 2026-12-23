@@ -146,10 +146,14 @@ uint32_t ojhost_param_count(const OjPlugin* plugin);
  * (`cap` bytes, NUL-terminated). Returns 1 when it gave one. */
 int32_t ojhost_param_text(OjPlugin* plugin, uint32_t index, float value, char* buf, size_t cap);
 
-/* [main] The plugin's whole state: a buffer of `*out_len` bytes to free with
+/* [main, also while a block runs] The plugin's whole state: a buffer of `*out_len` bytes to free with
  * `ojhost_free_state`, or NULL when it has none. */
 uint8_t* ojhost_get_state(OjPlugin* plugin, size_t* out_len);
 void ojhost_free_state(uint8_t* data, size_t len);
+/* [main] 1 once when the plugin said that its program, or something of its
+ * state that no parameter tells, changed. What follows a state or a start it
+ * was given does not count. */
+int32_t ojhost_take_state_changed(OjPlugin* plugin);
 /* [main] Give the plugin a state `ojhost_get_state` made. */
 void ojhost_set_state(OjPlugin* plugin, const uint8_t* data, size_t len);
 

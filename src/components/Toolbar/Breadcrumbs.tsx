@@ -8,7 +8,7 @@
 import { useCallback } from 'react';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useGraphStore } from '../../store/graphStore';
-import { resolveNodeDefinition } from '../../engine/registry';
+import { nodeName } from '../../engine/registry';
 import type { GraphNode } from '../../engine/types';
 import { Button } from '@openjammer/oj-ui';
 import { useUiViewStore } from '../../store/uiViewStore';
@@ -21,10 +21,7 @@ import './Breadcrumbs.css';
  */
 function getNodeDisplayName(node: GraphNode): string {
     // A container's own name, as its card shows it.
-    const own = node.data?.displayName;
-    if (typeof own === 'string' && own) return own;
-    if (node.type === 'container') return 'Untitled';
-    return resolveNodeDefinition(node).name || node.type;
+    return node.type === 'container' && !node.data.displayName ? 'Untitled' : nodeName(node);
 }
 
 export function Breadcrumbs() {

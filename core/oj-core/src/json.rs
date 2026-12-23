@@ -66,8 +66,8 @@ fn port(p: &PortSpec, output: bool) -> String {
         let list: Vec<String> = p.formats.iter().map(|f| quote(f)).collect();
         let _ = write!(s, ",\"formats\":[{}]", list.join(","));
     }
-    if let Some(input) = &p.follows {
-        let _ = write!(s, ",\"as\":{}", quote(input));
+    if !p.follows.is_empty() {
+        let _ = write!(s, ",\"as\":{}", quote(&p.follows.join(",")));
     }
     if let Some((kind, port)) = &p.shared {
         let _ = write!(s, ",\"from\":{}", quote(&alloc::format!("{kind}.{port}")));

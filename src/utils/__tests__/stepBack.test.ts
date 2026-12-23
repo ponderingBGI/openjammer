@@ -29,6 +29,15 @@ describe('stepping back', () => {
         expect(now.bottom).toBeGreaterThan(made.y + made.height);
     });
 
+    it('goes as far as can be read for what is wider than that', () => {
+        const before = canvasInSight()!;
+        stepBackFor({ x: 200, y: 100, width: 4000, height: 500 });
+        const now = canvasInSight()!;
+        expect(canvas().zoom).toBeCloseTo(0.4);
+        expect(now.left).toBeCloseTo(before.left);
+        expect(now.right).toBeGreaterThan(3000);
+    });
+
     it('stays where it is for what is in view, under a hand, and when it would be too far to read', () => {
         const { pan } = canvas();
         stepBackFor({ x: 100, y: 100, width: 300, height: 200 });

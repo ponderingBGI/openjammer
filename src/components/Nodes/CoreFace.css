@@ -8,6 +8,8 @@
     gap: var(--space-sm);
     min-width: 0;
 }
+/* All of it waits in the fold: at rest it takes no room, the gap before it neither. */
+.core-face:not(:has(> :not(.oj-node__fold))) { display: contents; }
 
 .core-face__rows,
 .core-face__drivens {

@@ -28,7 +28,6 @@ struct PluginWindowShellInfo {
     owner: String,
     has_gui: bool,
     bypassed: bool,
-    dirty: bool,
 }
 #[derive(Default)]
 struct PluginWindowShellState(Mutex<HashMap<String, PluginWindowShellInfo>>);
@@ -70,7 +69,6 @@ fn plugin_window_shell_open(
                 owner: owner.clone(),
                 has_gui,
                 bypassed: false,
-                dirty: false,
             },
         );
     let main = app

@@ -27,6 +27,7 @@ import {
     takeCopy,
     typeSwapLines,
     type CoreModel,
+    restingSize,
 } from '../projection';
 import { corePortName } from '../nodeKeys';
 import { docFromLines, emptyDoc, type Kind } from '../protocol';
@@ -165,6 +166,17 @@ describe('the face table', () => {
         expect(follows([...base, 'node p ctl.pulse', 'wire p.tick -> loop.beat'], 'loop', 'beat')).toBeUndefined();
     });
 
+    it('calls a node what somebody named it, and by its kind when the name says no more', () => {
+        const nodes = ['bass audio.voice', 'bell-2 audio.voice', 'voice2 audio.voice', 'poly audio.voice', 'lp audio.lowpass', 'gen_ref picture.file', 'track-1-voice audio.voice', 'slow-wobble ctl.lfo', 'out audio.out'];
+        const { nodes: cards } = projectGraph(model(nodes.map((node) => `node ${node}`)), emptyOverlay());
+        expect(Object.fromEntries([...cards].map(([id, card]) => [id, card.name]))).toEqual({
+            bass: 'Bass', 'bell-2': 'Bell 2', voice2: undefined, poly: undefined, lp: undefined, gen_ref: undefined, 'track-1-voice': undefined, 'slow-wobble': 'Slow wobble', out: undefined,
+        });
+        const zed: Kind = { id: 'clap.zed', dir: null, in: [], out: [], plugin: { format: 'clap', id: 'zed', name: 'Zed', vendor: 'Acme', instrument: true, installed: true } };
+        const hosted = projectGraph({ ...model(['node bass clap.zed']), kinds: new Map([[zed.id, zed]]) }, emptyOverlay());
+        expect(hosted.nodes.get('bass')!.name).toBeUndefined();
+    });
+
     it('offers a button for each trigger input that follows nothing, and sends a transport\'s seek to the start', () => {
         expect(triggerInputs(KINDS.get('audio.looper')!).map((p) => p.name)).toEqual(['record', 'play', 'stop', 'pause', 'clear', 'undo']);
         expect(triggerInputs(KINDS.get('ctl.transport')!).map((p) => p.name)).toEqual(['play', 'pause', 'stop', 'seek']);
@@ -283,11 +295,11 @@ describe('projecting a patch onto the graph store', () => {
         expect(unknown.connections.get('out.audio')!.sourcePortId).not.toBe('audio');
     });
 
-    it('binds an existing face to the kind: an effect card reads the filter inputs', () => {
-        const slice = projectGraph(model(['node f audio.filter cutoff=800']), emptyOverlay());
-        const f = slice.nodes.get('f')!;
-        expect(f.type).toBe('effect');
-        expect(f.data).toMatchObject({ effectType: 'filter', params: { frequency: 800, q: 0.707 } });
+    it('binds an existing face to the kind: the multiplier reads the gain', () => {
+        const slice = projectGraph(model(['node g audio.gain gain=0.8']), emptyOverlay());
+        const g = slice.nodes.get('g')!;
+        expect(g.type).toBe('multiplier');
+        expect(g.data).toMatchObject({ factor: 0.8 });
     });
 
     it('marks a node whose kind the engine does not know, with the ports its wires name', () => {
@@ -345,9 +357,8 @@ describe('projecting a patch onto the graph store', () => {
 describe('intents become ops', () => {
     it('adds a node with a free id and a place, and picks the kind an old type stands for', () => {
         const m = model(WOBBLE, ['node filter draw.text x=0 y=0']);
-        const picked = kindForNewNode('effect', { effectType: 'filter' });
-        expect(picked).toMatchObject({ kind: 'audio.filter' });
-        expect(kindForNewNode('effect')).toMatchObject({ kind: 'audio.distortion' });
+        expect(kindForNewNode('pan')).toMatchObject({ kind: 'audio.pan' });
+        expect(kindForNewNode('effect')).toMatchObject({ refused: expect.stringContaining('no core kind') });
         expect(kindForNewNode('container')).toMatchObject({ refused: expect.stringContaining('no core kind') });
         expect(addNodeLines(m, 'audio.filter', { x: 10.4, y: 20.6 }, new Map([['cutoff', 99999]]))).toEqual({
             id: 'filter2',
@@ -406,28 +417,13 @@ describe('intents become ops', () => {
     });
 
     it('sets what a face turns, clamped to the input, and keeps the face fields with no input on screen', () => {
-        const m = model(['node f audio.filter', 'node o audio.out', 'node g audio.saw']);
+        const m = model(['node f audio.gain', 'node o audio.out', 'node g audio.saw']);
         const overlay = emptyOverlay();
-        expect(dataLines(m, overlay, 'f', { params: { frequency: 800, q: 0.707 } })).toEqual({ lines: ['set f.cutoff 800'], ui: {} });
+        expect(dataLines(m, overlay, 'f', { factor: 0.5 })).toEqual({ lines: ['set f.gain 0.5'], ui: {} });
         expect(dataLines(m, overlay, 'o', { volume: 0.4 })).toEqual({ lines: ['set o.volume 0.4'], ui: {} });
         expect(dataLines(m, overlay, 'o', { isMuted: true, deviceId: 'usb' })).toEqual({ lines: ['set o.mute 1'], ui: { deviceId: 'usb' } });
         expect(dataLines(m, overlay, 'g', { freq: 50000, touchedParams: [0] })).toEqual({ lines: ['set g.freq 20000'], ui: { touchedParams: [0] } });
         expect(dataLines(m, overlay, 'nope', {})).toMatchObject({ refused: expect.any(String) });
-    });
-
-    it('turns the effect type menu into a kind swap that keeps id, wires and the face values', () => {
-        const m = model(['node osc audio.saw', 'node f audio.filter cutoff=800', 'node out audio.out', 'wire osc.audio -> f.audio', 'wire f.audio -> out.audio']);
-        const asked = dataLines(m, emptyOverlay(), 'f', { effectType: 'delay', params: { time: 0, feedback: 0.4, mix: 0.3 } });
-        expect(asked).toEqual({
-            lines: [
-                'kind f audio.delay',
-                'set f.time 0.001',
-                'set f.feedback 0.4',
-                'set f.mix 0.3',
-            ],
-            ui: {},
-        });
-        expect(dataLines(m, emptyOverlay(), 'f', { effectType: 'pitch' })).toMatchObject({ refused: expect.any(String) });
     });
 
     it('swaps a kind only where the ports carry the same thing', () => {
@@ -447,7 +443,8 @@ describe('intents become ops', () => {
 
     it('gives the generic face to kinds with no face of their own', () => {
         expect(faceForKind('audio.lowpass')).toBeUndefined();
-        expect(faceForKind('audio.filter')?.type).toBe('effect');
+        expect(faceForKind('audio.filter')).toBeUndefined();
+        expect(faceForKind('audio.pan')?.type).toBe('pan');
         expect(projectGraph({ kinds: KINDS, patch: emptyDoc(), layout: emptyDoc() }, emptyOverlay()).nodes.size).toBe(0);
     });
 
@@ -492,6 +489,13 @@ describe('intents become ops', () => {
         const { lines } = againLines(inside, clip, 0, 0, new Set(), false);
         expect(lines.filter((line) => line.startsWith('wire '))).toEqual([]);
         expect(againLines(m, clip, 0, 0).lines).toContain('wire sweep.value -> lp2.cutoff');
+    });
+
+    it('keeps room for every dial a card shows, and none for those it folds', () => {
+        const wide = (kind: string) => restingSize(model([]), kind).width;
+        // Four dials of its own, beside the two that follow the song.
+        expect(wide('ctl.cycle')).toBeGreaterThanOrEqual(340);
+        expect(wide('note.arp')).toBeLessThan(300);
     });
 
     it('says which inputs a wire drives, and gives text and colour inputs to the generic face', () => {

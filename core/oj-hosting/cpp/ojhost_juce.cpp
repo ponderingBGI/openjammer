@@ -426,6 +426,18 @@ struct Gestures final : AudioProcessorParameter::Listener {
     std::atomic<bool> muted { false };
 };
 
+// What a plugin says of itself beyond its parameters: another program, a
+// sample, a setting of its own. JUCE calls this from any thread, the audio
+// thread too: one flag, no lock.
+struct StateWatch final : AudioProcessorListener {
+    void audioProcessorParameterChanged (AudioProcessor*, int, float) override {}
+    void audioProcessorChanged (AudioProcessor*, const ChangeDetails& details) override {
+        if (details.nonParameterStateChanged || details.programChanged)
+            changed.store (true, std::memory_order_release);
+    }
+    std::atomic<bool> changed { false };
+};
+
 struct EditorWindow;
 
 } // namespace
@@ -433,6 +445,7 @@ struct EditorWindow;
 struct OjPlugin {
     std::unique_ptr<AudioPluginInstance> instance;
     std::unique_ptr<Gestures> gestures;
+    StateWatch watch;
     std::unique_ptr<EditorWindow> editor;
     std::atomic<bool> editorClosed { false };
     AudioBuffer<float> buffer;
@@ -476,6 +489,7 @@ struct Muted {
         auto& params = plugin.instance->getParameters();
         for (int i = 0; i < params.size(); ++i) plugin.gestures->heard (i, params[i]->getValue());
         plugin.gestures->muted.store (false);
+        plugin.watch.changed.store (false, std::memory_order_release);
     }
     OjPlugin& plugin;
 };
@@ -592,6 +606,7 @@ OjPlugin* ojhost_load (const char* path, OjPluginFormat format, const char* iden
     }
     p->instance = std::move (inst);
     p->gestures = std::make_unique<Gestures> (*p->instance);
+    p->instance->addListener (&p->watch);
     return p;
 }
 
@@ -632,9 +647,8 @@ void ojhost_queue_param (OjPlugin* plugin, uint32_t index, float value) {
     // block, through its lock-free queue, and to its editor later on the
     // message thread. An AU's JUCE sets at once with AudioUnitSetParameter,
     // under the instance's own lock (JUCE 8.0.4 `AUInstanceParameter::
-    // setValue`), which JUCE holds only around one such call; oj-plughost
-    // makes every call into a plugin under one mutex of its own, so its
-    // main thread never holds that lock while a block runs.
+    // setValue`), which JUCE holds only around one such call: an open
+    // editor that reads a value then can make this wait for that one read.
     params[(int) index]->setValue (value);
     if (plugin->gestures) plugin->gestures->heard ((int) index, value);
 }
@@ -927,6 +941,10 @@ void ojhost_free_state (uint8_t* data, size_t /*len*/) {
     std::free (data);
 }
 
+int32_t ojhost_take_state_changed (OjPlugin* plugin) {
+    return plugin != nullptr && plugin->watch.changed.exchange (false, std::memory_order_acquire) ? 1 : 0;
+}
+
 void ojhost_set_state (OjPlugin* plugin, const uint8_t* data, size_t len) {
     if (plugin == nullptr || plugin->instance == nullptr || data == nullptr || len == 0) return;
     Muted muted (*plugin);
@@ -1028,6 +1046,7 @@ void ojhost_unload (OjPlugin* plugin) {
     if (plugin == nullptr) return;
     plugin->editor.reset();
     if (plugin->instance != nullptr) {
+        plugin->instance->removeListener (&plugin->watch);
         if (plugin->gestures) plugin->gestures->detach (*plugin->instance);
         if (plugin->prepared) plugin->instance->releaseResources();
     }
