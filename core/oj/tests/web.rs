@@ -397,9 +397,12 @@ fn a_page_keeps_running_through_a_kind_that_fails_and_through_edits() {
     assert!(loud(&first) > 0.01, "{first:?}");
     assert_eq!(page.say("told"), "ok");
 
-    // An edit is taken in at the next block.
+    // An edit is taken in at the next block, where the sound goes on from the
+    // last sample without a step and is the new one 10 ms later.
     assert_eq!(page.say("set amp.gain 0"), "undo set amp.gain 0.5\nok");
-    assert_eq!(loud(&page.run(64)), 0.0);
+    let faded: Vec<f32> = (0..9).flat_map(|_| page.run(64)).collect();
+    assert!((faded[0] - first[63]).abs() < 0.05, "{faded:?}");
+    assert_eq!(loud(&faded[481..]), 0.0);
     assert_eq!(page.say("set amp.gain 0.5"), "undo set amp.gain 0\nok");
     assert!(loud(&page.run(64)) > 0.01);
 
@@ -424,7 +427,8 @@ fn a_page_keeps_running_through_a_kind_that_fails_and_through_edits() {
     assert!(loud(&filtered) < 0.05, "{filtered:?}");
     assert_eq!(page.say("told"), "ok");
     assert_eq!(page.say("unset lp.cutoff"), "undo set lp.cutoff 20\nok");
-    page.run(64);
+    // Until the sound from before the edit has died away.
+    (0..9).for_each(|_| drop(page.run(64)));
 
     // A kind that fails while it runs is silenced for good, and said so.
     page.breaks = Some(1);
