@@ -3,8 +3,6 @@
 import { PPQ, type TempoMap, type TempoPoint } from '../core/wire';
 import type { Arrangement } from './types';
 
-export type { MeterPoint, TempoMap, TempoPoint } from '../core/wire';
-
 const DEFAULT_SAMPLE_RATE = 48_000;
 const DEFAULT_TIME_SIGNATURE: readonly [number, number] = [4, 4];
 

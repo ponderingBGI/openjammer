@@ -242,9 +242,9 @@ const yes = (value: boolean) => (value ? 'yes' : 'no');
 const quoted = (name: string) => `“${name}”`;
 
 /**
- * Messages that name one of the person's files (`projectStore.ts` logs one;
- * the others were the old library's scan, kept out all the same), the file's name
- * between the given text and the end. The name becomes `<a file>`, whatever
+ * Messages that name one of the person's files (the old project
+ * store and the old library's scan logged them; kept out all the same), the
+ * file's name between the given text and the end. The name becomes `<a file>`, whatever
  * its extension or spaces.
  */
 const FILE_MESSAGES: readonly RegExp[] = [

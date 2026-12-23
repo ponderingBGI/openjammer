@@ -219,8 +219,8 @@ const PARAMS_BY_TYPE: Partial<Record<NodeType, ParamDecl[]>> = {
  * under `data.params.*` which the top-level `paramsFromData` never read — every
  * non-distortion option + every slider was DEAD).
  *
- * `param.name` is the key inside `node.data.params` the live value is read from
- * (see {@link effectParamsFromData}); `param.id` is the old engine's param id.
+ * `param.name` is the key inside `node.data.params` the live value is read from;
+ * `param.id` is the old engine's param id.
  * A decl with no matching UI control (e.g. Waveshaper LEVEL) holds its `default`,
  * which is the kernel-correct unity value.
  */
@@ -274,24 +274,6 @@ const DEFAULT_EFFECT_TYPE: EffectType = 'distortion';
 export function effectLoweringFor(data: Record<string, unknown> | undefined): EffectLowering {
     const t = (data?.effectType as EffectType | undefined) ?? DEFAULT_EFFECT_TYPE;
     return EFFECT_LOWERING[t] ?? EFFECT_LOWERING[DEFAULT_EFFECT_TYPE];
-}
-
-/**
- * Resolve an effect node's kernel {@link Param}s from `node.data.params.*`. A
- * decl whose name is present (finite-numeric) in `data.params` carries its live
- * value; otherwise the decl default (the kernel-correct value). Addressed by the
- * decl `id` (the kernel param id).
- */
-export function effectParamsFromData(
-    data: Record<string, unknown> | undefined,
-): { id: number; value: number }[] {
-    const lowering = effectLoweringFor(data);
-    const bag = (data?.params as Record<string, unknown> | undefined) ?? {};
-    return lowering.params.map((decl) => {
-        const raw = bag[decl.name];
-        const value = typeof raw === 'number' && Number.isFinite(raw) ? raw : decl.default;
-        return { id: decl.id, value };
-    });
 }
 
 /**

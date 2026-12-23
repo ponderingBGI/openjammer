@@ -646,7 +646,7 @@ oj tell song.oj ungroup voice                  # osc and lp come out again
 ```
 
 - **Where it lives.** The kind is a folder in `kinds/` beside the patch, as any kind of a project is, named after its id: `kinds/group.1/` with `kind.oj`, `patch.oj`, a `README.md` that says where it came from, and `patch.oj.layout`. The id is the client's to choose; it has a dot, and a kind of that id must not be there yet. The canvas of the app names them `group.1`, `group.2` and so on.
-- **What goes inside.** The nodes named, their values, and the wires among them. Each wire that crossed the edge becomes a port: a wire into a node inside an input that leads to that input (`in cutoff value default=800 min=20 max=20000 unit=Hz -> lp.cutoff`), with the input's own value, or else its kind's default, as the port's default; a wire out of a node inside an output that comes from that output, one port for each output however many wires left it. A port is named after the port inside, or `<node>_<port>` when two would have the same name. The node of the new kind takes the crossing wires. No nodes named is an empty group: a kind with no ports and an empty patch, to put nodes into.
+- **What goes inside.** The nodes named, their values, and the wires among them. Each wire that crossed the edge becomes a port: a wire into a node inside an input that leads to that input (`in cutoff value default=800 min=20 max=20000 unit=Hz -> lp.cutoff`), with the input's own value, or else its kind's default, as the port's default; a wire out of a node inside an output that comes from that output, one port for each output however many wires left it. A port is named after the port inside, or `<node>_<port>` when two would have the same name. The node of the new kind takes the crossing wires. No nodes named is an empty group: a kind with no ports and an empty patch, to put nodes into. A `timeline.track` is refused: it plays the song's track of its own name, which it would lose inside. The canvas leaves it outside, wired to the group.
 - **Where things stand.** The places of the nodes go into the layout inside, as they were, and the new node is put where the member nearest the top left stood (the least `x + y`), so it does not land on a node outside that stood in the corner of the members' bounds.
 - **One edit.** The patch's ops and the layout's are answered together, as the `undo` lines that put the nodes, their wires and their places back (the layout's as `undo layout <op>`). The kind's folder is left when the group is undone, so the same group asked for again, as a redo does, finds the kind as it was and takes it; a kind of that id that holds something else is refused.
 - **Inside.** `inside <kind>` reads the patch a kind is made of and `inside <kind> layout` its places; `inside <kind> <op>` changes it, and `inside <kind> in|out <port line>` and `inside <kind> remove in|out <name>` change its ports. Only a kind of the project (in `kinds/` beside the patch, not frozen) is changed, and only when neither `kinds/` nor the kind's folder is a link to somewhere else; a shipped or shared kind can be read. A change is made when the patch inside still compiles on its own and the patch that runs compiles with it; it changes every node of that kind, and is answered with `undo inside <kind> ...` lines.
@@ -1117,7 +1117,7 @@ node l0      location type="loop" at=0 end=15360 name="Loop"
 
 ## In the browser
 
-`oj-web` is the core as one WebAssembly module of about 720 KB (260 KB compressed) with no imports: a page loads it, holds a patch in it and runs it without any server.
+`oj-web` is the core as one WebAssembly module of about 1.3 MB (480 KB compressed) with no imports: a page loads it, holds a patch in it and runs it without any server.
 
 ```bash
 cargo build --release -p oj-web --target wasm32-unknown-unknown   # target/wasm32-unknown-unknown/release/oj_web.wasm
@@ -1153,6 +1153,10 @@ say("layout tidy");                  // a place for every node
 | `merge`, with stamped ops after the first line (each may start with `stamped ` or `layout stamped `) | `op <op>` for each change, and `problem <reason>` lines if the patch does not compile now |
 | `log` | every stamped op as a `stamped <line>` |
 | `layout` before `load`, an op, `patch`, `check`, `merge`, `log` or `tidy` | the same for the layout, which lists as `at <op>` lines |
+| `group`, `ungroup`, `inside <kind>` and a change inside, as `oj serve` takes them | what `oj serve` answers; also, since no one else tells or writes it, what it would tell every client (`op`, `layout`, `inside`, `kinds changed`, `problem`), and what to keep (`stamped`, `layout stamped`, `own`) |
+| `own` | the kinds of the project (its groups), as `own <kind>` and `own <kind> <change>` lines that make them from nothing |
+| `own load`, with those lines after the first line (without `own `) | the kinds they name are these, the others stay; `own` lines for those that changed, and a `problem` for a line that cannot be taken |
+| `own only`, with those lines after the first line | as `own load`, and the kinds they do not name go |
 
 - **Two pages merge live.** Each says `peer <name>` and sends the other the `stamped` lines it is answered with, over any connection; the other says `merge` with them. Both then hold the same patch, by the rules of [merging](#merging-two-copies). A page that kept a log says `peer`, then `merge` with the log, and does not `load`.
 - A merge may leave a patch that does not compile. It is still taken, the answer says the problems, and such a patch takes any op that applies until it compiles again.
@@ -1346,6 +1350,7 @@ oj prebuilt check prebuilt    # which shipped kinds the folder lacks or holds st
 | `addons/` | the add-ons they belong to (see [Add-ons](#add-ons)) |
 | `examples/` | patches that the tests render |
 | `oj-transport/` | the transport, `ctl.transport`: tempo maps and the playhead, run by `oj` and by `oj-web`. Its manifest is `oj-transport/kind.oj` |
+| `oj-group/` | groups: nodes made a kind made of a patch, taken apart, and changed inside, used by `oj` and by `oj-web` |
 | `oj-notes/` | notes played live, `keys.in` and `midi.in`: notes and controllers due on their frames and a `midi.in`'s map, run by `oj` and by `oj-web` |
 | `oj-wire/` | the shared memory between the engine and a plugin host, and the only unsafe code of the plugin path |
 | `oj-plughost/` | `oj-plughost`, the process plugins run in: it scans one plugin file, or hosts plugins for an engine, through `oj-hosting` |

@@ -9,10 +9,18 @@
 //! things stood: the places of the nodes go inside with them, and the new
 //! node stands where the node nearest the group's top left stood.
 //!
-//! These are plain functions over a patch, its layout and the kinds. The
-//! service writes the kind's files and makes the ops as one edit.
+//! A kind made of a patch is changed from inside too: [`change`] makes one
+//! `inside <kind> ...` request of it, a port or an op of its patch.
+//!
+//! These are plain functions over a patch, its layout and the kinds, shared
+//! by the two that keep them: the `oj` service writes the kind's files, the
+//! core in a page keeps the kind in the project's log. Each makes the ops as
+//! one edit.
 
-use oj_core::{Const, Flow, KindSpec, Kinds, Op, Patch, PortRef, PortSpec, Wire};
+use oj_core::{
+    check_layout, compile, parse_kind, Const, Flow, KindSpec, Kinds, Node, Op, Patch, PortRef,
+    PortSpec, Wire,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A group, ready to be made.
@@ -142,6 +150,15 @@ pub fn port_line(
     line
 }
 
+/// The kind whose nodes play the song's track of their own name.
+const TRACK_KIND: &str = "timeline.track";
+
+fn stays_outside(node: &str) -> String {
+    format!(
+        "node '{node}' plays the song's track of its name, so it stays outside a group, wired to it"
+    )
+}
+
 /// Make `members` of `patch` into the kind `kind`, with one node `id` of it
 /// in their place. `layout` is the patch's layout and `kinds` the kinds the
 /// patch is checked with. No member is a group with none: an empty kind
@@ -175,6 +192,8 @@ pub fn group(
                 "node '{member}' is of the kind '{}', which is not here: its ports are not known",
                 node.kind
             )),
+            // Inside a group it would be `g/<track>`, which is no track of the song: silent.
+            Some(node) if node.kind == TRACK_KIND => problems.push(stays_outside(member)),
             Some(_) => {}
         }
     }
@@ -548,10 +567,212 @@ pub fn ungroup(
     })
 }
 
+/// A patch with its nodes, their constants and its wires in one order, so
+/// that two patches that hold the same are equal however they were made: a
+/// group taken back puts its members back in another order than it found
+/// them, and made again it must find its kind as the same.
+pub fn same_nodes(mut patch: Patch) -> Patch {
+    for node in &mut patch.nodes {
+        node.sets.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    patch.nodes.sort_by(|a, b| a.id.cmp(&b.id));
+    patch.wires.sort_by_key(|wire| wire.to.to_string());
+    patch
+}
+
+/// Whether two kinds have the same ports, whatever order each side is in: a
+/// port taken away and put back comes after the others of its side.
+pub fn same_ports(a: &KindSpec, b: &KindSpec) -> bool {
+    let sorted = |ports: &[PortSpec]| {
+        let mut ports = ports.to_vec();
+        ports.sort_by(|a, b| a.name.cmp(&b.name));
+        ports
+    };
+    sorted(&a.ins) == sorted(&b.ins) && sorted(&a.outs) == sorted(&b.outs)
+}
+
+/// What ops make of a layout: the layout after them, the ops that undo
+/// them, and what is still wrong with it when it was wrong before. Refused
+/// when it was right and they make it wrong.
+pub fn layout_after(
+    layout: &Patch,
+    ops: &[Op],
+) -> Result<(Patch, Vec<Op>, Vec<String>), Vec<String>> {
+    let mut layout = layout.clone();
+    let was_wrong = check_layout(&layout).is_err();
+    let mut undo = Vec::new();
+    for op in ops {
+        let back = layout.apply(op).map_err(|e| vec![e.to_string()])?;
+        undo.splice(0..0, back);
+    }
+    let still = match check_layout(&layout) {
+        Ok(()) => Vec::new(),
+        Err(problems) if was_wrong => problems,
+        Err(problems) => return Err(problems),
+    };
+    Ok((layout, undo, still))
+}
+
+/// Where a node of a patch is written: the kind made of a patch that holds
+/// it (none at the top), that patch, and its name there. A node inside a
+/// group is `g/m`, as an engine names the nodes it runs: `m` in the patch
+/// inside the kind of `g`, however deep.
+pub fn written<'a>(
+    patch: &'a Patch,
+    kinds: &'a Kinds,
+    node: &'a str,
+) -> Option<(Option<&'a str>, &'a Patch, &'a str)> {
+    let mut names = node.split('/');
+    let mut local = names.next()?;
+    let mut patch = patch;
+    let mut kind = None;
+    for next in names {
+        let holder = patch.node(local)?;
+        patch = kinds.get(&holder.kind)?.patch.as_ref()?;
+        kind = Some(holder.kind.as_str());
+        local = next;
+    }
+    Some((kind, patch, local))
+}
+
+/// What one change inside a kind made of a patch did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Changed {
+    /// The kind's `kind.oj` now, when a port of it changed.
+    pub manifest: Option<String>,
+    /// The op its patch took, and whether a swap of kinds dropped values or
+    /// wires with it.
+    pub op: Option<(Op, bool)>,
+    /// What undoes it, each to be asked `inside <kind>`, in order.
+    pub undo: Vec<String>,
+    /// What was done, as it is told to everyone after `inside <kind> `:
+    /// said again in this order, without knowing the kinds, it does the same.
+    pub told: Vec<String>,
+}
+
+/// Whether what an `inside <kind>` request says is about a port of the kind
+/// and not about its patch, which [`change`] then does not look at.
+pub fn of_ports(rest: &str) -> bool {
+    matches!(
+        rest.split_whitespace().next(),
+        Some("in" | "out" | "remove")
+    )
+}
+
+/// Change a kind made of a patch: `rest` is what an `inside <kind>` request
+/// says after the kind, a port line (`in <port line>`, `out <port line>`, in
+/// place of the port of that name or beside the others), `remove in|out
+/// <name>`, or an op of the patch inside. `patch` is changed where it is. It
+/// is not checked that what comes out compiles: see [`check`].
+pub fn change(
+    kind: &str,
+    manifest: &str,
+    patch: &mut Patch,
+    rest: &str,
+    kinds: &Kinds,
+) -> Result<Changed, Vec<String>> {
+    let texts = |errors: Vec<oj_core::Error>| -> Vec<String> {
+        errors.iter().map(ToString::to_string).collect()
+    };
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let line_of = |side: &str, name: &str| {
+        manifest.lines().position(|line| {
+            let line = line.split('#').next().unwrap_or("");
+            let mut words = line.split_whitespace();
+            words.next() == Some(side) && words.next() == Some(name)
+        })
+    };
+    let lines: Vec<&str> = manifest.lines().collect();
+    let ports = |lines: &[&str], undo: String, told: String| Changed {
+        manifest: Some(lines.join("\n") + "\n"),
+        op: None,
+        undo: vec![undo],
+        told: vec![told],
+    };
+    match words.as_slice() {
+        [side @ ("in" | "out"), name, ..] => {
+            let parsed = parse_kind(&format!("kind {kind}\n{rest}")).map_err(texts)?;
+            if !parsed.is_patch() {
+                return Err(vec![format!(
+                    "port '{name}': a port of a kind made of a patch says where it leads inside (-> node.port, or <- node.port for an output)"
+                )]);
+            }
+            let mut kept = lines.clone();
+            let undo = match line_of(side, name) {
+                Some(at) => {
+                    kept[at] = rest;
+                    lines[at].trim().to_string()
+                }
+                None => {
+                    // Beside the ports of its side, or at the end.
+                    let after = (kept.iter())
+                        .rposition(|l| l.split_whitespace().next() == Some(*side))
+                        .map_or(kept.len(), |at| at + 1);
+                    kept.insert(after, rest);
+                    format!("remove {side} {name}")
+                }
+            };
+            Ok(ports(&kept, undo, rest.to_string()))
+        }
+        ["remove", side @ ("in" | "out"), name] => {
+            let at = line_of(side, name)
+                .ok_or_else(|| vec![format!("'{kind}' has no {side}put '{name}'")])?;
+            let mut kept = lines.clone();
+            let undo = kept.remove(at).trim().to_string();
+            Ok(ports(&kept, undo, format!("remove {side} {name}")))
+        }
+        ["remove", ..] => Err(vec!["expected: remove in|out <name>".to_string()]),
+        _ => {
+            let op = Op::parse(rest)
+                .map_err(|e| vec![e.to_string()])?
+                .ok_or_else(|| vec!["empty op".to_string()])?;
+            if let Op::Node { id, kind, .. } | Op::Kind { id, kind } = &op {
+                if kind == TRACK_KIND {
+                    return Err(vec![stays_outside(id)]);
+                }
+            }
+            let (dropped, undo) = patch
+                .apply_with(&op, kinds)
+                .map_err(|e| vec![e.to_string()])?;
+            let mut told = vec![op.to_string()];
+            told.extend(dropped.iter().map(ToString::to_string));
+            Ok(Changed {
+                manifest: None,
+                undo: undo.iter().map(ToString::to_string).collect(),
+                told,
+                op: Some((op, !dropped.is_empty())),
+            })
+        }
+    }
+}
+
+/// Whether a kind made of a patch, as `kinds` holds it, can be used: the
+/// patch inside compiles by itself, and so does a node of the kind, its
+/// ports leading where they say, whether or not a patch has one.
+pub fn check(kind: &str, kinds: &Kinds) -> Result<(), Vec<String>> {
+    let empty = Patch::default();
+    let inner = (kinds.get(kind))
+        .and_then(|spec| spec.patch.as_ref())
+        .unwrap_or(&empty);
+    let said = |what: String, errors: Vec<oj_core::Error>| -> Vec<String> {
+        errors.iter().map(|e| format!("{what}: {e}")).collect()
+    };
+    compile(inner, kinds).map_err(|errors| said(format!("inside {kind}"), errors))?;
+    let as_node = Patch {
+        nodes: vec![Node {
+            id: "node".to_string(),
+            kind: kind.to_string(),
+            sets: Vec::new(),
+        }],
+        wires: Vec::new(),
+    };
+    compile(&as_node, kinds).map_err(|errors| said(kind.to_string(), errors))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oj_core::parse_kind;
 
     fn kinds() -> Kinds {
         let mut kinds = Kinds::new();
@@ -684,6 +905,34 @@ wire lp.audio -> out.audio
     }
 
     #[test]
+    fn a_node_that_plays_a_track_stays_outside() {
+        let mut kinds = kinds();
+        for text in [
+            "kind timeline.track\nin clock value\nout notes event note",
+            "kind audio.poly\nin notes event note\nout audio stream",
+        ] {
+            let spec = parse_kind(text).unwrap();
+            kinds.insert(spec.id.clone(), spec);
+        }
+        let patch = "node bass timeline.track\nnode voice audio.poly\nnode out audio.out\n\
+                     wire bass.notes -> voice.notes\nwire voice.audio -> out.audio";
+        let patch = Patch::parse(patch).unwrap();
+        let none = Patch::default();
+        let made = |members: &[&str]| group(&patch, &none, &kinds, "group.1", "g", members);
+        let why = made(&["bass", "voice"]).unwrap_err();
+        assert_eq!(why.len(), 1);
+        assert!(why[0].contains("'bass' plays the song's track"), "{why:?}");
+        let voice = made(&["voice"]).unwrap();
+        assert!(voice.manifest.contains("-> voice.notes"));
+        // Nor is one made inside.
+        let mut inner = Patch::parse(&voice.inner).unwrap();
+        for op in ["node lead timeline.track", "kind voice timeline.track"] {
+            let why = change("group.1", &voice.manifest, &mut inner, op, &kinds).unwrap_err();
+            assert!(why[0].contains("stays outside a group"), "{why:?}");
+        }
+    }
+
+    #[test]
     fn a_kind_named_like_a_folder_is_refused() {
         let patch = Patch::parse("").unwrap();
         for kind in ["..", ".", "group.", ".group", "group..1"] {
@@ -746,6 +995,101 @@ wire lp.audio -> out.audio
         let mut spec = parse_kind(manifest).unwrap();
         spec.patch = Some(Patch::parse(inner).unwrap());
         kinds.insert(spec.id.clone(), spec);
+    }
+
+    #[test]
+    fn a_change_inside_says_what_undoes_it_and_what_does_it_again() {
+        let kinds = kinds();
+        let manifest = "kind group.1\nin cutoff value number default=800 -> lp.cutoff\nout audio stream audio <- lp.audio\n";
+        let inner =
+            "node osc audio.saw freq=110\nnode lp audio.lowpass\nwire osc.audio -> lp.audio";
+        let mut patch = Patch::parse(inner).unwrap();
+        let mut change = |manifest: &str, rest: &str| {
+            super::change("group.1", manifest, &mut patch, rest, &kinds).unwrap()
+        };
+        // A port of a new name goes beside those of its side, and goes again.
+        let port = "in freq value number default=110 -> osc.freq";
+        let made = change(manifest, port);
+        let wider = made.manifest.unwrap();
+        assert_eq!(wider.lines().nth(2), Some(port));
+        assert_eq!(made.undo, ["remove in freq"]);
+        let made = change(&wider, "remove in freq");
+        assert_eq!(made.manifest.as_deref(), Some(manifest));
+        assert_eq!(made.undo, [port]);
+        // A port of a name it has takes that one's place.
+        let made = change(manifest, "in cutoff value number default=500 -> lp.cutoff");
+        assert_eq!(
+            made.undo,
+            ["in cutoff value number default=800 -> lp.cutoff"]
+        );
+        // A swap of kinds tells what it dropped, so that the lines said
+        // again without knowing the kinds leave the same patch.
+        let made = change(manifest, "kind osc ctl.lfo");
+        assert!(matches!(made.op, Some((_, true))));
+        assert_eq!(made.told.len(), 3, "{:?}", made.told);
+        let mut again = Patch::parse(inner).unwrap();
+        for line in &made.told {
+            super::change("group.1", manifest, &mut again, line, &Kinds::new()).unwrap();
+        }
+        assert_eq!(again, patch);
+        for line in &made.undo {
+            super::change("group.1", manifest, &mut patch, line, &kinds).unwrap();
+        }
+        assert_eq!(same_nodes(patch), same_nodes(Patch::parse(inner).unwrap()));
+    }
+
+    #[test]
+    fn a_change_that_is_none_says_why_and_a_kind_that_breaks_is_found() {
+        let mut kinds = kinds();
+        let mut patch = Patch::parse("node osc audio.saw").unwrap();
+        for (rest, why) in [
+            ("in freq value number", "says where it leads inside"),
+            ("remove in ghost", "'group.1' has no input 'ghost'"),
+            ("remove ghost", "expected: remove in|out <name>"),
+            ("del ghost", "ghost"),
+        ] {
+            let said = change("group.1", "kind group.1\n", &mut patch, rest, &kinds).unwrap_err();
+            assert!(said[0].contains(why), "{rest}: {said:?}");
+        }
+        with_group(
+            &mut kinds,
+            "kind group.12\nout audio stream audio <- osc.audio",
+            "node osc audio.saw",
+        );
+        assert_eq!(check("group.12", &kinds), Ok(()));
+        with_group(
+            &mut kinds,
+            "kind group.12\nout audio stream audio <- osc.audio",
+            "node osc no.kind",
+        );
+        assert!(check("group.12", &kinds).unwrap_err()[0].starts_with("inside group.12: "));
+        with_group(
+            &mut kinds,
+            "kind group.12\nout audio stream audio <- ghost.audio",
+            "",
+        );
+        assert!(check("group.12", &kinds).unwrap_err()[0].starts_with("group.12: "));
+    }
+
+    #[test]
+    fn a_node_inside_a_group_is_found_where_it_is_written() {
+        let mut kinds = kinds();
+        with_group(
+            &mut kinds,
+            "kind group.13\nout audio stream audio <- osc.audio",
+            "node osc audio.saw",
+        );
+        with_group(
+            &mut kinds,
+            "kind group.14\nout audio stream audio <- in.audio",
+            "node in group.13",
+        );
+        let patch = Patch::parse("node g group.14").unwrap();
+        let (kind, inner, local) = written(&patch, &kinds, "g/in/osc").unwrap();
+        assert_eq!((kind, local), (Some("group.13"), "osc"));
+        assert!(inner.node(local).is_some());
+        assert_eq!(written(&patch, &kinds, "g").unwrap().0, None);
+        assert!(written(&patch, &kinds, "g/ghost/osc").is_none());
     }
 
     fn applied(patch: &Patch, ops: &[Op]) -> Patch {

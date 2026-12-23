@@ -4706,6 +4706,31 @@ fn a_group_taken_back_and_made_again_finds_its_kind_whatever_order_its_members_c
 }
 
 #[test]
+fn a_port_of_a_kind_is_changed_whatever_history_its_patch_has() {
+    let scratch = Scratch::new("group-history");
+    let patch = scratch.write("live.oj", "node g group.1\n");
+    // Read with the kinds known, the swap drops `high`, and the unset has nothing to take.
+    scratch.write(
+        "kinds/group.1/kind.oj",
+        "kind group.1\nout value value number <- half.value\n",
+    );
+    scratch.write("kinds/group.1/README.md", "# group.1\n");
+    let inner = "node half ctl.scale high=0.5\nkind half ctl.lfo\nunset half.high\n";
+    let file = scratch.write("kinds/group.1/patch.oj", inner);
+    let _serving = Serving::start(&patch, &[]);
+    let ran = oj(&[
+        "tell",
+        &patch,
+        "inside group.1 out more value number <- half.value",
+    ]);
+    assert!(ran.ok, "{}", ran.out);
+    assert_eq!(undo_lines(&ran.out), ["inside group.1 remove out more"]);
+    let ran = oj(&["tell", &patch, "inside group.1 remove out more"]);
+    assert!(ran.ok, "{}", ran.out);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), inner);
+}
+
+#[test]
 fn a_served_patch_groups_nodes_into_a_kind_goes_inside_it_and_takes_it_back() {
     let scratch = Scratch::new("group");
     let patch = scratch.write(

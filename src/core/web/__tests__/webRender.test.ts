@@ -60,7 +60,7 @@ describe('a render in a page, before its worker', () => {
         setRenderSource({
             engine: new ArrayBuffer(8),
             kinds,
-            snapshot: async () => ({ patch: `node o t.outer\nset o.x blob:${other}\n`, song: '' }),
+            snapshot: async () => ({ patch: `node g group.1\nset o.x blob:${other}\n`, song: '', own: 'group.1\ngroup.1 node o t.outer\n' }),
             bytes: async (hash) => held[hash] ?? null,
         });
         const sent = new Promise<RenderJob>((resolve) => {
@@ -69,6 +69,8 @@ describe('a render in a page, before its worker', () => {
                 return worker as unknown as Worker;
             });
         });
-        expect(Object.keys((await sent).blobs).sort()).toEqual([deep, other]);
+        const job = await sent;
+        expect(Object.keys(job.blobs).sort()).toEqual([deep, other]);
+        expect(job.own).toBe('group.1\ngroup.1 node o t.outer\n');
     });
 });
