@@ -35,8 +35,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Per-PR-head-SHA so a mid-build push can't drop this run (see ci.yml).
-  group: supply-chain-${{ github.event.pull_request.head.sha || github.ref }}
+  # One run per pull request (see ci.yml).
+  group: supply-chain-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
