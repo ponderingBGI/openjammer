@@ -92,3 +92,5 @@ perf-results/
 /dist-headless
 # The core for a page, staged by `bun run build:core-web`.
 /public/core-web
+# The downloads for outside agents, by `bun run build:door`.
+/public/agent

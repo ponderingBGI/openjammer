@@ -37,6 +37,8 @@ interface E2EBridge {
     agentSession(): Promise<{ messages: unknown[]; phase: string }>;
     /** On the core: what the agent hears back for a streamed tool call, as the host bridge asks for it (`bridgeListener.ts`). */
     agentToolAnswer(name: string, args: unknown, id: string): Promise<{ ok: boolean; summary: string; data?: unknown }>;
+    /** The page's side of the door for outside agents (`src/ai/door.ts`): start it, answer its question, read its state. */
+    door(): Promise<typeof import('../ai/door')>;
     noteEvents(): Array<{ type: 'on' | 'off'; keyboardId: string; row: number; keyIndex: number }>;
     resetNoteEvents(): void;
 }
@@ -133,6 +135,7 @@ export function installE2EBridge(): void {
             const result = await runCoreTool({ name, args } as AgentToolCall, 'bridge', binding, Date.now(), id);
             return clone({ ok: result.ok, summary: result.summary, data: result.data });
         },
+        door: () => import('../ai/door'),
         noteEvents: () => clone(noteEvents),
         resetNoteEvents: () => { noteEvents.length = 0; },
     };
