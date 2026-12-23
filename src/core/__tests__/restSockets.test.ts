@@ -20,4 +20,9 @@ describe('the sockets of a card at rest', () => {
         expect([...restSockets('in', KEYS.slice(0, 1), new Map()).shown]).toEqual([]);
         expect([...restSockets('out', KEYS.slice(0, 1), new Map()).shown]).toEqual(['bend']);
     });
+
+    it('are the picture of a card that takes one, which no dial sets', () => {
+        const ports = [{ id: 'name', value: true }, { id: 'picture', value: true, picture: true }];
+        expect([...restSockets('in', ports, new Map()).shown]).toEqual(['picture']);
+    });
 });

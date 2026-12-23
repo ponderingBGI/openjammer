@@ -1,0 +1,5 @@
+kind video.out
+in  picture value picture
+in  name    value text default="Openjammer"
+out seen    value
+out said    value text

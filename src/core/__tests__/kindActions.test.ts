@@ -24,7 +24,7 @@ describe('kind actions', () => {
         expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual(['audio.level', 'audio.mix', 'ctl.trigger', 'note.colour', 'note.mix', 'note.number', 'note.trigger', 'picture.comfyui'].map(kindActionId));
         const groups = [...new Set(actions.map((a) => a.group))];
         // A family the table does not know (the song's `timeline.track`) comes last, its prefix title-cased.
-        expect(groups).toEqual(['Sound', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Timeline']);
+        expect(groups).toEqual(['Sound', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Timeline']);
         expect(actions.filter((a) => a.group === 'Play').map((a) => a.title)).toEqual(['Add Keys', 'Add MIDI in']);
         const sound = actions.filter((a) => a.group === 'Sound').map((a) => a.title);
         expect(sound).toEqual([...sound].sort());

@@ -30,7 +30,7 @@
 //! written path refuses anything else, so neither dialog speaks for the
 //! other sort.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -324,16 +324,27 @@ pub struct Oj<'a> {
 impl Oj<'_> {
     /// Run `oj grant <kind> <patch> <args>` and read its JSON answer.
     fn grant(&self, kind: &str, patch: &Path, args: &[&str]) -> Result<Shown, String> {
+        let words = [OsStr::new("grant"), OsStr::new(kind), patch.as_os_str()];
+        // In the folder the engine runs in, as the engine does.
+        self.tell(
+            words.into_iter().chain(args.iter().map(OsStr::new)),
+            patch.parent(),
+        )
+    }
+
+    /// Run `oj` with these words, in a folder when one is given, and read its
+    /// JSON answer; an error is what it said.
+    pub fn tell<'w, T: serde::de::DeserializeOwned>(
+        &self,
+        words: impl IntoIterator<Item = &'w OsStr>,
+        folder: Option<&Path>,
+    ) -> Result<T, String> {
         let mut command = Command::new(self.program);
         command
-            .arg("grant")
-            .arg(kind)
-            .arg(patch)
-            .args(args)
+            .args(words)
             .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null());
-        // In the folder the engine runs in, as the engine does.
-        if let Some(dir) = patch.parent().filter(|d| d.is_dir()) {
+        if let Some(dir) = folder.filter(|d| d.is_dir()) {
             command.current_dir(dir);
         }
         #[cfg(windows)]
@@ -350,7 +361,7 @@ impl Oj<'_> {
         }
         let text = String::from_utf8_lossy(&out.stdout);
         serde_json::from_str(text.trim())
-            .map_err(|e| format!("oj grant said something that is not its answer: {e}"))
+            .map_err(|e| format!("oj said something that is not its answer: {e}"))
     }
 }
 
@@ -480,14 +491,14 @@ pub(crate) mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    struct Answer {
+    pub(crate) struct Answer {
         yes: bool,
-        seen: Mutex<Vec<Dialog>>,
+        pub(crate) seen: Mutex<Vec<Dialog>>,
         meanwhile: Box<dyn Fn() + Send + Sync>,
     }
 
     impl Answer {
-        fn new(yes: bool) -> Self {
+        pub(crate) fn new(yes: bool) -> Self {
             Self::doing(yes, || {})
         }
         fn doing(yes: bool, meanwhile: impl Fn() + Send + Sync + 'static) -> Self {
@@ -497,7 +508,7 @@ pub(crate) mod tests {
                 meanwhile: Box::new(meanwhile),
             }
         }
-        fn asked(&self) -> usize {
+        pub(crate) fn asked(&self) -> usize {
             self.seen.lock().unwrap().len()
         }
     }

@@ -157,6 +157,8 @@ export interface CoreSessionEvents {
     audioChanged: () => void;
     /** An add-on was added or removed, here or by anyone (`addons changed`): ask {@link CoreSession.addons} anew. */
     addonsChanged: () => void;
+    /** The sources of live video are others now ({@link CoreSession.videos}). */
+    videosChanged: () => void;
     /** The card was given silence because the engine was late (at most once a second). */
     underrun: (times: number, ms: number) => void;
     /** Another client, or a MIDI input of the computer (`midi:<n>`), played a note. */
@@ -335,6 +337,8 @@ const ANSWER_HEADS = new Set([
     'hash',
     // `comfyui page` answers where the page shows ComfyUI's own.
     'comfyui-page',
+    // `videos` answers a `video` line a source of live video.
+    'video',
 ]);
 
 interface Waiting {
@@ -371,7 +375,7 @@ export class CoreSession {
     private readonly listeners: Listeners = {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
-        stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), underrun: new Set(),
+        stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
@@ -746,6 +750,11 @@ export class CoreSession {
                 return;
             case 'addons':
                 if (rest === 'changed') this.emit('addonsChanged');
+                return;
+            case 'videos':
+                // `videos away <why>` answers a request; `videos changed` is said to everyone.
+                if (rest === 'changed') this.emit('videosChanged');
+                else this.waiting[0]?.lines.push(said);
                 return;
             case 'underrun': {
                 const [times, ms] = rest.split(/\s+/).map(Number);
@@ -1281,6 +1290,22 @@ export class CoreSession {
             if (device) (line.head === 'output' ? outputs : inputs).push(device);
         }
         return { outputs, inputs };
+    }
+
+    /**
+     * The sources of live video on the engine's computer (`videos`): webcams
+     * and what other programs send, by name, or why nobody can look (`away`).
+     * The first ask begins to look, so its answer may be empty; `videosChanged`
+     * says when there is more. `null` when the engine did not answer.
+     */
+    async videos(): Promise<{ names: string[]; away: string | null } | null> {
+        const answer = await this.request('videos');
+        if (!answer.ok) return null;
+        const away = answer.lines.find((line) => line.head === 'videos' && line.rest.startsWith('away'));
+        return {
+            names: answer.lines.filter((line) => line.head === 'video').map((line) => line.rest),
+            away: away ? away.rest.slice('away'.length).trim() : null,
+        };
     }
 
     /**

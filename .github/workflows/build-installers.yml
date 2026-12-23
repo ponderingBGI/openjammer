@@ -47,6 +47,8 @@ jobs:
             libjavascriptcoregtk-4.1-dev \
             librsvg2-dev \
             libasound2-dev \
+            libpipewire-0.3-dev \
+            libclang-dev \
             libfreetype6-dev \
             libfontconfig1-dev \
             libx11-dev \

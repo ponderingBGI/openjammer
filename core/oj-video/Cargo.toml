@@ -1,0 +1,23 @@
+[package]
+name = "oj-video"
+description = "Live video in and out: a process beside the oj engine that takes frames from a camera or another program and gives them to one, so a driver that hangs or crashes never touches the sound."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Cameras and other programs on Linux, through PipeWire. It needs PipeWire's
+# headers and libclang to build (libpipewire-0.3-dev, libclang-dev), so it is
+# off by default; the program needs `libpipewire-0.3.so.0` where it runs.
+pipewire = ["dep:pipewire"]
+
+[dependencies]
+# Most cameras send anything above 640x480 as JPEG frames. The decoder
+# `oj` reads photos with. MIT OR Apache-2.0 OR Zlib.
+zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# PipeWire's own Rust bindings. MIT.
+pipewire = { version = "0.10.1", features = ["v0_3_34"], optional = true }

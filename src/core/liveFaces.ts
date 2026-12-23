@@ -29,6 +29,8 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.recorder': { extraHeight: 190, width: 220 },
     'audio.looper': { extraHeight: 150, width: 332 },
     'picture.out': { extraHeight: 130, width: 224 },
+    'video.in': { extraHeight: 190, width: 256 },
+    'video.out': { extraHeight: 150, width: 256 },
     'audio.filter': { extraHeight: 160, width: 258 },
     'audio.distortion': { extraHeight: 116, width: 258 },
     'audio.delay': { extraHeight: 116, width: 258 },
@@ -66,6 +68,8 @@ const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root
 export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
     'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
     'audio.filter': ['mode'],
+    'video.in': ['from', 'live'],
+    'video.out': ['picture', 'name'],
 };
 
 /**
@@ -85,6 +89,8 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.looper': new Set(Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))),
     'audio.sample': new Set(['sample', 'start', 'end']),
     'audio.filter': new Set(['mode']),
+    'video.in': new Set(['from', 'live']),
+    'video.out': new Set(['picture', 'name']),
 };
 
 /** Whether a kind's live panel draws an input itself. */
@@ -105,6 +111,8 @@ const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.in': new Set(['peak']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
+    'video.in': new Set(['picture', 'said']),
+    'video.out': new Set(['seen', 'said']),
 };
 
 /** Whether a kind's live panel shows an output itself. */
@@ -135,6 +143,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.filter': new Set(['cutoff', 'resonance']),
     'audio.distortion': new Set(['drive', 'level']),
     'audio.delay': new Set(['time', 'feedback', 'mix']),
+    'video.in': new Set(['side']),
     'audio.reverb': new Set(['size', 'damping', 'mix']),
     'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),
     'picture.text': new Set(['x', 'y', 'width', 'height', 'back']),

@@ -70,7 +70,7 @@ async function groupsOf(patch: CoreDoc, beside: (path: string) => File | undefin
 }
 
 /** The patches among dropped files, and the files that belong to none. */
-export async function patchesIn(dropped: readonly Dropped[]): Promise<{ patches: DroppedPatch[]; rest: File[] }> {
+export async function patchesIn(dropped: readonly Dropped[]): Promise<{ patches: DroppedPatch[]; rest: Dropped[] }> {
     const at = new Map(dropped.map(({ path, file }) => [path, file]));
     const patches: DroppedPatch[] = [];
     /** The folders a patch came in, and the files that go with one: all of these are the patch's. */
@@ -92,7 +92,7 @@ export async function patchesIn(dropped: readonly Dropped[]): Promise<{ patches:
         if (home) homes.push(home);
         for (const more of ['', '.layout', '.song']) taken.add(path + more);
     }
-    return { patches, rest: dropped.filter(({ path }) => !taken.has(path) && !homes.some((home) => path.startsWith(home))).map(({ file }) => file) };
+    return { patches, rest: dropped.filter(({ path }) => !taken.has(path) && !homes.some((home) => path.startsWith(home))) };
 }
 
 /** What a patch needs that is not here: add-ons that are not on, plugins not found yet, and kinds nothing here has. */
@@ -102,6 +102,11 @@ export function needsOf({ patch, groups }: DroppedPatch, addons: readonly Addon[
     const missing = new Set<string>();
     for (const { kind: id } of [patch, ...[...groups.values()].map((group) => group.patch)].flatMap((doc) => [...doc.nodes.values()])) {
         if (groups.has(id)) continue;
+        // One that did not come with it: a group of that name here may be another.
+        if (id.startsWith(GROUP_PREFIX)) {
+            missing.add(id);
+            continue;
+        }
         const format = kinds.get(id)?.plugin?.format ?? /^(clap|vst3|au)\./.exec(id)?.[1];
         const addon = addons.find((one) => one.kinds.includes(id) || (format !== undefined && one.plugins.includes(format)));
         if (addon && !addon.on) needs.add(addon);

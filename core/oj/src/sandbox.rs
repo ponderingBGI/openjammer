@@ -192,6 +192,9 @@ enum Target {
     /// The host's `picture.file`: gives the picture a PNG or JPEG file it
     /// is given holds (see [`crate::picture_file`]).
     File,
+    /// The host's `video.in` (true) and `video.out`: live video from a
+    /// camera or another program, and to one (see [`crate::video`]).
+    Video(bool),
     /// A node whose kind trapped. It outputs silence from then on.
     Faulted,
 }
@@ -1018,6 +1021,8 @@ pub struct Sandbox {
     reader: Option<crate::picture_file::Reader>,
     /// How many reads were asked of it: each read's number.
     file_reads: u64,
+    /// The `video.in` and `video.out` nodes of a live sandbox.
+    videos: crate::video::Videos,
     /// For each job node, by its index: the inputs set to a `blob:`
     /// constant that it or a node before it reads. A job is not asked
     /// while one of them lacks its bytes (see [`Sandbox::lacks_bytes`]).
@@ -1163,6 +1168,7 @@ impl Sandbox {
             files: HashMap::new(),
             reader: None,
             file_reads: 0,
+            videos: Default::default(),
             stored_before: Vec::new(),
             lacking: HashSet::new(),
             keying: HashMap::new(),
@@ -1239,6 +1245,8 @@ impl Sandbox {
                 (None, _) if id == "ctl.transport" => Target::Transport,
                 (None, _) if id == GIVEN_KIND => Target::Given,
                 (None, _) if id == "picture.file" => Target::File,
+                (None, _) if id == "video.in" => Target::Video(true),
+                (None, _) if id == "video.out" => Target::Video(false),
                 (None, _) if id == crate::timeline::TRACK_KIND => Target::Track(false),
                 (None, _) if found.plugin.is_some() => {
                     // A plugin is native code no sandbox holds. The cautious
@@ -1428,6 +1436,12 @@ impl Sandbox {
         self.seen.retain(|node, _| here.contains(node.as_str()));
         self.previews.retain(|node, _| here.contains(node.as_str()));
         self.files.retain(|node, _| here.contains(node.as_str()));
+        let videos: HashSet<&str> = program
+            .all_steps()
+            .filter(|step| matches!(targets[step.kind as usize], Target::Video(_)))
+            .map(|step| program.nodes[step.node as usize].as_str())
+            .collect();
+        self.videos.retain(|node| videos.contains(node));
         self.lacking.retain(|node| here.contains(node.as_str()));
         self.keying.retain(|node, _| here.contains(node.as_str()));
         self.keys.retain(|node, _| here.contains(node.as_str()));
@@ -1977,6 +1991,15 @@ impl Runner for Sandbox {
                 return;
             }
             Target::File => return self.run_file(step, io),
+            // A render has no camera, and shows nobody anything.
+            Target::Video(_) if !self.live || io.frames == 0 => return,
+            Target::Video(takes) => {
+                let node = &self.node_ids[step.node as usize];
+                return match takes {
+                    true => self.videos.take(node, step, io),
+                    false => self.videos.send(node, step, io),
+                };
+            }
             Target::Faulted | Target::Unallowed(_) => return silence(step, io),
         };
         if plan.job {
