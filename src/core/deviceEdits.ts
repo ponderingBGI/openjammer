@@ -5,14 +5,14 @@
  */
 
 import { entryFor, isMappedOutput, joined, outputsOf, readMap, writeMap } from '../midi/controls';
-import { nameMatches, type Control } from '../midi/devices';
+import { controlName, nameMatches, type Control } from '../midi/devices';
 import { drawnSize, type Face } from '../midi/learn';
 import { matchBundle } from './cables';
 import { faceForKind } from './faces';
 import { ROW_OUTPUTS } from './keysModes';
 import { folded, panelDraws } from './liveFaces';
 import { addNodeLines, moveLines, nodeSize, numberOf, positionOf, type CoreModel, type CoreOverlay } from './projection';
-import { parseConst, quoteText, splitRef, type Kind, type KindPort } from './protocol';
+import { applyOp, cloneDoc, parseConst, parseOp, quoteText, splitRef, type Kind, type KindPort } from './protocol';
 
 const MIDI = 'midi.in';
 const KEYS = 'keys.in';
@@ -66,11 +66,12 @@ function dialsOf(model: CoreModel, id: string, kind: Kind): KindPort[] {
 }
 
 /** Wires from a device's knobs and faders to an instrument's dials, loudness on a fader, and the map they need. */
-function dialLines(model: CoreModel, source: string, map: ReturnType<typeof readMap>, controls: readonly Control[], target: string): string[] {
+function dialLines(model: CoreModel, source: string, map: ReturnType<typeof readMap>, face: Pick<Face, 'controls' | 'guessed'>, target: string): string[] {
+    const { controls, guessed = [] } = face;
     const kind = model.kinds.get(model.patch.nodes.get(target)?.kind ?? '');
     if (!kind) return [];
     const lines: string[] = [];
-    const taken = new Set([...map.values()].map((entry) => entry.source));
+    const taken = new Set([...[...map.values()].map((entry) => entry.source), ...guessed]);
     const next = (type: 'knob' | 'fader') => controls.findIndex(([t, , said]) => t === type && !/r[123]$/.test(said) && !taken.has(said));
     const dials = dialsOf(model, target, kind);
     for (const port of [...dials.filter((p) => p.name === 'level'), ...dials.filter((p) => p.name !== 'level')]) {
@@ -87,10 +88,36 @@ function dialLines(model: CoreModel, source: string, map: ReturnType<typeof read
     return lines.length ? [`set ${source}.map ${quoteText(writeMap(map))}`, ...lines] : [];
 }
 
-/** The dials of the one instrument a device plays, taken by the controls it has that turn nothing yet. */
-export function takeDials(model: CoreModel, id: string, controls: readonly Control[]): string[] {
+/**
+ * Joins controls of a device, called by their name or by what they send, to
+ * inputs: the lines, with the map they need, or why it cannot be.
+ */
+export function joinLines(model: CoreModel, id: string, controls: readonly Control[], joins: ReadonlyArray<{ control: string; to: string }>): string[] | { refused: string } {
+    // Each cable changes the map the next one is laid with.
+    const patch = cloneDoc(model.patch);
+    const now = { ...model, patch };
+    const lines: string[] = [];
+    for (const { control, to } of joins) {
+        const asked = control.trim().toLowerCase();
+        const says = (said: (one: Control) => string) => controls.findIndex((one) => said(one).toLowerCase() === asked);
+        const at = [says(([, , source]) => source), says(controlName), says(([type, label]) => `${type} ${label}`), says(([, label]) => label)].find((found) => found >= 0);
+        if (at === undefined || controls[at]![0] === 'keys') return { refused: `${id} has no control ${control} to join` };
+        const [target, input] = splitRef(to);
+        if (!model.kinds.get(patch.nodes.get(target)?.kind ?? '')?.in.some((port) => port.name === input)) return { refused: `there is no input ${to}` };
+        const output = outputsOf(controls, readMap(textOf(now, id, 'map')), at)[at]?.[0];
+        if (!output) return { refused: `${id} has no output left for ${control}` };
+        const wire = controlWire(now, controls, at, `${id}.${output}`, to);
+        const next = [...(patch.wires.has(to) ? [`unwire ${to}`] : []), ...wire.lines, `wire ${wire.from} -> ${to}`];
+        for (const line of next) applyOp(patch, parseOp(line)!);
+        lines.push(...next);
+    }
+    return lines;
+}
+
+/** The dials of the one instrument a device plays, taken by the controls it is known to have that turn nothing yet. */
+export function takeDials(model: CoreModel, id: string, face: Pick<Face, 'controls' | 'guessed'>): string[] {
     const plays = [...new Set([...model.patch.wires].filter(([to, from]) => from === `${id}.notes` && splitRef(to)[1] === 'notes').map(([to]) => splitRef(to)[0]))];
-    return plays.length === 1 ? dialLines(model, id, readMap(textOf(model, id, 'map')), controls, plays[0]!) : [];
+    return plays.length === 1 ? dialLines(model, id, readMap(textOf(model, id, 'map')), face, plays[0]!) : [];
 }
 
 /** Whether a kind is played: notes go into it. */
@@ -126,13 +153,13 @@ function placeBeside(model: CoreModel, overlay: CoreOverlay, own: { width: numbe
  */
 export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>): { node: string; lines: string[] } | null {
     const nodes = [...model.patch.nodes];
-    const controls = face?.controls ?? [];
     const drawn = face ? drawnSize(face) : { width: 272, height: 72 };
     const own = { width: drawn.width + AROUND.width, height: drawn.height + AROUND.height };
     const devices = nodes.filter(([, node]) => node.kind === MIDI).map(([id]) => id);
     const named = quoteText(name);
     if (devices.some((id) => nameMatches(textOf(model, id, 'name'), name))) return null;
-    const keep = (id: string) => takeDials(model, id, controls);
+    const has = face ?? { controls: [] };
+    const keep = (id: string) => takeDials(model, id, has);
     const open = devices.find((id) => textOf(model, id, 'name') === '' && numberOf(model, undefined, id, 'device') === 0 && ![...model.patch.wires.keys()].includes(`${id}.name`));
     if (open) return { node: open, lines: [`set ${open}.name ${named}`, ...keep(open)] };
     const keyboards = nodes.filter(([, node]) => node.kind === KEYS).map(([id]) => id);
@@ -153,5 +180,5 @@ export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string
     if (!target || !from || !to) return { node: id, lines: [...places, ...lines] };
     const pairs = matchBundle(from.out.filter((port) => ['notes', 'bend', 'sustain'].includes(port.name)), to.in, (input) => !model.patch.wires.has(`${target}.${input}`))
         .filter(([output, input]) => output === input);
-    return { node: id, lines: [...places, ...lines, ...pairs.map(([output, input]) => `wire ${id}.${output} -> ${target}.${input}`), ...dialLines(model, id, new Map(), controls, target)] };
+    return { node: id, lines: [...places, ...lines, ...pairs.map(([output, input]) => `wire ${id}.${output} -> ${target}.${input}`), ...dialLines(model, id, new Map(), has, target)] };
 }

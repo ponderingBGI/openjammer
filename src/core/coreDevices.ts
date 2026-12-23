@@ -21,7 +21,7 @@
 import { isMappedOutput, messageFor, outputsOf, readMap, valueOf, writeMap, type Entry } from '../midi/controls';
 import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPorts, readMessage, readSource, type Control, type Heard } from '../midi/devices';
 import { deviceKey, faceFor, heldDial, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
-import { touched, type Sent } from '../midi/learn';
+import { drawnSize, touched, type Sent } from '../midi/learn';
 import { logger } from '../utils/log';
 import { stepBackForCard } from '../utils/stepBack';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
@@ -262,7 +262,8 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             for (const { id } of midiNodes(binding).filter(({ name }) => nameMatches(name, port))) {
                 const { holder, local } = splitStoreId(id);
                 void binding.applyEdit((model) => {
-                    const lines = takeDials(model, local, controlsOf(model, local));
+                    const face = faceFor(useDevices.getState(), textOf(model, local, 'name'));
+                    const lines = face ? takeDials(model, local, face) : [];
                     return lines.length ? lines : null;
                 }, 'Connect', { together: true, holder });
             }
@@ -289,7 +290,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             const key = deviceKey(state.library, port);
             const had = state.learned[key] ?? [];
             if (!sent.has(port)) sent.set(port, new Map());
-            const now = touched(deviceOf(state.library, port), namesIn(port).whole, had, sent.get(port)!, heard);
+            const now = touched(deviceOf(state.library, port), namesIn(port).whole, had, sent.get(port)!, heard, state.drawn[key]);
             if (now !== had) {
                 keepLearned(key, now);
                 learning.add(port);
@@ -311,6 +312,21 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         }
         tellHeard(port, heard);
     };
+
+    /** A card that grows with what is learned of its device grows to the left, away from what it plays. */
+    offs.push(useDevices.subscribe((now, before) => {
+        if (now.learned === before.learned && now.drawn === before.drawn) return;
+        const { nodes, moveNodes } = useGraphStore.getState();
+        for (const { id, name } of midiNodes(binding)) {
+            const [face, was] = [faceFor(now, name), faceFor(before, name)];
+            const at = nodes.get(id)?.position;
+            if (!face || !was || !at) continue;
+            const wider = drawnSize(face).width - drawnSize(was).width;
+            if (!wider) continue;
+            moveNodes(new Map([[id, { x: at.x - wider, y: at.y }]]), { record: false });
+            if (wider > 0 && splitStoreId(id).holder === useCanvasNavigationStore.getState().currentViewNodeId) requestAnimationFrame(() => stepBackForCard(id));
+        }
+    }));
 
     void loadLibrary().catch((error: unknown) => log.warn(`the device library could not be read: ${String(error)}`));
 

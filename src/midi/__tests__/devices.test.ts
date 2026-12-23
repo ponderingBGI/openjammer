@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import library from '../library.json';
 import { entryFor, joined, messageFor, outputsOf, readMap, valueOf, writeMap } from '../controls';
-import { controlFor, deviceOf, keptName, nameMatches, playedPorts, readMessage, readSource, shownName, type Control, type Device } from '../devices';
+import { controlFor, deviceOf, keptName, nameMatches, playedPorts, readMessage, readSource, shownName, type Control, type Device, type Drawing } from '../devices';
 import { drawnSize, faceOf, learn, touched, type Sent } from '../learn';
 
 const DEVICES = library as unknown as Device[];
@@ -89,6 +89,19 @@ describe('learning a device by the hands on it', () => {
         expect(play('Box', [note(36, 100, 10)])).toEqual([['pad', '', 'n36@10']]);
         // The sustain pedal is the node's own.
         expect(play('Box', [cc(64, 127)])).toEqual([]);
+    });
+
+    it('puts what an agent drew right by what a hand showed', () => {
+        const drawing: Drawing = { name: 'Box One', height: 40, controls: [['button', 'Cutoff', '20', 1, 1, 5, 5], ['fader', 'Vol', '7@1', 7, 1, 5, 20], ['pad', '1', 'n36@10', 20, 1, 5, 5], ['keys', '', 'keys36-96', 1, 25, 98, 14]] };
+        const sent: Sent = new Map();
+        const hands = [cc(20, 3), cc(20, 60), cc(50, 3), note(36, 90, 10), note(60), note(120)];
+        // Heard before it was drawn, a note is a key.
+        const learned = hands.reduce<readonly Control[]>((had, each) => touched(undefined, 'Box', had, sent, each, drawing), [['keys', '', 'keys48-72']]);
+        const face = faceOf(undefined, 'Box', learned, drawing);
+        expect(face.name).toBe('Box One');
+        expect(face.controls.slice(0, 4).map(([type, label, source]) => [type, label, source])).toEqual([['knob', 'Cutoff', '20'], ['fader', 'Vol', '7@1'], ['pad', '1', 'n36@10'], ['keys', '', 'keys36-96']]);
+        expect(face.controls.slice(4)).toEqual([['knob', '1', '50', 2, 40, 12, 13]]);
+        expect(face.guessed).toEqual(new Set(['7@1']));
     });
 
     it('draws what a hand found below a device that is drawn, and never learns what is drawn', () => {

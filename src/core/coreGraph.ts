@@ -1034,7 +1034,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
     const STEP = 24;
 
-    const moveNodes = (positions: Map<string, Position>) => {
+    const moveNodes = (positions: Map<string, Position>, options?: { record?: boolean }) => {
         const byLevel = new Map<string, { level: Scope; wanted: Map<string, Position> }>();
         let panelMoved = false;
         for (const [id, at] of positions) {
@@ -1061,7 +1061,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     const now = scope(level.holder);
                     return now ? scopedLines(kind, moveLines(now.model, shown, wanted)) : [];
                 },
-                record: true,
+                record: options?.record !== false,
                 key: `move:${key}:${[...wanted.keys()].sort().join(',')}`,
                 positions: [...wanted.keys()].map((id) => entry(key, id)),
                 label: 'Move',

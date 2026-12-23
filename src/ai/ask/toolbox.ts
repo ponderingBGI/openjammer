@@ -21,7 +21,7 @@ export interface AskTool {
     desktop?: true;
 }
 
-export type AskToolName = 'edit' | 'look' | 'transport' | 'read_song' | 'edit_song' | 'export_song' | 'settings' | 'write_node';
+export type AskToolName = 'edit' | 'look' | 'transport' | 'devices' | 'read_song' | 'edit_song' | 'export_song' | 'settings' | 'write_node';
 
 const text = (description: string) => ({ type: 'string', description });
 
@@ -60,6 +60,23 @@ export const ASK_TOOLS: readonly AskTool[] = [
             type: 'object',
             properties: { do: { type: 'string', enum: ['play', 'pause', 'seek', 'tempo'] }, at: text('For seek: bar.beat.'), bpm: { type: 'number' } },
             required: ['do'],
+            additionalProperties: false,
+        },
+    },
+    {
+        name: 'devices',
+        description: [
+            'The MIDI devices of this computer. With no arguments: each one, its controls, and what each turns. `device` is its node or its port, for the rest:',
+            '`join` lets controls turn inputs, each over the range that input has, as one step of undo. A control is called by its name or by what it sends.',
+            '`draw` draws a device no one has drawn, or draws it better: `name` is what the maker calls it, `height` is in hundredths of its width, `controls` has one a line: <knob|fader|pad|button|wheel|keys> <what it sends> <x> <y> <width> <height> <words on it>, with places in hundredths of the width of the device from its top left. What it sends is 74 for controller 74, 74@2 on channel 2 only, 74r1, 74r2 or 74r3 for an endless knob that counts steps down as 127, 63 or 65, n36 or n36@10 for a note, bend for the pitch wheel, keys48-72 for a keyboard by its lowest and highest note. For example: knob 74 31 4 9.5 13 Cutoff',
+        ].join('\n'),
+        parameters: {
+            type: 'object',
+            properties: {
+                device: text('Its node id, or its port.'),
+                join: { type: 'array', items: { type: 'object', properties: { control: text('Like Knob 1, Cutoff or 74.'), to: text('<node.input>') }, required: ['control', 'to'], additionalProperties: false } },
+                draw: { type: 'object', properties: { name: text('Like Arturia MiniLab 3.'), height: { type: 'number' }, controls: text('One control a line.') }, required: ['name', 'height', 'controls'], additionalProperties: false },
+            },
             additionalProperties: false,
         },
     },

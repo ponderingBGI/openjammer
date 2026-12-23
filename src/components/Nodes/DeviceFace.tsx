@@ -12,12 +12,12 @@ import { Hint } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import { HINTS } from '../../hints';
 import { outputsOf, partOf, readMap } from '../../midi/controls';
-import { controlFor, nameMatches, readSource } from '../../midi/devices';
+import { controlFor, controlName, nameMatches, readSource } from '../../midi/devices';
 import { onHeard, useDevices } from '../../midi/deviceStore';
 import { drawnSize, type Face } from '../../midi/learn';
 import { Spring } from '../../motion/spring';
 import { Piano } from './Piano';
-import { controlName, heardName } from './useDeviceFace';
+import { heardName } from './useDeviceFace';
 import './DeviceFace.css';
 
 /** What makes an element the socket of an output of its node (`NodeWrapper`). */
@@ -128,7 +128,7 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
                 return <Hint key={source} {...HINTS.deviceControl} hint={words}><button
                     type="button"
                     {...from}
-                    className={`device__control device__control--${type}${from?.['data-port-connected'] ? ' is-wired' : ''}`}
+                    className={`device__control device__control--${type}${from?.['data-port-connected'] ? ' is-wired' : ''}${device.guessed?.has(source) ? ' is-guessed' : ''}`}
                     style={style}
                     aria-label={words}
                     tabIndex={-1}

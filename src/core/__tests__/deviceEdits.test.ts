@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
 import type { Control } from '../../midi/devices';
-import { arriveLines, controlWire, takeDials } from '../deviceEdits';
+import { arriveLines, controlWire, joinLines, takeDials } from '../deviceEdits';
 import { emptyOverlay, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 
@@ -59,8 +59,22 @@ describe('a cable from a control', () => {
 describe('a control found on a device nobody drew', () => {
     it('takes a dial that is still free, and leaves what turns something alone', () => {
         const patch = ['node m midi.in name="Box" map="k1=20:0.001..5x~0.005"', 'node synth audio.poly', 'wire m.notes -> synth.notes', 'wire m.k1 -> synth.attack'];
-        const lines = takeDials(model(patch), 'm', [['knob', '', '20'], ['knob', '', '21']]);
+        const lines = takeDials(model(patch), 'm', { controls: [['knob', '', '20'], ['knob', '', '21']] });
         expect(lines).toEqual([expect.stringMatching(/^set m\.map "k1=20:0\.001\.\.5x~0\.005 k2=21~/), 'wire m.k2 -> synth.level']);
-        expect(takeDials(model(patch), 'm', [['knob', '', '20']])).toEqual([]);
+        expect(takeDials(model(patch), 'm', { controls: [['knob', '', '20']] })).toEqual([]);
+        // One only an agent spoke of may not be there: it waits until a hand has found it.
+        expect(takeDials(model(patch), 'm', { controls: [['knob', '', '20'], ['knob', '', '21']], guessed: new Set(['21']) })).toEqual([]);
+    });
+});
+
+describe('controls an agent joins', () => {
+    const patch = ['node m midi.in name="Box"', 'node f audio.filter', 'node out audio.out', 'node lfo ctl.lfo', 'wire lfo.value -> f.cutoff'];
+    it('are called by name or by what they send, and take the place of what was there', () => {
+        const lines = joinLines(model(patch), 'm', controls, [{ control: 'knob 1', to: 'f.cutoff' }, { control: controls[1]![2], to: 'out.volume' }]);
+        expect(lines).toEqual(['unwire f.cutoff', 'set m.map "k1=74:20..20000x~1000"', 'wire m.k1 -> f.cutoff', expect.stringMatching(/^set m\.map "k1=74:20\.\.20000x~1000 \w\d=\S+"$/), expect.stringMatching(/ -> out\.volume$/)]);
+    });
+    it('are refused where there is no such control or input', () => {
+        expect(joinLines(model(patch), 'm', controls, [{ control: 'Knob 99', to: 'f.cutoff' }])).toEqual({ refused: 'm has no control Knob 99 to join' });
+        expect(joinLines(model(patch), 'm', controls, [{ control: 'Knob 1', to: 'f.nothing' }])).toEqual({ refused: 'there is no input f.nothing' });
     });
 });

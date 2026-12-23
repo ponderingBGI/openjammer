@@ -46,7 +46,7 @@ import { NodeFrame, NodeShell, PortRow, Hint, StatusPill, NodeRestContext } from
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
 import { outputShownAtRest } from '../../core/shownOutputs';
 import { isMappedOutput, outputsOf } from '../../midi/controls';
-import { faceFor, useDevices } from '../../midi/deviceStore';
+import { useFace } from '../../midi/deviceStore';
 import { panelShows } from '../../core/liveFaces';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
@@ -140,9 +140,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const droppedOffFace = useCorePlugins((s) => (hosted ? s.dropped[node.id] : undefined));
     // The device a `midi.in` hears: its card is named after it and draws its controls.
     const heardName = coreKindId === 'midi.in' ? (node.data as { name?: unknown }).name : undefined;
-    const library = useDevices((s) => s.library);
-    const learned = useDevices((s) => s.learned);
-    const device = useMemo(() => (typeof heardName === 'string' ? faceFor({ library, learned }, heardName) : null), [heardName, library, learned]);
+    const device = useFace(typeof heardName === 'string' ? heardName : '');
     const deviceName = device?.name;
     const drawnOutputs = useMemo(() => new Set(device ? outputsOf(device.controls, new Map()).flat() : []), [device]);
     // Inputs a kind shows only while they are of use (a looper's mute of a layer it has), or wired where its card sets them.

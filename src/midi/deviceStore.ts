@@ -5,8 +5,9 @@
  * through the store: a knob sends hundreds a second, and only its light moves.
  */
 
+import { useMemo } from 'react';
 import { create } from 'zustand';
-import { deviceOf, keptName, shownName, type Control, type Device, type Heard } from './devices';
+import { deviceOf, keptName, playedPorts, shownName, type Control, type Device, type Drawing, type Heard } from './devices';
 import { faceOf, type Face } from './learn';
 
 const KEPT = 'openjammer.devices';
@@ -21,22 +22,25 @@ export interface DevicesState {
     here: readonly string[];
     /** What was learned of a device, by {@link deviceKey}. */
     learned: Readonly<Record<string, readonly Control[]>>;
+    /** What an agent drew of a device the library has no drawing of, by {@link deviceKey}; null when it did not know it. */
+    drawn: Readonly<Record<string, Drawing | null>>;
     /** The control a hand is on, by node: it has an output however many the device has (`outputsOf`). */
     first: Readonly<Record<string, number>>;
     access: MidiAccess;
 }
 
-function kept(): Record<string, readonly Control[]> {
+type Kept = Pick<DevicesState, 'learned' | 'drawn'>;
+
+function kept(): Kept {
     try {
-        const read = JSON.parse(localStorage.getItem(KEPT) ?? '{}') as unknown;
-        if (!read || typeof read !== 'object') return {};
-        return Object.fromEntries(Object.entries(read).filter(([, controls]) => Array.isArray(controls) && controls.every((c) => Array.isArray(c) && c.length >= 3))) as Record<string, readonly Control[]>;
+        const { learned, drawn } = JSON.parse(localStorage.getItem(KEPT) ?? '') as Partial<Kept>;
+        return { learned: learned ?? {}, drawn: drawn ?? {} };
     } catch {
-        return {};
+        return { learned: {}, drawn: {} };
     }
 }
 
-export const useDevices = create<DevicesState>(() => ({ library: [], here: [], learned: kept(), first: {}, access: 'unasked' }));
+export const useDevices = create<DevicesState>(() => ({ library: [], here: [], ...kept(), first: {}, access: 'unasked' }));
 
 let reading: Promise<readonly Device[]> | null = null;
 
@@ -55,21 +59,45 @@ export function deviceKey(library: readonly Device[], name: string): string {
     return deviceOf(library, name)?.id ?? keptName(name).toLowerCase();
 }
 
-/** Keep what was learned of a device. */
-export function keepLearned(key: string, controls: readonly Control[]): void {
-    const learned = { ...useDevices.getState().learned, [key]: controls };
-    useDevices.setState({ learned });
+function keep(now: Partial<Kept>): void {
+    useDevices.setState(now);
     try {
-        localStorage.setItem(KEPT, JSON.stringify(learned));
+        const { learned, drawn } = useDevices.getState();
+        localStorage.setItem(KEPT, JSON.stringify({ learned, drawn }));
     } catch {
         // Storage is full or refused: it is learned again next time.
     }
 }
 
+/** Keep what was learned of a device. */
+export const keepLearned = (key: string, controls: readonly Control[]) => keep({ learned: { ...useDevices.getState().learned, [key]: controls } });
+
+/** Keep how an agent drew a device, or that it does not know it. */
+export const keepDrawn = (key: string, drawing: Drawing | null) => keep({ drawn: { ...useDevices.getState().drawn, [key]: drawing } });
+
+type Known = Pick<DevicesState, 'library' | 'learned' | 'drawn'>;
+
 /** The face of the device a node hears by name, or null for one that hears any. */
-export function faceFor(state: Pick<DevicesState, 'library' | 'learned'>, name: string): Face | null {
+export function faceFor(state: Known, name: string): Face | null {
     if (!name.trim()) return null;
-    return faceOf(deviceOf(state.library, name), shownName(name), state.learned[deviceKey(state.library, name)] ?? []);
+    const key = deviceKey(state.library, name);
+    return faceOf(deviceOf(state.library, name), shownName(name), state.learned[key] ?? [], state.drawn[key]);
+}
+
+/** {@link faceFor}, as a card follows it. */
+export function useFace(name: string): Face | null {
+    const library = useDevices((state) => state.library);
+    const learned = useDevices((state) => state.learned);
+    const drawn = useDevices((state) => state.drawn);
+    return useMemo(() => faceFor({ library, learned, drawn }, name), [library, learned, drawn, name]);
+}
+
+/** The devices plugged in that a hand has touched and no one has drawn, or been asked to. */
+export function undrawn({ library, learned, drawn, here }: DevicesState): string[] {
+    return playedPorts(library, here).filter((port) => {
+        const key = deviceKey(library, port);
+        return deviceOf(library, port)?.height === undefined && !(key in drawn) && learned[key]?.length;
+    });
 }
 
 /** The dial a pointer is on now: a control moved on a device while it is held is joined to it. */

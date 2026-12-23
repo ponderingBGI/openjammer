@@ -6,8 +6,7 @@
  * later one can correct what it was taken for. Pure: no store, no engine.
  */
 
-import type { Control, ControlType, Device, Heard } from './devices';
-import { controlFor, readSource } from './devices';
+import { controlFor, readSource, sameSource, type Control, type ControlType, type Device, type Drawing, type Heard } from './devices';
 
 /** What a control has sent so far, newest last: enough to tell a knob from a button or a step. */
 export type Sent = Map<string, number[]>;
@@ -124,15 +123,46 @@ export interface Face {
     height: number;
     screen?: Device['screen'];
     controls: Control[];
+    /** What the controls send that an agent drew and no hand has touched yet: they may not be so. */
+    guessed?: ReadonlySet<string>;
+}
+
+const isKeys = ([type]: Control) => type === 'keys';
+
+/**
+ * What an agent drew of a device, put right by what hands showed of it: what a
+ * control sends is as it was heard, and one that goes through values is no
+ * button. A control found and not drawn is below the drawing.
+ */
+function drawnFace(drawing: Drawing, learned: readonly Control[]): Face {
+    const guessed = new Set<string>();
+    const left = new Set(learned);
+    const controls = drawing.controls.map((control): Control => {
+        const [type, label, source, ...place] = control;
+        const found = learned.find((one) => (type === 'keys' ? isKeys(one) : sameSource(one[2], source)));
+        if (!found) {
+            guessed.add(source);
+            return control;
+        }
+        left.delete(found);
+        if (type === 'keys') return control;
+        const turns = found[0] === 'knob' && (type === 'button' || type === 'pad');
+        return [turns ? 'knob' : type, label || found[1], found[2], ...place] as Control;
+    });
+    // Notes heard before it was drawn were taken for a keyboard's: a drawing with pads or keys knows better.
+    const notes = controls.some(([, , source]) => ['note', 'keys'].includes(readSource(source)?.what ?? ''));
+    const below = layOut([...left].filter((control) => !(notes && isKeys(control))), drawing.height);
+    return { name: drawing.name, height: below.controls.length ? below.height : drawing.height, controls: [...controls, ...below.controls], guessed };
 }
 
 /**
  * The face of a device: the library's drawing with what was learned below it.
  * One the library lists but nobody drew shows the controls touched so far, by
- * the names and types the list gives.
+ * the names and types the list gives, until an agent draws it.
  */
-export function faceOf(device: Device | undefined, name: string, learned: readonly Control[]): Face {
+export function faceOf(device: Device | undefined, name: string, learned: readonly Control[], drawing?: Drawing | null): Face {
     if (device?.height === undefined) {
+        if (drawing) return drawnFace(drawing, learned);
         const { controls, height } = layOut(learned, 3);
         return { name: device?.name ?? name, height, controls };
     }
@@ -142,7 +172,13 @@ export function faceOf(device: Device | undefined, name: string, learned: readon
 }
 
 /** What a touch teaches about a device, listed or not: a listed control keeps its name and type. */
-export function touched(device: Device | undefined, port: string, learned: readonly Control[], sent: Sent, heard: Heard): readonly Control[] {
+export function touched(device: Device | undefined, port: string, learned: readonly Control[], sent: Sent, heard: Heard, drawing?: Drawing | null): readonly Control[] {
+    if (drawing && device?.height === undefined && heard.what === 'note') {
+        // Whether a note is a pad or a key says the drawing; what a controller is, only its messages do.
+        const control = drawing.controls[controlFor(drawing.controls, heard)];
+        if (!control && drawing.controls.some(isKeys)) return learned;
+        if (control) return learned.some((one) => one[2] === control[2]) ? learned : [...learned.filter((one) => !(isKeys(control) && isKeys(one))), control.slice(0, 3) as unknown as Control];
+    }
     if (!device || device.height !== undefined) return learn(port, device?.controls ?? [], learned, sent, heard);
     const at = controlFor(device.controls, heard);
     if (at < 0) return learn(port, [], learned, sent, heard);

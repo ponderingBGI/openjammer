@@ -30,6 +30,18 @@ export interface Device {
     controls: Control[];
 }
 
+/** A device as an agent drew it, from its name and what a hand showed of it: a good guess, and no more. */
+export type Drawing = Required<Pick<Device, 'name' | 'height' | 'controls'>>;
+
+const WORDS: Readonly<Record<ControlType, string>> = { knob: 'Knob', fader: 'Fader', pad: 'Pad', button: 'Button', wheel: 'Wheel', keys: 'Keys' };
+
+export const isControlType = (type: string): type is ControlType => Object.hasOwn(WORDS, type);
+
+/** What to call a control: its number on the device says little alone, its own name says it all. */
+export function controlName([type, label]: Control): string {
+    return /^\w?\d*$/.test(label) ? `${WORDS[type]} ${label}`.trim() : label;
+}
+
 /** Ports a system or a driver adds that no one plays from. */
 const NOT_PLAYED = /midi through|\bthru\b|\bdin\b|\bmcu\b|\bhui\b|\balv\b|\bdaw\b|midiin[2-9]|\bctrl\b/i;
 
@@ -63,7 +75,7 @@ export function nameMatches(want: string, port: string): boolean {
 export function shownName(port: string): string {
     const { client, own } = namesIn(port);
     const name = own.toLowerCase().includes(client.toLowerCase()) ? own : client;
-    return name.replace(/(\s+(midi|port|in|input|\d+))+$/i, '').trim() || name;
+    return name.replace(/(\s+(midi|port|in|input|\d))+$/i, '').trim() || name;
 }
 
 const matches = (patterns: readonly string[] | undefined, text: string) => patterns?.some((p) => new RegExp(p, 'i').test(text)) ?? false;

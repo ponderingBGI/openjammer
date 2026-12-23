@@ -143,7 +143,8 @@ interface GraphStore {
     addNode: (type: NodeType, position: Position, parentId?: string | null, initialData?: Record<string, unknown>) => string;
     removeNode: (nodeId: string) => void;
     updateNodePosition: (nodeId: string, position: Position) => void;
-    moveNodes: (positions: Map<string, Position>) => void;
+    /** `record: false` for a move the player did not make (`updateNodeData`). */
+    moveNodes: (positions: Map<string, Position>, options?: { record?: boolean }) => void;
     /**
      * Merge `data` into a node's `data`.
      *
