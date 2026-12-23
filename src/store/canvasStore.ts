@@ -61,6 +61,7 @@ interface CanvasStore {
 
     // Coordinate Transforms
     screenToCanvas: (screenPos: Position) => Position;
+    canvasToScreen: (canvasPos: Position) => Position;
 
     // Navigation
     fitToNodes: (bounds: NodeBounds, viewportWidth: number, viewportHeight: number) => void;
@@ -183,6 +184,14 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         return {
             x: (screenPos.x - canvasRect.left - pan.x) / zoom,
             y: (screenPos.y - canvasRect.top - pan.y) / zoom
+        };
+    },
+
+    canvasToScreen: (canvasPos) => {
+        const { pan, zoom, canvasRect } = get();
+        return {
+            x: canvasPos.x * zoom + pan.x + canvasRect.left,
+            y: canvasPos.y * zoom + pan.y + canvasRect.top
         };
     },
 

@@ -35,6 +35,7 @@ interface CanvasNavigationState {
 
     // Helper getters (derived from flat structure)
     getCurrentPath: () => GraphNode[];  // Path from root to current view
+    getCurrentDepth: () => number;       // How deep we are (0 = root)
 }
 
 export const useCanvasNavigationStore = create<CanvasNavigationState>((set, get) => ({
@@ -215,4 +216,24 @@ export const useCanvasNavigationStore = create<CanvasNavigationState>((set, get)
 
         return path;
     },
+
+    // Get current depth (0 = root)
+    getCurrentDepth: () => {
+        const graphStore = useGraphStore.getState();
+        const state = get();
+
+        if (state.currentViewNodeId === null) return 0;
+
+        let depth = 1;
+        let currentId: string | null = state.currentViewNodeId;
+
+        while (currentId !== null) {
+            const node = graphStore.nodes.get(currentId);
+            if (!node?.parentId) break;
+            currentId = node.parentId;
+            depth++;
+        }
+
+        return depth;
+    }
 }));
