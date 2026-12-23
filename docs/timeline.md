@@ -341,7 +341,8 @@ everything, and a tool that is held shows in the ruler's corner and in the point
 
 An erase stroke is **one** history entry however many objects it sweeps, and a stroke that
 touches nothing writes nothing. A cut that lands on an object's own edge is not a cut: a clip
-stays whole, and a note is cut right where the pointer is instead. Both tools reach the
+stays whole, and a note is cut right where the pointer is instead. After a cut the part behind it is
+chosen, so what comes next is for one half. Both tools reach the
 document only through the shipped ops, so `Ctrl+Z` behaves exactly as it does for a drag.
 
 ### The right button

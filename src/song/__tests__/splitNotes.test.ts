@@ -47,9 +47,9 @@ describe('splitNotes', () => {
         expect(after.map((note) => note.vel)).toEqual([90, 90]);
     });
 
-    it('keeps the left half on the original id, and selects both halves', () => {
+    it('keeps the left half on the original id, and selects the part behind the cut', () => {
         const result = splitNotes(arrangement(), ['n0'], 200, () => 'n1');
-        expect(result.selectedNoteIds).toEqual(['n0', 'n1']);
+        expect(result.selectedNoteIds).toEqual(['n1']);
     });
 
     it('is one batch, so one inverse puts the note back whole', () => {

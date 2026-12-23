@@ -70,14 +70,14 @@ test.describe('Wave 4a arrangement editing on the core', () => {
         await expect.poll(() => clip.evaluate((element) => (element as HTMLElement).style.left)).toBe(before);
     });
 
-    test('S splits at the playhead and selects both halves', async ({ page }) => {
+    test('S splits at the playhead and selects the part behind it', async ({ page }) => {
         await openPaperSketch(page);
         await page.locator('.arrangement-clip').first().click({ position: { x: 24, y: 35 } });
         const ruler = page.locator('.arrangement-ruler-viewport');
         await ruler.click({ position: { x: 120, y: 35 } });
         await page.keyboard.press('s');
         await expect(page.locator('.arrangement-clip')).toHaveCount(4);
-        await expect(page.locator('.arrangement-clip.is-selected')).toHaveCount(2);
+        await expect(page.locator('.arrangement-clip.is-selected')).toHaveCount(1);
     });
 
     test('Ripple moves a later clip while Slide leaves it in place', async ({ page }) => {

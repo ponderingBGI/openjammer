@@ -354,7 +354,8 @@ export function splitAt(arrangement: Arrangement, clipIds: readonly string[], at
         const left: ArrangementClip = { ...clip, id: mintId('clip') };
         const right: ArrangementClip = { ...clip, id: mintId('clip') };
         verbs.push({ kind: 'splitClip', clipId: id, atTick, left, right });
-        selectedClipIds.push(left.id!, right.id!);
+        // Behind the cut alone: what is done next is for one of the halves, not for both again.
+        selectedClipIds.push(right.id!);
     }
     return { verbs, selectedClipIds };
 }
@@ -684,7 +685,7 @@ export function splitNotes(
         const index = source.notes.length + (appended.get(sourceId) ?? 0);
         appended.set(sourceId, (appended.get(sourceId) ?? 0) + 1);
         verbs.push({ kind: 'addNote', sourceId, index, note: right });
-        selectedNoteIds.push(note.id!, right.id!);
+        selectedNoteIds.push(right.id!);
     }
     return { verbs, selectedNoteIds, skipped };
 }

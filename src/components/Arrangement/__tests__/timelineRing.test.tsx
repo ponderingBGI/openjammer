@@ -66,7 +66,9 @@ describe('a flick on a clip', () => {
         const beat = 960;
         flick(clipElement('line-1'), 3840 + 3 * beat + 5, -44, -44);
         expect(clips().slice(0, 2).map((clip) => [clip.startTick, clip.lengthTick])).toEqual([[3840, 3 * beat], [3840 + 3 * beat, 7680 - 3 * beat]]);
-        expect(chosen().clipIds).toHaveLength(2);
+        // The next flick is for one half, whichever it is on.
+        flick(clipElement(clips()[0]!.id!), 4000, 0, 60);
+        expect(clips().map((clip) => clip.startTick)).toEqual([3840 + 3 * beat, clips()[1]!.startTick]);
     });
 
     it('up and to the right goes inside', () => {

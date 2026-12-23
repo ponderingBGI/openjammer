@@ -171,7 +171,7 @@ describe('the knife', () => {
         click(noteElement('c'), on('c'));
         const parts = notes().filter((note) => note.pitch === 48);
         expect(parts.map((note) => [note.tick, note.durTick])).toEqual([[0, 480], [480, 480]]);
-        expect(chosen().noteIds).toEqual(parts.map((note) => note.id));
+        expect(chosen().noteIds).toEqual([parts[1]!.id]);
         expect(undoSteps()).toBe(1);
     });
 
