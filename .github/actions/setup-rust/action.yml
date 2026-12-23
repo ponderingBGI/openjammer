@@ -23,12 +23,34 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: System deps (Tauri + cpal + optional JUCE plugin hosting)
+    # The packages come from GitHub's cache: Ubuntu's mirror sometimes takes ten
+    # minutes for these 80 MB. apt still checks each against its signed index,
+    # and fetches what is new since.
+    - name: System packages cache key
+      id: debs
       if: runner.os == 'Linux'
       shell: bash
       run: |
+        mkdir -p "$RUNNER_TEMP/debs/partial"
+        echo "dir=$RUNNER_TEMP/debs" >> "$GITHUB_OUTPUT"
+        echo "prefix=debs-${ImageOS:-linux}-$RUNNER_ARCH-" >> "$GITHUB_OUTPUT"
+        echo "image=${ImageVersion:-0}" >> "$GITHUB_OUTPUT"
+    - name: System packages cache
+      id: debs-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.debs.outputs.dir }}/*.deb
+        key: ${{ steps.debs.outputs.prefix }}${{ steps.debs.outputs.image }}
+        restore-keys: ${{ steps.debs.outputs.prefix }}
+    - name: System deps (Tauri + cpal + optional JUCE plugin hosting)
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        DEBS: ${{ steps.debs.outputs.dir }}
+      run: |
         sudo apt-get update
-        sudo apt-get install -y \
+        sudo apt-get install -y -o Dir::Cache::archives="$DEBS" \
           build-essential \
           cmake \
           pkg-config \
@@ -46,6 +68,15 @@ runs:
           libsoup-3.0-dev \
           libjavascriptcoregtk-4.1-dev \
           librsvg2-dev
+    - name: Keep the system packages
+      if: >-
+        runner.os == 'Linux' && steps.debs-cache.outputs.cache-hit != 'true'
+        && github.event_name == 'push' && github.ref == 'refs/heads/canari'
+      # Two jobs may save the same ones at once: the second is told so and goes on.
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.debs.outputs.dir }}/*.deb
+        key: ${{ steps.debs.outputs.prefix }}${{ steps.debs.outputs.image }}
     - name: Rust stable (default; fmt, clippy)
       uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
       with:
