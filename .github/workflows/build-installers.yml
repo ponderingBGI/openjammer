@@ -65,6 +65,9 @@ jobs:
       - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3
         with:
           prefix-key: v1-rust
+          # The builds canary.yml saved. This one saves none: 10 GB is all there is.
+          key: ${{ matrix.triple }}
+          save-if: false
           workspaces: |
             . -> target
             core -> target
@@ -141,6 +144,7 @@ jobs:
           prefix-key: v1-rust
           workspaces: core -> target
           key: headless-x86_64-unknown-linux-musl
+          save-if: false
       # wasmtime's build script compiles a small C helper: for musl it needs
       # musl-gcc. The program is linked statically, so it runs on Alpine and
       # on any glibc Linux alike.
