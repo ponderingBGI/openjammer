@@ -40,7 +40,7 @@ export function statsOf(rendered: Rendered, path: string): ExportStats {
 }
 
 /** What an export needs of the page's line to the engine: the session, and (the graph binding's) wait for edits asked. */
-export interface ExportLine {
+interface ExportLine {
     session: CoreSession;
     /** Resolves once every graph edit asked so far is answered. */
     idle?: () => Promise<void>;

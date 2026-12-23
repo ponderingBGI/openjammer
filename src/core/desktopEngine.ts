@@ -37,9 +37,9 @@ export type DesktopEngineStatus =
 export type StampedEngineStatus = DesktopEngineStatus & { seq?: number };
 
 /** The event the app sends each status on. */
-export const ENGINE_EVENT = 'core-engine';
+const ENGINE_EVENT = 'core-engine';
 
-export interface DesktopFollowOptions {
+interface DesktopFollowOptions {
     /**
      * Attach the interface to a door and start connecting in the background
      * (`openCoreMode`); the binding is needed at once, so a newer door can
@@ -73,7 +73,7 @@ export function allowWorkersThroughApp(bridge: DesktopBridge): void {
  * (no dialog) or `'no'`; rejects with the app's sentence (not a written kind,
  * a changed version, the locked trust mode). Null outside the desktop app.
  */
-export type AllowWritten = (kind: string) => Promise<AllowSaid>;
+type AllowWritten = (kind: string) => Promise<AllowSaid>;
 
 export function allowWrittenFromApp(bridge: DesktopBridge | null = tauriBridge()): AllowWritten | null {
     if (!bridge) return null;
@@ -107,7 +107,7 @@ export type KindLanguage = 'sig' | 'rust';
  *   `.kind.*.part` file in the kind's folder (the next write ignores it), or
  *   the empty folder this write made.
  */
-export type WriteKind = (kind: string, ports: string, source: string, language?: KindLanguage) => Promise<void>;
+type WriteKind = (kind: string, ports: string, source: string, language?: KindLanguage) => Promise<void>;
 
 export function writeKindFromApp(bridge: DesktopBridge | null = tauriBridge()): WriteKind | null {
     if (!bridge) return null;
@@ -127,7 +127,7 @@ export interface KindText {
  * kind, never a path. Rejects with the app's sentence (not a written kind,
  * none of that name, a link, over 64 KiB). Null outside the desktop app.
  */
-export type ReadKind = (kind: string) => Promise<KindText>;
+type ReadKind = (kind: string) => Promise<KindText>;
 
 export function readKindFromApp(bridge: DesktopBridge | null = tauriBridge()): ReadKind | null {
     if (!bridge) return null;
@@ -159,7 +159,7 @@ export type RustState = (
 export type RustSaid = 'yes' | 'already' | 'no' | 'declined';
 
 /** The event the app sends each `RustState` on. */
-export const RUST_EVENT = 'core-rust-progress';
+const RUST_EVENT = 'core-rust-progress';
 
 /** What the assistant's install says while the patch is linked with another person's. */
 export const RUST_OVER_LINK = 'Rust is not installed while this patch is linked with another person\'s.';
@@ -204,7 +204,7 @@ export function installRustFromSettings(bridge: DesktopBridge | null = tauriBrid
  * made is removed), `too-late` (it is being put in place already and ends
  * installed; Remove takes it away) or `nothing` (no install runs).
  */
-export type RustCancel = 'cancelled' | 'too-late' | 'nothing';
+type RustCancel = 'cancelled' | 'too-late' | 'nothing';
 
 /** Stop the install under way; the app removes what it made, unless it is too late. */
 export function cancelRustInstall(bridge: DesktopBridge | null = tauriBridge()): Promise<RustCancel> {

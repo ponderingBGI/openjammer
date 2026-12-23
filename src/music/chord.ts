@@ -4,7 +4,7 @@ import { degreeToMidi, type Mode } from './scale';
 import { clampMidi } from './note';
 
 /** A chord is an ordered set of MIDI pitches (low -> high). */
-export type Chord = number[];
+type Chord = number[];
 
 /**
  * The diatonic triad rooted on scale `degree`: stacked thirds within the mode
@@ -32,7 +32,7 @@ const QUALITIES = {
     sus4: [0, 5, 7],
 } as const;
 
-export type ChordQuality = keyof typeof QUALITIES;
+type ChordQuality = keyof typeof QUALITIES;
 
 /** An absolute triad on `rootMidi` of the given quality. */
 export function triad(rootMidi: number, quality: ChordQuality = 'major'): Chord {

@@ -27,7 +27,7 @@ import { hasKnownHome, setKnownHome } from './redact';
 import { ENGINE_READ_SECONDS, type EngineHeard, type InstalledPlugin, type ReportFacts } from './reportParts';
 
 /** Shown errors and warnings the report carries. */
-export const TOAST_TAIL = 10;
+const TOAST_TAIL = 10;
 
 /** What the computer says of itself beyond `navigator`. */
 export interface NativeInfo {
@@ -62,7 +62,7 @@ export async function readHome(): Promise<HomeRead> {
 }
 
 /** Resolve `promise`, or `fallback` once `ms` have passed. */
-export function within<T, F>(promise: Promise<T>, ms: number, fallback: F): Promise<T | F> {
+function within<T, F>(promise: Promise<T>, ms: number, fallback: F): Promise<T | F> {
     return new Promise((resolve) => {
         const timer = setTimeout(() => resolve(fallback), ms);
         promise.then(
@@ -83,7 +83,7 @@ export function within<T, F>(promise: Promise<T>, ms: number, fallback: F): Prom
  * can carry no file, patch or plugin name. Any other toast is counted, not
  * quoted; a description is never quoted.
  */
-export const SAFE_TOAST_TITLES: ReadonlySet<string> = new Set([
+const SAFE_TOAST_TITLES: ReadonlySet<string> = new Set([
     'A looper did not take it',
     'Audio context not available',
     'Audio system not available',
@@ -251,7 +251,7 @@ function shownToasts(): { toasts: ReportFacts['errors']['toasts']; leftOut: numb
 }
 
 /** What the reporter knows when it gathers. */
-export interface GatherInput {
+interface GatherInput {
     session: CoreSession | null;
     core: boolean;
     status: CoreStatus | 'not connected';
@@ -284,7 +284,6 @@ export function gatherReportFacts(input: GatherInput): ReportFacts {
             desktop,
             core,
             inPage: core && inWebCore(),
-            executor: snap.executor,
             installKind: input.native?.installKind ?? null,
             updateChannel: desktop ? useUpdatePreferences.getState().updateChannel : null,
         },

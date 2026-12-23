@@ -4,7 +4,7 @@
  */
 
 /** The bottom of the meter's scale. Below this the bars sit at their floor. */
-export const METER_FLOOR_DB = -60;
+const METER_FLOOR_DB = -60;
 
 /** Linear amplitude -> the 0..1 the meter draws. 0 dBFS lands exactly on 1. */
 export function meterScale(level: number): number {

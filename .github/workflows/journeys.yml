@@ -11,8 +11,10 @@ permissions:
   contents: read
 
 concurrency:
+  # A merge does not stop the run before it, or on a busy day none ever ends (13
+  # in a row on 2026-12-23). The newest merge waits for it and goes next.
   group: browser-journeys-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # The engine for a page, staged once as ci.yml's "App on the core" job stages
@@ -34,8 +36,9 @@ jobs:
         run: |
           rustup toolchain install || rustup show
           rustup target list --installed
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3
         with:
+          prefix-key: v1-rust
           workspaces: core
       - name: Stage the core for a page
         run: bun run build:core-web --debug
@@ -65,6 +68,9 @@ jobs:
       options: --user root
     strategy:
       fail-fast: false
+      # No pull request waits for these, so they leave machines for the checks
+      # that one does wait for: the account has 20 at once.
+      max-parallel: 3
       matrix:
         engine: [chromium, firefox, webkit]
         shard: [1, 2, 3]

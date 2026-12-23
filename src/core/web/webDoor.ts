@@ -46,7 +46,7 @@ export interface WebSound {
 }
 
 /** One client's door: what it hears from the client, and how it leaves. */
-export interface Door {
+interface Door {
     hear(text: string): void;
     leave(): void;
 }
@@ -798,7 +798,7 @@ export class WebHub {
 }
 
 /** The parts of a `MessagePort` a door uses. */
-export interface DoorPort {
+interface DoorPort {
     postMessage(message: unknown): void;
     onmessage: ((event: MessageEvent) => void) | null;
     close(): void;

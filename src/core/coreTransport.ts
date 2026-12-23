@@ -123,7 +123,7 @@ export function seekPlace(text: string): string | null {
     return bar >= 1 && beat >= 1 ? `${bar}:${beat}` : null;
 }
 
-export interface CoreTransportView {
+interface CoreTransportView {
     /** The transport the pill plays, or `null` when the patch has none. */
     node: string | null;
     /** What the engine last said of it. */

@@ -48,8 +48,8 @@ export function miniatureCamera(nodes: readonly GraphNode[]): Camera | null {
 
 export const insideOf = (nodeId: string): GraphNode[] => useGraphStore.getState().getNodesAtLevel(nodeId);
 
-export interface MiniatureCard extends Box { id: string; group: boolean }
-export interface MiniatureCable { id: string; path: string; audio: boolean }
+interface MiniatureCard extends Box { id: string; group: boolean }
+interface MiniatureCable { id: string; path: string; audio: boolean }
 
 export function miniature(nodes: readonly GraphNode[], connections: readonly Connection[]): { camera: Camera; cards: MiniatureCard[]; cables: MiniatureCable[] } | null {
     const camera = miniatureCamera(nodes);

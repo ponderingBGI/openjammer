@@ -8,7 +8,7 @@
 import { create } from 'zustand';
 
 /** How far the install is (0 to 1), while the assistant waits for it. Null when it does not wait. */
-export interface RustWait {
+interface RustWait {
     fraction: number | null;
 }
 

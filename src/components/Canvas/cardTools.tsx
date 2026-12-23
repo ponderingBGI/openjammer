@@ -27,7 +27,7 @@ export interface CardTool {
 }
 
 /** What the canvas itself does to the cards that are chosen. */
-export interface CardVerbs {
+interface CardVerbs {
     ask: () => void;
     duplicate: () => void;
     unplug: () => void;

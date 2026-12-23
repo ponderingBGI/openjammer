@@ -37,6 +37,7 @@ import {
     failureReason,
     formatSeconds,
     generatorKinds,
+    parsePixels,
     grantCommand,
     shapeOfSize,
     shapeOfText,
@@ -63,7 +64,7 @@ const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 const numberOf = (value: unknown, otherwise: number) => (typeof value === 'number' && Number.isFinite(value) ? value : otherwise);
 
 /** The exact size set beside the shape, `[width, height]`, 0 where none is. */
-export function exactSize(generator: Generator, data: Record<string, unknown>): [number, number] {
+function exactSize(generator: Generator, data: Record<string, unknown>): [number, number] {
     return generator.exact ? [numberOf(data[generator.exact.width.name], 0), numberOf(data[generator.exact.height.name], 0)] : [0, 0];
 }
 
@@ -72,7 +73,7 @@ export function exactSize(generator: Generator, data: Record<string, unknown>): 
  * shape wins over it, as the kind makes it, and is a shape only when it has
  * that shape's sides (an older patch's `width` alone is none of them).
  */
-export function heldShape(generator: Generator, data: Record<string, unknown>): Shape | null {
+function heldShape(generator: Generator, data: Record<string, unknown>): Shape | null {
     const [exactWidth, exactHeight] = exactSize(generator, data);
     if (exactWidth > 0 || exactHeight > 0) {
         return exactWidth > 0 && exactHeight > 0 ? SHAPES.find((each) => Math.abs(exactWidth / exactHeight - shapeRatio(each)) < 0.01) ?? null : null;
@@ -85,7 +86,7 @@ export function heldShape(generator: Generator, data: Record<string, unknown>): 
 }
 
 /** The inputs a shape sets, as constants written in a patch. */
-export function shapeSets(generator: Generator, shape: Shape): Record<string, string> {
+function shapeSets(generator: Generator, shape: Shape): Record<string, string> {
     if (generator.shape) {
         // A shape chosen on the card is made: an exact size goes back to 0 (only what changes is sent).
         const exact = generator.exact ? { [generator.exact.width.name]: '0', [generator.exact.height.name]: '0' } : {};
@@ -108,12 +109,31 @@ function useTicking(on: boolean, every = 250): number {
     return now;
 }
 
+/** The picture a running job shows of its work so far: the last one read stays until the next is. */
+function usePreview(hash: string | null, side: number): CorePicture | null {
+    const session = useCoreRuntime((state) => state.binding?.session ?? null);
+    const [shown, setShown] = useState<CorePicture | null>(null);
+    useEffect(() => {
+        if (!session || !hash) return undefined;
+        let live = true;
+        void session.request(`pixels ${hash} ${side}`).then((answer) => {
+            const line = answer.lines.find((each) => each.head === 'pixels');
+            const picture = answer.ok && line ? parsePixels(line.rest) : null;
+            if (live && picture && picture !== 'empty') setShown(picture);
+        });
+        return () => {
+            live = false;
+        };
+    }, [session, hash, side]);
+    return hash ? shown : null;
+}
+
 /**
  * How long a `pixels` request asked after a change of the job's inputs may
  * wait before the card takes it for a job that holds the engine. Only such a
  * request counts (`corePictureFeed.ts`): a slow poll is never a job.
  */
-export const HELD_AFTER_MS = 500;
+const HELD_AFTER_MS = 500;
 
 export interface Failure {
     kind: FailureKind;
@@ -128,7 +148,7 @@ export interface Failure {
 const NO_OUTSIDE: ReadonlyMap<string, string | null> = new Map();
 const NO_DATA: Record<string, unknown> = {};
 
-export interface PictureMakerOptions {
+interface PictureMakerOptions {
     /** The generator node, or null when there is none yet (`create` makes it). */
     node: GraphNode | null;
     kind: Kind;
@@ -141,17 +161,18 @@ export interface PictureMakerOptions {
     create?: (sets: Record<string, string>) => Promise<string | null>;
 }
 
-export type PictureStatusWord = 'busy' | 'failed' | 'done' | 'empty';
+type PictureStatusWord = 'busy' | 'failed' | 'done' | 'empty';
 
 export function usePictureMaker({ node, kind, generator, visible, side = CARD_SIDE, create }: PictureMakerOptions) {
     const binding = useCoreRuntime((state) => state.binding);
     const nodeId = node?.id ?? null;
     const data = (node?.data as Record<string, unknown> | undefined) ?? NO_DATA;
     const driven = (data[CORE_DRIVEN_KEY] ?? NO_DATA) as Record<string, string>;
-    const prompt = textOf(data[generator.prompt.name]);
-    const promptFrom = driven[generator.prompt.name];
+    const wordsPort = generator.prompt?.name ?? '';
+    const prompt = textOf(data[wordsPort]);
+    const promptFrom = driven[wordsPort];
     const wired = Object.keys(driven).length > 0;
-    const { state, feed } = useCorePicture(nodeId ? `${nodeId}.${generator.picture.name}` : null, {
+    const { state, feed } = useCorePicture(nodeId && generator.holds === 'picture' ? `${nodeId}.${generator.made.name}` : null, {
         side,
         node: nodeId ?? undefined,
         job: generator.job,
@@ -344,7 +365,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
 
     // A wire gives the words; else what is typed. With none, Make has nothing to make.
     const words = promptFrom ? prompt : draft.replace(/\s+$/, '');
-    const hasWords = Boolean(promptFrom) || words.trim() !== '';
+    const hasWords = generator.wordless || Boolean(promptFrom) || words.trim() !== '';
     /**
      * Make: set the words (and the shape chosen) as one step, then press
      * (`make <node>`): a worker's job runs only when pressed, here and
@@ -374,7 +395,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
             // A new node has no exact size: the 0s that set one back are not written in.
             const exact = new Set(generator.exact ? [generator.exact.width.name, generator.exact.height.name] : []);
             const shaped = shape ? Object.entries(shapeSets(generator, shape)).filter(([port]) => !exact.has(port)) : [];
-            const sets = { ...Object.fromEntries(shaped), [generator.prompt.name]: quoteText(words) };
+            const sets = { ...Object.fromEntries(shaped), [wordsPort]: quoteText(words) };
             setChosenShape(null);
             return run(async () => {
                 const made = await create(sets);
@@ -389,7 +410,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         const sets: Record<string, string> = chosenShape && (chosenShape !== engineShape || exactSet) ? changes(data, shapeSets(generator, chosenShape)) : {};
         const [first, ...rest] = Object.entries(sets);
         const edit = !promptFrom && words !== prompt
-            ? () => binding.setInput(nodeId, generator.prompt.name, quoteText(words), 'Make picture', sets)
+            ? () => binding.setInput(nodeId, wordsPort, quoteText(words), 'Make picture', sets)
             : first ? () => binding.setInput(nodeId, first[0], first[1], 'Make picture', Object.fromEntries(rest)) : null;
         // Running: only a change is pressed again (it replaces the job); the same words ask nothing more,
         // and nothing is asked while this face's own edit and press are still being answered.
@@ -497,12 +518,14 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         }
     };
 
-    const picture: CorePicture | null = state.picture;
+    // The work so far, where the worker shows it: over the last picture until the new one is there.
+    const preview = usePreview(job?.preview ?? null, side);
+    const picture: CorePicture | null = (busy && preview) || state.picture;
     const ratio = picture ? picture.width / picture.height : shapeRatio(shape ?? 'square');
     // A generator with no words was asked for nothing: what it says then (a
     // fresh node's job runs with an empty prompt) is not a failure to show.
     // A swap the engine refused is, whatever the words, and so is an Allow that failed.
-    const shownFailure = failure && (failure.asked || prompt.trim() || promptFrom || failure.about !== kind.id) ? failure : null;
+    const shownFailure = failure && (failure.asked || generator.wordless || prompt.trim() || promptFrom || failure.about !== kind.id) ? failure : null;
     const status: PictureStatusWord = busy ? 'busy' : shownFailure ? 'failed' : picture ? 'done' : 'empty';
     const showSaid = said && said.trim() ? said : null;
     const makeReady = Boolean(binding) && !busy && hasWords;
@@ -624,7 +647,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         void goBackToTake(binding, nodeId, kind, take, here, () => setCostly((was) => new Set(was).add(take.key))).then((outcome) => {
             if (outcome !== 'changed' && outcome !== 'same') return;
             // The field shows the take's words once the patch holds them: a refused edit leaves what was typed.
-            if (!promptFrom) setDraft(takeWords(take, generator.prompt.name));
+            if (!promptFrom) setDraft(takeWords(take, wordsPort));
             setChosenShape(null);
             if (outcome === 'changed') void feed?.settle();
         });
@@ -639,7 +662,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
         // the shape
         shape, engineShape, canShape, chooseShape: (next: Shape) => setChosenShape(next === engineShape && !exactSet ? null : next),
         // running
-        picture, ratio, status, busy, queued, job, live, elapsed, canStop, stop, make, another, showSaid, shownFailure,
+        picture, preview: busy ? preview : null, ratio, status, busy, queued, job, live, elapsed, canStop, stop, make, another, showSaid, shownFailure,
         // pressed and live
         behind, latched, liveUnkept, canLatch, toggleLive,
         // generators

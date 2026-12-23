@@ -29,8 +29,8 @@
 
 import type { GraphNode } from '../engine/types';
 
-export const MIN_KEYBOARD_MODE = 2;
-export const MAX_KEYBOARD_MODE = 9;
+const MIN_KEYBOARD_MODE = 2;
+const MAX_KEYBOARD_MODE = 9;
 
 /** The node types that are a keyboard a player can put their hands on. */
 const KEYBOARD_KINDS: ReadonlySet<string> = new Set(['keyboard', 'keyboard-visual']);
@@ -44,7 +44,7 @@ export function isKeyboardKind(type: string): boolean {
  * MIRROR: it plays and lights through its parent and must not claim a number of
  * its own.
  */
-export function isKeyboardMirror(
+function isKeyboardMirror(
     nodes: Map<string, GraphNode> | ReadonlyMap<string, GraphNode>,
     node: GraphNode,
 ): boolean {

@@ -115,7 +115,7 @@ const RECIPES: RecipeSpec[] = [
   },
 ];
 
-export interface PreflightArgs {
+interface PreflightArgs {
   json: boolean;
   plan: boolean; // dry-run: print selection only
   base?: string; // base ref, default origin/main
@@ -135,7 +135,7 @@ interface Selection {
  * non-empty list also forces the full gate (a file of unknown impact may affect
  * a leg the mapping doesn't model yet).
  */
-export async function selectRecipes(base?: string): Promise<{
+async function selectRecipes(base?: string): Promise<{
   ok: boolean;
   changed: string[];
   selected: Selection[];

@@ -35,7 +35,7 @@
  * "Output" into by hand on a panel node is THEIR word, and renaming it would be
  * this system overwriting a person.
  */
-export const GENERIC_PORT_IDS: ReadonlySet<string> = new Set(['audio-in', 'audio-out', 'in', 'out']);
+const GENERIC_PORT_IDS: ReadonlySet<string> = new Set(['audio-in', 'audio-out', 'in', 'out']);
 
 /**
  * Retired spelling → current name, **per direction**.

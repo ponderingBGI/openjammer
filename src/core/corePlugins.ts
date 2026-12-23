@@ -24,7 +24,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { inWebCore } from './coreSwitch';
 import { splitRef, type Kind, type KindPort } from './protocol';
 
-export interface CorePluginsState {
+interface CorePluginsState {
     /** Nodes whose next touched control in the editor gets a port (`learn`). */
     learning: Readonly<Record<string, boolean>>;
     /**
@@ -140,7 +140,7 @@ async function ask(line: string, session = sessionNow()): Promise<boolean> {
 }
 
 /** Whether a plugin node's editor is open, as the engine last said. */
-export function editorOpen(node: string): boolean {
+function editorOpen(node: string): boolean {
     return useCoreLive.getState().plugins[node]?.editor === true;
 }
 
@@ -191,18 +191,11 @@ export function restartPlugin(node: string): Promise<boolean> {
     return ask(`restart ${node}`);
 }
 
-/** Keep what a plugin holds now as its state, beside the patch (`save`). */
-export async function savePluginState(node: string): Promise<boolean> {
-    const ok = await ask(`save ${node}`);
-    if (ok) useCorePlugins.setState({ unsaved: without(useCorePlugins.getState().unsaved, node) });
-    return ok;
-}
-
 /** How long a save waits for each plugin's answer before it says that plugin was not saved. */
-export const SAVE_PATIENCE_MS = 15_000;
+const SAVE_PATIENCE_MS = 15_000;
 
 /** What a save of the plugins' states did: each node saved, each one not, and whether the engine was there at all. */
-export interface PluginSaveResult {
+interface PluginSaveResult {
     saved: string[];
     failed: Array<{ node: string; why: string }>;
     /** No engine to ask (none bound, or not connected): nothing was saved, and nothing can be said of the plugins. */

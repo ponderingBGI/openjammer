@@ -38,7 +38,7 @@ import { generateUniqueId } from '../../utils/idGenerator';
  * indistinguishable from a broken key (or a broken mouse), which is the whole
  * complaint HA-07 makes about this app.
  */
-export type ConnectionResult =
+type ConnectionResult =
     | { ok: true; announcement?: string }
     | { ok: false; reason: string };
 

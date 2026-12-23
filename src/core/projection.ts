@@ -29,14 +29,14 @@ import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
-import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
+import { formatNumber, parseConst, portWords, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { backstage, stripsAfter, throughCables } from './backstage';
-import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
+import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
 
-export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX };
+export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
 /** Which inputs a wire feeds, and from where, for every node at once: one pass over the wires. */
-export function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
+function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
     const all = new Map<string, Record<string, string>>();
     for (const [to, from] of model.patch.wires) {
         const [node, port] = splitRef(to);
@@ -54,7 +54,7 @@ export const isColourInput = (port: KindPort) => port.flow === 'value' && port.t
 export const isBytesInput = (port: KindPort) => port.flow === 'value' && port.type === 'bytes';
 
 /** The colour an input holds: its constant, or the kind's default. */
-export function colourOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: KindPort): [number, number, number, number] {
+function colourOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: KindPort): [number, number, number, number] {
     const written = constantOf(model, overlay, id, port.name);
     if (written !== undefined) {
         try {
@@ -68,7 +68,7 @@ export function colourOf(model: CoreModel, overlay: CoreOverlay | undefined, id:
 }
 
 /** The text an input holds: its constant, or the kind's default. */
-export function textOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: KindPort): string {
+function textOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: KindPort): string {
     const written = constantOf(model, overlay, id, port.name);
     if (written !== undefined) {
         try {
@@ -146,7 +146,7 @@ export function triggerValue(kind: string, port: string): number | undefined {
  * patch with exactly one node of that kind (`core/README.md`, "Ports"). With
  * none it is as an unwired input; with two or more it must be wired.
  */
-export function followedOutput(model: CoreModel, id: string, port: KindPort): string | undefined {
+function followedOutput(model: CoreModel, id: string, port: KindPort): string | undefined {
     if (!port.from) return undefined;
     const node = model.patch.nodes.get(id);
     if (!node || node.sets.has(port.name) || model.patch.wires.has(`${id}.${port.name}`)) return undefined;
@@ -162,20 +162,7 @@ export function followedOutput(model: CoreModel, id: string, port: KindPort): st
     return found === undefined ? undefined : `${found}.${port.from.slice(at + 1)}`;
 }
 
-/**
- * What the canvas adds to an output's socket id when the kind has an input of
- * the same name (`audio.gain` hears `audio` and makes `audio`). The canvas
- * finds a socket by node and id alone, so two sockets with one id would be one
- * socket to it: a drag from the output would pick up the input's cable. A core
- * name never holds `:`, so the core's own name comes back by {@link corePortName}.
- */
-const OUTPUT_SOCKET_SUFFIX = ':out';
-
-/** The core port name a canvas socket id stands for. */
-export function corePortName(socketId: string): string {
-    return socketId.endsWith(OUTPUT_SOCKET_SUFFIX) ? socketId.slice(0, -OUTPUT_SOCKET_SUFFIX.length) : socketId;
-}
-
+/** The socket an output is on the canvas. */
 function outputSocketId(name: string, inputs: ReadonlySet<string>): string {
     return inputs.has(name) ? `${name}${OUTPUT_SOCKET_SUFFIX}` : name;
 }
@@ -184,7 +171,7 @@ function outputSocketId(name: string, inputs: ReadonlySet<string>): string {
  * The ports of a node, with ids unique on the node (see {@link corePortName}).
  * A node whose kind is unknown gets the ports its wires name.
  */
-export function portsOf(model: CoreModel, id: string): PortDefinition[] {
+function portsOf(model: CoreModel, id: string): PortDefinition[] {
     const node = model.patch.nodes.get(id);
     const kind = node ? model.kinds.get(node.kind) : undefined;
     if (kind) {
@@ -219,7 +206,7 @@ function readsOutput(model: CoreModel, ref: string): boolean {
 }
 
 /** The constant text an input holds now: the overlay's, then the patch's. */
-export function constantOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: string): string | undefined {
+function constantOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: string): string | undefined {
     return overlay?.sets.get(`${id}.${port}`) ?? model.patch.nodes.get(id)?.sets.get(port);
 }
 
@@ -249,7 +236,7 @@ export function kindParams(kind: Kind): ParamDecl[] {
         const min = port.min ?? (port.max !== undefined ? Math.min(port.max - OPEN_RANGE, fallback) : -OPEN_RANGE);
         const max = port.max ?? Math.max(OPEN_RANGE, fallback, min + 1);
         // `valueText` is a plugin's own fixed text, not a format; the unit is shown after the number.
-        return { id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)), ...(port.unit ? { suffix: port.unit } : {}) };
+        return { id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)), ...(port.unit ? { suffix: port.unit } : {}), ...(kind.comfyui ? { shownAs: portWords(port.name) } : {}) };
     });
 }
 
@@ -283,7 +270,7 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
-export function kindLabel(kind: string): string {
+function kindLabel(kind: string): string {
     const named = KIND_NAMES[kind];
     if (named) return named;
     // A group the group command made: `group.3` -> `Group 3`.
@@ -294,6 +281,7 @@ export function kindLabel(kind: string): string {
 
 /** The name a person reads for a kind: a plugin's own name, else {@link kindLabel}. */
 export function kindTitle(kind: Kind): string {
+    if (kind.comfyui?.title) return kind.comfyui.title;
     // A generator is a Picture, named by what a person knows it as (plan decision 3).
     if (!kind.plugin && generatorOf(kind)) return `Picture · ${familyOf(kind.id).name}`;
     return kind.plugin?.name || kindLabel(kind.id);
@@ -305,8 +293,8 @@ export function genericDefinition(kind: Kind): NodeDefinition {
     return {
         type: 'effect',
         category: categoryOf(kind),
-        // On the canvas the card is a Picture; its mark says which generator.
-        name: generatorOf(kind) ? 'Picture' : kindTitle(kind),
+        // On the canvas the card is a Picture; its mark says which generator. A workflow has a name of its own.
+        name: generatorOf(kind) && !kind.comfyui ? 'Picture' : kindTitle(kind),
         description: kind.plugin ? `${kind.plugin.name} by ${kind.plugin.vendor} (${kind.id}, a plugin)` : `${kind.id} (a core kind)`,
         ui: 'auto',
         defaultPorts: [],
@@ -515,7 +503,7 @@ export function positionOf(model: CoreModel, overlay: CoreOverlay, id: string): 
 }
 
 /** One projected node. */
-export function projectNode(
+function projectNode(
     model: CoreModel,
     overlay: CoreOverlay,
     id: string,
@@ -598,7 +586,7 @@ export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice
 }
 
 /** Structural equality for the plain data a projection makes: primitives, arrays, plain objects. */
-export function sameValue(a: unknown, b: unknown): boolean {
+function sameValue(a: unknown, b: unknown): boolean {
     if (Object.is(a, b)) return true;
     if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
     if (Array.isArray(a) !== Array.isArray(b)) return false;
@@ -649,7 +637,7 @@ export function keepUnchanged(previous: GraphSlice, next: GraphSlice): GraphSlic
 // ============================================================================
 
 /** A refusal made before anything reaches the engine, with the reason a person reads. */
-export interface Refusal {
+interface Refusal {
     refused: string;
 }
 
@@ -736,7 +724,7 @@ export function againLines(
 }
 
 /** Clamp a number into an input's range, so a face's wider range is not refused. */
-export function clampToPort(kind: Kind | undefined, port: string, value: number): number {
+function clampToPort(kind: Kind | undefined, port: string, value: number): number {
     const spec = kind?.in.find((p) => p.name === port);
     let v = value;
     if (spec?.min !== undefined) v = Math.max(spec.min, v);
