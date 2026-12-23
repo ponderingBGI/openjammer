@@ -278,7 +278,7 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
 
     it('offers every kind the engine has by its name, and picking one adds and chooses it', async () => {
         const add = getCommand(kindActionId('ctl.lfo'))!;
-        expect(add).toMatchObject({ title: 'Add Lfo', group: 'Control' });
+        expect(add).toMatchObject({ title: 'Add LFO', group: 'Control' });
         add.run({ point: { x: 9000, y: 700 } } as ActionCtx);
         await until('the lfo that was picked', () => (store().nodes.has('lfo2') ? true : undefined), 5000);
         await settle();

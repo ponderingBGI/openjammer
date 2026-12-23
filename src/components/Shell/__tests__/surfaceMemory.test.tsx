@@ -9,7 +9,7 @@ import { applyChrome, chromeHidden, patchKey, showsTransport, recallSurface, rem
 // The view is fitted once the patch is read; no engine reads one here.
 vi.mock('../../../core/liveBinding', () => ({ liveBinding: () => new Promise(() => undefined) }));
 
-const reset = () => useUiViewStore.setState({ surface: 'canvas', dockOpen: true, dockRoom: 'arrangement', songNodeId: null, pianoRollClipId: null, studioNodeId: null, studioPick: 0, studioKind: null });
+const reset = () => useUiViewStore.setState({ surface: 'canvas', dockOpen: true, songNodeId: null, studioNodeId: null, studioPick: 0, studioKind: null });
 
 beforeEach(() => {
     localStorage.clear();

@@ -100,11 +100,11 @@ describe('BC-17 trim clips', () => {
 });
 
 describe('BC-20 split clip', () => {
-    it('selects both newly minted halves', () => {
+    it('selects the part behind the cut', () => {
         const arr = arrangement();
         let id = 0;
         const result = splitAt(arr, ['a'], 400, () => `new-${id++}`);
-        expect(result.selectedClipIds).toEqual(['new-0', 'new-1']);
+        expect(result.selectedClipIds).toEqual(['new-1']);
         expect(applyVerbs(arr, result.verbs).next.tracks[0]!.clips.map((clip) => clip.id)).toContain('new-1');
     });
 });

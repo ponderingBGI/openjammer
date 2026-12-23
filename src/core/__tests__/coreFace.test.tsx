@@ -1,5 +1,5 @@
 /**
- * The generic core face: a driven input has no dial and says where it is driven
+ * The generic core face: a driven input's dial moves with its cable, and the
  * from and what it brings now; text and colour inputs are edited in place.
  */
 
@@ -127,22 +127,25 @@ describe('CoreFace', () => {
         expect(fire.mock.calls).toEqual([['clock.seek', 0], ['clock.pause', undefined]]);
     });
 
-    it('offers no dial for a driven input, and says what the wire brings', () => {
+    it('turns the dial of a driven input with what the cable brings, and lets no hand turn it', () => {
         face('lp');
-        expect(screen.queryByRole('slider', { name: /cutoff/i })).toBeNull();
-        const driven = screen.getByRole('list', { name: 'Driven inputs' });
-        expect(within(driven).getByText('cutoff')).toBeTruthy();
+        const dial = screen.getByRole('slider', { name: /cutoff/i });
         act(() => {
             say('sweep.value', '1234.5');
             for (const flush of frames.splice(0)) flush();
         });
-        expect(screen.getByLabelText('lp cutoff now').textContent).toBe('1230');
+        expect(dial.getAttribute('aria-valuenow')).toBe('1234.5');
+        fireEvent.keyDown(dial, { key: 'ArrowUp' });
+        expect(updateNodeData).not.toHaveBeenCalled();
+        // It is there once: nothing lists it again.
+        expect(screen.queryByRole('list', { name: 'Driven inputs' })).toBeNull();
     });
 
-    it('keeps the dial of an input no wire drives', () => {
+    it('draws a number of a hand and one of a cable as the same dials', () => {
         face('sweep');
-        expect(screen.getAllByRole('slider').length).toBeGreaterThanOrEqual(2);
-        expect(within(screen.getByRole('list', { name: 'Driven inputs' })).getAllByRole('listitem')).toHaveLength(1);
+        const dials = screen.getAllByRole('slider');
+        expect(dials.length).toBeGreaterThanOrEqual(3);
+        expect(dials.filter((dial) => dial.getAttribute('aria-readonly') === 'true')).toHaveLength(1);
     });
 
     it('edits a text input in place, written when the person is done', () => {

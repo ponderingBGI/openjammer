@@ -1,4 +1,5 @@
 import { tickToBarBeat, type Timebase } from '../../song/time';
+import type { PitchRange } from '../../store/trackLaneViewStore';
 
 export function tickToPx(tick: number, leftTick: number, pxPerTick: number): number {
     return (tick - leftTick) * pxPerTick;
@@ -9,6 +10,18 @@ export function clipGeometry(startTick: number, lengthTick: number, leftTick: nu
         left: tickToPx(startTick, leftTick, pxPerTick),
         width: Math.max(1, lengthTick * pxPerTick),
     };
+}
+
+/** The strip a clip's name stands in, above its notes. */
+export const CLIP_NAME_HEIGHT = 18;
+
+/**
+ * Where the pitches stand in a clip as high as `height`: `top + (range.hi - pitch) * row`.
+ * The same for a clip's picture, the ink, a take on its way and the notes one
+ * is inside of, so a note never moves because something else draws it.
+ */
+export function pitchRows(range: PitchRange, height: number, { above = CLIP_NAME_HEIGHT, below = 4 }: { above?: number; below?: number } = {}): { top: number; row: number } {
+    return { top: above, row: Math.max(1, height - above - below) / Math.max(1, range.hi - range.lo + 1) };
 }
 
 /** Bars occupied by [startTick, endTick): an end exactly on a bar line stays in the preceding bar. */

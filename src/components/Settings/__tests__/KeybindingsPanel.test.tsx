@@ -314,10 +314,10 @@ describe('KeybindingsPanel', () => {
         it('filters by surface', () => {
             render(<KeybindingsPanel />);
 
-            fireEvent.click(screen.getByRole('tab', { name: 'Piano roll' }));
+            fireEvent.click(screen.getByRole('tab', { name: 'Inside a clip' }));
 
             expect(screen.getByText('Quantize Notes')).toBeInTheDocument();
-            // A canvas action is not a piano-roll action.
+            // A canvas action is not one of a clip's inside.
             expect(screen.queryByText('Delete Selected')).toBeNull();
         });
 

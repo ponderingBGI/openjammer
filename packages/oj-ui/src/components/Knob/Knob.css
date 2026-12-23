@@ -65,6 +65,18 @@
     transform: rotate(var(--oj-knob-rot, 0deg));
 }
 
+/* A cable turns it: the tick wears the cable's grey, and a pull springs back. */
+.oj-knob-wrap.is-driven .oj-knob {
+    cursor: default;
+    transition: box-shadow var(--motion-fast), translate var(--motion-spring);
+}
+.oj-knob-wrap.is-driven .oj-knob:active {
+    transition: box-shadow var(--motion-fast);
+}
+.oj-knob-wrap.is-driven .oj-knob::after {
+    background: var(--control-connection);
+}
+
 /* The name gives its place to the value while the dial is touched. */
 .oj-knob__caption {
     display: grid;
@@ -74,8 +86,8 @@
     grid-area: 1 / 1;
     transition: opacity var(--motion-fast);
 }
-.oj-knob-wrap:not(:hover, :focus-within, :has(.is-dragging)) .oj-knob__value,
-.oj-knob-wrap:is(:hover, :focus-within, :has(.is-dragging)) .oj-knob__label { opacity: 0; }
+.oj-knob-wrap:not(:hover, :has(:focus-visible, .is-dragging)) .oj-knob__value,
+.oj-knob-wrap:is(:hover, :has(:focus-visible, .is-dragging)) .oj-knob__label { opacity: 0; }
 
 /* Label + readout — micro mono, the exact-value voice. */
 .oj-knob__label,
@@ -94,6 +106,11 @@
 }
 
 .oj-knob__value {
+    /* A long value never pushes the dials beside it apart. */
+    width: 0;
+    display: flex;
+    justify-content: center;
+    white-space: nowrap;
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
 }

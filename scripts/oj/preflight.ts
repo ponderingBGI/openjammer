@@ -32,12 +32,12 @@ const norm = (p: string) => p.replace(/\\/g, '/');
 const anyMatch = (changed: string[], pred: (p: string) => boolean) =>
   changed.map(norm).some(pred);
 
-// Paths that affect NEITHER CI leg (the desktop shell or the web control
+// Paths that affect NEITHER leg (the desktop shell or the web control
 // plane): docs have their own Docs workflow; markdown/meta files gate nothing.
 // CONSERVATIVE on purpose — anything NOT listed here and NOT mapped to a recipe
 // is treated as "unrecognized" and forces the FULL gate (fail closed), so a new
 // kind of input can never silently skip a leg.
-const ciIrrelevant = (p: string): boolean =>
+const irrelevant = (p: string): boolean =>
   p.endsWith('.md') ||
   p.startsWith('docs/') ||
   p.startsWith('apps/docs/') ||
@@ -131,7 +131,7 @@ interface Selection {
  *
  * `ok` is false when the diff was UNTRUSTWORTHY (base unresolvable / shallow /
  * git error) — callers must then run the FULL gate, never skip. `unrecognized`
- * lists changed files that map to no recipe and are not known CI-irrelevant; a
+ * lists changed files that map to no recipe and are not known irrelevant; a
  * non-empty list also forces the full gate (a file of unknown impact may affect
  * a leg the mapping doesn't model yet).
  */
@@ -155,7 +155,7 @@ async function selectRecipes(base?: string): Promise<{
   }
   const unrecognized = changed
     .map(norm)
-    .filter((p) => !ciIrrelevant(p) && !RECIPES.some((spec) => spec.selects([p])));
+    .filter((p) => !irrelevant(p) && !RECIPES.some((spec) => spec.selects([p])));
   return { ok: true, changed, selected, unrecognized };
 }
 
@@ -177,7 +177,7 @@ export async function preflight(args: PreflightArgs): Promise<number> {
         JSON.stringify(
           {
             mode: 'plan',
-            ok, // false => untrustworthy diff => CI MUST run the full gate
+            ok, // false => untrustworthy diff => run everything
             base: args.base ?? 'origin/main',
             changedCount: changed.length,
             recipes: selected.map((s) => s.recipe),
@@ -188,13 +188,13 @@ export async function preflight(args: PreflightArgs): Promise<number> {
           2,
         ) + '\n',
       );
-      // Non-zero exit on an untrustworthy plan so the CI fail-safe runs everything.
+      // Non-zero exit on an untrustworthy plan, so a script that asks runs everything.
       return ok ? 0 : 1;
     }
     process.stdout.write('oj preflight --plan (dry run; nothing executed)\n');
     process.stdout.write(`base: ${args.base ?? 'origin/main'}\n`);
     if (!ok) {
-      process.stdout.write('plan: UNTRUSTWORTHY (could not diff vs base) — CI runs the full gate.\n');
+      process.stdout.write('plan: UNTRUSTWORTHY (could not diff vs base) — run everything.\n');
       return 1;
     }
     process.stdout.write(`changed files: ${changed.length}\n`);

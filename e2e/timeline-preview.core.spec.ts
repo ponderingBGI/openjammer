@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { Arrangement } from '../src/song/types';
-import { askEngine, editsSaved, needsPageCore, noFilesWarnings, openCoreStarter, fontPreloadWarnings, snapshot, settleField } from './journeys/coreSupport';
+import { askEngine, editsSaved, emptySquare, goInsideClip, needsPageCore, noFilesWarnings, openCoreStarter, fontPreloadWarnings, snapshot, settleField } from './journeys/coreSupport';
 
 const openCorePaperSketch = (page: Page) => openCoreStarter(page, 'Paper Sketch');
 
@@ -98,22 +98,19 @@ test.describe('Timeline live preview on the core', () => {
         expect(onStop.some((l) => l.startsWith('note ')), 'Stop sends no notes').toBe(false);
         expect((await askEngine(page, 'song')).sort(), 'playing changed nothing of the song').toEqual(song);
 
-        // The piano roll: a note drawn goes into the engine's song, and a quantize is one undo.
-        await page.locator('.arrangement-clip').first().dblclick({ position: { x: 28, y: 34 } });
-        const roll = page.locator('.piano-roll--inline');
-        await expect(roll).toBeVisible();
+        // Inside a clip: a note drawn goes into the engine's song, and a quantize is one undo.
+        const inside = await goInsideClip(page, page.locator('.arrangement-clip').first());
         await page.keyboard.press('Alt+g');
         await expect(page.locator('.arrangement-corner [data-mark="snap"]')).toBeVisible();
-        const noteCount = await roll.locator('.piano-roll-note:not(.piano-roll-note--elsewhere):not(.piano-roll-note--draw)').count();
+        const notes = inside.locator('.piano-roll-note[data-note-id]');
+        const noteCount = await notes.count();
+        const at = await emptySquare(inside);
         await clearSent(page);
-        await roll.locator('.piano-roll__field').evaluate((element) => {
-            const rect = element.getBoundingClientRect();
-            element.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: rect.left + 137, clientY: rect.top + 9 }));
-        });
-        await expect(roll.locator('.piano-roll-note:not(.piano-roll-note--elsewhere):not(.piano-roll-note--draw)')).toHaveCount(noteCount + 1);
+        await page.mouse.dblclick(at.x, at.y);
+        await expect(notes).toHaveCount(noteCount + 1);
         // The note is the song's, in the engine (and is heard: the test below).
         await expect.poll(async () => (await sent(page)).some((l) => /^song node \S+ note /.test(l))).toBe(true);
-        const selectedNote = roll.locator('.piano-roll-note.is-selected').last();
+        const selectedNote = inside.locator('.piano-roll-note.is-selected').last();
         const beforeQuantize = await selectedNote.evaluate((element) => (element as HTMLElement).style.left);
         await page.keyboard.press('Control+k');
         await page.locator('.ask-field__words textarea').fill('Quantize selected notes');
@@ -129,16 +126,11 @@ test.describe('Timeline live preview on the core', () => {
         expect(unexpectedWarnings, `unexpected console.warn:\n${unexpectedWarnings.join('\n')}`).toEqual([]);
     });
 
-    test('a note drawn in the piano roll is auditioned through the engine', async ({ page }) => {
+    test('a note drawn inside a clip is auditioned through the engine', async ({ page }) => {
         await openCoreStarter(page, 'Paper Sketch');
-        await page.locator('.arrangement-clip').first().dblclick({ position: { x: 28, y: 34 } });
-        const roll = page.locator('.piano-roll--inline');
-        await expect(roll).toBeVisible();
+        const at = await emptySquare(await goInsideClip(page, page.locator('.arrangement-clip').first()));
         await watchLines(page);
-        await roll.locator('.piano-roll__field').evaluate((element) => {
-            const rect = element.getBoundingClientRect();
-            element.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: rect.left + 137, clientY: rect.top + 9 }));
-        });
+        await page.mouse.dblclick(at.x, at.y);
         await expect.poll(async () => (await sent(page)).some((l) => l.startsWith('note ') && / on \d+/.test(l)), { message: 'the drawn note is auditioned through the engine' }).toBe(true);
         // On the track's own node, and let go: one note-off for the key, on the same node.
         const on = (await sent(page)).find((l) => /^note \S+ on \d+/.test(l))!;
