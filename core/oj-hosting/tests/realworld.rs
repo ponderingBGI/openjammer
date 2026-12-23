@@ -238,8 +238,16 @@ fn oss_plugin_matrix_obeys_the_reliability_contract() {
             "{} was silent",
             desc.name
         );
+        let first = plugin.save_state_blob();
+        assert!(!first.bytes.is_empty(), "{} did not save state", desc.name);
+        // The state as the plugin writes it once it has loaded one: many mark
+        // that ("changed since the preset"), so the first save is not the measure.
+        assert!(
+            plugin.restore_state_checked(&first.bytes),
+            "{} rejected its first state",
+            desc.name
+        );
         let saved = plugin.save_state_blob();
-        assert!(!saved.bytes.is_empty(), "{} did not save state", desc.name);
         if let Some(param) = desc.params.first() {
             plugin.set_param(0, param.min as f32);
         }
@@ -248,9 +256,8 @@ fn oss_plugin_matrix_obeys_the_reliability_contract() {
             "{} rejected its own state",
             desc.name
         );
-        assert_eq!(
-            plugin.save_state_blob(),
-            saved,
+        assert!(
+            plugin.save_state_blob() == saved,
             "{} state was not byte-faithful",
             desc.name
         );
