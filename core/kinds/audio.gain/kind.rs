@@ -12,6 +12,16 @@ pub fn process(state: &mut State, p: &Ports) {
     if state.started == 0 || glide <= 0.0 {
         (state.now, state.started) = (to, 1);
     }
+    // A gain at rest: one multiplication, which takes four samples at a time.
+    if state.now == to {
+        for channel in 0..p.channels(IN_AUDIO) {
+            let input = p.input_channel(IN_AUDIO, channel);
+            for (out, x) in p.output_channel(OUT_AUDIO, channel).iter_mut().zip(input) {
+                *out = x * to;
+            }
+        }
+        return;
+    }
     let pace = 1.0 / (glide * p.sample_rate).max(1.0);
     let from = state.now;
     let mut end = to;

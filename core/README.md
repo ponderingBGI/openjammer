@@ -1341,6 +1341,8 @@ oj prebuilt check prebuilt    # which shipped kinds the folder lacks or holds st
 
 `oj bench 1000` runs 1,000 nodes with every kind in its own sandboxed module. On a shared 2.3 GHz cloud Xeon a block of 64 frames at 48 kHz takes a median of about 130 µs, which is 10% of the 1,333 µs the block allows (130 ns per node). The slowest block in a run varies on that shared machine and has not been measured on real audio hardware.
 
+A kind's Rust is compiled with WebAssembly's vector instructions, so a plain loop over whole slices works on four samples at a time: `for (out, x) in output.iter_mut().zip(input)`. Indexing (`input[i]`) checks a bound for each sample and keeps the compiler from doing that. So does carrying a value from one sample to the next; a kind whose value is at rest can take a plain loop for that block, as `audio.gain` does.
+
 ## Layout
 
 | Path | What |
