@@ -107,7 +107,7 @@ describe.skipIf(skipWithoutOj())('a patch dropped back beside itself', () => {
 
     it('is none when one of its wires names no port', async () => {
         const broken = { path: 'a.oj', file: new File(['node out audio.out\nwire broken -> out.audio\n'], 'a.oj') };
-        expect(await patchesIn([broken])).toEqual({ patches: [], rest: [broken.file] });
+        expect(await patchesIn([broken])).toEqual({ patches: [], rest: [broken] });
     });
 
     it('takes back the groups it made when the level it was let go on is gone by then', async () => {

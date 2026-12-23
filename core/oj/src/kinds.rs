@@ -491,6 +491,21 @@ pub struct Found {
 }
 
 impl Found {
+    /// Take the ports a patch chose for this kind, when it is a plugin's and
+    /// the patch did.
+    fn take_ports(&mut self, roots: &[PathBuf], id: &str) -> Result<(), String> {
+        let Some(plugin) = &self.plugin else {
+            return Ok(());
+        };
+        if let Some(chosen) = crate::plugins::chosen_kind(roots, id, plugin.file.clone()) {
+            let (spec, manifest, plugin) = chosen?;
+            self.spec = spec;
+            self.manifest = manifest;
+            self.plugin = Some(plugin);
+        }
+        Ok(())
+    }
+
     /// A kind the host provides that only one command adds to its own
     /// library, from its manifest: `oj make`'s [`crate::sandbox::GIVEN_KIND`].
     pub fn host(text: &str) -> Result<Found, String> {
@@ -989,18 +1004,7 @@ impl Library {
         // A patch may have chosen which parameters of a plugin are its
         // ports: the kind is made again with those.
         for (id, found) in lib.kinds.iter_mut() {
-            let Some(plugin) = &found.plugin else {
-                continue;
-            };
-            match crate::plugins::chosen_kind(roots, id, plugin.file.clone()) {
-                None => {}
-                Some(Ok((spec, manifest, plugin))) => {
-                    found.spec = spec;
-                    found.manifest = manifest;
-                    found.plugin = Some(plugin);
-                }
-                Some(Err(problem)) => lib.problems.push(problem),
-            }
+            lib.problems.extend(found.take_ports(roots, id).err());
         }
         lib
     }
@@ -1150,6 +1154,14 @@ impl Library {
         }
         self.kinds.insert(id.to_string(), again);
         Ok(())
+    }
+
+    /// Read the ports a patch chose for one plugin kind again, after they
+    /// were changed here: cheaper than finding every kind again (there can
+    /// be hundreds of plugins), and the same for that kind.
+    pub fn take_ports(&mut self, id: &str, roots: &[PathBuf]) -> Result<(), String> {
+        let found = (self.kinds.get_mut(id)).ok_or_else(|| format!("unknown kind '{id}'"))?;
+        found.take_ports(roots, id)
     }
 
     /// Whether the person has allowed this exact version of a kind to run
