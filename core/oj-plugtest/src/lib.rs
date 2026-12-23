@@ -625,7 +625,12 @@ impl PluginMainThreadParams for Main<'_> {
             module: b"",
             min_value: min,
             max_value: max,
-            default_value: default,
+            // As Surge XT and Dexed do: a default that is not what it
+            // starts with, and that nobody would hear.
+            default_value: match which {
+                Which::MidiTone => min,
+                _ => default,
+            },
         });
     }
 
