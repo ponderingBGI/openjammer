@@ -1,0 +1,293 @@
+{
+  "version": "1.0.0",
+  "name": "Tape echo",
+  "createdAt": "2026-12-23T17:25:41.401Z",
+  "nodes": [
+    {
+      "id": "1798046741398-ghe6hccbc",
+      "type": "piano",
+      "category": "instruments",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "offsets": {
+          "input-1": 0
+        },
+        "activeInputs": [
+          "input-1"
+        ]
+      },
+      "ports": [
+        {
+          "id": "input-panel-1798046741398-1-2fsxubx6s:empty-1798046741398-2-3ye7k7h2e",
+          "name": "Input",
+          "type": "control",
+          "direction": "input",
+          "hideExternalLabel": true
+        },
+        {
+          "id": "output-panel-1798046741398-4-8w897agh4:audio-out",
+          "name": "Audio",
+          "type": "audio",
+          "direction": "output",
+          "hideExternalLabel": false
+        }
+      ]
+    },
+    {
+      "id": "input-panel-1798046741398-1-2fsxubx6s",
+      "type": "input-panel",
+      "category": "routing",
+      "position": {
+        "x": 50,
+        "y": 150
+      },
+      "data": {
+        "portLabels": {
+          "empty-1798046741398-2-3ye7k7h2e": ""
+        },
+        "portHideExternalLabel": {
+          "empty-1798046741398-2-3ye7k7h2e": true
+        }
+      },
+      "ports": [
+        {
+          "id": "empty-1798046741398-2-3ye7k7h2e",
+          "name": "",
+          "type": "control",
+          "direction": "output",
+          "position": {
+            "x": 1,
+            "y": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "instrument-visual-1798046741398-3-igvhh7hms",
+      "type": "instrument-visual",
+      "category": "instruments",
+      "position": {
+        "x": 250,
+        "y": 100
+      },
+      "data": {},
+      "ports": [
+        {
+          "id": "audio-out",
+          "name": "Audio",
+          "type": "audio",
+          "direction": "output",
+          "position": {
+            "x": 1,
+            "y": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "output-panel-1798046741398-4-8w897agh4",
+      "type": "output-panel",
+      "category": "routing",
+      "position": {
+        "x": 800,
+        "y": 150
+      },
+      "data": {
+        "portLabels": {
+          "audio-out": "Audio"
+        }
+      },
+      "ports": [
+        {
+          "id": "audio-out",
+          "name": "Audio",
+          "type": "audio",
+          "direction": "input",
+          "position": {
+            "x": 0,
+            "y": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "1798046741399-znqawtrh6",
+      "type": "effect",
+      "category": "effects",
+      "position": {
+        "x": 300,
+        "y": 0
+      },
+      "data": {
+        "effectType": "distortion",
+        "params": {
+          "amount": 0.5
+        },
+        "aiDsp": true,
+        "aiDspName": "Tape Echo",
+        "faustSource": "import(\"stdfaust.lib\");\nprocess = _ <: _, (@(12000) : *(0.5)) :> _;",
+        "description": "A worn tape delay",
+        "compiled": false,
+        "nIn": 1,
+        "nOut": 1
+      },
+      "ports": [
+        {
+          "id": "audio-in",
+          "name": "Audio In",
+          "type": "audio",
+          "direction": "input",
+          "position": {
+            "x": 0,
+            "y": 0.5
+          }
+        },
+        {
+          "id": "audio-out",
+          "name": "Audio Out",
+          "type": "audio",
+          "direction": "output",
+          "position": {
+            "x": 1,
+            "y": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "canvas-input-1798046741399-6-pxt829vgr",
+      "type": "canvas-input",
+      "category": "routing",
+      "position": {
+        "x": 200,
+        "y": 300
+      },
+      "data": {
+        "portName": "In"
+      },
+      "ports": [
+        {
+          "id": "out",
+          "name": "Out",
+          "type": "control",
+          "direction": "output"
+        }
+      ]
+    },
+    {
+      "id": "canvas-output-1798046741399-7-1tnmfn1te",
+      "type": "canvas-output",
+      "category": "routing",
+      "position": {
+        "x": 600,
+        "y": 300
+      },
+      "data": {
+        "portName": "Out"
+      },
+      "ports": [
+        {
+          "id": "in",
+          "name": "In",
+          "type": "control",
+          "direction": "input"
+        }
+      ]
+    },
+    {
+      "id": "1798046741399-ot6adjjir",
+      "type": "speaker",
+      "category": "output",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "data": {
+        "volume": 1,
+        "isMuted": false,
+        "deviceId": "default"
+      },
+      "ports": [
+        {
+          "id": "audio-in",
+          "name": "Audio In",
+          "type": "audio",
+          "direction": "input",
+          "position": {
+            "x": 0,
+            "y": 0.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "canvas-input-1798046741399-8-7q4ouxdjb",
+      "type": "canvas-input",
+      "category": "routing",
+      "position": {
+        "x": 200,
+        "y": 300
+      },
+      "data": {
+        "portName": "In"
+      },
+      "ports": [
+        {
+          "id": "out",
+          "name": "Out",
+          "type": "control",
+          "direction": "output"
+        }
+      ]
+    },
+    {
+      "id": "canvas-output-1798046741399-9-i54jz5k9i",
+      "type": "canvas-output",
+      "category": "routing",
+      "position": {
+        "x": 600,
+        "y": 300
+      },
+      "data": {
+        "portName": "Out"
+      },
+      "ports": [
+        {
+          "id": "in",
+          "name": "In",
+          "type": "control",
+          "direction": "input"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "conn-1798046741398-5-oopokryf7",
+      "sourceNodeId": "instrument-visual-1798046741398-3-igvhh7hms",
+      "sourcePortId": "audio-out",
+      "targetNodeId": "output-panel-1798046741398-4-8w897agh4",
+      "targetPortId": "audio-out",
+      "type": "audio"
+    },
+    {
+      "id": "1798046741399-rgcb8u4x4",
+      "sourceNodeId": "1798046741398-ghe6hccbc",
+      "sourcePortId": "output-panel-1798046741398-4-8w897agh4:audio-out",
+      "targetNodeId": "1798046741399-znqawtrh6",
+      "targetPortId": "audio-in",
+      "type": "audio"
+    },
+    {
+      "id": "1798046741400-x4bj3iwdk",
+      "sourceNodeId": "1798046741399-znqawtrh6",
+      "sourcePortId": "audio-out",
+      "targetNodeId": "1798046741399-ot6adjjir",
+      "targetPortId": "audio-in",
+      "type": "audio"
+    }
+  ]
+}
