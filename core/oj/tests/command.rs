@@ -5572,3 +5572,44 @@ fn a_node_whose_sound_breaks_for_good_is_started_again() {
         assert!(Instant::now() < until, "it stays broken");
     }
 }
+
+/// On a disk of its own that is full, in a namespace of its own: where the
+/// system gives none, there is nothing to test with.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_refuses_no_edit_and_what_was_changed_is_saved_later() {
+    let script = r#"
+        set -e
+        mount -t tmpfs -o size=256k tmpfs "$DIR" || exit 77
+        cd "$DIR"
+        echo 'node osc audio.sine freq=220' > p.oj
+        "$OJ" serve p.oj > /dev/null 2>&1 &
+        for _ in $(seq 100); do [ -S p.oj.sock ] && break; sleep 0.1; done
+        dd if=/dev/zero of=junk bs=1k 2> /dev/null || true
+        "$OJ" tell p.oj 'set osc.freq 330'
+        grep -q 330 p.oj && exit 3
+        "$OJ" tell p.oj 'set osc.level 0.5'
+        rm junk
+        for _ in $(seq 100); do grep -q 330 p.oj && break; sleep 0.1; done
+        cat p.oj
+        "$OJ" tell p.oj stop
+    "#;
+    let scratch = Scratch::new("full");
+    let ran = Command::new("unshare")
+        .args(["-rm", "sh", "-c", script])
+        .env("DIR", &scratch.0)
+        .env("OJ", env!("CARGO_BIN_EXE_oj"))
+        .output();
+    let Ok(ran) = ran else { return };
+    let out = String::from_utf8_lossy(&ran.stdout);
+    let err = String::from_utf8_lossy(&ran.stderr);
+    if ran.status.code() == Some(77) || err.contains("unshare") {
+        eprintln!("not tested here: {err}");
+        return;
+    }
+    assert!(ran.status.success(), "{out}{err}");
+    assert_eq!(out.matches("problem The disk is full").count(), 1, "{out}");
+    assert!(out.contains("op set osc.level 0.5"), "{out}");
+    let saved = "node osc audio.sine freq=220\nset osc.freq 330\nset osc.level 0.5\n";
+    assert!(out.contains(saved), "{out}");
+}
