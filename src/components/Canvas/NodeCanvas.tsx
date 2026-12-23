@@ -2,7 +2,7 @@
  * Node Canvas - Main canvas with pan/zoom, box selection, and node rendering
  */
 
-import { useCallback, useRef, useState, useEffect, useLayoutEffect, useMemo, lazy, Suspense } from 'react';
+import { useCallback, useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import type { Position, Connection } from '../../engine/types';
 import { useGraphStore, getNodeDimensions, type NodeBounds } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
@@ -20,22 +20,6 @@ import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVe
 import { Cable, CableBundle, Hint, type CableBundleWire } from '@openjammer/oj-ui';
 import { dropTargetAt, useBundleDrag } from './bundleDrag';
 import { useMIDIStore } from '../../store/midiStore';
-import { useAudioClipStore } from '../../store/audioClipStore';
-import { useLibraryStore, getSampleFile } from '../../store/libraryStore';
-import { createClipFromSample, generateWaveformPeaksAsync } from '../../utils/clipUtils';
-import { getAudioContext } from '../../audio/audioContext';
-import { AudioClipVisual } from '../Clips/AudioClipVisual';
-import { ClipDragLayer } from '../Clips/ClipDragLayer';
-// The waveform editor is a heavy, on-demand modal (canvas rendering + clip DSP)
-// that renders null until a clip is opened for editing. Code-split it behind a
-// real dynamic import so its weight stays out of the first-paint entry chunk;
-// the canvas itself loads eagerly. The Suspense fallback is never seen on the
-// hot path — only on the first clip-edit open, where a frame's delay is invisible.
-const WaveformEditorModal = lazy(() =>
-    import('../Clips/WaveformEditorModal').then((m) => ({
-        default: m.WaveformEditorModal,
-    })),
-);
 import { PresenceOverlay } from '../Collab/PresenceOverlay';
 import { registerBindingSet } from '../../keymap/registry';
 import { runHistory } from '../../keymap/history';
@@ -188,31 +172,6 @@ export function NodeCanvas() {
         };
     }, [refreshCanvasRect]);
 
-    // Audio clip store
-    const allClips = useAudioClipStore((s) => s.clips);
-    // Drives the lazy WaveformEditorModal mount: gating the mount on this (instead
-    // of rendering it unconditionally) is what actually defers the code-split chunk
-    // to first clip-edit, rather than fetching it on canvas mount.
-    const editingClipId = useAudioClipStore((s) => s.editingClipId);
-    const selectedClipIds = useAudioClipStore((s) => s.selectedClipIds);
-    const clipDragState = useAudioClipStore((s) => s.dragState);
-    const startClipDrag = useAudioClipStore((s) => s.startDrag);
-    const updateClipDrag = useAudioClipStore((s) => s.updateDrag);
-    const endClipDrag = useAudioClipStore((s) => s.endDrag);
-    const selectClip = useAudioClipStore((s) => s.selectClip);
-    const setClipPosition = useAudioClipStore((s) => s.setClipPosition);
-    const openClipEditor = useAudioClipStore((s) => s.openEditor);
-    const removeClip = useAudioClipStore((s) => s.removeClip);
-    const addClip = useAudioClipStore((s) => s.addClip);
-
-    // Library store for item lookup
-    const libraryItems = useLibraryStore((s) => s.items);
-
-    // Derive clips on canvas (memoized to avoid infinite loops)
-    const clipsOnCanvas = useMemo(() => {
-        return Array.from(allClips.values()).filter((clip) => clip.position !== null);
-    }, [allClips]);
-
     // Audio store for mode switching
     const setCurrentMode = useAudioStore((s) => s.setCurrentMode);
 
@@ -305,8 +264,6 @@ export function NodeCanvas() {
         },
         remove: () => {
             deleteSelected();
-            // Clips live in their own store but share the selection gesture.
-            useAudioClipStore.getState().selectedClipIds.forEach((clipId) => removeClip(clipId));
         },
         disconnectNode: (nodeId: string) => {
             const graph = useGraphStore.getState();
@@ -322,7 +279,7 @@ export function NodeCanvas() {
             }
         },
         hasSelection: selectedNodeIds.size > 0 || selectedConnectionIds.size > 0,
-    }), [copySelected, pasteClipboard, duplicateSelected, deleteSelected, removeClip, currentViewNodeId, selectedNodeIds, selectedConnectionIds]);
+    }), [copySelected, pasteClipboard, duplicateSelected, deleteSelected, currentViewNodeId, selectedNodeIds, selectedConnectionIds]);
     // The keydown effect is deliberately not re-subscribed per render (see its
     // own note), so it reads the verbs through a ref rather than a closure. The
     // write is in an EFFECT, not the render body: a concurrent render that React
@@ -435,11 +392,6 @@ export function NodeCanvas() {
             setMousePos({ x: e.clientX, y: e.clientY });
         }
 
-        // Update clip drag position if dragging a clip
-        if (clipDragState.isDragging) {
-            updateClipDrag({ x: e.clientX, y: e.clientY });
-        }
-
         // Right-click drag panning
         if (rightClickStart) {
             const dx = e.clientX - rightClickStart.x;
@@ -483,7 +435,7 @@ export function NodeCanvas() {
                 });
             }
         }
-    }, [isPanning, panBy, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, clipDragState.isDragging, updateClipDrag, isConnecting, collabActive, publishCursor, zoom]);
+    }, [isPanning, panBy, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, isConnecting, collabActive, publishCursor, zoom]);
 
     // Handle mouse up
     const handleMouseUp = useCallback(() => {
@@ -559,19 +511,6 @@ export function NodeCanvas() {
             selectionBoxCtrlHeld.current = false;
         }
 
-        // End clip drag if one is in progress
-        if (clipDragState.isDragging) {
-            // If not dropping on a target, update clip position on canvas
-            if (!clipDragState.hoveredTargetId && clipDragState.draggedClipId) {
-                const canvasPos = screenToCanvas({
-                    x: clipDragState.currentPosition.x - clipDragState.dragOffset.x,
-                    y: clipDragState.currentPosition.y - clipDragState.dragOffset.y
-                });
-                setClipPosition(clipDragState.draggedClipId, canvasPos);
-            }
-            endClipDrag();
-        }
-
         // Cancel connection if mouseup happens on empty canvas (not on a valid port)
         // This runs after port mouseup handlers, so if isConnecting is still true,
         // it means the connection wasn't completed on a port
@@ -588,18 +527,18 @@ export function NodeCanvas() {
                 }
             });
         }
-    }, [setPanning, setDragging, selectionBox, selectNodesInRect, rightClickStart, isConnecting, stopConnecting, nodes, startConnecting, getPortCanvasPositionForSelection, clipDragState, endClipDrag, setClipPosition, screenToCanvas, zoom]);
+    }, [setPanning, setDragging, selectionBox, selectNodesInRect, rightClickStart, isConnecting, stopConnecting, nodes, startConnecting, getPortCanvasPositionForSelection, zoom]);
 
-    // Handle drag over for library items
+    // Handle what is dragged over the canvas
     const handleDragOver = useCallback((e: React.DragEvent) => {
-        // A library item, a kind from the Browser, a sample, photos (a Photo node each) or a take dragged out of a Picture card.
-        if (e.dataTransfer.types.includes('application/library-item') || e.dataTransfer.types.includes(KIND_DRAG_TYPE) || e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')) {
+        // A kind from the Browser, a sample, photos (a Photo node each) or a take dragged out of a Picture card.
+        if (e.dataTransfer.types.includes(KIND_DRAG_TYPE) || e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
         }
     }, []);
 
-    // Handle drop of library items onto canvas
+    // Handle what is dropped on the canvas
     const handleDrop = useCallback(async (e: React.DragEvent) => {
         // A kind dragged out of the Browser lands where it is let go.
         const kind = e.dataTransfer.getData(KIND_DRAG_TYPE);
@@ -657,64 +596,7 @@ export function NodeCanvas() {
             if (ids.length && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
             return;
         }
-        const itemDataStr = e.dataTransfer.getData('application/library-item');
-        if (!itemDataStr) return;
-
-        e.preventDefault();
-
-        try {
-            const itemData = JSON.parse(itemDataStr) as {
-                id: string;
-                fileName: string;
-                duration: number;
-                sampleRate: number;
-                sourceNodeId: string;
-            };
-
-            // Get the full item from the library store
-            const item = libraryItems[itemData.id];
-            if (!item) {
-                console.error('Library item not found:', itemData.id);
-                return;
-            }
-
-            // Load the audio file and create clip
-            const file = await getSampleFile(item.id);
-            if (!file) {
-                console.error('Could not load file for item:', item.id);
-                return;
-            }
-
-            const ctx = getAudioContext();
-            if (!ctx) {
-                console.error('No audio context available');
-                return;
-            }
-
-            const arrayBuffer = await file.arrayBuffer();
-            const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
-            // Use async worker for non-blocking waveform generation
-            const waveformPeaksF32 = await generateWaveformPeaksAsync(audioBuffer, 64);
-            const waveformPeaks = Array.from(waveformPeaksF32);
-            const clipData = createClipFromSample(item, waveformPeaks, itemData.sourceNodeId);
-
-            // Calculate canvas position from drop coordinates
-            refreshCanvasRect();
-            const canvasPos = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 60, y: e.clientY - 20 });
-
-            // Add clip with position
-            const { id: _id, createdAt: _ca, lastModifiedAt: _lm, ...clipWithoutMeta } = clipData;
-            const clipId = addClip({
-                ...clipWithoutMeta,
-                position: canvasPos,
-            });
-
-            // Select the new clip
-            selectClip(clipId);
-        } catch (err) {
-            console.error('Failed to create clip from dropped item:', err);
-        }
-    }, [libraryItems, refreshCanvasRect, addClip, selectClip]);
+    }, []);
 
     // Handle wheel for zoom and two-finger trackpad pan
     // Uses standardized scroll capture to prevent propagation and handle touchpad/mouse correctly
@@ -755,27 +637,21 @@ export function NodeCanvas() {
                     return;
                 }
 
-                // Priority 2: Close waveform editor
-                if (useAudioClipStore.getState().editingClipId) {
-                    useAudioClipStore.getState().closeEditor();
-                    return;
-                }
-
-                // Priority 3: Close context menu
+                // Priority 2: Close context menu
                 if (contextMenu) {
                     setContextMenu(null);
                     setContextTarget(null);
                     return;
                 }
 
-                // Priority 4: Cancel box selection
+                // Priority 3: Cancel box selection
                 if (selectionBox) {
                     setSelectionBox(null);
                     return;
                 }
 
                 /*
-                 * Priority 5: Cancel connection in progress.
+                 * Priority 4: Cancel connection in progress.
                  *
                  * This path is reached whenever focus is NOT on the socket that
                  * armed the cable — press `Enter`, `Tab` away, `Escape` — and it
@@ -790,21 +666,14 @@ export function NodeCanvas() {
                     return;
                 }
 
-                // Priority 6: Clear clip selection
-                const clipStore = useAudioClipStore.getState();
-                if (clipStore.selectedClipIds.size > 0) {
-                    clipStore.clearClipSelection();
-                    return;
-                }
-
-                // Priority 7: Clear node/connection selection
+                // Priority 5: Clear node/connection selection
                 const graphState = useGraphStore.getState();
                 if (graphState.selectedNodeIds.size > 0 || graphState.selectedConnectionIds.size > 0) {
                     clearSelection();
                     return;
                 }
 
-                // Priority 8: Exit current node level (like Q key)
+                // Priority 6: Exit current node level (like Q key)
                 if (currentViewNodeId !== null) {
                     exitToParent();
                     return;
@@ -825,7 +694,7 @@ export function NodeCanvas() {
                 return;
             }
 
-            // Delete/Backspace always works - delete nodes and clips
+            // Delete/Backspace always works - delete what is selected
             if (actionId === 'edit.delete' || actionId === 'canvas.deleteBackspace') {
                 e.preventDefault();
                 verbsRef.current?.remove();
@@ -1143,7 +1012,7 @@ export function NodeCanvas() {
         });
         return unregister;
         // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: contextMenu/selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
-    }, [deleteSelected, toggleGhostMode, startConnecting, setCurrentMode, enterNode, exitToParent, allNodes, currentViewNodeId, copySelected, pasteClipboard, duplicateSelected, selectedClipIds, removeClip]);
+    }, [deleteSelected, toggleGhostMode, startConnecting, setCurrentMode, enterNode, exitToParent, allNodes, currentViewNodeId, copySelected, pasteClipboard, duplicateSelected]);
 
     // Collaboration presence (U23): publish current view level + node selection
     // whenever they change. No-op when no session is active.
@@ -1813,25 +1682,6 @@ export function NodeCanvas() {
                         ))}
                     </div>
 
-                    {/* Audio Clips Layer */}
-                    <div className="clips-layer">
-                        {clipsOnCanvas.map((clip) => (
-                            <AudioClipVisual
-                                key={clip.id}
-                                clip={clip}
-                                isOnCanvas={true}
-                                isDragging={clipDragState.draggedClipId === clip.id}
-                                isSelected={selectedClipIds.has(clip.id)}
-                                onDragStart={(e) => {
-                                    const bounds = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                                    selectClip(clip.id, e.shiftKey);
-                                    startClipDrag(clip.id, { x: e.clientX, y: e.clientY }, bounds);
-                                }}
-                                onDoubleClick={() => openClipEditor(clip.id)}
-                            />
-                        ))}
-                    </div>
-
                     {/* Collaboration presence overlay (U23): remote peer cursors +
                         selection rings. Renders nothing when not in a session. */}
                     <PresenceOverlay />
@@ -1869,17 +1719,6 @@ export function NodeCanvas() {
                     onClose={() => { setContextMenu(null); setContextTarget(null); }}
                     onOpenMIDIBrowser={handleOpenMIDIBrowser}
                 />
-            )}
-
-            {/* Audio Clip Drag Layer (portal) */}
-            <ClipDragLayer />
-
-            {/* Waveform Editor Modal (portal) — mounted only while a clip is open
-                for editing, so its lazy chunk loads on first edit, not first paint. */}
-            {editingClipId && (
-                <Suspense fallback={null}>
-                    <WaveformEditorModal />
-                </Suspense>
             )}
 
             {/* Back to Action button - appears when nodes are not visible on any level */}

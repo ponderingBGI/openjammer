@@ -1,4 +1,3 @@
-import { useAudioClipStore } from '../store/audioClipStore';
 import { useCanvasStore } from '../store/canvasStore';
 import { matchesKeyCombo, UNBOUND_KEY, useKeybindingsStore } from '../store/keybindingsStore';
 import { useUiViewStore } from '../store/uiViewStore';
@@ -72,8 +71,7 @@ export function resolveKeydown(event: KeyboardEvent): boolean {
      * can land from a Tab.
      */
     const canvas = useCanvasStore.getState();
-    const dragActive = canvas.isDragging || canvas.isPanning || canvas.isConnecting ||
-        useAudioClipStore.getState().dragState.isDragging;
+    const dragActive = canvas.isDragging || canvas.isPanning || canvas.isConnecting;
     if (dragActive && event.key !== 'Escape') {
         if (event.key === 'Tab') return false;
         event.preventDefault();

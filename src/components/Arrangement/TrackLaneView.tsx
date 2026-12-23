@@ -16,7 +16,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { timebase } from '../../song/time';
 import { ownPointerGesture, thresholdAxis } from './pointerGestureLifetime';
 import { registerTimelineLevelWriter } from './timelineSignalLevels';
-import { usePluginFaultCards } from '../../store/pluginFaultStore';
+import { useCoreLive } from '../../core/coreLiveStore';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { trackTint, trackTintHex, UNSET_SWATCH_HEX } from './trackTint';
 import { trackIsBound } from '../../song/trackBinding';
@@ -99,7 +99,6 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const clips = track.clips.filter((clip) => (dragActive && clip.id !== undefined && activeClipDragIds.includes(clip.id)) || (clip.startTick + clip.lengthTick >= visibleStartTick && clip.startTick <= visibleEndTick));
     const inputLabel = trackRecordInput(arrangement, track);
     const recordKind = trackRecordKind(arrangement, track);
-    const faultCards = usePluginFaultCards();
     const [drumMode, setDrumMode] = useState<boolean | undefined>(undefined);
     const [renaming, setRenaming] = useState(false);
     const [nameDraft, setNameDraft] = useState(track.name ?? track.ref);
@@ -151,11 +150,11 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
      */
     const dimmed = !track.solo && arrangement.tracks.some((item) => item.solo === true);
     /*
-     * A benched plugin keeps playing its last good sound, but the clips it feeds
-     * must say so. The fault carries a graph node id, which is exactly what a
-     * track's `ref` is — so a latch on this track's instrument marks this track.
+     * An instrument whose plugin stopped is silent, and the clips it plays must
+     * say so. The engine names the plugin by its node, which is what a track's
+     * `ref` is.
      */
-    const faulted = faultCards.some((card) => card.nodeId === track.ref);
+    const faulted = useCoreLive((state) => state.plugins[track.ref]?.state === 'stopped');
     const expandedNotes = expandedClipId ? (() => {
         const clip = track.clips.find((item) => item.id === expandedClipId);
         const clipSource = clip && arrangement.sources?.[clip.sourceId];
