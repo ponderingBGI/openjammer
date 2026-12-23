@@ -50,11 +50,12 @@ import { useAudioStore } from './store/audioStore';
 import { getSavedThemeId } from '@openjammer/oj-tokens';
 import { useUiViewStore, type DockRoom, type EditingSurfaceId } from './store/uiViewStore';
 import { DockEdge } from './components/Dock/DockEdge';
-import { useDockShown, useFollowsDock } from './components/Dock/dockMotion';
+import { useFollowsDock, useTimelineAddon } from './components/Dock/dockMotion';
 import { chromeHidden, showsTransport, useSurfaceMemory } from './components/Shell/surfaceMemory';
 import { useBindingSet, useKeymapArbiter } from './keymap/useKeymap';
 import { ExportHost } from './components/Export';
 import { coreParts } from './core/coreParts';
+import { isAddonOn } from './core/addons';
 import { getInvoke } from './ai/tauri';
 import './styles/global.css';
 
@@ -150,7 +151,7 @@ function App() {
   const songNodeId = useUiViewStore((s) => s.songNodeId);
   const dockOpen = useUiViewStore((s) => s.dockOpen);
   const dockRoom = useUiViewStore((s) => s.dockRoom);
-  const dockShown = useDockShown();
+  const { timeline, dockShown } = useTimelineAddon();
   // Whether the timeline is open, as the address asks or as it was left for the patch.
   useSurfaceMemory();
   // `?chrome=0`: no top bar and no transport pill, for a view that sits inside another product.
@@ -200,6 +201,7 @@ function App() {
       {
         actionId: 'view.toggleArrangement',
         run: () => {
+          if (!isAddonOn('timeline')) return false;
           useUiViewStore.getState().toggleDock();
           const hands = useUiViewStore.getState().surface;
           requestAnimationFrame(() => {
@@ -233,20 +235,24 @@ function App() {
       <LiveAnnouncer />
 
       {/* The timeline, docked below the canvas. */}
-      <Suspense fallback={<RoomPending room="arrangement" visible={dockShown && dockRoom === 'arrangement'} />}>
-        <ArrangementSurface
-          active={dockOpen && dockRoom === 'arrangement'}
-          visible={dockShown && dockRoom === 'arrangement'}
-          songNodeId={songNodeId}
-        />
-      </Suspense>
-      <Suspense fallback={<RoomPending room="pianoroll" visible={dockShown && dockRoom === 'pianoroll'} />}>
-        <PianoRollSurfaceHost
-          active={dockOpen && dockRoom === 'pianoroll'}
-          visible={dockShown && dockRoom === 'pianoroll'}
-        />
-      </Suspense>
-      <DockEdge />
+      {(timeline || dockShown) && (
+        <>
+          <Suspense fallback={<RoomPending room="arrangement" visible={dockShown && dockRoom === 'arrangement'} />}>
+            <ArrangementSurface
+              active={dockOpen && dockRoom === 'arrangement'}
+              visible={dockShown && dockRoom === 'arrangement'}
+              songNodeId={songNodeId}
+            />
+          </Suspense>
+          <Suspense fallback={<RoomPending room="pianoroll" visible={dockShown && dockRoom === 'pianoroll'} />}>
+            <PianoRollSurfaceHost
+              active={dockOpen && dockRoom === 'pianoroll'}
+              visible={dockShown && dockRoom === 'pianoroll'}
+            />
+          </Suspense>
+          <DockEdge />
+        </>
+      )}
 
       {studioOpened && (
         <Suspense fallback={null}>
@@ -259,7 +265,7 @@ function App() {
       )}
 
       <div className="sr-only" aria-live="polite">
-        {surface === 'studio' ? 'Studio' : dockOpen ? (dockRoom === 'pianoroll' ? 'Piano roll open' : 'Timeline open') : 'Timeline closed'}
+        {surface === 'studio' ? 'Studio' : !timeline ? '' : dockOpen ? (dockRoom === 'pianoroll' ? 'Piano roll open' : 'Timeline open') : 'Timeline closed'}
       </div>
 
       {/* The app's few controls, in the top corners, and the one transport, riding on the dock. Neither with `?chrome=0`. */}
