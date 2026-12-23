@@ -7,8 +7,8 @@
 import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
-import { playsTrack } from '../song/beginSong';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
+import { playsTrack } from '../song/beginSong';
 import { useInk, type InkPlace } from '../song/ink';
 import { DEFAULT_PPQ as PPQ, timebase } from '../song/time';
 import { COUNTING_IN } from '../song/transportFrame';

@@ -15,7 +15,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { dropSoundOnTrack, useArrangementStore } from '../../store/arrangementStore';
+import { dropSounds, useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
@@ -100,8 +100,8 @@ describe.skipIf(SKIP)('clip gain, fades and sound files on a served patch', () =
         const bytes = writeWav([new Float32Array(RATE).fill(0.5)], RATE);
         hash = await sha256Hex(bytes);
         const file = new File([bytes.slice().buffer], 'Pad Loop.wav', { type: 'audio/wav' });
-        const made = await dropSoundOnTrack('drums', 960, { file });
-        expect(made).toMatchObject({ endTick: 2880 });
+        const made = await dropSounds('drums', 960, [{ file }]);
+        expect(made).toEqual({ clipIds: [expect.any(String)], problems: [] });
         // Kept beside the patch, by its bytes.
         expect(existsSync(join(`${patchFile}.blobs`, hash))).toBe(true);
         const [id, node] = await until('the clip in the file', () => clipNode());

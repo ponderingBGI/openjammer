@@ -6,7 +6,7 @@ import { clipBarSpan, clipGeometry } from './geometry';
 import { paintClipCanvas } from './clipPaint';
 import { WaveformCanvas } from '@openjammer/oj-ui';
 import { useClipGesture } from './useClipGesture';
-import { clipEdgeZone } from './dragController';
+import { clipEdgeZone } from './pointerGestureLifetime';
 import type { Timebase } from '../../song/time';
 import { ClipShapeView } from './ClipShapeView';
 

@@ -163,7 +163,7 @@ export interface SongTransportDriver {
      * a file) a source the song plays: the source, or why it cannot be, in
      * words for the player. Absent: sounds cannot be dropped in.
      */
-    bringSound?: (what: { blob: string; name?: string } | { file: File }) => Promise<AudioSource | string>;
+    bringSound?: (what: SoundDrop) => Promise<AudioSource | string>;
     /**
      * Sound a key on the instrument a track plays, or let it go: the piano
      * roll's audition of a drawn or clicked note. Not recorded, not an edit.
@@ -199,55 +199,78 @@ export function songTakesSounds(): boolean {
     return Boolean(songTransport?.bringSound);
 }
 
+/** Which song is open: another number once another one is. What was read for the one before is not put in this one. */
+export const songOpened = (): number => documentGeneration;
+
 /** Resolves once no gesture holds the timeline, so an edit applies at once instead of queueing behind it. */
-async function gestureOver(): Promise<void> {
+export async function gestureOver(): Promise<void> {
     while (useArrangementStore.getState().isGestureOpen()) await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
+/** A sound of the library, or a file. */
+export type SoundDrop = { blob: string; name?: string } | { file: File };
+
+/** What a sound let go on the timeline is called before it is in the song. */
+export const soundName = (sound: SoundDrop): string => ('file' in sound ? sound.file.name : sound.name ?? 'the sound');
+
+/** Where sounds go: one after the other on a track of the song, or, by their names, each on a track of its own that `verbs` make. */
+export type SoundPlace = string | ((names: string[]) => { trackIds: string[]; verbs: Verb[] });
+
 /**
- * Drop a sound on a track at `tick`: it becomes a source of the song (unless
- * the song has those bytes already) and a clip of it, as long as the sound,
- * at the tempo there: one step of undo. Resolves to the clip made and the
- * tick it ends on, or why it could not be, in words for the player, or null
- * when it was let go without a word: another song was opened meanwhile, or
- * the edit was refused and the store says why.
+ * Bring sounds into the song at `tick`. Each becomes a source of the song
+ * (unless the song has those bytes already) and a clip of it, as long as the
+ * sound, at the tempo there: all of them one step of undo. Resolves to the
+ * clips made and, in words for the player, why some could not be. Neither,
+ * when another song was opened meanwhile or the edit was refused and the
+ * store says why.
  */
-export async function dropSoundOnTrack(trackId: string, tick: number, what: { blob: string; name?: string } | { file: File }): Promise<{ clipId: string; endTick: number } | string | null> {
+export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly SoundDrop[]): Promise<{ clipIds: string[]; problems: string[] }> {
     const driver = songTransport;
     const generation = documentGeneration;
-    if (!driver?.bringSound) return 'Sounds are dropped into the song on the core.';
-    const label = 'file' in what ? what.file.name : what.name ?? 'the sound';
-    let source: AudioSource | string;
-    try {
-        source = await driver.bringSound(what);
-    } catch (error) {
-        source = error instanceof Error ? error.message : String(error);
+    if (!driver?.bringSound) return { clipIds: [], problems: ['Sounds are dropped into the song on the core.'] };
+    const sources: AudioSource[] = [];
+    const problems: string[] = [];
+    for (const sound of sounds) {
+        let source: AudioSource | string;
+        try {
+            source = await driver.bringSound(sound);
+        } catch (error) {
+            source = error instanceof Error ? error.message : String(error);
+        }
+        if (typeof source === 'string') problems.push(`${soundName(sound)} could not go into the song: ${source}`);
+        else sources.push(source);
     }
-    if (typeof source === 'string') return `${label} could not go into the song: ${source}`;
-    // A drag held meanwhile: the clip goes in once it is let go, against the song as it is then.
+    if (!sources.length) return { clipIds: [], problems };
+    // A drag held meanwhile: the clips go in once it is let go, against the song as it is then.
     await gestureOver();
-    // Brought in for a song that is no longer open: it is not put in the one that is.
-    if (driver !== songTransport || generation !== documentGeneration) return null;
+    // Brought in for a song that is no longer open: they are not put in the one that is.
+    if (driver !== songTransport || generation !== documentGeneration) return { clipIds: [], problems: [] };
+    const { trackIds, verbs } = typeof on === 'string' ? { trackIds: sources.map(() => on), verbs: [] } : on(sources.map((source) => source.name));
     const store = useArrangementStore.getState();
     const arr = store.arrangement;
-    if (!arr || !arr.tracks.some((item) => (item.id ?? item.ref) === trackId)) return 'That track is gone.';
+    if (!arr || (typeof on === 'string' && !arr.tracks.some((item) => (item.id ?? item.ref) === on))) return { clipIds: [], problems: [...problems, 'That track is gone.'] };
     const map = buildTempoMap(arr);
-    const startTick = Math.max(0, Math.round(tick));
-    const seconds = source.frames / Math.max(1, source.sampleRate);
-    const endTick = sampleToTick(map, tickToSample(map, startTick) + seconds * map.sample_rate);
-    const lengthTick = Math.max(1, Math.round(endTick - startTick));
-    const clipId = store.mintId('clip');
-    const verbs: Verb[] = [];
-    if (!arr.sources?.[source.id]) verbs.push({ kind: 'addSource', source });
-    verbs.push({ kind: 'addClip', trackId, clip: { id: clipId, sourceId: source.id, startTick, lengthTick, name: source.name } });
-    useHistoryStore.getState().begin(`Bring in ${source.name}`, 'arrangement');
+    const known = new Set(Object.keys(arr.sources ?? {}));
+    let startTick = Math.max(0, Math.round(tick));
+    const clipIds = sources.map((source, at) => {
+        const seconds = source.frames / Math.max(1, source.sampleRate);
+        const endTick = sampleToTick(map, tickToSample(map, startTick) + seconds * map.sample_rate);
+        const lengthTick = Math.max(1, Math.round(endTick - startTick));
+        const id = store.mintId('clip');
+        if (!known.has(source.id)) verbs.push({ kind: 'addSource', source });
+        known.add(source.id);
+        verbs.push({ kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId: source.id, startTick, lengthTick, name: source.name } });
+        if (typeof on === 'string') startTick += lengthTick;
+        return id;
+    });
+    useHistoryStore.getState().begin(sources.length === 1 ? `Bring in ${sources[0]!.name}` : `Bring in ${sources.length} sounds`, 'arrangement');
     try {
         store.apply(verbs);
     } finally {
         useHistoryStore.getState().commit();
     }
-    const made = useArrangementStore.getState().arrangement?.tracks.some((track) => track.clips.some((clip) => clip.id === clipId));
-    return made ? { clipId, endTick: startTick + lengthTick } : null;
+    const there = new Set(useArrangementStore.getState().arrangement?.tracks.flatMap((track) => track.clips.map((clip) => clip.id)));
+    return { clipIds: clipIds.filter((id) => there.has(id)), problems };
 }
 
 /** Play `arr` from `playheadTick` on the song's transport, until it is stopped. Throws when nothing plays the song. */
@@ -265,13 +288,9 @@ function stopPreview(): void {
     }
 }
 
-/**
- * Restore the in-band counter. Legacy regex scanning remains only as a defensive
- * fallback for documents that reached the store without going through migration.
- */
+/** Where the ids minted for `arr` go on: past its own counter, and past the ids it holds (a new song's `track-1`). */
 function seedCounter(arr: Arrangement): number {
-    if (arr.idCounter !== undefined) return arr.idCounter;
-    return counterPast(arr);
+    return Math.max(arr.idCounter ?? 0, counterPast(arr));
 }
 
 /** One past the largest `-<n>` an id of `arr` ends in. */
@@ -686,7 +705,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const normalized = options?.asIs ? arr : normalizeArrangement(arr);
             // Ids another client minted are past the counter here too: a
             // song from the engine carries no counter of its own.
-            if (!options?.asIs) idCounter = Math.max(idCounter, seedCounter(normalized), counterPast(normalized));
+            if (!options?.asIs) idCounter = Math.max(idCounter, seedCounter(normalized));
             // Where the playhead is, read on the tempo map it was heard on.
             const playing = get().isPlaying;
             const tick = playing ? get().currentTick() : 0;

@@ -17,7 +17,8 @@ import { trackParamsRevision } from '../../song/automation';
 import type { CoreAnswer, CoreSession } from '../CoreSession';
 import { attachCoreSong, songBeingRead } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
-import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitSongOps, type CoreDoc } from '../protocol';
+import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitSongOps, type CoreDoc, type Kind } from '../protocol';
+import shipped from './fixtures/kinds.json';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const OK: CoreAnswer = { ok: true, lines: [], reasons: [] };
@@ -25,6 +26,7 @@ const OK: CoreAnswer = { ok: true, lines: [], reasons: [] };
 /** A session whose answers come when the test gives them. */
 class HeldSession {
     status = 'live';
+    kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
     patch: CoreDoc = docFromLines(['node clock ctl.transport autoplay=0']);
     song: CoreDoc = emptyDoc();
     requests: Array<{ line: string; answer: (a: CoreAnswer) => void }> = [];
@@ -264,6 +266,28 @@ describe('the arrangement following a core session', () => {
         stop();
         expect(seen).toEqual([true, false]);
         expect(songBeingRead()).toBe(false);
+    });
+
+    it('keeps what can be undone when an engine without a song comes back, and forgets it when a document opens', async () => {
+        const undoable = () => useHistoryStore.getState().entries.length;
+        const did = (label: string) => useHistoryStore.getState().record([{ domain: 'core', verb: { lines: ['set out.gain 0.5'] } }], [{ domain: 'core', verb: { lines: ['unset out.gain'] } }], label, 'graph');
+        const session = new HeldSession();
+        did('Another document');
+        attach(session);
+        session.giveSong([]);
+        await flush();
+        expect(undoable()).toBe(0);
+        did('Move the synth');
+        session.emit('loaded');
+        session.giveSong([]);
+        await flush();
+        expect(undoable()).toBe(1);
+        // A song someone else began meanwhile comes in, and still nothing is forgotten.
+        session.emit('loaded');
+        session.giveSong(['node song song', 'node t track name="Bass"']);
+        await flush();
+        expect(useArrangementStore.getState().arrangement?.tracks).toHaveLength(1);
+        expect(undoable()).toBe(1);
     });
 
     it('does not play when stopped before the seek of a play is answered', async () => {
@@ -692,6 +716,45 @@ describe('recording on a core session', () => {
         const made = session.edits.flat().filter((line) => / keys\.in$/.test(line));
         expect(made).toEqual(['node keys keys.in']);
         expect(session.patch.wires.get('u.input')).toBe('keys.notes');
+    });
+});
+
+describe('tracks made one after the other before the patch answers', () => {
+    const HEX = 'ab'.repeat(32);
+    const SOUND = { id: `src:audio:${HEX}`, kind: 'audio' as const, name: 'Kick', assetId: HEX, frames: 48_000, sampleRate: 48_000, channels: 1 };
+
+    const answered = async (session: HeldSession) => {
+        await flush();
+        while (session.requests.length) {
+            for (const request of session.requests.splice(0)) request.answer(OK);
+            await flush();
+        }
+        await flush();
+    };
+
+    it('share one transport, a sound is heard, and a voice comes with the first notes', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio']);
+        attach(session);
+        session.giveSong([]);
+        await flush();
+        const store = useArrangementStore.getState();
+        store.setArrangement({ name: 'S', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [{ id: 'track-1', name: 'Synth', ref: 'synth', clips: [] }] });
+        store.apply([
+            { kind: 'addTrack', index: 1, track: { id: 'track-2', name: 'Kick', ref: 'track-2', clips: [] } },
+            { kind: 'addSource', source: SOUND },
+            { kind: 'addClip', trackId: 'track-2', clip: { id: 'clip-3', sourceId: SOUND.id, startTick: 0, lengthTick: 960 } },
+        ]);
+        store.apply([
+            { kind: 'addSource', source: { id: 'm', kind: 'midi', name: 'M', lengthTick: 960, notes: [] } },
+            { kind: 'addClip', trackId: 'track-2', clip: { id: 'clip-4', sourceId: 'm', startTick: 960, lengthTick: 960 } },
+        ]);
+        await answered(session);
+        const made = () => session.edits.flat();
+        expect(made().filter((line) => / ctl\.transport/.test(line))).toHaveLength(1);
+        expect([...session.patch.wires.values()]).toContain('track-2.audio');
+        expect(session.patch.wires.get('track-2-voice.notes')).toBe('track-2.notes');
+        expect(made().filter((line) => line === 'node track-2-voice audio.poly')).toHaveLength(1);
     });
 });
 

@@ -32,19 +32,23 @@ function names(query: string, title: string): 0 | 1 | 2 {
     return title.toLowerCase().startsWith(said) || name.split(/\s+/).some((word) => word.startsWith(said)) || name.startsWith(said) ? 1 : 0;
 }
 
+/** Whether another name for it begins with the words: two letters at least, for one is no name yet. */
+const isCalled = (said: string, action: Action): boolean => said.length > 1 && (action.aka ?? []).some((name) => name.startsWith(said.toLowerCase()));
+
 export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     const said = query.trim();
     if (!said) return [];
     const learned = usePaletteLearningStore.getState();
     const winner = learned.prefixWins[said.slice(0, 3).toLowerCase()];
     return queryActions(ctx, { surface: 'palette' })
-        .filter((action) => !action.disabledReason && (names(said, action.title) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
+        .filter((action) => !action.disabledReason && (names(said, action.title) || isCalled(said, action) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
         .map((action) => {
             const key = action.frecencyKey ?? action.id;
             const fits = score(said, `${action.title} ${action.group} ${(action.keywords ?? []).join(' ')}`);
             const named = names(said, action.title);
-            // A name beats a habit, and a habit beats a loose fit.
-            return { action, named: named > 0, worth: named * 1e6 + (key === winner ? 1e5 : 0) + fits + learned.scoreFor(key, ctx) };
+            const called = isCalled(said, action);
+            // A name beats another name for it, that a habit, and a habit a loose fit.
+            return { action, named: named > 0 || called, worth: named * 1e6 + (called ? 5e5 : 0) + (key === winner ? 1e5 : 0) + fits + learned.scoreFor(key, ctx) };
         })
         .sort((a, b) => b.worth - a.worth)
         .slice(0, MOST)

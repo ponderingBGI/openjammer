@@ -91,6 +91,19 @@ describe('the Audio tab on the core', () => {
         expect(asked).toEqual(['latency 10', 'rate 96000', 'rate 96000']);
     });
 
+    it('names the computer\'s own choice once, where that is a device by itself', async () => {
+        const device = (name: string, isDefault = false) => ({ name, isDefault, current: isDefault, channels: 2, rate: 48000, rates: [48000] });
+        const outputs = [device('null'), device('System Default', true), device('M4 (USB)')];
+        live([], { ...AUDIO, device: 'System Default' });
+        useCoreRuntime.setState({ binding: { session: { devices: async () => ({ outputs, inputs: [] }) } } as never });
+        render(<CoreAudioSettings />);
+        await act(async () => { await Promise.resolve(); });
+        const output = screen.getByRole('combobox', { name: 'Output device' });
+        expect(output).toHaveTextContent('System Default');
+        fireEvent.click(output);
+        expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['System Default', expect.stringContaining('M4 (USB)'), expect.any(String)]);
+    });
+
     it('says only that it plays elsewhere than the remembered output', () => {
         live([], { ...AUDIO, device: 'Built-in Output' });
         useCoreAudioSettings.setState({ remembered: { device: 'Focusrite USB' } });

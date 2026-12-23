@@ -1,0 +1,62 @@
+/** What a person adds is heard without a cable drawn by hand, wherever there is one place for it. */
+
+import { describe, expect, it } from 'vitest';
+import shipped from './fixtures/kinds.json';
+import { playsAtOnce } from '../playsAtOnce';
+import { docFromLines, type Kind } from '../protocol';
+
+const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+/** The patch a new project opens with. */
+const START = ['node keys keys.in', 'node voice audio.voice', 'node out audio.out', 'wire keys.notes -> voice.notes', 'wire voice.audio -> out.audio'];
+const add = (kind: string, patch: string[] = START, beside?: string, sets?: ReadonlyMap<string, number>) =>
+    playsAtOnce({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) }, new Set(), kind, sets, beside);
+
+describe('an effect', () => {
+    it('goes before the speaker, where it is heard in all that plays', () => {
+        expect(add('audio.reverb')).toEqual(['node reverb audio.reverb', 'wire voice.audio -> reverb.audio', 'wire reverb.audio -> out.audio']);
+        expect(add('audio.reverb', START, 'out')).toEqual(add('audio.reverb'));
+    });
+
+    it('goes behind the card that is chosen, before everything that hears it', () => {
+        const two = ['node a audio.sine', 'node b audio.sine', 'node mix audio.mix', 'node out audio.out', 'wire a.audio -> mix.a', 'wire b.audio -> mix.b', 'wire mix.audio -> out.audio'];
+        expect(add('audio.delay', two, 'b')).toEqual(['node delay audio.delay', 'wire b.audio -> delay.audio', 'wire delay.audio -> mix.b']);
+        expect(add('audio.delay', [...two, 'node also audio.gain', 'wire b.audio -> also.audio'], 'b')).toEqual(['node delay audio.delay', 'wire b.audio -> delay.audio', 'wire delay.audio -> mix.b', 'wire delay.audio -> also.audio']);
+    });
+
+    it('takes a sound nobody hears yet to a speaker that is free, and never away from one that is not', () => {
+        expect(add('audio.delay', ['node a audio.sine', 'node out audio.out'], 'a')).toContain('wire delay.audio -> out.audio');
+        expect(add('audio.delay', [...START, 'node a audio.sine'], 'a')).toEqual(['node delay audio.delay', 'wire a.audio -> delay.audio']);
+    });
+
+    it('stays loose where there is no sound, or no one place for it', () => {
+        expect(add('audio.reverb', ['node out audio.out'])).toBeNull();
+        expect(add('audio.reverb', [...START, 'node out2 audio.out'])).toBeNull();
+    });
+});
+
+describe('an instrument', () => {
+    it('hears the keyboard, its bend and its pedal, and goes to the speaker', () => {
+        expect(add('audio.voice', ['node keys keys.in', 'node out audio.out'], undefined, new Map([['family', 1]]))).toEqual([
+            'node voice audio.voice family=1', 'wire keys.notes -> voice.notes', 'wire keys.bend -> voice.bend', 'wire keys.sustain -> voice.pedal', 'wire voice.audio -> out.audio',
+        ]);
+    });
+
+    it('sounds beside what is there, in a mix it makes once', () => {
+        const second = add('audio.string')!;
+        expect(second.slice(-4)).toEqual(['node mix audio.mix', 'wire voice.audio -> mix.a', 'wire string.audio -> mix.b', 'wire mix.audio -> out.audio']);
+        const mixed = ['node keys keys.in', 'node voice audio.voice', 'node mix audio.mix', 'node out audio.out', 'wire voice.audio -> mix.a', 'wire mix.audio -> out.audio'];
+        expect(add('audio.string', mixed)!.at(-1)).toBe('wire string.audio -> mix.b');
+    });
+
+    it('takes the keyboard that plays when there are two, or the one that is chosen', () => {
+        const two = [...START, 'node pads midi.in'];
+        expect(add('audio.string', two)).toContain('wire keys.notes -> string.notes');
+        expect(add('audio.string', two, 'pads')).toContain('wire pads.notes -> string.notes');
+    });
+
+    it('stays loose when nothing plays it', () => expect(add('audio.string', ['node out audio.out'])).toBeNull());
+});
+
+it('leaves everything else loose, above all what would sound by itself', () => {
+    for (const kind of ['audio.sine', 'audio.mix', 'keys.in', 'audio.out', 'ctl.lfo', 'audio.sample']) expect(add(kind), kind).toBeNull();
+});

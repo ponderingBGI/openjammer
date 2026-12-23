@@ -31,7 +31,7 @@ import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, portWords, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
-import { backstage, stripsAfter, throughCables } from './backstage';
+import { backstage, isSoundTrack, stripsAfter, throughCables, TRACK_KIND } from './backstage';
 import { jointsOf, tidyLines, wireLines } from './joins';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
 
@@ -88,6 +88,8 @@ export interface CoreModel {
     kinds: ReadonlyMap<string, Kind>;
     patch: CoreDoc;
     layout: CoreDoc;
+    /** The song beside the patch, for what its tracks are called. */
+    song?: CoreDoc;
 }
 
 /** What this screen holds that the files do not. */
@@ -178,6 +180,11 @@ function portsOf(model: CoreModel, id: string): PortDefinition[] {
     const kind = node ? model.kinds.get(node.kind) : undefined;
     if (kind) {
         const inputs = new Set(kind.in.map((port) => port.name));
+        // The timeline keeps a track's time, and its header arms it and sets its mix.
+        if (kind.id === TRACK_KIND && isSoundTrack(model.patch, id)) {
+            return kind.out.filter(({ name }) => name === 'audio' || (name === 'start' || name === 'stop' || name === 'recording') && readsOutput(model, `${id}.${name}`))
+                .map((port): PortDefinition => ({ id: port.name, name: outputTitle(port.name), type: connectionTypeOf(port), direction: 'output' }));
+        }
         const outputs = kind.out
             // The Picture card shows a job's busy and progress as its wash and pill: their sockets only once read.
             .filter((port) => !JOB_OUTPUTS.has(port.name) || !generatorOf(kind) || readsOutput(model, `${id}.${port.name}`));
@@ -263,7 +270,7 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
 /** Names for kinds whose last word alone says too little (`in`, `out`). */
 const KIND_NAMES: Readonly<Record<string, string>> = {
     'audio.in': 'Sound in',
-    'audio.out': 'Sound out',
+    'audio.out': 'Speaker',
     'keys.in': 'Keys',
     'audio.poly': 'Synth',
     'colour.hsv': 'HSV',
@@ -308,6 +315,13 @@ export function chosenName(kinds: ReadonlyMap<string, Kind>, kind: Kind | undefi
     if (made.has(words.toLowerCase())) return undefined;
     const said = words.replace(/-/g, ' ');
     return `${said.charAt(0).toUpperCase()}${said.slice(1)}${number ? ` ${number}` : ''}`;
+}
+
+/** What the song calls the track `id`. */
+function trackName(song: CoreDoc | undefined, id: string): string | undefined {
+    const track = song?.nodes.get(id);
+    const name = track?.kind === 'track' ? parseConst(track.sets.get('name') ?? '') : undefined;
+    return name?.type === 'text' ? name.value : undefined;
 }
 
 /** The name a person gave a node: the text of its place. */
@@ -435,6 +449,9 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 /** The cards that are taller than the others until they are opened. */
 const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'note.steps': 545, 'ctl.transport': 552 };
 
+/** The card of a track of sound: its wave, and one socket. */
+export const SOUND_TRACK_CARD = { width: 260, height: 86 } as const;
+
 /** About how big a card is until it is opened ({@link nodeSize} is what it takes then). */
 export function restingSize(model: CoreModel, kindId: string, id?: string): { width: number; height: number } {
     const { width, height } = nodeSize(model, kindId, id);
@@ -468,6 +485,7 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
         const dims = getNodeDefinition(face.type).dimensions;
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
+    if (kindId === TRACK_KIND && id && isSoundTrack(model.patch, id)) return { ...SOUND_TRACK_CARD };
     const wired = id ? Object.keys((driven ?? drivenByNode(model)).get(id) ?? {}) : [];
     if (generatorOf(kind)) return pictureCardSize(kind!, wired);
     if (kindId === 'picture.file') return { ...PHOTO_CARD };
@@ -498,12 +516,11 @@ export function hasPlace(model: CoreModel, id: string): boolean {
 /**
  * A place for every node the layout has none for: in columns along the wires
  * the first time, and under everything for a node that comes later, so nothing
- * on the paper moves by itself (`settle` in `canvas.js`). A node that gets a
- * place keeps this one too: the undo of its first move puts it back there.
- * Mutates `auto`.
+ * on the paper moves by itself (`settle` in `canvas.js`). Mutates `auto`, and
+ * forgets nothing in it: a node whose deletion or first move is undone is back
+ * where it was seen.
  */
 export function settle(model: CoreModel, auto: Map<string, Position>, hidden: ReadonlySet<string> = new Set()): void {
-    for (const id of [...auto.keys()]) if (!model.patch.nodes.has(id) || hidden.has(id)) auto.delete(id);
     const ids = [...model.patch.nodes.keys()].filter((id) => !hidden.has(id));
     const loose = ids.filter((id) => !hasPlace(model, id) && !auto.has(id));
     if (!loose.length) return;
@@ -598,8 +615,10 @@ function projectNode(
         specialNodes: [],
     };
     if (pluginId) projected.pluginId = pluginId;
-    const name = givenName(model.layout, id) ?? chosenName(model.kinds, kind, id);
+    const given = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id);
+    const name = given || chosenName(model.kinds, kind, id);
     if (name) projected.name = name;
+    if (given) projected.named = true;
     return projected;
 }
 

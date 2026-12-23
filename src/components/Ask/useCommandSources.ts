@@ -19,7 +19,9 @@ import { registerAll } from "../../store/commandRegistry";
 import type { Action, Command } from "../../store/commandRegistry";
 import { useTrackLaneViewStore } from "../../store/trackLaneViewStore";
 import { quantizeChosenNotes, toggleDrumRows, toggleStepEntry } from "../PianoRoll/actions";
-import { requestNewProject } from "../Shell/newProjectDialog";
+import { askDesktopProjectOrSay, requestNewProject } from "../Shell/newProjectDialog";
+import { useExamples, useOtherProjects, type OtherProject } from "../Shell/otherProjects";
+import { inDesktopCore } from "../../core/coreSwitch";
 import { loadAskWork } from "../../ai/ask/loadWork";
 import { openAsk } from "./openAsk";
 
@@ -87,12 +89,21 @@ function buildAppCommands(): Array<Command | Action> {
     },
     {
       id: "arrangement.export-song",
-      title: "Export song…",
+      title: "Export song",
       group: "Arrangement",
-      keywords: ["bounce", "render", "master", "wav", "flac", "export"],
+      keywords: ["bounce", "render", "master", "wav", "flac", "export", "save", "download"],
       targets: ["global"],
       surfaces: ["palette"],
       run: () => window.dispatchEvent(new CustomEvent("openjammer:export-song")),
+    },
+    {
+      id: "arrangement.export-as",
+      title: "Export song as…",
+      group: "Arrangement",
+      keywords: ["bounce", "render", "flac", "bit depth", "sample rate", "tail", "format"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      run: () => window.dispatchEvent(new CustomEvent("openjammer:export-as")),
     },
     {
       id: "canvas.tidy",
@@ -195,6 +206,18 @@ function buildAppCommands(): Array<Command | Action> {
   ];
 }
 
+/** Going to another project, by its name. Every edit is kept by itself, so there is nothing to save. */
+export function projectCommands(others: OtherProject[], examples: OtherProject[]): Action[] {
+  const command = (id: string, title: string, keywords: string[], run: () => void): Action => ({ id: `app.project.${id}`, title, group: "Projects", keywords, targets: ["global"], surfaces: ["palette"], run });
+  return [
+    ...others.map(({ id, name, open }) => command(`open.${id}`, `Open ${name}`, ["open", "recent", "project", "song", "load"], open)),
+    ...examples.map(({ id, name, open }) => command(`example.${id}`, `New from ${name}`, ["example", "demo", "template", "start", "new", "project"], open)),
+    ...(inDesktopCore() ? [
+      command("folder", "Open Project Folder…", ["open", "project", "song", "load"], () => askDesktopProjectOrSay("open")),
+    ] : []),
+  ];
+}
+
 /**
  * Register the derived command sources for as long as the command bar is
  * mounted. The registry is keyed by id, so this is safe across re-mounts.
@@ -205,4 +228,7 @@ export function useCommandSources(): void {
       ...buildAppCommands(),
     ]);
   }, []);
+  const others = useOtherProjects();
+  const examples = useExamples();
+  useEffect(() => registerAll(projectCommands(others, examples)), [others, examples]);
 }

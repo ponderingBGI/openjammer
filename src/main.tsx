@@ -6,7 +6,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
 import { AppErrorBoundary } from './components/AppErrorBoundary'
-import { applyTheme, getSavedThemeId, getThemeById } from '@openjammer/oj-tokens'
+import { applyTheme, followComputerTheme, getSavedThemeId, getThemeById } from '@openjammer/oj-tokens'
 import { installConsoleCapture, installGlobalErrorHandlers } from './utils/log'
 import { installOutsideDrops } from './utils/outsideDrops'
 import { recoverFromStaleBundle } from './utils/staleBundleGuard'
@@ -27,12 +27,13 @@ installConsoleCapture()
 // early throw is still captured.
 installGlobalErrorHandlers()
 
-// Apply the saved/default theme before React's first paint. `index.html` has a
+// Apply the chosen theme, or the computer's, before React's first paint. `index.html` has a
 // static boot shell so the native webview never opens as a blank white rectangle;
 // this keeps the first React frame on the same paper/ink tokens instead of
 // flashing un-themed CSS custom properties.
 const initialTheme = getThemeById(getSavedThemeId())
 if (initialTheme) applyTheme(initialTheme)
+followComputerTheme()
 
 // `?chrome=0`: no top bar and no transport pill (a view inside another product); the surfaces start at the top.
 applyChrome(window.location.search)

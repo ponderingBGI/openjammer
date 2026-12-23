@@ -140,27 +140,32 @@ describe('the field overlay pane is one clipped window onto the field', () => {
             useEditingContextStore.getState().setSnapIndicatorTick(1920);
             useEditingContextStore.getState().setClipDragPreview({ clipId, sourceTrackId: trackId, hoveredTrackId: '', x: 40, y: 300, width: 180, height: 64, copy: false, tick: 960, originTick: 1920, locked: false });
         });
-        // A marquee needs a real drag, and between two lines of the grid it lights the one it lands on.
+        // A stretch of time is drawn by a real drag, and between two lines of the grid it lights the one it lands on.
         const lane = container.querySelector<HTMLElement>('.arrangement-lane')!;
         lane.getBoundingClientRect = () => ({ x: 200, y: 200, left: 200, top: 200, right: 1280, bottom: 272, width: 1080, height: 72, toJSON: () => ({}) });
         fireEvent.pointerDown(lane, { button: 0, pointerId: 91, clientX: 400, clientY: 230 });
         fireEvent.pointerMove(window, { pointerId: 91, clientX: 524, clientY: 260 });
 
+        const held = (selector: string) => {
+            const element = container.querySelector(selector);
+            expect(element, `${selector} must render`).not.toBeNull();
+            expect(pane.contains(element!), `${selector} must live inside the clipped pane`).toBe(true);
+            expect(scroll.contains(element!), `${selector} must not be back inside the scroller`).toBe(false);
+        };
         for (const selector of [
             '.arrangement-playhead',
             '.arrangement-snap-indicator',
             '.arrangement-loop-wash',
             '.arrangement-range-selection',
-            '.arrangement-marquee',
             '[data-drag-ghost]',
             '.arrangement-drag-readout',
-        ]) {
-            const element = container.querySelector(selector);
-            expect(element, `${selector} must render`).not.toBeNull();
-            expect(pane.contains(element!), `${selector} must live inside the clipped pane`).toBe(true);
-            expect(scroll.contains(element!), `${selector} must not be back inside the scroller`).toBe(false);
-        }
+        ]) held(selector);
         fireEvent.pointerUp(window, { pointerId: 91, clientX: 524, clientY: 260 });
+        // With Alt it is a frame around clips.
+        fireEvent.pointerDown(lane, { button: 0, pointerId: 92, clientX: 400, clientY: 230, altKey: true });
+        fireEvent.pointerMove(window, { pointerId: 92, clientX: 524, clientY: 260, altKey: true });
+        held('.arrangement-marquee');
+        fireEvent.pointerUp(window, { pointerId: 92, clientX: 524, clientY: 260, altKey: true });
     });
 
     it('counter-translates by the live scroll, so a scrolled playhead lands OUTSIDE the pane rather than on the headers', () => {
