@@ -50,6 +50,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'play [<bar>]   (or: stop)',
             'record <track> [<bars of count-in, up to 2>]   (records what they play on it, from here; needs the track, and nothing else)',
             'click on   (the metronome; or: click off)',
+            'chosen [copy <bar>|move <bar>] [+12|-5] [!+15|!90] [snap 1/4]   (what they have chosen on the timeline, when you are told of some: copied or moved to begin in that bar, so many semitones up or down, louder, softer or just as loud, and onto a grid of so many beats; or: chosen del. It keeps how they played it, so never write their notes anew for one of these. "An octave higher": chosen +12)',
             'Drums: kick, snare, rim, clap, hat, openhat, lowtom, midtom, hightom, crash, ride, shaker, bell. A beat with the drums that play it:',
             'node drums audio.drums',
             'wire drums.audio -> out.audio',

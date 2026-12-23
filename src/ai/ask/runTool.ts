@@ -19,7 +19,9 @@ import { canvasInSight, cardsOnScreen, pebbleCorner } from '../../utils/canvasIn
 import { stepBackFor } from '../../utils/stepBack';
 import { KINDS_LEGEND, planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from './patchText';
 import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
-import { printMusic, splitMusic, type MusicOp } from './music';
+import { chosenInSong, type ChosenInSong } from '../../song/chosen';
+import { heldOf } from './chosen';
+import { printChosen, printMusic, splitMusic, type MusicOp } from './music';
 import { editSong, readSong, whyNoMusic, writeMusic } from './song';
 import { isAskToolName } from './toolbox';
 import { writeNode } from './writeNode';
@@ -49,6 +51,8 @@ export interface ToolPlace {
     at?: Position;
     /** The name in the undo history. */
     label?: string;
+    /** What they had chosen on the timeline then; with none, what is chosen there now. */
+    inSong?: ChosenInSong;
 }
 
 /** The longest answer an agent is given: past it, the end is left out and said so. */
@@ -118,10 +122,14 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
     const patch = music.rest.trim() || !music.ops.length ? await editPatch(binding, music.rest, music.ops, place) : { ok: true, text: '' };
     if (!patch.ok || !music.ops.length) return patch;
     const ops = renameNodes(music.ops, patch.renamed);
-    const written = await writeMusic(binding, ops, place.label ?? 'Ask');
+    const chosen = place.inSong ?? chosenInSong();
+    const song = useArrangementStore.getState().arrangement;
+    // What played the clips before they were changed: one that is taken out has no track to ask afterwards.
+    const held = song && chosen && ops.some((op) => op.op === 'chosen') ? heldOf(song, chosen).map(({ track }) => track.ref) : [];
+    const written = await writeMusic(binding, ops, place.label ?? 'Ask', chosen);
     if (!written.ok) return { ...patch, ok: false, text: `${patch.changed ? 'The patch is changed, but the music: ' : ''}${written.summary}` };
     const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : []));
-    return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...played])], changed: true };
+    return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...held, ...played])], changed: true };
 }
 
 /** The music on the nodes by the names they got. */
@@ -134,7 +142,7 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
         planned = planEdit(model, claimed, lines, onCanvas(place.at));
         if ('refused' in planned) return null;
         const { renamed, after, lines: ops } = planned;
-        const why = music.length ? whyNoMusic(renameNodes(music, renamed), after, model.kinds) : null;
+        const why = music.length ? whyNoMusic(renameNodes(music, renamed), after, model.kinds, place.inSong ?? chosenInSong()) : null;
         if (why) planned = { refused: why };
         return why || !ops.length ? null : ops;
     }, place.label ?? 'Ask');
@@ -158,6 +166,20 @@ export function printAll(binding: CoreGraphBinding): string {
     const { arrangement, loopEnabled } = useArrangementStore.getState();
     const music = arrangement?.tracks.length ? printMusic(arrangement, loopEnabled, (id) => model.patch.nodes.get(id)?.kind) : '';
     return [printPatch(model), music].filter(Boolean).join('\n');
+}
+
+/** What they have chosen on the timeline, in words: what `chosen` lines work on. */
+export function printInSong(binding: CoreGraphBinding, chosen: ChosenInSong | undefined): string {
+    const { arrangement } = useArrangementStore.getState();
+    const model = binding.model();
+    return arrangement && chosen ? printChosen(arrangement, chosen, (id) => model.patch.nodes.get(id)?.kind) : '';
+}
+
+/** What is chosen now, for an agent that was not told with the ask. */
+function chosenNow(binding: CoreGraphBinding): string {
+    const nodes = [...useGraphStore.getState().selectedNodeIds].join(', ');
+    const notes = printInSong(binding, chosenInSong());
+    return [nodes && `# they have chosen: ${nodes}`, notes && `# they have chosen on the timeline, and \`chosen\` lines work on it:\n${notes.replace(/^/gm, '# ')}`].filter(Boolean).join('\n');
 }
 
 /** Says when nothing of what an edit added is heard, the mistake no engine refuses. */
@@ -184,7 +206,7 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
     const model = binding.model();
     switch (what) {
         case 'patch':
-            return { ok: true, text: printAll(binding) || 'The canvas is empty.' };
+            return { ok: true, text: [printAll(binding) || 'The canvas is empty.', chosenNow(binding)].filter(Boolean).join('\n') };
         case 'kinds': {
             const all = printKinds(model.kinds).split('\n');
             const words = of.toLowerCase().split(/\s+/).filter(Boolean);

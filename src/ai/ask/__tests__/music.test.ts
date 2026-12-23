@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { applyVerbs } from '../../../song/verbs';
 import type { Arrangement } from '../../../song/types';
-import { parseMusic, planMusic, printMusic, splitMusic, type Players } from '../music';
+import type { ChosenInSong } from '../../../song/chosen';
+import { parseMusic, planMusic, printChosen, printMusic, splitMusic, type Players } from '../music';
 
 const EMPTY: Arrangement = { name: 'Song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [] };
 const players: Players = { whyNot: (node) => (['drums', 'piano', 'bass'].includes(node) ? null : `there is no node ${node}`), taken: (id) => id === 'piano' };
@@ -130,5 +131,63 @@ describe('music lines', () => {
 
     it('take a drum by any of its names, and a key by its number', () => {
         expect(parseMusic('notes a 1 Kick 36 C2')).toMatchObject({ struck: [{ keys: [36] }, { keys: [36] }, { keys: [36] }] });
+    });
+});
+
+describe('chosen on the timeline', () => {
+    const { song } = write('track lead -> piano\nnotes lead 1 C4:0.5 E4 G4!80 C5:2.5\nnotes lead 2 D4:4\ntrack low -> bass\nnotes low 1 x2 A1:4');
+    const [lead, low] = song.tracks.map((track) => track.clips[0]!);
+    const source = song.sources![lead!.sourceId]!;
+    const riff = { noteIds: source.kind === 'midi' ? source.notes.filter(({ tick }) => tick < 3840).map(({ id }) => id!) : [] };
+    const change = (line: string, chosen: ChosenInSong, on = song) => {
+        const split = splitMusic(line, on);
+        if ('refused' in split) throw new Error(split.refused);
+        const made = planMusic(on, split.ops, { ...players, chosen }, (prefix) => `${prefix}-${++ids}`);
+        if ('refused' in made) throw new Error(made.refused);
+        return applyVerbs(on, made.verbs).next;
+    };
+    const tracks = (line: string, chosen: ChosenInSong) => print(change(line, chosen)).slice(1);
+
+    it('notes go up, get louder or go, and what was not chosen stays', () => {
+        expect(tracks('chosen +12 !+10', riff)).toEqual(['track lead -> piano', 'notes lead 1 C5:0.5!106 E5!106 G5!90 C6:2.5!106 D4:4', 'track low -> bass', 'notes low 1 x2 A1:4']);
+        expect(tracks('chosen del', riff)).toContain('notes lead 2 D4:4');
+    });
+
+    it('notes are copied and moved to another bar, at the place in the bar they had', () => {
+        expect(tracks('chosen copy 5 -12', riff)).toEqual(['track lead -> piano', 'notes lead 1 C4:0.5 E4 G4!80 C5:2.5 D4:4 -:8 C3:0.5 E3 G3!80 C4:2.5', 'track low -> bass', 'notes low 1 x2 A1:4']);
+        const late = { noteIds: riff.noteIds.slice(1, 2) };
+        expect(tracks('chosen move 4', late)).toContain('notes lead 1 C4:0.5 - G4!80 C5:2.5 D4:4 -:4.5 E4:0.5');
+        expect(tracks('chosen move 4.3', late)).toContain('notes lead 1 C4:0.5 - G4!80 C5:2.5 D4:4 -:6 E4:0.5');
+    });
+
+    it('a clip that is copied has notes of its own, so a second verse can change and the first does not', () => {
+        const verse = change('chosen copy 3\nnotes lead 4 F4:4', { clipIds: [lead!.id!, low!.id!] });
+        expect(print(verse).slice(1)).toEqual(['track lead -> piano', 'notes lead 1 C4:0.5 E4 G4!80 C5:2.5 D4:4 C4:0.5 E4 G4!80 C5:2.5 D4+F4:4', 'track low -> bass', 'notes low 1 x4 A1:4']);
+        expect(new Set(verse.tracks[0]!.clips.map(({ sourceId }) => sourceId)).size).toBe(2);
+    });
+
+    it('a clip that shares its notes with another is changed alone', () => {
+        const twice = applyVerbs(song, [{ kind: 'addClip', trackId: 'low', clip: { ...low!, id: 'ghost', startTick: 7680 } }]).next;
+        expect(print(change('chosen +12', { clipIds: ['ghost'] }, twice))).toEqual(expect.arrayContaining(['notes low 1 x2 A1:4', 'notes low 3 x2 A2:4']));
+    });
+
+    it('a stretch of time is what lies in it', () => {
+        const range = { fromTick: 3840, toTick: 7680, trackIds: ['lead', 'low'] };
+        expect(tracks('chosen +2', { range })).toEqual(['track lead -> piano', 'notes lead 1 C4:0.5 E4 G4!80 C5:2.5 E4:4', 'track low -> bass', 'notes low 1 A1:4 B1']);
+    });
+
+    it('loose notes go onto the grid', () => {
+        const loose = write('track lead -> piano\nnotes lead 1.1.04 C4:0.5 -:0.49 E4').song;
+        const all = { clipIds: [loose.tracks[0]!.clips[0]!.id!] };
+        expect(notesOf(change('chosen snap 1/2', all, loose)).map(([tick]) => tick)).toEqual([0, 960]);
+    });
+
+    it('is told in words, and refused when there is nothing to do it to', () => {
+        expect(printChosen(song, { clipIds: [lead!.id!] }, kindOf)).toBe('lead, bars 1 to 2: the clip Lead');
+        expect(printChosen(song, riff, kindOf)).toBe('notes lead 1 C4:0.5 E4 G4!80 C5:2.5');
+        expect(() => change('chosen +12', { noteIds: ['gone'] })).toThrow('not there any more');
+        expect(() => change('chosen +70', riff)).toThrow('past the last key');
+        expect(plan('chosen +12', song)).toEqual({ refused: expect.stringContaining('nothing is chosen') });
+        for (const line of ['chosen', 'chosen del +12', 'chosen copy', 'chosen up', 'chosen snap 0', 'chosen !0']) expect(typeof parseMusic(line), line).toBe('string');
     });
 });

@@ -10,6 +10,7 @@ import { whyNoTrack } from '../../core/coreSong';
 import { songEditsSent } from '../../core/coreSongQueue';
 import { firstTransport } from '../../core/coreTransport';
 import type { CoreDoc, Kind } from '../../core/protocol';
+import type { ChosenInSong } from '../../song/chosen';
 import type { Arrangement } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
@@ -146,21 +147,21 @@ export function editSong(binding: CoreGraphBinding, args: { verbs?: Verb[]; ops?
 }
 
 /** Why the music of an edit cannot be written on the patch `after` it, or null. */
-export function whyNoMusic(ops: readonly MusicOp[], after: CoreDoc, kinds: ReadonlyMap<string, Kind>): string | null {
+export function whyNoMusic(ops: readonly MusicOp[], after: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: ChosenInSong): string | null {
     let n = 0;
-    const plan = planMusic(useArrangementStore.getState().arrangement ?? EMPTY_SONG, ops, playersOf(after, kinds), (prefix) => `${prefix}-planned-${++n}`);
+    const plan = planMusic(useArrangementStore.getState().arrangement ?? EMPTY_SONG, ops, playersOf(after, kinds, chosen), (prefix) => `${prefix}-planned-${++n}`);
     return 'refused' in plan ? plan.refused : null;
 }
 
-const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): Players => ({ whyNot: (node) => whyNoTrack(patch, node, kinds), taken: (id) => patch.nodes.has(id) });
+const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: ChosenInSong): Players => ({ chosen, whyNot: (node) => whyNoTrack(patch, node, kinds), taken: (id) => patch.nodes.has(id) });
 
 /** Change the song by the lines of `music.ts`: all of them, or none. Done when the engine has it. */
-export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string): Promise<Found> {
+export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string, chosen?: ChosenInSong): Promise<Found> {
     const { patch, kinds } = binding.model();
     const store = useArrangementStore.getState();
     let plan: ReturnType<typeof planMusic> = { refused: '' };
     const written = inSong(binding, label, () => {
-        plan = planMusic(useArrangementStore.getState().arrangement!, ops, playersOf(patch, kinds), store.mintId);
+        plan = planMusic(useArrangementStore.getState().arrangement!, ops, playersOf(patch, kinds, chosen), store.mintId);
         if ('refused' in plan) return { ok: false, summary: plan.refused };
         const queued = plan.verbs.length > 0 && store.apply(plan.verbs).status === 'queued';
         if (plan.loop !== undefined) store.setLoopEnabled(plan.loop);

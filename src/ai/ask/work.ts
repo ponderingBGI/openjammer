@@ -6,6 +6,6 @@
 
 export { runAsk } from './loop';
 export { printKinds } from './patchText';
-export { printAll, runAskTool } from './runTool';
+export { printAll, printInSong, runAskTool } from './runTool';
 export { TalkError } from './talk';
 export { ASK_TOOLS } from './toolbox';

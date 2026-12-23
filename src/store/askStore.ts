@@ -89,6 +89,7 @@ export const useAskStore = create<AskState>()((set, get) => {
                 tools: work.ASK_TOOLS.filter((tool) => !tool.desktop || isTauri()),
                 kinds: work.printKinds(kinds),
                 patch: work.printAll(binding),
+                inSong: work.printInSong(binding, ask.inSong),
                 ask,
                 before: earlier.slice(-TOLD_BEFORE),
                 run: work.runAskTool,
@@ -125,7 +126,7 @@ export const useAskStore = create<AskState>()((set, get) => {
         }
     }
 
-    const wordsOf = ({ words, spoken, at, pointing, chosen }: AskWords): AskWords => ({ words, spoken, at, pointing, chosen });
+    const wordsOf = ({ words, spoken, at, pointing, chosen, inSong }: AskWords): AskWords => ({ words, spoken, at, pointing, chosen, inSong });
 
     async function whoPays(): Promise<Account | null> {
         const { account } = useAccount.getState();
