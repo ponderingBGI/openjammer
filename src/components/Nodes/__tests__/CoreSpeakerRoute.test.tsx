@@ -13,7 +13,6 @@ const where = vi.hoisted(() => ({ page: false }));
 
 vi.mock('../../../core/coreSwitch', async (actual) => ({
     ...(await actual<typeof import('../../../core/coreSwitch')>()),
-    isCoreMode: () => true,
     inWebCore: () => where.page,
 }));
 
