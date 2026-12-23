@@ -1093,7 +1093,7 @@ node l0      location type="loop" at=0 end=15360 name="Loop"
 
 ## In the browser
 
-`oj-web` is the core as one WebAssembly module of about 720 KB (260 KB compressed) with no imports: a page loads it, holds a patch in it and runs it without any server.
+`oj-web` is the core as one WebAssembly module of about 1.3 MB (480 KB compressed) with no imports: a page loads it, holds a patch in it and runs it without any server.
 
 ```bash
 cargo build --release -p oj-web --target wasm32-unknown-unknown   # target/wasm32-unknown-unknown/release/oj_web.wasm
@@ -1129,6 +1129,9 @@ say("layout tidy");                  // a place for every node
 | `merge`, with stamped ops after the first line (each may start with `stamped ` or `layout stamped `) | `op <op>` for each change, and `problem <reason>` lines if the patch does not compile now |
 | `log` | every stamped op as a `stamped <line>` |
 | `layout` before `load`, an op, `patch`, `check`, `merge`, `log` or `tidy` | the same for the layout, which lists as `at <op>` lines |
+| `group`, `ungroup`, `inside <kind>` and a change inside, as `oj serve` takes them | what `oj serve` answers; also, since no one else tells or writes it, what it would tell every client (`op`, `layout`, `inside`, `kinds changed`, `problem`), and what to keep (`stamped`, `layout stamped`, `own`) |
+| `own` | the kinds of the project (its groups), as `own <kind>` and `own <kind> <change>` lines that make them from nothing |
+| `own load`, with those lines after the first line (without `own `) | the kinds they name are these, the others stay; `own` lines for those that changed, and a `problem` for a line that cannot be taken |
 
 - **Two pages merge live.** Each says `peer <name>` and sends the other the `stamped` lines it is answered with, over any connection; the other says `merge` with them. Both then hold the same patch, by the rules of [merging](#merging-two-copies). A page that kept a log says `peer`, then `merge` with the log, and does not `load`.
 - A merge may leave a patch that does not compile. It is still taken, the answer says the problems, and such a patch takes any op that applies until it compiles again.
@@ -1321,6 +1324,7 @@ oj prebuilt check prebuilt    # which shipped kinds the folder lacks or holds st
 | `kinds/` | the shipped kinds |
 | `examples/` | patches that the tests render |
 | `oj-transport/` | the transport, `ctl.transport`: tempo maps and the playhead, run by `oj` and by `oj-web`. Its manifest is `oj-transport/kind.oj` |
+| `oj-group/` | groups: nodes made a kind made of a patch, taken apart, and changed inside, used by `oj` and by `oj-web` |
 | `oj-notes/` | notes played live, `keys.in` and `midi.in`: notes and controllers due on their frames and a `midi.in`'s map, run by `oj` and by `oj-web` |
 | `oj-wire/` | the shared memory between the engine and a plugin host, and the only unsafe code of the plugin path |
 | `oj-plughost/` | `oj-plughost`, the process plugins run in: it scans one plugin file, or hosts plugins for an engine, through `oj-hosting` |

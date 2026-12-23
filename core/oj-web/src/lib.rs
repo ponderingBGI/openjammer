@@ -25,6 +25,11 @@
 //! | `layout` and then any of the above but `kind` and `peer` | the same for the layout, which lists as `at <op>` lines |
 //! | `layout tidy` | a place for every node that has none, as `layout <op>` lines |
 //! | `inside <kind>` with a patch as its body | the kind made of a patch holds this patch |
+//! | `inside <kind>`, `inside <kind> layout` | the patch a kind is made of as `is <op>` lines, or its layout inside as `at <op>` lines |
+//! | `inside <kind> <change>` | a kind of the project changed, as on `oj serve`: an op of its patch, `layout <op>`, a port line or `remove in\|out <name>` |
+//! | `group <kind> <node> <member> ...`, `ungroup <node>` | nodes made into a kind of the project, or such a node taken apart, as one edit and as on `oj serve` |
+//! | `own` | the kinds of the project, the groups made here, as `own <kind>` and `own <kind> <change>` lines |
+//! | `own load` with such lines as its body, without `own` | the kinds they name are these; the others stay. What changed is said as `own` lines |
 //! | `module <kind> <memory bytes> <state bytes>` | `module <number>` for a kind's module the page instantiated |
 //! | `run <sample rate>` | the patch runs from now on, see [`Stage`] |
 //! | `kinds` | a `kind <json>` line for every kind known, as `oj serve` says them |
@@ -50,6 +55,12 @@
 //! | `render <seconds>\|song [tail=] [rate=] [bits=] [format=]` | in a session that has not run: `rendering <settings>`, the patch and song rendered from the start as `oj render` does |
 //! | `render next` | after each block: `frames <n> made=<n> total=<n>` for the next block, its bytes so far at [`oj_bytes`]; at the end `rendered ...` with the head and the last bytes of the file at [`oj_bytes`] |
 //!
+//! `group`, `ungroup` and `inside` answer with the lines for whoever asked
+//! (`undo <request>`), those to tell everyone (`op <op>`, `layout <op>`,
+//! `inside <kind> <change>`, `kinds changed <kind>`, `problem <reason>`) and
+//! those to keep (`stamped`, `layout stamped` and `own` lines). The `own`
+//! lines kept in order and given back to `own load` are the project's kinds.
+//!
 //! An op that would break a patch that compiles is refused. A patch that a
 //! merge left broken takes any op that applies, so that it can be mended.
 //!
@@ -72,6 +83,7 @@ use oj_core::{
 };
 use std::cell::RefCell;
 
+mod own;
 mod render;
 mod run;
 pub use run::{Stage, Todo, BLOCK, MAIN_RATE};
@@ -87,6 +99,9 @@ struct Side {
 #[derive(Default)]
 pub struct Session {
     kinds: Kinds,
+    /// The kinds of the project: the groups made here. Each is in `kinds`
+    /// too, as every kind is.
+    own: own::OwnKinds,
     main: Side,
     layout: Side,
     clock: Option<Clock>,
@@ -135,8 +150,18 @@ impl Session {
     /// which stamps are made of.
     pub fn say(&mut self, request: &str, now: u64) -> String {
         self.bytes.clear();
-        let (head, body) = request.split_once('\n').unwrap_or((request, ""));
-        let (mut lines, last) = match self.answer(head.trim(), body, now) {
+        // `inside <kind>` with a body, an empty one too, gives the patch;
+        // with none it asks for it.
+        let (head, given) = match request.split_once('\n') {
+            Some((head, body)) => (head.trim(), Some(body)),
+            None => (request.trim(), None),
+        };
+        let answer = match (head.split_whitespace().next(), given) {
+            (Some("group" | "ungroup" | "own"), _) => self.own_request(head, given, now),
+            (Some("inside"), None) => self.own_request(head, None, now),
+            _ => self.answer(head, given.unwrap_or_default(), now),
+        };
+        let (mut lines, last) = match answer {
             Ok(lines) => (lines, "ok"),
             Err(reasons) => {
                 let why = reasons.iter().flat_map(|r| r.lines());
@@ -368,7 +393,10 @@ impl Session {
             ["note", rest @ ..] if !layout => {
                 let (node, play, when, row) = oj_notes::parse_row(rest).map_err(|why| vec![why])?;
                 // Only a node that takes notes, of the patch as it is now.
-                let kind = self.main.patch.node(&node).map(|n| n.kind.as_str());
+                // One inside a group is `g/keys`, as the engine runs it.
+                let kind = oj_group::written(&self.main.patch, &self.kinds, &node)
+                    .and_then(|(_, patch, local)| patch.node(local))
+                    .map(|n| n.kind.as_str());
                 match kind {
                     Some("keys.in" | "midi.in") => {}
                     // A track sounds the note on its instrument: a person
@@ -582,7 +610,7 @@ impl Session {
                 self.op(layout, rest, now)
             }
             _ => Err(vec![format!(
-                "unknown request '{head}' (an op, kind, load, patch, check, peer, merge, log, song, record, transport, or layout with one of these)"
+                "unknown request '{head}' (an op, group, ungroup, inside, own, kind, load, patch, check, peer, merge, log, song, record, transport, or layout with one of these)"
             )]),
         }
     }
