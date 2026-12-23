@@ -166,6 +166,10 @@ pub struct KindSpec {
     /// format of a type into another, and the compiler may put it on a wire
     /// whose two ends share no format.
     pub converts: Option<(String, String, String)>,
+    /// `true` when a node of this kind works beside the engine, as a plugin
+    /// in a process of its own does: others run meanwhile. No manifest says
+    /// it, the host does.
+    pub beside: bool,
     /// How many frames late the kind's sound comes out, from a `latency
     /// <frames>` line: a look-ahead limiter or a linear-phase filter says so.
     /// The engine delays the paths beside it to match. A kind whose latency
@@ -596,6 +600,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
     }
     match (id, errors.is_empty()) {
         (Some(id), true) => Ok(KindSpec {
+            beside: false,
             id,
             ins,
             outs,

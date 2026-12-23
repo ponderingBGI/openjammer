@@ -255,10 +255,11 @@ pub fn kept_dir(patch: &Path) -> PathBuf {
 pub fn read_kind(dir: &Path) -> Result<(oj_core::KindSpec, String, Plugin), String> {
     let manifest =
         std::fs::read_to_string(dir.join("kind.oj")).map_err(|e| format!("kind.oj: {e}"))?;
-    let spec = oj_core::parse_kind(&manifest).map_err(|errors| {
+    let mut spec = oj_core::parse_kind(&manifest).map_err(|errors| {
         let lines: Vec<String> = errors.iter().map(|e| format!("kind.oj: {e}")).collect();
         lines.join("; ")
     })?;
+    spec.beside = true;
     let text = std::fs::read_to_string(dir.join(PLUGIN_FILE))
         .map_err(|e| format!("{PLUGIN_FILE}: {e}"))?;
     let mut plugin = Plugin::parse(&text)?;
@@ -2001,6 +2002,17 @@ struct Node {
     changes: Vec<(u32, f32, f32)>,
 }
 
+/// What came of handing a plugin node its block.
+enum Post {
+    /// Its plugin works on it.
+    Works,
+    /// The node has no plugin that could.
+    Quiet,
+    /// The plugin is there and cannot take this block: the keys let go of in
+    /// it are kept for the next ([`Hosts::sit_out`]).
+    SatOut,
+}
+
 /// The plugin nodes of a running patch and the processes that host them.
 pub struct Hosts {
     /// Live: a block is waited for until a deadline, and let go when late.
@@ -3003,35 +3015,57 @@ impl Hosts {
 
     /// Run one block of a plugin node.
     pub fn run(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) {
+        if self.post(node, step, io) {
+            self.collect(node, step, io);
+        }
+    }
+
+    /// Hand a plugin node its block. `true` when its plugin works on it now,
+    /// for [`Hosts::collect`] to fetch; else the node is quiet this block.
+    pub fn post(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) -> bool {
+        match self.posted(node, step, io) {
+            Post::Works => true,
+            Post::Quiet => {
+                silence(step, io);
+                false
+            }
+            Post::SatOut => {
+                self.sit_out(node, step, io);
+                false
+            }
+        }
+    }
+
+    fn posted(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) -> Post {
         let Some(n) = self.nodes.get(node) else {
-            return silence(step, io);
+            return Post::Quiet;
         };
         let instance = n.instance;
         let opened = match n.status {
             Status::Running => Ok(()),
             Status::Fresh if self.live => match self.open_later(node, io.sample_rate) {
-                Ok(()) => return silence(step, io),
+                Ok(()) => return Post::Quiet,
                 Err(why) => Err(why),
             },
             Status::Fresh => self.open(node, io.sample_rate),
             Status::Opening => match self.answered(node, Asked::Open(instance)) {
                 Some(answer) => self.opened(node, answer),
-                None => return silence(step, io),
+                None => return Post::Quiet,
             },
-            Status::Stopped(_) | Status::Missing | Status::Held => return silence(step, io),
+            Status::Stopped(_) | Status::Missing | Status::Held => return Post::Quiet,
         };
         if let Err(why) = opened {
             self.fail_open(node, why);
-            return silence(step, io);
+            return Post::Quiet;
         }
         // A state it was given while the patch played on.
         if self.nodes[node].status == Status::Running && self.nodes[node].since.is_some() {
             let Some(answer) = self.answered(node, Asked::Given(instance)) else {
-                return self.sit_out(node, step, io);
+                return Post::SatOut;
             };
             if let Err(why) = self.gave(node, answer) {
                 if !self.not_given(node, &why) {
-                    return silence(step, io);
+                    return Post::Quiet;
                 }
             }
         }
@@ -3060,19 +3094,17 @@ impl Hosts {
             if let Some(gave) = gave {
                 if let Err(why) = gave {
                     if !self.not_given(node, &why) {
-                        return silence(step, io);
+                        return Post::Quiet;
                     }
                 }
                 if self.nodes[node].since.is_some() {
-                    return self.sit_out(node, step, io);
+                    return Post::SatOut;
                 }
             }
         }
-        let live = self.live;
-        let (deadline, until) = (self.deadline, self.until);
         let n = self.nodes.get_mut(node).expect("known");
         let Some(region) = &n.region else {
-            return silence(step, io);
+            return Post::Quiet;
         };
         let frames = io.frames.min(self.max_block);
         if n.waiting {
@@ -3080,12 +3112,11 @@ impl Hosts {
                 n.waiting = false;
             } else {
                 n.late += 1;
-                self.sit_out(node, step, io);
                 if let Err(why) = self.alive(node) {
                     let file = self.nodes[node].plugin.file.clone().expect("running");
                     self.stop_file(&file, &why);
                 }
-                return;
+                return Post::SatOut;
             }
         }
         // Parameters that changed take their value on the first frame, or,
@@ -3238,9 +3269,25 @@ impl Hosts {
         let seq = n.seq;
         n.posted = Instant::now();
         region.post(seq);
-        let done = match live {
+        Post::Works
+    }
+
+    /// Fetch what the plugin of a node made of the block it was handed. One
+    /// that is not done in time is let go for this block.
+    pub fn collect(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>) {
+        let (deadline, until) = (self.deadline, self.until);
+        // Its host may have been ended for another node's block meanwhile.
+        let running = |n: &&Node| n.status == Status::Running;
+        let Some(n) = self.nodes.get(node).filter(running) else {
+            return silence(step, io);
+        };
+        let Some(region) = &n.region else {
+            return silence(step, io);
+        };
+        let (seq, frames) = (n.seq, io.frames.min(self.max_block));
+        let done = match self.live {
             true => {
-                let patient = Instant::now() + deadline;
+                let patient = n.posted + deadline;
                 region.wait_done(seq, until.map_or(patient, |until| until.min(patient)))
             }
             false => loop {

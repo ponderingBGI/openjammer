@@ -1776,6 +1776,30 @@ fn a_late_plugin_is_let_go_for_its_block_and_counted() {
     served.stop();
 }
 
+#[test]
+fn plugins_that_do_not_wait_for_each_other_work_at_the_same_time() {
+    let s = Scratch::new("beside");
+    s.scan();
+    // Each takes 20 ms for a block of 64 frames, 38 blocks in all.
+    let took = |count: usize| {
+        let mut patch = "node osc audio.sine freq=440\n".to_string();
+        for n in 0..count {
+            patch += &format!(
+                "node w{n} clap.org.openjammer.test.slow delay=20\nnode out{n} audio.out\n\
+                 wire osc.audio -> w{n}.audio\nwire w{n}.audio -> out{n}.audio\n"
+            );
+        }
+        let patch = s.write(&format!("beside{count}.oj"), &patch);
+        let wav = s.path("beside.wav");
+        let began = Instant::now();
+        let (ok, said) = s.oj(&["render", &patch, "--seconds", "0.05", "--out", &wav]);
+        assert!(ok, "{said}");
+        began.elapsed().as_secs_f64()
+    };
+    let (one, four) = (took(1), took(4));
+    assert!(four < one * 2.5, "one {one:.2} s, four {four:.2} s");
+}
+
 const DELAY: &str = "clap.org.openjammer.test.delay";
 
 /// A sine of 240 Hz through the delay plugin, which plays it 100 frames (half
