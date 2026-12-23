@@ -21,6 +21,14 @@ describe('the sockets of a card at rest', () => {
         expect([...restSockets('out', KEYS.slice(0, 1), new Map()).shown]).toEqual(['bend']);
     });
 
+    it('keep the way in for notes when only a dial has a cable left', () => {
+        expect([...restSockets('in', KEYS, ends({ bend: ['keys'] })).shown].sort()).toEqual(['bend', 'notes']);
+        expect([...restSockets('out', KEYS, ends({ bend: ['synth'] })).shown].sort()).toEqual(['bend', 'notes']);
+        // Sound goes in at another place already.
+        const track = [{ id: 'notes', value: false }, { id: 'sound', value: false }];
+        expect([...restSockets('in', track, ends({ sound: ['mic'] })).shown]).toEqual(['sound']);
+    });
+
     it('are the picture of a card that takes one, which no dial sets', () => {
         const ports = [{ id: 'name', value: true }, { id: 'picture', value: true, picture: true }];
         expect([...restSockets('in', ports, new Map()).shown]).toEqual(['picture']);

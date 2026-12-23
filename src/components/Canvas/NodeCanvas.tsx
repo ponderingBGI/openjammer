@@ -32,6 +32,8 @@ import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import type { CableFeed } from './cableSignal';
 import { comeClose, stepBack } from './cardRoom';
 import { leanWhileCarried, tilt, useLean } from './leanIn';
+import { feelPresses } from './pressed';
+import { stepAside } from './stepAside';
 import { PresenceOverlay } from '../Collab/PresenceOverlay';
 import { registerBindingSet } from '../../keymap/registry';
 import { runHistory } from '../../keymap/history';
@@ -971,6 +973,13 @@ export function NodeCanvas() {
         contentRectForPorts.current = null;
     }, [allNodes]);
 
+    const measureSockets = useCallback(() => {
+        portPositionCache.current.clear();
+        portElementIndex.current = null;
+        contentRectForPorts.current = null;
+        setPortLayoutVersion((version) => version + 1);
+    }, []);
+
     // Connections render before nodes, so the first render pass of a mount or a
     // node add can only use fallback math. This runs AFTER the DOM is committed
     // but BEFORE the browser paints, so the re-render it schedules is flushed
@@ -978,24 +987,16 @@ export function NodeCanvas() {
     // off the real sockets. As a rAF this was one frame late — visible as cables
     // snapping from the card corner into the well on every add. (Design for
     // instant: the player watches the change land, never a correction.)
-    useLayoutEffect(() => {
-        portPositionCache.current.clear();
-        portElementIndex.current = null;
-        contentRectForPorts.current = null;
-        setPortLayoutVersion(version => version + 1);
-    }, [nodes, connections.size]);
+    useLayoutEffect(() => measureSockets(), [nodes, connections.size, measureSockets]);
+
+    useEffect(() => feelPresses(), []);
+    useEffect(() => stepAside(measureSockets), [measureSockets]);
 
     // Cable anchors can move without a graph mutation when a node's content or
     // loaded font changes its measured box. Observe the rendered node roots and
     // republish the cached layout after either event.
     useEffect(() => {
-        const invalidate = () => {
-            portPositionCache.current.clear();
-            portElementIndex.current = null;
-            contentRectForPorts.current = null;
-            setPortLayoutVersion((version) => version + 1);
-        };
-        const observer = new ResizeObserver(invalidate);
+        const observer = new ResizeObserver(measureSockets);
         canvasRef.current?.querySelectorAll('[data-canvas-node-root]').forEach((element) => {
             // Schematic nodes use a display:contents marker; observe their actual,
             // resizable visual root. NodeFrame roots are observed directly.
@@ -1003,13 +1004,13 @@ export function NodeCanvas() {
         });
         let cancelled = false;
         void document.fonts?.ready.then(() => {
-            if (!cancelled) invalidate();
+            if (!cancelled) measureSockets();
         });
         return () => {
             cancelled = true;
             observer.disconnect();
         };
-    }, [nodes]);
+    }, [nodes, measureSockets]);
 
     useLayoutEffect(() => attachStage({ clip: stageRef.current!, paper: paperRef.current!, world: worldRef.current! }), []);
     // The new level is in the DOM and not on screen yet: from here it is flown to.
