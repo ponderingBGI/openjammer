@@ -3,7 +3,7 @@ import type { Verb } from '../song/verbs';
 import type { Arrangement } from '../song/types';
 import type { GraphVerb } from './graphVerbs';
 import type { LibraryVerb } from './libraryVerbs';
-import { useEditingContextStore } from './editingContextStore';
+import { useEditingContextStore, type ObjectSelection } from './editingContextStore';
 import { useClipboardStore } from './clipboardStore';
 import type { EditingSurfaceId as SurfaceId } from './uiViewStore';
 
@@ -70,6 +70,9 @@ export interface HistoryEntry {
     inverse: EditVerb[];
     label: string;
     scope: HistoryScope;
+    /** What was chosen on the timeline before the edit, and when it was undone: both come back with the song. */
+    chose?: ObjectSelection;
+    choseAfter?: ObjectSelection;
 }
 
 type Driver = (verbs: readonly EditVerb[]) => void;
@@ -132,6 +135,8 @@ interface HistoryState {
 }
 
 const mergeScope = (a: HistoryScope, b: HistoryScope): HistoryScope => a === b ? a : 'mixed';
+const chosen = (scope: HistoryScope): ObjectSelection | undefined => scope === 'graph' ? undefined : useEditingContextStore.getState().viewports.arrangement.selection;
+const choose = (selection: ObjectSelection | undefined): void => { if (selection) useEditingContextStore.getState().putSelection('arrangement', selection); };
 const selectionSurface = (scope: HistoryScope): SurfaceId => scope === 'graph' ? 'canvas' : 'arrangement';
 
 export const useHistoryStore = create<HistoryState>((set, get) => ({
@@ -141,7 +146,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
     open: null,
     begin: (label, scope = 'mixed') => set((state) => state.open
         ? { open: { ...state.open, depth: state.open.depth + 1, scope: mergeScope(state.open.scope, scope) } }
-        : { open: { verbs: [], inverse: [], label, scope, depth: 1 } }),
+        : { open: { verbs: [], inverse: [], label, scope, depth: 1, chose: chosen(scope) } }),
     record: (verbs, inverse, label = 'Edit', scope = 'mixed') => {
         if (!verbs.length) return;
         const open = get().open;
@@ -150,7 +155,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
             return;
         }
         const state = get();
-        const entry: HistoryEntry = { verbs, inverse, label, scope };
+        const entry: HistoryEntry = { verbs, inverse, label, scope, chose: chosen(scope) };
         set({ entries: [...state.entries.slice(0, state.cursor), entry], cursor: state.cursor + 1 });
         useEditingContextStore.getState().beginSelectionOpHistory(selectionSurface(scope));
     },
@@ -164,7 +169,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
         set({ open: null });
         if (!open.verbs.length) return;
         const state = get();
-        const entry: HistoryEntry = { verbs: open.verbs, inverse: open.inverse, label: open.label, scope: open.scope };
+        const entry: HistoryEntry = { verbs: open.verbs, inverse: open.inverse, label: open.label, scope: open.scope, chose: open.chose };
         set({ entries: [...state.entries.slice(0, state.cursor), entry], cursor: state.cursor + 1 });
         useEditingContextStore.getState().beginSelectionOpHistory(selectionSurface(open.scope));
     },
@@ -178,17 +183,21 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
         const state = get();
         if (state.open || state.cursor === 0) return;
         const entry = state.entries[state.cursor - 1]!;
+        const choseAfter = chosen(entry.scope);
         dispatch(entry.inverse);
-        set({ cursor: state.cursor - 1 });
+        set({ cursor: state.cursor - 1, entries: state.entries.map((item) => (item === entry ? { ...entry, choseAfter } : item)) });
+        choose(entry.chose);
         useEditingContextStore.getState().beginSelectionOpHistory(selectionSurface(entry.scope));
         useClipboardStore.getState().resetPasteContext();
     },
     redo: () => {
         const state = get();
         if (state.open || state.cursor >= state.entries.length) return;
-        dispatch(state.entries[state.cursor]!.verbs);
+        const entry = state.entries[state.cursor]!;
+        dispatch(entry.verbs);
         set({ cursor: state.cursor + 1 });
-        useEditingContextStore.getState().beginSelectionOpHistory(selectionSurface(state.entries[state.cursor]!.scope));
+        choose(entry.choseAfter);
+        useEditingContextStore.getState().beginSelectionOpHistory(selectionSurface(entry.scope));
         useClipboardStore.getState().resetPasteContext();
     },
     clear: () => set({ entries: [], cursor: 0, cleanCursor: 0, open: null }),

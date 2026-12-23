@@ -104,17 +104,17 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     };
     const tickOf = (x: number) => Math.max(clip.startTick, Math.min(clipEnd, clip.startTick + x / pxPerTick));
     const pitchOf = (y: number) => Math.max(0, Math.min(127, Math.ceil(pitches.hi - y / row)));
-    const snap = (tick: number, without: ReadonlySet<string> | null = null) => {
+    const snap = (tick: number, without: ReadonlySet<string> | null = null, invert = false) => {
         const anchors = [clip.startTick, clipEnd, ...drawn.filter((item) => !without?.has(item.note.id)).flatMap((item) => [item.tick, item.endTick])];
-        const result = snapTimeline({ rawTick: tick, gridUnitTicks: grid, anchorTicks: anchors, pxPerTick, mode: snapMode });
+        const result = snapTimeline({ rawTick: tick, gridUnitTicks: grid, anchorTicks: anchors, pxPerTick, mode: snapMode, invert });
         useEditingContextStore.getState().setSnapIndicatorTick(result.indicatorTick);
         return Math.round(result.tick);
     };
     /** The square of the grid under the hand. */
     const cellOf = ({ x, y }: { x: number; y: number }) => {
         const tick = tickOf(x);
-        const from = snapMode === 'magnetic' && grid ? Math.max(clip.startTick, Math.floor(tick / grid) * grid) : Math.round(tick);
-        return { tick: from, endTick: Math.min(clipEnd, from + cell), pitch: pitchOf(y) };
+        const from = snapMode === 'magnetic' && grid ? Math.max(clip.startTick, Math.round(Math.floor(tick / grid) * grid)) : Math.round(tick);
+        return { tick: from, endTick: Math.min(clipEnd, Math.round(from + cell)), pitch: pitchOf(y) };
     };
 
     // ── What it does ────────────────────────────────────────────────────────
@@ -201,7 +201,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         useEditingContextStore.getState().setSnapIndicatorTick(null);
     };
 
-    /** Take a note: by its ends it gets longer or shorter, else it moves, and with Ctrl a copy does. What is chosen goes along. */
+    /** Take a note: by its ends it gets longer or shorter, else it moves, and with Alt a copy does; Ctrl is free of the grid, as for clips. What is chosen goes along. */
     const take = (event: ReactPointerEvent, item: Drawn) => {
         const base = store().arrangement;
         if (!base) return;
@@ -213,24 +213,30 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         sound(item.note.pitch, item.note.vel);
         const from = placeOf(event);
         const edge = resizeEdge(from.x - item.left, item.width);
-        const copies = !edge && (event.ctrlKey || event.metaKey) ? ids.map(() => store().mintId('note')) : null;
+        /** The copies, from the first moment Alt is held. */
+        let copies: string[] | null = null;
+        let copying = false;
         const moving = new Set(ids);
         dragEdit(event, {
-            label: edge ? 'Resize notes' : copies ? 'Copy notes' : 'Move notes',
+            label: edge ? 'Resize notes' : event.altKey ? 'Copy notes' : 'Move notes',
             edit: (now) => {
                 const place = placeOf(now);
                 const grabbed = edge === 'end' ? item.endTick : item.tick;
-                const deltaTick = snap(grabbed + (place.x - from.x) / pxPerTick, moving) - grabbed;
+                copying = !edge && now.altKey;
+                // A copy lands on its own original too: what stays is there to land on.
+                const deltaTick = snap(grabbed + (place.x - from.x) / pxPerTick, copying ? null : moving, now.ctrlKey || now.metaKey) - grabbed;
                 if (edge) return resizeNotes(base, ids, edge, { deltaTick, mode: now.shiftKey ? 'absolute' : 'relative' }).verbs;
                 const deltaPitch = Math.round((from.y - place.y) / row);
                 sound(Math.max(0, Math.min(127, item.note.pitch + deltaPitch)), item.note.vel);
+                if (!copying) return moveNotes(base, ids, deltaTick, deltaPitch).verbs;
+                const made = copies ??= ids.map(() => store().mintId('note'));
                 let next = 0;
-                return (copies ? copyNotes(base, ids, deltaTick, deltaPitch, () => copies[next++]!) : moveNotes(base, ids, deltaTick, deltaPitch)).verbs;
+                return copyNotes(base, ids, deltaTick, deltaPitch, () => made[next++]!).verbs;
             },
             end: ({ dragged, kept }) => {
                 quiet();
                 useEditingContextStore.getState().setSnapIndicatorTick(null);
-                if (dragged && kept && copies) choose(copies);
+                if (dragged && kept && copying && copies) choose(copies);
                 else if (!dragged && kept && was) choose(more ? selectedIds.filter((other) => other !== id) : [id]);
             },
         });

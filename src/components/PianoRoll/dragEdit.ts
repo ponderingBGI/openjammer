@@ -3,6 +3,9 @@ import type { Verb } from '../../song/verbs';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from '../Arrangement/pointerGestureLifetime';
 
+/** Where the hand is, and the keys it holds down now. */
+export type Hand = Pick<PointerEvent, 'clientX' | 'clientY' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>;
+
 /** Take the pointer to this element, where there is one to take. */
 export function capture(event: ReactPointerEvent): void {
     try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* The window's listeners finish it. */ }
@@ -18,12 +21,12 @@ export function dragEdit(event: ReactPointerEvent, { label, after = POINTER_DRAG
     label: string;
     /** How far the hand moves first; 0 for what answers the press itself. */
     after?: number;
-    edit: (at: Pick<PointerEvent, 'clientX' | 'clientY' | 'shiftKey'>) => Verb[];
+    edit: (at: Hand) => Verb[];
     end?: (how: { dragged: boolean; kept: boolean }) => void;
 }): void {
     const { pointerId, clientX, clientY } = event;
     let gesture: number | null = null;
-    const show = (at: Pick<PointerEvent, 'clientX' | 'clientY' | 'shiftKey'>) => {
+    const show = (at: Hand) => {
         gesture ??= useArrangementStore.getState().beginGesture(label);
         useArrangementStore.getState().previewGesture(edit(at));
     };

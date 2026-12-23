@@ -78,6 +78,8 @@ export interface SurfaceViewport {
 }
 
 const DEFAULT_PX_PER_TICK = 38.75 / (960 * 4);
+const CHOSEN = ['clipIds', 'noteIds', 'sectionIds', 'automationPointIds'] as const;
+
 export const emptySelection = (): ObjectSelection => ({ clipIds: [], noteIds: [], trackIds: [], sectionIds: [], automationPointIds: [], timeRange: null });
 const makeViewport = (): SurfaceViewport => ({
     pxPerTick: DEFAULT_PX_PER_TICK,
@@ -175,6 +177,8 @@ interface EditingContextState {
     setClipDragPreview: (preview: ClipDragPreview | null) => void;
     setSnapIndicatorTick: (tick: number | null) => void;
     setSelection: (surface: SurfaceId, selection: Partial<ObjectSelection>) => void;
+    /** The whole of what is chosen, as it was at some moment. */
+    putSelection: (surface: SurfaceId, selection: ObjectSelection) => void;
     clearSelection: (surface: SurfaceId) => void;
     beginSelectionOp: (surface: SurfaceId) => void;
     commitSelectionOp: (surface: SurfaceId) => void;
@@ -215,17 +219,16 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     setClipDragPreview: (clipDragPreview) => set({ clipDragPreview }),
     setSnapIndicatorTick: (snapIndicatorTick) => set({ snapIndicatorTick }),
     setSelection: (surface, patch) => set((state) => {
-        const current = state.viewports[surface].selection;
-        const hasObjects = Boolean((patch.clipIds?.length ?? 0) || (patch.noteIds?.length ?? 0) || (patch.automationPointIds?.length ?? 0));
-        const selection = { ...current, ...patch };
-        if (patch.timeRange) {
-            selection.clipIds = [];
-            selection.noteIds = [];
-            selection.automationPointIds = [];
-            selection.sectionIds = [];
-        } else if (hasObjects) selection.timeRange = null;
+        const selection = { ...state.viewports[surface].selection, ...patch };
+        // One kind of thing is in the hand at a time, so Delete never takes along what was chosen before and is out of sight.
+        if (patch.timeRange) for (const kind of CHOSEN) selection[kind] = [];
+        else if (CHOSEN.some((kind) => patch[kind]?.length)) {
+            selection.timeRange = null;
+            for (const kind of CHOSEN) if (!patch[kind]) selection[kind] = [];
+        }
         return { viewports: { ...state.viewports, [surface]: { ...state.viewports[surface], selection } } };
     }),
+    putSelection: (surface, selection) => set((state) => ({ viewports: { ...state.viewports, [surface]: { ...state.viewports[surface], selection: structuredClone(selection) } } })),
     clearSelection: (surface) => set((state) => ({ viewports: { ...state.viewports, [surface]: { ...state.viewports[surface], selection: emptySelection() } } })),
     beginSelectionOp: (surface) => set((state) => ({
         selectionHistoryBySurface: {
