@@ -29,7 +29,7 @@ import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isNumberInput, isTextInput } from '../../core/projection';
 import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
-import { loadBlob, SOUND_ACCEPT, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
+import { loadBlob, SOUND_ACCEPT, soundLetGo, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
 import { colourOfHex, cssOfColour, hexOfColour } from '../../core/colourLight';
 import { splitRef, type Kind, type KindPort } from '../../core/protocol';
 import { portWords, refWords } from '../../core/portWords';
@@ -161,9 +161,10 @@ export function BlobRow({ node, kind, port, value, accept = acceptFor(kind), nam
         void loadBlob(binding, node.id, port.name, file, setLoad, WAV_KINDS.has(kind) ? 'wav' : 'raw');
     };
     const drop = (event: DragEvent) => {
+        setOver(false);
+        if (WAV_KINDS.has(kind) && !soundLetGo(event.dataTransfer)) return;
         event.preventDefault();
         event.stopPropagation();
-        setOver(false);
         take(event.dataTransfer.files[0]);
     };
     const busy = load && load.stage !== 'done' && load.stage !== 'refused';
