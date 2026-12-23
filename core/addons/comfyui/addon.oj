@@ -2,4 +2,4 @@ addon comfyui
 title ComfyUI
 says  Use your ComfyUI workflows as nodes
 kind  picture.comfyui
-opens .json picture.comfyui.workflow like=comfyui-workflow
+opens .json workflow like=comfyui-workflow

@@ -34,6 +34,14 @@ export function pebbleCorner(view: SpawnBounds | undefined): CardBox[] {
     return view ? [{ x: view.left, y: view.bottom - CORNER.height / zoom, width: CORNER.width / zoom, height: CORNER.height / zoom }] : [];
 }
 
+/** Every card of a level of the canvas, where it stands, by node id. */
+export function cardsAt(level: string | null): Map<string, CardBox> {
+    const sizes = cardsOnScreen();
+    return new Map([...useGraphStore.getState().nodes.values()]
+        .filter((node) => (node.parentId ?? null) === level)
+        .map((node) => [node.id, { ...node.position, ...(sizes.get(node.id) ?? getNodeDimensions(node)) }]));
+}
+
 /**
  * Where a new card of this size goes on a level of the canvas: where the
  * person points, else in the middle of what they see, or the nearest place
@@ -41,10 +49,6 @@ export function pebbleCorner(view: SpawnBounds | undefined): CardBox[] {
  */
 export function placeInSight(size: CardSize, level: string | null, at?: Position): Position {
     const view = canvasInSight();
-    const sizes = cardsOnScreen();
-    const taken = [...useGraphStore.getState().nodes.values()]
-        .filter((node) => (node.parentId ?? null) === level)
-        .map((node) => ({ ...node.position, ...(sizes.get(node.id) ?? getNodeDimensions(node)) }));
     const middle = view ? { x: (view.left + view.right - size.width) / 2, y: (view.top + view.bottom - size.height) / 2 } : { x: 200, y: 200 };
-    return freePlace(at ?? middle, size, [...taken, ...pebbleCorner(view)], view);
+    return freePlace(at ?? middle, size, [...cardsAt(level).values(), ...pebbleCorner(view)], view);
 }

@@ -382,7 +382,7 @@ fn id_of(value: &Value) -> Option<String> {
 /// what it shows.
 fn outs(workflow: &Value, graph: &Graph, classes: &Classes) -> Vec<Out> {
     let ends = |id: &String, node: &Node| {
-        let info = info(classes, node)?;
+        let info = info(classes, node).or_else(|| graph.stand_ins.get(id))?;
         (info.get("output_node")? == true).then_some(())?;
         let saves = info.pointer("/input/required/filename_prefix").is_some();
         let (data, into) = given(node, info)?;

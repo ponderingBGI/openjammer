@@ -171,7 +171,7 @@ A **plugin** (CLAP) is a kind too, named `clap.<plugin id>`. `oj plugins scan` f
 
 ## Add-ons
 
-An add-on groups the kinds and file types a person adds to their app or takes out of it. A patch plays the same either way, so never add one to make a patch work. Add one when the person wants it at hand in the app (`oj addon add soundfonts`), and say that you did.
+The app offers only the kinds of the add-ons that are on, and finds the others by name. A patch plays the same either way, so never add one to make a patch work. Add one when the person wants it at hand in the app (`oj addon add soundfonts`), and say that you did.
 
 ```bash
 oj addons                               # which there are, and which are on
@@ -194,6 +194,6 @@ A served patch's `scan` looks only for plugins whose add-on (`clap`, `vst3`, `au
 
 ## Not available yet
 
-To make a picture from a text, use `picture.codex` (Codex on the person's ChatGPT plan, signed in with `codex login`; pictures in `image` to `image4`, `shape`, `take`), `picture.banana` (the Antigravity CLI `agy` on the person's Google AI plan, signed in by running `agy` once; the same ports), `picture.comfyui` (a ComfyUI server; the same ports, then `server`, `checkpoint`, `workflow` for a workflow in the kind's `workflows/` folder) or `picture.openai` (an OpenAI-compatible images endpoint; the same ports, the key in `OPENAI_API_KEY` for OpenAI's own address only, `OJ_IMAGES_KEY` for the one address in `OJ_IMAGES_URL`). All are workers: the person allows each with `oj grant`. Their READMEs list the inputs. Before you use `picture.comfyui`, read `skills/picture-comfyui/SKILL.md`: how to ask the server what models it has, when to write a workflow of your own, what each failure means and what to check before you say a picture is done. Before you use `picture.codex`, read `skills/picture-codex/SKILL.md`. Before you use `picture.banana`, read `skills/picture-banana/SKILL.md`. Before you use `picture.openai`, read `skills/picture-openai/SKILL.md`.
+For pictures, video, sound or text made by a model on the person's own machine, use their ComfyUI: each workflow they saved there is a kind, `comfy.<name>`. Read `skills/comfyui/SKILL.md` first. To make a picture from a text without it, use `picture.codex` (Codex on the person's ChatGPT plan, signed in with `codex login`; pictures in `image` to `image4`, `shape`, `take`), `picture.banana` (the Antigravity CLI `agy` on the person's Google AI plan, signed in by running `agy` once; the same ports) or `picture.openai` (an OpenAI-compatible images endpoint; the same ports, the key in `OPENAI_API_KEY` for OpenAI's own address only, `OJ_IMAGES_KEY` for the one address in `OJ_IMAGES_URL`). All are workers: the person allows each with `oj grant`. Their READMEs list the inputs. Before you use `picture.codex`, read `skills/picture-codex/SKILL.md`. Before you use `picture.banana`, read `skills/picture-banana/SKILL.md`. Before you use `picture.openai`, read `skills/picture-openai/SKILL.md`.
 
 MIDI output, reading video files (and picture files in a page), VST3 hosting, plugin editors inside the canvas (they float in their own window) and hardware drivers are designed but not built. Say so when a task needs one; do not fake it with a workaround.

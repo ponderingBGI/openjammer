@@ -23,7 +23,8 @@ const COMFYUI: &str = "comfyui";
 pub struct Opens {
     /// The file name's ending, with its dot.
     pub ending: String,
-    /// The input that takes the file, `<kind>.<input>`, or `plugin`.
+    /// The input that takes the file, `<kind>.<input>`; `plugin`; or
+    /// `workflow`, a ComfyUI workflow that becomes a kind.
     pub into: String,
     /// What the file must also look like inside.
     pub like: Option<String>,
@@ -63,8 +64,7 @@ fn is_id(word: &str) -> bool {
 }
 
 fn opens(words: &[&str]) -> Result<Opens, &'static str> {
-    const EXPECTED: &str =
-        "expected: opens .<ending> <kind>.<input> [like=<word>], or opens .<ending> plugin";
+    const EXPECTED: &str = "expected: opens .<ending> <kind>.<input>|plugin|workflow [like=<word>]";
     let (ending, into, like) = match words {
         [ending, into] => (ending, into, None),
         [ending, into, like] => (
@@ -75,7 +75,8 @@ fn opens(words: &[&str]) -> Result<Opens, &'static str> {
         _ => return Err(EXPECTED),
     };
     let plain = (ending.strip_prefix('.')).is_some_and(|e| is_id(e) && !e.contains('-'));
-    if !plain || !(*into == "plugin" || into.contains('.')) || like == Some("") {
+    if !plain || !(["plugin", "workflow"].contains(into) || into.contains('.')) || like == Some("")
+    {
         return Err(EXPECTED);
     }
     Ok(Opens {
@@ -479,13 +480,19 @@ mod tests {
                     assert!(!addon.plugins.is_empty(), "{} brings no plugins", addon.id);
                     continue;
                 }
+                if opens.into == "workflow" {
+                    assert_eq!(addon.id, COMFYUI);
+                    continue;
+                }
                 let (kind, input) = opens.into.rsplit_once('.').unwrap();
                 assert!(addon.kinds.iter().any(|k| k == kind), "{opens:?}");
                 let ins = &library.kinds[kind].spec.ins;
                 let port = ins.iter().find(|p| p.name == input);
-                let takes = port
-                    .is_some_and(|p| p.ty == "bytes" || (p.ty == "text" && opens.like.is_some()));
-                assert!(takes, "{} takes no bytes", opens.into);
+                assert!(
+                    port.is_some_and(|p| p.ty == "bytes"),
+                    "{} takes no bytes",
+                    opens.into
+                );
             }
         }
         for (kind, found) in &library.kinds {

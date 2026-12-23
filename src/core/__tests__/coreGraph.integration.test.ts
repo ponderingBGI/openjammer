@@ -262,15 +262,15 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(store().nodes.get('lp')!.data.coreDriven).toMatchObject({ cutoff: 'sweep.value' });
     });
 
-    it('offers every kind the engine has in the add-node menu, and a row adds and chooses it', async () => {
+    it('offers every kind the engine has by its name, and picking one adds and chooses it', async () => {
         const add = getCommand(kindActionId('ctl.lfo'))!;
         expect(add).toMatchObject({ title: 'Add LFO', group: 'Control' });
         add.run({ point: { x: 9000, y: 700 } } as ActionCtx);
-        await until('the lfo from the menu', () => (store().nodes.has('lfo2') ? true : undefined), 5000);
+        await until('the lfo that was picked', () => (store().nodes.has('lfo2') ? true : undefined), 5000);
         await settle();
         expect(patch().nodes.get('lfo2')!.kind).toBe('ctl.lfo');
         expect(layout().nodes.get('lfo2')!.sets.get('y')).toBe('700');
-        // The menu row chooses the node when its own add answers, which is a few
+        // Picking chooses the node when its own add answers, which is a few
         // ticks after the binding goes idle (both wait on the same idle, the add
         // first, then its caller): wait for the choice itself, not for idle.
         await until('the lfo chosen', () => (store().selectedNodeIds.has('lfo2') ? true : undefined), 5000);
@@ -336,5 +336,31 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(patch().wires.get(`${first}.audio`)).toBe(from);
         expect(patch().wires.get(`${second}.audio`)).toBe(`${first}.audio`);
         expect(patch().wires.get('out.audio')).toBe(`${second}.audio`);
+        // Each stands between the two it joins, which make room for it.
+        const x = (id: string) => store().nodes.get(id)!.position.x;
+        const inOrder = (...ids: string[]) => {
+            const order = ids.map(x);
+            expect(order).toEqual([...order].sort((a, b) => a - b));
+            expect(new Set(order).size).toBe(ids.length);
+        };
+        inOrder(first!, second!, 'out');
+        // What comes first is several sounds that add up: one of their cables takes an effect as well.
+        const cable = [...store().connections.values()].find((wire) => wire.targetNodeId === first && wire.type === 'audio')!;
+        expect(patch().wires.get(`${first}.audio`)).not.toMatch(new RegExp(`^${cable.sourceNodeId}\\.`));
+        const third = await binding.insertKind('audio.lowpass', cable.id);
+        expect(patch().wires.get(cable.id)).toBe(`${third}.audio`);
+        inOrder(cable.sourceNodeId, third!, first!, second!, 'out');
+    });
+
+    it('adds an effect in sight while a lead of a group\'s panel is chosen, which has no wire to go on', async () => {
+        const [id] = patch().wires.get('out.audio')!.split('.');
+        useGraphStore.setState({ selectedNodeIds: new Set([id!]) });
+        const group = await binding.groupSelected();
+        const lead = await until('a lead that carries sound', () => [...store().connections.values()].find((wire) => wire.type === 'audio' && wire.id.startsWith(`${group}/:`))?.id, 5000);
+        useGraphStore.setState({ selectedNodeIds: new Set(), selectedConnectionIds: new Set([lead]) });
+        const before = new Set(patch().nodes.keys());
+        void getCommand(kindActionId('audio.lowpass'))!.run({ targetKinds: ['global'], selectedIds: [] } satisfies ActionCtx);
+        const added = await until('the effect', () => [...patch().nodes].find(([node]) => !before.has(node)), 5000);
+        expect(added[1].kind).toBe('audio.lowpass');
     });
 });
