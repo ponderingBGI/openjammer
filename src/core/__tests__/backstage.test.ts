@@ -88,6 +88,13 @@ describe('the timeline behind the canvas', () => {
         expect(backstage(shared).has('beat')).toBe(false);
     });
 
+    it('keeps the track of an instrument that was undone off the canvas, until something hears its mix again', () => {
+        const patch = track(docFromLines(PLAYED));
+        const left = change(patch, ['del synth', 'unwire out.audio']);
+        expect([...left.nodes.keys()].filter((id) => !backstage(left).has(id))).toEqual(['keys', 'out']);
+        expect(backstage(change(left, ['wire t1-gain.audio -> out.audio'])).has('t1')).toBe(false);
+    });
+
     it('keeps the metronome and its count-in off the canvas, but not a click the hand wired', () => {
         const patch = track(docFromLines(PLAYED));
         change(patch, clickLines(patch, 'transport', true));
