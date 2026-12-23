@@ -130,8 +130,12 @@ async function readIfThere(dir: FileSystemDirectoryHandle, name: string): Promis
 export async function opfsStorage(): Promise<ProjectStorage> {
     const storage = (globalThis.navigator as Navigator | undefined)?.storage;
     if (!storage?.getDirectory) throw new Error('this browser keeps no files for a page');
-    const root = await storage.getDirectory();
-    const projects = await (await root.getDirectoryHandle(ROOT, { create: true })).getDirectoryHandle(PROJECTS, { create: true });
+    const projects = await storage.getDirectory()
+        .then((root) => root.getDirectoryHandle(ROOT, { create: true }))
+        .then((own) => own.getDirectoryHandle(PROJECTS, { create: true }))
+        // A private window has the call and refuses it, in words that help nobody
+        // (WebKit: "an unknown transient reason (e.g. out of memory)").
+        .catch((cause: unknown) => { throw new Error('this window keeps no files for a page. A private window may be why', { cause }); });
     // A file is written whole or not at all; a browser without that cannot keep a project safely.
     const probe = await projects.getFileHandle('.probe', { create: true });
     if (typeof (probe as { createWritable?: unknown }).createWritable !== 'function') throw new Error('this browser cannot write a page’s files safely');
