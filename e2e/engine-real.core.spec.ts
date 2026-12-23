@@ -44,7 +44,7 @@ async function settledPlayhead(page: import('@playwright/test').Page): Promise<s
 }
 
 test.describe('the engine in a page, with no probe standing in for it', () => {
-    test('Play on the song rolls the transport and moves the playhead; Pause holds it; Return to start goes back', async ({ page }) => {
+    test('Play on the song rolls the transport and moves the playhead; Stop goes back to where it was put', async ({ page }) => {
         test.setTimeout(120_000);
         await openCorePaperSketch(page);
 
@@ -53,7 +53,7 @@ test.describe('the engine in a page, with no probe standing in for it', () => {
 
         await playButton(page).click();
         // The engine answers within the same window the old engine was given.
-        await expect(playButton(page)).toHaveAttribute('aria-label', 'Pause', { timeout: 1500 });
+        await expect(playButton(page)).toHaveAttribute('aria-label', 'Stop', { timeout: 1500 });
         expect(await isRolling(page)).toBe(true);
 
         // The pill reads bar and beat: within two beats of the song's tempo it must move on.
@@ -62,29 +62,10 @@ test.describe('the engine in a page, with no probe standing in for it', () => {
         await expect(page.locator('body')).not.toContainText(/did not acknowledge/i);
         expect((await askEngine(page, 'transport')).join(' ')).toMatch(/\bplaying\b/);
 
-        // Pause holds the playhead where it stands, and the next press would go back to where play started.
         await playButton(page).click();
-        await expect(playButton(page)).toHaveAttribute('aria-label', 'Return to where playback started');
-        const stoppedAt = await settledPlayhead(page);
-        await page.waitForTimeout(600);
-        expect(await playheadDisplay(page)).toBe(stoppedAt);
-        expect(stoppedAt).not.toBe(parked);
-
-        // The way back on the core is its own button.
-        await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Return to start' }).click();
+        await expect(playButton(page)).toHaveAttribute('aria-label', 'Play');
         await expect.poll(() => playheadDisplay(page), { timeout: 5_000 }).toBe(parked);
-    });
-
-    test('a second press on the stopped pill returns to where playback started', async ({ page }) => {
-        await openCorePaperSketch(page);
-        const parked = await playheadDisplay(page);
-        await playButton(page).click();
-        await expect.poll(() => isRolling(page)).toBe(true);
-        await page.waitForTimeout(800);
-        await playButton(page).click();
-        await expect.poll(() => isRolling(page)).toBe(false);
-        await playButton(page).click();
-        await expect.poll(() => playheadDisplay(page), { timeout: 5_000 }).toBe(parked);
+        expect(await settledPlayhead(page)).toBe(parked);
         expect(await isRolling(page)).toBe(false);
     });
 

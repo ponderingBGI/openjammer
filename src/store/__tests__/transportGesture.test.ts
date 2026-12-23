@@ -1,23 +1,17 @@
 /**
- * W6-T / F1 — the ONE transport gesture is a three-state grammar, not a toggle.
+ * W6-T / F1: the transport has ONE gesture, and it is play or stop.
  *
- * Spec §7: "Stop … the playhead freezes where it is (honest). A second Stop
- * returns it to the tick where playback last started." §4.2 names the same thing
- * for the key: "`Space` ×2 (stop then stop) — return the playhead to where the
- * last playback started".
- *
- * `arrangementStore.stop()` has always carried that behaviour. What made it
- * unreachable was every CALLER asking one question too few — `if (isPlaying)
- * stop() else play()` — so the second press played and §7's sentence could not be
- * performed by any human (W6-E2E finding F1). These tests drive the decision the
- * shipped callers make, not `stop()` directly: `press()` below is the arrangement's
- * (and the piano roll's) `Space` binding, with the retry a button showing Play
- * owes an engine that never answered, and `stopReturnsToOrigin` is the shared
- * predicate those bindings and the pill's glyph read.
+ * Stop puts the playhead back at once where a hand last placed it, so hearing
+ * a bar again is Space, Space. There is no second Stop and nothing to arm.
+ * These tests drive the call that Space and the play button make
+ * (`toggleCoreTransport`), not `play()` and `stop()` themselves, so the
+ * decision tested is the one a hand gets.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setSongTransportDriver, stopReturnsToOrigin, transportAwaitingEngine, useArrangementStore, type SongTransportDriver } from '../arrangementStore';
+import { setSongTransportDriver, useArrangementStore, type SongTransportDriver } from '../arrangementStore';
+import { useCoreLive } from '../../core/coreLiveStore';
+import { toggleCoreTransport } from '../../core/coreTransport';
 import type { Arrangement } from '../../song/types';
 
 vi.mock('../../utils/log', () => ({ logger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }) }));
@@ -37,7 +31,7 @@ const PPQ = 960;
 const BAR = 4 * PPQ;
 /** Bar 5 starts after four bars. */
 const BAR_5 = 4 * BAR;
-/** Somewhere later, so "frozen where it is" is distinguishable from "at origin". */
+/** Somewhere later, so "where it was" is not "where it was placed". */
 const LATER = BAR_5 + BAR;
 
 const seed: Arrangement = {
@@ -50,88 +44,50 @@ const seed: Arrangement = {
 };
 
 const store = () => useArrangementStore.getState();
-/**
- * The gesture a hand actually makes: `Space` on the arrangement or the piano
- * roll (`ArrangementSurface`'s `arrangement.transport`), asking the engine
- * again first when it never answered the last start.
- */
-const press = () => {
-    const state = store();
-    if (transportAwaitingEngine(state)) state.retryTransport();
-    else if (state.isPlaying || stopReturnsToOrigin(state)) state.stop();
-    else state.play();
-};
+/** The gesture a hand actually makes. */
+const press = () => toggleCoreTransport(null);
 /** The engine's frame, as the driver's owner hands it to the store. */
 const acknowledge = (tick: number, motion: number) =>
     store().receiveTransportFrame({ sample: tick * SAMPLES_PER_TICK, tick, bar: 1, beat: 1, phase: 0, motion, rec: false, loop_on: false });
 
-describe('W6-T F1 — the transport gesture', () => {
+describe('W6-T F1: the transport gesture', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         setSongTransportDriver(core as unknown as SongTransportDriver);
         store().setArrangement(seed);
     });
     afterEach(() => {
-        useArrangementStore.setState({ isPlaying: false, returnToOriginArmed: false });
         store().setArrangement(null);
         setSongTransportDriver(null);
+        useCoreLive.setState({ audio: null, audioKnown: false });
     });
 
-    it('press ×2 freezes honestly, press ×3 returns to where playback started', () => {
+    it('plays, stops back where it was placed, and plays from there again', () => {
         store().seek(BAR_5);
         acknowledge(BAR_5, 0);
 
         press();
         expect(store().isPlaying, 'the first press plays').toBe(true);
-        expect(store().playOriginTick).toBe(BAR_5);
+        expect(core.play).toHaveBeenLastCalledWith(expect.anything(), BAR_5);
 
         acknowledge(LATER, 1);
-        press();
-        expect(store().isPlaying, 'the second press stops').toBe(false);
-        expect(store().playheadTick, 'and the playhead freezes exactly where it was').toBe(LATER);
-        expect(stopReturnsToOrigin(), 'which arms the second Stop').toBe(true);
-
         core.seek.mockClear();
         press();
-        expect(store().isPlaying, 'the third press must NOT play — it is the second Stop').toBe(false);
-        expect(core.play).toHaveBeenCalledTimes(1);
+        expect(store().isPlaying, 'the second press stops').toBe(false);
+        expect(store().playheadTick, 'and the playhead is back at once').toBe(BAR_5);
+        expect(core.pause).toHaveBeenCalledTimes(1);
         expect(core.seek).toHaveBeenCalledTimes(1);
         expect(core.seek).toHaveBeenLastCalledWith(expect.anything(), BAR_5);
-        expect(store().pendingSeekSample).toBe(BAR_5 * SAMPLES_PER_TICK);
+
+        // Also before the engine has said that it is there.
+        press();
+        expect(store().isPlaying, 'the third press plays').toBe(true);
+        expect(core.play).toHaveBeenCalledTimes(2);
+        expect(core.play).toHaveBeenLastCalledWith(expect.anything(), BAR_5);
         expect(store().playOriginTick).toBe(BAR_5);
     });
 
-    it('a fourth press plays again, from the origin it just returned to', () => {
-        store().seek(BAR_5);
-        acknowledge(BAR_5, 0);
-        press();
-        acknowledge(LATER, 1);
-        press();
-        press();
-        expect(stopReturnsToOrigin(), 'the rewind disarms itself — a third Stop stays put').toBe(false);
-
-        press();
-        expect(store().isPlaying).toBe(true);
-        // Not `LATER`: the press before this one moved the origin back to bar 5.
-        expect(store().playOriginTick).toBe(BAR_5);
-    });
-
-    it('an end-of-song halt never arms the rewind — the next press plays', () => {
-        store().seek(BAR_5);
-        acknowledge(BAR_5, 0);
-        press();
-        acknowledge(LATER, 1);
-
-        store().haltAtEnd();
-        expect(store().isPlaying).toBe(false);
-        expect(stopReturnsToOrigin(), 'the song ending is not a Stop the player pressed').toBe(false);
-
-        press();
-        expect(store().isPlaying, 'so the next press is a Play, from where the song ended').toBe(true);
-        expect(store().playOriginTick).toBe(LATER);
-    });
-
-    it('a seek between the two Stops re-aims the transport, so the press plays', () => {
+    it('plays from a new place put there after a Stop', () => {
         store().seek(BAR_5);
         acknowledge(BAR_5, 0);
         press();
@@ -140,22 +96,31 @@ describe('W6-T F1 — the transport gesture', () => {
 
         store().seek(BAR);
         acknowledge(BAR, 0);
-        expect(stopReturnsToOrigin(), 'a locate is a new intention, not a rewind').toBe(false);
-
         press();
-        expect(store().isPlaying).toBe(true);
+        expect(core.play).toHaveBeenLastCalledWith(expect.anything(), BAR);
         expect(store().playOriginTick).toBe(BAR);
     });
 
-    it('is never armed while rolling, and never without a song', () => {
-        store().seek(BAR_5);
-        acknowledge(BAR_5, 0);
+    it('stops back at a place put there while it rolls', () => {
         press();
         acknowledge(LATER, 1);
-        expect(stopReturnsToOrigin(), 'a rolling transport shows Stop, not Return').toBe(false);
+        store().seek(BAR);
+        acknowledge(BAR, 1);
+        acknowledge(BAR_5, 1);
 
         press();
+        expect(store().playheadTick).toBe(BAR);
+        expect(core.seek).toHaveBeenLastCalledWith(expect.anything(), BAR);
+    });
+
+    it('begins a song on an empty timeline, from the place put there', () => {
         store().setArrangement(null);
-        expect(stopReturnsToOrigin(), 'no song, no timeline, no origin').toBe(false);
+        useCoreLive.setState({ audio: { muted: false } as never, audioKnown: true });
+        store().seek(BAR_5);
+
+        press();
+        expect(store().arrangement?.tracks).toHaveLength(1);
+        expect(store().isPlaying).toBe(true);
+        expect(core.play).toHaveBeenLastCalledWith(expect.anything(), BAR_5);
     });
 });

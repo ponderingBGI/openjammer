@@ -11,7 +11,6 @@ import {
     barBeat,
     firstTransport,
     parseTransportLine,
-    returnCoreTransport,
     seekCoreTransport,
     seekPlace,
     setCoreTempo,
@@ -262,16 +261,15 @@ describe('the transport store', () => {
         detach();
     });
 
-    it('returns to the start, seeks a typed bar.beat in the meter, and sets the tempo through the edit path', async () => {
+    it('seeks a typed bar.beat in the meter, and sets the tempo through the edit path', async () => {
         const { session, asked, answers } = fakeSession(['node clock ctl.transport']);
         answers.set('transport clock', { ok: true, lines: [{ head: 'transport', rest: 'clock playing position=0 bar=1 beat=1 bpm=96 meter=3/4 map=none frame=1' }], reasons: [] });
         const detach = attachCoreTransport(session);
         await settle();
         asked.length = 0;
-        returnCoreTransport(session);
         seekCoreTransport(session, '3.2');
         seekCoreTransport(session, 'later');
-        expect(asked).toEqual(['transport clock seek 0', 'transport clock seek 3:2']);
+        expect(asked).toEqual(['transport clock seek 3:2']);
 
         const setInput = vi.fn(async () => true);
         const binding = { setInput } as unknown as CoreGraphBinding;

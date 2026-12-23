@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getHintState, resetHints } from '@openjammer/oj-ui';
 
 const { setSongTransportDriver, useArrangementStore } = await import('../../../store/arrangementStore');
@@ -39,10 +39,10 @@ describe('TransportPillHost', () => {
         vi.clearAllMocks();
     });
 
-    it('shows play and record on a bare canvas, and nothing of a song that is not there', () => {
+    it('shows only the sound on a canvas whose patch goes on by itself', () => {
         render(<TransportPillHost />);
         expect(screen.getByRole('button', { name: 'Start sound' })).toBeInTheDocument();
-        expect((screen.getByRole('button', { name: 'Record' }) as HTMLButtonElement).disabled).toBe(false);
+        expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Loop' })).toBeNull();
         expect(screen.queryByRole('button', { name: /^Tempo/ })).toBeNull();
         expect(screen.queryByRole('meter')).toBeNull();
@@ -54,24 +54,41 @@ describe('TransportPillHost', () => {
             useAudioStore.setState({ isAudioContextReady: true });
         });
 
-        it('opens every time zone and reads the playhead', () => {
+        const looped = () => ({ ...emptySong(), locations: [{ id: 'loop-1', kind: 'loop' as const, name: 'Loop', startTick: 0, endTick: 3840 }] });
+
+        it('shows the place, the metronome and the tempo, and no meter or way back', () => {
             render(<TransportPillHost />);
             expect(screen.getByRole('button', { name: 'Playhead at 1.1' })).toBeInTheDocument();
-            expect(screen.getByRole('meter', { name: 'Master output level' })).toBeInTheDocument();
-            expect(screen.getByRole('button', { name: 'Loop' })).toBeInTheDocument();
             expect(screen.getByRole('button', { name: 'Metronome' })).toBeInTheDocument();
-            expect(screen.getByRole('button', { name: 'Return to start' })).toBeInTheDocument();
-            expect(screen.getByRole('button', { name: /^Tempo/ }).getAttribute('aria-disabled')).toBeNull();
+            const tempo = screen.getByRole('button', { name: 'Tempo 120 BPM' });
+            expect(tempo.getAttribute('aria-disabled')).toBeNull();
+            expect(tempo.textContent).toBe('120');
+            expect(screen.queryByRole('meter')).toBeNull();
+            expect(screen.queryByRole('button', { name: /return/i })).toBeNull();
         });
 
-        it('records with one press: the first track is armed for it', () => {
+        it('says the bar and the beat, and no ticks', () => {
+            render(<TransportPillHost />);
+            act(() => useArrangementStore.getState().seek(3840 + 960 + 480));
+            expect(screen.getByRole('button', { name: 'Playhead at 2.2' }).textContent).toBe('2.2');
+        });
+
+        it('has Record only once a track is armed, and it records with one press', () => {
             const record = vi.spyOn(useArrangementStore.getState(), 'record').mockResolvedValue(undefined);
             render(<TransportPillHost />);
+            expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+            act(() => useArrangementStore.setState({ armedTrackIds: ['track-1'] }));
             fireEvent.click(screen.getByRole('button', { name: 'Record' }));
             expect(useArrangementStore.getState().armedTrackIds).toEqual(['track-1']);
             expect(record).toHaveBeenCalledOnce();
             record.mockRestore();
-            useArrangementStore.setState({ armedTrackIds: [] });
+        });
+
+        it('has Loop only when the song has a loop range', () => {
+            render(<TransportPillHost />);
+            expect(screen.queryByRole('button', { name: 'Loop' })).toBeNull();
+            act(() => useArrangementStore.getState().setArrangement(looped()));
+            expect(screen.getByRole('button', { name: 'Loop' })).toBeInTheDocument();
         });
 
         it('drives the loop toggle through the engine', () => {
@@ -79,6 +96,7 @@ describe('TransportPillHost', () => {
             const loop = vi.fn();
             setSongTransportDriver({ play: vi.fn(), pause: vi.fn(), seek: vi.fn(), loop, lacks: () => 'lacks' });
             try {
+                useArrangementStore.getState().setArrangement(looped());
                 render(<TransportPillHost />);
                 fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
                 expect(loop).toHaveBeenCalledWith(expect.anything(), true);
@@ -147,7 +165,8 @@ describe('TransportPillHost', () => {
                 act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: 'Escape' })); });
 
                 expect(useArrangementStore.getState().isPlaying).toBe(false);
-                expect(useArrangementStore.getState().transportPending).toBe('stop');
+                // On its way back to where playing began.
+                expect(useArrangementStore.getState().transportPending).toBe('seek');
             });
 
             it('leaves Escape alone when the transport is not wedged', () => {
@@ -160,14 +179,11 @@ describe('TransportPillHost', () => {
             });
 
             /*
-             * G-11. The sky band's live region lives inside the arrangement
-             * surface, which is `inert` and `aria-hidden` whenever the canvas is
-             * active — so on the canvas it announces to nobody. The pill speaks
-             * exactly where the sky band cannot, and stays silent where it can,
-             * so the sentence is never said twice.
+             * G-11. The pill is the same above the canvas and the timeline, and
+             * the one place that says why, so it is heard on both.
              */
-            it('announces the reason on the canvas, and leaves it to the sky band on the song', () => {
-                const { container, rerender } = render(<TransportPillHost />);
+            it('announces the reason above the canvas and the timeline alike', () => {
+                const { container } = render(<TransportPillHost />);
                 transport({ isPlaying: true, transportPending: null, transportError: 'silence', transportAwaitedCommand: 'play' });
 
                 const region = container.querySelector('.oj-transport-host__reason')!;
@@ -176,8 +192,7 @@ describe('TransportPillHost', () => {
                 expect(region.textContent).toBe('silence');
 
                 act(() => { useUiViewStore.setState({ surface: 'arrangement' }); });
-                rerender(<TransportPillHost />);
-                expect(container.querySelector('.oj-transport-host__reason')?.textContent).toBe('');
+                expect(container.querySelector('.oj-transport-host__reason')?.textContent).toBe('silence');
             });
 
             it('shows no fault marking while the transport is simply stopped', () => {
@@ -216,71 +231,6 @@ describe('TransportPillHost', () => {
         });
     });
 
-    /*
-     * W4-TBc item 4 (W4-TBb §12.2). The ruled surfaces reserve a centre lane for
-     * this pill, symmetrically, because it is `position: fixed; left: 50%` and
-     * centred on the window rather than on any column. That reserve used to be
-     * the literal 432px — a copy of a measurement, pinned by a `>= 428` that was
-     * a copy of the same measurement — so adding a transport zone here would put
-     * the pill back over the arrangement's armed edit-mode control with every
-     * test still green. The pill publishes its own width instead, and
-     * `--arrangement-sky-pill-reserve` is `calc(that + 4px)`.
-     */
-    describe('the pill publishes its width for the surfaces that reserve a lane for it', () => {
-        const observers: { callback: ResizeObserverCallback; disconnected: boolean }[] = [];
-
-        beforeEach(() => {
-            observers.length = 0;
-            document.documentElement.style.removeProperty('--oj-transport-pill-width');
-            class TestResizeObserver {
-                callback: ResizeObserverCallback;
-                disconnected = false;
-                constructor(callback: ResizeObserverCallback) { this.callback = callback; observers.push(this); }
-                observe() {}
-                disconnect() { this.disconnected = true; }
-            }
-            vi.stubGlobal('ResizeObserver', TestResizeObserver);
-        });
-
-        const widthIs = (width: number) => vi
-            .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-            .mockReturnValue({ width, height: 44, x: 0, y: 0, top: 0, left: 0, right: width, bottom: 44, toJSON: () => ({}) });
-
-        it('writes the measured width onto the document element, from ONE observer', () => {
-            widthIs(427.9);
-            render(<TransportPillHost />);
-            expect(document.documentElement.style.getPropertyValue('--oj-transport-pill-width')).toBe('427.9px');
-            expect(observers).toHaveLength(1);
-        });
-
-        /*
-         * A custom property on `documentElement` invalidates style for the whole
-         * document. This fires while a transport zone appears or disappears, so
-         * a write per observation would be a style recalculation per frame of a
-         * window resize — on the one component that is on screen during a take.
-         */
-        it('writes only when the number actually changes', () => {
-            const rect = widthIs(428);
-            render(<TransportPillHost />);
-            const spy = vi.spyOn(document.documentElement.style, 'setProperty');
-
-            act(() => { observers[0]!.callback([], {} as ResizeObserver); });
-            expect(spy).not.toHaveBeenCalled();
-
-            rect.mockReturnValue({ width: 466, height: 44, x: 0, y: 0, top: 0, left: 0, right: 466, bottom: 44, toJSON: () => ({}) });
-            act(() => { observers[0]!.callback([], {} as ResizeObserver); });
-            expect(spy).toHaveBeenCalledWith('--oj-transport-pill-width', '466px');
-            spy.mockRestore();
-        });
-
-        it('falls back to the stylesheet rather than leaving a stale width behind', () => {
-            widthIs(427.9);
-            const { unmount } = render(<TransportPillHost />);
-            unmount();
-            expect(document.documentElement.style.getPropertyValue('--oj-transport-pill-width')).toBe('');
-        });
-    });
-
     describe('the space hint', () => {
         const keys = () => {
             fireEvent.pointerEnter(screen.getByRole('button', { name: 'Start sound' }), { pointerType: 'mouse' });
@@ -299,10 +249,12 @@ describe('TransportPillHost', () => {
             expect(keys()).toBeUndefined();
         });
 
-        it('is absent on the piano roll, where Space is not bound', () => {
-            useUiViewStore.setState({ surface: 'pianoroll' });
+        it('is said above the timeline and the piano roll too, where Space plays as well', () => {
+            useUiViewStore.setState({ surface: 'arrangement' });
             render(<TransportPillHost />);
-            expect(keys()).toBeUndefined();
+            expect(keys()).toBe('space');
+            act(() => useUiViewStore.setState({ surface: 'pianoroll' }));
+            expect(keys()).toBe('space');
         });
     });
 
@@ -352,7 +304,22 @@ describe('TransportPillHost', () => {
             provideCoreParts(null);
             useCoreRuntime.setState({ binding: null, hub: null, status: 'idle' });
             useCoreLive.setState({ audio: null, audioKnown: false });
-            useCoreTransport.setState({ node: null, status: null, asked: null });
+            useCoreTransport.setState({ node: null, status: null, asked: null, alone: false });
+        });
+
+        it('takes a typed place for the song\'s, so Stop returns to it', async () => {
+            const seek = vi.fn();
+            const { seek: real } = useArrangementStore.getState();
+            onTestFinished(() => useArrangementStore.setState({ arrangement: null, seek: real }));
+            useArrangementStore.setState({ arrangement: emptySong(), seek });
+            await act(async () => { render(<TransportPillHost />); });
+            fireEvent.click(screen.getByLabelText('Playhead at 2.2'));
+            const field = screen.getByRole('textbox');
+            fireEvent.change(field, { target: { value: '5.1' } });
+            fireEvent.keyDown(field, { key: 'Enter' });
+            fireEvent.blur(field);
+            expect(seek).toHaveBeenCalledWith(4 * 3840);
+            expect(transport).not.toHaveBeenCalled();
         });
 
         it('plays and pauses the patch\'s transport, shows its tempo and its bar and beat', async () => {
@@ -382,13 +349,6 @@ describe('TransportPillHost', () => {
             });
             expect(transport).toHaveBeenLastCalledWith('play', 'clock');
             expect(mute).not.toHaveBeenCalled();
-
-            await act(async () => {
-
-                fireEvent.click(screen.getByRole('button', { name: 'Return to start' }));
-
-            });
-            expect(transport).toHaveBeenLastCalledWith('seek 0', 'clock');
         });
 
         it('shows Stop recording only once the engine\'s transport rolls, and a press before then does nothing', async () => {
@@ -481,17 +441,35 @@ describe('TransportPillHost', () => {
             expect(screen.getByRole('status').textContent).toBe(why);
         });
 
-        it('has no play button while a patch with no transport plays; held, it has one to let it sound', async () => {
-            useCoreTransport.setState({ node: null, status: null, asked: null });
+        it('with no song and nothing that sounds by itself, is at 1.1 and 120, ready to play', async () => {
+            useCoreTransport.setState({ node: null, status: null, asked: null, alone: false });
             await act(async () => {
                 render(<TransportPillHost />);
             });
-            expect(screen.queryByRole('button', { name: /sound|play/i })).toBeNull();
+            expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+            expect(screen.getByLabelText('Playhead at 1.1').textContent).toBe('1.1');
+            expect(screen.getByRole('button', { name: 'Tempo 120 BPM' }).textContent).toBe('120');
+            for (const name of ['Record', 'Loop', 'Metronome']) expect(screen.queryByRole('button', { name })).toBeNull();
+            // A place put on the empty timeline is shown, song or none.
+            act(() => useArrangementStore.getState().seek(2 * 3840));
+            expect(screen.getByLabelText('Playhead at 3.1').textContent).toBe('3.1');
+        });
+
+        it('holds a patch that sounds by itself, and lets it sound again', async () => {
+            useCoreTransport.setState({ node: null, status: null, asked: null, alone: true });
+            await act(async () => {
+                render(<TransportPillHost />);
+            });
+            expect(screen.queryByRole('button', { name: /^Tempo/ })).toBeNull();
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: 'Hold all sound' }));
+            });
+            expect(mute).toHaveBeenLastCalledWith(true);
             act(() => useCoreLive.setState((state) => ({ audio: { ...state.audio!, muted: true } })));
             await act(async () => {
                 fireEvent.click(screen.getByRole('button', { name: 'Start sound' }));
             });
-            expect(mute).toHaveBeenCalledWith(false);
+            expect(mute).toHaveBeenLastCalledWith(false);
             expect(transport).not.toHaveBeenCalled();
         });
     });

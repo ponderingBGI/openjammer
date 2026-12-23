@@ -29,18 +29,19 @@ export const HINTS = {
     // ── Transport pill ──────────────────────────────────────────────────────
     transportPlay: { hint: 'Play', explain: 'Starts and stops the transport.' },
     transportRecord: { hint: 'Record', explain: 'Records what you play, from the playhead.' },
-    transportReturn: { hint: 'Return to start', keys: 'Home' },
     transportLoop: { hint: 'Loop', explain: 'Plays the loop range over and over.' },
     transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
     transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it; double-click to type.' },
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
     // ── Arrangement and piano roll ──────────────────────────────────────────
-    punch: { hint: 'Punch', keys: 'P', explain: 'Records only inside the punch range.' },
-    punchUnset: { hint: 'Punch', keys: 'P', explain: 'No punch range yet: set one on the ruler.' },
-    arrangementTool: { hint: 'Tool' },
-    arrangementGrid: { hint: 'Grid', keys: '[ ]', explain: '[ makes the grid coarser, ] finer.' },
-    arrangementFollow: { hint: 'Follow', keys: 'F', explain: 'Keeps the playhead in view while it plays.' },
+    mixer: { hint: 'Mixer' },
+    exportSong: { hint: 'Export' },
+    markTool: { hint: 'Back to the hand', keys: 'V' },
+    markRipple: { hint: 'Later clips move along', keys: 'R' },
+    markSnap: { hint: 'Snapping is off', keys: 'Alt+G' },
+    markGrid: { hint: 'Grid', keys: '[ ]' },
+    keepInk: { hint: 'Keep', keys: 'Enter' },
     arrangementSections: { hint: 'Sections', explain: 'Double-click to rename. Alt+double-click to add a marker.' },
     laneQuantize: { hint: 'Quantize', explain: 'Snaps the selected notes to the grid.' },
     laneNoTarget: { hint: 'Nothing to move', explain: 'This lane names a control the patch does not have. Pick one.' },
@@ -53,6 +54,14 @@ export const HINTS = {
     // ── Canvas ──────────────────────────────────────────────────────────────
     goInside: { hint: 'Go inside', keys: 'E', explain: 'Press the window or pinch into it. Pinch out, or press Q, to come back.' },
     addNode: { hint: 'Add a node', keys: 'Right click', explain: 'Right click anywhere on the canvas adds one there.' },
+    cardAsk: { hint: 'Ask about it', explain: 'Type or say what it should do.' },
+    cardDuplicate: { hint: 'Duplicate' },
+    cardRemove: { hint: 'Remove', explain: 'Undo brings it back.' },
+    cardUnplug: { hint: 'Unplug', explain: 'Pulls all of its cables out.' },
+    cardGroup: { hint: 'Group', explain: 'Puts them into one node that you can go inside.' },
+    cardUngroup: { hint: 'Ungroup' },
+    cardLearn: { hint: 'Learn a control', explain: 'Then move a control in the plugin’s window: it comes onto the node.' },
+    cardRestart: { hint: 'Start it again' },
 
     // ── Nodes and library ───────────────────────────────────────────────────
     bundleHandle: { hint: 'Wire them all', explain: 'Drag onto a node: each goes to the input of its name, or to the next free one that takes it.' },

@@ -147,7 +147,7 @@ export function editSong(binding: CoreGraphBinding, args: { verbs?: Verb[]; ops?
         const bpm = Number(transport ? binding.session.patch.nodes.get(transport)?.sets.get('bpm') : undefined);
         // The person's history stays: the new song and the edit are one step of it, which Ctrl+Z takes back whole.
         if (ownStep) useHistoryStore.getState().begin('Edit the song', 'arrangement');
-        useArrangementStore.getState().setArrangement({ ...EMPTY_SONG, tempoBpm: Number.isFinite(bpm) && bpm > 0 ? bpm : EMPTY_SONG.tempoBpm }, { preserveHistory: true });
+        useArrangementStore.getState().setArrangement({ ...EMPTY_SONG, tempoBpm: Number.isFinite(bpm) && bpm > 0 ? bpm : EMPTY_SONG.tempoBpm }, { history: 'record' });
     }
     let result: Found | null = null;
     try {

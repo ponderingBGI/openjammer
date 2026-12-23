@@ -46,11 +46,14 @@ async function clickClip(clip: Locator, fromLeft = 30) {
 async function selectRange(page: Page, fromX: number, toX: number) {
     const lane = page.locator('.arrangement-lane').first();
     const box = await lane.boundingBox();
-    if (!box) throw new Error('Arrangement lane has no layout box');
+    const header = await page.locator('.arrangement-track__header').first().boundingBox();
+    if (!box || !header) throw new Error('Arrangement lane has no layout box');
+    // The earlier gestures may have scrolled the song along: from the left edge of what is in view.
+    const left = header.x + header.width;
     // The four-pixel strip above clips is real empty lane space and selects time.
-    await page.mouse.move(box.x + fromX, box.y + 2);
+    await page.mouse.move(left + fromX, box.y + 2);
     await page.mouse.down();
-    await page.mouse.move(box.x + toX, box.y + 2, { steps: 10 });
+    await page.mouse.move(left + toX, box.y + 2, { steps: 10 });
     await page.mouse.up();
 }
 
@@ -77,9 +80,12 @@ test('@journey J3 Editor\'s Hour on the core — every edit family converges wit
     await pointerDrag(page, clips.nth(1), 47, 0, ['Alt', 'Shift']);
 
     // Ripple move pushes the later material on the lane.
-    await page.getByRole('button', { name: 'Ripple' }).click();
+    const rippling = page.locator('.arrangement-corner [data-mark="ripple"]');
+    await page.keyboard.press('r');
+    await expect(rippling).toBeVisible();
     await pointerDrag(page, clips.nth(2), 42);
-    await page.getByRole('button', { name: 'Slide' }).click();
+    await rippling.click();
+    await expect(rippling).toHaveCount(0);
 
     // Split at a user-placed playhead, then trim and slip through pointer streams.
     const splitTarget = clips.nth(3);
@@ -89,15 +95,8 @@ test('@journey J3 Editor\'s Hour on the core — every edit family converges wit
     const splitBox = await splitTarget.boundingBox();
     const rulerBox = await ruler.boundingBox();
     if (!splitBox || !rulerBox) throw new Error('Split gesture targets have no layout box');
-    /*
-     * Scrub in the BARS row, not at y=24. The 64px ruler is sections 22 / braces
-     * 14 / bars 28 (docs/timeline.md), so y=24 is the brace row — and "a press on
-     * an existing brace or end cap owns the pointer outright", which is exactly
-     * what happens here: `denseEdit` carries a loop range whose brace covers this
-     * x, so the press never reaches the ruler scrub, the playhead stays at tick 0
-     * and `s` splits nothing. y=50 is unambiguously the bars row.
-     */
-    await ruler.click({ position: { x: splitBox.x + splitBox.width / 2 - rulerBox.x, y: 50 } });
+    // On the bars, below the strip of the loop, which has presses of its own.
+    await ruler.click({ position: { x: splitBox.x + splitBox.width / 2 - rulerBox.x, y: rulerBox.height - 4 } });
     await page.keyboard.press('s');
     await expect.poll(() => documentClipCount(page)).toBe(beforeSplit + 1);
     await dragEdge(page, clips.nth(0), 'end', -18);

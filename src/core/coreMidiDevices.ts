@@ -40,7 +40,10 @@ export function isMidiIn(binding: CoreGraphBinding, id: string): boolean {
 
 /** The text a node's input holds, unquoted, or `''`. */
 function textInput(binding: CoreGraphBinding, node: string, port: string): string {
-    const written = nodeOf(binding, node)?.sets.get(port);
+    return textOf(nodeOf(binding, node)?.sets.get(port));
+}
+
+function textOf(written: string | undefined): string {
     if (!written) return '';
     try {
         const value = parseConst(written);
@@ -48,6 +51,26 @@ function textInput(binding: CoreGraphBinding, node: string, port: string): strin
     } catch {
         return '';
     }
+}
+
+/** The input of the computer a name chooses, as the engine does (`named`): the whole name first, then a part of it. */
+export function inputNamed(inputs: Iterable<MIDIDeviceInfo>, name: string): MIDIDeviceInfo | undefined {
+    const list = [...inputs];
+    return list.find((input) => input.name.toLowerCase() === name.trim().toLowerCase()) ?? list.find((input) => nameMatches(name, input.name));
+}
+
+/** The `midi.in` nodes at the top of the patch that hear the computer's input `n`, on `channel` (1 to 16). */
+export function nodesHearingInput(patch: CoreDoc, inputs: Iterable<MIDIDeviceInfo>, n: number, channel = 1): string[] {
+    const list = [...inputs];
+    return [...patch.nodes].filter(([, node]) => {
+        if (node.kind !== 'midi.in') return false;
+        const only = Number(node.sets.get('channel') ?? 0);
+        if (only > 0 && only !== channel) return false;
+        const name = textOf(node.sets.get('name'));
+        if (name.trim()) return inputNamed(list, name)?.number === n;
+        const device = Number(node.sets.get('device') ?? 0);
+        return device === 0 || device === n;
+    }).map(([id]) => id);
 }
 
 /** How deep groups inside groups are looked into for a `midi.in`. */

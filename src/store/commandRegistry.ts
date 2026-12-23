@@ -2,8 +2,8 @@
  * Action Registry (U19 → M2)
  *
  * A framework-free singleton that any module can register searchable, runnable
- * {@link Action}s into. The Ctrl/Cmd+K command bar (and, in a LATER milestone,
- * the right-click context menu) read from this ONE registry.
+ * {@link Action}s into. The field on the canvas (`components/Ask`) reads this
+ * ONE registry, whether it opened by its key or where a hand pointed.
  *
  * M2 evolves the original U19 `Command` into a richer {@link Action} while
  * keeping FULL back-compat:
@@ -40,17 +40,15 @@ import type { Position, GraphNode } from '../engine/types';
 /**
  * What an action targets — the kind(s) of thing it can act on. The palette
  * always carries `'global'` + `'selection'` (and `'node'` when exactly one node
- * is selected); the context menu (M4) will additionally carry point/port/etc.
+ * is selected); where a hand pointed there is a `'canvasPoint'` too.
  */
 export type TargetKind =
     | 'global'
     | 'canvasPoint'
     | 'selection'
-    | 'node'
-    | 'port'
-    | 'connection';
+    | 'node';
 
-/** Which surface(s) an action is offered on. Defaults to `['palette']`. */
+/** `palette`: found by its name. `menu`: also offered before a word is typed, where a hand points. Defaults to `['palette']`. */
 export type Surface = 'palette' | 'menu';
 
 /**
@@ -60,7 +58,7 @@ export type Surface = 'palette' | 'menu';
  * the snapshot here is for display / `enabled` gating only.
  */
 export interface ActionCtx {
-    /** Canvas point, when the surface has one (context menu). Palette: undefined. */
+    /** Canvas point, when the surface has one (where a hand pointed). By key: undefined. */
     point?: Position;
     /** The target kinds present in this context (action must intersect these). */
     targetKinds: readonly TargetKind[];
@@ -68,13 +66,11 @@ export interface ActionCtx {
     selectedIds: readonly string[];
     /** The single selected node, when exactly one is selected. */
     node?: GraphNode;
-    /** A connection id, when the context targets a connection (context menu). */
-    connectionId?: string;
 }
 
 /**
  * A single searchable, runnable action surfaced in the Ctrl/Cmd+K bar (and,
- * later, the context menu). Structural superset of the legacy {@link Command}.
+ * where a hand points). Structural superset of the legacy {@link Command}.
  */
 export interface Action {
     /** Stable unique id. Re-registering the same id replaces the entry. */
@@ -83,14 +79,6 @@ export interface Action {
     title: string;
     /** Bucket label used to group results, e.g. "Instruments" or "App". */
     group: string;
-    /**
-     * Nested-menu placement for the right-click context menu (M4), e.g.
-     * `['Instruments']`. The context menu GROUPS by `path[0]` to rebuild the
-     * friendly nested-category UX; the palette IGNORES this (it groups by
-     * `group` and scores fuzzily). Legacy commands leave it `undefined` on
-     * normalisation, so they simply fall back to `group` in the menu.
-     */
-    path?: readonly string[];
     /** Extra terms that should match the action but aren't shown as the title. */
     keywords?: string[];
     /** Stable key for frecency learning (defaults to `id` on normalisation). */

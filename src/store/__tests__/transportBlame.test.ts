@@ -12,7 +12,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { setSongTransportDriver, stopReturnsToOrigin, transportAwaitingEngine, useArrangementStore, type SongTransportDriver } from '../arrangementStore';
+import { setSongTransportDriver, transportAwaitingEngine, useArrangementStore, type SongTransportDriver } from '../arrangementStore';
+import { toggleCoreTransport } from '../../core/coreTransport';
 import type { Arrangement } from '../../song/types';
 
 /*
@@ -32,16 +33,8 @@ const core = {
     stopRecording: vi.fn(),
 };
 
-/**
- * `Space` on the arrangement (`ArrangementSurface`'s `arrangement.transport`),
- * asking again first when the engine never answered the last start.
- */
-const press = () => {
-    const state = useArrangementStore.getState();
-    if (transportAwaitingEngine(state)) state.retryTransport();
-    else if (state.isPlaying || stopReturnsToOrigin(state)) state.stop();
-    else state.play();
-};
+/** The transport's one gesture: Space and the play button, as the app makes it. */
+const press = () => toggleCoreTransport(null);
 
 function song(bound: boolean): Arrangement {
     return {
@@ -231,7 +224,9 @@ describe('transportAwaitingEngine', () => {
         press();
 
         expect(useArrangementStore.getState().isPlaying).toBe(false);
-        expect(useArrangementStore.getState().transportPending).toBe('stop');
+        expect(core.pause).toHaveBeenCalledTimes(1);
+        // And back to where the seek put it, though the engine never said it got there.
+        expect(useArrangementStore.getState().playheadTick).toBe(9600);
     });
 
     /*

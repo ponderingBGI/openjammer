@@ -12,7 +12,7 @@
  * the last scan, and the ports put on or taken off a face by hand.
  *
  * Imports no session at run time (types only), so the always-loaded app (the
- * Bench, the context menu, Ctrl+S) can use it without the core's chunk.
+ * Bench, the ring of a card, Ctrl+S) can use it without the core's chunk.
  */
 
 import { toast } from 'sonner';

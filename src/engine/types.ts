@@ -123,6 +123,9 @@ export interface Connection {
 
     // Bundled connection support
     isBundled?: boolean;        // true if this represents multiple signals
+
+    /** The track of the timeline that is played through it: between the two ends, and no card. */
+    track?: string;
 }
 
 // ============================================================================

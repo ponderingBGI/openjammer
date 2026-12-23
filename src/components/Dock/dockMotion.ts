@@ -14,30 +14,22 @@ import { rubberBand, Spring } from '../../motion/spring';
 import { setCanvasCovered, useCanvasStore } from '../../store/canvasStore';
 import { levelBounds } from '../Canvas/levelBounds';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
-import { useArrangementStore } from '../../store/arrangementStore';
 import { DOCK_SIZE, useUiViewStore } from '../../store/uiViewStore';
 import { settleDock } from './dockRest';
 
 /** The bar at the top stays clear of the dock at its tallest. */
 const TOP = 46;
 /** Less than this and nothing in the dock can be used. */
-const LEAST = 180;
-/** The transport's place above a shut dock. */
+const LEAST = 120;
+/** The transport's place above the dock's edge. */
 const PILL = 72;
 
 const viewportHeight = (): number => (typeof window === 'undefined' ? 0 : window.innerHeight);
 const tallest = (): number => Math.max(LEAST, viewportHeight() - (document.documentElement.classList.contains('oj-chromeless') ? 0 : TOP));
 
-/** Whether a hand gave the dock its height while there was nothing in it. */
-let sized = false;
-
-/** With nothing in it the dock is only a strip; the first notes make it grow to its own height. */
-const small = (): boolean => !sized && useArrangementStore.getState().arrangement === null;
-
 function restingRise(): number {
     const { dockOpen, dockSize } = useUiViewStore.getState();
     if (!isAddonOn('timeline')) return 0;
-    if (dockOpen && small()) return LEAST;
     return dockOpen ? Math.min(tallest(), Math.max(LEAST, Math.round(dockSize * viewportHeight()))) : 0;
 }
 
@@ -99,7 +91,7 @@ function measureRoom(rise: number): number {
     const bottom = top + bounds.height * zoom;
     // Only for what is on screen: a patch panned away stays where it was put.
     if (top > viewportHeight() || bottom < 0) return 0;
-    return Math.max(0, Math.min(bottom - (viewportHeight() - rise - 24), top - TOP - 16));
+    return Math.max(0, Math.min(bottom - (viewportHeight() - rise - PILL), top - TOP - 16));
 }
 
 let connected = false;
@@ -115,9 +107,6 @@ function connect(): void {
     useUiViewStore.subscribe((state, before) => {
         if (held || (state.dockOpen === before.dockOpen && state.dockSize === before.dockSize)) return;
         head();
-    });
-    useArrangementStore.subscribe((state, before) => {
-        if (!held && (state.arrangement === null) !== (before.arrangement === null)) head();
     });
     useAddons.subscribe((state, before) => {
         if (!held && isAddonOn('timeline', state.addons) !== isAddonOn('timeline', before.addons)) head();
@@ -137,8 +126,8 @@ function connect(): void {
     });
 }
 
-/** What an open dock of this height covers of the canvas, the transport on it included. */
-const cover = (rise: number): void => setCanvasCovered(rise > 0 ? rise : PILL + 20);
+/** What a dock of this height covers of the canvas, the transport above it included. */
+const cover = (rise: number): void => setCanvasCovered(Math.max(rise, 20) + PILL);
 
 function head(options?: { velocity?: number; damping?: number }): void {
     const rise = restingRise();
@@ -163,7 +152,6 @@ export function holdDock(): { move: (rise: number) => void; release: (velocity: 
             const rest = settleDock(spring.value, velocity, height, tallest());
             const view = useUiViewStore.getState();
             held = true;
-            sized = true;
             if (rest > 0) view.setDockSize(rest / height);
             view.setDockOpen(rest > 0);
             held = false;

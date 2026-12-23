@@ -125,7 +125,8 @@ export function AskHost() {
             id: ++openings.current,
             start: more.start ?? 'words',
             words: more.words ?? '',
-            offer: more.offer ?? false,
+            // About a node there is something to say, and nothing to add.
+            offer: (more.offer ?? false) && !node,
             from: more.from ?? { x: at.x - 6, y: at.y - 6, width: 12, height: 12 },
             place,
             at: inside ? useCanvasStore.getState().screenToCanvas(inside) : undefined,
