@@ -188,6 +188,20 @@ test('a WebP is a picture like any other, and one the browser cannot read says s
     expect(await nodes(page)).toBe(before);
 });
 
+test('a picture let go on a card that plays a sound is a picture beside it, and the sound stays', async ({ page }) => {
+    await activateCore(page);
+    await drop(page, 'gong.wav', { x: 420, y: 200 }, hit(7, 220, 0));
+    const slot = page.locator('.core-sample .sampler-slot');
+    await expect(slot).toHaveAttribute('data-sample-state', 'loaded');
+    const before = await nodes(page);
+    const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    await drop(page, 'poster.png', { x: 440, y: 260 }, pixel, '.core-sample .sampler-slot');
+    await expect(page.locator('[data-photo-card]')).toHaveAttribute('data-photo-state', 'done');
+    expect(await nodes(page)).toBe(before + 1);
+    await expect(slot).toHaveAttribute('data-sample-state', 'loaded');
+    await expect(page.locator('.core-sample__problem')).toHaveCount(0);
+});
+
 /** A sound of `seconds` that dies away, from a tone and noise. */
 const hit = (seconds: number, hz: number, noise: number) =>
     Buffer.from(writeWav([Float32Array.from({ length: seconds * 24_000 }, (_, i) => Math.exp((-6 * i) / (seconds * 24_000)) * ((1 - noise) * Math.sin((2 * Math.PI * hz * i) / 24_000) + noise * Math.sin(i * i * 12.9898)))], 24_000)).toString('base64');
