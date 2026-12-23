@@ -1,6 +1,7 @@
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { Verb } from '../../song/verbs';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { scrollAtEdge } from '../Arrangement/edgeScroll';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from '../Arrangement/pointerGestureLifetime';
 
 /** Where the hand is, and the keys it holds down now. */
@@ -42,7 +43,7 @@ export function dragEdit(event: ReactPointerEvent, { label, after = POINTER_DRAG
         move: (native) => { if (gesture !== null || Math.hypot(native.clientX - clientX, native.clientY - clientY) >= after) show(native); },
         commit: () => finish(true),
         abort: () => finish(false),
-    }, 'pianoroll');
+    }, 'pianoroll', scrollAtEdge(event, 'x'));
     capture(event);
     if (after === 0) show(event);
 }

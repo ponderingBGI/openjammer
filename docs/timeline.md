@@ -290,8 +290,13 @@ window pointer-up commits, while pointer-cancel, blur, Escape, and that surface 
 restore the exact pre-gesture document. Arrangement teardown never aborts a note's
 gesture. Preview writes share one animation frame. The dominant axis freezes after the
 4 px threshold (scaled 1.75 for coarse pointers), copy-drag is **Alt** held during the drag
-and requires 12 px horizontally, and edge auto-scroll stops after 400 ms when the pointer
-stops moving. Ctrl/Cmd during a drag inverts snap; it does not copy.
+and requires 12 px horizontally. Ctrl/Cmd during a drag inverts snap; it does not copy.
+
+**At the edge.** Whatever is held near an edge of the timeline, or past it, takes the
+timeline along for as long as it is held there: a clip, a note, a frame, a stretch of time,
+a loop, the playhead, a point of automation. The nearer the edge the faster, and faster
+still for two seconds. A hand that took something beside an edge pulls towards it first.
+`edgeScroll.ts` does it for every drag, through `ownPointerGesture`.
 
 **Who owns a finger.** The field is one `overflow: auto` scroller, and a scroller claims
 every touch that crosses its slop unless a descendant says otherwise — so until the

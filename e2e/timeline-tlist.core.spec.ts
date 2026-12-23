@@ -1372,29 +1372,55 @@ test.describe('W6-E2E extras — redesign behaviours (core)', () => {
         expect(overlap.readoutOverRuler).toBe(0);
     });
 
-    test('X2 — a drag past the right edge auto-scrolls the field', async ({ page }) => {
+    test('X2 — what is held at the edge takes the field along, for as long as it is held', async ({ page }) => {
         await openCorePaperSketch(page);
         await zoomIn(page, 5);
         const scrollLeft = () => page.evaluate(() => document.querySelector('.arrangement-scroll')!.scrollLeft);
         const before = await scrollLeft();
-        const from = await clipGrabPoint(page, clips(page).first());
-        const viewport = page.viewportSize()!;
+        const edge = page.viewportSize()!.width - 5;
 
+        const clip = clips(page).first();
+        const from = await clipGrabPoint(page, clip);
         await page.mouse.move(from.x, from.y);
         await page.mouse.down();
-        for (let step = 1; step <= 12; step += 1) {
-            await page.mouse.move(Math.min(viewport.width - 5, from.x + step * 40), from.y);
-        }
-        // The ramp runs only while the pointer MOVES (spec §3, principle 4), so
-        // keep jittering at the edge rather than parking there.
-        for (let tick = 0; tick < 24; tick += 1) {
-            await page.mouse.move(viewport.width - 5 - (tick % 2), from.y);
-            await page.waitForTimeout(40);
-        }
-        const during = await scrollLeft();
+        await page.mouse.move(edge, from.y, { steps: 12 });
+        // The hand rests from here on.
+        await expect.poll(async () => (await scrollLeft()) - before).toBeGreaterThan(450);
+        const box = (await clip.boundingBox())!;
+        expect(box.x, 'the clip stays in the hand').toBeLessThan(edge);
+        expect(box.x + box.width).toBeGreaterThan(edge);
         await page.mouse.up();
+        const left = await scrollLeft();
+        await page.waitForTimeout(150);
+        expect(await scrollLeft(), 'let go, it stands').toBe(left);
+    });
 
-        expect(during - before, 'the field followed the drag past its right edge').toBeGreaterThan(450);
+    test('X2 — a stretch of time is drawn as it will be chosen, and goes on past the edge', async ({ page }) => {
+        await openCorePaperSketch(page);
+        await zoomIn(page, 5);
+        const range = () => page.evaluate(() => [...document.querySelectorAll('.arrangement-range-selection')].map((element) => { const box = element.getBoundingClientRect(); return { width: box.width, height: box.height, label: element.getAttribute('aria-label') }; }));
+        const field = (await page.locator('.arrangement-field-overlay').boundingBox())!;
+        const edge = page.viewportSize()!.width - 5;
+        // Free paper in any lane, with room to pull.
+        const free = await page.evaluate(({ left, right }) => {
+            for (const lane of document.querySelectorAll('.arrangement-lane')) {
+                const { top, height } = lane.getBoundingClientRect();
+                for (let x = left + 20; x < right - 120; x += 8) if (document.elementFromPoint(x, top + height / 2) === lane) return { x, y: top + height / 2, height };
+            }
+            return null;
+        }, { left: field.x, right: edge });
+        expect(free, 'free paper in a lane').not.toBeNull();
+
+        await page.mouse.move(free!.x, free!.y);
+        await page.mouse.down();
+        await page.mouse.move(edge, free!.y, { steps: 8 });
+        await expect.poll(async () => (await range())[0]?.width ?? 0).toBeGreaterThan(field.width);
+        const [held] = await range();
+        expect(held!.height, 'only in the lane it is in').toBeCloseTo(free!.height, 0);
+        await page.mouse.up();
+        const kept = await range();
+        expect(kept).toHaveLength(1);
+        expect(kept[0]!.width).toBeGreaterThanOrEqual(held!.width);
     });
 
     test('X3 — lane divider and header-width handles are view state, not history', async ({ page }) => {

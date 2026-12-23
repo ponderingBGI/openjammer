@@ -224,3 +224,8 @@ export function noteInSong(note: ArrangementNote, clip: ArrangementClip): { tick
     const to = Math.min(start + clip.lengthTick, note.tick + note.durTick);
     return to <= from ? null : { tick: clip.startTick + from - start, endTick: clip.startTick + to - start };
 }
+
+export interface Box { x: number; y: number; width: number; height: number }
+
+/** The box that a drag from `a` to `b` goes over. */
+export const boxBetween = (a: { x: number; y: number }, b: { x: number; y: number }): Box => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) });

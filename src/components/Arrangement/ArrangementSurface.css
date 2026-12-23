@@ -664,13 +664,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-range-selection > span:first-child { left: 3px; }
 .arrangement-range-selection > span:last-child { right: 3px; }
 
-/*
- * A marquee is a PROPOSAL, not a result — neutral dashed (spec D19). Colouring
- * it accent would pre-announce a selection that may turn out to be empty. The
- * range variant keeps the accent because it paints exactly the range it makes.
- */
+/* A frame around clips is neutral: what it chooses is seen on the clips themselves, while it is drawn. */
 .arrangement-marquee { position: absolute; z-index: 8; border: 1px dashed var(--border-control); background: color-mix(in oklab, var(--text-primary) 5%, transparent); pointer-events: none; }
-.arrangement-marquee.is-range { top: var(--arrangement-ruler-height) !important; border-style: solid; border-color: var(--timeline-selection); border-top: 0; border-bottom: 0; background: color-mix(in oklab, var(--timeline-selection) 10%, transparent); }
 
 .arrangement-track:has(.arrangement-clip:focus-visible) .arrangement-lane { outline: 1.5px solid var(--accent-primary); outline-offset: -2px; }
 
