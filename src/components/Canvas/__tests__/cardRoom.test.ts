@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeRoomFor } from '../cardRoom';
+import { comeClose, makeRoomFor, stepBack } from '../cardRoom';
 import { useCanvasStore } from '../../../store/canvasStore';
 
 /** A card where the canvas puts it, 100 wide and as high as `height` says. */
@@ -83,6 +83,35 @@ describe('room for an opened card', () => {
         vi.advanceTimersByTime(500);
         expect(tall.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
         expect(useCanvasStore.getState().zoom).toBeCloseTo(0.6);
+    });
+
+    it('comes close to a card until it fills the canvas, and steps back to where it was', () => {
+        const element = card('a', () => 100);
+        makeRoomFor('a');
+        vi.advanceTimersByTime(500);
+        expect(stepBack()).toBe(false);
+        comeClose('a');
+        vi.advanceTimersByTime(500);
+        const near = element.getBoundingClientRect();
+        expect(useCanvasStore.getState().zoom).toBeCloseTo(2);
+        expect(near.left + near.width / 2).toBeCloseTo(400);
+        expect(stepBack()).toBe(true);
+        vi.advanceTimersByTime(500);
+        expect(useCanvasStore.getState()).toMatchObject({ pan: { x: 0, y: 0 }, zoom: 1 });
+        expect(stepBack()).toBe(false);
+    });
+
+    it('comes no closer than a tall card fits, and goes back when it closes', () => {
+        const tall = card('b', () => 320);
+        comeClose('b');
+        vi.advanceTimersByTime(500);
+        const box = tall.getBoundingClientRect();
+        expect(box.top).toBeGreaterThanOrEqual(0);
+        expect(box.bottom).toBeLessThanOrEqual(400);
+        makeRoomFor(null);
+        vi.advanceTimersByTime(500);
+        expect(useCanvasStore.getState().zoom).toBeCloseTo(1);
+        expect(stepBack()).toBe(false);
     });
 
     it('leaves a canvas that was moved under an opened card that had room', () => {

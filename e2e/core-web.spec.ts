@@ -473,6 +473,21 @@ test('a controller plugged in where another was takes its place, and one undo gi
     const plug = (...names: string[]) => page.evaluate((all) => (window as unknown as { __plug: (names: string[]) => void }).__plug(all), names);
     await plug('Minilab3 MIDI');
     await expect(node(page, 'keys').getByText('Arturia MiniLab 3')).toBeVisible();
+
+    // `E` brings the device up to fill the canvas, and plays nothing; `Q` goes back.
+    await page.setViewportSize({ width: 1600, height: 1200 });
+    await openCard(page, 'keys');
+    const wide = async () => (await node(page, 'keys').boundingBox())!.width;
+    await expect.poll(wide).toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    const before = await wide();
+    await page.keyboard.press('e');
+    await expect.poll(wide).toBeGreaterThan(before * 1.2);
+    await page.screenshot({ path: test.info().outputPath('minilab-close.png') });
+    await page.keyboard.press('q');
+    await expect.poll(async () => Math.abs((await wide()) - before)).toBeLessThan(2);
+    await page.keyboard.press('Escape');
+
     await plug();
     await plug('Launchkey Mini MK3 MIDI Port');
     await expect(node(page, 'keys').getByText('Novation Launchkey Mini MK3')).toBeVisible();

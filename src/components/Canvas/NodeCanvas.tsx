@@ -8,7 +8,6 @@ import type { Position, Connection, GraphNode } from '../../engine/types';
 import { useGraphStore, getNodeDimensions, type NodeBounds } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
-import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
@@ -31,6 +30,7 @@ import { nearestCable } from './nearestCable';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import type { CableFeed } from './cableSignal';
+import { comeClose, stepBack } from './cardRoom';
 import { leanWhileCarried, tilt, useLean } from './leanIn';
 import { PresenceOverlay } from '../Collab/PresenceOverlay';
 import { registerBindingSet } from '../../keymap/registry';
@@ -690,7 +690,7 @@ export function NodeCanvas() {
             // The level grammar, the same on all three surfaces: `E` goes in, `Q` comes out.
             if (actionId === 'canvas.exitLevel') {
                 // Out of a written node's source first, as out of a group.
-                if (leaveInside()) {
+                if (leaveInside() || stepBack()) {
                     e.preventDefault();
                     return;
                 }
@@ -729,8 +729,8 @@ export function NodeCanvas() {
                     e.preventDefault();
                     return;
                 }
-                // Nothing in there: say so.
-                if (selectedNode) useUIFeedbackStore.getState().flashNode(selectedNode.id);
+                // Nothing in there: the card itself, as large as it fits.
+                if (selectedNode) comeClose(selectedNode.id);
                 e.preventDefault();
                 return;
             }
