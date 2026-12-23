@@ -231,6 +231,12 @@ pub struct Stage {
     heard: Vec<f32>,
     /// The same as it reaches the speakers, see [`Stage::card`].
     card: Vec<f32>,
+    /// It holds the last block.
+    carded: bool,
+    /// Where the sound of the program before an edit goes over into the new one's.
+    seam: oj_core::level::Seam,
+    /// How many frames the last block of sound had.
+    length: usize,
     /// The fader and the meter of each `audio.out` node.
     outlets: BTreeMap<String, oj_core::level::Outlet>,
     /// What the page's input took for the next block: for each frame one
@@ -520,6 +526,20 @@ impl Stage {
         for (at, node) in program.nodes.iter().enumerate() {
             named.entry(node.as_str()).or_insert(at);
         }
+        // One that went into a group or came out of one plays on.
+        if let Some(going) = &mut self.going {
+            let plays = |kind: &str| kinds.get(kind).is_some_and(|spec| !spec.job);
+            let moved = oj_core::moved(going.engine.program(), &program, plays);
+            going.engine.rename(&moved);
+            for (from, to) in moved {
+                if let Some(state) = self.states.remove(&from) {
+                    self.states.insert(to.clone(), state);
+                }
+                if let Some(module) = self.failed.remove(&from) {
+                    self.failed.insert(to, module);
+                }
+            }
+        }
         // A node that is gone gives its state back, so that a node added
         // later under its id starts new and a long session does not grow.
         let modules = &mut self.modules.held;
@@ -707,6 +727,7 @@ impl Stage {
         self.stock(&mut engine, &split);
         match self.going.take() {
             Some(mut going) => {
+                self.seam.changed();
                 let fresh = going.beat.swap(going.engine.program(), engine.program());
                 engine.carry(&going.engine);
                 // A clock that is new has not run yet: like at the start, it
@@ -915,6 +936,8 @@ impl Stage {
                 self.timeline.begin_block();
                 self.heard.clear();
                 self.heard.resize(frames * going.channels, 0.0);
+                self.length = frames;
+                self.carded = false;
             }
             self.at = Some((clock, frames, 0));
             return true;
@@ -1429,12 +1452,26 @@ impl Stage {
         &self.heard
     }
 
-    /// [`Stage::heard`] as the speakers take it: held to full scale by the
-    /// soft ceiling of `oj serve`. A render writes what was heard.
+    /// [`Stage::heard`] as the speakers take it: an edit does not tear it,
+    /// and the soft ceiling of `oj serve` holds it to full scale. A render
+    /// writes what was heard.
     pub fn card(&mut self) -> &[f32] {
+        if self.carded {
+            return &self.card;
+        }
+        self.carded = true;
         self.card.clear();
-        self.card
-            .extend(self.heard.iter().map(|s| oj_core::level::clip(*s)));
+        self.card.extend_from_slice(&self.heard);
+        let mut wide = self.going.as_ref().map_or(1, |going| going.channels);
+        // A patch whose last output went is silent, but not from one sample to the next.
+        if wide == 0 {
+            wide = self.seam.wide();
+            self.card.resize(self.length * wide, 0.0);
+        }
+        (self.seam).pass(&mut self.card, wide, self.sample_rate as f32);
+        for sample in &mut self.card {
+            *sample = oj_core::level::clip(*sample);
+        }
         &self.card
     }
 

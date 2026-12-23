@@ -35,7 +35,7 @@
 import { songId, type SongNames } from './coreSongNotes';
 import { playedBy } from './passes';
 import { splitRef, type CoreDoc, type Kind } from './protocol';
-import type { Arrangement } from '../song/types';
+import type { Arrangement, ArrangementClip, ArrangementTrack } from '../song/types';
 import type { CoreSession } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { setTimelineLevelSource, type TimelineLevelSource } from '../components/Arrangement/timelineSignalLevels';
@@ -50,9 +50,6 @@ export const STRIP_GAIN_KIND = 'audio.gain';
 /** How long the gain stage takes from silence to full, in seconds: the pace of `audio.out`'s fader, so a change does not click. */
 export const STRIP_GLIDE = 0.01;
 const TRACK_KIND = 'timeline.track';
-
-/** The address of the whole patch's level among the timeline's levels. */
-export const MASTER_LEVEL = '__master__';
 
 /**
  * The patch's wires read once, by where they come from, each in the patch's
@@ -344,12 +341,14 @@ function mixKey(track: { gainDb?: number; pan?: number; mute?: boolean; solo?: b
  * soloed track put back or taken away too.
  */
 export function mixChanged(before: Arrangement | null | undefined, after: Arrangement): string[] {
+    // A clip of notes is heard at its gain through its track's strip.
+    const gains = ({ sources }: Arrangement, track: ArrangementTrack) => track.clips.flatMap((clip) => (clip.gain !== undefined && sources?.[clip.sourceId]?.kind === 'midi' ? [`${clip.id}:${clip.gain}`] : [])).sort().join();
     const had = new Map((before?.tracks ?? []).map((track) => [track.id ?? track.ref, track]));
     const changed: string[] = [];
     for (const track of after.tracks) {
         const id = track.id ?? track.ref;
         const old = had.get(id);
-        if (old && mixKey(old) !== mixKey(track)) changed.push(id);
+        if (old && (mixKey(old) !== mixKey(track) || (old.clips !== track.clips && gains(before!, old) !== gains(after, track)))) changed.push(id);
     }
     // Which tracks are soloed, across both: a soloed track put back (an undone
     // removal) or taken away changes what the others are heard at too.
@@ -360,10 +359,17 @@ export function mixChanged(before: Arrangement | null | undefined, after: Arrang
 
 const MIX_FIELDS = new Set(['gainDb', 'pan']);
 
+/** Whether the clips of a track are the same but for their gains. */
+const onlyGainsMoved = (before: readonly ArrangementClip[], after: readonly ArrangementClip[]): boolean =>
+    before.length === after.length && after.every((clip, i) => {
+        const old = before[i]!;
+        return clip === old || [...new Set([...Object.keys(old), ...Object.keys(clip)])].every((key) => key === 'gain' || old[key as keyof ArrangementClip] === clip[key as keyof ArrangementClip]);
+    });
+
 /**
- * Whether `after` differs from `before` only in the gain and pan of tracks:
- * what a fader or a pan being dragged changes, sent while it moves so that it
- * is heard as it moves.
+ * Whether `after` differs from `before` only in the gain and pan of tracks
+ * and the gain of clips: what a hand on a level changes, sent while it moves
+ * so that it is heard as it moves.
  */
 export function onlyLevelsMoved(before: Arrangement | null | undefined, after: Arrangement | null | undefined): boolean {
     if (!before || !after || before === after) return false;
@@ -378,7 +384,7 @@ export function onlyLevelsMoved(before: Arrangement | null | undefined, after: A
         if (a === b) continue;
         for (const key of new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof typeof a>) {
             if (a[key] === b[key]) continue;
-            if (!MIX_FIELDS.has(key)) return false;
+            if (!MIX_FIELDS.has(key) && !(key === 'clips' && onlyGainsMoved(a.clips, b.clips))) return false;
             moved = true;
         }
     }
@@ -427,19 +433,18 @@ export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: So
     return outs;
 }
 
-/** Every `audio.out` at the top of the patch: what the master level is the loudest of. */
+/** Every `audio.out` at the top of the patch. */
 function patchOutputs(patch: CoreDoc): string[] {
     return [...patch.nodes].filter(([, n]) => n.kind === STRIP_OUT_KIND).map(([id]) => id);
 }
 
 /**
- * Give the timeline's levels (the mixer's meters, the lanes' level beads and
- * the transport pill's master meter) from the engine: each `audio.out`'s
- * `peak_left` and `peak_right`, and the end of each track's strip that goes on
- * with others, watched through the value hub, so they come
- * at most 30 times a second and only while something shows them. A level is
- * the louder side's peak, keyed by the output's id, by the ids of the tracks
- * whose sound it is, and as {@link MASTER_LEVEL} the loudest output's.
+ * Give the timeline's levels (what runs along the heads of its lanes) from the
+ * engine: each `audio.out`'s `peak_left` and `peak_right`, and the end of each
+ * track's strip that goes on with others, watched through the value hub, so
+ * they come at most 30 times a second and only while something shows them. A
+ * level is the louder side's peak, keyed by the output's id and by the ids of
+ * the tracks whose sound it is.
  * Returns the function that stops it.
  */
 export function attachCoreMixerLevels(session: CoreSession): () => void {
@@ -454,15 +459,11 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
         const peak = (out: string) => Math.max(read(`${out}.peak_left`), read(`${out}.peak_right`));
         const give = () => {
             const levels = new Map<string, number>();
-            let master = 0;
             for (const out of outs) {
-                const level = peak(out);
-                levels.set(out, level);
-                master = Math.max(master, level);
+                levels.set(out, peak(out));
             }
             for (const stream of streams) levels.set(stream, read(stream));
             for (const [id, found] of byTrack) levels.set(id, Math.max(0, ...found.map((out) => levels.get(out) ?? 0)));
-            levels.set(MASTER_LEVEL, master);
             deliver(levels);
         };
         // The levels are given once for all the peaks one flush of values

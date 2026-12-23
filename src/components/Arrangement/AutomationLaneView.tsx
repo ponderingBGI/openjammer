@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
-import { SegmentedControl, Select, StatusPill } from '@openjammer/oj-ui';
+import { IconButton, IconClose, SegmentedControl, Select, StatusPill } from '@openjammer/oj-ui';
 import { addressableTrackParams, descriptorForLane, evaluateAutomation, subscribeTrackParams, trackParamsRevision } from '../../song/automation';
 import { moveAutomationPoints, setAutomationRange } from '../../song/ops';
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { scrollAtEdge } from './edgeScroll';
 import { ownPointerGesture } from './pointerGestureLifetime';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
@@ -64,6 +65,7 @@ export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { ar
                     {missing ? <option value="" disabled hidden>–</option> : null}
                     {paramGroups.map((group) => <optgroup key={group} label={group}>{params.filter((param) => param.label.group === group).map((param) => <option key={`${param.ref}:${param.id}`} value={`${param.ref}:${param.id}`}>{param.label.name}</option>)}</optgroup>)}
                 </Select>
+                <IconButton className="arrangement-automation__close" icon={<IconClose size={12} />} label={`Hide automation for ${track.name ?? track.ref}`} hint="Put away" onClick={() => useTrackLaneViewStore.getState().showAutomationLane(track.id ?? track.ref, null)} />
                 {/* A lane that is not heard says why in a word on a tinted pill, where its value would be; the rest is its hover hint. Off says so on its own switch. */}
                 {missing
                     ? <StatusPill status="warn" className="arrangement-automation__status" hint={HINTS.laneNoTarget}>No target</StatusPill>
