@@ -184,7 +184,7 @@ test('the empty field is a shelf of what can be added: by a press, by the arrows
     await expect(things.first()).toHaveText('Gain');
     await field(page).fill('');
     // Down is a row, right the next one, and up from the first row the words again.
-    for (const [key, name] of [['ArrowDown', 'Keys'], ['ArrowRight', 'Synth'], ['ArrowDown', 'Microphone'], ['ArrowLeft', 'Sampler'], ['ArrowUp', 'Keys']] as const) {
+    for (const [key, name] of [['ArrowDown', 'Keys'], ['ArrowRight', 'Synth'], ['ArrowDown', 'Looper'], ['ArrowLeft', 'Microphone'], ['ArrowUp', 'Keys']] as const) {
         await page.keyboard.press(key);
         await expect(chosen).toHaveText(name);
     }

@@ -52,7 +52,7 @@
     stroke-width: 4;
     stroke-linejoin: round;
     paint-order: stroke;
-    font-family: var(--font-sans);
+    font-family: var(--font-mono);
     font-size: var(--text-xs);
     text-anchor: middle;
     pointer-events: none;
