@@ -13,6 +13,7 @@
  */
 
 import type { Action, ActionCtx } from '../store/commandRegistry';
+import { wordsForKind } from './kindWords';
 import { kindTitle } from './projection';
 import type { Kind } from './protocol';
 
@@ -68,6 +69,7 @@ export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: Act
             group,
             path: [group],
             keywords: [kind.id, kindPrefix(kind.id), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin'] : []), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
+            aka: wordsForKind(kind.id),
             targets: ['global', 'canvasPoint', 'selection'],
             surfaces: ['palette', 'menu'],
             run: (ctx) => add(kind.id, ctx),

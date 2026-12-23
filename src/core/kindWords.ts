@@ -1,0 +1,93 @@
+/**
+ * What people call the things the engine has, for the field on the canvas: a
+ * musician types "mic", "drums" or "tempo", not the name a kind was given.
+ * Each word names its kind as its own name does (`Action.aka`), so Enter adds
+ * it. A word that fits several kinds names each of them.
+ */
+
+import { INSTRUMENT_DEFINITIONS } from '../audio/instrumentCatalog';
+import type { Action, ActionCtx } from '../store/commandRegistry';
+import { familyOf } from './coreInstruments';
+import { VOICE_FAMILIES } from './liveFaces';
+
+/** By kind, separated by commas: a word can be two. */
+const WORDS: Readonly<Record<string, string>> = {
+    'audio.in': 'microphone, mic, input, line in, vocals, singing',
+    'audio.out': 'sound out, output, headphones, master',
+    'audio.poly': 'synthesizer, synthesiser, instrument',
+    'keys.in': 'keyboard',
+    'midi.in': 'midi keyboard, controller, launchpad',
+    'audio.gain': 'volume, loudness, fader, boost, amplifier',
+    'audio.mix': 'mixer, blend sounds, sum',
+    'audio.pan': 'panning, balance, left, right',
+    'audio.width': 'stereo, wide',
+    'audio.delay': 'echo, dub',
+    'audio.reverb': 'room, hall, space, ambience',
+    'audio.convolution': 'impulse response, cabinet, room',
+    'audio.distortion': 'overdrive, fuzz, drive, saturation, amp',
+    'audio.filter': 'eq, equalizer, equaliser, wah, high pass, highpass, band pass',
+    'audio.lowpass': 'low pass, muffle, warm',
+    'audio.limiter': 'compressor, maximizer, loud',
+    'audio.multiply': 'ring modulator, vca',
+    'audio.sweep': 'auto wah',
+    'audio.envelope': 'envelope follower, sidechain',
+    'audio.looper': 'loop pedal, loop station, loops, overdub',
+    'audio.recorder': 'recording, tape',
+    'audio.sample': 'sound file, audio file, one shot, wav, mp3',
+    'audio.sampler': 'mpc, pads, chop',
+    'audio.soundfont': 'sf2, drum kit, orchestra, general midi',
+    'audio.sine': 'oscillator, tone, sub',
+    'audio.saw': 'oscillator',
+    'audio.string': 'guitar, harp',
+    'audio.click': 'metronome, click track, count in',
+    'note.steps': 'sequencer, step sequencer, arpeggiator, pattern, melody, beat',
+    'ctl.transport': 'tempo, bpm, clock, metronome',
+    'ctl.lfo': 'modulation, wobble, vibrato, tremolo',
+    'ctl.pulse': 'beat, trigger',
+    'picture.file': 'picture, image, jpg, png',
+    'picture.out': 'screen, display, projector, visuals',
+    'picture.plasma': 'visuals, animation',
+    'colour.mix': 'color, light',
+    'colour.hsv': 'color, light',
+};
+
+const listed = (words: string) => words.split(',').map((word) => word.trim());
+
+/** What people call a kind, beside its name. */
+export const wordsForKind = (kind: string): string[] => (WORDS[kind] ? listed(WORDS[kind]) : []);
+
+/** The kind that plays an instrument by its family, with no file to load. */
+const VOICE = 'audio.voice';
+/** What people call a family, beside its name and the catalogue's instruments. */
+const FAMILY_WORDS: Readonly<Record<string, string>> = {
+    'E-piano': 'electric piano, rhodes, wurlitzer',
+    Organ: 'hammond',
+    Mallet: 'mallets, vibes',
+    Bell: 'bells',
+    Pluck: 'guitar, plucked',
+    Bass: 'bass guitar, electric bass, synth bass',
+    Strings: 'orchestra, string section',
+    Brass: 'horn, horns',
+    Reed: 'sax, saxophone, woodwinds',
+    Pad: 'pads, choir, ambient',
+    Percussion: 'drums, drum kit, kick, snare, hi hat, beat',
+};
+
+/**
+ * One action per instrument the engine plays by itself, named after it: "Add
+ * Piano". Found by the name of every instrument the catalogue has that it
+ * stands for ("trumpet" is Brass). In the field only: a menu has the kind. Its
+ * first family, plain keys, is what the kind itself adds.
+ */
+export function instrumentActions(add: (kind: string, sets: ReadonlyMap<string, number>, ctx?: ActionCtx) => void): Action[] {
+    const played = VOICE_FAMILIES.map((): string[] => []);
+    for (const definition of INSTRUMENT_DEFINITIONS) played[familyOf(definition)]!.push(definition.name.toLowerCase());
+    return VOICE_FAMILIES.map((name, family): Action => ({
+        id: `node.add.instrument.${family}`,
+        title: `Add ${name}`,
+        group: 'Instruments',
+        aka: [...listed(FAMILY_WORDS[name] ?? name), ...played[family]!],
+        targets: ['global', 'canvasPoint', 'selection'],
+        run: (ctx) => add(VOICE, new Map([['family', family]]), ctx),
+    })).slice(1);
+}

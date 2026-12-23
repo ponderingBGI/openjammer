@@ -49,6 +49,7 @@ import { attachCoreRemote } from './coreRemote';
 import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { useCoreLibraryPanel } from './coreLibraryPanel';
 import { kindActions } from './kindActions';
+import { instrumentActions } from './kindWords';
 import {
     addNodeLines,
     againLines,
@@ -458,6 +459,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
         // The add-node menu and the palette: one action per kind.
         registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx?.point))));
+        if (session.kinds.has('audio.voice')) registered.push(registerAll(instrumentActions((kind, sets, ctx) => void addAndChoose(kind, ctx?.point, sets))));
         registered.push(registerAll(groupActions()));
     };
     /** The old menu's Empty Node, and grouping what is chosen and taking it apart. */
@@ -540,11 +542,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (!kind || !(await readInside(kind))) return;
         }
     };
-    const addAndChoose = async (kind: string, position?: Position) => {
+    const addAndChoose = async (kind: string, position?: Position, sets?: ReadonlyMap<string, number>) => {
         const level = scope(viewed());
         const size = level && nodeSize(level.model, kind);
         const place = size ? placeInSight(size, viewed(), position) : position;
-        const id = await binding.addKind(kind, place);
+        const id = await binding.addKind(kind, place, sets);
         if (id && size && place) stepBackFor({ ...place, ...size });
         // Chosen, like an add from the old menu: the visible answer to "which one is new".
         if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
@@ -1049,12 +1051,18 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     let clip: (CoreClip & { from: string | null }) | null = null;
     let pastes = 0;
     /**
-     * Lines that place a node, preceded, when the layout holds no place yet for
-     * some nodes, by a place for each of those where it is seen: the first place
-     * written must not let the page lay the rest out again (`moveTo` in canvas.js).
+     * Lines that place, wire or delete a node, preceded, when the layout holds
+     * no place yet for some nodes, by a place for each of those where it is
+     * seen (`moveTo` in canvas.js). The page lays such nodes out along the
+     * wires, so without this the rest would stand elsewhere the next time the
+     * project is opened.
      */
-    const keepPlaces = (level: Scope, lines: string[]): string[] =>
-        lines.some((line) => line.startsWith('layout node ')) ? [...moveLines(level.model, overlayOf(levelOf(level)), new Map()), ...lines] : lines;
+    const keepPlaces = (level: Scope, lines: string[]): string[] => {
+        if (!lines.some((line) => /^(layout node|wire|unwire|del) /.test(line))) return lines;
+        const gone = new Set(lines.flatMap((line) => (line.startsWith('del ') ? [line.slice(4)] : [])));
+        const kept = moveLines(level.model, overlayOf(levelOf(level)), new Map()).filter((line) => !gone.has(line.split(' ', 3)[2]!));
+        return [...kept, ...lines];
+    };
 
     /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
     const again = (from: CoreClip & { from?: string | null }, holder: string | null, dx: number, dy: number, label: string) => {
@@ -1129,7 +1137,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             lines.push(...dropLeadLines(model(), session.insides, kind, (side, port, lead) =>
                 gone.has(splitRef(lead)[0]) || leads.some((l) => l.side === side && l.port === port && (side === 'out' || l.lead === lead))));
         }
-        return [...lines, ...scopedLines(level.kind, deleteLines(level.model, nodes, wires))];
+        return [...lines, ...scopedLines(level.kind, keepPlaces(level, deleteLines(level.model, nodes, wires)))];
     };
 
     /** Store ids grouped by the holder they are inside. */
@@ -1334,7 +1342,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 }
                 // An input listens to one thing: a port of the group leading to it lets go of it.
                 if (kind) before.push(...dropLeadLines(model(), session.insides, kind, (side, _port, lead) => side === 'in' && lead === to));
-                return [...before, ...scopedLines(level.kind, lines)];
+                return [...before, ...scopedLines(level.kind, keepPlaces(level, lines))];
             };
             enqueue({ build, record: true, label: 'Connect' });
             if (source.local === PANEL_IN) return leadConnectionId(prefix, 'in', sourcePortId, to);

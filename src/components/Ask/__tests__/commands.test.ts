@@ -7,7 +7,7 @@ import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
-const add = (id: string, title: string, more: { keywords?: string[]; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
+const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
 const fitting = (words: string) => fittingCommands(words, buildPaletteCtx()).map(({ action, named }) => [action.title, named]);
 
 beforeEach(() => {
@@ -29,6 +29,15 @@ describe('the commands that fit', () => {
 
     it('are found by another word for them, but that does not name them', () => {
         expect(fitting('room')).toEqual([['Add Reverb', false]]);
+    });
+
+    it('are named by what people call them too, after what is called so itself', () => {
+        add('room', 'Add Room');
+        add('delay', 'Add Delay', { aka: ['echo', 'room echo'] });
+        expect(fitting('echo')).toEqual([['Add Delay', true]]);
+        expect(fitting('room').map(([title]) => title)).toEqual(['Add Room', 'Add Delay', 'Add Reverb']);
+        // One letter is no name yet, or most of them would be what Enter adds.
+        expect(fitting('e')).toEqual([]);
     });
 
     it('are none for a sentence', () => {
