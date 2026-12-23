@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { openCard } from './helpers/openCard';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /**
  * Every control on a card is what it is (`choices=` and `step=` in a kind's
@@ -31,6 +32,7 @@ async function start(page: Page): Promise<void> {
 
 test('the pedal is a switch: flipped, a key let go rings on, and undo lets it go', async ({ page }) => {
     await start(page);
+    await keyboardOn(page);
     await say(page, 'unwire synth.sustain');
     await page.evaluate(() => {
         const w = window as unknown as Core;
