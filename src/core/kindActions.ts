@@ -57,8 +57,10 @@ const rank = (kind: string) => {
 /**
  * One "Add <kind>" action per kind, grouped by prefix and sorted within a group
  * by name. `add` runs with the surface's context (the clicked canvas point).
+ * A kind of an add-on that is not on (`on`) is found by searching and is in no
+ * menu: choosing it adds it.
  */
-export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void): Action[] {
+export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void, on: (kind: Kind) => boolean = () => true): Action[] {
     const sorted = [...kinds].sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
     return sorted.map((kind): Action => {
         const group = kindGroup(kind.id);
@@ -69,7 +71,7 @@ export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: Act
             path: [group],
             keywords: [kind.id, kindPrefix(kind.id), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin'] : []), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
             targets: ['global', 'canvasPoint', 'selection'],
-            surfaces: ['palette', 'menu'],
+            surfaces: on(kind) ? ['palette', 'menu'] : ['palette'],
             run: (ctx) => add(kind.id, ctx),
         };
     });

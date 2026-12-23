@@ -1,0 +1,76 @@
+/*
+ * A dropped file that waits to become a node: an outline on the paper. It lands
+ * with the weight of the drop, and fills in when it is added.
+ */
+.addon-ask__frame {
+    cursor: default;
+}
+
+.addon-ask {
+    --land: 460ms linear(0, 0.32 12%, 0.78 26%, 1.06 40%, 1.09 47%, 1.02 62%, 0.99 74%, 1);
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    width: max-content;
+    min-height: 48px;
+    padding: 6px 6px 6px 14px;
+    border: 1.5px dashed var(--border-control);
+    border-radius: var(--radius-lg);
+    background: color-mix(in oklab, var(--bg-node) 94%, transparent);
+    color: var(--text-primary);
+    font-size: var(--text-md);
+    animation: addon-ask-land var(--land) both;
+    transition: background 320ms ease, border-color 320ms ease, box-shadow 320ms ease;
+}
+
+.addon-ask[data-state='adding'] {
+    border: 1.5px solid var(--accent-primary);
+    background: var(--bg-node);
+    box-shadow: var(--shadow-overlay);
+}
+
+.addon-ask__name {
+    max-width: 260px;
+    margin-right: var(--space-sm);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.addon-ask a {
+    text-decoration: none;
+}
+
+/* Not taken: it shakes its head. */
+.addon-ask[data-state='unknown'],
+.addon-ask[data-state='failed'] {
+    padding-right: 14px;
+    animation: addon-ask-land var(--land) both, addon-ask-no 420ms 480ms ease-out;
+}
+
+.addon-ask[data-state='unknown'] .addon-ask__name,
+.addon-ask[data-state='failed'] .addon-ask__name {
+    margin-right: 0;
+    color: var(--text-secondary);
+    white-space: normal;
+}
+
+@keyframes addon-ask-land {
+    from {
+        opacity: 0;
+        transform: translateY(-14px) scale(0.86);
+    }
+}
+
+@keyframes addon-ask-no {
+    20% { transform: translateX(-9px) rotate(-1.2deg); }
+    45% { transform: translateX(7px) rotate(0.9deg); }
+    70% { transform: translateX(-4px) rotate(-0.4deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .addon-ask {
+        animation: none;
+        transition: none;
+    }
+}

@@ -2,7 +2,7 @@
  * OpenJammer - Node-based music generation tool
  */
 
-import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useRef, useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { Toaster } from 'sonner';
 import { NodeCanvas } from './components/Canvas/NodeCanvas';
 import { LiveAnnouncer } from './a11y/LiveAnnouncer';
@@ -55,6 +55,7 @@ import { chromeHidden, showsTransport, useSurfaceMemory } from './components/She
 import { useBindingSet, useKeymapArbiter } from './keymap/useKeymap';
 import { ExportHost } from './components/Export';
 import { coreParts } from './core/coreParts';
+import { isAddonOn, useAddonOn } from './core/addons';
 import { getInvoke } from './ai/tauri';
 import './styles/global.css';
 
@@ -151,6 +152,14 @@ function App() {
   const dockOpen = useUiViewStore((s) => s.dockOpen);
   const dockRoom = useUiViewStore((s) => s.dockRoom);
   const dockShown = useDockShown();
+  // The timeline is an add-on: taken out, it leaves with its edge and its key; put in, it comes up.
+  const timeline = useAddonOn('timeline');
+  const timelineWas = useRef(timeline);
+  useEffect(() => {
+    if (!timeline && dockOpen) useUiViewStore.getState().setDockOpen(false);
+    if (timeline && !timelineWas.current) useUiViewStore.getState().setDockOpen(true);
+    timelineWas.current = timeline;
+  }, [timeline, dockOpen]);
   // Whether the timeline is open, as the address asks or as it was left for the patch.
   useSurfaceMemory();
   // `?chrome=0`: no top bar and no transport pill, for a view that sits inside another product.
@@ -200,6 +209,7 @@ function App() {
       {
         actionId: 'view.toggleArrangement',
         run: () => {
+          if (!isAddonOn('timeline')) return false;
           useUiViewStore.getState().toggleDock();
           const hands = useUiViewStore.getState().surface;
           requestAnimationFrame(() => {
@@ -233,20 +243,24 @@ function App() {
       <LiveAnnouncer />
 
       {/* The timeline, docked below the canvas. */}
-      <Suspense fallback={<RoomPending room="arrangement" visible={dockShown && dockRoom === 'arrangement'} />}>
-        <ArrangementSurface
-          active={dockOpen && dockRoom === 'arrangement'}
-          visible={dockShown && dockRoom === 'arrangement'}
-          songNodeId={songNodeId}
-        />
-      </Suspense>
-      <Suspense fallback={<RoomPending room="pianoroll" visible={dockShown && dockRoom === 'pianoroll'} />}>
-        <PianoRollSurfaceHost
-          active={dockOpen && dockRoom === 'pianoroll'}
-          visible={dockShown && dockRoom === 'pianoroll'}
-        />
-      </Suspense>
-      <DockEdge />
+      {(timeline || dockShown) && (
+        <>
+          <Suspense fallback={<RoomPending room="arrangement" visible={dockShown && dockRoom === 'arrangement'} />}>
+            <ArrangementSurface
+              active={dockOpen && dockRoom === 'arrangement'}
+              visible={dockShown && dockRoom === 'arrangement'}
+              songNodeId={songNodeId}
+            />
+          </Suspense>
+          <Suspense fallback={<RoomPending room="pianoroll" visible={dockShown && dockRoom === 'pianoroll'} />}>
+            <PianoRollSurfaceHost
+              active={dockOpen && dockRoom === 'pianoroll'}
+              visible={dockShown && dockRoom === 'pianoroll'}
+            />
+          </Suspense>
+          <DockEdge />
+        </>
+      )}
 
       {studioOpened && (
         <Suspense fallback={null}>
@@ -259,7 +273,7 @@ function App() {
       )}
 
       <div className="sr-only" aria-live="polite">
-        {surface === 'studio' ? 'Studio' : dockOpen ? (dockRoom === 'pianoroll' ? 'Piano roll open' : 'Timeline open') : 'Timeline closed'}
+        {surface === 'studio' ? 'Studio' : !timeline ? '' : dockOpen ? (dockRoom === 'pianoroll' ? 'Piano roll open' : 'Timeline open') : 'Timeline closed'}
       </div>
 
       {/* The app's few controls, in the top corners, and the one transport, riding on the dock. Neither with `?chrome=0`. */}

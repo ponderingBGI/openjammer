@@ -23,7 +23,11 @@ async function openBrowser(page: import('@playwright/test').Page) {
 test('the Browser in a page lists the kinds it runs, to insert, and offers nothing a page cannot do', async ({ page }) => {
     await activateCore(page);
     const browser = await openBrowser(page);
+    // Effects are an add-on that is out at first: search finds what it brings, and only search does.
     const delay = browser.getByRole('option', { name: 'Delay, OpenJammer', exact: true });
+    await expect(browser.getByText(/\d+ kinds\. Drag one onto the canvas/)).toBeVisible();
+    await expect(delay).toHaveCount(0);
+    await browser.getByRole('searchbox').fill('delay');
     await expect(delay).toBeVisible();
     await expect(delay).toContainText('Space');
     await expect(delay.getByRole('button', { name: 'Insert', exact: true })).toBeVisible();

@@ -78,6 +78,7 @@ interface SelectionBox {
 }
 
 export function NodeCanvas() {
+    const AddonAsks = coreParts()?.AddonAsks;
     const canvasRef = useRef<HTMLDivElement>(null);
     const [contextMenu, setContextMenu] = useState<Position | null>(null);
     /** The card the open menu belongs to, or null for the empty-canvas menu. */
@@ -638,23 +639,12 @@ export function NodeCanvas() {
             if (id && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             return;
         }
-        // Photos dropped from the computer, a Photo node each.
+        // Files from the computer, each the node that opens it.
         if (e.dataTransfer.files.length) {
             e.preventDefault();
-            const binding = useCoreRuntime.getState().binding;
-            const dropPhotos = coreParts()?.dropPhotosOnCanvas;
-            const dropWorkflows = coreParts()?.dropWorkflowsOnCanvas;
-            if (!binding || !dropPhotos || !dropWorkflows) return;
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
-            // The level the photos were let go at, with where: the canvas may show another by the time they are sent.
-            const holder = useCanvasNavigationStore.getState().currentViewNodeId;
-            // The list goes when the drop event ends: what was dropped is kept here first.
-            const files = Array.from(e.dataTransfer.files);
-            // A ComfyUI workflow (API format, a JSON file) becomes a ComfyUI card that runs it; photos a Photo node each, below it.
-            const workflows = await dropWorkflows(binding, files, at, holder);
-            const photos = await dropPhotos(binding, files, workflows.ids.length ? { x: at.x, y: at.y + workflows.ids.length * 320 } : at, holder);
-            const ids = [...workflows.ids, ...photos.ids];
-            if (ids.length && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
+            // The files and the level are read now: both may be others once this waits.
+            void coreParts()?.dropFiles(Array.from(e.dataTransfer.files), at, useCanvasNavigationStore.getState().currentViewNodeId);
             return;
         }
         const itemDataStr = e.dataTransfer.getData('application/library-item');
@@ -1811,6 +1801,7 @@ export function NodeCanvas() {
                         {Array.from(nodes.values()).map((node) => (
                             <NodeWrapper key={node.id} node={node} />
                         ))}
+                        {AddonAsks && <AddonAsks />}
                     </div>
 
                     {/* Audio Clips Layer */}
