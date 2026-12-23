@@ -146,8 +146,10 @@
     gap: 12px;
     min-width: 0;
 }
+/* As wide as the string alone was: `liveFaces.ts` lays the card out by it. */
 .core-input__heard {
     display: flex;
+    width: 232px;
     align-items: center;
     gap: var(--space-sm);
 }
