@@ -41,6 +41,7 @@ jobs:
       web: ${{ steps.plan.outputs.web }}
       app: ${{ steps.app.outputs.app }}
       native: ${{ steps.app.outputs.native }}
+      mac: ${{ steps.app.outputs.mac }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,6 +115,7 @@ jobs:
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "app=true" >> "$GITHUB_OUTPUT"
             echo "native=true" >> "$GITHUB_OUTPUT"
+            echo "mac=true" >> "$GITHUB_OUTPUT"
             echo "Non-PR event -> App on the core runs."
             exit 0
           fi
@@ -121,6 +123,7 @@ jobs:
           if ! changed="$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")" || [ -z "$changed" ]; then
             echo "app=true" >> "$GITHUB_OUTPUT"
             echo "native=true" >> "$GITHUB_OUTPUT"
+            echo "mac=true" >> "$GITHUB_OUTPUT"
             echo "No trustworthy diff -> App on the core runs."
             exit 0
           fi
@@ -134,6 +137,24 @@ jobs:
           else
             echo "native=false" >> "$GITHUB_OUTPUT"
           fi
+          # A Mac is waited for 10 to 40 minutes and then works for two. The
+          # engine on arm64 is checked on a Linux machine (`arm64-native`), so a
+          # pull request asks for a Mac only when it can break one: its libraries,
+          # the toolchain or CI change, or a native file that names macOS. Every
+          # push to canari runs on a Mac, whatever it changes.
+          mac=false
+          if grep -qE '^(scripts/ci/|\.github/(workflows|actions)/|rust-toolchain\.toml$|(.*/)?Cargo\.(toml|lock)$)' <<<"$changed"; then
+            mac=true
+          else
+            while IFS= read -r file; do
+              # The name before the change too: a line about macOS may be what goes.
+              if { git show "HEAD:$file" 2>/dev/null || true; git show "origin/${{ github.base_ref }}:$file" 2>/dev/null || true; } | grep -ciE 'macos|apple|darwin' >/dev/null; then
+                mac=true
+                break
+              fi
+            done < <(grep -E '^(core|src-tauri)/' <<<"$changed" || true)
+          fi
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
       - name: Write merge-gate selection
         shell: bash
         env:
@@ -141,6 +162,7 @@ jobs:
           WEB: ${{ steps.plan.outputs.web }}
           APP: ${{ steps.app.outputs.app }}
           NATIVE: ${{ steps.app.outputs.native }}
+          MAC: ${{ steps.app.outputs.mac }}
         run: |
           mkdir -p ci-gate-selection
           {
@@ -156,6 +178,9 @@ jobs:
             fi
             if [ "$NATIVE" = "true" ]; then
               echo "Windows native build + audio gate"
+              echo "Engine on arm64 + audio gate (Linux)"
+            fi
+            if [ "$MAC" = "true" ]; then
               echo "macOS engine + audio gate (arm64)"
             fi
             if [ "$SHELL_LEG" = "true" ] || [ "$WEB" = "true" ]; then
@@ -422,13 +447,35 @@ jobs:
         shell: bash
         run: bash scripts/ci/render-twice.sh
 
+  arm64-native:
+    name: Engine on arm64 + audio gate (Linux)
+    needs: changes
+    # The engine on arm64: it builds and runs a kind there, and its sound does
+    # not depend on the run. The machine is free for a public repository, and
+    # there are many of them.
+    if: needs.changes.outputs.native == 'true'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Rust (stable)
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-workspaces: core -> target
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup toolchain install || rustup show
+          rustup target list --installed
+      - name: Build the engine and render the same sound twice (device-free)
+        run: bash scripts/ci/render-twice.sh
+
   macos-native:
     name: macOS engine + audio gate (arm64)
     needs: changes
     # The same on a Mac, on every push and for a pull request that can break one
     # (see `mac` in "Affected selection"). It stays on the free standard M1 runner —
     # `-large`/`-xlarge` macOS runners BILL even on public repos.
-    if: needs.changes.outputs.native == 'true'
+    if: needs.changes.outputs.mac == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
