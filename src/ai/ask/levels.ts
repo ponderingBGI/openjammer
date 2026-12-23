@@ -13,7 +13,7 @@ import type { Position } from '../../engine/types';
 import { patchAfter, withJoints } from '../../core/joins';
 import { freeName, type CoreModel } from '../../core/projection';
 import { quoteText, splitRef, type CoreDoc, type CoreNode, type Kind } from '../../core/protocol';
-import { NAME_LINE, placesAfter, planEdit, printPatch, withoutRemark, type EditPlace, type PlannedEdit } from './patchText';
+import { NAME_LINE, wordsOf, placesAfter, planEdit, printPatch, withoutRemark, type EditPlace, type PlannedEdit } from './patchText';
 
 type Insides = ReadonlyMap<string, CoreInside>;
 type Refused = { refused: string };
@@ -180,6 +180,10 @@ export function planAll(root: CoreModel, insides: Insides, claimed: ReadonlySet<
         ?? planGroups(now, claimed, together, apart, plan)
         ?? planFresh(now, asked.filter(waits), fresh, placeAt, plan);
     if (refused) return refused;
+    for (const id of groups) {
+        const said = asked.some((line) => NAME_LINE.exec(line)?.[1] === id) ? undefined : wordsOf(id);
+        if (said) now.lines.push(`layout set ${plan.renamed.get(id) ?? id}.text ${quoteText(said)}`);
+    }
     if (together.length) placeGroups(now, root, together, placeAt(null), tidy, plan);
     return { ...plan, after: now.root.patch };
 }

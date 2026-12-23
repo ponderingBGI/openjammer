@@ -571,6 +571,7 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <VideoInPanel node={node} sockets={sockets} />;
         case 'video.out':
             return <VideoOutPanel node={node} sockets={sockets} />;
+        case 'audio.gain':
         case 'audio.filter':
         case 'audio.distortion':
         case 'audio.delay':

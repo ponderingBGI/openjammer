@@ -67,7 +67,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'notes beat 1 x4 hat:0.5!80 hat!55 hat!80 hat!55 hat!80 hat!55 hat!80 openhat!70',
             'loop 1 4',
             'Notes that sound over others go in `notes` lines of their own: one for each drum, one for a melody over held chords.',
-            'Sound is heard only when it reaches an audio.out. Sounds wired into one input add up, and so do notes; any other input holds one wire, and a new one takes the place of the old. An effect takes the place of the sound it hears: wire osc to fx and fx to out, and osc goes to out only through fx, unless you wire osc to out in the same edit too. New nodes find their own place. A card shows its id as its name: call a bass `bass`. Do a whole request in one call.',
+            'Sound is heard only when it reaches an audio.out. Sounds wired into one input add up, and so do notes; any other input holds one wire, and a new one takes the place of the old. An effect takes the place of the sound it hears: wire osc to fx and fx to out, and osc goes to out only through fx, unless you wire osc to out in the same edit too. New nodes find their own place. A card shows its id as its name: call a bass `bass`, and the volume of a lead `lead_volume`. Do a whole request in one call.',
         ].join('\n'),
         parameters: { type: 'object', properties: { lines: text('The ops, one a line.') }, required: ['lines'], additionalProperties: false },
     },
