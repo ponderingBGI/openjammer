@@ -218,8 +218,8 @@ jobs:
           fi
       - name: Wait for the browser
         wait: browser
-      # The three specs named one by one are the fast browser check of the song,
-      # the page's own engine and the timeline. They need the staged engine, so
+      # The four specs named one by one are the fast browser check of the song,
+      # the cables, the page's own engine and the timeline. They need the staged engine, so
       # they run here and not in the quick checks, where they would only skip.
       - name: Core e2e specs on the real engine (none may skip)
         shell: bash
@@ -227,7 +227,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/core-e2e.json
         run: |
           set -o pipefail
-          bun run test:e2e -- e2e/core-*.spec.ts e2e/arrangement-editing.core.spec.ts e2e/pwa-smoke.core.spec.ts e2e/timeline-preview.core.spec.ts --project=chromium --workers=2 --trace off --reporter=line,json
+          bun run test:e2e -- e2e/core-*.spec.ts e2e/arrangement-editing.core.spec.ts e2e/living-cables.core.spec.ts e2e/pwa-smoke.core.spec.ts e2e/timeline-preview.core.spec.ts --project=chromium --workers=2 --trace off --reporter=line,json
           jq -e '.stats.expected > 0 and .stats.skipped == 0 and .stats.unexpected == 0' "$PLAYWRIGHT_JSON_OUTPUT_FILE" > /dev/null || {
             echo "::error::Every core e2e spec must run and pass:"
             jq '.stats' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
