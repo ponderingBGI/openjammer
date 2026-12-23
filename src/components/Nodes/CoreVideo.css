@@ -1,0 +1,70 @@
+/* Live video coming in or going out: the picture, and one line under it. */
+.core-video {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    width: 224px;
+}
+
+.core-video__row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+
+/* What goes into the picture is on its left edge, as what comes out is on its right. */
+.core-video__input {
+    position: absolute;
+    top: 50%;
+    left: -23px;
+    transform: translateY(-50%);
+    z-index: 1;
+}
+
+.core-video__from {
+    flex: 1;
+    min-width: 0;
+}
+
+.core-video__frame {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 16 / 9;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--bg-tertiary);
+    color: inherit;
+}
+
+button.core-video__frame:not(:disabled) {
+    cursor: pointer;
+}
+
+button.core-video__frame:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+.core-video__frame .core-picture__canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+/* Over the picture: a ground of its own, so it reads on any frame. */
+.core-video__held {
+    position: absolute;
+    top: var(--space-sm);
+    left: var(--space-sm);
+    display: flex;
+    border-radius: var(--radius-pill);
+    background: var(--bg-primary);
+    font-size: var(--text-sm);
+}

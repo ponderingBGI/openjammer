@@ -251,8 +251,8 @@ export function kindParams(kind: Kind): ParamDecl[] {
 /** A category for a kind, by what it does with sound. */
 export function categoryOf(kind: Kind | undefined): NodeCategory {
     if (!kind) return 'utility';
-    if (kind.id === 'audio.out' || kind.id === 'audio.recorder') return 'output';
-    if (kind.id === 'audio.in' || kind.id === 'keys.in' || kind.id === 'midi.in') return 'input';
+    if (kind.id === 'audio.out' || kind.id === 'audio.recorder' || kind.id === 'video.out') return 'output';
+    if (kind.id === 'audio.in' || kind.id === 'keys.in' || kind.id === 'midi.in' || kind.id === 'video.in') return 'input';
     // A control kind gives numbers and triggers: the transport's `phase` is a
     // stream, but it is a clock to follow, not a sound to hear.
     if (kind.id.startsWith('ctl.')) return 'utility';
@@ -277,6 +277,8 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'midi.in': 'MIDI in',
     'picture.out': 'Picture out',
     'picture.file': 'Photo',
+    'video.in': 'Video in',
+    'video.out': 'Video out',
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
