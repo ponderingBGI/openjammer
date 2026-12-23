@@ -213,7 +213,8 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 
 - **Play takes it along.** Every phrase the lanes show, and the song comes to, goes into it first,
   each as one step of undo. A phrase that had no room at the playhead lies further on: Play begins
-  there, and Stop goes back to where the playhead was put.
+  there, and Stop goes back to where the playhead was put. A key struck right after Play, before the
+  engine has begun, is the first beat, as long as it was held.
 - **In a loop, each round is heard in the next.** What was played goes into the song just before the
   loop comes round. A key still held ends with the round. One struck a moment before the end is the
   first beat of the next round, played early, and stands on it.
