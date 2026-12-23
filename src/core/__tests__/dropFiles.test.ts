@@ -379,7 +379,7 @@ describe('a plugin', () => {
                 shown = chosen();
                 return { kinds: [kind], refused: [] };
             });
-            await dropFiles([file('Some.clap')], AT, null, wire);
+            await dropFiles([file('Some.clap')], AT, null, { wire });
             return shown;
         };
         expect(await drop('clap.hall', 'out.audio')).toEqual(['out.audio']);

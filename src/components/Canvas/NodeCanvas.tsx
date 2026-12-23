@@ -548,8 +548,10 @@ export function NodeCanvas() {
             e.preventDefault();
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
             // The drag and the level are read now: both may be others once this waits.
-            const wire = (e.target as Element).closest('.oj-cable-group')?.querySelector<SVGElement>('[data-wire]')?.dataset.wire;
-            void coreParts()?.dropFiles(e.dataTransfer, at, useCanvasNavigationStore.getState().currentViewNodeId, wire);
+            const target = e.target as Element;
+            const wire = target.closest('.oj-cable-group')?.querySelector<SVGElement>('[data-wire]')?.dataset.wire;
+            const card = target.closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
+            void coreParts()?.dropFiles(e.dataTransfer, at, useCanvasNavigationStore.getState().currentViewNodeId, { wire, card });
             return;
         }
     }, []);

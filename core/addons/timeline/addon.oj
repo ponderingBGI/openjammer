@@ -4,3 +4,7 @@ says  Arrange a song on tracks
 start
 surface timeline
 kind  timeline.track
+opens .mid song
+opens .midi song
+opens .kar song
+opens .rmi song

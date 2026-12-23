@@ -9,8 +9,9 @@
  * node of its own, and a picture ComfyUI made is its workflow with that picture
  * made already, or just a picture when ComfyUI is closed. Files dropped together
  * are one step of undo per add-on. A zip is the folder it holds (`unzipped.ts`).
- * A patch (`dropPatch.ts`) asks once for all it needs. Plugins (`dropPlugin.ts`)
- * are installed by the desktop app, which asks in the system's own dialog.
+ * Notes go into the song (`dropSong.ts`). A patch (`dropPatch.ts`) asks once for
+ * all it needs. Plugins (`dropPlugin.ts`) are installed by the desktop app, which
+ * asks in the system's own dialog.
  */
 
 import { toast } from 'sonner';
@@ -36,6 +37,7 @@ import { goesOnAWire } from './kindActions';
 import { findPlugins } from './corePlugins';
 import { tauriBridge } from './desktopBridge';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
+import { dropInSong, OPENS_SONG } from './dropSong';
 import { cameIn, installPlugins, pluginsIn, wordsFor, type DroppedPlugin } from './dropPlugin';
 import { addNodeLines } from './projection';
 import { splitRef, type Addon } from './protocol';
@@ -249,8 +251,8 @@ function pluginsTogether(plugins: DroppedPlugin[][], on: string | undefined): To
     };
 }
 
-/** Files, or what a drag let go, on the canvas at a place or on a cable (`wire`), at the level it showed then. */
-export async function dropFiles(source: DataTransfer | readonly File[], at: Position, holder: string | null, wire?: string): Promise<void> {
+/** Files, or what a drag let go, on the canvas at a place, or there on a cable or a card (`onto`), at the level it showed then. */
+export async function dropFiles(source: DataTransfer | readonly File[], at: Position, holder: string | null, onto: { wire?: string; card?: string } = {}): Promise<void> {
     const binding = useCoreRuntime.getState().binding;
     if (!binding) return;
     const dropped = await unzipped(Array.isArray(source) ? source.map((file: File) => ({ path: file.name, file })) : await droppedFiles(source as DataTransfer));
@@ -259,7 +261,7 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
     if (said instanceof Error) return sayFailed(dropped.map(({ file }) => ({ file, why: said.message })), at, holder);
     const { patches, rest: others } = await patchesIn(dropped);
     const { plugins, rest } = pluginsIn(others, said.addons);
-    const groups: Together[] = [...patches.map((patch) => patchTogether(patch, said.addons, binding)), ...(plugins.length ? [pluginsTogether(plugins, wire)] : [])];
+    const groups: Together[] = [...patches.map((patch) => patchTogether(patch, said.addons, binding)), ...(plugins.length ? [pluginsTogether(plugins, onto.wire)] : [])];
     const byInput = new Map<string, Together>();
     const kinds = new Map<File, string>();
     const opened: Array<{ from: string | null; file: File; opener: Opener | null }> = [];
@@ -281,13 +283,13 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
                 rows: 0,
                 needs: opener && !opener.addon.on ? [opener.addon] : [],
                 not: !opener ? { state: 'unknown' } : opensOnDesktop(opener) ? { state: 'desktop' } : undefined,
-                place: opener ? (bound, here, level) => place(bound, files, opener, here, level, kinds) : nothing,
+                place: key === OPENS_SONG ? () => dropInSong(files, onto.card) : opener ? (bound, here, level) => place(bound, files, opener, here, level, kinds) : nothing,
             };
             byInput.set(key, group);
             groups.push(group);
         }
         group.files.push(file);
-        group.rows = group.not ? 1 : group.files.length;
+        group.rows = group.not ? 1 : key === OPENS_SONG ? 0 : group.files.length;
     }
     let row = 0;
     for (const { files, rows, needs, not, place: placeAt } of groups) {
