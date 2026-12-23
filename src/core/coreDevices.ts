@@ -23,7 +23,7 @@ import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPort
 import { deviceKey, faceFor, heldDial, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
 import { touched, type Sent } from '../midi/learn';
 import { logger } from '../utils/log';
-import { revealCard } from '../components/Canvas/levelBounds';
+import { stepBackForCard } from '../utils/stepBack';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
 import type { CoreGraphBinding } from './coreGraph';
@@ -158,7 +158,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             log.warn(`${name} could not be put into the patch: ${answer.reasons.join('; ')}`);
             return;
         }
-        if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) revealCard(node);
+        if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCard(node);
         // The keys that brought it are still down: they sound now.
         if (node) for (const [key, bytes] of held) {
             if (!web) void session.note(midiLine(node, bytes)!);

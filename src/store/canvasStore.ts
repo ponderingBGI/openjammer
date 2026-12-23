@@ -82,14 +82,6 @@ export function setCanvasCovered(bottom: number): void {
     covered = { ...covered, bottom };
 }
 
-/** The view that shows a whole box, between the controls at the top and the dock. */
-export function fittedView(bounds: NodeBounds, viewportWidth: number, viewportHeight: number): { pan: Position; zoom: number } {
-    const padding = 40; // px around the cards
-    const usable = Math.max(1, viewportHeight - covered.top - covered.bottom);
-    const zoom = Math.min(Math.max(Math.min(viewportWidth / (bounds.width + padding * 2), usable / (bounds.height + padding * 2)), MIN_ZOOM), 1);
-    return { zoom, pan: { x: viewportWidth / 2 - bounds.centerX * zoom, y: covered.top + usable / 2 - bounds.centerY * zoom } };
-}
-
 export const canvasCovered = (): Readonly<{ top: number; bottom: number }> => covered;
 
 export const useCanvasStore = create<CanvasStore>((set, get) => ({
@@ -210,5 +202,21 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     },
 
     // Navigation
-    fitToNodes: (bounds, viewportWidth, viewportHeight) => set(fittedView(bounds, viewportWidth, viewportHeight)),
+    fitToNodes: (bounds, viewportWidth, viewportHeight) => {
+        const padding = 40; // px padding around nodes
+
+        // Calculate zoom to fit bounds
+        const scaleX = viewportWidth / (bounds.width + padding * 2);
+        const usable = Math.max(1, viewportHeight - covered.top - covered.bottom);
+        const scaleY = usable / (bounds.height + padding * 2);
+        const newZoom = Math.min(Math.max(Math.min(scaleX, scaleY), MIN_ZOOM), 1);
+
+        // Calculate pan to center bounds
+        const newPan = {
+            x: (viewportWidth / 2) - (bounds.centerX * newZoom),
+            y: covered.top + (usable / 2) - (bounds.centerY * newZoom)
+        };
+
+        set({ zoom: newZoom, pan: newPan });
+    }
 }));

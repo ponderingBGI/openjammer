@@ -7,7 +7,7 @@
 // uncollected, hiding real config drift until it was un-blinded.)
 //
 // Two runners, two homes:
-//   • vitest (`bun run test:run`): src/** and packages/oj-ui/src/** (jsdom tests).
+//   • vitest (`bun run test:run`): src/**, packages/oj-ui/src/** and packages/oj-door/src/**.
 //   • bun test (`bun run test:cli`): scripts/oj/__tests__ (Bun CLI tests using
 //     `bun:test` + `Bun.file`, which vitest cannot run).
 // A test anywhere else is flagged here so it can never silently rot.
@@ -24,6 +24,7 @@ export const name = 'Every test file is collected by a CI runner (no born-dead t
 const COVERED_PREFIXES = [
   'src/', // vitest — `bun run test:run`
   'packages/oj-ui/src/', // vitest — `bun run test:run`
+  'packages/oj-door/src/', // vitest — `bun run test:run`
   'scripts/oj/__tests__/', // bun test — `bun run test:cli`
   'e2e/', // playwright — `bun run test:e2e`
   'e2e-native/', // bun test — ci.yml, "App on the core" (tauri-driver)

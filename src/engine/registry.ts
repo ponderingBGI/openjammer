@@ -724,12 +724,11 @@ export interface MenuCategory {
  * The ONE list of node types a user can add — and the only one.
  *
  * Both add-a-node surfaces read it: the Ctrl+K palette mints one
- * `node.add.<type>` Action per item (`CommandBar/useCommandSources.ts`
+ * `node.add.<type>` Action per item (`Ask/useCommandSources.ts`
  * `buildNodeActions`) and the canvas right-click menu RENDERS those same
- * Actions, grouped by `def.category` (`Canvas/ContextMenu.tsx`). The in-app
- * agent's vocabulary comes from here too (`ai/graphAdapter.ts`). So a
- * registered type that appears in no bucket is shipped DSP nobody — no player,
- * no agent — can ever place: that is exactly what happened to `pan` and
+ * Actions, grouped by `def.category` (`Canvas/ContextMenu.tsx`). So a
+ * registered type that appears in no bucket is shipped DSP no player can ever
+ * place: that is exactly what happened to `pan` and
  * `width`, two real stereo stages the rigs already install.
  *
  * Two rules keep it honest, both pinned by `__tests__/menuCategories.test.ts`:

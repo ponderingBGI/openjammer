@@ -1,0 +1,64 @@
+/**
+ * What was made out of sight comes into it: the canvas steps back until it
+ * shows that too, beside all that was in view already, so nothing the person
+ * works on goes away. It never comes closer, and never moves under a hand.
+ */
+
+import { Spring } from '../motion/spring';
+import { useCanvasStore } from '../store/canvasStore';
+import { useGraphStore } from '../store/graphStore';
+import { canvasInSight, cardsOnScreen } from './canvasInSight';
+import type { CardBox } from './spawnPlacement';
+
+/** Room to the edge, and how far it steps back at most: past that nothing could be read. */
+const EDGE = 24;
+const LEAST_ZOOM = 0.4;
+
+let last: Spring | null = null;
+
+export function stepBackFor(made: CardBox): void {
+    last?.stop();
+    const canvas = useCanvasStore.getState();
+    const view = canvasInSight();
+    if (!view || canvas.isDragging || canvas.isPanning || canvas.isConnecting) return;
+    const edge = EDGE / canvas.zoom;
+    const wanted = {
+        left: Math.min(view.left, made.x - edge),
+        top: Math.min(view.top, made.y - edge),
+        right: Math.max(view.right, made.x + made.width + edge),
+        bottom: Math.max(view.bottom, made.y + made.height + edge),
+    };
+    const wide = view.right - view.left;
+    const larger = Math.max((wanted.right - wanted.left) / wide, (wanted.bottom - wanted.top) / (view.bottom - view.top));
+    if (larger <= 1 || canvas.zoom / larger < LEAST_ZOOM) return;
+
+    // The corner in sight, on the screen: it stays where it is, and the canvas moves under it.
+    const corner = canvas.canvasToScreen({ x: view.left, y: view.top });
+    let set = canvas;
+    const show = (t: number) => {
+        const now = useCanvasStore.getState();
+        // The person took the canvas themselves.
+        if (now.pan !== set.pan || now.zoom !== set.zoom) return false;
+        const zoom = canvas.zoom / (1 + (larger - 1) * t);
+        const at = { x: view.left + (wanted.left - view.left) * t, y: view.top + (wanted.top - view.top) * t };
+        now.setZoom(zoom);
+        now.setPan({ x: corner.x - now.canvasRect.left - at.x * zoom, y: corner.y - now.canvasRect.top - at.y * zoom });
+        set = useCanvasStore.getState();
+        return true;
+    };
+    // In thousandths, so that coming to rest is too small to see.
+    const spring = new Spring(0, { response: 0.8, onFrame: (value) => !show(value / 1000) && spring.stop() });
+    last = spring;
+    spring.to(1000);
+}
+
+/** How long a card that was just made may take to be drawn, in frames. */
+const DRAWN_WITHIN = 60;
+
+/** The same for a card that came by itself, once it is drawn. */
+export function stepBackForCard(id: string, frames = 0): void {
+    const size = cardsOnScreen().get(id);
+    const at = useGraphStore.getState().nodes.get(id)?.position;
+    if (size && at) stepBackFor({ ...at, ...size });
+    else if (frames < DRAWN_WITHIN) requestAnimationFrame(() => stepBackForCard(id, frames + 1));
+}

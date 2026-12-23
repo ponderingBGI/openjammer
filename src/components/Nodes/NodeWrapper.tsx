@@ -8,7 +8,7 @@ import type { GraphNode, Position } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { makeRoomFor } from '../Canvas/cardRoom';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { beginConnectionFrom, completeConnectionAt } from './connectionVerbs';
 import { announce } from '../../a11y/announce';
 // The schematic faceplate stylesheets, in ONE explicit order.

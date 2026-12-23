@@ -115,8 +115,8 @@ test.describe('Timeline live preview on the core', () => {
         const selectedNote = roll.locator('.piano-roll-note.is-selected').last();
         const beforeQuantize = await selectedNote.evaluate((element) => (element as HTMLElement).style.left);
         await page.keyboard.press('Control+k');
-        await page.locator('.command-bar-input').fill('Quantize selected notes');
-        await page.getByText('Quantize selected notes', { exact: true }).click();
+        await page.locator('.ask-field__words textarea').fill('Quantize selected notes');
+        await page.getByRole('option', { name: 'Quantize selected notes' }).click();
         await expect.poll(() => selectedNote.evaluate((element) => (element as HTMLElement).style.left)).not.toBe(beforeQuantize);
         await page.keyboard.press('Control+z');
         await expect.poll(() => selectedNote.evaluate((element) => (element as HTMLElement).style.left)).toBe(beforeQuantize);
