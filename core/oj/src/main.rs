@@ -116,8 +116,9 @@ oj: run Openjammer patches
                                          and no worker program: plugin nodes
                                          play as stubs, worker jobs fail
   oj devices                           list the devices a patch can play on, the
-                                         sound inputs audio.in can hear, and the
-                                         MIDI inputs a midi.in node can take
+                                         sound inputs audio.in can hear, the MIDI
+                                         inputs a midi.in node can take and the
+                                         live video a video.in node can
   oj canvas <patch>                    print the link that opens the canvas of a
                                          patch served with --ws: a page that shows
                                          the patch as it runs, and edits it
@@ -427,6 +428,9 @@ fn main() -> ExitCode {
                 println!("{line}");
             }
             for line in oj::midi::devices() {
+                println!("{line}");
+            }
+            for line in oj::video::devices() {
                 println!("{line}");
             }
             Ok(())

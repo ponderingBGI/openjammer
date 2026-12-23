@@ -25,7 +25,7 @@ const WEBVIEW2_GUID = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 
 /**
  * The COMPLETE Debian/apt superset for native builds — build tools
- * (build-essential, optional-JUCE CMake, pkg-config), the Tauri/cpal libs, and the
+ * (build-essential, optional-JUCE CMake, pkg-config), the Tauri/cpal/PipeWire libs, and the
  * freetype/fontconfig/X11/GL libs a Linux JUCE build links. MUST equal the apt list in
  * .github/actions/setup-rust/action.yml (enforced by prereqs-ssot.test.ts) so a dev's
  * `oj setup` installs EXACTLY what CI does — no "works in CI, fails on my box" drift.
@@ -35,6 +35,8 @@ export const DEBIAN_TAURI_LIBS = [
   'cmake',
   'pkg-config',
   'libasound2-dev',
+  'libpipewire-0.3-dev',
+  'libclang-dev',
   'libfreetype6-dev',
   'libfontconfig1-dev',
   'libx11-dev',
@@ -56,6 +58,7 @@ export const DEBIAN_TAURI_LIBS = [
 // box here — prefer idempotent flags and re-detect after install.
 const LINUX_LIBS = [
   { pc: 'alsa', dnf: 'alsa-lib-devel', pacman: 'alsa-lib' },
+  { pc: 'libpipewire-0.3', dnf: 'pipewire-devel', pacman: 'libpipewire' },
   { pc: 'webkit2gtk-4.1', dnf: 'webkit2gtk4.1-devel', pacman: 'webkit2gtk-4.1' },
   { pc: 'gtk+-3.0', dnf: 'gtk3-devel', pacman: 'gtk3' },
   { pc: 'libsoup-3.0', dnf: 'libsoup3-devel', pacman: 'libsoup3' },

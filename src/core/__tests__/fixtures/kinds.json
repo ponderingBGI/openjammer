@@ -4457,5 +4457,94 @@
       }
     ],
     "shipped": true
+  },
+  {
+    "id": "video.in",
+    "dir": null,
+    "in": [
+      {
+        "name": "from",
+        "flow": "value",
+        "type": "text",
+        "default": ""
+      },
+      {
+        "name": "live",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "side",
+        "flow": "value",
+        "type": "number",
+        "default": 640,
+        "min": 16,
+        "max": 4096,
+        "unit": "px"
+      }
+    ],
+    "out": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ],
+        "fail": "hold"
+      },
+      {
+        "name": "said",
+        "flow": "value",
+        "type": "text",
+        "default": "",
+        "fail": "hold"
+      }
+    ],
+    "shipped": true,
+    "addon": "video"
+  },
+  {
+    "id": "video.out",
+    "dir": null,
+    "in": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "name",
+        "flow": "value",
+        "type": "text",
+        "default": "Openjammer"
+      }
+    ],
+    "out": [
+      {
+        "name": "seen",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "said",
+        "flow": "value",
+        "type": "text",
+        "default": "",
+        "fail": "hold"
+      }
+    ],
+    "shipped": true,
+    "addon": "video"
   }
 ]

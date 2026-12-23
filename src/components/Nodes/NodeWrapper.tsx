@@ -56,6 +56,8 @@ import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
 
 /** The host kind that reads a photo kept beside the patch (`core/pictureRefs.ts`): its card is the picture alone. */
 const PHOTO_KIND = 'picture.file';
+/** Live video: their picture is their card, with the output sockets on its edge. */
+const VIDEO_KINDS: ReadonlySet<string> = new Set(['video.in', 'video.out']);
 import { faceInputs } from '../../core/faceInputs';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { focusEditor, isPluginParam, PLUGIN_OWN, pluginFaceParams, toggleEditor, useCorePlugins } from '../../core/corePlugins';
@@ -220,7 +222,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 shown.add(port.id);
             }
             if (places.size > 0) continue;
-            const main = ports.find((port) => side === 'output' || !isValue(port.id));
+            // No dial sets a picture: a cable is the only way in.
+            const isPicture = (id: string) => coreKind?.in.find((port) => port.name === id)?.type === 'picture';
+            const main = ports.find((port) => side === 'output' || !isValue(port.id) || isPicture(port.id));
             if (main) shown.add(main.id);
         }
         return { tucked: (portId: string) => !shown.has(portId), goesIn: (portId: string) => first.get(portId) };
@@ -500,11 +504,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const onCoreCard = coreKind && node.pluginId?.startsWith(CORE_PLUGIN_PREFIX) && getDynamicPlugin(node.pluginId) && coreParts();
     const pictureGenerator = onCoreCard ? generatorOf(coreKind) : null;
     const photo = onCoreCard && coreKind.id === PHOTO_KIND;
+    const video = onCoreCard && VIDEO_KINDS.has(coreKind.id);
     const isSlot = (portId: string) => pictureGenerator !== null && pictureGenerator.images.some((port) => port.name === portId);
     // The words' socket sits at the field's left edge: the field says the input, wired or typed, once.
     const onField = (portId: string) => pictureGenerator !== null && (portId === pictureGenerator.prompt?.name || pictureGenerator.files.some((port) => port.name === portId));
     const inputPorts = node.ports.filter(p => p.direction === 'input' && !drawn.has(p.id) && onFace(p.id) && !isSlot(p.id) && !onField(p.id));
-    const onPictureRow = (portId: string) => (pictureGenerator !== null && [pictureGenerator.made.name, pictureGenerator.said?.name].includes(corePortName(portId))) || Boolean(photo);
+    const onPictureRow = (portId: string) => (pictureGenerator !== null && [pictureGenerator.made.name, pictureGenerator.said?.name].includes(corePortName(portId))) || Boolean(photo) || Boolean(video);
     // An output a kind shows only once wired (a `keys.in`'s rows) shows too while a wire from an input is in
     // hand, since it could end there; a wire from an output could not, so it does not grow the card.
     const wireFromInput = isConnecting && Boolean(connectingFrom?.length) && connectingFrom!.every((from) =>
@@ -598,22 +603,23 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             const own = new Set([...[...generator.images, ...generator.files].map((port) => port.name), generator.prompt?.name ?? '']);
             return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={manifestForDynamic(node.pluginId, dynamic)} sockets={sockets} promptSocket={fieldSocket(generator.prompt?.name)} fileSockets={fileSockets} socket={slotSocket} /><CoreDrivenList node={node} kind={coreKind} skip={own} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
         }
+        // On a Photo and on live video one socket stands at rest, the picture's, centred on the frame. What the engine
+        // said of it is its hint; that socket shows once a wire takes it, and while the card is pointed at or
+        // focused, to start one.
+        const frameSockets = () => node.ports.filter((port) => port.direction === 'output').map((port) => {
+            const socket = renderPort({ ...port, hideExternalLabel: true }, 'output');
+            if (port.id === 'picture') return socket;
+            return <span key={port.id} className="core-photo-card__more-socket" data-socket-at-rest={hasConnection(port.id) ? 'shown' : 'hidden'}>{socket}</span>;
+        });
         // A Photo: the picture alone, its sockets on the frame's edge.
         if (dynamic && photo) {
-            // One socket at rest, the picture, centred on the frame. What the engine said of the file is its hint;
-            // its socket shows once a wire takes it, and while the card is pointed at or focused, to start one.
-            const sockets = node.ports.filter((port) => port.direction === 'output').map((port) => {
-                const socket = renderPort({ ...port, hideExternalLabel: true }, 'output');
-                if (port.id === 'picture') return socket;
-                return <span key={port.id} className="core-photo-card__more-socket" data-socket-at-rest={hasConnection(port.id) ? 'shown' : 'hidden'}>{socket}</span>;
-            });
-            return <><core.CorePhotoCard node={node} sockets={sockets} /><CoreDrivenList node={node} kind={coreKind} /></>;
+            return <><core.CorePhotoCard node={node} sockets={frameSockets()} /><CoreDrivenList node={node} kind={coreKind} /></>;
         }
         if (dynamic && node.pluginId && sourceShown) {
             return <core.CoreWrittenSource node={node} kind={coreKind} />;
         }
         if (dynamic && node.pluginId) {
-            return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} socket={controlSocket} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
+            return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} socket={controlSocket} sockets={video ? frameSockets() : undefined} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
         }
         return <>{renderFace()}<CoreDrivenList node={node} kind={coreKind} skip={drawn} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
     };

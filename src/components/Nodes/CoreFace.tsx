@@ -56,7 +56,7 @@ const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { node
 });
 
 /** A row's input that a wire feeds: its socket, its name and what came. */
-const FedRow = memo(function FedRow({ nodeId, port, from }: { nodeId: string; port: KindPort; from: string }) {
+export const FedRow = memo(function FedRow({ nodeId, port, from }: { nodeId: string; port: KindPort; from: string }) {
     const socket = useSocket(port.name);
     const value = useCoreValue(from);
     const shown = value === undefined ? '' : readout(port, value);

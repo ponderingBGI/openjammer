@@ -137,8 +137,8 @@ pub struct Places {
     /// `OJ_HOME` as the person set it: kept as it is.
     pub env_oj_home: Option<PathBuf>,
     /// The folder of the app's own program. An installed app carries the
-    /// core's programs beside it, as Tauri sidecars: [`OJ_SIDECAR`] and
-    /// [`PLUGHOST_SIDECAR`].
+    /// core's programs beside it, as Tauri sidecars: [`OJ_SIDECAR`],
+    /// [`PLUGHOST_SIDECAR`] and [`VIDEO_SIDECAR`].
     pub exe_dir: Option<PathBuf>,
     /// The app's resource folder. An installed app carries the shipped kinds
     /// there, in `core/kinds`, and their modules built ahead of time in
@@ -158,6 +158,8 @@ pub struct CoreFiles {
     pub oj: PathBuf,
     /// `oj-plughost` beside it, handed over as `OJ_PLUGHOST` when found.
     pub plughost: Option<PathBuf>,
+    /// `oj-video` beside it, handed over as `OJ_VIDEO` when found.
+    pub video: Option<PathBuf>,
     /// The folder whose `kinds/` are the shipped kinds, handed over as
     /// `OJ_HOME`. `None` leaves `oj` to its own default.
     pub oj_home: Option<PathBuf>,
@@ -176,6 +178,9 @@ pub const OJ_SIDECAR: &str = "openjammer-oj";
 /// The name an installed app gives the plugin host it carries.
 pub const PLUGHOST_SIDECAR: &str = "openjammer-oj-plughost";
 
+/// The name an installed app gives the program for live video it carries.
+pub const VIDEO_SIDECAR: &str = "openjammer-oj-video";
+
 /// The file name of a program on this system (`oj`, `oj.exe`).
 pub fn program(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
@@ -183,8 +188,9 @@ pub fn program(name: &str) -> String {
 
 /// Find `oj`: the one named in `OPENJAMMER_OJ`, then the installed one beside
 /// the app's program ([`OJ_SIDECAR`]), then (development builds) the newest of
-/// `core/target/release` and `core/target/debug`. The plugin host is looked
-/// for beside the `oj` found, under its installed name or as `oj-plughost`;
+/// `core/target/release` and `core/target/debug`. The plugin host and the
+/// program for live video are looked for beside the `oj` found, under their
+/// installed names or as `oj-plughost` and `oj-video`;
 /// the shipped kinds and their prebuilt modules in the resources (or in
 /// `core/`).
 pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
@@ -234,12 +240,14 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
                 )
             })?
     };
-    let plughost = oj.parent().and_then(|dir| {
-        [PLUGHOST_SIDECAR, "oj-plughost"]
-            .into_iter()
+    let beside = |names: [&str; 2]| {
+        let dir = oj.parent()?;
+        (names.into_iter())
             .map(|name| dir.join(program(name)))
             .find(|p| p.is_file())
-    });
+    };
+    let plughost = beside([PLUGHOST_SIDECAR, "oj-plughost"]);
+    let video = beside([VIDEO_SIDECAR, "oj-video"]);
     let installed = places.resources.as_ref().map(|r| r.join("core"));
     let named_home = env_oj_home.is_some();
     let oj_home = env_oj_home.or_else(|| {
@@ -262,6 +270,7 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
     Ok(CoreFiles {
         oj,
         plughost,
+        video,
         oj_home,
         prebuilt,
     })
@@ -484,6 +493,7 @@ mod tests {
         let resources = dir.join("Resources");
         touch(&exe_dir.join(program(OJ_SIDECAR)));
         touch(&exe_dir.join(program(PLUGHOST_SIDECAR)));
+        touch(&exe_dir.join(program(VIDEO_SIDECAR)));
         touch(&resources.join("core/kinds/audio.sine/kind.oj"));
         touch(&resources.join("core/prebuilt/index"));
         // A development build beside it is not used when the app is installed.
@@ -501,6 +511,7 @@ mod tests {
             found.plughost,
             Some(exe_dir.join(program(PLUGHOST_SIDECAR)))
         );
+        assert_eq!(found.video, Some(exe_dir.join(program(VIDEO_SIDECAR))));
         assert_eq!(found.oj_home, Some(resources.join("core")));
         assert_eq!(found.prebuilt, Some(resources.join("core/prebuilt")));
         // With an OJ_HOME the person named, the installed modules are not
@@ -551,6 +562,7 @@ mod tests {
         let found = find_core(&places).unwrap();
         assert_eq!(found.oj, debug);
         assert_eq!(found.plughost, None);
+        assert_eq!(found.video, None);
         assert_eq!(found.oj_home, Some(core.clone()));
         // Rebuilding release makes it the newer one.
         std::thread::sleep(std::time::Duration::from_millis(20));

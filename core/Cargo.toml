@@ -2,7 +2,7 @@
 # core's whole dependency budget, and nothing here depends on the app.
 [workspace]
 resolver = "2"
-members = ["oj-core", "oj", "oj-transport", "oj-notes", "oj-group", "oj-timeline", "oj-render", "oj-web", "oj-wire", "oj-comfy", "oj-hosting", "oj-hosting-probes", "oj-plughost", "oj-plugtest"]
+members = ["oj-core", "oj", "oj-transport", "oj-notes", "oj-group", "oj-timeline", "oj-render", "oj-web", "oj-wire", "oj-comfy", "oj-hosting", "oj-hosting-probes", "oj-plughost", "oj-plugtest", "oj-video"]
 
 [workspace.package]
 edition = "2021"
@@ -28,6 +28,10 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.oj-timeline]
+opt-level = 2
+
+# Every pixel of a video passes through it.
+[profile.dev.package.oj-video]
 opt-level = 2
 
 [profile.release]
