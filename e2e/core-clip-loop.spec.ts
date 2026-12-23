@@ -94,7 +94,7 @@ test('a later round is heard, and one note in it is the note in every round', as
 test('what is played over a loop joins its round', async ({ page }) => {
     const { width } = (await clip(page).boundingBox())!;
     await pull(page, width * 3);
-    // With the hand still on the roll, Space plays.
+    // The hand is still on the roll, and the keys are the song's.
     await page.keyboard.press('Space');
     await page.waitForTimeout(2_500);
     await page.keyboard.down('b');
@@ -112,16 +112,18 @@ test('what is played over a loop joins its round', async ({ page }) => {
     expect(tick).toBeLessThan(BAR);
 });
 
-test('a long loop keeps its picture however far one goes in', async ({ page }) => {
+test('a long clip keeps its picture however far one goes in', async ({ page }) => {
     await page.evaluate(() => (window as unknown as Bridge).__openjammerE2E.agentTool('edit', { lines: 'notes riff 2 x127 C3:1 G3:1' }));
-    const { x, y } = (await clip(page).boundingBox())!;
+    const long = clip(page).last();
+    await expect(clip(page)).toHaveCount(2);
+    const { x, y } = (await long.boundingBox())!;
     await page.mouse.move(x + 20, y + 20);
     await page.keyboard.down('Control');
     for (let i = 0; i < 24; i++) await page.mouse.wheel(0, -200);
     await page.keyboard.up('Control');
     // Wider than any canvas a browser draws.
-    await expect.poll(async () => (await clip(page).boundingBox())!.width).toBeGreaterThan(70_000);
-    const seen = () => page.locator('.arrangement-clip__canvas').evaluate((canvas: HTMLCanvasElement) => {
+    await expect.poll(async () => (await long.boundingBox())!.width).toBeGreaterThan(70_000);
+    const seen = () => long.locator('.arrangement-clip__canvas').evaluate((canvas: HTMLCanvasElement) => {
         const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
         return data.some((value, i) => i % 4 === 3 && value > 0);
     });
