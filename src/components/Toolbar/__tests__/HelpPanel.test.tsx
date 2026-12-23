@@ -66,9 +66,9 @@ describe('explain mode', () => {
     it('closing it turns explain mode off, so hover bubbles come back', () => {
         localStorage.removeItem('openjammer:help-dismissed');
         render(<HelpPanel />);
-        act(() => window.dispatchEvent(new Event('openjammer:toggle-help')));
+        act(() => { window.dispatchEvent(new Event('openjammer:toggle-help')); });
         const open = getHintState().explain;
-        act(() => window.dispatchEvent(new Event('openjammer:toggle-help')));
+        act(() => { window.dispatchEvent(new Event('openjammer:toggle-help')); });
         expect(getHintState().explain).toBe(!open);
     });
 
@@ -78,8 +78,8 @@ describe('explain mode', () => {
         useAudioStore.setState({ currentMode: 3, isModeUnassigned: true });
         localStorage.removeItem('openjammer:help-dismissed');
         render(<HelpPanel />);
-        act(() => window.dispatchEvent(new Event('openjammer:toggle-help')));
-        if (!getHintState().explain) act(() => window.dispatchEvent(new Event('openjammer:toggle-help')));
+        act(() => { window.dispatchEvent(new Event('openjammer:toggle-help')); });
+        if (!getHintState().explain) act(() => { window.dispatchEvent(new Event('openjammer:toggle-help')); });
         expect(screen.getByText('Nothing on 3: add a Keyboard node, or press 1.')).toBeTruthy();
         useAudioStore.setState(before, true);
     });
@@ -87,7 +87,7 @@ describe('explain mode', () => {
     it('rises over an open dialog, so the words stay readable above its scrim', () => {
         localStorage.setItem('openjammer:help-dismissed', 'false');
         const view = render(<HelpPanel />);
-        if (!getHintState().explain) act(() => window.dispatchEvent(new Event('openjammer:toggle-help')));
+        if (!getHintState().explain) act(() => { window.dispatchEvent(new Event('openjammer:toggle-help')); });
         const panel = screen.getByRole('complementary', { name: 'Explain' });
         expect(panel.classList.contains('is-over-modal')).toBe(false);
 

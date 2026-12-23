@@ -38,7 +38,7 @@ describe('Hint', () => {
         const button = screen.getByRole('button', { name: 'Back' });
         fireEvent.pointerEnter(button, { pointerType: 'mouse' });
         expect(bubble()).toBeNull();
-        act(() => vi.advanceTimersByTime(HINT_DELAY_MS));
+        act(() => { vi.advanceTimersByTime(HINT_DELAY_MS); });
         expect(bubble()?.textContent).toBe('UndoCtrl+Z');
         expect(bubble()?.getAttribute('role')).toBe('tooltip');
         fireEvent.pointerLeave(button);
@@ -48,7 +48,7 @@ describe('Hint', () => {
     it('does not show for a touch, which has no hover', () => {
         setup();
         fireEvent.pointerEnter(screen.getByRole('button'), { pointerType: 'touch' });
-        act(() => vi.advanceTimersByTime(HINT_DELAY_MS * 2));
+        act(() => { vi.advanceTimersByTime(HINT_DELAY_MS * 2); });
         expect(bubble()).toBeNull();
     });
 
@@ -114,7 +114,7 @@ describe('Hint', () => {
         const button = screen.getByRole('button');
         act(() => setExplainMode(true));
         fireEvent.pointerEnter(button, { pointerType: 'mouse' });
-        act(() => vi.advanceTimersByTime(HINT_DELAY_MS * 2));
+        act(() => { vi.advanceTimersByTime(HINT_DELAY_MS * 2); });
         expect(bubble()).toBeNull();
         expect(getHintState().target?.explain).toBe('Takes back the last change.');
         expect(getHintState().target?.element).toBe(button);
@@ -122,7 +122,7 @@ describe('Hint', () => {
         expect(getHintState().target).toBeNull();
         act(() => setExplainMode(false));
         fireEvent.pointerEnter(button, { pointerType: 'mouse' });
-        act(() => vi.advanceTimersByTime(HINT_DELAY_MS));
+        act(() => { vi.advanceTimersByTime(HINT_DELAY_MS); });
         expect(bubble()?.textContent).toContain('Undo');
     });
 
