@@ -5,19 +5,17 @@ name: Deploy web
 # fetches (public/core-web, checked against its index.json) is always the one
 # built from the same sources as the page that fetches it.
 #
-# Inert until the owner adds the secret VERCEL_TOKEN: without it the `ready`
-# job says so and the deploy job is skipped, Vercel's own Git integration
-# keeps deploying as today, and that build has no public/core-web, so the
-# page shows its `No engine` pill. Nothing here reads or prints a secret
-# beyond handing it to the Vercel CLI.
+# Without the secret VERCEL_TOKEN the `ready` job says so and nothing is
+# deployed. Nothing here reads or prints a secret beyond handing it to the
+# Vercel CLI.
 #
 # Needs (repository settings, Secrets and variables > Actions):
 #   secret   VERCEL_TOKEN        a Vercel token with access to the project
 #   VERCEL_ORG_ID, VERCEL_PROJECT_ID   as variables or secrets (from
 #            `vercel link`, .vercel/project.json: orgId and projectId)
-# Once this deploys, turn off Vercel's own deploys for these branches
-# (vercel.json `git.deploymentEnabled`, or the project's Git settings), or
-# each commit deploys twice.
+# This is the only thing that deploys: Vercel's own Git integration is off
+# (vercel.json `git.deploymentEnabled`). It made a deployment for every push to
+# every branch, and those used up the 100 a day that this one needs.
 #
 # Runs after CI passed on a push to main (production) or canari (preview),
 # or by hand (preview, unless `production` is ticked on main).
