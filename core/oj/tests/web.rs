@@ -1,9 +1,11 @@
 //! The browser build: `oj-web` compiled to WebAssembly and spoken to through
 //! its three exports, as a page does.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use wasmtime::{Engine, Instance, Memory, Module, Store, TypedFunc};
 
 /// The module, built once for all the tests here.
@@ -30,6 +32,24 @@ fn module() -> &'static [u8] {
     })
 }
 
+/// The engine every page here runs on, so that they can share what is compiled.
+static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
+
+/// The compiled form of a module: made once, however many pages load it. A
+/// page still gets an instance of its own.
+fn compiled(wasm: &[u8]) -> Module {
+    type Slot = Arc<OnceLock<Module>>;
+    static MADE: LazyLock<Mutex<HashMap<Vec<u8>, Slot>>> = LazyLock::new(Mutex::default);
+    let slot = MADE
+        .lock()
+        .unwrap()
+        .entry(wasm.to_vec())
+        .or_default()
+        .clone();
+    slot.get_or_init(|| Module::new(&ENGINE, wasm).unwrap())
+        .clone()
+}
+
 /// A kind's `oj_process`: the node's state, the kind's table, the frames and
 /// the sample rate.
 type Process = TypedFunc<(i32, i32, i32, f32), ()>;
@@ -47,9 +67,8 @@ struct Page {
 
 impl Page {
     fn new() -> Page {
-        let engine = Engine::default();
-        let module = Module::new(&engine, module()).unwrap();
-        let mut store = Store::new(&engine, ());
+        let module = compiled(module());
+        let mut store = Store::new(&ENGINE, ());
         let core = Instance::new(&mut store, &module, &[]).unwrap();
         let memory = core.get_memory(&mut store, "memory").unwrap();
         Page {
@@ -99,7 +118,7 @@ impl Page {
 
     /// Instantiate a kind's module and tell the core about it.
     fn load(&mut self, id: &str, wasm: &[u8]) {
-        let module = Module::new(self.store.engine(), wasm).unwrap();
+        let module = compiled(wasm);
         let kind = Instance::new(&mut self.store, &module, &[]).unwrap();
         let memory = kind.get_memory(&mut self.store, "memory").unwrap();
         let state = kind
@@ -202,111 +221,127 @@ fn page_with_kinds(library: &oj::kinds::Library) -> Page {
     page
 }
 
+/// Play one example in a page and on the host, and compare everything both give.
+/// False for an example a page cannot run.
+fn compare(path: &Path) -> bool {
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    let loaded = oj::load(path, &[]).unwrap();
+    // A page does not run a kind made by a worker program, and the host
+    // runs one only once a person allowed it: `tests/pictures.rs`
+    // renders such an example against a fake server.
+    let kinds = &loaded.library.kinds;
+    if loaded
+        .patch
+        .nodes
+        .iter()
+        .any(|node| !kinds[&node.kind].spec.worker.is_empty())
+    {
+        return false;
+    }
+    let rate = 48_000;
+    let host = oj::render(&loaded, 0.5, rate).unwrap();
+    assert!(host.faults.is_empty(), "{name}: {:?}", host.faults);
+
+    let mut page = page_with_kinds(&loaded.library);
+    let text = std::fs::read_to_string(path).unwrap();
+    assert_eq!(page.say(&format!("load\n{text}")), "ok", "{name}");
+    // The page gives the bytes the patch names, as it fetched them.
+    let mut store = oj::blobs::Store::beside(path);
+    for hash in oj::blobs::named(&loaded.patch).keys() {
+        let hex = oj::hash::hex(hash);
+        assert!(page.say("missing").contains(&hex), "{name}");
+        let bytes = store.get(hash).unwrap();
+        let mut wrong = bytes.to_vec();
+        wrong[0] ^= 1;
+        assert!(page.give(&hex, &wrong).ends_with("refused"), "{name}");
+        assert_eq!(page.give(&hex, &bytes), "ok", "{name}");
+        assert!(!page.say("missing").contains(&hex), "{name}");
+    }
+    assert_eq!(page.say("missing"), "ok", "{name}");
+    assert_eq!(page.say(&format!("run {rate}")), "ok", "{name}");
+    let mut samples = Vec::new();
+    let mut prints = Vec::new();
+    for _ in 0..rate as usize / 2 / oj::BLOCK {
+        samples.extend(page.run(oj::BLOCK));
+        let told = page.say("told");
+        for line in told.lines().filter(|line| *line != "ok") {
+            assert!(line.starts_with("print "), "{name}: {line}");
+            prints.push(line.to_string());
+        }
+    }
+    // The same numbers, not nearly the same: one engine, two places.
+    let same = |a: &[f32], b: &[f32]| {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
+    };
+    // A render leaves out the frames a late path adds at its start; a
+    // page plays live and keeps them.
+    let late = host.latency as usize * host.channels;
+    assert_eq!(samples.len(), host.samples.len(), "{name}");
+    assert!(
+        same(&samples[late..], &host.samples[..samples.len() - late]),
+        "{name}: the samples differ"
+    );
+    let said: Vec<String> = host
+        .prints
+        .iter()
+        .map(|p| format!("print {} {}", p.node, oj_core::Const::Text(p.text.clone())))
+        .collect();
+    assert_eq!(prints, said, "{name}");
+    for picture in &host.pictures {
+        // A picture.out shows what is wired into it.
+        let wire = loaded
+            .patch
+            .wires
+            .iter()
+            .find(|w| w.to.node == picture.node);
+        let from = wire
+            .map(|w| format!("{}.{}", w.from.node, w.from.port))
+            .unwrap();
+        let size = format!("picture {}x{}", picture.width, picture.height);
+        assert_eq!(
+            page.say(&format!("watch {from}")),
+            format!("value {from} {size}\nok")
+        );
+        // And the page gets the very pixels the host kept for it.
+        let shown = format!("{}x{}", picture.width, picture.height);
+        let node = &picture.node;
+        assert_eq!(
+            page.say(&format!("pixels {node}")),
+            format!("pixels {node} {shown}\nok"),
+            "{name}"
+        );
+        assert!(page.pixels() == picture.rgba, "{name}: the pixels differ");
+        assert_eq!(
+            page.say(&format!("pixels {from}")),
+            format!("pixels {from} {shown}\nok"),
+            "{name}"
+        );
+        assert_eq!(page.pixels().len(), picture.rgba.len(), "{name}");
+    }
+    true
+}
+
 #[test]
 fn a_page_runs_every_example_to_the_samples_the_host_renders() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
-    let mut ran = 0;
-    for entry in std::fs::read_dir(examples).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "oj") {
-            continue;
+    let examples: Vec<_> = std::fs::read_dir(examples)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "oj"))
+        .collect();
+    // Each core takes the next example until none is left.
+    let (next, ran) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    std::thread::scope(|scope| {
+        for _ in 0..cores {
+            scope.spawn(|| {
+                while let Some(path) = examples.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    ran.fetch_add(usize::from(compare(path)), Ordering::Relaxed);
+                }
+            });
         }
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let loaded = oj::load(&path, &[]).unwrap();
-        // A page does not run a kind made by a worker program, and the host
-        // runs one only once a person allowed it: `tests/pictures.rs`
-        // renders such an example against a fake server.
-        let kinds = &loaded.library.kinds;
-        if loaded
-            .patch
-            .nodes
-            .iter()
-            .any(|node| !kinds[&node.kind].spec.worker.is_empty())
-        {
-            continue;
-        }
-        let rate = 48_000;
-        let host = oj::render(&loaded, 0.5, rate).unwrap();
-        assert!(host.faults.is_empty(), "{name}: {:?}", host.faults);
-
-        let mut page = page_with_kinds(&loaded.library);
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(page.say(&format!("load\n{text}")), "ok", "{name}");
-        // The page gives the bytes the patch names, as it fetched them.
-        let mut store = oj::blobs::Store::beside(&path);
-        for hash in oj::blobs::named(&loaded.patch).keys() {
-            let hex = oj::hash::hex(hash);
-            assert!(page.say("missing").contains(&hex), "{name}");
-            let bytes = store.get(hash).unwrap();
-            let mut wrong = bytes.to_vec();
-            wrong[0] ^= 1;
-            assert!(page.give(&hex, &wrong).ends_with("refused"), "{name}");
-            assert_eq!(page.give(&hex, &bytes), "ok", "{name}");
-            assert!(!page.say("missing").contains(&hex), "{name}");
-        }
-        assert_eq!(page.say("missing"), "ok", "{name}");
-        assert_eq!(page.say(&format!("run {rate}")), "ok", "{name}");
-        let mut samples = Vec::new();
-        let mut prints = Vec::new();
-        for _ in 0..rate as usize / 2 / oj::BLOCK {
-            samples.extend(page.run(oj::BLOCK));
-            let told = page.say("told");
-            for line in told.lines().filter(|line| *line != "ok") {
-                assert!(line.starts_with("print "), "{name}: {line}");
-                prints.push(line.to_string());
-            }
-        }
-        // The same numbers, not nearly the same: one engine, two places.
-        let same = |a: &[f32], b: &[f32]| {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
-        };
-        // A render leaves out the frames a late path adds at its start; a
-        // page plays live and keeps them.
-        let late = host.latency as usize * host.channels;
-        assert_eq!(samples.len(), host.samples.len(), "{name}");
-        assert!(
-            same(&samples[late..], &host.samples[..samples.len() - late]),
-            "{name}: the samples differ"
-        );
-        let said: Vec<String> = host
-            .prints
-            .iter()
-            .map(|p| format!("print {} {}", p.node, oj_core::Const::Text(p.text.clone())))
-            .collect();
-        assert_eq!(prints, said, "{name}");
-        for picture in &host.pictures {
-            // A picture.out shows what is wired into it.
-            let wire = loaded
-                .patch
-                .wires
-                .iter()
-                .find(|w| w.to.node == picture.node);
-            let from = wire
-                .map(|w| format!("{}.{}", w.from.node, w.from.port))
-                .unwrap();
-            let size = format!("picture {}x{}", picture.width, picture.height);
-            assert_eq!(
-                page.say(&format!("watch {from}")),
-                format!("value {from} {size}\nok")
-            );
-            // And the page gets the very pixels the host kept for it.
-            let shown = format!("{}x{}", picture.width, picture.height);
-            let node = &picture.node;
-            assert_eq!(
-                page.say(&format!("pixels {node}")),
-                format!("pixels {node} {shown}\nok"),
-                "{name}"
-            );
-            assert!(page.pixels() == picture.rgba, "{name}: the pixels differ");
-            assert_eq!(
-                page.say(&format!("pixels {from}")),
-                format!("pixels {from} {shown}\nok"),
-                "{name}"
-            );
-            assert_eq!(page.pixels().len(), picture.rgba.len(), "{name}");
-        }
-        ran += 1;
-    }
+    });
+    let ran = ran.into_inner();
     assert!(ran >= 10, "{ran} examples");
 }
 

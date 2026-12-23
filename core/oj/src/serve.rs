@@ -1996,6 +1996,11 @@ fn fingerprint(roots: &[PathBuf]) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
     for root in roots {
         let kinds = std::fs::read_dir(root).into_iter().flatten().flatten();
         for kind in kinds {
+            // `.cache` holds what was built of the kinds. Were it looked at,
+            // the first build of one kind would have every kind built again.
+            if kind.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
             let files = std::fs::read_dir(kind.path())
                 .into_iter()
                 .flatten()
@@ -8053,6 +8058,9 @@ mod tests {
         ] {
             std::fs::write(root.join("w.k").join(file), "x").unwrap();
         }
+        // What was built of the kinds is kept beside them.
+        std::fs::create_dir_all(root.join(".cache")).unwrap();
+        std::fs::write(root.join(".cache").join("w.k.wasm"), "x").unwrap();
         let seen: Vec<String> = fingerprint(std::slice::from_ref(&root))
             .iter()
             .map(|(path, _, _)| path.file_name().unwrap().to_string_lossy().into_owned())
