@@ -2,7 +2,7 @@
   "name": "@openjammer/docs",
   "version": "0.0.0",
   "private": true,
-  "packageManager": "bun@1.4.0",
+  "packageManager": "bun@1.5.0",
   "type": "module",
   "description": "OpenJammer documentation site (Astro + Starlight). Workspace-ISOLATED: this package has its own lockfile and is NOT a member of the root bun workspace (root workspaces = ['packages/*']), to firewall the Astro/Zod dependency tree from the app's. Install + build from inside apps/docs.",
   "scripts": {
@@ -13,12 +13,12 @@
     "check": "bun scripts/gen-component-index.mjs && astro check"
   },
   "dependencies": {
-    "@astrojs/starlight": "0.41.7",
-    "astro": "7.2.4",
-    "sharp": "0.35.3"
+    "@astrojs/starlight": "0.43.4",
+    "astro": "7.5.3",
+    "sharp": "0.35.6"
   },
   "devDependencies": {
-    "@astrojs/check": "0.9.10",
+    "@astrojs/check": "0.9.12",
     "typescript": "6.0.3"
   }
 }
