@@ -73,7 +73,7 @@ describe('an edit an agent writes', () => {
 
     it('gives a new node another name when its own is taken or on its way, and follows it through', () => {
         const made = planned('node osc audio.saw\nwire osc.audio -> out.audio\nset osc.freq 110', { claimed: ['osc2'] });
-        expect(ops(made)).toEqual(['node osc3 audio.saw', 'unwire out.audio', 'node mix audio.mix', 'wire osc.audio -> mix.a', 'wire osc3.audio -> mix.b', 'wire mix.audio -> out.audio', 'set osc3.freq 110']);
+        expect(ops(made)).toEqual(['node osc3 audio.saw', 'node mix audio.mix', 'wire osc.audio -> mix.a', 'wire osc3.audio -> mix.b', 'unwire out.audio', 'wire mix.audio -> out.audio', 'set osc3.freq 110']);
         expect(made.renamed).toEqual(new Map([['osc', 'osc3']]));
     });
 
@@ -183,7 +183,7 @@ describe('what the timeline keeps backstage', () => {
         expect(ops(planned('node echo audio.delay\nwire synth.audio -> echo.audio\nwire echo.audio -> out.audio', { patch: PLAYED }))).toEqual([
             'node echo audio.delay', 'wire g.audio -> echo.audio', 'unwire out.audio', 'wire echo.audio -> out.audio',
         ]);
-        expect(ops(planned('node pads midi.in\nwire pads.notes -> synth.notes', { patch: PLAYED }))).toEqual(['node pads midi.in', 'unwire t1.input', 'node mix note.mix', 'wire keys.notes -> mix.a', 'wire pads.notes -> mix.b', 'wire mix.notes -> t1.input']);
+        expect(ops(planned('node pads midi.in\nwire pads.notes -> synth.notes', { patch: PLAYED }))).toEqual(['node pads midi.in', 'node mix note.mix', 'wire keys.notes -> mix.a', 'wire pads.notes -> mix.b', 'unwire t1.input', 'wire mix.notes -> t1.input']);
         expect(ops(planned('unwire synth.notes', { patch: PLAYED }))).toEqual(['unwire t1.input']);
     });
 });

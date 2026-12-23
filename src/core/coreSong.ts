@@ -643,7 +643,7 @@ function inputLines(patch: CoreDoc, id: string, input: string, taken: Set<string
     const lines = [`wire ${from} -> ${id}.sound`];
     if (!heard.length) return [...lines, `set ${id}.monitor 0`, ...heardLines(patchAfter(patch, lines), id, `${id}.audio`, kinds, taken)];
     const mix = mixLines(patch, id, `${id}.audio`, taken);
-    return [...lines, ...heard.map((to) => `unwire ${to}`), ...mix.lines, ...heard.map((to) => `wire ${mix.after} -> ${to}`)];
+    return [...lines, ...mix.lines, ...heard.flatMap((to) => [`unwire ${to}`, `wire ${mix.after} -> ${to}`])];
 }
 
 /** Why no new track can play the node `ref`, or null when one can. */
@@ -776,13 +776,14 @@ export function untrackLines(patch: CoreDoc, id: string): string[] {
         const into = patch.wires.get(`${node}.audio`);
         return into && source(into);
     };
-    const lines = [`del ${id}`, ...[...strips].map((strip) => `del ${strip}`)];
+    const lines: string[] = [];
     for (const [to, from] of patch.wires) {
         const target = splitRef(to)[0];
         if (target === id || strips.has(target)) continue;
         const before = source(from);
-        if (before && before !== from) lines.push(`wire ${before} -> ${to}`);
+        if (before && before !== from) lines.push(`unwire ${to}`, `wire ${before} -> ${to}`);
     }
+    lines.push(`del ${id}`, ...[...strips].map((strip) => `del ${strip}`));
     return [...lines, ...tidyLines(patch, lines)];
 }
 

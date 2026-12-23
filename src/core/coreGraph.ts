@@ -1230,7 +1230,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             lines.push(...dropLeadLines(model(), session.insides, kind, (side, port, lead) =>
                 gone.has(splitRef(lead)[0]) || leads.some((l) => l.side === side && l.port === port && (side === 'out' || l.lead === lead))));
         }
-        return [...lines, ...scopedLines(level.kind, keepPlaces(level, handedOn(level.model, [...deleteLines(level.model, nodes, wires), ...closedLines(level.model, new Set(nodes), new Set(wires))])))];
+        return [...lines, ...scopedLines(level.kind, keepPlaces(level, handedOn(level.model, [...closedLines(level.model, new Set(nodes), new Set(wires)), ...deleteLines(level.model, nodes, wires)])))];
     };
 
     /** Store ids grouped by the holder they are inside. */
@@ -1583,7 +1583,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     const ends = position ? null : cardsOn(now.model.patch, local);
                     const room = ends && roomOnCable(new Map([...cardsAt(holder)].map(([card, box]) => [card.slice(now.prefix.length), box])), ...ends, restingSize(now.model, kind));
                     const places = room ? [...moveLines(now.model, overlayOf(levelOf(now)), room.moved), `layout node ${id} place x=${Math.round(room.at.x)} y=${Math.round(room.at.y)}`] : [];
-                    const edit = [...lines, ...places, `unwire ${local}`, `wire ${was} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${local}`];
+                    const edit = [...lines, ...places, `wire ${was} -> ${id}.${input.name}`, `unwire ${local}`, `wire ${id}.${output.name} -> ${local}`];
                     return scopedLines(now.kind, room ? edit : keepPlaces(now, edit));
                 },
                 record: true,
@@ -1870,16 +1870,16 @@ function safeOp(line: string) {
     }
 }
 
-/** The node an edit is about, for a flash on refusal. */
+/** The node an edit is about, for a flash on refusal: one that is there without it, where it names any. */
 function nodeOf(lines: readonly string[]): string | undefined {
-    for (const line of lines) {
-        const op = safeOp(line.replace(/^layout /, ''));
-        if (!op) continue;
+    const ops = lines.flatMap((line) => safeOp(line.replace(/^layout /, '')) ?? []);
+    const made = new Set(ops.flatMap((op) => (op.op === 'node' ? [op.id] : [])));
+    const named = ops.map((op) => {
         if (op.op === 'set' || op.op === 'unset') return splitRef(op.ref)[0];
         if (op.op === 'wire' || op.op === 'unwire') return splitRef(op.to)[0];
         return op.id;
-    }
-    return undefined;
+    });
+    return named.find((id) => !made.has(id)) ?? named[0];
 }
 
 /**

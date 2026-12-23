@@ -112,7 +112,7 @@ describe('an instrument', () => {
         const model = { kinds: KINDS, patch: docFromLines([...START, 'node string audio.string']), layout: docFromLines([]) };
         expect(joinLines(model, new Set(), 'string')).toEqual([
             'unwire voice.notes', 'wire keys.notes -> string.notes', 'wire keys.sustain -> string.pedal',
-            'unwire out.audio', 'node mix audio.mix', 'wire voice.audio -> mix.a', 'wire string.audio -> mix.b', 'wire mix.audio -> out.audio',
+            'node mix audio.mix', 'wire voice.audio -> mix.a', 'wire string.audio -> mix.b', 'unwire out.audio', 'wire mix.audio -> out.audio',
         ]);
     });
 

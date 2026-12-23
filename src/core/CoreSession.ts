@@ -88,6 +88,12 @@ export interface CoreAnswer {
     unsent?: boolean;
 }
 
+/** Whether `line` wires what the line before it took the cable out of. */
+function movesOver(before: string | undefined, line: string): boolean {
+    const open = before && /^(.* )?unwire (\S+)$/.exec(before);
+    return Boolean(open) && line.startsWith(`${open![1] ?? ''}wire `) && line.endsWith(` -> ${open![2]!}`);
+}
+
 /** How the lines of an edit are asked for (see {@link CoreSession.edit}). */
 interface EditOptions {
     /** Every line at once, so they land between the same two blocks. */
@@ -968,6 +974,9 @@ export class CoreSession {
      * few ahead keeps few between two blocks (`EDIT_LINES_AHEAD` in protocol.ts). A
      * refusal is as with `together`: what was asked for after the refused
      * line is read, and taken back with the rest.
+     *
+     * An `unwire` and the `wire` into the same input right after it are always
+     * asked for at once, so a sound that moves over to another cable goes on.
      */
     async edit(lines: readonly string[], taken?: (line: string, undo: string[]) => void, options: EditOptions = {}): Promise<CoreEditResult> {
         this.edits++;
@@ -1036,7 +1045,8 @@ export class CoreSession {
         const ahead = options.together ? lines.length : Math.max(1, Math.floor(options.ahead ?? 1));
         const sent: Promise<CoreAnswer>[] = [];
         const askUpTo = (end: number) => {
-            while (sent.length < Math.min(lines.length, end)) sent.push(askFor(lines[sent.length]!));
+            // The input a cable moves over to never waits a round trip with nothing in it: that would be heard.
+            while (sent.length < lines.length && (sent.length < end || movesOver(lines[sent.length - 1], lines[sent.length]!))) sent.push(askFor(lines[sent.length]!));
         };
         askUpTo(ahead);
         for (const [at, line] of lines.entries()) {

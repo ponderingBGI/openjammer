@@ -242,6 +242,26 @@ describe('CoreSession', () => {
         expect(door.heard).toEqual(['set lfo.rate 7', 'set out.audio 1', 'set lfo.depth 9', 'unset lfo.depth', 'unset lfo.rate']);
     });
 
+    it('asks for the cable an input gets at once with the one it loses', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const door = engine.doors[0]!;
+        const first = (lines: string[]) => {
+            door.heard.length = 0;
+            const asking = session.edit(lines);
+            const sent = [...door.heard];
+            return asking.then(() => sent);
+        };
+        const over = ['unwire out.audio', 'wire osc.audio -> out.audio', 'set lfo.rate 2'];
+        expect(await first(over)).toEqual(over.slice(0, 2));
+        expect(await first(over.map((line) => `inside g ${line}`))).toEqual(over.slice(0, 2).map((line) => `inside g ${line}`));
+        // Another input, or no cable: each line waits for the one before.
+        expect(await first(['unwire out.audio', 'wire osc.audio -> lp.audio'])).toEqual(['unwire out.audio']);
+        expect(await first(['unwire out.audio', 'inside g wire osc.audio -> out.audio'])).toEqual(['unwire out.audio']);
+        expect(await first(['set lfo.rate 2', 'set lfo.depth 3'])).toEqual(['set lfo.rate 2']);
+    });
+
     it('asks for a few lines of an edit ahead of their answers, in order, as one edit with the same undo', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
