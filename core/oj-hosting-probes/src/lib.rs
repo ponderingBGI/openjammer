@@ -2,6 +2,7 @@
 //! conformance and adversarial suites. One real dynamic library exposes every descriptor;
 //! this keeps CI fast while still exercising CLAP's scan/load ABI boundary.
 
+use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::io::{Read, Write as _};
@@ -123,9 +124,9 @@ impl Drop for Shared {
 
 struct Main<'a> {
     kind: Kind,
-    values: Vec<f64>,
-    state: Vec<u8>,
-    latency: u32,
+    values: RefCell<Vec<f64>>,
+    state: RefCell<Vec<u8>>,
+    latency: Cell<u32>,
     host: HostMainThreadHandle<'a>,
 }
 impl<'a> PluginMainThread<'a, Shared> for Main<'a> {}
@@ -157,7 +158,7 @@ impl Plugin for Probe {
 impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Audio<'a> {
     fn activate(
         _host: HostAudioProcessorHandle<'a>,
-        main: &mut Main<'a>,
+        main: &Main<'a>,
         shared: &'a Shared,
         _config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
@@ -316,7 +317,6 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Audio<'a> {
                     id,
                     clack_plugin::events::Pckn::match_all(),
                     (i % 100) as f64 / 100.0,
-                    clack_plugin::utils::Cookie::empty(),
                 ));
             }
         }
@@ -342,14 +342,14 @@ impl PluginAudioProcessorParams for Audio<'_> {
 }
 
 impl PluginMainThreadParams for Main<'_> {
-    fn count(&mut self) -> u32 {
+    fn count(&self) -> u32 {
         if self.kind == Kind::Params500 {
             500
         } else {
             1
         }
     }
-    fn get_info(&mut self, index: u32, writer: &mut ParamInfoWriter) {
+    fn get_info(&self, index: u32, writer: &mut ParamInfoWriter) {
         if index >= PluginMainThreadParams::count(self) {
             return;
         }
@@ -369,30 +369,37 @@ impl PluginMainThreadParams for Main<'_> {
             default_value: 1.0,
         });
     }
-    fn get_value(&mut self, id: ClapId) -> Option<f64> {
-        self.values.get(id.get().checked_sub(1)? as usize).copied()
+    fn get_value(&self, id: ClapId) -> Option<f64> {
+        self.values
+            .borrow()
+            .get(id.get().checked_sub(1)? as usize)
+            .copied()
     }
     fn value_to_text(
-        &mut self,
+        &self,
         _id: ClapId,
         value: f64,
         writer: &mut ParamDisplayWriter,
     ) -> std::fmt::Result {
         write!(writer, "{value:.3} dB")
     }
-    fn text_to_value(&mut self, _id: ClapId, text: &CStr) -> Option<f64> {
+    fn text_to_value(&self, _id: ClapId, text: &CStr) -> Option<f64> {
         text.to_string_lossy()
             .split_whitespace()
             .next()?
             .parse()
             .ok()
     }
-    fn flush(&mut self, input: &InputEvents, _output: &mut OutputEvents) {
+    fn flush(&self, input: &InputEvents, _output: &mut OutputEvents) {
         use clack_plugin::events::event_types::ParamValueEvent;
         for event in input {
             if let Some(value) = event.as_event::<ParamValueEvent>() {
                 if let Some(id) = value.param_id() {
-                    if let Some(slot) = self.values.get_mut(id.get().saturating_sub(1) as usize) {
+                    if let Some(slot) = self
+                        .values
+                        .borrow_mut()
+                        .get_mut(id.get().saturating_sub(1) as usize)
+                    {
                         *slot = value.value();
                     }
                 }
@@ -402,41 +409,40 @@ impl PluginMainThreadParams for Main<'_> {
 }
 
 impl PluginStateImpl for Main<'_> {
-    fn save(&mut self, output: &mut OutputStream) -> Result<(), PluginError> {
-        output.write_all(&self.state)?;
+    fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
+        output.write_all(&self.state.borrow())?;
         Ok(())
     }
-    fn load(&mut self, input: &mut InputStream) -> Result<(), PluginError> {
+    fn load(&self, input: &mut InputStream) -> Result<(), PluginError> {
         if self.kind == Kind::StateLiar {
             return Err(PluginError::Message("rejects its own saved state"));
         }
-        self.state.clear();
-        input.read_to_end(&mut self.state)?;
-        if self.kind == Kind::Latency && self.state.len() == 4 {
-            self.latency = u32::from_le_bytes(self.state[..4].try_into().unwrap());
+        let mut state = Vec::new();
+        input.read_to_end(&mut state)?;
+        let latency = <[u8; 4]>::try_from(state.as_slice()).ok();
+        *self.state.borrow_mut() = state;
+        if let (Kind::Latency, Some(latency)) = (self.kind, latency) {
+            self.latency.set(u32::from_le_bytes(latency));
             if let Some(ext) = self
                 .host
                 .get_extension::<clack_extensions::latency::HostLatency>()
             {
-                ext.changed(&mut self.host);
+                ext.changed(&self.host);
             }
         } else if self.kind == Kind::Params500 {
             if let Some(ext) = self
                 .host
                 .get_extension::<clack_extensions::params::HostParams>()
             {
-                ext.rescan(
-                    &mut self.host,
-                    clack_extensions::params::ParamRescanFlags::ALL,
-                );
+                ext.rescan(&self.host, clack_extensions::params::ParamRescanFlags::ALL);
             }
         }
         Ok(())
     }
 }
 impl PluginLatencyImpl for Main<'_> {
-    fn get(&mut self) -> u32 {
-        self.latency
+    fn get(&self) -> u32 {
+        self.latency.get()
     }
 }
 impl PluginTailImpl for Audio<'_> {
@@ -450,14 +456,14 @@ impl PluginTailImpl for Audio<'_> {
 }
 
 impl PluginAudioPortsImpl for Main<'_> {
-    fn count(&mut self, is_input: bool) -> u32 {
+    fn count(&self, is_input: bool) -> u32 {
         match self.kind {
             Kind::Notes if is_input => 0,
             Kind::PortsWeird => 2,
             _ => 1,
         }
     }
-    fn get(&mut self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
+    fn get(&self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
         if index >= PluginAudioPortsImpl::count(self, is_input) {
             return;
         }
@@ -498,14 +504,14 @@ impl PluginAudioPortsImpl for Main<'_> {
 }
 
 impl PluginAudioPortsConfigImpl for Main<'_> {
-    fn count(&mut self) -> u32 {
+    fn count(&self) -> u32 {
         if self.kind == Kind::PortsWeird {
             2
         } else {
             1
         }
     }
-    fn get(&mut self, index: u32, writer: &mut AudioPortConfigWriter) {
+    fn get(&self, index: u32, writer: &mut AudioPortConfigWriter) {
         if index >= PluginAudioPortsConfigImpl::count(self) {
             return;
         }
@@ -525,7 +531,7 @@ impl PluginAudioPortsConfigImpl for Main<'_> {
             }),
         });
     }
-    fn select(&mut self, id: ClapId) -> Result<(), PluginError> {
+    fn select(&self, id: ClapId) -> Result<(), PluginError> {
         if (100..=101).contains(&id.get()) {
             Ok(())
         } else {
@@ -535,10 +541,10 @@ impl PluginAudioPortsConfigImpl for Main<'_> {
 }
 
 impl PluginNotePortsImpl for Main<'_> {
-    fn count(&mut self, is_input: bool) -> u32 {
+    fn count(&self, is_input: bool) -> u32 {
         u32::from(self.kind == Kind::Notes && is_input)
     }
-    fn get(&mut self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
+    fn get(&self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
         if index == 0 && self.kind == Kind::Notes && is_input {
             writer.set(&NotePortInfo {
                 id: ClapId::new(1),
@@ -624,9 +630,9 @@ impl PluginFactoryImpl for ProbesFactory {
                 };
                 Ok(Main {
                     kind,
-                    values: vec![1.0; if kind == Kind::Params500 { 500 } else { 1 }],
-                    state,
-                    latency,
+                    values: RefCell::new(vec![1.0; if kind == Kind::Params500 { 500 } else { 1 }]),
+                    state: state.into(),
+                    latency: latency.into(),
                     host,
                 })
             },
