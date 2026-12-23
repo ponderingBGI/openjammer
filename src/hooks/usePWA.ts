@@ -11,21 +11,6 @@ import { useState, useEffect, useCallback } from 'react';
 import { isTauri } from '../ai/tauri';
 
 // ============================================================================
-// Types
-// ============================================================================
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt(): Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
-
-declare global {
-  interface WindowEventMap {
-    beforeinstallprompt: BeforeInstallPromptEvent;
-  }
-}
-
-// ============================================================================
 // Online Status Hook
 // ============================================================================
 

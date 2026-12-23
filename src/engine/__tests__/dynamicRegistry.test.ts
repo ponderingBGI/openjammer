@@ -14,7 +14,6 @@ import {
     unregisterDynamicPlugin,
     getDynamicPlugin,
     hasDynamicPlugin,
-    subscribe,
     shortHash,
     dspPluginIdFor,
     makeDspNodeDefinition,
@@ -69,21 +68,6 @@ describe('dynamicRegistry', () => {
         registerDynamicPlugin('ai.dsp.abc', fakeDef('Old'));
         registerDynamicPlugin('ai.dsp.abc', fakeDef('New'));
         expect(getDynamicPlugin('ai.dsp.abc')?.name).toBe('New');
-    });
-
-    it('notifies subscribers on register and unregister; unsubscribe stops it', () => {
-        let count = 0;
-        const unsub = subscribe(() => {
-            count += 1;
-        });
-
-        registerDynamicPlugin('ai.dsp.a', fakeDef('A')); // +1
-        unregisterDynamicPlugin('ai.dsp.a'); // +1
-        expect(count).toBe(2);
-
-        unsub();
-        registerDynamicPlugin('ai.dsp.b', fakeDef('B')); // no notification
-        expect(count).toBe(2);
     });
 
     describe('shortHash determinism', () => {

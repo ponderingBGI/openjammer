@@ -173,38 +173,6 @@ describe('keybindingsStore', () => {
             });
         });
 
-        describe('matchesAction', () => {
-            it('should return true when event matches action binding', () => {
-                const event = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true });
-                expect(useKeybindingsStore.getState().matchesAction(event, 'edit.undo')).toBe(true);
-            });
-
-            it('should return false when event does not match', () => {
-                const event = new KeyboardEvent('keydown', { key: 'x' });
-                expect(useKeybindingsStore.getState().matchesAction(event, 'edit.undo')).toBe(false);
-            });
-
-            it('should use custom binding when set', () => {
-                useKeybindingsStore.getState().setBinding('edit.undo', { key: 'u', ctrl: true });
-                const event = new KeyboardEvent('keydown', { key: 'u', ctrlKey: true });
-                expect(useKeybindingsStore.getState().matchesAction(event, 'edit.undo')).toBe(true);
-            });
-        });
-
-        describe('getMatchingActions', () => {
-            it('should return matching actions for key event', () => {
-                const event = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true });
-                const matches = useKeybindingsStore.getState().getMatchingActions(event);
-                expect(matches).toContain('edit.undo');
-            });
-
-            it('should return empty array when no actions match', () => {
-                const event = new KeyboardEvent('keydown', { key: 'q', ctrlKey: true, altKey: true });
-                const matches = useKeybindingsStore.getState().getMatchingActions(event);
-                expect(matches).toHaveLength(0);
-            });
-        });
-
         describe('getConflictingActions', () => {
             it('only conflicts across equal scopes or a global scope', () => {
                 const scoped: KeybindingAction[] = [
@@ -394,7 +362,7 @@ describe('keybindingsStore', () => {
             ];
 
             for (const event of events) {
-                expect(useKeybindingsStore.getState().matchesAction(event, 'edit.delete')).toBe(false);
+                expect(matchesKeyCombo(event, useKeybindingsStore.getState().getBinding('edit.delete')!)).toBe(false);
             }
         });
     });

@@ -62,14 +62,6 @@ export interface PortLayoutConfig {
     };
 }
 
-export interface KeyMapping {
-    keyId: string;             // 'key-q', 'key-w', etc.
-    sourcePort: string;        // which key port it comes from
-    note?: string;             // 'C4', 'D4', etc. (for custom mapping)
-    targetChannel?: number;    // which channel in the bundle (0-29)
-    enabled: boolean;          // can disable individual keys
-}
-
 // ============================================================================
 // Bundle Types - For expandable/collapsible bundle connections
 // ============================================================================
@@ -131,8 +123,6 @@ export interface Connection {
 
     // Bundled connection support
     isBundled?: boolean;        // true if this represents multiple signals
-    bundleMapping?: KeyMapping[]; // only if isBundled=true
-    signalValue?: number;       // 0-1 normalized value
 }
 
 // ============================================================================
@@ -382,7 +372,6 @@ export interface SpeakerNodeData extends NodeData {
     volume: number; // 0-1
     isMuted: boolean;
     deviceId: string; // ID of selected output device
-    sinkIdApplied?: boolean; // Track if setSinkId succeeded
 }
 
 export interface LibraryItemRef {
@@ -582,8 +571,6 @@ export interface SerializedConnection {
 
     // Bundled connection support (for serialization)
     isBundled?: boolean;
-    bundleMapping?: KeyMapping[];
-    signalValue?: number;
 }
 
 // ============================================================================

@@ -317,8 +317,8 @@ export default defineConfig({
         // no import edge back into app code or React internals — the CRDT
         // (loro-crdt, ~MB of wasm-bindgen glue), the markdown renderer stack
         // (react-markdown/remark/micromark/unified — large but isolated, only
-        // pulled in by the command bar), and the tree-view + beat-detector
-        // leaves. React, react-dom, zustand, cmdk and ALL src/ stay in the
+        // pulled in by the command bar), and the tree-view
+        // leaf. React, react-dom, zustand, cmdk and ALL src/ stay in the
         // entry chunk untouched, so the load-order that React's mount depends on
         // is byte-for-byte what Rollup already proved safe. Anything that is not
         // one of these explicit leaves falls through to Rollup's default

@@ -72,8 +72,6 @@ export interface ActionCtx {
     selectedIds: readonly string[];
     /** The single selected node, when exactly one is selected. */
     node?: GraphNode;
-    /** A port reference, when the context targets a port (context menu). */
-    portRef?: { nodeId: string; portId: string };
     /** A connection id, when the context targets a connection (context menu). */
     connectionId?: string;
 }

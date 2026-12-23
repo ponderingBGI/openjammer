@@ -485,5 +485,3 @@ export const MiniLab3Visual = memo(function MiniLab3Visual({
 
 /** The hardware owns these values; the dial is a readout, not an input. */
 const NOOP = () => { /* read-only mirror */ };
-
-export default MiniLab3Visual;

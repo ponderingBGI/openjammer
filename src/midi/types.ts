@@ -105,8 +105,6 @@ export interface MIDIKnobLayout {
   channel: number;
   mode: 'absolute' | 'relative';
   defaultValue?: number;
-  minValue?: number;
-  maxValue?: number;
 }
 
 export interface MIDIFaderLayout {
@@ -115,15 +113,6 @@ export interface MIDIFaderLayout {
   cc: number;
   channel: number;
   defaultValue?: number;
-}
-
-export interface MIDIButtonLayout {
-  id: string;
-  name: string;
-  note?: number;
-  cc?: number;
-  channel: number;
-  isToggle: boolean;
 }
 
 export interface MIDIDevicePreset {
@@ -137,7 +126,6 @@ export interface MIDIDevicePreset {
     pads?: MIDIPadLayout[];
     knobs?: MIDIKnobLayout[];
     faders?: MIDIFaderLayout[];
-    buttons?: MIDIButtonLayout[];
     pitchBend?: { channel: number };
     modWheel?: { cc: number; channel: number };
   };

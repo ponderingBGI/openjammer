@@ -36,5 +36,3 @@ export function buildPathological(seed = PATHOLOGICAL_SEED): Arrangement {
         }],
     };
 }
-
-export default buildPathological;

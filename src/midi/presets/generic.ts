@@ -30,9 +30,6 @@ export const genericPreset: MIDIDevicePreset = {
     // No pre-defined faders (use MIDI Learn)
     faders: [],
 
-    // No pre-defined buttons
-    buttons: [],
-
     // Standard pitch bend
     pitchBend: {
       channel: 0, // 0 = omni

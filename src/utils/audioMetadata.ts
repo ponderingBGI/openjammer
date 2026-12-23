@@ -146,38 +146,6 @@ function getFormatFromExtension(fileName: string): string {
 // ============================================================================
 
 /**
- * Generate waveform peaks from an AudioBuffer (synchronous, main thread)
- *
- * @deprecated Prefer generateWaveformPeaksAsync for non-blocking execution
- * @param audioBuffer - The decoded audio buffer
- * @param numPoints - Number of peak points to generate (default 100)
- * @returns Float32Array of peak values (0-1 normalized)
- */
-export function generateWaveformPeaks(
-  audioBuffer: AudioBuffer,
-  numPoints = 100
-): Float32Array {
-  const channelData = audioBuffer.getChannelData(0); // Use first channel
-  const peaks = new Float32Array(numPoints);
-  const samplesPerPoint = Math.floor(channelData.length / numPoints);
-
-  for (let i = 0; i < numPoints; i++) {
-    const start = i * samplesPerPoint;
-    const end = start + samplesPerPoint;
-
-    let max = 0;
-    for (let j = start; j < end && j < channelData.length; j++) {
-      const abs = Math.abs(channelData[j]);
-      if (abs > max) max = abs;
-    }
-
-    peaks[i] = max;
-  }
-
-  return peaks;
-}
-
-/**
  * Generate waveform peaks from a File (uses Web Worker for non-blocking execution)
  */
 export async function generateWaveformFromFile(

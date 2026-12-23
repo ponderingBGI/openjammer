@@ -94,17 +94,6 @@ class MIDIPresetRegistry {
 }
 
 /**
- * Bundle configuration for output grouping
- */
-export interface MIDIBundleConfig {
-  id: string;
-  name: string;
-  type: 'notes' | 'cc' | 'pitchBend';
-  count: number;
-  channel: number;
-}
-
-/**
  * Get the preset registry singleton
  */
 export function getPresetRegistry(): MIDIPresetRegistry {

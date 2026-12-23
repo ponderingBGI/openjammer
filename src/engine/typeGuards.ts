@@ -12,22 +12,13 @@ import type { InstrumentNodeData, SamplerNodeData, SamplerRow } from './types';
 // ============================================================================
 
 /**
- * Validation bounds for instrument row data
- * Exported for use in UI components that need to clamp values
+ * Validation bounds for sampler row data
  */
-export const VALIDATION_BOUNDS = {
+const VALIDATION_BOUNDS = {
     MIN_PORT_COUNT: 1,
     MAX_PORT_COUNT: 128,  // Reasonable upper bound for MIDI
-    MIN_NOTE: 0,          // C
-    MAX_NOTE: 11,         // B
-    MIN_OCTAVE: 0,
-    MAX_OCTAVE: 8,
-    MIN_OFFSET: -48,      // 4 octaves down
-    MAX_OFFSET: 48,       // 4 octaves up
     MIN_SPREAD: 0,
     MAX_SPREAD: 12,       // Max 1 octave spread per key
-    MIN_KEY_GAIN: 0,      // Minimum per-key gain multiplier
-    MAX_KEY_GAIN: 10,     // Maximum per-key gain multiplier (10x amplification cap)
 } as const;
 
 // ============================================================================

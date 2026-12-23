@@ -128,10 +128,7 @@ interface LibraryStore {
 
   // UI State
   selectedLibraryId: string | null;
-  searchQuery: string;
-  filterTags: string[];
   activeFilterTag: string | null;
-  filterBpmRange: [number, number] | null;
 
   // Actions - Library Management
   addLibrary: (handle: FileSystemDirectoryHandle) => Promise<string>;
@@ -203,10 +200,7 @@ export const useLibraryStore = create<LibraryStore>()(
       allTags: [],
       scanProgress: null,
       selectedLibraryId: null,
-      searchQuery: '',
-      filterTags: [],
       activeFilterTag: null,
-      filterBpmRange: null,
       projectLibraryId: null,
 
       // ========================================

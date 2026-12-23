@@ -111,9 +111,6 @@ interface AudioStore {
     // Control signal emission (triggers control down/up on connected instruments)
     emitControlDown: (keyboardId: string) => void;
     emitControlUp: (keyboardId: string) => void;
-
-    // Used keyboard numbers tracking (for auto-assignment)
-    usedKeyboardNumbers: Set<number>;
 }
 
 export const useAudioStore = create<AudioStore>((set, get) => ({
@@ -302,7 +299,4 @@ export const useAudioStore = create<AudioStore>((set, get) => ({
         const connectionIds = getConnectionsForPedal(keyboardId);
         connectionIds.forEach(id => executor.releaseControlSignal(id));
     },
-
-    // Keyboard Number Management
-    usedKeyboardNumbers: new Set(),
 }));

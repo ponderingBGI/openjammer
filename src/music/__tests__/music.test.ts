@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { arpeggiate, euclid } from '../euclid';
 import { diatonicChord, triad } from '../chord';
-import { clampMidi, midiToNote } from '../note';
+import { noteLabel } from '../../components/controls/noteNames';
+import { clampMidi } from '../note';
 import { degreeToMidi, scaleNotes } from '../scale';
 
 describe('note math', () => {
     it('A4 = MIDI 69', () => {
-        expect(midiToNote(69)).toBe('A4');
-        expect(midiToNote(60)).toBe('C4');
-        expect(midiToNote(0)).toBe('C-1');
+        expect(noteLabel(69)).toBe('A4');
+        expect(noteLabel(60)).toBe('C4');
+        expect(noteLabel(0)).toBe('C-1');
     });
     it('clamps within [0,127]', () => {
         expect(clampMidi(-5)).toBe(0);

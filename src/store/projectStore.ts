@@ -78,7 +78,6 @@ export interface ProjectState {
   // Current project
   name: string | null;
   handleKey: string | null;
-  hasUnsavedChanges: boolean;
   isLoading: boolean;
   isSaving: boolean;
   error: string | null;
@@ -497,7 +496,6 @@ export const useProjectStore = create<ProjectState>()(
       // Initial state
       name: null,
       handleKey: null,
-      hasUnsavedChanges: false,
       isLoading: false,
       isSaving: false,
       error: null,
@@ -578,7 +576,6 @@ export const useProjectStore = create<ProjectState>()(
           set({
             name: projectName,
             handleKey,
-            hasUnsavedChanges: false,
             isLoading: false,
             recentProjects: updated,
           });
@@ -641,7 +638,6 @@ export const useProjectStore = create<ProjectState>()(
           set({
             name: manifest.name,
             handleKey,
-            hasUnsavedChanges: false,
             isLoading: false,
             recentProjects: updated,
           });
@@ -707,7 +703,6 @@ export const useProjectStore = create<ProjectState>()(
           set({
             name: manifest.name,
             handleKey: project.handleKey,
-            hasUnsavedChanges: false,
             isLoading: false,
             recentProjects: updated,
           });
@@ -777,7 +772,7 @@ export const useProjectStore = create<ProjectState>()(
           // Write back
           await writeProjectManifest(handle, manifest);
 
-          set({ hasUnsavedChanges: false, isSaving: false });
+          set({ isSaving: false });
         } catch (err) {
           set({ isSaving: false });
           throw err;
@@ -814,7 +809,6 @@ export const useProjectStore = create<ProjectState>()(
         set({
           name: null,
           handleKey: null,
-          hasUnsavedChanges: false,
           error: null,
         });
       },
