@@ -9,7 +9,7 @@ import type { TimelineLevelSource } from '../../components/Arrangement/timelineS
 import { useArrangementStore } from '../../store/arrangementStore';
 import type { Arrangement } from '../../song/types';
 import type { CoreSession } from '../CoreSession';
-import { attachCoreMixerLevels, MASTER_LEVEL } from '../coreMixer';
+import { attachCoreMixerLevels } from '../coreMixer';
 import { trackPatchLines } from '../coreSong';
 import { applyOp, docFromLines, parseOp, type CoreDoc } from '../protocol';
 
@@ -80,7 +80,6 @@ describe('the meters on a core session', () => {
         expect(delivered.length).toBe(first + 1);
         const levels = delivered.at(-1)!;
         for (const track of arr.tracks) expect(levels.has(track.id!)).toBe(true);
-        expect(levels.has(MASTER_LEVEL)).toBe(true);
         // A settled edit with no op of the patch reads nothing.
         session.emit('settled');
         expect(delivered.length).toBe(first + 1);

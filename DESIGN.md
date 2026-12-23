@@ -740,7 +740,8 @@ components** (48 named + 12 icons).
   (`.is-open`, `--motion-unfold`): every socket, the rarely turned dials, the numbers. It
   says each input once: where there is a control, the socket is at it (`Jack`). A cable coming near opens the sockets, and keyboard focus inside opens it too. One
   card is open at a time, and the canvas slides to keep it clear of the dock. It pushes the
-  cards beside it out of its way as it unfolds, and covers none. What a person
+  cards beside it out of its way as it unfolds, and covers none. A card laid on the edge of
+  another slides off it. What a person
   needs while playing belongs on the face; everything else goes in a `NodeFold`.
 - **States:**
   - `.is-selected` — `border-color: var(--accent-primary)` plus
@@ -945,8 +946,10 @@ clip stays on it: the clip grows into its notes where it is, and goes back. The 
 - **Notes** in `--timeline-note-fill` in a clip's picture and in their track's colour inside it,
   the fuller the harder they were played; waveforms in `--timeline-waveform-fill`, automation in violet
   (`--timeline-automation-line`), the playhead and selection in accent.
-- **`Meter`, `TimeRuler` and `LaneButton`** are oj-ui components, so a track header's
-  M / S / ● reads exactly like the rest of the instrument.
+- **A lane's head is a glass filled with its colour**, as far as the track is loud, and what sounds
+  runs along its foot. Pulled sideways it is louder or quieter. There is no panel of faders.
+- **`Meter`, `TimeRuler` and `LaneButton`** are oj-ui components, so a lane's M and S read exactly
+  like the rest of the instrument.
 
 The gestures, keys, snap behaviour and editing contracts are **[docs/timeline.md](docs/timeline.md)** —
 do not restate them here.
@@ -967,6 +970,11 @@ do not restate them here.
 - **The meter and the position readout never re-render.** They are written straight onto
   the DOM from one shared animation frame via `--oj-meter-signal`. A rolling transport
   costs zero React renders.
+- **The shelf** (`src/components/Ask/Shelf.tsx`) — what can be added, as small pictures in four
+  columns with the name under each in `--text-secondary`. A picture is the kind's own face, small
+  (`Nodes/drawn/toys.ts`): sound in the colour of sound, the rest in ink. It moves only under the
+  hand. What is pulled out hangs from the hand and swings, lifted by `--shadow-overlay`, and shows its two
+  plugs in the colour of sound over a cable it goes into. No category, no search box, no list.
 - **No first run.** The app opens on a patch that plays, and nothing covers it.
 - **No shortcut on the chrome.** Keys are shown by the hover hint and the Explain mode only.
 

@@ -28,19 +28,31 @@ const STICKS_OUT = 60;
 /** Room left between two cards. */
 export const BESIDE = 24;
 export const BELOW = 32;
+/** How far a card stays from a cable that is not its own. */
+const CLEAR = 12;
 
 /**
  * The free place nearest to `at`; to the left counts double, because sound
  * goes to the right. With none anywhere near it is under what is there: a
- * card off the screen can be scrolled to, a buried one is lost. A card that
- * feeds another stays left of it, `before` its edge, where there is room.
+ * card off the screen can be scrolled to, a buried one is lost. A card stays
+ * `after` the edge of what it hears and `before` the edge of what it feeds,
+ * where there is room, so that the sound still goes to the right.
+ *
+ * It keeps off the cables too, given as points along them: a card on a cable
+ * looks as if it were in it. No further than its own size, though, since
+ * where the person looks matters more.
  */
-export function freePlace(at: Position, size: CardSize, taken: readonly CardBox[], view?: SpawnBounds, before = Infinity): Position {
+export function freePlace(at: Position, size: CardSize, taken: readonly CardBox[], view?: SpawnBounds, { after = -Infinity, before = Infinity }: { after?: number; before?: number } = {}, cables: readonly Position[] = []): Position {
     const covered = ({ x, y }: Position) => taken.find((other) => x < other.x + other.width + BESIDE && other.x < x + size.width + BESIDE && y < other.y + other.height + BELOW && other.y < y + size.height + BELOW);
+    const crossed = ({ x, y }: Position) => cables.some((point) => point.x > x - CLEAR && point.x < x + size.width + CLEAR && point.y > y - CLEAR && point.y < y + size.height + CLEAR);
     // When it fits nowhere whole, it sticks out as little as it can: to the right or below, where a patch goes on.
-    for (const end of new Set([before, Infinity])) {
-        for (let out = 0; view && out < Math.max(size.width, size.height); out += STICKS_OUT) {
-            const seen = nearestFree(at, size, { left: view.left, top: view.top, right: Math.min(view.right + out, end), bottom: view.bottom + out }, covered);
+    // One that hears another may go all the way out beside it: the canvas steps back to show both.
+    for (const [start, end] of after > -Infinity || before < Infinity ? [[after, before], [-Infinity, Infinity]] as const : [[after, before]] as const) {
+        const [left, right] = [Math.max(view?.left ?? start, start), Math.min(view?.right ?? end, end)];
+        const clear = view && cables.length ? nearestFree(at, size, { ...view, left, right }, (place) => covered(place) || crossed(place), size.width + size.height) : null;
+        if (clear) return clear;
+        for (let out = 0; view && out < Math.max(size.width, size.height) + (start > -Infinity ? 3 * STICKS_OUT : 0); out += STICKS_OUT) {
+            const seen = nearestFree(at, size, { left, top: view.top, right: Math.min(view.right + out, end), bottom: view.bottom + out }, covered);
             if (seen) return seen;
         }
     }
@@ -51,7 +63,7 @@ export function freePlace(at: Position, size: CardSize, taken: readonly CardBox[
 
 const steps = (from: number, to: number) => Array.from({ length: Math.floor((to - from) / SEARCH_STEP) + 1 }, (_, i) => from + i * SEARCH_STEP);
 
-function nearestFree(at: Position, size: CardSize, view: SpawnBounds, covered: (at: Position) => unknown): Position | null {
+function nearestFree(at: Position, size: CardSize, view: SpawnBounds, covered: (at: Position) => unknown, most = Infinity): Position | null {
     const right = view.right - EDGE - size.width;
     const bottom = view.bottom - EDGE - size.height;
     if (right < view.left + EDGE || bottom < view.top + EDGE) return null;
@@ -59,7 +71,7 @@ function nearestFree(at: Position, size: CardSize, view: SpawnBounds, covered: (
     const wish = { x: within(at.x, view.left + EDGE, right), y: within(at.y, view.top + EDGE, bottom) };
     if (!covered(wish)) return wish;
     let best: Position | null = null;
-    let least = Infinity;
+    let least = most;
     // The wished column and row too, so that a card stands in line with its neighbour.
     for (const x of [wish.x, ...steps(view.left + EDGE, right)]) {
         for (const y of [wish.y, ...steps(view.top + EDGE, bottom)]) {

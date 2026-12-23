@@ -85,6 +85,8 @@ export interface Action {
     aka?: readonly string[];
     /** What it adds plays by itself: of two named alike, it comes before what only shapes a sound. */
     plays?: boolean;
+    /** The kind it adds, for its picture. */
+    kind?: string;
     /** Stable key for frecency learning (defaults to `id` on normalisation). */
     frecencyKey?: string;
     /** Target kinds this action applies to (must intersect the context's). */

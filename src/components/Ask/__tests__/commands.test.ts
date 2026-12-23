@@ -164,7 +164,7 @@ describe('the commands that fit', () => {
 
     it('are what can be added first, and what the app does after it', () => {
         add('log', 'Toggle DevLog');
-        register({ id: 'delay', title: 'Add Delay', group: 'Nodes', targets: ['global', 'canvasPoint'], surfaces: ['palette', 'menu'], run });
+        register({ id: 'delay', kind: 'audio.delay', title: 'Add Delay', group: 'Nodes', targets: ['global', 'canvasPoint'], run });
         expect(fitting('d').map(([title]) => title)).toEqual(['Add Delay', 'Toggle DevLog']);
         // One's own habit goes before that.
         pickCommand(fittingCommands('d', buildPaletteCtx())[1]!.action, buildPaletteCtx(), 'd');
@@ -184,21 +184,27 @@ describe('the commands that fit', () => {
         expect(fitting('re')[0]).toEqual(['Add Recorder', true]);
     });
 
-    it('are all there is to add while nothing is typed: habits, then what music begins with, then the rest', () => {
-        const offer = (id: string, title: string) => register({ id, title, group: 'Nodes', targets: ['canvasPoint'], surfaces: ['palette', 'menu'], run });
+    it('are the shelf while nothing is typed, always at the same places, and behind it what else the person adds', () => {
+        const offer = (id: string, title: string, more: { surfaces?: Array<'palette' | 'menu'> } = {}) => register({ id, title, group: 'Nodes', targets: ['canvasPoint'], surfaces: ['palette', 'menu'], run, ...more });
         const ctx = buildMenuCtx({ point: { x: 0, y: 0 } });
         const first = () => firstCommands(ctx).map(({ action }) => action.title);
         expect(first()).toEqual([]);
-        for (const name of ['Click', 'Delay', 'Gain', 'Pan']) offer(`node.add.core.audio.${name.toLowerCase()}`, `Add ${name}`);
-        offer('node.add.core.audio.reverb', 'Add Reverb');
+        // Of an add-on that is not on.
+        offer('node.add.core.audio.reverb', 'Add Reverb', { surfaces: ['palette'] });
+        for (const name of ['Click', 'Delay', 'Limiter', 'Pan']) offer(`node.add.core.audio.${name.toLowerCase()}`, `Add ${name}`);
+        offer('node.add.core.audio.gain', 'Add Gain', { surfaces: ['palette'] });
         offer('node.add.core.keys.in', 'Add Keys');
-        offer('node.add.instrument.1', 'Add Piano');
-        expect(first()).toEqual(['Add Piano', 'Add Reverb', 'Add Delay', 'Add Keys', 'Add Click', 'Add Gain', 'Add Pan']);
-        pickCommand(firstCommands(ctx)[5].action, ctx, '');
-        expect(first()).toEqual(['Add Gain', 'Add Piano', 'Add Reverb', 'Add Delay', 'Add Keys', 'Add Click', 'Add Pan']);
+        expect(first()).toEqual(['Add Keys', 'Add Delay', 'Add Reverb', 'Add Click', 'Add Limiter', 'Add Pan']);
+        for (const words of ['pan', 'gain', 'gain', 'delay']) pickCommand(fittingCommands(words, ctx)[0]!.action, ctx, words);
+        expect(first()).toEqual(['Add Keys', 'Add Delay', 'Add Reverb', 'Add Gain', 'Add Pan', 'Add Click', 'Add Limiter']);
         // What was copied is what a hand comes back for.
         offer(PASTE, 'Paste');
         expect(first()[0]).toBe('Paste');
+    });
+
+    it('have what is on the shelf first where the words fit two', () => {
+        for (const [id, title] of [['audio.recorder', 'Add Recorder'], ['audio.reverb', 'Add Reverb']] as const) register({ id: `node.add.core.${id}`, kind: id, title, group: 'Sound', targets: ['global'], run });
+        expect(fitting('re').map(([title]) => title).slice(0, 2)).toEqual(['Add Reverb', 'Add Recorder']);
     });
 
     it('are run by saying the whole name, and only then', () => {

@@ -133,6 +133,8 @@ export interface EditPlace {
     view?: { left: number; top: number; right: number; bottom: number };
     /** What else no node may lie under. */
     kept?: readonly CardBox[];
+    /** Points along the cables they see, which nothing new lies on either. */
+    cables?: readonly Position[];
 }
 
 /** `name <id> <words>`, the words quoted or not. */
@@ -388,7 +390,7 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
                 (placed.has(id) ? placed : pushed).set(id, box);
             }
         }
-        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], between ? undefined : place.view, heard.length ? undefined : next);
+        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], between ? undefined : place.view, heard.length ? { after: before } : { before: next }, place.cables);
         for (const [id, spot] of spots) {
             const box = { ...spot, x: at.x + spot.x, y: at.y + spot.y };
             boxes.set(id, box);

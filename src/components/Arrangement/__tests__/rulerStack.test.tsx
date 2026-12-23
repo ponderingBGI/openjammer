@@ -81,7 +81,7 @@ describe('the brace row never swallows a plain click', () => {
     beforeEach(() => {
         useArrangementStore.getState().setArrangement(buildPaperSketch());
         useHistoryStore.getState().clear();
-        useTrackLaneViewStore.setState({ laneHeights: {}, headerWidth: 200, mixerOpen: false, automationLaneByTrack: {} });
+        useTrackLaneViewStore.setState({ laneHeights: {}, headerWidth: 200, automationLaneByTrack: {} });
         useUiViewStore.getState().setSurface('arrangement');
     });
 
@@ -224,7 +224,7 @@ describe('section chip: rename vs marker', () => {
     beforeEach(() => {
         useArrangementStore.getState().setArrangement(buildPaperSketch());
         useHistoryStore.getState().clear();
-        useTrackLaneViewStore.setState({ laneHeights: {}, headerWidth: 200, mixerOpen: false, automationLaneByTrack: {} });
+        useTrackLaneViewStore.setState({ laneHeights: {}, headerWidth: 200, automationLaneByTrack: {} });
         useUiViewStore.getState().setSurface('arrangement');
         useEditingContextStore.getState().setSelection('arrangement', { sectionIds: [] });
     });

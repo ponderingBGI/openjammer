@@ -52,16 +52,22 @@ export function IconClose(props: IconProps) {
     );
 }
 
-/** A mixer: three faders, each at its own height. */
-export function IconMixer(props: IconProps) {
+/** Automation: a level that rises and falls along the song, by its points. */
+export function IconAutomation(props: IconProps) {
     return (
         <Icon {...props}>
-            <line x1="5" y1="4" x2="5" y2="20" />
-            <line x1="12" y1="4" x2="12" y2="20" />
-            <line x1="19" y1="4" x2="19" y2="20" />
-            <line x1="2.5" y1="14" x2="7.5" y2="14" />
-            <line x1="9.5" y1="8" x2="14.5" y2="8" />
-            <line x1="16.5" y1="16" x2="21.5" y2="16" />
+            <polyline points="2 17 8 17 14 7 22 7" />
+            <circle cx="8" cy="17" r="2" />
+            <circle cx="14" cy="7" r="2" />
+        </Icon>
+    );
+}
+
+/** Record: the round button of every recorder. */
+export function IconRecord(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <circle cx="12" cy="12" r="6" fill="currentColor" />
         </Icon>
     );
 }
