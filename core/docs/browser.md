@@ -77,11 +77,12 @@ function block(frames, input, channels) {
     const { memory, oj_process } = kinds[k];
     try {
       if (what === 2) { oj_process(a, b, len, rate); continue; }           // run a node
-      const short = a + len - memory.buffer.byteLength;
+      const had = memory.buffer.byteLength;
+      const short = a + len - had;
       if (short > 0 && what === 3) { wasm.oj_failed(3); continue; }        // bytes that are not there
       if (short > 0) memory.grow(Math.ceil(short / 65536));
       const theirs = new Uint8Array(memory.buffer, a, len);
-      if (what === 4) { theirs.fill(0); continue; }                        // a clean state
+      if (what === 4) { theirs.fill(0, 0, Math.max(0, had - a)); continue; } // a clean state; new memory is zeros
       const mine = new Uint8Array(wasm.memory.buffer, b, len);
       if (what === 1) theirs.set(mine);                                    // into the kind
       else mine.set(theirs);                                               // out of the kind

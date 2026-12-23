@@ -503,6 +503,7 @@ impl Wasm {
         let loaded = &self.loaded[k];
         let data = loaded.memory.data_mut(&mut self.store);
         loaded.layout.clear_outputs(step, io, data, 0, fresh);
+        loaded.placed.copy_into(data);
         loaded
             .layout
             .write_inputs(step, io, data, 0, &loaded.placed);

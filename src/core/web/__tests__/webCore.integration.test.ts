@@ -147,6 +147,18 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(loud).toBeLessThanOrEqual(1);
     });
 
+    it('takes in nodes that keep much and read bytes without keeping their memory twice', async () => {
+        const { engine, session } = await start();
+        const memory = (engine as unknown as { wasm: { memory: WebAssembly.Memory } }).wasm.memory;
+        const before = memory.buffer.byteLength;
+        // Each convolution keeps 16 MiB in its kind's memory, before the bytes of its impulse.
+        for (let i = 0; i < 4; i++) {
+            expect((await session.edit([`node hall${i} audio.convolution`])).ok).toBe(true);
+            engine.block(BLOCK);
+        }
+        expect(memory.buffer.byteLength - before).toBeLessThan(4 << 20);
+    });
+
     it('refuses an edit that would break the patch, and keeps playing', async () => {
         const { engine, session } = await start();
         const refused = await session.edit(['wire osc.audio -> lp.cutoff']);
