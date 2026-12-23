@@ -1,0 +1,3 @@
+kind ctl.trigger
+in  value value default=0
+out press event trigger

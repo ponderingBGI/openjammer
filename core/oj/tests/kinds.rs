@@ -470,6 +470,35 @@ fn a_chord_has_a_colour_of_its_own_in_any_octave() {
     assert!(far(c, up) < 0.02, "{c:?} {up:?}");
 }
 
+#[test]
+fn a_button_is_pressed_by_a_note_and_by_a_number_that_rises() {
+    let scratch = Scratch::new("press");
+    // A looper says it records (2) from the first press of `record` on, and plays (3) once it is stopped.
+    let state = |by: &str| {
+        scratch.probe(&format!(
+            "node src test.dc v=0.5\n{by}\nnode loop audio.looper\nnode look ctl.probe\n\
+             wire src.audio -> loop.audio\nwire press.press -> loop.record\nwire loop.state -> look.a\n"
+        ))[0]
+    };
+    assert_eq!(
+        state("node none note.mix\nnode press note.trigger\nwire none.notes -> press.notes"),
+        0.0
+    );
+    assert_eq!(state("node key test.pressed\nnode low note.range low=0 high=59\nnode press note.trigger\nwire key.notes -> low.notes\nwire low.notes -> press.notes"), 0.0);
+    assert_eq!(state("node key test.pressed b=20\nnode low note.range low=0 high=59\nnode press note.trigger\nwire key.notes -> low.notes\nwire low.notes -> press.notes"), 2.0);
+    // Up from the start is no press, and neither is a number that stays low.
+    for still in ["0", "0.45", "1"] {
+        assert_eq!(
+            state(&format!("node press ctl.trigger value={still}")),
+            0.0,
+            "{still}"
+        );
+    }
+    // One that goes up and stays there is one press.
+    let up = "node tone test.dc v=1\nnode loud audio.envelope attack=0.02\nnode press ctl.trigger\nwire tone.audio -> loud.audio\nwire loud.level -> press.value";
+    assert_eq!(state(up), 2.0);
+}
+
 /// Left and right of a stereo render.
 fn sides(out: &[f32]) -> (Vec<f32>, Vec<f32>) {
     out.as_chunks::<2>().0.iter().map(|f| (f[0], f[1])).unzip()

@@ -58,7 +58,7 @@ const REMARKS: Record<string, string> = {
 
 /** How to read a line of {@link printKinds}. */
 export const KINDS_LEGEND =
-    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input. A sound wired into a number moves it by how loud the sound is, from what it is set to up to its most, and notes wired into a colour give it another for each chord.';
+    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input. A sound wired into a number moves it by how loud the sound is, from what it is set to up to its most, and notes wired into a colour give it another for each chord. Notes wired into a trigger press it with each that begins, and a number does when it rises past 0.5: `keys.sustain` is the pedal, a `note.range` with one key is that key.';
 
 /** The first of a long list: a choice of models can have hundreds. */
 const few = (words: readonly string[]) => words.slice(0, 8).join(', ') + (words.length > 8 ? `, and ${words.length - 8} more` : '');

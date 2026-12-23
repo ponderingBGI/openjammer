@@ -2622,6 +2622,28 @@
     "shipped": true
   },
   {
+    "id": "ctl.trigger",
+    "dir": "core/kinds/ctl.trigger",
+    "in": [
+      {
+        "name": "value",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      }
+    ],
+    "out": [
+      {
+        "name": "press",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "core"
+  },
+  {
     "id": "keys.in",
     "dir": null,
     "in": [
@@ -3443,6 +3465,27 @@
       }
     ],
     "shipped": true
+  },
+  {
+    "id": "note.trigger",
+    "dir": "core/kinds/note.trigger",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      }
+    ],
+    "out": [
+      {
+        "name": "press",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "core"
   },
   {
     "id": "picture.average",
