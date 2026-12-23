@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import workflows from '../../../core/__tests__/fixtures/comfyKinds.json';
 import { docFromLines, type CoreDoc, type Kind } from '../../../core/protocol';
 import type { CoreModel } from '../../../core/projection';
 import { planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from '../patchText';
@@ -47,7 +48,16 @@ describe('what an agent reads', () => {
         expect(choices('audio.voice', 'family')[0]).toBe('0 Keys');
         // One name for each number the engine takes.
         expect(choices('audio.voice', 'family')).toHaveLength(span('audio.voice', 'family'));
-        expect(choices('audio.filter', 'mode')).toHaveLength(span('audio.filter', 'mode'));
+        for (const [kind, port] of [['audio.filter', 'mode'], ['note.arp', 'order'], ['ctl.cycle', 'shape']] as const) expect(choices(kind, port), kind).toHaveLength(span(kind, port));
+    });
+
+    it('says whose a ComfyUI workflow is, what its choices are, and when it cannot run', () => {
+        const lines = printKinds(new Map((workflows as unknown as Kind[]).map((kind) => [kind.id, kind]))).split('\n');
+        const line = (id: string) => lines.find((one) => one.startsWith(`${id} `))!;
+        expect(line('comfy.snow-fox')).toMatch(/"Snow fox", a workflow of their own in ComfyUI$/);
+        expect(line('comfy.portrait')).toMatch(/cannot run, their ComfyUI lacks dreamshaper_8\.safetensors$/);
+        expect(line('comfy.video-stitch')).toContain('direction:text[one of right, down, left, up]');
+        expect(line('comfy.video-stitch')).toContain('a blueprint');
     });
 });
 

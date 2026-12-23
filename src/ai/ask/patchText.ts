@@ -57,10 +57,22 @@ const REMARKS: Record<string, string> = {
 export const KINDS_LEGEND =
     '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input.';
 
+/** The first of a long list: a choice of models can have hundreds. */
+const few = (words: readonly string[]) => words.slice(0, 8).join(', ') + (words.length > 8 ? `, and ${words.length - 8} more` : '');
+
+/** What the person's ComfyUI says of a workflow. */
+function workflowNotes({ comfyui }: Kind): string[] {
+    if (!comfyui) return [];
+    const missing = comfyui.missing?.length ? [`cannot run, their ComfyUI lacks ${few(comfyui.missing)}`] : [];
+    return [`"${comfyui.title}", ${comfyui.file ? 'a workflow of their own' : 'a blueprint'} in ComfyUI`, ...missing];
+}
+
 /** One port in a few characters: `audio~` a stream, `notes!note` events, `cutoff=1000[20..20000 Hz]` a number, `words:text` any other value. */
-function printPort(kind: string, port: KindPort): string {
+function printPort({ id: kind, comfyui }: Kind, port: KindPort): string {
     if (port.flow === 'stream') return `${port.name}~${port.type === 'audio' ? '' : port.type}`;
     if (port.flow === 'event') return `${port.name}!${port.type}`;
+    const words = comfyui?.choices?.[port.name];
+    if (words?.length) return `${port.name}:${port.type}[one of ${few(words)}]`;
     if (port.type !== 'number') return `${port.name}:${port.type}`;
     const start = typeof port.default === 'number' ? `=${formatNumber(port.default)}` : '';
     const choices = CHOICES[`${kind}.${port.name}`];
@@ -80,9 +92,10 @@ export function printKinds(kinds: ReadonlyMap<string, Kind>): string {
                 kind.plugin ? `${kind.plugin.name} by ${kind.plugin.vendor}` : '',
                 kind.plugin && !kind.plugin.installed ? 'not installed here' : '',
                 kind.worker ? 'the person starts each run' : '',
+                ...workflowNotes(kind),
                 REMARKS[kind.id] ?? '',
             ].filter(Boolean);
-            return `${kind.id} (${kind.in.map((port) => printPort(kind.id, port)).join(', ')}) -> ${kind.out.map((port) => printPort(kind.id, port)).join(', ') || 'nothing'}${notes.length ? ` # ${notes.join(', ')}` : ''}`;
+            return `${kind.id} (${kind.in.map((port) => printPort(kind, port)).join(', ')}) -> ${kind.out.map((port) => printPort(kind, port)).join(', ') || 'nothing'}${notes.length ? ` # ${notes.join(', ')}` : ''}`;
         })
         .join('\n');
 }
