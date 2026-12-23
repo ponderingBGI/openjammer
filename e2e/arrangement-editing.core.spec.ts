@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { askEngine, needsPageCore, openCoreStarter } from './journeys/coreSupport';
+import { askEngine, needsPageCore, openCoreStarter, showCanvas } from './journeys/coreSupport';
 
 /**
  * The arrangement's editing laws on the new core, in a page: the same
@@ -30,13 +30,10 @@ async function dragHorizontally(page: Page, clipIndex: number, delta: number) {
 }
 
 test.describe('Wave 4a arrangement editing on the core', () => {
-    test('surface swap tears down the outgoing arrangement after 300ms', async ({ page }) => {
+    test('a closed timeline is out of the tab order, and the canvas stays live', async ({ page }) => {
         await openPaperSketch(page);
         const arrangement = page.locator('[data-surface-root="arrangement"]');
-        // The surface switcher moved into the topbar as a segmented control, so
-        // its segments are tabs now — the same shape the Settings sidebar uses.
-        await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
-        await page.waitForTimeout(300);
+        await showCanvas(page);
         await expect(arrangement).toBeHidden();
         await expect(arrangement).toHaveAttribute('inert');
         await expect(page.locator('[data-surface-root="canvas"]')).toBeVisible();

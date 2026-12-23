@@ -14,8 +14,6 @@ import { describe, expect, it } from 'vitest';
 import kindsJson from './fixtures/kinds.json';
 import { importOldProject, readOldProject } from '../importOld';
 import { docFromLines, type Kind } from '../protocol';
-import { rigFor } from '../../rigs';
-import { rigWorkflow } from '../../rigs/rigWorkflow';
 
 const KINDS = new Map((kindsJson as unknown as Kind[]).map((kind) => [kind.id, kind]));
 const fixture = (name: string) => readFileSync(join(__dirname, 'fixtures/old', name), 'utf8');
@@ -47,13 +45,6 @@ describe('the starter rigs', () => {
         expect(made.report.dropped).toEqual([]);
         expect(made.report.folded).toBeGreaterThan(0);
         expect(docFromLines(made.layout).nodes.get('keys')?.kind).toBe('place');
-    });
-
-    it('a rig spec goes the same road as the file the old app wrote of it', async () => {
-        const fromSpec = await importOldProject(rigWorkflow(rigFor('jam', 'pro')), KINDS);
-        const fromFile = await importOldProject(fixture('jam-pro.workflow.json'), KINDS);
-        expect(fromSpec.patch).toEqual(fromFile.patch);
-        expect(fromSpec.layout).toEqual(fromFile.layout);
     });
 
     it('the beat rig\'s song comes into the song beside the patch, and its Song node is that song', async () => {

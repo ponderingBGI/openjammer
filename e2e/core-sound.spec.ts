@@ -52,21 +52,17 @@ test('Start unmutes the engine and the captured sound is heard; Hold silences it
     await page.goto(`/?core=1&engine=${url.replace(/^ws:\/\//, '')}#${word}`);
     await expect(page.locator('[data-canvas-node-root="osc"]')).toBeVisible({ timeout: 30_000 });
 
-    // Where the old engine's health dot was: the device, the rate, the latency.
-    const chip = page.getByTestId('core-audio');
-    await expect(chip).toContainText('Null device');
-    await expect(chip).toContainText('48 kHz · 40 ms');
-    await expect(chip).toHaveAttribute('data-state', 'idle');
-
     await page.waitForTimeout(400);
     const beforeStart = played(patch);
     await page.getByRole('button', { name: /^Start sound/ }).click();
-    await expect(chip).toHaveAttribute('data-state', 'ok');
+    await expect(page.getByRole('button', { name: /^Hold all sound/ })).toBeVisible();
+    // While all is well nothing is said about the sound.
+    await expect(page.getByTestId('core-audio')).toHaveCount(0);
     await page.waitForTimeout(800);
     await page.screenshot({ path: testInfo.outputPath('playing.png') });
     const beforeHold = played(patch);
     await page.getByRole('button', { name: /^Hold all sound/ }).click();
-    await expect(chip).toHaveAttribute('data-state', 'idle');
+    await expect(page.getByRole('button', { name: /^Start sound/ })).toBeVisible();
     await page.waitForTimeout(400);
 
     const gone = new Promise((resolve) => engine!.once('exit', resolve));

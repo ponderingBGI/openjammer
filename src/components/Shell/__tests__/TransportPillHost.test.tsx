@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getHintState, resetHints } from '@openjammer/oj-ui';
 
 const { setSongTransportDriver, useArrangementStore } = await import('../../../store/arrangementStore');
 const { useAudioStore } = await import('../../../store/audioStore');
@@ -7,7 +8,7 @@ const { useUiViewStore } = await import('../../../store/uiViewStore');
 const { TransportPillHost } = await import('../TransportPillHost');
 const { parseBarBeat } = await import('../barBeat');
 const { resolveKeydown } = await import('../../../keymap/arbiter');
-const { buildBeatSong } = await import('../../../rigs');
+const { emptySong } = await import('../../../song/emptySong');
 const { useCoreRuntime } = await import('../../../core/coreRuntime');
 const { useCoreLive } = await import('../../../core/coreLiveStore');
 const { useCoreTransport } = await import('../../../core/coreTransport');
@@ -38,41 +39,39 @@ describe('TransportPillHost', () => {
         vi.clearAllMocks();
     });
 
-    it('shows only the transport and the meter on a bare canvas', () => {
+    it('shows play and record on a bare canvas, and nothing of a song that is not there', () => {
         render(<TransportPillHost />);
         expect(screen.getByRole('button', { name: 'Start sound' })).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+        expect((screen.getByRole('button', { name: 'Record' }) as HTMLButtonElement).disabled).toBe(false);
         expect(screen.queryByRole('button', { name: 'Loop' })).toBeNull();
-        expect(screen.getByRole('meter', { name: 'Master output level' })).toBeInTheDocument();
-    });
-
-    it('says WHY the tempo is inert when there is no song', () => {
-        render(<TransportPillHost />);
-        const tempo = screen.getByRole('button', { name: /^Tempo/ });
-        expect(tempo.getAttribute('aria-disabled')).toBe('true');
-        expect(tempo).toHaveAccessibleDescription('Add a Transport (ctl.transport) to set the tempo');
+        expect(screen.queryByRole('button', { name: /^Tempo/ })).toBeNull();
+        expect(screen.queryByRole('meter')).toBeNull();
     });
 
     describe('with a song', () => {
         beforeEach(() => {
-            useArrangementStore.getState().setArrangement(buildBeatSong());
+            useArrangementStore.getState().setArrangement(emptySong());
             useAudioStore.setState({ isAudioContextReady: true });
         });
 
         it('opens every time zone and reads the playhead', () => {
             render(<TransportPillHost />);
             expect(screen.getByRole('button', { name: 'Playhead at 1.1' })).toBeInTheDocument();
+            expect(screen.getByRole('meter', { name: 'Master output level' })).toBeInTheDocument();
             expect(screen.getByRole('button', { name: 'Loop' })).toBeInTheDocument();
             expect(screen.getByRole('button', { name: 'Metronome' })).toBeInTheDocument();
             expect(screen.getByRole('button', { name: 'Return to start' })).toBeInTheDocument();
             expect(screen.getByRole('button', { name: /^Tempo/ }).getAttribute('aria-disabled')).toBeNull();
         });
 
-        it('refuses to record with a reason instead of a shrug', () => {
+        it('records with one press: the first track is armed for it', () => {
+            const record = vi.spyOn(useArrangementStore.getState(), 'record').mockResolvedValue(undefined);
             render(<TransportPillHost />);
-            const record = screen.getByRole('button', { name: 'Record' }) as HTMLButtonElement;
-            expect(record.disabled).toBe(true);
-            expect(record).toHaveAccessibleDescription(/arm a track first/i);
+            fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+            expect(useArrangementStore.getState().armedTrackIds).toEqual(['track-1']);
+            expect(record).toHaveBeenCalledOnce();
+            record.mockRestore();
+            useArrangementStore.setState({ armedTrackIds: [] });
         });
 
         it('drives the loop toggle through the engine', () => {
@@ -93,7 +92,7 @@ describe('TransportPillHost', () => {
             render(<TransportPillHost />);
             const tempo = screen.getByRole('button', { name: /^Tempo/ });
             fireEvent.keyDown(tempo, { key: 'ArrowUp', shiftKey: true });
-            expect(useArrangementStore.getState().arrangement!.tempoBpm).toBe(106);
+            expect(useArrangementStore.getState().arrangement!.tempoBpm).toBe(130);
         });
 
         /* What the engine said of the song's transport: the readout, the reason and the way out. */
@@ -283,20 +282,27 @@ describe('TransportPillHost', () => {
     });
 
     describe('the space hint', () => {
-        it('appears on the canvas only while Space is the transport key', () => {
-            const { rerender, container } = render(<TransportPillHost />);
-            expect(container.querySelector('.oj-transport__hint')?.textContent).toBe('space');
+        const keys = () => {
+            fireEvent.pointerEnter(screen.getByRole('button', { name: 'Start sound' }), { pointerType: 'mouse' });
+            const shown = getHintState().target?.keys;
+            act(() => resetHints());
+            return shown;
+        };
 
-            // Modes 2–9 give Space to the sustain pedal, so the hint must go.
+        it('is said on hover, never on the pill, and only while Space is the transport key', () => {
+            const { rerender, container } = render(<TransportPillHost />);
+            expect(container.querySelector('kbd')).toBeNull();
+            expect(keys()).toBe('space');
+            // Modes 2 to 9 give Space to the sustain pedal, so the hint must go.
             useAudioStore.setState({ currentMode: 2 });
             rerender(<TransportPillHost />);
-            expect(container.querySelector('.oj-transport__hint')).toBeNull();
+            expect(keys()).toBeUndefined();
         });
 
         it('is absent on the piano roll, where Space is not bound', () => {
             useUiViewStore.setState({ surface: 'pianoroll' });
-            const { container } = render(<TransportPillHost />);
-            expect(container.querySelector('.oj-transport__hint')).toBeNull();
+            render(<TransportPillHost />);
+            expect(keys()).toBeUndefined();
         });
     });
 
@@ -387,7 +393,7 @@ describe('TransportPillHost', () => {
 
         it('shows Stop recording only once the engine\'s transport rolls, and a press before then does nothing', async () => {
             const record = vi.spyOn(useArrangementStore.getState(), 'record');
-            useArrangementStore.getState().setArrangement(buildBeatSong());
+            useArrangementStore.getState().setArrangement(emptySong());
             // Record was pressed: the engine records once its transport rolls.
             useArrangementStore.setState({ armedTrackIds: ['x'], isRecording: true, isPlaying: true, transportPending: 'play' });
             await act(async () => {
@@ -475,17 +481,18 @@ describe('TransportPillHost', () => {
             expect(screen.getByRole('status').textContent).toBe(why);
         });
 
-        it('holds the sound, as before, when the patch has no transport', async () => {
+        it('has no play button while a patch with no transport plays; held, it has one to let it sound', async () => {
             useCoreTransport.setState({ node: null, status: null, asked: null });
             await act(async () => {
                 render(<TransportPillHost />);
             });
+            expect(screen.queryByRole('button', { name: /sound|play/i })).toBeNull();
+            act(() => useCoreLive.setState((state) => ({ audio: { ...state.audio!, muted: true } })));
             await act(async () => {
-                fireEvent.click(screen.getByRole('button', { name: 'Hold all sound' }));
+                fireEvent.click(screen.getByRole('button', { name: 'Start sound' }));
             });
-            expect(mute).toHaveBeenCalledWith(true);
+            expect(mute).toHaveBeenCalledWith(false);
             expect(transport).not.toHaveBeenCalled();
-            expect(screen.getByRole('button', { name: /^Tempo/ })).toHaveAccessibleDescription('Add a Transport (ctl.transport) to set the tempo');
         });
     });
 });

@@ -251,6 +251,26 @@ describe('the mixer on the core', () => {
         expect(stripLines(alone, 'lead').lines).toContain('wire lead.gain -> out.volume');
     });
 
+    it('the first track of a patch that is played already goes into that wire, with no voice of its own', () => {
+        const start = docFromLines([
+            'node keys keys.in', 'node synth audio.poly', 'node out audio.out',
+            'wire keys.notes -> synth.notes', 'wire keys.bend -> synth.bend', 'wire synth.audio -> out.audio',
+        ]);
+        const made = trackPatchLines(ARR, start, new Set());
+        const patch = apply(start, made.lines);
+        // An input holds one wire: the keys' is taken off before the track's goes on.
+        const off = made.lines.indexOf('unwire synth.notes');
+        expect(off).toBeGreaterThanOrEqual(0);
+        expect(off).toBeLessThan(made.lines.indexOf('wire lead.notes -> synth.notes'));
+        expect(patch.wires.get('lead.input')).toBe('keys.notes');
+        expect(patch.wires.get('synth.notes')).toBe('lead.notes');
+        expect(patch.wires.get('synth.bend')).toBe('keys.bend');
+        expect(patch.wires.get('out.volume')).toBe('lead.gain');
+        expect(patch.nodes.has('lead-voice')).toBe(false);
+        // The second track makes its own.
+        expect(patch.wires.get('drums-voice.notes') ?? [...patch.wires].find(([, from]) => from === 'drums.notes')?.[0]).toBeTruthy();
+    });
+
     it('meters each track from its strips\' outputs, by its ref and its id', () => {
         const made = trackPatchLines(ARR, docFromLines([]), new Set());
         let patch = apply(docFromLines([]), made.lines);

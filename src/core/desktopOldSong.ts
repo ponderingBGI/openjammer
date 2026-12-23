@@ -181,7 +181,7 @@ export async function desktopOldSongParts(): Promise<DesktopOldSongParts> {
 export async function carryOldSongWhenLive(): Promise<void> {
     try {
         if (!oldSongWaiting()) return;
-        const [{ liveBinding }, { useCoreRuntime }] = await Promise.all([import('./coreOnboarding'), import('./coreRuntime')]);
+        const [{ liveBinding }, { useCoreRuntime }] = await Promise.all([import('./liveBinding'), import('./coreRuntime')]);
         const binding = await liveBinding();
         // The engine did not come in time: File ▸ Import Old Song brings it in once it does.
         if (!binding) {

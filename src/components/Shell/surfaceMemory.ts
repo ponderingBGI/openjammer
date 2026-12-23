@@ -1,18 +1,19 @@
 /**
- * Which surface a patch opens on, and what the address asks for.
+ * How a patch opens, and what the address asks for.
  *
- * - `?view=studio` (or `canvas`, `arrangement`) opens that surface, whatever
- *   was kept: the address Lycatra embeds wins.
- * - `?chrome=0` hides the app's top bar and transport pill, so a view can sit
- *   inside another product; the surfaces then start at the window's top.
- * - Otherwise the surface last chosen for this patch is kept in the browser
- *   (`localStorage`, one key per patch) and comes back when the patch is
- *   served again. All three surfaces are kept the same way.
+ * - `?view=arrangement` opens with the timeline up, `?view=canvas` with it
+ *   down, `?view=studio` in Studio, whatever was kept: the address wins.
+ * - `?chrome=0` hides the app's controls and the transport, so a view can sit
+ *   inside another product.
+ * - Otherwise the timeline is up, or as it was left for this patch in this
+ *   browser (`localStorage`, one key per patch).
  */
 
 import { useEffect, useRef } from 'react';
 import { inWebCore } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { liveBinding } from '../../core/liveBinding';
+import { fitLevel } from '../Canvas/levelBounds';
 import { useUiViewStore, type SurfaceId } from '../../store/uiViewStore';
 
 const KEY_PREFIX = 'openjammer:surface:';
@@ -32,7 +33,7 @@ export function chromeHidden(search: string): boolean {
     return new URLSearchParams(search).get('chrome') === '0';
 }
 
-/** Whether the transport pill shows: never with `?chrome=0`, and never in Studio, which is pictures, not music. */
+/** Whether the transport shows: never with `?chrome=0`, and never in Studio, which is pictures, not music. */
 export function showsTransport(surface: SurfaceId, chromeless: boolean): boolean {
     return !chromeless && surface !== 'studio';
 }
@@ -57,17 +58,16 @@ function storage(): Storage | null {
     }
 }
 
-/** The surface kept for a patch, or null. */
+/** How a patch was left, or null. */
 export function recallSurface(key: string): SurfaceId | null {
     const kept = storage()?.getItem(`${KEY_PREFIX}${key}`) ?? null;
     return kept && KEPT.has(kept as SurfaceId) ? (kept as SurfaceId) : null;
 }
 
-/** Keep the surface chosen for a patch. The piano roll is kept as the arrangement it is a room of. */
+/** Keep how a patch was left: in Studio, with the timeline up, or with it down. */
 export function rememberSurface(key: string, surface: SurfaceId): void {
-    const kept = surface === 'pianoroll' ? 'arrangement' : surface;
     try {
-        storage()?.setItem(`${KEY_PREFIX}${key}`, kept);
+        storage()?.setItem(`${KEY_PREFIX}${key}`, surface);
     } catch {
         // A full or refused storage keeps nothing: the canvas opens next time.
     }
@@ -80,10 +80,10 @@ export function applyChrome(search: string, root: HTMLElement = document.documen
     return hidden;
 }
 
-/**
- * Open the surface the address asks for, else the one kept for this patch, once
- * the patch is known; keep every later choice for it.
- */
+const leftAs = (state: { surface: SurfaceId; dockOpen: boolean }): SurfaceId =>
+    (state.surface === 'studio' ? 'studio' : state.dockOpen ? 'arrangement' : 'canvas');
+
+/** Open as the address asks, else as this patch was left, once the patch is known; keep every later choice for it. */
 export function useSurfaceMemory(): void {
     const patch = useCoreRuntime((state) => state.engine?.patch);
     const live = useCoreRuntime((state) => state.binding !== null);
@@ -100,10 +100,12 @@ export function useSurfaceMemory(): void {
             asked.current = null;
             const view = useUiViewStore.getState();
             if (wanted === 'studio') view.openStudio();
-            else if (wanted && wanted !== view.surface) view.setSurface(wanted);
+            else if (wanted) view.setDockOpen(wanted === 'arrangement');
+            // A patch opens whole in view, once its cards are drawn.
+            void liveBinding().then(() => requestAnimationFrame(() => requestAnimationFrame(fitLevel)));
         }
         return useUiViewStore.subscribe((state, before) => {
-            if (state.surface !== before.surface) rememberSurface(key, state.surface);
+            if (leftAs(state) !== leftAs(before)) rememberSurface(key, leftAs(state));
         });
     }, [patch, live]);
 }

@@ -146,31 +146,6 @@ export async function verifyPermission(
 }
 
 // ============================================================================
-// Directory Selection
-// ============================================================================
-
-/**
- * Open directory picker and return the selected folder handle
- */
-export async function selectLibraryFolder(): Promise<FileSystemDirectoryHandle> {
-  if (!isFileSystemAccessSupported() || !window.showDirectoryPicker) {
-    throw new Error('File System Access API not supported in this browser');
-  }
-
-  const handle = await window.showDirectoryPicker({
-    mode: 'read',
-    startIn: 'music', // Start in Music folder if possible
-  });
-
-  // Request persistent storage to prevent eviction
-  if (navigator.storage?.persist) {
-    await navigator.storage.persist();
-  }
-
-  return handle;
-}
-
-// ============================================================================
 // Directory Walking
 // ============================================================================
 

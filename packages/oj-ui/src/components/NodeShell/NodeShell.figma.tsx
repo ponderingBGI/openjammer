@@ -6,7 +6,6 @@ figma.connect(NodeShell, 'https://www.figma.com/design/ayHEMsJL1BPhvTYWi1CFJs?no
   example: () => (
     <NodeShell
       title="Reverb"
-      nodeType="effect"
       inputs={<PortRow side="input" kind="audio" label="In" connected />}
       outputs={<PortRow side="output" kind="audio" label="Out" />}
     >

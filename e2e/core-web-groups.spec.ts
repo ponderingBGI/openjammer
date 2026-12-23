@@ -2,6 +2,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { newFromExample } from './helpers/newFromExample';
+import { openCard } from './helpers/openCard';
+import { touchPage } from './journeys/coreSupport';
 
 /**
  * Groups in a page with no engine on the computer (`?core=web`): two nodes
@@ -49,6 +52,17 @@ const saved = async (page: Page) =>
 
 const header = (page: Page, id: string) => node(page, id).locator('.oj-node__title').first();
 
+/** Every node of the example, as it is before anything is grouped. */
+const WOBBLE = ['lfo', 'sweep', 'osc', 'lp', 'out'];
+
+/** The page opened on a project of the example that plays by itself. */
+async function openWobble(page: Page) {
+    await page.goto('/?core=web');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await newFromExample(page, 'Wobble');
+    for (const id of WOBBLE) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
+}
+
 /** The saw and the filter made a group, from the menu on them. */
 async function groupTwo(page: Page) {
     await header(page, 'osc').click();
@@ -61,9 +75,8 @@ async function groupTwo(page: Page) {
 test('two nodes are made a group, gone into, changed inside, left, kept across a reload, and undone', async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.goto('/?core=web');
-    for (const id of ['lfo', 'sweep', 'osc', 'lp', 'out']) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
-    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await openWobble(page);
+    await touchPage(page);
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
 
     // Grouped from the menu on the two: one card in their place, and it still plays.
@@ -80,6 +93,7 @@ test('two nodes are made a group, gone into, changed inside, left, kept across a
     await expect(node(page, 'group/lp')).toBeVisible();
     await expect(node(page, 'out')).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath('inside.png') });
+    await openCard(page, 'group/osc');
     const level = node(page, 'group/osc').getByRole('slider', { name: 'level' });
     await level.focus();
     await level.press('Home');
@@ -110,14 +124,13 @@ test('two nodes are made a group, gone into, changed inside, left, kept across a
 });
 
 test('undoing the group from inside it brings its nodes back and the person out', async ({ page }) => {
-    await page.goto('/?core=web');
-    for (const id of ['osc', 'lp', 'out']) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
+    await openWobble(page);
     await groupTwo(page);
     await header(page, 'group').click();
     await page.keyboard.press('e');
     await expect(node(page, 'group/osc')).toBeVisible();
     await page.keyboard.press('Control+z');
-    for (const id of ['lfo', 'sweep', 'osc', 'lp', 'out']) await expect(node(page, id)).toBeVisible();
+    for (const id of WOBBLE) await expect(node(page, id)).toBeVisible();
     await expect(node(page, 'group')).toHaveCount(0);
     await saved(page);
     await page.reload();

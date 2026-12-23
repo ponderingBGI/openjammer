@@ -12,7 +12,7 @@ import { oldSong } from '../web/webImportOld';
 import type { ImportReport } from '../importOld';
 
 // The engine never comes in time.
-vi.mock('../coreOnboarding', () => ({ liveBinding: vi.fn(async () => null) }));
+vi.mock('../liveBinding', () => ({ liveBinding: vi.fn(async () => null) }));
 
 const DEFAULT = '/home/a/Documents/OpenJammer/Untitled/Untitled.oj';
 const OLD = {

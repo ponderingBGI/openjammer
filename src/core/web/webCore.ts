@@ -35,8 +35,8 @@ import type { Kind } from '../protocol';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
 
 /** The patch a page's first project starts with, and that project's name. */
-export const FIRST_EXAMPLE = 'wobble';
-const FIRST_NAME = 'Wobble';
+export const FIRST_EXAMPLE = 'start';
+const FIRST_NAME = 'Untitled';
 
 /** Where this browser keeps which add-ons are on. */
 const ADDONS = 'openjammer.addons';

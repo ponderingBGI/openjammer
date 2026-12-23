@@ -83,12 +83,14 @@ export function panelDraws(kind: string, port: string): boolean {
  * Outputs a live panel already shows, by kind, so the readouts under the
  * face do not say them again: a recorder's take, its recording and its
  * length (the takes list, the Record button and the clock), the peak the
- * engine hears (the Microphone's meter and dB; its rms is read out still).
+ * engine hears (the Microphone's meter and dB; its rms is read out still),
+ * what the hands on a keyboard already know (its wheels and pedal).
  * Their sockets stay, to be wired.
  */
 export const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['take', 'recording', 'length']),
     'audio.in': new Set(['peak']),
+    'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
 };
 
 /** Whether a kind's live panel shows an output itself. */
@@ -97,21 +99,23 @@ export function panelShows(kind: string, port: string): boolean {
 }
 
 /**
- * Inputs a kind's face keeps behind More, closed at first: the ones a player
- * seldom turns, so the card is the instrument and not its every setting.
+ * Inputs a kind's card keeps folded until it is opened: the ones a player
+ * seldom turns, or that a wire usually sets, so the card is the instrument and
+ * not its every setting. An instrument keeps three dials at most.
  */
 export const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    'keys.in': new Set(['channel', 'cc']),
+    'midi.in': new Set(['device', 'channel', 'cc', 'name', 'map']),
+    'audio.click': new Set(['pitch', 'length']),
+    'audio.poly': new Set(['bend', 'range', 'sustain']),
+    'audio.voice': new Set(['transpose', 'decay', 'sustain', 'pedal', 'bend', 'range']),
+    'audio.string': new Set(['transpose', 'attack', 'pedal']),
     'audio.sampler': new Set(['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']),
     // The picker names General MIDI's programs; a font of its own may keep presets in any bank.
-    'audio.soundfont': new Set(['bank', 'preset']),
+    'audio.soundfont': new Set(['bank', 'preset', 'pedal', 'bend', 'range', 'transpose']),
 };
 
-/** What More holds, said on hover, where its names alone do not say it. */
-export const FOLD_HINTS: Readonly<Record<string, string>> = {
-    'audio.soundfont': 'Bank and preset by number, for a font whose presets are not the General MIDI ones the picker names',
-};
-
-/** Whether a kind's face keeps an input behind More. */
+/** Whether a kind's face keeps an input until its card is opened. */
 export function folded(kind: string, port: string): boolean {
     return FOLDED_INPUTS[kind]?.has(port) ?? false;
 }

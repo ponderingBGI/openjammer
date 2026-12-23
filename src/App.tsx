@@ -2,17 +2,13 @@
  * OpenJammer - Node-based music generation tool
  */
 
-import { useState, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { Toaster } from 'sonner';
 import { NodeCanvas } from './components/Canvas/NodeCanvas';
-import { CanvasActivity } from './components/Canvas/CanvasActivity';
 import { LiveAnnouncer } from './a11y/LiveAnnouncer';
 import { Topbar } from './components/Shell/Topbar';
 import { saveProjectNow } from './components/Shell/saveProjectNow';
 import { TransportPillHost } from './components/Shell/TransportPillHost';
-import { HintBubble } from './components/Shell/HintBubble';
-import { StepGrid } from './components/Shell/StepGrid';
-import { OnboardingHost } from './components/Onboarding/OnboardingHost';
 import { HelpPanel } from './components/Toolbar/HelpPanel';
 import { HintLayer } from '@openjammer/oj-ui';
 // The full settings surface (panels, guides, the low-latency walkthrough) is a
@@ -28,10 +24,9 @@ const SettingsPanel = lazy(() =>
 // Studio (one generator and its pictures, on the core) is its own chunk, loaded
 // the first time it is opened: a page that never opens it never downloads it.
 const StudioSurface = lazy(() => import('./components/Studio/StudioSurface'));
-// The ruled surfaces (arrangement, piano roll) are chunks of their own too, but
-// rendered from the first frame: React asks for them right after first paint, so
-// they are there by the time the player turns to them. Until then a surface the
-// page opens on shows its bare ground (`SurfacePending`), in the same box.
+// The rooms of the dock (timeline, piano roll) are chunks of their own too, but
+// rendered from the first frame: React asks for them right after first paint.
+// Until then the dock shows its bare ground (`RoomPending`), in the same box.
 const ArrangementSurface = lazy(() =>
     import('./components/Arrangement/ArrangementSurface').then((m) => ({ default: m.ArrangementSurface })),
 );
@@ -53,10 +48,11 @@ const PluginsPanel = lazy(() =>
 import { useCoreUsbLowLatencyDefault } from './hooks/useCoreUsbLowLatencyDefault';
 import { useAudioStore } from './store/audioStore';
 import { getSavedThemeId } from '@openjammer/oj-tokens';
-import { nextSurface, useUiViewStore, type SurfaceId } from './store/uiViewStore';
+import { useUiViewStore, type DockRoom, type EditingSurfaceId } from './store/uiViewStore';
+import { DockEdge } from './components/Dock/DockEdge';
+import { useDockShown, useFollowsDock } from './components/Dock/dockMotion';
 import { chromeHidden, showsTransport, useSurfaceMemory } from './components/Shell/surfaceMemory';
-import { useOnboardingStore } from './store/onboardingStore';
-import { useBindingSet, useKeymapArbiter, useModalKeymap } from './keymap/useKeymap';
+import { useBindingSet, useKeymapArbiter } from './keymap/useKeymap';
 import { ExportHost } from './components/Export';
 import { coreParts } from './core/coreParts';
 import { getInvoke } from './ai/tauri';
@@ -109,45 +105,39 @@ function PluginsPanelHost() {
   );
 }
 
-/** A ruled surface whose code is still loading: its ground, nothing on it. */
-function SurfacePending({ surface, visible }: { surface: 'arrangement' | 'pianoroll'; visible: boolean }) {
-  return <div className="surface-pending" data-surface-root={surface} tabIndex={-1} hidden={!visible} aria-hidden="true" />;
+/** The hands go where they press or where focus lands, so the keys there answer. */
+function useHands(): void {
+  useEffect(() => {
+    const follow = (event: Event) => {
+      const root = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-surface-root]') : null;
+      const at = root?.dataset.surfaceRoot;
+      if (!root || (at !== 'canvas' && at !== 'arrangement' && at !== 'pianoroll')) return;
+      useUiViewStore.getState().handsOn(at satisfies EditingSurfaceId);
+      // Focus left behind in the other place would keep its keys answering.
+      const focused = document.activeElement;
+      if (event.type === 'pointerdown' && focused && focused !== document.body && !root.contains(focused) && focused.closest('[data-surface-root]')) {
+        root.focus({ preventScroll: true });
+      }
+    };
+    document.addEventListener('pointerdown', follow, true);
+    document.addEventListener('focusin', follow);
+    return () => {
+      document.removeEventListener('pointerdown', follow, true);
+      document.removeEventListener('focusin', follow);
+    };
+  }, []);
 }
 
-/**
- * Whether the first run may open: the engine is live and the patch it serves
- * is empty. False until that is known.
- */
-function useCoreFirstRun(unanswered: boolean): boolean {
-  const [empty, setEmpty] = useState(false);
-  useEffect(() => {
-    // A new unanswered period starts hidden: an earlier "empty" says nothing about the patch now.
-    setEmpty(false);
-    if (!unanswered) return;
-    let live = true;
-    void import('./core/coreOnboarding')
-      .then(async ({ liveBinding, patchIsEmpty }) => {
-        const binding = await liveBinding();
-        if (live && binding) setEmpty(patchIsEmpty(binding));
-      })
-      .catch(() => {});
-    return () => { live = false; };
-  }, [unanswered]);
-  return unanswered && empty;
+/** A room of the dock whose code is still loading: its ground, nothing on it. */
+function RoomPending({ room, visible }: { room: DockRoom; visible: boolean }) {
+  const follow = useFollowsDock<HTMLDivElement>();
+  return <div ref={follow} className="surface-pending" data-surface-root={room} tabIndex={-1} hidden={!visible} aria-hidden="true" />;
 }
 
 function App() {
   useKeymapArbiter();
+  useHands();
   const [showSettings, setShowSettings] = useState(false);
-  // The three-step first run is the ONLY thing that opens over the studio, and
-  // only when no answers have ever been stored. The page opens a patch the
-  // engine serves: the first run adds its rig to that patch, so it opens only
-  // while the patch is empty, once the engine has said what the patch holds.
-  const onboardingAnswers = useOnboardingStore((s) => s.answers);
-  const coreFirstRun = useCoreFirstRun(onboardingAnswers === null);
-  // Studio is for pictures: the music first run waits until the canvas or the arrangement is opened.
-  const inStudio = useUiViewStore((s) => s.surface === 'studio');
-  const showOnboarding = coreFirstRun && !inStudio;
   // The core's banner comes with its lazy chunk (`core/coreMode.ts`); `null` until it has loaded.
   const CoreStatusHost = coreParts()?.CoreStatusHost;
   // On the core the engine opens the MIDI devices and keeps the samples: its own browser and library.
@@ -158,34 +148,20 @@ function App() {
   );
   const surface = useUiViewStore((s) => s.surface);
   const songNodeId = useUiViewStore((s) => s.songNodeId);
-  const previousSurface = useRef<SurfaceId>(surface);
-  // On the core: the surface the address asks for, else the one kept for the patch.
+  const dockOpen = useUiViewStore((s) => s.dockOpen);
+  const dockRoom = useUiViewStore((s) => s.dockRoom);
+  const dockShown = useDockShown();
+  // Whether the timeline is open, as the address asks or as it was left for the patch.
   useSurfaceMemory();
   // `?chrome=0`: no top bar and no transport pill, for a view that sits inside another product.
   const [chromeless] = useState(() => chromeHidden(window.location.search));
   // Studio mounts the first time it is opened and stays, so its field and takes are as they were.
   const [studioOpened, setStudioOpened] = useState(surface === 'studio');
   if (surface === 'studio' && !studioOpened) setStudioOpened(true);
-  const [exitingSurface, setExitingSurface] = useState<SurfaceId | null>(null);
-
-  useLayoutEffect(() => {
-    if (previousSurface.current === surface) return;
-    const outgoing = previousSurface.current;
-    previousSurface.current = surface;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setExitingSurface(null);
-      return;
-    }
-    setExitingSurface(outgoing);
-    const timer = window.setTimeout(() => setExitingSurface(null), 120);
-    return () => window.clearTimeout(timer);
-  }, [surface]);
 
   // Default Low Latency Mode ON when a USB / pro audio interface is in use — a
   // default, never an override, and never a mid-set restart (see the hook).
   useCoreUsbLowLatencyDefault();
-
-  useModalKeymap('welcome', showOnboarding);
 
   useEffect(() => {
     const syncToastTheme = () => {
@@ -224,12 +200,10 @@ function App() {
       {
         actionId: 'view.toggleArrangement',
         run: () => {
-          const current = useUiViewStore.getState().surface;
-          const next = current === 'pianoroll' ? 'arrangement' : nextSurface(current);
-          if (current === 'pianoroll') useUiViewStore.getState().closePianoRoll();
-          else useUiViewStore.getState().toggle();
+          useUiViewStore.getState().toggleDock();
+          const hands = useUiViewStore.getState().surface;
           requestAnimationFrame(() => {
-            document.querySelector<HTMLElement>(`[data-surface-root="${next}"]`)?.focus({ preventScroll: true });
+            document.querySelector<HTMLElement>(`[data-surface-root="${hands}"]`)?.focus({ preventScroll: true });
           });
           return true;
         },
@@ -246,58 +220,49 @@ function App() {
 
   return (
     <>
-      {/* The first run: three taps over the REAL studio, blurred behind it. */}
-      {showOnboarding && <OnboardingHost />}
-
+      {/* The canvas is the whole window, always. Studio alone covers it. */}
       <div
-        className={`surface-layer ${surface === 'canvas' ? 'surface-transition-in' : exitingSurface === 'canvas' ? 'surface-transition-out' : ''}`}
+        className="surface-layer"
         data-surface-root="canvas"
         tabIndex={-1}
-        hidden={surface !== 'canvas' && exitingSurface !== 'canvas'}
-        inert={surface !== 'canvas' ? true : undefined}
-        aria-hidden={surface !== 'canvas'}
+        inert={surface === 'studio' ? true : undefined}
       >
-        <CanvasActivity shown={surface === 'canvas' || exitingSurface === 'canvas'}>
-          <NodeCanvas />
-        </CanvasActivity>
+        <NodeCanvas />
       </div>
-      {/* The one polite live region for player verbs (U12), portalled to the
-          body. Outside the canvas, whose effects go while it is hidden: an
-          undo on the arrangement is spoken too. */}
+      {/* The one polite live region for player verbs (U12), portalled to the body. */}
       <LiveAnnouncer />
 
-      <Suspense fallback={<SurfacePending surface="arrangement" visible={surface === 'arrangement'} />}>
+      {/* The timeline, docked below the canvas. */}
+      <Suspense fallback={<RoomPending room="arrangement" visible={dockShown && dockRoom === 'arrangement'} />}>
         <ArrangementSurface
-          active={surface === 'arrangement'}
-          visible={surface === 'arrangement' || exitingSurface === 'arrangement'}
-          transition={surface === 'arrangement' ? 'in' : exitingSurface === 'arrangement' ? 'out' : undefined}
+          active={dockOpen && dockRoom === 'arrangement'}
+          visible={dockShown && dockRoom === 'arrangement'}
           songNodeId={songNodeId}
-          onOpenSettings={() => setShowSettings(true)}
         />
       </Suspense>
-      <Suspense fallback={<SurfacePending surface="pianoroll" visible={surface === 'pianoroll'} />}>
+      <Suspense fallback={<RoomPending room="pianoroll" visible={dockShown && dockRoom === 'pianoroll'} />}>
         <PianoRollSurfaceHost
-          active={surface === 'pianoroll'}
-          visible={surface === 'pianoroll' || exitingSurface === 'pianoroll'}
-          transition={surface === 'pianoroll' ? 'in' : exitingSurface === 'pianoroll' ? 'out' : undefined}
+          active={dockOpen && dockRoom === 'pianoroll'}
+          visible={dockShown && dockRoom === 'pianoroll'}
         />
       </Suspense>
+      <DockEdge />
 
       {studioOpened && (
         <Suspense fallback={null}>
           <StudioSurface
             active={surface === 'studio'}
-            visible={surface === 'studio' || exitingSurface === 'studio'}
-            transition={surface === 'studio' ? 'in' : exitingSurface === 'studio' ? 'out' : undefined}
+            visible={surface === 'studio'}
+            transition={surface === 'studio' ? 'in' : undefined}
           />
         </Suspense>
       )}
 
       <div className="sr-only" aria-live="polite">
-        {surface === 'canvas' ? 'Canvas surface active' : surface === 'pianoroll' ? 'Piano roll surface active' : surface === 'studio' ? 'Studio surface active' : 'Arrangement surface active'}
+        {surface === 'studio' ? 'Studio' : dockOpen ? (dockRoom === 'pianoroll' ? 'Piano roll open' : 'Timeline open') : 'Timeline closed'}
       </div>
 
-      {/* The app shell: one rule at the top, one transport floating under it. Neither with `?chrome=0`. */}
+      {/* The app's few controls, in the top corners, and the one transport, riding on the dock. Neither with `?chrome=0`. */}
       {!chromeless && <Topbar />}
       {/* Studio is pictures, not music: no transport there. */}
       {showsTransport(surface, chromeless) && <TransportPillHost />}
@@ -336,11 +301,7 @@ function App() {
       {/* Plugins (§3) — discover your installed CLAP/VST3 plugins (desktop host). */}
       <PluginsPanelHost />
 
-      {/* Canvas companions: the beginner's one sentence, the beat rig's groove,
-          and the shortcut card whose default follows the persona. */}
-      {surface === 'canvas' && !showOnboarding && <HintBubble />}
-      {surface === 'canvas' && <StepGrid />}
-      {surface === 'canvas' && <HelpPanel />}
+      {surface !== 'studio' && <HelpPanel />}
 
       {/* The engine connection and its refusals, on screen. */}
       {CoreStatusHost && <CoreStatusHost />}

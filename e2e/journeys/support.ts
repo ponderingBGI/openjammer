@@ -1,37 +1,47 @@
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
 
-/** The onboarding overlay, addressed by the question it is asking. */
-const ONBOARDING = /made music with a computer before/i;
+/** The songs a spec can put on the timeline (`src/test/e2eBridge.ts`). */
+export type SongFixture = 'denseEdit' | 'firstLight' | 'hundredTracks' | 'paperSketch' | 'pathological';
 
-export interface BootOptions {
-    /**
-     * Leave the first-run overlay up and answer it yourself. Default `true`
-     * (skip it) — most specs are about a surface, not about the first run.
-     */
-    skipOnboarding?: boolean;
-    /**
-     * Boot as a genuinely NEW user: no stored answers, so the overlay appears
-     * and finishing it installs a preset rig. Default `false`, which pre-answers
-     * the run so the canvas starts empty and a spec's own fixture is the only
-     * thing on it.
-     */
-    firstRun?: boolean;
+/** Whether the dock is up, as the page says it to a screen reader. */
+const dockShut = (page: Page) => page.locator('[data-surface-root="arrangement"], [data-surface-root="pianoroll"]').evaluateAll((rooms) => rooms.every((room) => room.hasAttribute('hidden') || room.hasAttribute('inert')));
+
+/** The timeline up, and the hands in it. `Tab` opens it wherever the focus is. */
+export async function showTimeline(page: Page): Promise<void> {
+    if (await dockShut(page)) await page.keyboard.press('Tab');
+    const timeline = page.locator('[data-surface-root="arrangement"]');
+    await expect(timeline).toBeVisible();
+    await expect(timeline).not.toHaveAttribute('inert');
+    await timeline.focus();
+    await dockAtRest(page);
 }
 
-/**
- * Swap the visible surface with `Tab`, from the stage floor.
- *
- * `Tab` switches surface ONLY when the event target is `document.body` or a
- * `[data-surface-root]` element itself; anything inside a surface — a node, a
- * port, a clip, a track header — keeps native traversal (docs/shell.md, "Tab,
- * focus, and the chrome"). A boot that finishes by *clicking* a button leaves the
- * focus sitting on a control and a bare `Tab` there walks the chrome instead
- * of toggling. Every helper that means "show me the other surface" therefore
- * steps back onto the floor first.
- */
-export async function tabToOtherSurface(page: Page): Promise<void> {
-    await page.locator('body').focus();
-    await page.keyboard.press('Tab');
+/** The timeline pulled up as far as it goes, by its edge: room for a song of many tracks. */
+export async function raiseTimeline(page: Page): Promise<void> {
+    await showTimeline(page);
+    const grip = page.getByRole('button', { name: 'Timeline', exact: true });
+    await pointerDrag(page, grip, 0, 40 - (await grip.boundingBox())!.y);
+    await dockAtRest(page);
+    await page.locator('[data-surface-root="arrangement"]').focus();
+}
+
+/** The timeline away, so the whole canvas is free. */
+export async function hideTimeline(page: Page): Promise<void> {
+    if (!(await dockShut(page))) await page.keyboard.press('Tab');
+    await expect(page.locator('[data-surface-root="arrangement"]')).toBeHidden();
+    await dockAtRest(page);
+}
+
+/** Wait until the dock stands still: a press on something that is moving misses. */
+async function dockAtRest(page: Page): Promise<void> {
+    const rise = () => page.locator('.oj-dock-edge').evaluate((edge) => edge.style.getPropertyValue('--oj-dock-rise'));
+    let last = await rise();
+    await expect.poll(async () => {
+        const now = await rise();
+        const still = now === last;
+        last = now;
+        return still;
+    }, { intervals: [80] }).toBe(true);
 }
 
 export async function pointerDrag(page: Page, locator: Locator, deltaX: number, deltaY = 0, modifiers: readonly ('Alt' | 'Control' | 'Shift')[] = []): Promise<void> {
@@ -147,7 +157,7 @@ export async function documentJson(page: Page): Promise<string> {
  */
 export async function settleField(page: Page): Promise<void> {
     await page.waitForFunction(() => {
-        const surface = document.querySelector('[data-surface-root]:not([hidden])');
+        const surface = document.querySelector('[data-surface-root]:not([data-surface-root="canvas"]):not([hidden])');
         if (!surface) return false;
         return surface
             .getAnimations({ subtree: true })
@@ -176,15 +186,6 @@ export async function settleField(page: Page): Promise<void> {
     throw new Error('The field never stopped moving');
 }
 
-/** The onboarding overlay, addressed the way a screen reader announces it. */
-export const onboardingOverlay = (page: Page) => page.getByRole('dialog', { name: ONBOARDING });
-
-export interface OnboardingChoice {
-    exp?: 'First time' | "I've dabbled" | 'Years of it';
-    goal?: 'Jam some keys' | 'Build a beat' | 'Design a sound';
-    theme?: 'light' | 'dark';
-}
-
 /** The last tick any clip in the document reaches — the song's end. */
 export async function songEndTick(page: Page): Promise<number> {
     const clips = await flatClips(page);
@@ -199,7 +200,8 @@ export async function focusArrangement(page: Page): Promise<void> {
 /** Which surface the player is looking at, read off the DOM the shell builds. */
 export async function visibleSurface(page: Page): Promise<string | null> {
     return page.evaluate(() => {
-        const shown = [...document.querySelectorAll('[data-surface-root]')].find((element) => !element.hasAttribute('hidden'));
+        // The room of the dock when it is up, else the canvas, which is always there.
+        const shown = [...document.querySelectorAll('[data-surface-root]')].findLast((element) => !element.hasAttribute('hidden') && !element.hasAttribute('inert'));
         return shown?.getAttribute('data-surface-root') ?? null;
     });
 }

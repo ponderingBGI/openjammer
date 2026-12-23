@@ -33,11 +33,12 @@ describe('explain mode', () => {
         localStorage.removeItem('openjammer:help-dismissed');
     });
 
-    it('opens from "?", turns explain mode on, and explains what is pointed at in the panel, not a bubble', () => {
+    it('opens when the "?" at the top asks, turns explain mode on, and explains what is pointed at in the panel, not a bubble', () => {
         localStorage.setItem('openjammer:help-dismissed', 'true');
         stage();
         expect(getHintState().explain).toBe(false);
-        fireEvent.click(screen.getByRole('button', { name: 'Explain' }));
+        expect(document.querySelector('.oj-help')).toBeNull();
+        act(() => { window.dispatchEvent(new CustomEvent('openjammer:toggle-help')); });
         expect(getHintState().explain).toBe(true);
         const panel = screen.getByRole('complementary', { name: 'Explain' });
         expect(panel.textContent).toContain('Point at anything.');
@@ -94,7 +95,7 @@ describe('explain mode', () => {
             <>
                 <HelpPanel />
                 <Modal open onClose={() => undefined} ariaLabel="Settings">
-                    <Hint {...HINTS.setDensity}>
+                    <Hint {...HINTS.setClick}>
                         <button type="button">Density</button>
                     </Hint>
                 </Modal>
@@ -103,7 +104,7 @@ describe('explain mode', () => {
         expect(screen.getByRole('complementary', { name: 'Explain' }).classList.contains('is-over-modal')).toBe(true);
         // Pointing at a control in the dialog explains it in the panel.
         fireEvent.pointerEnter(screen.getByRole('button', { name: 'Density' }), { pointerType: 'mouse' });
-        expect(screen.getByRole('complementary', { name: 'Explain' }).textContent).toContain(HINTS.setDensity.explain);
+        expect(screen.getByRole('complementary', { name: 'Explain' }).textContent).toContain(HINTS.setClick.explain);
 
         view.rerender(<HelpPanel />);
         expect(screen.getByRole('complementary', { name: 'Explain' }).classList.contains('is-over-modal')).toBe(false);

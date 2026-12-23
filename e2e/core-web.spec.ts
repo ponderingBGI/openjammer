@@ -1,11 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { newFromExample } from './helpers/newFromExample';
+import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
+import { touchPage } from './journeys/coreSupport';
 
 /**
  * The engine in the page (`?core=web`, plan step A13): no engine on the
  * computer. The page fetches and checks `public/core-web/`, starts the engine
- * on its audio thread, and the canvas shows the shipped example through the
+ * on its audio thread, and the canvas shows the patch the app starts with through the
  * same adapter as for a served patch. A value change is heard, and undo
  * takes it back, in the engine and in the sound.
  *
@@ -22,6 +25,9 @@ import { expect, test } from './helpers/coreTest';
 
 const STAGED = join(import.meta.dirname, '..', 'public', 'core-web', 'index.json');
 test.skip(!existsSync(STAGED), 'the engine for a page is not staged: run `bun run build:core-web`');
+
+/** The patch the app starts with (`core/examples/start.oj`): a keyboard, a synth, the speakers. */
+const START = ['keys', 'synth', 'out'];
 
 /** How loud the engine's node plays now: the RMS of a few blocks, read off an analyser beside it. */
 async function loudness(page: import('@playwright/test').Page): Promise<number> {
@@ -44,7 +50,7 @@ async function loudness(page: import('@playwright/test').Page): Promise<number> 
     });
 }
 
-test('the page plays the example on its own engine; a change is heard and undone', async ({ page }, testInfo) => {
+test('the first key pressed is a note, on the page\'s own engine; a change is heard and undone', async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     const sockets: string[] = [];
@@ -52,30 +58,33 @@ test('the page plays the example on its own engine; a change is heard and undone
     await page.goto('/?core=web');
 
     const node = (id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
-    for (const id of ['lfo', 'sweep', 'osc', 'lp', 'out']) await expect(node(id)).toBeVisible({ timeout: 30_000 });
+    for (const id of START) await expect(node(id)).toBeVisible({ timeout: 30_000 });
 
-    // A browser starts a page's sound once a person touched the page.
-    await page.locator('body').click({ position: { x: 700, y: 700 } });
-    const chip = page.getByTestId('core-audio');
-    await expect(chip).toContainText('This browser');
-    await expect(chip).toHaveAttribute('data-state', 'ok');
+    // Nothing is clicked or chosen first: a key held down is the touch a browser asks for, and the note.
+    await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+    // While all is well nothing is said about the sound.
+    await expect(page.getByTestId('core-audio')).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath('playing.png') });
 
-    // The saw's level down to nothing: the engine takes it and the page goes quiet.
-    const level = node('osc').getByRole('slider', { name: 'level' });
+    // The synth's level down to nothing: the engine takes it and the page goes quiet.
+    const level = node('synth').getByRole('slider', { name: 'level' });
     await level.focus();
     await level.press('Home');
     const levelNow = () =>
-        page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('osc')?.sets.get('level'));
+        page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('synth')?.sets.get('level'));
     await expect.poll(levelNow).toBe('0');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.001);
 
     // Ctrl+Z: the engine's own undo, and the sound is back.
-    await page.locator('body').click({ position: { x: 700, y: 700 } });
     await page.keyboard.press('Control+z');
-    await expect.poll(levelNow).toBe('0.4');
+    await expect.poll(levelNow).toBeUndefined();
+    // The Z of Ctrl+Z let the held key go: press it again.
+    await page.keyboard.up('KeyZ');
+    await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+    await page.keyboard.up('KeyZ');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.001);
 
     // Nothing left the page: no socket was opened, and nothing went wrong.
     expect(sockets).toEqual([]);
@@ -88,15 +97,15 @@ const node = (page: Page, id: string) => page.locator(`[data-canvas-node-root="$
 
 /** What the engine's session holds of a node: a value, or its place on the canvas. */
 const levelOf = (page: Page) =>
-    page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('osc')?.sets.get('level'));
+    page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('synth')?.sets.get('level'));
 const placeOf = (page: Page) =>
     page.evaluate(() => {
-        const sets = (window as unknown as { __ojCore: { session: { layout: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.layout.nodes.get('osc')?.sets;
+        const sets = (window as unknown as { __ojCore: { session: { layout: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.layout.nodes.get('synth')?.sets;
         return sets ? `${sets.get('x')},${sets.get('y')}` : null;
     });
 
 /**
- * Where the saw stands once the drag is over: a drag sends its place more
+ * Where the synth stands once the drag is over: a drag sends its place more
  * than once, and the last may come after the first is seen, so the place is
  * read until it has not changed for half a second.
  */
@@ -121,20 +130,20 @@ async function settledPlace(page: Page): Promise<string> {
 }
 
 async function opened(page: Page) {
-    for (const id of ['lfo', 'sweep', 'osc', 'lp', 'out']) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
+    for (const id of START) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
 }
 
-/** Turn the saw all the way down, from its slider. */
+/** Turn the synth all the way down, from its slider. */
 async function quieten(page: Page) {
-    const level = node(page, 'osc').getByRole('slider', { name: 'level' });
+    const level = node(page, 'synth').getByRole('slider', { name: 'level' });
     await level.focus();
     await level.press('Home');
     await expect.poll(() => levelOf(page)).toBe('0');
 }
 
-/** Drag the saw's card by its top edge. */
-async function moveSaw(page: Page, dx: number, dy: number) {
-    const box = (await node(page, 'osc').boundingBox())!;
+/** Drag the synth's card by its top edge. */
+async function moveSynth(page: Page, dx: number, dy: number) {
+    const box = (await node(page, 'synth').boundingBox())!;
     await page.mouse.move(box.x + 20, box.y + 10);
     await page.mouse.down();
     await page.mouse.move(box.x + 20 + dx, box.y + 10 + dy, { steps: 8 });
@@ -146,10 +155,10 @@ test('the project is kept as it is edited: a reload brings the value and the lay
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/?core=web');
     await opened(page);
-    await expect(page.getByTestId('web-project-name')).toHaveText('Wobble');
+    await expect(page.getByTestId('web-project-name')).toHaveText('Untitled');
 
     await quieten(page);
-    await moveSaw(page, 120, 80);
+    await moveSynth(page, 120, 80);
     const place = await settledPlace(page);
 
     await page.reload();
@@ -168,7 +177,7 @@ test('the project is kept as it is edited: a reload brings the value and the lay
             const log = await (handle as FileSystemDirectoryHandle).getFileHandle('log');
             const writable = await log.createWritable({ keepExistingData: true });
             await writable.seek((await log.getFile()).size);
-            await writable.write('p 9999999999999.0@cut set osc.lev');
+            await writable.write('p 9999999999999.0@cut set synth.lev');
             await writable.close();
         }
     });
@@ -177,19 +186,19 @@ test('the project is kept as it is edited: a reload brings the value and the lay
     expect(await levelOf(page)).toBe('0');
     expect(await placeOf(page)).toBe(place);
 
-    // Back to the first version: the saw is heard again; the step back is a version of its own.
+    // Back to the first version: the synth is heard again; the step back is a version of its own.
     await page.getByRole('button', { name: 'Versions' }).click();
     const rows = page.getByTestId('web-version');
     await expect(rows.first()).toBeVisible();
     const before = await rows.count();
     await rows.last().click();
     await page.getByRole('button', { name: 'Go back' }).click();
-    await expect.poll(() => levelOf(page)).toBe('0.4');
+    await expect.poll(() => levelOf(page)).toBeUndefined();
     await expect(rows).toHaveCount(before + 1);
     await expect(rows.first()).toContainText('Back to');
     await page.reload();
     await opened(page);
-    expect(await levelOf(page)).toBe('0.4');
+    expect(await levelOf(page)).toBeUndefined();
     expect(errors).toEqual([]);
 });
 
@@ -205,7 +214,7 @@ test('a second tab on the project opens it read only and changes nothing', async
     await expect(pill).toHaveText('Read only');
     await expect(pill).toHaveAccessibleDescription(/another tab/i);
     // An edit there is refused by its engine: the value stays, here and in the first tab.
-    const level = node(second, 'osc').getByRole('slider', { name: 'level' });
+    const level = node(second, 'synth').getByRole('slider', { name: 'level' });
     await level.focus();
     await level.press('End');
     await second.waitForTimeout(500);
@@ -231,7 +240,7 @@ test('with no files for the page, it still plays and says once that it cannot sa
     const pill = page.getByTestId('web-save-pill');
     await expect(pill).toHaveText('Not saved');
     await expect(pill).toHaveAccessibleDescription(/may keep no files/);
-    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await quieten(page);
     // No versions and no projects to open: there is nowhere to keep them.
@@ -346,13 +355,6 @@ test('the song this browser kept before comes in by itself, once, as a project o
     expect(errors).toEqual([]);
 });
 
-/** Open File ▸ New from Example ▸ `label`. */
-async function newFromExample(page: Page, label: string) {
-    await page.locator('.oj-topbar').getByText('File', { exact: true }).click();
-    await page.getByText('New from Example').hover();
-    await page.getByRole('menuitem', { name: label }).click();
-}
-
 const missingNow = (page: Page) => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.missingBlobs() ?? null);
 
 test('a project made from the sampler example plays its samples, and keeps them', async ({ page }) => {
@@ -364,7 +366,7 @@ test('a project made from the sampler example plays its samples, and keeps them'
     await expect(page.getByTestId('web-project-name')).toHaveText('Sampler', { timeout: 30_000 });
     await expect(node(page, 'smp')).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => missingNow(page)).toEqual([]);
-    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await touchPage(page);
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.005);
     expect(await keptBlobs(page)).toHaveLength(2);
     await page.reload();
@@ -396,7 +398,7 @@ test('@journey J5 offline on the page engine: the installed page plays, keeps ed
 
     await page.reload();
     await opened(page);
-    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await quieten(page);
     await page.reload();
@@ -422,7 +424,7 @@ test('a page refuses an engine of another build, and offers a reload', async ({ 
     const reload = page.getByTestId('web-engine-reload');
     await expect(reload).toBeVisible({ timeout: 30_000 });
     await expect(reload).toHaveText('Reload');
-    await expect(page.locator('[data-canvas-node-root="osc"]')).toHaveCount(0);
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toHaveCount(0);
 });
 
 test('in a browser that cannot move a file, a sample is still kept whole', async ({ page }) => {
@@ -470,6 +472,7 @@ test('the page asks for MIDI only on a click, passes it on to a midi.in, and sho
     await expect(node(page, 'm').locator('.core-controller__device')).toHaveCount(0);
     await expect(node(page, 'm').getByRole('button', { name: 'Choose…' })).toHaveCount(0);
     // Nor a control for the inputs that would choose one.
+    await openCard(page, 'm');
     await expect(node(page, 'm').getByRole('slider', { name: /^device/i })).toHaveCount(0);
     await expect(node(page, 'm').getByRole('slider', { name: /^cc/i })).toHaveCount(1);
     await expect(node(page, 'm').getByRole('textbox', { name: /name/i })).toHaveCount(0);
@@ -485,7 +488,7 @@ test('the page asks for MIDI only on a click, passes it on to a midi.in, and sho
     expect(await page.evaluate(() => (window as unknown as { __midiAsked: number }).__midiAsked)).toBe(1);
 
     // Controller 74 at full from the device: the node's first knob reads it once the sound runs.
-    await page.mouse.click(1000, 700);
+    await touchPage(page);
     await page.evaluate(() => (window as unknown as { __midiSend: (bytes: number[]) => void }).__midiSend([0xb0, 0x4a, 0x7f]));
     const knob = () => page.evaluate(async () => {
         const answer = await (window as unknown as { __ojCore: { session: { request(line: string): Promise<{ lines: Array<{ head: string; rest: string }> }> } } }).__ojCore.session.request('watch m.k1');
@@ -522,22 +525,20 @@ type SongSession = { request(line: string): Promise<{ ok: boolean; lines: Array<
 const asked = (page: Page, line: string) =>
     page.evaluate((line) => (window as unknown as { __ojCore: { session: SongSession } }).__ojCore.session.request(line).then((a) => a.lines.map((l) => `${l.head} ${l.rest}`)), line);
 
+/** Put Paper Sketch on the timeline, which writes it into the engine's song as any edit is written. */
+const paperSketch = (page: Page) =>
+    page.evaluate(() => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture('paperSketch'));
+
 test('a song in a page: the arrangement is a surface, its tracks play on the patch, are kept, and a version goes back to before them', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/?core=web');
     await opened(page);
     expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: SongSession } }).__ojCore.session.kinds.has('timeline.track'))).toBe(true);
-    // The way to the arrangement is back.
-    const surfaces = page.getByRole('tablist', { name: 'Editing surface' });
-    await expect(surfaces).toBeVisible();
-    // The example is quiet, so what is heard is the song.
-    await quieten(page);
-    await surfaces.getByRole('tab', { name: /Arrangement/ }).click();
     await expect(page.locator('[data-surface-root="arrangement"]')).toBeVisible();
     // No sound takes and no agent in a page.
     await expect(page.getByRole('button', { name: 'Record audio' })).toHaveCount(0);
-    await page.getByRole('button', { name: "Start from 'Paper Sketch'" }).click();
+    await paperSketch(page);
 
     // The song is the engine's, beside the patch, with a timeline.track for each track.
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(1);
@@ -556,9 +557,8 @@ test('a song in a page: the arrangement is a surface, its tracks play on the pat
     await expect(page.locator('[data-surface-root="arrangement"]')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole('list', { name: 'Tracks' }).getByText(first, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length).toBe(tracks);
-    // The patch came back with it: every node of the example, as the canvas showed them before the reload.
-    const example = ['lfo', 'sweep', 'osc', 'lp', 'out'];
-    await expect.poll(async () => (await asked(page, 'patch')).filter((l) => example.some((id) => l.startsWith(`is node ${id} `))).length).toBe(example.length);
+    // The patch came back with it: every node it had, as the canvas showed them before the reload.
+    await expect.poll(async () => (await asked(page, 'patch')).filter((l) => START.some((id) => l.startsWith(`is node ${id} `))).length).toBe(START.length);
 
     // The first version is from before the song: going back to it takes the song away, as one more version.
     await page.getByRole('button', { name: 'Versions' }).click();
@@ -588,8 +588,7 @@ test('a song in a page is exported as sound in a worker of its own, and download
     await page.goto('/?core=web');
     await opened(page);
     await quieten(page);
-    await page.getByRole('tablist', { name: 'Editing surface' }).getByRole('tab', { name: /Arrangement/ }).click();
-    await page.getByRole('button', { name: "Start from 'Paper Sketch'" }).click();
+    await paperSketch(page);
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / clip /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
     // Nothing leaves the page while it renders.
     const away: string[] = [];
@@ -637,8 +636,7 @@ test('a sound the song plays is decoded in a worker of its own, and the audio th
     expect(workers.some((url) => url.includes('ojEngineWorker'))).toBe(true);
 
     // A song that plays it, and a sound the project does not hold.
-    await page.getByRole('tablist', { name: 'Editing surface' }).getByRole('tab', { name: /Arrangement/ }).click();
-    await page.getByRole('button', { name: "Start from 'Paper Sketch'" }).click();
+    await paperSketch(page);
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length, { timeout: 20_000 }).toBeGreaterThan(0);
     const track = /\bnode (\S+) track( |$)/.exec((await asked(page, 'song')).find((l) => /\bnode \S+ track( |$)/.test(l))!)![1]!;
     const gone = 'e'.repeat(64);
@@ -661,7 +659,7 @@ test('an engine that stops is said as No engine and plays silence', async ({ pag
     page.on('console', (message) => said.push(message.text()));
     await page.goto('/?core=web');
     await opened(page);
-    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
 
     // The engine throws on its audio thread (bytes that are not bytes stand in for a trap): it stops for good.

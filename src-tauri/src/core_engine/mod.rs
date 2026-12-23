@@ -576,6 +576,9 @@ fn renew_when_free(app: &tauri::AppHandle, waiting: &Arc<std::sync::atomic::Atom
     }
 }
 
+/// What a new default project holds: keys, a synth and the speakers, as in a page.
+const START: &str = include_str!("../../../core/examples/start.oj");
+
 /// The patch a launch serves: the one named on the command line, else the
 /// project served last, else the default project (made when missing).
 fn first_patch(
@@ -592,7 +595,16 @@ fn first_patch(
         .filter(|patch| patch.is_file());
     match last {
         Some(patch) => Ok(patch),
-        None => locate::patch_in(&locate::default_project(documents), true),
+        None => {
+            let project = locate::default_project(documents);
+            let new = !project.exists();
+            let patch = locate::patch_in(&project, true)?;
+            if new {
+                std::fs::write(&patch, START)
+                    .map_err(|e| format!("cannot write {}: {e}", patch.display()))?;
+            }
+            Ok(patch)
+        }
     }
 }
 

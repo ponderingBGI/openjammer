@@ -23,7 +23,8 @@ import type { CoreGraphBinding } from './coreGraph';
 import { toggleCoreSound, useCoreLive } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
 import { useCoreValue } from './useCoreValue';
-import { formatNumber, type CoreDoc } from './protocol';
+import { PLAYABLE_KINDS } from './coreKeys';
+import { formatNumber, splitRef, type CoreDoc } from './protocol';
 import { songTransportDriven, stopReturnsToOrigin, useArrangementStore } from '../store/arrangementStore';
 
 /** The kind that is a patch's clock of beats. */
@@ -85,6 +86,22 @@ export function firstTransport(patch: CoreDoc): string | null {
     return null;
 }
 
+/**
+ * Whether the patch goes on by itself: something in it starts a chain and is
+ * not played by a hand. A keyboard into a synth is silent until a key is
+ * pressed; an oscillator, a clock or a microphone is not.
+ */
+export function soundsByItself(patch: CoreDoc): boolean {
+    const fed = new Set<string>();
+    const feeding = new Set<string>();
+    for (const [to, from] of patch.wires) {
+        fed.add(splitRef(to)[0]);
+        feeding.add(splitRef(from)[0]);
+    }
+    for (const id of feeding) if (!fed.has(id) && !PLAYABLE_KINDS.has(patch.nodes.get(id)?.kind ?? '')) return true;
+    return false;
+}
+
 /** `bar.beat`, as the old pill shows a song's position. */
 export function barBeat(bar: number, beat: number): string {
     return `${Math.max(1, Math.round(bar))}.${Math.max(1, Math.round(beat))}`;
@@ -111,9 +128,11 @@ export interface CoreTransportView {
     status: CoreTransportStatus | null;
     /** What this page asked for and the engine has not said yet: rolling or not. */
     asked: boolean | null;
+    /** Whether the patch goes on with no hand on it ({@link soundsByItself}). */
+    alone: boolean;
 }
 
-const EMPTY: CoreTransportView = { node: null, status: null, asked: null };
+const EMPTY: CoreTransportView = { node: null, status: null, asked: null, alone: false };
 
 /** The last play or pause this page asked for, and the last of them the engine answered. */
 let askedFor = 0;
@@ -152,14 +171,17 @@ export function attachCoreTransport(session: CoreSession): () => void {
         useCoreTransport.setState({ node, status: null, asked: null });
         if (node) void read(node);
     };
+    const listen = () => useCoreTransport.setState({ alone: soundsByItself(session.patch) });
     const offs = [
         session.on('loaded', () => {
+            listen();
             const node = firstTransport(session.patch);
             useCoreTransport.setState({ node, asked: null, ...(node === useCoreTransport.getState().node ? {} : { status: null }) });
             if (node) void read(node);
         }),
         session.on('op', (op) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') choose();
+            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'kind') listen();
         }),
         session.on('transport', (node, rest) => {
             const view = useCoreTransport.getState();
@@ -173,7 +195,10 @@ export function attachCoreTransport(session: CoreSession): () => void {
             useCoreTransport.setState(older ? { status } : { status, asked: null });
         }),
     ];
-    if (session.status === 'live') choose();
+    if (session.status === 'live') {
+        choose();
+        listen();
+    }
     return () => {
         alive = false;
         for (const off of offs) off();
@@ -236,6 +261,11 @@ export function setCoreTempo(binding: CoreGraphBinding | null, bpm: number): Pro
     const node = useCoreTransport.getState().node;
     if (!binding || !node || !Number.isFinite(bpm)) return Promise.resolve(false);
     return binding.setInput(node, 'bpm', formatNumber(bpm), 'Set tempo');
+}
+
+/** Whether the patch goes on with no hand on it: then there is something to hold. */
+export function usePatchAlone(): boolean {
+    return useCoreTransport((state) => state.alone);
 }
 
 /** What the top pill shows and does for the patch's transport. */

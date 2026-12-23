@@ -12,7 +12,7 @@ import {
     migrateLegacyInstrumentNode,
 } from '../nodeTypeMigrations';
 import { INSTRUMENT_DEFINITIONS } from '../../audio/instrumentCatalog';
-import { resolveVoiceFamily } from '../../audio/voiceSynth';
+import { resolveVoiceFamily } from '../../audio/voiceFamily';
 import { KNOWN_PLUGIN_IDS } from '../types';
 import { nodeDefinitions } from '../registry';
 

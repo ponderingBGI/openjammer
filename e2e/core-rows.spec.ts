@@ -72,9 +72,10 @@ test('a keyboard plays each row on an output of its own, and Space is its pedal'
     await expect(page.getByText(/built without MIDI devices/)).toBeHidden({ timeout: 30_000 });
     await page.screenshot({ path: testInfo.outputPath('rows-canvas.png') });
 
-    // A wire from an input in hand: the rows of plain open for it, and close when it is dropped.
+    // A wire from an input in hand, brought near: the rows of plain open for it, and close when it is dropped.
     const plainHeight = (await plain.boundingBox())!.height;
     await page.locator('[data-canvas-node-root="free"] [data-port-id="notes"]').first().click();
+    await plain.locator('.oj-node__header').hover();
     for (const row of ['row1', 'row2', 'row3']) await expect(socket(plain, row)).toBeVisible();
     await plain.screenshot({ path: testInfo.outputPath('rows-drag.png') });
     await page.keyboard.press('Escape');

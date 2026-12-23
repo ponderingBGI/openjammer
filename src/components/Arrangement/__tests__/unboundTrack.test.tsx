@@ -82,34 +82,6 @@ describe('an unbound track', () => {
     });
 });
 
-/*
- * G-08. The three lanes behind the empty-state card are ruled ground, not
- * tracks. They used to render M / S / ● / A beside a chip whose name was the
- * empty string — three rows of unlabelled controls next to a blank pill, which
- * reads as a failed render rather than as paper.
- */
-describe('a shell lane (the ruled ground behind the empty page)', () => {
-    const ghost = { id: 'empty-ghost-0', name: '', ref: '', clips: [] };
-    const shellLane = () => render(
-        <TrackLaneView track={ghost} arrangement={song(false)} pxPerTick={1} visibleStartTick={0} visibleEndTick={10000} shell />,
-    );
-
-    it('has no controls on it at all', () => {
-        const { container } = shellLane();
-        expect(container.querySelectorAll('button')).toHaveLength(0);
-        expect(container.querySelector('.arrangement-instrument-chip')).toBeNull();
-        expect(container.querySelector('.arrangement-track__swatch')).toBeNull();
-        expect(container.querySelector('.arrangement-track__controls')).toBeNull();
-    });
-
-    it('still draws the lane it is there to draw', () => {
-        const { container } = shellLane();
-        expect(container.querySelector('.arrangement-track')).not.toBeNull();
-        expect(container.querySelector('.arrangement-lane')).not.toBeNull();
-        expect(container.querySelector('.arrangement-track__stripe')).not.toBeNull();
-    });
-});
-
 describe('a bound track', () => {
     it('shows its instrument and its full control row', () => {
         lane(true);

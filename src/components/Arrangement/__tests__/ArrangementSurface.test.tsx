@@ -57,13 +57,23 @@ describe('ArrangementSurface', () => {
         expect(surface).toHaveClass('song-interior');
     });
 
-    it('renders the ruled empty invitation with both song starters', () => {
+    it('is ruled paper before there is a song, and a drag on it starts one with a clip as long as the drag', () => {
         useArrangementStore.getState().setArrangement(null);
         render(<ArrangementSurface active songNodeId="song-1" />);
-        expect(screen.getByRole('heading', { name: 'An empty page.' })).toBeVisible();
-        expect(screen.getByRole('button', { name: /Paper Sketch/i })).toBeVisible();
-        expect(screen.getByRole('button', { name: /First Light/i })).toBeVisible();
-        expect(document.querySelectorAll('.arrangement-empty-ghost .arrangement-track')).toHaveLength(3);
+        const { leftTick, pxPerTick } = useEditingContextStore.getState().viewports.arrangement;
+        const viewport = { leftTick, pxPerTick };
+        const paper = screen.getByTestId('empty-timeline');
+        expect(paper).toHaveTextContent('');
+        HTMLElement.prototype.setPointerCapture = vi.fn();
+        paper.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 300, width: 1000, height: 300, toJSON: () => ({}) });
+        const perBar = Number.parseFloat(paper.style.backgroundSize);
+        fireEvent.pointerDown(paper, { button: 0, pointerId: 1, clientX: perBar * 2.5 });
+        fireEvent.pointerMove(paper, { pointerId: 1, clientX: perBar * 4.5 });
+        fireEvent.pointerUp(paper, { pointerId: 1, clientX: perBar * 4.5 });
+        useEditingContextStore.getState().setViewport('arrangement', viewport);
+        const song = useArrangementStore.getState().arrangement!;
+        expect(song.tracks).toHaveLength(1);
+        expect(song.tracks[0]!.clips).toMatchObject([{ startTick: 2 * 3840, lengthTick: 3 * 3840 }]);
     });
 
     it('renders populated tracks and source-window clips', () => {

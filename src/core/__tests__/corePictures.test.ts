@@ -31,7 +31,6 @@ import {
 import { KEPT_PICTURES, PictureFeed, PROBE_SIDE, SETTLE_AGAIN_MS } from '../corePictureFeed';
 import { CoreJobs, jobsOf, parseJobNews, type JobNews, type JobsSession } from '../coreJobs';
 import { categoryOf, genericDefinition, kindTitle } from '../projection';
-import { CATEGORY_CHIP } from '../../engine/nodeStandards';
 import { hiddenInputCount, inputShown } from '../shownInputs';
 import { docFromLines, type Kind } from '../protocol';
 import type { CoreAnswer } from '../CoreSession';
@@ -148,14 +147,11 @@ describe('generators, by their ports', () => {
         expect(genericDefinition(CODEX).name).toBe('Picture');
     });
 
-    it('puts a generator in the picture category, which shows no chip; other picture kinds keep theirs', () => {
+    it('puts a generator in the picture category; other picture kinds are utilities', () => {
         expect(categoryOf(CODEX)).toBe('picture');
         expect(categoryOf(KINDS.get('picture.openai'))).toBe('picture');
-        expect(CATEGORY_CHIP.picture).toBe(false);
         for (const id of ['picture.out', 'picture.plasma', 'picture.fill']) {
-            const category = categoryOf(KINDS.get(id));
-            expect(category).toBe('utility');
-            expect(CATEGORY_CHIP[category]).toBe(true);
+            expect(categoryOf(KINDS.get(id))).toBe('utility');
         }
     });
 
@@ -581,11 +577,10 @@ describe('where a generator sends the words', () => {
 });
 
 describe('a Photo (picture.file)', () => {
-    it('is called Photo, shows no category chip, and hides its file socket until it is wired', () => {
+    it('is called Photo and hides its file socket until it is wired', () => {
         const kind = KINDS.get('picture.file')!;
         expect(kindTitle(kind)).toBe('Photo');
         expect(categoryOf(kind)).toBe('picture');
-        expect(CATEGORY_CHIP[categoryOf(kind)]).toBe(false);
         expect(hiddenInputCount('picture.file', [], kind)).toBe(1);
         expect(hiddenInputCount('picture.file', ['file'], kind)).toBe(0);
         expect(generatorOf(kind)).toBeNull();
