@@ -481,6 +481,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     /** Whether a kind is on by itself or by its add-on. */
     const isOn = (kind: { addon?: string }) => !kind.addon || isAddonOn(kind.addon);
+    /** Whether a kind does anything here: a page has no use for one whose add-on needs the desktop app. */
+    const works = (kind: { addon?: string }) => !inWebCore() || !useAddons.getState().addons.find(({ id }) => id === kind.addon)?.desktop;
     /** A kind the person picked brings its add-on: nothing to install first. */
     const bring = (kind: string) => {
         const spec = session.kinds.get(kind);
@@ -493,7 +495,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const unregister of registered.splice(0)) unregister();
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
         // One action per kind, offered on the canvas and found by name.
-        registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx), isOn)));
+        registered.push(registerAll(kindActions([...session.kinds.values()].filter(works), (kind, ctx) => void addAndChoose(kind, ctx), isOn)));
         if (session.kinds.has('audio.voice')) registered.push(registerAll(instrumentActions((kind, sets, ctx) => void addAndChoose(kind, ctx, sets))));
         registered.push(registerAll(groupActions()));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));

@@ -40,6 +40,7 @@ import { OutputPanelNode } from './OutputPanelNode';
 import { InputPanelNode } from './InputPanelNode';
 import { ContainerNode } from './ContainerNode';
 import { MathNode } from './MathNode';
+import { releaseChromeFocus } from '../Shell/chromeFocus';
 import { CardTitle } from './CardTitle';
 import { useCardLane } from '../Arrangement/cardLanes';
 import { AutoParamPanel } from '../params/AutoParamPanel';
@@ -218,6 +219,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const moved = useRef(false);
     const handleCardClick = useCallback((e: React.MouseEvent) => {
         e.stopPropagation();
+        // A button pressed with the mouse gives the keys back: Record, then Space, plays the song.
+        if (document.activeElement instanceof HTMLButtonElement) releaseChromeFocus(e);
         if (moved.current || e.shiftKey) return;
         if ((e.target as Element).closest('button, input, select, textarea, a, label, [role="slider"], [role="button"], [data-port-id], [contenteditable]')) return;
         if (!useGraphStore.getState().selectedNodeIds.has(node.id)) selectNode(node.id);

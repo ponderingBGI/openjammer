@@ -681,6 +681,11 @@ fn a_render_hears_a_file_as_the_input_and_picks_its_channels() {
     // A channel the file does not have is silent.
     let (_, heard, _) = render(&mono.replace("audio.in", "audio.in channel=3"));
     assert!(heard.iter().all(|s| *s == 0.0));
+    // Muted, both outputs are silent.
+    for patch in [mono, stereo] {
+        let (_, heard, _) = render(&patch.replace("audio.in", "audio.in mute=1"));
+        assert!(heard.iter().all(|s| *s == 0.0));
+    }
     // A mono file is heard on both sides of `stereo`, and a channel it
     // does not have on neither.
     let one = scratch.path("one.wav");

@@ -22,9 +22,6 @@ import { registerTimelineLevelWriter } from '../Arrangement/timelineSignalLevels
 // The meter's dB scale lives ONCE, next to the master meter that defines it.
 import { meterScale } from '../../utils/meterScale';
 import {
-    IconButton,
-    IconMute,
-    IconSpeaker,
     Knob,
     Meter,
     NodeFold,
@@ -34,6 +31,7 @@ import {
 } from '@openjammer/oj-ui';
 import { useGestureBracket, useNodeRefusal } from './nodeControls';
 import { CardTitle } from './CardTitle';
+import { MuteButton } from './MuteButton';
 import { PortDial } from './PortDial';
 import { drivenFacePaths } from '../../core/faces';
 import { inWebCore } from '../../core/coreSwitch';
@@ -107,11 +105,12 @@ export const SpeakerNode = memo(function SpeakerNode({
     }, [node.id, isMuted]);
 
     // Mute is one reversible step (REV-1); the face table carries it to the engine (`core/faces.ts`).
-    const handleMuteToggle = useCallback(() => {
+    const handleMute = useCallback((next: boolean) => {
         beginGesture();
-        updateNodeData<SpeakerNodeData>(node.id, { isMuted: !isMuted });
+        updateNodeData<SpeakerNodeData>(node.id, { isMuted: next });
         endGesture();
-    }, [beginGesture, endGesture, isMuted, node.id, updateNodeData]);
+    }, [beginGesture, endGesture, node.id, updateNodeData]);
+    const driven = drivenFacePaths(node.data as Record<string, unknown>);
 
     // LEVEL: the whole sweep is one Ctrl+Z step. The bracket opens on the first
     // value change (pointer, wheel or Arrow key alike) and closes on commit.
@@ -152,7 +151,7 @@ export const SpeakerNode = memo(function SpeakerNode({
         >
             {/* The instrument half of the card: one dial, one meter, one number. */}
             <div className="speaker-stage" onMouseDown={(e) => e.stopPropagation()}>
-                <PortDial node={node.id} port="volume" from={drivenFacePaths(node.data as Record<string, unknown>).get('volume')} value={volume}>{(dialled, turn) => <Knob
+                <PortDial node={node.id} port="volume" from={driven.get('volume')} value={volume}>{(dialled, turn) => <Knob
                     {...dialled}
                     label="LEVEL"
                     min={0}
@@ -163,6 +162,7 @@ export const SpeakerNode = memo(function SpeakerNode({
                     onChange={turn ?? handleLevelChange}
                     onCommit={level.end}
                 />}</PortDial>
+                <MuteButton node={node.id} what="speaker" muted={isMuted} from={driven.get('isMuted')} onMute={handleMute} />
                 <div className="speaker-readout">
                     <Meter
                         ref={meterRef}
@@ -171,8 +171,6 @@ export const SpeakerNode = memo(function SpeakerNode({
                         barWidth={5}
                         label="Speaker output level"
                     />
-                    {/* Silent on purpose is the one thing the meter cannot say. */}
-                    {isMuted && <IconMute size={18} className="speaker-muted" aria-hidden="true" />}
                     <NodeFold><span ref={readoutRef} className="oj-node__readout speaker-db">
                         -&#8734; dB
                     </span></NodeFold>
@@ -180,22 +178,11 @@ export const SpeakerNode = memo(function SpeakerNode({
             </div>
 
             {routable && <CoreRouteAway node={node.id} />}
-            {/* The route, and what it costs. Facts, not controls — the quiet voice. */}
-            <NodeFold><div className="speaker-route">
-                <div className="speaker-route__row">
-                    {/* The engine in a page plays where the browser plays: there is no output to choose. */}
-                    {routable && <CoreRoutePicker node={node.id} />}
-                    <IconButton
-                        className="speaker-mute"
-                        variant="node"
-                        label={isMuted ? 'Unmute speaker' : 'Mute speaker'}
-                        aria-pressed={isMuted}
-                        onClick={handleMuteToggle}
-                        icon={isMuted ? <IconMute size={18} /> : <IconSpeaker size={18} />}
-                    />
-                </div>
-                {routable && <CoreRouteDelay node={node.id} />}
-            </div></NodeFold>
+            {/* The engine in a page plays where the browser plays: there is no output to choose. */}
+            {routable && <NodeFold><div className="speaker-route">
+                <div className="speaker-route__row"><CoreRoutePicker node={node.id} /></div>
+                <CoreRouteDelay node={node.id} />
+            </div></NodeFold>}
         </NodeShell>
     );
 });

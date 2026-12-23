@@ -146,6 +146,15 @@
     gap: 12px;
     min-width: 0;
 }
+.core-input__heard {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+}
+.core-input__heard .input-string {
+    flex: 1;
+    min-width: 0;
+}
 .core-input__route {
     display: flex;
     flex-direction: column;
