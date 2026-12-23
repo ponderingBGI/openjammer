@@ -1146,8 +1146,10 @@ export function attachCoreSong(session: CoreSession): () => void {
         readingSong = true;
         try {
             if (!loaded || !state.arrangement) {
+                const held = arr.tracks.length || arr.sources || arr.locations ? arr : null;
                 // The first read is a document opened, not an edit: no undo across it.
-                state.setArrangement(arr.tracks.length || arr.sources || arr.locations ? arr : null);
+                // Read again (the engine was away), it opens nothing: what was done here can still be undone.
+                if (!loaded || held) state.setArrangement(held, loaded ? { history: 'keep' } : undefined);
                 loaded = true;
                 waiting = false;
             } else {

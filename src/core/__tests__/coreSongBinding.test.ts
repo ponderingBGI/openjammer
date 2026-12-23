@@ -268,6 +268,28 @@ describe('the arrangement following a core session', () => {
         expect(songBeingRead()).toBe(false);
     });
 
+    it('keeps what can be undone when an engine without a song comes back, and forgets it when a document opens', async () => {
+        const undoable = () => useHistoryStore.getState().entries.length;
+        const did = (label: string) => useHistoryStore.getState().record([{ domain: 'core', verb: { lines: ['set out.gain 0.5'] } }], [{ domain: 'core', verb: { lines: ['unset out.gain'] } }], label, 'graph');
+        const session = new HeldSession();
+        did('Another document');
+        attach(session);
+        session.giveSong([]);
+        await flush();
+        expect(undoable()).toBe(0);
+        did('Move the synth');
+        session.emit('loaded');
+        session.giveSong([]);
+        await flush();
+        expect(undoable()).toBe(1);
+        // A song someone else began meanwhile comes in, and still nothing is forgotten.
+        session.emit('loaded');
+        session.giveSong(['node song song', 'node t track name="Bass"']);
+        await flush();
+        expect(useArrangementStore.getState().arrangement?.tracks).toHaveLength(1);
+        expect(undoable()).toBe(1);
+    });
+
     it('does not play when stopped before the seek of a play is answered', async () => {
         const session = new HeldSession();
         attach(session);
