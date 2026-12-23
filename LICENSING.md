@@ -78,7 +78,7 @@ contributing:
 > steward permission to license your contribution under that Exception and under future versions of
 > that Exception adopted by the steward.*
 
-This is enforced by a **DCO sign-off check** ([.github/workflows/dco.yml](.github/workflows/dco.yml)).
+This is enforced by a **DCO sign-off check** ([scripts/ci/sign-off.sh](scripts/ci/sign-off.sh), part of the merge gate).
 The **"future versions" latitude** — *not* a broad proprietary CLA — is the load-bearing piece: it lets
 a revised Exception (a v1.1, say) ship **without** chasing unanimous consent, while granting the steward
 **no** right to take the project proprietary. The narrow scope is deliberate: relicensing latitude
@@ -170,7 +170,7 @@ revision ships without unanimous consent:
 6. **§5 generated/compiled DSP** — counsel **+ engineering** verify what (if any) Covered-Work source
    `ojfaust`/`ojwasm` embed into emitted nodes; if any, confirm the output-exception wording frees it.
 7. ✓ **Contributor mechanism** — RESOLVED: DCO 1.1 + the narrow future-versions grant are adopted in
-   [CONTRIBUTING.md](CONTRIBUTING.md) and enforced by [.github/workflows/dco.yml](.github/workflows/dco.yml),
+   [CONTRIBUTING.md](CONTRIBUTING.md) and enforced by [scripts/ci/sign-off.sh](scripts/ci/sign-off.sh),
    while the tree is still 100% steward-owned. A revised v1.1 ships without unanimous consent.
 8. **Trademark** — register "OpenJammer" + logo (trademark counsel); adopt [TRADEMARK.md](TRADEMARK.md).
    Sequence: mark in place **before** marketplace launch.
