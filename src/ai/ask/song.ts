@@ -68,7 +68,7 @@ function withMintedIds(verb: Verb, mint: (prefix: string) => string): Verb {
         (clip.id ? clip : { ...clip, id: mint('clip') }) as T;
     switch (verb.kind) {
         case 'addTrack':
-            return verb.track.id ? verb : { ...verb, track: { ...verb.track, id: mint('track') } };
+            return { ...verb, track: { ...verb.track, id: verb.track.id || mint('track'), clips: verb.track.clips ?? [] } };
         case 'addSource':
             return { ...verb, source: sourceWithIds(verb.source) };
         case 'addClip':
@@ -215,6 +215,12 @@ function inSong(binding: CoreGraphBinding, label: string, edit: () => Found): Fo
     }
 }
 
+/** What went wrong in words: a step of the wrong shape breaks in the middle of the song's own code. */
+function whyNot(error: unknown): string {
+    if (error instanceof TypeError) return 'a step lacks something it needs, or has it under another name; notes, tracks, tempo and loops are written with `edit`';
+    return error instanceof Error ? error.message : String(error);
+}
+
 function applyOps(ops: TimelineOp[]): Found {
     const store = useArrangementStore.getState();
     const arrangement = store.arrangement;
@@ -294,7 +300,7 @@ function applyOps(ops: TimelineOp[]): Found {
             selectedNoteIds = result.selectedNoteIds ?? selectedNoteIds;
         }
     } catch (error) {
-        return { ok: false, summary: `edit_song failed: ${error instanceof Error ? error.message : String(error)}` };
+        return { ok: false, summary: `edit_song failed: ${whyNot(error)}` };
     }
     const application = verbs.length ? store.apply(verbs) : { status: 'applied' as const };
     if (selectedClipIds) useEditingContextStore.getState().setSelection('arrangement', { clipIds: selectedClipIds });
@@ -313,8 +319,8 @@ function applyVerbList(verbs: Verb[]): Found {
     if (!s.arrangement) {
         return { ok: false, summary: 'No song is open on the timeline to edit.' };
     }
-    const minted = verbs.map((v) => withMintedIds(v, s.mintId));
     try {
+        const minted = verbs.map((v) => withMintedIds(v, s.mintId));
         // One store.apply = one command-log entry = one Ctrl+Z (atomic: a bad
         // verb throws inside applyVerbs BEFORE any state commits, so the edit is
         // all-or-nothing).
@@ -322,17 +328,17 @@ function applyVerbList(verbs: Verb[]): Found {
         if (application.status === 'queued') {
             return {
                 ok: true,
-                    summary: `Queued ${minted.length} timeline edit(s); they will land when the person lets go of what they are dragging.`,
+                    summary: `Queued ${verbs.length} timeline edit(s); they will land when the person lets go of what they are dragging.`,
             };
         }
     } catch (err) {
         return {
             ok: false,
-            summary: `edit_song failed: ${err instanceof Error ? err.message : String(err)}`,
+            summary: `edit_song failed: ${whyNot(err)}`,
         };
     }
     return {
         ok: true,
-        summary: `Applied ${minted.length} timeline edit(s).`,
+        summary: `Applied ${verbs.length} timeline edit(s).`,
     };
 }
