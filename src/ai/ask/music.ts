@@ -264,6 +264,11 @@ export interface PlannedMusic {
 
 const nameOf = (track: ArrangementTrack) => track.id ?? track.ref;
 
+/** The id of a new track for the word an agent has for it: the engine's name of one with `_` in it reads as another (`songId`). */
+const plain = (word: string) => word.replaceAll('_', '-');
+/** Whether an agent's word means the track. */
+const isCalled = (track: ArrangementTrack, word: string) => songId(nameOf(track)) === word || track.name === word || songId(nameOf(track)) === plain(word);
+
 /** The verbs for the music of an edit, or why it cannot be done. Nothing is changed here. */
 export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: Players, mint: (prefix: string) => string): PlannedMusic | { refused: string } {
     let now = song;
@@ -275,7 +280,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
     const renamed = new Map<string, string>();
     const find = (word: string) => {
         const id = renamed.get(word) ?? word;
-        return now.tracks.find((track) => songId(nameOf(track)) === id || track.name === id);
+        return now.tracks.find((track) => songId(nameOf(track)) === id) ?? now.tracks.find((track) => isCalled(track, id));
     };
     const lacks = (word: string) => ({ refused: `there is no track ${word}${now.tracks.length ? `; there are ${now.tracks.map((track) => songId(nameOf(track))).join(', ')}` : ''}; make one with: track ${word} -> <node>` });
     const written = new Map<string, number>();
@@ -295,9 +300,10 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 if (there?.ref === op.to) break;
                 const why = players.whyNot(op.to) ?? now.tracks.filter((track) => track.ref === op.to).map((track) => `the track ${songId(nameOf(track))} plays ${op.to} already: write its notes there, or add another instrument for this one`)[0];
                 if (why) return { refused: why };
-                let id = op.id;
-                for (let n = 2; players.taken(id) || now.tracks.some((track) => songId(nameOf(track)) === id); n++) id = `${op.id}-${n}`;
-                if (id !== op.id) {
+                const asked = plain(op.id);
+                let id = asked;
+                for (let n = 2; players.taken(id) || now.tracks.some((track) => songId(nameOf(track)) === id); n++) id = `${asked}-${n}`;
+                if (id !== asked) {
                     renamed.set(op.id, id);
                     plan.said.push(`The track ${op.id} is named ${id}, since there is a ${op.id} already.`);
                 }

@@ -166,6 +166,7 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'video.in': new Set(['side']),
     'audio.reverb': new Set(['size', 'damping', 'mix']),
     'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),
+    'picture.text': new Set(['x', 'y', 'width', 'height', 'back']),
 };
 
 /** Whether an input is seen in a kind's picture. */

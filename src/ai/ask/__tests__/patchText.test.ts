@@ -186,6 +186,14 @@ describe('where new nodes go', () => {
         expect(placeOf(made, 'out')).toEqual({ x: 600, y: 0 });
     });
 
+    it('a node that grew with a dial its new cable brings out does too', () => {
+        const patch = ['node arp note.arp', 'node synth audio.poly', 'node lfo ctl.lfo', 'wire arp.notes -> synth.notes'];
+        const made = planEdit(model(patch), new Set(), 'wire lfo.value -> arp.gate', { placeOf: (id) => ({ arp: { x: 0, y: 0 }, synth: { x: 332, y: 0 }, lfo: { x: 0, y: 400 } })[id], sizeOf: () => ({ width: 262, height: 172 }) });
+        if ('refused' in made) throw new Error(made.refused);
+        expect(placeOf(made, 'synth').x).toBeGreaterThanOrEqual(262 + 78);
+        expect(made.lines.filter((line) => line.startsWith('layout') && line.includes('lfo.'))).toEqual([]);
+    });
+
     it('right of what feeds them, covering nothing', () => {
         const made = planned('node lp audio.lowpass\nwire osc.audio -> lp.audio');
         expect(placeOf(made, 'lp').x).toBeGreaterThan(100);

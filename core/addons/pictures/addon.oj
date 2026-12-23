@@ -9,6 +9,7 @@ kind  picture.mask
 kind  picture.blend
 kind  picture.pick
 kind  picture.shape
+kind  picture.text
 kind  picture.fill
 kind  picture.plasma
 kind  picture.average

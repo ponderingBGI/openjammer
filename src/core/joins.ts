@@ -8,7 +8,9 @@
  * was set up to its most (`audio.level`), notes put into a colour give it one
  * for each chord (`note.colour`), and notes put into a number set it by the
  * key: how high it is, or which white key where the number chooses
- * (`note.number`).
+ * (`note.number`). A button is pressed by notes, one for each that begins
+ * (`note.trigger`), and by a number that rises past a half, such as a pedal
+ * (`ctl.trigger`).
  *
  * That node is no card: the canvas and the assistant's text show the cables
  * themselves, and pulling one out leaves the rest as it was, with no node
@@ -58,6 +60,8 @@ const TURNS: Readonly<Record<string, { kind: string; into: string; out: string; 
             return ` low=${low} high=${high} first=${held ?? port.default ?? low}${chooses(port) ? ' whole=1' : ''}`;
         },
     },
+    'event note > event trigger': { kind: 'note.trigger', into: 'notes', out: 'press', sets: () => '' },
+    'value number > event trigger': { kind: 'ctl.trigger', into: 'value', out: 'press', sets: () => '' },
 };
 /** The inputs of each kind of joint that cables go into. */
 const ENDS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([

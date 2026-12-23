@@ -27,14 +27,24 @@ pub fn process(state: &mut State, p: &Ports) {
     if state.started == 0 {
         (state.left, state.right, state.started) = (left, right, 1);
     }
-    let pace = 1.0 / (GLIDE * p.sample_rate).max(1.0);
-    let toward = |from: f32, to: f32| from + (to - from).clamp(-pace, pace);
     let first = p.input_channel(IN_AUDIO, 0);
     let second = p.input_channel(IN_AUDIO, if stereo { 1 } else { 0 });
-    for i in 0..first.len() {
-        state.left = toward(state.left, left);
-        state.right = toward(state.right, right);
-        p.output_channel(OUT_AUDIO, 0)[i] = first[i] * state.left;
-        p.output_channel(OUT_AUDIO, 1)[i] = second[i] * state.right;
+    side(&mut state.left, left, first, p.output_channel(OUT_AUDIO, 0), p.sample_rate);
+    side(&mut state.right, right, second, p.output_channel(OUT_AUDIO, 1), p.sample_rate);
+}
+
+/// Give one side its sound at the level `now`, on its way to `to`.
+fn side(now: &mut f32, to: f32, input: &[f32], output: &mut [f32], rate: f32) {
+    // A level at rest: one multiplication, which takes four samples at a time.
+    if *now == to {
+        for (out, x) in output.iter_mut().zip(input) {
+            *out = x * to;
+        }
+        return;
+    }
+    let pace = 1.0 / (GLIDE * rate).max(1.0);
+    for (out, x) in output.iter_mut().zip(input) {
+        *now += (to - *now).clamp(-pace, pace);
+        *out = x * *now;
     }
 }

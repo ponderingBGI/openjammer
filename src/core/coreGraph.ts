@@ -183,6 +183,8 @@ interface Item {
     landed?: () => void;
     /** How many of its lines were answered taken. */
     takenCount?: number;
+    /** A refusal is said to who asked, and not shown to the person (`applyEdit`). */
+    quiet?: boolean;
     /** Why `build` made nothing because the level it was asked at is gone: the edit is refused with it, not an empty success. */
     nowhere?: () => string | undefined;
 }
@@ -292,12 +294,13 @@ export interface CoreGraphBinding {
      * on in `prior`, the step expects what this page left, not what another
      * page changed between the two edits. `landed` is called the moment the
      * engine has taken the last of its lines, before anything it says after
-     * them is heard: what is heard from then on came after the edit.
+     * them is heard: what is heard from then on came after the edit. A
+     * refusal of a `quiet` one is the caller's to say: an agent tries again.
      */
     applyEdit(
         build: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null,
         label: string,
-        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void },
+        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void; quiet?: boolean },
     ): Promise<CoreEditResult & { lines: string[]; noted?: Map<string, string> }>;
     /**
      * Call the node `nodeId` (a store id) by `name`, or by none what it is
@@ -822,7 +825,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         recordEntry(kept, result.undo, item.label, keep(item.noted, [...kept, ...result.undo]));
                     }
                 }
-                if (!result.ok) {
+                if (!result.ok && !item.quiet) {
                     const node = item.node ?? nodeOf(lines);
                     notice({ level: 'refused', text: result.reasons.join('; ') || 'the engine refused the edit', ...(node ? { node } : {}) });
                 }
@@ -1728,6 +1731,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     prior: options?.prior,
                     noting: options?.record === false,
                     landed: options?.landed,
+                    quiet: options?.quiet,
                     nowhere: () => nowhere,
                     answered: (result, lines, noted) => resolve({ ...result, lines, ...(options?.record === false && noted ? { noted } : {}) }),
                 });
