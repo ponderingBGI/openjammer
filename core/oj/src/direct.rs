@@ -219,6 +219,44 @@ impl Slow {
     }
 }
 
+/// Until when a turn waits for plugins, and what it needs after that: a plugin
+/// that is late is covered, the rest of the patch is made and the card is
+/// given the turn. That takes as long however little time is left, so it is
+/// measured each time a turn waited to the end.
+struct Rest {
+    /// The longest it took lately, in seconds.
+    takes: f64,
+    until: Instant,
+}
+
+impl Rest {
+    /// What it takes before it was measured.
+    const AT_FIRST: f64 = 0.0001;
+    /// How much of what it took is remembered from one turn to the next: at
+    /// turns of 32 frames half of it is forgotten in about a minute.
+    const KEEPS: f64 = 0.999_99;
+
+    fn new() -> Rest {
+        Rest {
+            takes: Rest::AT_FIRST,
+            until: Instant::now(),
+        }
+    }
+
+    /// How long plugins are waited for when the card runs dry in `left`
+    /// seconds: a fifth of it is for the rest, or more where that takes more.
+    fn waits(&self, left: f64) -> f64 {
+        left - (left / 5.0).max(self.takes * 1.25).min(left / 2.0)
+    }
+
+    /// A turn was given `over` seconds after its wait had to end, on a card
+    /// that holds `ahead` seconds. One that was held up by something else
+    /// takes far longer, and says little about the next.
+    fn took(&mut self, over: f64, ahead: f64) {
+        self.takes = (self.takes * Rest::KEEPS).max(over.min(ahead / 4.0));
+    }
+}
+
 /// A card that is played directly.
 pub(crate) struct Direct {
     name: String,
@@ -241,6 +279,7 @@ pub(crate) struct Direct {
     problem: Option<String>,
     sane: Sane,
     slow: Slow,
+    rest: Rest,
 }
 
 impl Direct {
@@ -267,6 +306,7 @@ impl Direct {
             problem: None,
             sane: Sane::new(heard),
             slow: Slow::default(),
+            rest: Rest::new(),
         }
     }
 
@@ -420,9 +460,10 @@ impl ByHand for Direct {
                 let slow = &mut self.slow;
                 slow.waited = slow.waited.max(slow.waits);
                 slow.woke = slow.woke.max(late.saturating_sub(slow.waits));
-                slow.since = Some(Instant::now());
-                // A fifth of it is for handing the sound over.
-                Some(Instant::now() + Duration::from_secs_f64(left * 0.8))
+                let now = Instant::now();
+                slow.since = Some(now);
+                self.rest.until = now + Duration::from_secs_f64(self.rest.waits(left));
+                Some(self.rest.until)
             }
             _ => None,
         }
@@ -456,7 +497,11 @@ impl ByHand for Direct {
         };
         let turn = &mut self.out[..self.plan.turn * self.plan.channels];
         feed.fill(turn, whole);
-        match lines.write(turn) {
+        let given = lines.write(turn);
+        let over = self.rest.until.elapsed().as_secs_f64();
+        let ahead = self.plan.ahead as f64 / f64::from(self.plan.rate);
+        self.rest.took(over, ahead);
+        match given {
             Ok(()) => {
                 (self.given, self.tries) = (Instant::now(), 0);
                 let made = self
@@ -1115,6 +1160,28 @@ mod tests {
     use crate::sound::Sound;
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_turn_keeps_the_time_the_rest_takes_after_a_late_plugin() {
+        let ahead = 64.0 / 48_000.0;
+        let mut rest = Rest::new();
+        // Woken in time, a fifth is enough; woken late, less is left of the
+        // turn and the rest takes as long as ever.
+        let kept = |rest: &Rest, left: f64| left - rest.waits(left);
+        assert!((kept(&rest, 0.000_667) - 0.000_133).abs() < 1e-6);
+        assert!(kept(&rest, 0.000_4) > 0.000_12);
+        rest.took(0.000_15, ahead);
+        assert!(kept(&rest, 0.000_667) > 0.000_18);
+        // It is never more than half, and a turn held up for long by
+        // something else is not what the next ones are held to.
+        rest.took(0.2, ahead);
+        assert!(rest.takes <= ahead / 4.0);
+        assert!(rest.waits(0.000_4) >= 0.000_2);
+        // A minute without one, and half of it is forgotten.
+        let before = rest.takes;
+        (0..90_000).for_each(|_| rest.took(0.0, ahead));
+        assert!((0.35..0.5).contains(&(rest.takes / before)));
+    }
 
     /// A card on a clock that the test moves.
     #[derive(Default)]
