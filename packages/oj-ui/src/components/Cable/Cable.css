@@ -57,7 +57,7 @@
     stroke-width: 14px;
     stroke-linecap: round;
     pointer-events: stroke;
-    cursor: pointer;
+    cursor: grab;
     transition: stroke var(--motion-fast);
 }
 

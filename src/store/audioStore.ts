@@ -57,9 +57,8 @@ interface AudioStore {
     setAudioConfig: (config: Partial<AudioConfig>) => void;
 
     // True once the player has explicitly chosen a low-latency state this session.
-    // Gates the USB auto-enable (useUsbLowLatencyDefault) so we never override an
-    // explicit choice. Deliberately NOT persisted — each launch re-evaluates the
-    // USB default, but an explicit toggle wins for the rest of the session.
+    // While it is false the latency finds itself (`useCoreLatency`). Not kept
+    // past the session: the desktop app remembers the latency chosen itself.
     lowLatencyUserSet: boolean;
     setLowLatencyUserSet: (userSet: boolean) => void;
 
