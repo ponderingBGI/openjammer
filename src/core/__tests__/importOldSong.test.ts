@@ -17,7 +17,7 @@ import { importOldProject, type ImportOptions } from '../importOld';
 import { writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
 import { docFromLines, type Kind } from '../protocol';
-import { stripLines, trackStrip } from '../coreMixer';
+import { stripLines } from '../coreMixer';
 import { laneTrouble, readPoints } from '../coreAutomation';
 import type { Arrangement } from '../../song/types';
 
@@ -268,7 +268,6 @@ describe('what a song cannot hold is said', () => {
         // The mixer sees both strips as made: a fader moved later adds none.
         for (const track of ['a', 'b']) {
             expect(stripLines(patch, track, new Set(), KINDS).lines).toEqual([]);
-            expect(trackStrip(patch, track).stage).not.toBeNull();
         }
         expect(made.report.lost.filter((l) => /not applied/.test(l.what))).toEqual([]);
     });

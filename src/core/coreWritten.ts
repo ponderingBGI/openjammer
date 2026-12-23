@@ -28,12 +28,12 @@ import { parseOp, type CoreOp, type Kind } from './protocol';
 export const WRITTEN_PREFIX = 'made.';
 
 /** Whether a kind is a written one, as the engine's `kinds` answer says it. */
-export function isWritten(kind: Pick<Kind, 'written'> | undefined): boolean {
+function isWritten(kind: Pick<Kind, 'written'> | undefined): boolean {
     return kind?.written === true;
 }
 
 /** A version that does not build, as the compiler said it. */
-export interface BuildError {
+interface BuildError {
     /** The compiler's whole sentence: `kind.sig line 3, column 12: there is no 'cutof': …`. */
     text: string;
     /** 1-based, when the sentence names a place in `kind.sig`. */
@@ -62,7 +62,7 @@ export function problemOf(rest: string): { kind: string; error: BuildError } | n
 }
 
 /** What a `failed` line's rest says of a node of a written kind. */
-export type WrittenFailure =
+type WrittenFailure =
     | { node: string; what: 'waits'; kind: string }
     | { node: string; what: 'broken'; kind: string; error: BuildError }
     | { node: string; what: 'stopped'; reason: string };
@@ -151,7 +151,7 @@ export async function textsHash(ports: string, source: string): Promise<string> 
     return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export interface CoreWrittenState {
+interface CoreWrittenState {
     /** By kind: the version on disk does not build, and why. */
     broken: ReadonlyMap<string, BuildError>;
     /** Kinds a node said waits for this version to be allowed (newer than the kinds answer). */
@@ -288,7 +288,7 @@ export function showSource(node: string | null): void {
 }
 
 /** What the page knows of the nodes there are: the patch, and the insides it read. */
-export interface CoreNodesRead {
+interface CoreNodesRead {
     patch: { nodes: ReadonlyMap<string, { kind: string }> };
     insides: ReadonlyMap<string, { patch: { nodes: ReadonlyMap<string, { kind: string }> } }>;
 }

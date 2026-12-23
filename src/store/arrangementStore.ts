@@ -26,7 +26,7 @@ import type { SurfaceId } from './uiViewStore';
 const log = logger('song');
 
 /** Which transport command a pending/timed-out acknowledgement belongs to. */
-export type TransportCommandKind = 'play' | 'record' | 'stop' | 'seek';
+type TransportCommandKind = 'play' | 'record' | 'stop' | 'seek';
 
 const visualNow = (): number => globalThis.performance?.now() ?? Date.now();
 
@@ -297,19 +297,19 @@ function counterPast(arr: Arrangement): number {
     return max + 1;
 }
 
-export interface QueuedEditResult {
+interface QueuedEditResult {
     id: number;
     status: 'queued' | 'applied' | 'rejected';
     summary: string;
 }
 
-export interface ArrangementApplyResult {
+interface ArrangementApplyResult {
     status: 'applied' | 'queued';
     queuedEdit?: QueuedEditResult;
     requestUndo?: () => void;
 }
 
-export interface ArrangementStore {
+interface ArrangementStore {
     /** The current song (always normalized), or null when no song is open. */
     arrangement: Arrangement | null;
 

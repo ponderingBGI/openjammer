@@ -1,0 +1,16 @@
+[package]
+name = "oj-comfy"
+description = "The ComfyUI adapter: reads the workflows a person's own ComfyUI holds, makes each one a kind, and runs it there."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Reads workflows and what ComfyUI says of its nodes, as data only. A node's
+# widgets are saved by position, so the order of an object's keys counts.
+serde_json = { version = "1.0.150", features = ["preserve_order"] }
+
+[dev-dependencies]
+# Holds the manifests written here to the core's own reader.
+oj-core = { path = "../oj-core" }

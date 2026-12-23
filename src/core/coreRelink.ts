@@ -19,7 +19,7 @@ import { refreshMissing } from './coreLiveStore';
 import { asWav, loadBlob, WAV_KINDS } from './coreSamples';
 
 /** What became of one missing blob. */
-export type RelinkResult =
+type RelinkResult =
     | { hash: string; how: 'supplied' | 'replaced'; file: string }
     | { hash: string; how: 'refused'; file: string; why: string };
 

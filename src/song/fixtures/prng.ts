@@ -1,5 +1,5 @@
 /** Small, reproducible PRNG used only while explicitly building a fixture. */
-export interface FixtureRandom {
+interface FixtureRandom {
     float(): number;
     int(min: number, max: number): number;
     pick<T>(values: readonly T[]): T;

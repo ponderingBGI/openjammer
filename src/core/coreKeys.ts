@@ -88,7 +88,7 @@ export function labelForKey(key: number, octave: number, doors: readonly KeyComb
     return [UPPER[at - 60], LOWER[at - 48]].flatMap((code) => (code ? [capOf(code)] : [])).find((cap) => !doors.some((door) => door.key.toUpperCase() === cap && !door.ctrl && !door.meta && !door.shift && !door.alt));
 }
 
-export interface CoreKeysState {
+interface CoreKeysState {
     /** The node `Play` was pressed on, or `null`. */
     playing: string | null;
     /** The node the keys of the computer play now ({@link playedNode}). */
@@ -116,7 +116,7 @@ const NOTHING: CoreKeysState = { playing: null, played: null, hand: null, doors:
 export const useCoreKeys = create<CoreKeysState>(() => NOTHING);
 
 /** The mode the number keys chose: 1, or 2 to 9 (`audioStore.currentMode`, shared with the help panel). */
-export function currentKeysMode(): number {
+function currentKeysMode(): number {
     return useAudioStore.getState().currentMode;
 }
 
@@ -194,7 +194,7 @@ export function pressKey(node: string, key: number, velocity = KEY_VELOCITY, row
 }
 
 /** What holds the pedal down: Space on the computer, or a pointer on the face's Space key. */
-export type PedalHolder = 'keys' | 'pointer';
+type PedalHolder = 'keys' | 'pointer';
 
 /** Who holds the pedal of `useCoreKeys.pedal` now: it comes up when the last lets go. */
 const pedalHeldBy = new Set<PedalHolder>();
@@ -231,7 +231,7 @@ export function releaseKey(node: string, key: number, row = 0): void {
 }
 
 /** Let every key this page holds go: on blur, hide, close, and when playing stops. */
-export function releaseAll(): void {
+function releaseAll(): void {
     releasePedal();
     const down = useCoreKeys.getState().down;
     useCoreKeys.setState({ down: {}, holds: {} });

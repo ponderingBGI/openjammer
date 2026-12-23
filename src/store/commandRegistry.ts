@@ -125,7 +125,7 @@ export interface Command {
 }
 
 /** Either the new {@link Action} shape or the legacy {@link Command} shape. */
-export type RegisterInput = Action | Command;
+type RegisterInput = Action | Command;
 
 // ============================================================================
 // Normalisation (D1-A1)

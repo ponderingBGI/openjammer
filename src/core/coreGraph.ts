@@ -59,11 +59,11 @@ import { useCoreLibraryPanel } from './coreLibraryPanel';
 import { kindActions } from './kindActions';
 import { playsAtOnce } from './playsAtOnce';
 import { instrumentActions } from './kindWords';
+import { corePortName } from './nodeKeys';
 import {
     addNodeLines,
     againLines,
     connectLines,
-    corePortName,
     CORE_PLUGIN_PREFIX,
     dataLines,
     deleteLines,

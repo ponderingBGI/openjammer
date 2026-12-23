@@ -310,6 +310,7 @@
 .core-picture-card__ask {
     display: flex;
     align-items: flex-end;
+    justify-content: flex-end;
     gap: var(--space-xs);
 }
 
@@ -449,9 +450,12 @@
 /* The text rows' names in the dial rows' name column: one list, one edge. */
 .core-picture-card__more-panel .core-face__name {
     width: 11ch;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+}
+
+/* A workflow's inputs have the names its author gave them: a long one takes a second line. */
+.core-picture-card__more-panel :is(.core-face__name, .oj-param-row__label) {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 /* A chosen shape, or More open: pressed in, not the loud accent Make has. */

@@ -22,10 +22,12 @@ export interface Fitting {
 const bare = (title: string) => title.toLowerCase().replace(/^(add|toggle|open)\s+/, '').replace(/…$/, '');
 
 /** 2 when the words are the command's name, 1 when a word of the name begins with them, else 0. */
-export function names(query: string, title: string): 0 | 1 | 2 {
+function names(query: string, title: string): 0 | 1 | 2 {
     const said = query.trim().toLowerCase();
     if (!said) return 0;
     const name = bare(title);
+    // The name of an add-on does not name taking it out: only the words that say so do.
+    if (/^take out\s/i.test(title) && !title.toLowerCase().startsWith(said)) return 0;
     if (name === said || title.toLowerCase() === said) return 2;
     return title.toLowerCase().startsWith(said) || name.split(/\s+/).some((word) => word.startsWith(said)) || name.startsWith(said) ? 1 : 0;
 }

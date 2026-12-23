@@ -36,7 +36,7 @@ import { useScrollCapture } from '../../hooks/useScrollCapture';
 import type { ScrollData, UseScrollCaptureOptions } from '../../hooks/useScrollCapture';
 import './ScrollContainer.css';
 
-export interface ScrollContainerProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'onScroll'> {
+interface ScrollContainerProps extends Omit<React.HTMLAttributes<HTMLDivElement>, 'onScroll'> {
     /**
      * Child elements
      */

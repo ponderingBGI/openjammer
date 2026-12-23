@@ -7,7 +7,7 @@
 import { useEffect, useRef } from 'react';
 import { everyFrame, prefersReducedMotion } from '../../motion/spring';
 
-export type StrandMood = 'still' | 'working' | 'listening';
+type StrandMood = 'still' | 'working' | 'listening';
 
 interface StrandProps {
     mood: StrandMood;

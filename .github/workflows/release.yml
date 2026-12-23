@@ -233,8 +233,9 @@ jobs:
           targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin,wasm32-unknown-unknown' || 'wasm32-unknown-unknown' }}
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
+        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3
         with:
+          prefix-key: v1-rust
           workspaces: |
             . -> target
             core -> target
@@ -319,8 +320,9 @@ jobs:
           toolchain: stable
           targets: x86_64-unknown-linux-musl,wasm32-unknown-unknown
       - name: Rust cache
-        uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
+        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3
         with:
+          prefix-key: v1-rust
           workspaces: core -> target
           key: headless-x86_64-unknown-linux-musl
       # wasmtime's build script compiles a small C helper: for musl it needs

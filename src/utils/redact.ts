@@ -39,7 +39,7 @@
 const MASK = '«redacted»';
 
 /** The longest line cleaned; the rest of a longer line is left out, cut at a space. */
-export const LINE_CAP = 4000;
+const LINE_CAP = 4000;
 
 /**
  * The provider-key env-var names from `src-tauri/src/ai.rs` (`stripped_env`): the
@@ -51,7 +51,7 @@ export const SECRET_ENV_VARS = ['OPENJAMMER_PROVIDER_KEY', 'OPENJAMMER_AI_KEY_VA
 type Replacer = (match: string, ...groups: string[]) => string;
 
 /** How a home folder is written: its user segment masked (the default), or the whole home as `~`. */
-export interface RedactOptions {
+interface RedactOptions {
     home?: 'mask' | 'tilde';
     /**
      * Words the text itself uses (labels, part names, kind ids, units): the
@@ -240,7 +240,7 @@ function quoteLike(value: string, mask: string): string {
 }
 
 /** Whether a field's key name says its value is a secret. */
-export function isSecretKey(name: string): boolean {
+function isSecretKey(name: string): boolean {
     return /(?:(?:api|access|private|provider|secret)[_-]?keys?|secret|token|passw(?:or)?d|pwd|passphrase|credential|cookie|session[_-]?id|signature|^auth|authorization|bearer|^creds?$|^pass$|^pw$|^key$|^word$)/i.test(name);
 }
 

@@ -12,12 +12,16 @@
  * shape chosen on the card sets them back to 0. Nothing here knows a
  * generator by name except {@link familyOf}, which only names and draws it.
  *
+ * A ComfyUI workflow (`kind.comfyui`) is one too, whatever it takes and makes:
+ * its words are the input ComfyUI's own page would ask for, and there may be
+ * none; what it makes may be a video, a sound or a text.
+ *
  * Pure: no React, no session. The feed that keeps a picture fresh is
  * `corePictureFeed.ts`.
  */
 
 import { HINTS } from '../hints';
-import type { CoreDoc, CoreOp, Kind, KindPort } from './protocol';
+import type { CoreDoc, CoreOp, Kind, KindPort, KindWorkflow, WorkflowHolds } from './protocol';
 import { parseOp, splitRef } from './protocol';
 
 /** A picture as the engine sent it: four bytes a pixel, rows from the top. */
@@ -77,8 +81,13 @@ export function parsePixels(rest: string): CorePicture | 'empty' | null {
 
 /** The ports of a generator the card knows, each when the kind has it. */
 export interface Generator {
-    prompt: KindPort;
-    picture: KindPort;
+    /** The words; a workflow may take none. */
+    prompt?: KindPort;
+    /** It runs with no words said. */
+    wordless: boolean;
+    /** What it makes, shown in the card's frame, and what that is. */
+    made: KindPort;
+    holds: WorkflowHolds;
     shape?: KindPort;
     take?: KindPort;
     /** What Make bumps when the prompt is unchanged: `take`, else a `seed` (the plan: "take is the seed, where there is one"). */
@@ -90,6 +99,8 @@ export interface Generator {
     said?: KindPort;
     /** The reference picture inputs, `image` first. */
     images: KindPort[];
+    /** The inputs that take a sound, a video or another file. */
+    files: KindPort[];
     /** A job: it runs when its inputs change, and has `busy` and `progress`. */
     job: boolean;
     /** The inputs the card draws itself (its sockets show only when wired). */
@@ -106,6 +117,7 @@ export const JOB_OUTPUTS: ReadonlySet<string> = new Set(['busy', 'progress']);
 /** Whether a kind makes pictures from words, and its ports if so. */
 export function generatorOf(kind: Kind | undefined): Generator | null {
     if (!kind || kind.plugin) return null;
+    if (kind.comfyui) return workflowGenerator(kind, kind.comfyui.sockets);
     const input = (name: string) => kind.in.find((port) => port.name === name);
     const prompt = input('prompt');
     const picture = kind.out.find((port) => port.name === 'picture');
@@ -121,18 +133,35 @@ export function generatorOf(kind: Kind | undefined): Generator | null {
     const again = take ?? seed;
     const drawn = new Set([prompt!.name, ...(shape ? [shape.name] : []), ...(again ? [again.name] : []), ...(width && height ? [width.name, height.name] : [])]);
     return {
-        prompt: prompt!, picture: picture!, shape, take, again, width, height, exact, said, images,
+        prompt: prompt!, wordless: false, made: picture!, holds: 'picture', files: [], shape, take, again, width, height, exact, said, images,
         job: kind.clock === 'job', drawn,
+    };
+}
+
+/** What a card's frame can show of a workflow, best first: its other outputs are sockets only. */
+const SHOWN: readonly WorkflowHolds[] = ['picture', 'video', 'sound', 'text', 'file'];
+
+function workflowGenerator(kind: Kind, sockets: KindWorkflow['sockets']): Generator | null {
+    const holds = (port: KindPort): WorkflowHolds => sockets?.out?.[port.name] ?? (port.type === 'picture' || port.type === 'text' ? port.type : 'file');
+    const made = SHOWN.flatMap((each) => kind.out.find((port) => holds(port) === each) ?? [])[0];
+    if (!made) return null;
+    const prompt = kind.in.find((port) => port.name === sockets?.words);
+    const take = kind.in.find((port) => port.name === 'take' && isNumber(port));
+    return {
+        prompt, wordless: true, made, holds: holds(made), take, again: take,
+        images: kind.in.filter(isPicture),
+        files: kind.in.filter((port) => port.type === 'bytes'),
+        job: true, drawn: new Set([prompt, take].flatMap((port) => port?.name ?? [])),
     };
 }
 
 /**
  * Whether the card shows an input's socket when nothing is wired to it: only
- * the reference pictures, so a picture can always be wired in (and, next,
+ * the reference pictures and files, so one can always be wired in (and, next,
  * dropped). Everything else the card sets, or keeps under More.
  */
 export function generatorShowsInput(generator: Generator, input: string): boolean {
-    return generator.images.some((port) => port.name === input);
+    return [...generator.images, ...generator.files].some((port) => port.name === input);
 }
 
 /**
@@ -140,13 +169,13 @@ export function generatorShowsInput(generator: Generator, input: string): boolea
  * contract still loads and makes the same picture (each kind's README, "A
  * patch from before `shape`"). By kind and input name, never by node.
  */
-export const OLD_PATCH_INPUTS: Readonly<Record<string, readonly string[]>> = {
+const OLD_PATCH_INPUTS: Readonly<Record<string, readonly string[]>> = {
     'picture.comfyui': ['seed', 'width', 'height'],
     'picture.openai': ['width', 'height'],
 };
 
 /** Whether `port` is an input of `kind` kept for older patches, and its node leaves it at its default. */
-export function restingOldInput(kind: Kind, port: KindPort, values: Readonly<Record<string, unknown>>): boolean {
+function restingOldInput(kind: Kind, port: KindPort, values: Readonly<Record<string, unknown>>): boolean {
     if (!OLD_PATCH_INPUTS[kind.id]?.includes(port.name)) return false;
     const value = values[port.name];
     return value === undefined || value === null || value === port.default || (typeof port.default === 'number' && Number(value) === port.default);
@@ -159,7 +188,7 @@ export function restingOldInput(kind: Kind, port: KindPort, values: Readonly<Rec
  */
 export function moreInputs(kind: Kind, generator: Generator, values?: Readonly<Record<string, unknown>>): KindPort[] {
     const bound = values ? workflowBinds(kind, values) : null;
-    return kind.in.filter((port) => !generator.drawn.has(port.name) && !generator.images.includes(port) && port.flow === 'value'
+    return kind.in.filter((port) => !generator.drawn.has(port.name) && !generatorShowsInput(generator, port.name) && port.flow === 'value'
         && !(values && restingOldInput(kind, port, values))
         && !(bound && unboundInput(port.name, bound)));
 }
@@ -179,7 +208,7 @@ const WORKFLOW_INPUTS: Readonly<Record<string, readonly string[]>> = {
  * workflow (`kind.workflows`, read from its `workflows/` folder); null for a
  * kind with none, or a node on the shipped ones (no `workflow` set).
  */
-export function workflowBinds(kind: Kind, values: Readonly<Record<string, unknown>>): ReadonlySet<string> | null {
+function workflowBinds(kind: Kind, values: Readonly<Record<string, unknown>>): ReadonlySet<string> | null {
     const name = values.workflow;
     if (typeof name !== 'string' || !name.trim() || !kind.workflows) return null;
     const said = Object.prototype.hasOwnProperty.call(kind.workflows, name.trim()) ? kind.workflows[name.trim()] : undefined;
@@ -270,13 +299,14 @@ export function formatSeconds(seconds: number): string {
 
 // ---- failure ----------------------------------------------------------------------
 
-export type FailureKind = 'grant' | 'signin' | 'limit' | 'failed';
+export type FailureKind = 'grant' | 'signin' | 'limit' | 'away' | 'failed';
 
 /** What the pill says for each failure: two or three words. */
 export const FAILURE_WORDS: Readonly<Record<FailureKind, string>> = {
     grant: 'Not allowed yet',
     signin: 'Not signed in',
     limit: 'Limit reached',
+    away: 'ComfyUI is not open',
     failed: 'Failed',
 };
 
@@ -288,6 +318,7 @@ export const FAILURE_WORDS: Readonly<Record<FailureKind, string>> = {
 export function failureKind(reason: string): FailureKind {
     const text = reason.toLowerCase();
     if (/oj grant|not allowed|allow it with/.test(text)) return 'grant';
+    if (/comfyui is not running/.test(text)) return 'away';
     if (/\b429\b|quota|usage limit|rate limit|limit reached|too many requests|exceeded/.test(text)) return 'limit';
     if (/\b401\b|\b403\b|sign(?:ed)? ?in|log ?in\b|login|api[_ ]?key|refused the key|unauthori[sz]ed|credential|not authenticated/.test(text)) return 'signin';
     return 'failed';
@@ -326,7 +357,7 @@ export function grantCommand(reason: string, kind?: string, patch?: string): str
 /** The glyphs the generator mark draws (`CorePictureCard.tsx`). */
 export type FamilyGlyph = 'chat' | 'spark' | 'graph' | 'cloud' | 'frame';
 
-export interface Family {
+interface Family {
     /** What the person knows it as (plan decision 3: ChatGPT, Gemini, ComfyUI). */
     name: string;
     glyph: FamilyGlyph;
@@ -400,11 +431,22 @@ export function allowHint(kind: Pick<Kind, 'id' | 'needs' | 'sends' | 'costs'>):
     return outside ? `${runs} ${outside}` : runs;
 }
 
-/** Every generator kind the engine has, the given one first, then by family name. */
+/** What a person calls a generator: a workflow by its own name, another by its service's. */
+export const generatorName = (kind: Kind): string => kind.comfyui?.title || familyOf(kind.id).name;
+
+/**
+ * The generators a Picture can be made with, by name: each makes a picture
+ * from words, and a workflow is one the person saved (a ComfyUI blueprint is
+ * a tool, added by its name).
+ */
 export function generatorKinds(kinds: Iterable<Kind>): Kind[] {
+    const swaps = (kind: Kind) => {
+        const generator = generatorOf(kind);
+        return Boolean(generator?.prompt) && generator?.holds === 'picture' && (!kind.comfyui || Boolean(kind.comfyui.file));
+    };
     return [...kinds]
-        .filter((kind) => generatorOf(kind) !== null)
-        .sort((a, b) => familyOf(a.id).name.localeCompare(familyOf(b.id).name) || a.id.localeCompare(b.id));
+        .filter(swaps)
+        .sort((a, b) => generatorName(a).localeCompare(generatorName(b)) || a.id.localeCompare(b.id));
 }
 
 // ---- where a picture comes from --------------------------------------------------
@@ -584,7 +626,7 @@ export function failuresClaimed(node: string | undefined): boolean {
  * locked trust mode, the engine gone).
  */
 export type AllowSaid = 'yes' | 'already' | 'no';
-export type AllowWorker = (kind: string, patch: string) => Promise<AllowSaid>;
+type AllowWorker = (kind: string, patch: string) => Promise<AllowSaid>;
 
 let allowWorker: AllowWorker | null = null;
 

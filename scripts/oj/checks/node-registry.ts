@@ -204,17 +204,6 @@ export function parseKindByType(manifestText: string): MapEntry[] {
   return out;
 }
 
-/** Parse a named `ReadonlySet<NodeType>` / `Set` of string literals. */
-export function parseStringSet(text: string, name: string): Set<string> {
-  const out = new Set<string>();
-  const re = new RegExp(`${name}[^=]*=\\s*new Set[^(]*\\(\\[([\\s\\S]*?)\\]\\s*\\)`);
-  const block = text.match(re);
-  if (block?.[1]) {
-    for (const m of block[1].matchAll(/'([^']+)'/g)) out.add(m[1] ?? '');
-  }
-  return out;
-}
-
 /**
  * The set of types NodeWrapper ACTUALLY renders with a bespoke component. Two
  * sources, mirroring the component:
