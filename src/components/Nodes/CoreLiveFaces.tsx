@@ -6,7 +6,7 @@
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
  * `text.lyrics` (the words, with the line that is sung), `video.in` and `video.out` (the live picture, and where from or as what),
- * and `audio.looper` (`drawn/LoopRing.tsx`). A plugin kind has none: its editor,
+ * and `audio.looper` (`drawn/LoopTape.tsx`). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
  *
@@ -55,7 +55,7 @@ import { PictureOutPanel } from './CorePicture';
 import { LyricsPanel } from './CoreLyrics';
 import { TunerPanel } from './CoreTuner';
 import { DrumKit } from './drawn/DrumKit';
-import { LoopRing } from './drawn/LoopRing';
+import { LoopTape } from './drawn/LoopTape';
 import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
@@ -562,7 +562,7 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.recorder':
             return <RecorderPanel node={node} />;
         case 'audio.looper':
-            return <LoopRing node={node} />;
+            return <LoopTape node={node} />;
         case 'picture.out':
             return <PictureOutPanel node={node} />;
         case 'text.lyrics':

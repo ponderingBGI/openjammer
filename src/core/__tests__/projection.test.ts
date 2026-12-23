@@ -181,9 +181,9 @@ describe('the face table', () => {
     });
 
     it('offers a button for each trigger input that follows nothing', () => {
-        // A looper's ring draws its own; the same kind under an id with no panel has a button for each.
+        // A looper's card draws its own; the same kind under an id with no panel has a button for each.
         const looper = { ...KINDS.get('audio.looper')!, id: 'test.triggers' };
-        expect(triggerInputs(looper).map((p) => p.name)).toEqual(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo']);
+        expect(triggerInputs(looper).map((p) => p.name)).toEqual(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back']);
         expect(triggerInputs(KINDS.get('ctl.transport')!).map((p) => p.name)).toEqual(['play', 'pause', 'stop', 'seek']);
         expect(triggerInputs(KINDS.get('audio.click')!)).toEqual([]);
         // The card makes room for them.

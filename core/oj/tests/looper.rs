@@ -128,7 +128,9 @@ impl Playing {
 
     /// The value an output of the looper holds now.
     fn value(&self, port: &str) -> f32 {
-        let outs = ["audio", "state", "layers", "position", "loop"];
+        let outs = [
+            "audio", "state", "layers", "kept", "position", "loop", "level",
+        ];
         let program = self.player.engine().program();
         let step = program
             .steps
@@ -721,7 +723,59 @@ fn a_held_note_does_not_click_where_the_loop_comes_round_or_is_cut() {
 }
 
 #[test]
-fn a_press_a_little_late_ends_the_layer_and_begins_no_other() {
+fn a_press_records_round_after_round_until_the_next_one() {
+    let scratch = Scratch::new("rolling");
+    let x = noise(RATE);
+    let mut p = Playing::new(
+        &scratch,
+        &patch("length=0.1 wet=1 dry=0", &[("press", "t1=0.1 t2=0.35")]),
+        x.clone(),
+    );
+    p.until(0.25);
+    // The first take ended at its length, and a layer follows by itself.
+    assert_eq!((p.value("layers"), p.value("state")), (1.0, 4.0));
+    p.until(0.6);
+    // One whole layer, and the half that had been played at the press.
+    assert_eq!((p.value("layers"), p.value("state")), (3.0, 3.0));
+    let two = sum(&x[at(0.1)..at(0.2)], &x[at(0.2)..at(0.3)]);
+    let half = at(0.05);
+    let three = sum(&two[..half], &x[at(0.3)..at(0.35)]);
+    same(p.heard(0.4, 0.45), &three, "every round");
+    same(
+        p.heard(0.45, 0.5),
+        &two[half..],
+        "after what the last one holds",
+    );
+}
+
+#[test]
+fn a_round_in_which_nothing_is_played_is_not_kept() {
+    let scratch = Scratch::new("nothing");
+    let mut x = noise(RATE);
+    // Nothing until 0.35 s, and nothing again from 0.5 to 0.7 s.
+    x[..at(0.35)].fill(0.0);
+    x[at(0.5)..at(0.7)].fill(0.0);
+    let mut p = Playing::new(
+        &scratch,
+        &patch("length=0.1 wet=1 dry=0", &[("press", "t1=0.1 t2=0.75")]),
+        x.clone(),
+    );
+    p.until(0.29);
+    assert_eq!(
+        (p.value("layers"), p.value("state")),
+        (0.0, 2.0),
+        "the first take begins again until something is played"
+    );
+    assert!(p.value("loop") < 0.1);
+    p.until(0.45);
+    assert_eq!(p.value("layers"), 1.0);
+    p.until(0.72);
+    assert_eq!(p.value("layers"), 2.0, "the empty rounds are let go");
+    assert_eq!(p.value("state"), 4.0, "and it still records");
+}
+
+#[test]
+fn a_press_a_little_late_ends_the_round_before_and_keeps_nothing_of_the_next() {
     let scratch = Scratch::new("late-press");
     let cues = "t1=0.1 t2=0.9 t3=1.0 t4=1.85";
     let text = patch("wet=1 dry=0", &[("press", cues)]);
@@ -735,6 +789,50 @@ fn a_press_a_little_late_ends_the_layer_and_begins_no_other() {
     p.edit(&patch("wet=1 dry=0", &[("press", "t1=2.05")]));
     p.until(2.2);
     assert_eq!(p.value("state"), 4.0);
+}
+
+#[test]
+fn any_one_layer_goes_and_comes_back() {
+    let scratch = Scratch::new("one-layer");
+    let x = noise(2 * RATE);
+    let text = patch(
+        "length=0.1 wet=1 dry=0",
+        &[
+            ("record", "t1=0.1 t2=0.2 t3=0.3"),
+            ("drop", "t1=0.5"),
+            ("back", "t1=0.7"),
+            ("clear", "t1=0.9"),
+        ],
+    );
+    let mut p = Playing::new(&scratch, &text, x.clone());
+    p.until(1.0);
+    let [one, two, three] = [0.1, 0.2, 0.3].map(|t| &x[at(t)..at(t + 0.1)]);
+    let all = sum(&sum(one, two), three);
+    same(p.heard(0.4, 0.5), &all, "three layers");
+    // A trigger carries 1 by itself: the first layer goes, and comes back.
+    same(p.heard(0.5, 0.6), &sum(two, three), "without the first");
+    same(p.heard(0.7, 0.8), &all, "with it again");
+    // Taken away to the last one, the looper is empty; the layer that comes
+    // back plays from its beginning.
+    assert_eq!((p.value("kept"), p.value("state")), (0.0, 0.0));
+    p.edit(&text.replace("t1=0.7", "t1=1.1"));
+    p.until(1.4);
+    assert_eq!((p.value("kept"), p.value("state")), (1.0, 3.0));
+    same(p.heard(1.2, 1.3), one, "the first alone");
+}
+
+#[test]
+fn how_loud_the_sound_coming_in_is_shows_and_falls() {
+    let scratch = Scratch::new("level");
+    let mut x = vec![0.0; RATE];
+    x[at(0.1)..at(0.2)].fill(0.5);
+    let mut p = Playing::new(&scratch, &patch("wet=1 dry=0", &[]), x);
+    p.until(0.05);
+    assert_eq!(p.value("level"), 0.0);
+    p.until(0.2);
+    assert!((p.value("level") - 0.5).abs() < 0.01);
+    p.until(0.4);
+    assert!(p.value("level") < 0.05);
 }
 
 #[test]
