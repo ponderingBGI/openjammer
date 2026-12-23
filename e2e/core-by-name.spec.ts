@@ -58,3 +58,29 @@ test('a file is opened by name, as the card that plays it', async ({ page }) => 
     await page.keyboard.press('ControlOrMeta+z');
     await expect(cards).toHaveCount(before);
 });
+
+test('chords go before the instrument by their name, and when they go the cable closes', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    type Core = { __ojCore: { session: { patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> } } } };
+    const patch = () => page.evaluate(() => {
+        const { nodes, wires } = (window as unknown as Core).__ojCore.session.patch;
+        return { kinds: [...nodes].map(([id, { kind }]) => `${id} ${kind}`), wires: [...wires].map(([to, from]) => `${from} > ${to}`) };
+    });
+    await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
+    const before = await patch();
+    const played = before.wires.find((wire) => wire.startsWith('keys.notes > '))!.split(' > ')[1]!;
+
+    await byName(page, 'chords', 'chord');
+    await expect.poll(async () => (await patch()).wires).toEqual(expect.arrayContaining(['keys.notes > chord.notes', `chord.notes > ${played}`]));
+    const chord = page.locator('[data-canvas-node-root="chord"]');
+    await expect(chord).toBeVisible();
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: test.info().outputPath('chords.png') });
+    await expect(chord.getByRole('slider', { name: 'scale' })).toHaveAttribute('aria-valuetext', 'major');
+
+    await page.keyboard.press('Delete');
+    await expect(chord).toHaveCount(0);
+    await expect.poll(async () => (await patch()).wires.sort()).toEqual([...before.wires].sort());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(async () => (await patch()).wires).toEqual(expect.arrayContaining(['keys.notes > chord.notes', `chord.notes > ${played}`]));
+});
