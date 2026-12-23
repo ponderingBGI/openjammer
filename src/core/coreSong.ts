@@ -1416,8 +1416,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         if (!node) return;
         tempoSent = arr.tempoBpm;
         meterSent = (arr.timeSignature ?? [4, 4]).join('/');
-        // The loop as it is now: it may have been moved while the edit was on its way.
-        if (store.getState().loopEnabled) loopTo(store.getState().arrangement ?? arr, node);
+        if (store.getState().loopEnabled) tellLoop();
     };
 
     /** Tell the transport the tempo and meter of the song, where they are others than it said. */
@@ -1508,16 +1507,26 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const node = transportNode();
         if (!node) return;
         tellTime(arr, node);
-        if (store.getState().loopEnabled) loopTo(arr, node);
+        if (store.getState().loopEnabled) loopMoved();
     };
 
-    const loopTo = (arr: Arrangement, node: string) => {
-        const loop = (arr.locations ?? []).find((location) => location.kind === 'loop' && location.endTick !== undefined);
+    /** Tell the transport the loop as it is now. */
+    const tellLoop = () => {
+        const node = transportNode();
+        const { arrangement: arr, loopEnabled } = store.getState();
+        if (disposed || !node || !arr) return;
+        const loop = loopEnabled ? (arr.locations ?? []).find((location) => location.kind === 'loop' && location.endTick !== undefined) : undefined;
         const ppq = arr.ppq ?? PPQ;
         const words = loop ? `loop ${formatNumber(loop.startTick / ppq)} ${formatNumber(loop.endTick! / ppq)}` : 'loop off';
         if (words === loopSent) return;
         loopSent = words;
         void session.transport(words, node);
+    };
+
+    /** The loop changed. A transport of an edit on its way is here before the engine runs it, and would refuse to hear of it. */
+    const loopMoved = () => {
+        if (edits.busy) queue = queue.then(tellLoop);
+        else tellLoop();
     };
 
     /**
@@ -1713,15 +1722,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                 else store.setState({ playheadTick: state.playOriginTick, transportPending: null, pendingSeekSample: null });
             });
         },
-        loop: (arr, on) => {
-            const node = transportNode();
-            if (!node) return;
-            if (on) loopTo(arr, node);
-            else {
-                loopSent = 'loop off';
-                void session.transport('loop off', node);
-            }
-        },
+        loop: loopMoved,
         lacks: (feature) => CORE_SONG_LACKS[feature],
         bringSound: (what) => bringSound(session, what),
         // The track's own node sounds the key on whatever it plays: the

@@ -1010,12 +1010,11 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         // Nobody holds it, and it goes up and down.
         await page.mouse.move(5, 200);
         const heights: number[] = [];
-        for (let i = 0; i < 12; i++) {
+        // As far as the hand went, or nearly, within two rounds of the loop.
+        await expect.poll(async () => {
             heights.push((await at()).y);
-            await page.waitForTimeout(120);
-        }
-        // As far as the hand went, or nearly: twelve looks may miss the very top.
-        expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(14);
+            return Math.max(...heights) - Math.min(...heights);
+        }, { intervals: [60], timeout: 5_000 }).toBeGreaterThan(14);
 
         // A hand on it writes over the line, in one step.
         const [drawn] = await lines();

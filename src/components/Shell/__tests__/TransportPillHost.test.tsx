@@ -99,7 +99,7 @@ describe('TransportPillHost', () => {
                 useArrangementStore.getState().setArrangement(looped());
                 render(<TransportPillHost />);
                 fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
-                expect(loop).toHaveBeenCalledWith(expect.anything(), true);
+                expect(loop).toHaveBeenCalledOnce();
                 expect(useArrangementStore.getState().loopEnabled).toBe(true);
             } finally {
                 setSongTransportDriver(null);
