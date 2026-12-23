@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod addons;
 pub mod blobs;
 pub mod canvas;
 pub mod comfyui;
@@ -335,6 +336,32 @@ pub fn replace(path: &Path, text: &str) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&beside);
     }
     written
+}
+
+/// Change a file this computer keeps for the person: in a turn of its own, so
+/// that two writers at once both keep their change, and replaced in one step,
+/// so that nobody watching it reads half of it. `edit` is given the text (of
+/// a file that is not there, nothing) and gives the new one, or `None` to
+/// leave the file alone. A file that cannot be read is never written over.
+pub fn change_file(
+    file: &Path,
+    edit: impl FnOnce(&str) -> Result<Option<String>, String>,
+) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
+    file.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .map_err(fail)?;
+    let _turn = turn(file).map_err(fail)?;
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(fail(e)),
+    };
+    match edit(&text)? {
+        Some(text) => replace(file, &text).map_err(fail),
+        None => Ok(()),
+    }
 }
 
 /// Held while a file is read, changed and replaced, so that two writers do

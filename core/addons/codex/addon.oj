@@ -1,0 +1,5 @@
+addon codex
+title Codex
+says  Make and describe pictures with a ChatGPT plan
+kind  picture.codex
+kind  caption.codex

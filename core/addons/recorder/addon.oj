@@ -1,0 +1,6 @@
+addon recorder
+title Recorder
+says  Record a sound into a file
+kind  audio.recorder
+# A page runs the node silent and keeps no take.
+only desktop

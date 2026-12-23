@@ -1,0 +1,5 @@
+addon vst3
+title VST3
+says  Play the VST3 plugins on this computer
+plugins vst3
+opens .vst3 plugin

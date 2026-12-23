@@ -238,7 +238,7 @@ export default defineConfig({
         // page runs offline and an installed worker serves one build's page
         // and engine together (the page also checks the index's hash).
         // Only when it is staged: a pattern that matches nothing is a build warning.
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,wasm}', ...(CORE_WEB_STAGED ? ['core-web/index.json', 'core-web/**/*.oj', 'core-web/examples/*.blobs/*'] : [])],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,wasm}', ...(CORE_WEB_STAGED ? ['core-web/*.json', 'core-web/**/*.oj', 'core-web/examples/*.blobs/*'] : [])],
         // Allow larger files (audio samples can be big)
         maximumFileSizeToCacheInBytes: 50 * 1024 * 1024, // 50MB
         // The static /download page is NOT the SPA. Without this, the SW's
