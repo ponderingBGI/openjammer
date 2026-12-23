@@ -57,6 +57,10 @@ pub(crate) trait Lines: Send {
     /// Start both sides from the beginning, with `frames` to play first.
     fn start(&mut self, frames: &[i32]) -> Result<(), Fault>;
     fn bell(&self) -> Bell;
+    /// For how long from now what it hears is not to be listened to.
+    fn settles(&self) -> Duration {
+        Duration::ZERO
+    }
 }
 
 type Opens = Box<dyn Fn(&Plan) -> Result<Box<dyn Lines>, String> + Send>;
@@ -81,10 +85,11 @@ fn sizes(rate: u32, latency_ms: f32, (least, most): (usize, usize)) -> (usize, u
     (turn, period, ahead)
 }
 
-/// Keeps what a card hears when it is not sound. A MOTU M4 that had just been
-/// started again gave half a second of noise as loud as can be on every
-/// input, also where nothing was plugged in: samples that are no more than
-/// chance. Played on, that would hurt whoever wears the headphones.
+/// Keeps what a card hears when it is not sound. A MOTU M4 whose sample rate
+/// changed gives half a second of noise as loud as can be on every input,
+/// also where nothing is plugged in, one second after it was started
+/// ([`Lines::settles`]). Played on, that would hurt whoever wears the
+/// headphones, so noise that comes at another time is looked for as well.
 struct Sane {
     channels: usize,
     /// The frame before, how many frames are still kept silent, and how loud
@@ -92,6 +97,10 @@ struct Sane {
     last: Vec<f32>,
     silent: usize,
     level: f32,
+    /// How many of the last frames were as loud as can be, on each channel,
+    /// and how many were counted.
+    full: Vec<usize>,
+    counted: usize,
 }
 
 /// Frames looked at together, and how many of them jump by more than half of
@@ -101,6 +110,10 @@ const LOOKED_AT: usize = 8;
 const JUMPS: usize = 3;
 /// Frames that must be sound before any is heard again.
 const SANE_AGAIN: usize = 2400;
+/// Over how many frames it is counted how many are as loud as can be. When
+/// most are, on every channel at once, that is no sound either. Two inputs
+/// may well clip together for a while; more than that do not.
+const COUNTED: [usize; 2] = [2400, 64];
 
 impl Sane {
     fn new(channels: usize) -> Sane {
@@ -109,7 +122,32 @@ impl Sane {
             last: vec![0.0; channels],
             silent: 0,
             level: 0.0,
+            full: vec![0; channels],
+            counted: 0,
         }
+    }
+
+    /// Listen to nothing for so many frames.
+    fn settle(&mut self, frames: usize) {
+        self.silent = self.silent.max(frames);
+    }
+
+    /// Whether the card has been stuck at its loudest up to the end of `turn`.
+    fn is_stuck(&mut self, turn: &[f32]) -> bool {
+        for frame in turn.chunks(self.channels) {
+            for (full, sample) in self.full.iter_mut().zip(frame) {
+                *full += usize::from(sample.abs() > 0.98);
+            }
+        }
+        self.counted += turn.len() / self.channels;
+        if self.counted < COUNTED[usize::from(self.channels > 2)] {
+            return false;
+        }
+        let most = self.counted * 6 / 10;
+        let stuck = self.full.iter().all(|full| *full >= most);
+        self.full.fill(0);
+        self.counted = 0;
+        stuck
     }
 
     /// The card was started again: it comes in softly.
@@ -142,8 +180,9 @@ impl Sane {
             return;
         }
         let frames = turn.len() / self.channels;
-        if self.is_chance(turn) {
-            self.silent = SANE_AGAIN;
+        let (chance, stuck) = (self.is_chance(turn), self.is_stuck(turn));
+        if chance || stuck {
+            self.settle(SANE_AGAIN);
         }
         if self.silent > 0 {
             self.silent = self.silent.saturating_sub(frames);
@@ -274,7 +313,10 @@ impl Direct {
 
     fn open(&mut self) -> Result<(), String> {
         self.lines = None;
-        self.lines = Some((self.opens)(&self.plan).map_err(|e| format!("{}: {e}", self.name))?);
+        let lines = (self.opens)(&self.plan).map_err(|e| format!("{}: {e}", self.name))?;
+        let settles = lines.settles().as_secs_f64() * f64::from(self.plan.rate);
+        self.sane.settle(settles as usize);
+        self.lines = Some(lines);
         (self.gone, self.tries) = (false, 0);
         self.begin().map_err(|fault| {
             self.lines = None;
@@ -490,7 +532,14 @@ pub(crate) mod alsa_card {
     use std::time::{Duration, Instant};
 
     /// How long the sound server has to let a card go.
-    const LETS_GO_WITHIN: Duration = Duration::from_secs(1);
+    const LETS_GO_WITHIN: Duration = Duration::from_secs(2);
+
+    /// How long after a card was started at another rate than before it may
+    /// hear noise: on a MOTU M4 until 1.5 s, and half a second to calm down.
+    const SETTLES_WITHIN: Duration = Duration::from_millis(2500);
+
+    /// The rates a card is asked for.
+    const RATES: [u32; 4] = [48_000, 44_100, 96_000, 88_200];
 
     const EAGAIN: i32 = 11;
     const EBUSY: i32 = 16;
@@ -511,22 +560,47 @@ pub(crate) mod alsa_card {
         Fit,
     }
 
-    /// What a side of a card can do. A card that plays cannot be asked, so
-    /// what it once said is kept.
+    /// What a side of a card can do. A card that plays cannot be asked, and
+    /// one whose other side is at work only knows the rate of that: so it is
+    /// asked for all rates at once while it is free, and what it said is kept.
     fn can(id: &str, side: Direction, rate: u32) -> Result<Can, Not> {
-        type Side = (String, bool, u32);
-        static SAID: Mutex<Option<HashMap<Side, Can>>> = Mutex::new(None);
-        let key = (id.to_string(), side == Direction::Capture, rate);
+        type Side = (String, bool);
+        static SAID: Mutex<Option<HashMap<Side, HashMap<u32, Can>>>> = Mutex::new(None);
+        let key = (id.to_string(), side == Direction::Capture);
         let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
         let said = said.get_or_insert_default();
-        match patiently(|| ask(id, side, rate)) {
-            Ok(can) => {
-                said.insert(key, can);
-                Ok(can)
+        let until = Instant::now() + LETS_GO_WITHIN;
+        while at_work(id) {
+            if let Some(known) = said.get(&key) {
+                return known.get(&rate).copied().ok_or(Not::Fit);
             }
-            Err(e) if e.errno() == EBUSY => said.get(&key).copied().ok_or(Not::Busy),
-            Err(_) => Err(Not::Fit),
+            if Instant::now() > until {
+                return Err(Not::Busy);
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
+        let first = patiently(|| ask(id, side, rate));
+        let others = RATES.into_iter().filter(|other| *other != rate);
+        let others = others.filter_map(|rate| Some((rate, ask(id, side, rate).ok()?)));
+        let mut known: HashMap<u32, Can> = others.collect();
+        known.extend(first.as_ref().ok().map(|can| (rate, *can)));
+        said.insert(key, known);
+        first.map_err(|e| match e.errno() {
+            EBUSY => Not::Busy,
+            _ => Not::Fit,
+        })
+    }
+
+    /// Whether a side of a card is open, by whatever program.
+    fn at_work(id: &str) -> bool {
+        let of = id.strip_prefix("plughw:CARD=");
+        of.and_then(|id| id.split_once(",DEV="))
+            .is_some_and(|(card, device)| {
+                ["p", "c"].iter().any(|side| {
+                    let says = format!("/proc/asound/card{card}/pcm{device}{side}/sub0/status");
+                    std::fs::read_to_string(says).is_ok_and(|says| says.trim() != "closed")
+                })
+            })
     }
 
     fn ask(id: &str, side: Direction, rate: u32) -> alsa::Result<Can> {
@@ -592,8 +666,8 @@ pub(crate) mod alsa_card {
         latency_ms: f32,
     ) -> Option<Result<Box<dyn Sink>, String>> {
         let number = id.strip_prefix("plughw:CARD=")?.split(',').next()?;
-        let reserved = Reserved::card(number);
-        let rates = rate.map_or(vec![48_000, 44_100, 96_000], |rate| vec![rate]);
+        let kept = Kept::card(number);
+        let rates = rate.map_or(RATES.to_vec(), |rate| vec![rate]);
         let mut found = None;
         for rate in rates {
             match can(id, Direction::Playback, rate) {
@@ -629,9 +703,11 @@ pub(crate) mod alsa_card {
         };
         let id = id.to_string();
         let opens = Box::new(move |plan: &Plan| {
-            let _kept = &reserved;
             patiently(|| Card::open(&id, plan))
-                .map(|card| Box::new(card) as Box<dyn Lines>)
+                .map(|card| {
+                    let settles = kept.settles(plan.rate);
+                    Box::new(Card { settles, ..card }) as Box<dyn Lines>
+                })
                 .map_err(|e| match e.errno() {
                     EBUSY => "it is in use by another program".to_string(),
                     _ => e.to_string(),
@@ -660,20 +736,47 @@ pub(crate) mod alsa_card {
     /// for that, and without it the card is opened if it is free.
     struct Reserved(Child);
 
-    impl Reserved {
-        fn card(number: &str) -> Option<Arc<Reserved>> {
-            static KEPT: Mutex<Vec<(String, Weak<Reserved>)>> = Mutex::new(Vec::new());
-            let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-            kept.retain(|(_, reserved)| reserved.strong_count() > 0);
-            let known = kept.iter().find(|(of, _)| of == number);
-            if let Some(reserved) = known.and_then(|(_, reserved)| reserved.upgrade()) {
-                return Some(reserved);
+    /// A card this program plays on, or is about to.
+    struct Kept {
+        _reserved: Option<Reserved>,
+        /// The rate it was last opened at, and since when it has that. A card
+        /// that another program had before may have had any.
+        rate: Mutex<Option<(u32, Instant)>>,
+    }
+
+    impl Kept {
+        /// One for as long as anything plays on the card, or moves from one
+        /// way to play on it to another.
+        fn card(number: &str) -> Arc<Kept> {
+            static ALL: Mutex<Vec<(String, Weak<Kept>)>> = Mutex::new(Vec::new());
+            let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+            all.retain(|(_, kept)| kept.strong_count() > 0);
+            let known = all.iter().find(|(of, _)| of == number);
+            if let Some(kept) = known.and_then(|(_, kept)| kept.upgrade()) {
+                return kept;
             }
-            let reserved = Arc::new(Reserved::ask(&format!("Audio{number}"))?);
-            kept.push((number.to_string(), Arc::downgrade(&reserved)));
-            Some(reserved)
+            let kept = Arc::new(Kept {
+                _reserved: Reserved::ask(&format!("Audio{number}")),
+                rate: Mutex::new(None),
+            });
+            all.push((number.to_string(), Arc::downgrade(&kept)));
+            kept
         }
 
+        /// For how long the card may still hear noise, now that it was
+        /// opened at `rate`.
+        fn settles(&self, rate: u32) -> Duration {
+            let mut was = self.rate.lock().unwrap_or_else(|e| e.into_inner());
+            let since = match *was {
+                Some((had, since)) if had == rate => since,
+                _ => Instant::now(),
+            };
+            *was = Some((rate, since));
+            SETTLES_WITHIN.saturating_sub(since.elapsed())
+        }
+    }
+
+    impl Reserved {
         fn ask(name: &str) -> Option<Reserved> {
             // However this program ends, its end of `cat` is closed, and the
             // card is given back.
@@ -719,6 +822,7 @@ pub(crate) mod alsa_card {
         linked: bool,
         /// Frames the card's buffer has past what is filled.
         spare: usize,
+        settles: Duration,
     }
 
     impl Card {
@@ -742,6 +846,7 @@ pub(crate) mod alsa_card {
                 hears,
                 linked,
                 spare,
+                settles: Duration::ZERO,
             })
         }
     }
@@ -778,6 +883,10 @@ pub(crate) mod alsa_card {
     }
 
     impl Lines for Card {
+        fn settles(&self) -> Duration {
+            self.settles
+        }
+
         fn room(&mut self) -> Result<usize, Fault> {
             Ok(avail(&self.plays)?.saturating_sub(self.spare))
         }
@@ -1035,6 +1144,22 @@ mod tests {
             let was = turn.clone();
             sane.pass(&mut turn);
             assert_eq!(turn, was, "{n}");
+        }
+        // As loud as can be for long on one input: an amplifier, turned up.
+        for n in 0..300 {
+            let mut turn: Vec<f32> = (0..32).flat_map(|_| [1.0, 1.0, 0.2, 0.0]).collect();
+            let was = turn.clone();
+            sane.pass(&mut turn);
+            assert_eq!(turn, was, "{n}");
+        }
+        // Stuck there on all of them.
+        for n in 0..300 {
+            let mut turn = [-1.0; 128];
+            sane.pass(&mut turn);
+            assert!(n < 2 || turn == [0.0; 128], "{n}");
+        }
+        for _ in 0..80 {
+            sane.pass(&mut [0.0; 128]);
         }
         // Noise from the middle of a turn on.
         let mut turn: Vec<f32> = (0..128)
