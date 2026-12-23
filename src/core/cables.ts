@@ -82,6 +82,14 @@ export function carries(output: KindPort, input: KindPort): boolean {
 }
 
 /**
+ * The name of the input an output goes to when nobody says which: its own. But
+ * a keyboard's `sustain` is its pedal, and where a node has a `pedal`, its
+ * `sustain` is the level of its envelope: at 0 every held note goes silent.
+ */
+const inputNameFor = (output: string, inputs: readonly KindPort[]): string =>
+    output === 'sustain' && inputs.some((input) => input.name === 'pedal') ? 'pedal' : output;
+
+/**
  * Where a bundle's outputs go on a node, as `[output, input]` pairs.
  *
  * Only free inputs (no wire in) are taken, each once. First every output
@@ -103,7 +111,8 @@ export function matchBundle(
     const pairs: Array<[string, string]> = [];
     const left: KindPort[] = [];
     for (const output of outputs) {
-        const same = inputs.find((input) => input.name === output.name && free(input.name) && carries(output, input));
+        const name = inputNameFor(output.name, inputs);
+        const same = inputs.find((input) => input.name === name && free(input.name) && carries(output, input));
         if (same && !taken.has(same.name)) {
             taken.add(same.name);
             pairs.push([output.name, same.name]);
@@ -137,8 +146,8 @@ export const speaks = (port: KindPort): boolean => SPEAKS.some((is) => is(port))
  * The cables that join one node to another when nobody says which, as
  * `[output, input]` pairs: one each for sound, notes and pictures, by the same
  * name where there is one and else the first output into the first input that
- * is free. Notes take with them what is played along with them under the same
- * name (`bend`, `sustain`). Two nodes that share only a trigger are joined by
+ * is free. Notes take with them what is played along with them (`bend`, and
+ * `sustain`, the pedal). Two nodes that share only a trigger are joined by
  * that. Empty when nothing of one goes into the other.
  */
 export function joinOf(from: Kind | undefined, to: Kind | undefined, free: (input: string) => boolean): Array<[string, string]> {
@@ -151,8 +160,11 @@ export function joinOf(from: Kind | undefined, to: Kind | undefined, free: (inpu
         return out && into ? [[out.name, into.name]] : [];
     };
     const [sound, notes, pictures] = SPEAKS.map(pair);
-    const along = notes!.length ? from.out.filter((o) => o.flow === 'value' && !speaks(o) && inputs.some((i) => i.name === o.name && carries(o, i))) : [];
-    const pairs = [...sound!, ...notes!, ...along.map((o): [string, string] => [o.name, o.name]), ...pictures!];
+    const along = notes!.length ? from.out.filter((o) => o.flow === 'value' && !speaks(o)).flatMap((o): Array<[string, string]> => {
+        const into = inputs.find((i) => i.name === inputNameFor(o.name, to.in) && carries(o, i));
+        return into ? [[o.name, into.name]] : [];
+    }) : [];
+    const pairs = [...sound!, ...notes!, ...along, ...pictures!];
     return pairs.length ? pairs : pair((port) => port.flow === 'event' && port.type === 'trigger');
 }
 

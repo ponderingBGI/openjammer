@@ -188,6 +188,18 @@ describe('two cards joined without saying which socket', () => {
         expect(joinOf(kind('picture.plasma'), kind('picture.out'), any)).toEqual([['picture', 'picture']]);
     });
 
+    it('puts the pedal of a keyboard into the pedal, never into the sustain of an envelope', () => {
+        for (const id of ['audio.voice', 'audio.sampler', 'audio.string', 'audio.soundfont']) {
+            const pairs = joinOf(kind('keys.in'), kind(id), any);
+            expect(pairs, id).toContainEqual(['sustain', 'pedal']);
+            expect(pairs.map(([, input]) => input), id).not.toContain('sustain');
+        }
+        const taken = joinOf(kind('keys.in'), kind('audio.voice'), (input) => input !== 'pedal');
+        expect(taken.map(([output]) => output)).not.toContain('sustain');
+        const keys = kind('keys.in')!;
+        expect(matchBundle(keys.out.filter((o) => o.name === 'sustain'), kind('audio.voice')!.in, any)).toEqual([['sustain', 'pedal']]);
+    });
+
     it('takes the next free input, and only what is free', () => {
         expect(joinOf(kind('audio.sine'), kind('audio.mix'), any)).toEqual([['audio', 'a']]);
         expect(joinOf(kind('audio.sine'), kind('audio.mix'), (input) => input !== 'a')).toEqual([['audio', 'b']]);
