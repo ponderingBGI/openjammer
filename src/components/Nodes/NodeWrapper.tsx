@@ -190,7 +190,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
 
     /*
      * At rest a card shows one socket for each place a cable goes: the first of
-     * the wires that go there together. With no wire on a side it shows the one
+     * the wires that go there together, and of those that go to some of it (the
+     * wheel of one of two keyboards goes with the notes of both). With no wire on a side it shows the one
      * a cable would most likely start from or go to, which is never one a dial sets.
      */
     const { tucked, goesIn } = useMemo(() => {
@@ -202,21 +203,20 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             // Sound and notes speak for the wires beside them, never a pedal or a dial for them.
             const all = node.ports.filter((port) => port.direction === side);
             const ports = [...all.filter((port) => !isValue(port.id)), ...all.filter((port) => isValue(port.id))];
-            const places = new Map<string, string>();
+            const places = new Map<string, ReadonlySet<string>>();
             for (const port of ports) {
                 const ends = new Set<string>();
                 connections.forEach((conn) => {
                     if (side === 'output' && conn.sourceNodeId === node.id && conn.sourcePortId === port.id) ends.add(conn.targetNodeId);
                     if (side === 'input' && conn.targetNodeId === node.id && conn.targetPortId === port.id) ends.add(conn.sourceNodeId);
                 });
-                const place = [...ends].sort().join(' ');
-                if (!place) continue;
-                const main = places.get(place);
-                if (main !== undefined) {
-                    first.set(port.id, main);
+                if (!ends.size) continue;
+                const main = [...places].find(([, place]) => [...ends].every((end) => place.has(end)));
+                if (main) {
+                    first.set(port.id, main[0]);
                     continue;
                 }
-                places.set(place, port.id);
+                places.set(port.id, ends);
                 shown.add(port.id);
             }
             if (places.size > 0) continue;
