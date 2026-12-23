@@ -67,30 +67,6 @@ class MIDIPresetRegistry {
 
     return null;
   }
-
-  /**
-   * Check if a device should use a specific port
-   * (Some devices like MiniLab 3 have multiple ports, we only want the main one)
-   *
-   * Logic: Only reject ports that match ignorePorts patterns.
-   * This is more lenient than requiring an exact preferredPort match,
-   * since device names can vary across OSes and drivers.
-   */
-  shouldUsePort(deviceName: string, preset: MIDIDevicePreset): boolean {
-    const normalizedName = deviceName.toLowerCase();
-
-    // Check if port should be ignored (MCU, DIN, ALV, etc.)
-    if (preset.ignorePorts) {
-      for (const ignorePattern of preset.ignorePorts) {
-        if (normalizedName.includes(ignorePattern.toLowerCase())) {
-          return false;
-        }
-      }
-    }
-
-    // If not explicitly ignored, allow the port
-    return true;
-  }
 }
 
 /**
@@ -99,6 +75,3 @@ class MIDIPresetRegistry {
 export function getPresetRegistry(): MIDIPresetRegistry {
   return MIDIPresetRegistry.getInstance();
 }
-
-// Export for testing
-export { MIDIPresetRegistry };

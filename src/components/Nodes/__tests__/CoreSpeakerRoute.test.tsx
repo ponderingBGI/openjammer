@@ -13,12 +13,7 @@ const where = vi.hoisted(() => ({ page: false }));
 
 vi.mock('../../../core/coreSwitch', async (actual) => ({
     ...(await actual<typeof import('../../../core/coreSwitch')>()),
-    isCoreMode: () => true,
     inWebCore: () => where.page,
-}));
-
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({ setSpeakerDevice: vi.fn(), setSpeakerVolume: vi.fn(), subscribeSignalLevels: () => () => {} }),
 }));
 
 const device = (name: string, current = false): CoreDevice => ({ name, isDefault: false, current, channels: 2, rate: 48000, rates: [48000] });

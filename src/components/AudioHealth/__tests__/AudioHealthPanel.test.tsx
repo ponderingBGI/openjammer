@@ -6,7 +6,6 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import { AudioHealthPanel } from '../AudioHealthPanel';
 import { useAudioStore } from '../../../store/audioStore';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 
 beforeEach(() => {
     useAudioStore.getState().setAudioContextReady(false);
@@ -35,27 +34,6 @@ describe('AudioHealthPanel', () => {
         // listener). Fire it from the dialog to reflect that.
         act(() => fireEvent.keyDown(dialog, { key: 'Escape' }));
         expect(screen.queryByRole('dialog', { name: /audio health/i })).toBeNull();
-    });
-
-    it('shows "not started" when the AudioContext is idle', () => {
-        render(<AudioHealthPanel />);
-        open();
-        expect(screen.getByText('not started')).toBeTruthy();
-    });
-
-    it('reflects a running engine + its latency', () => {
-        act(() => {
-            useAudioStore.getState().setAudioContextReady(true);
-            useAudioStore.getState().updateAudioMetrics({
-                estimatedRoundTrip: 9,
-                classification: 'excellent',
-                sampleRate: 48000,
-            });
-        });
-        render(<AudioHealthPanel />);
-        open();
-        expect(screen.getByText('running')).toBeTruthy();
-        expect(screen.getByText(/9 ms \(excellent\)/)).toBeTruthy();
     });
 
     it('"Ask AI to fix" dispatches a seeded openjammer:ask-ai event', () => {
@@ -92,7 +70,6 @@ describe('AudioHealthPanel', () => {
 
     it('offers no AI in a page, whose engine authors no nodes', () => {
         window.history.replaceState(null, '', '/?core=web');
-        _resetCoreModeForTests();
         try {
             render(<AudioHealthPanel />);
             open();
@@ -101,7 +78,6 @@ describe('AudioHealthPanel', () => {
             expect(screen.getByRole('button', { name: /open settings/i })).toBeTruthy();
         } finally {
             window.history.replaceState(null, '', '/');
-            _resetCoreModeForTests();
         }
     });
 });

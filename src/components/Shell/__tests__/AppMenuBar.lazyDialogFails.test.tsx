@@ -12,18 +12,8 @@ import { useImportReport } from '../../Dialogs/importReportStore';
 import { useCoreRelink } from '../../Dialogs/coreRelinkStore';
 import type { ImportReport } from '../../../core/importOld';
 
-const core = vi.hoisted(() => ({ on: false }));
 const chunk = vi.hoisted(() => ({ fail: 0, loads: { report: 0, relink: 0 } }));
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({ capturePluginStates: vi.fn() }),
-    isTauri: () => false,
-}));
-
-vi.mock('../../../core/coreSwitch', async (original) => ({
-    ...(await original<typeof import('../../../core/coreSwitch')>()),
-    isCoreMode: () => core.on,
-}));
 
 // A dialog chunk that fails `chunk.fail` times before it loads (a dropped network on a stage).
 vi.mock('../../Dialogs/ImportReportDialog', async (original) => {
@@ -79,7 +69,6 @@ const report: ImportReport = {
 };
 
 afterEach(() => {
-    core.on = false;
     chunk.fail = 0;
     act(() => {
         useImportReport.getState().close();
@@ -113,7 +102,6 @@ describe('a dialog chunk that does not load', () => {
     });
 
     it('closes like any dialog, and the next open of the relink sheet imports again', async () => {
-        core.on = true;
         studio();
         chunk.fail = 1;
         act(() => useCoreRelink.getState().show());

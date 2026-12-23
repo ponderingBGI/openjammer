@@ -29,14 +29,6 @@ vi.mock('../../Arrangement/timelineSignalLevels', () => ({
     },
 }));
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({
-        setSpeakerDevice: vi.fn(),
-        setSpeakerVolume: vi.fn(),
-        subscribeSignalLevels: () => () => {},
-    }),
-}));
-
 const { SpeakerNode } = await import('../SpeakerNode');
 
 const SPEAKER_SOURCE = readFileSync(

@@ -3,9 +3,8 @@
  * carries it opens anyway.
  *
  * The field was a SECOND record of a fact `LibraryItem.status` already owns:
- * `libraryStore.checkMissingItems` writes the status, `LibraryNode` renders the
- * struck-through row from it and counts the banner from it. Nothing has ever
- * written the node-data copy — and it must not, for two reasons W6-P7D worked
+ * the panel strikes the row through and counts the banner from it. Nothing has
+ * ever written the node-data copy — and it must not, for two reasons W6-P7D worked
  * out and this file pins:
  *
  *  1. `node.data` is PERSISTED project state. A `.oj` file carrying
@@ -31,13 +30,6 @@ import { useGraphStore } from '../../store/graphStore';
 
 /** Built, not written, so this file does not match its own grep. */
 const FIELD = 'missing' + 'ItemIds';
-
-/**
- * The ONE surviving use of the identifier in the app, and it is not this field:
- * `checkMissingItems` names its local return array `missingItemIds`. That is a
- * function-scoped variable holding the walk's answer, never persisted state.
- */
-const ALLOWED = ['src/store/libraryStore.ts'];
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
     for (const entry of readdirSync(dir)) {
@@ -87,12 +79,11 @@ describe('LibraryNodeData has no missing-items copy', () => {
         expect(Object.keys(data)).not.toContain(FIELD);
     });
 
-    it('names the identifier in no source file but the walk that owns the local', () => {
+    it('names the identifier in no source file', () => {
         const root = resolve(process.cwd(), 'src');
         const offenders = sourceFiles(root)
             .filter((file) => readFileSync(file, 'utf8').includes(FIELD))
-            .map((file) => file.slice(resolve(process.cwd()).length + 1).replace(/\\/g, '/'))
-            .filter((file) => !ALLOWED.includes(file));
+            .map((file) => file.slice(resolve(process.cwd()).length + 1).replace(/\\/g, '/'));
         expect(offenders).toEqual([]);
     });
 });
@@ -115,33 +106,6 @@ describe('a save written before the deletion still opens', () => {
         // saved project always opens" is what makes the migration unnecessary.
         expect((loaded.data as Record<string, unknown>)[FIELD]).toEqual(['gone-1', 'gone-2']);
         expect((loaded.data as LibraryNodeData).libraryId).toBe('lib-a');
-    });
-
-    it('localStorage rehydrate keeps it too, and the card is fully usable', async () => {
-        const stale = libraryNode({ [FIELD]: ['gone-1'], libraryId: 'lib-a', volume: 0.5 });
-        localStorage.setItem(
-            'openjammer-graph-v2',
-            JSON.stringify({
-                version: 0,
-                state: {
-                    nodes: [[stale.id, stale]],
-                    connections: [],
-                    rootNodeIds: [stale.id],
-                    selectedNodeIds: [],
-                    selectedConnectionIds: [],
-                },
-            }),
-        );
-
-        await useGraphStore.persist.rehydrate();
-
-        const loaded = useGraphStore.getState().nodes.get(stale.id);
-        expect(loaded).toBeDefined();
-        // The persist reader touches `parentId`/`childIds`/`specialNodes`/`ports`
-        // and `type` — never `data`. So the unknown key survives, unread.
-        expect((loaded!.data as Record<string, unknown>)[FIELD]).toEqual(['gone-1']);
-        expect((loaded!.data as LibraryNodeData).volume).toBe(0.5);
-        expect(loaded!.ports.some((port) => port.id === 'sample-out')).toBe(true);
     });
 
     beforeEach(() => {

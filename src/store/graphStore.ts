@@ -3,7 +3,6 @@
  */
 
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 import type {
     GraphNode,
     Connection,
@@ -17,13 +16,11 @@ import { createDefaultInternalStructure } from '../utils/nodeInternals';
 import { syncPortsWithInternalNodes, checkDynamicPortAddition, checkDynamicPortRemoval, isInstrumentNode, detectBundleInfo, expandTargetForBundleWithInfo } from '../utils/portSync';
 import { useUIFeedbackStore } from './uiFeedbackStore';
 import { useCanvasNavigationStore } from './canvasNavigationStore';
-import { useMIDIStore } from './midiStore';
 import type { InstrumentRow, InstrumentNodeData, SamplerRow, SamplerNodeData } from '../engine/types';
 import { applyGraphVerbs, diffGraph, type GraphStateSlice } from './graphVerbs';
 import { allocateKeyboardMode, claimedKeyboardModes, isKeyboardKind, keyboardModeOf, normalizeKeyboardModes } from './keyboardModes';
 import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVerb } from './historyStore';
 import { currentPortName } from '../engine/portVocabulary';
-import { isCoreMode } from '../core/coreSwitch';
 
 // ============================================================================
 // Utility Functions
@@ -54,7 +51,7 @@ export function migrateNodePorts(node: GraphNode): GraphNode {
         .filter(port => !(node.type === 'looper' && port.id === 'sample-out'))
         // A TOP-LEVEL `keyboard-visual` used to advertise one output per key. Those
         // ports connected, drew a socket and routed nothing (only `Row 1..3` / `pedal`
-        // are resolved by `resolveKeyboardNotes` and `getConnectionsForRow`), so they
+        // were ever resolved), so they
         // are gone from the registry — drop them from saved sessions too, and the
         // cables that lied get dropped with them by `connectionPortsExist`. The MIRROR
         // inside a `keyboard` container keeps its per-key ports: those are really wired
@@ -86,16 +83,6 @@ export function migrateNodePorts(node: GraphNode): GraphNode {
  * has to reach them here too or a returning player keeps the old vocabulary
  * forever (code-value #7: migrate fully, leave no legacy path).
  */
-
-function connectionPortsExist(conn: Connection, nodes: Map<string, GraphNode>): boolean {
-    const sourceNode = nodes.get(conn.sourceNodeId);
-    const targetNode = nodes.get(conn.targetNodeId);
-
-    return Boolean(
-        sourceNode?.ports.some(port => port.id === conn.sourcePortId) &&
-        targetNode?.ports.some(port => port.id === conn.targetPortId)
-    );
-}
 
 /**
  * Return the one authoritative geometry for a node. Resizable/measured nodes
@@ -182,13 +169,6 @@ interface GraphStore {
      * execution/serialization stay on the existing path.
      */
     setNodePluginId: (nodeId: string, pluginId: string | undefined) => void;
-
-    // Instrument Row Actions
-    updateInstrumentRow: (nodeId: string, rowId: string, updates: Partial<InstrumentRow>) => void;
-    updateKeyGain: (nodeId: string, rowId: string, keyIndex: number, gain: number) => void;
-
-    // Sampler Row Actions
-    updateSamplerRow: (nodeId: string, rowId: string, updates: Partial<SamplerRow>) => void;
 
     // Connection Actions
     addConnection: (
@@ -292,7 +272,6 @@ function rebuildConnectionIndex(connections: Map<string, Connection>): Map<strin
 // process-wide singleton store.
 // ---------------------------------------------------------------------------
 export const useGraphStore = create<GraphStore>()(
-    persist(
         (rawSet, get) => {
             const set: typeof rawSet = (partial, replace) => {
                 const current = get();
@@ -510,19 +489,6 @@ export const useGraphStore = create<GraphStore>()(
                         }
                     });
 
-                    // Clean up MIDI device signatures for deleted MIDI nodes
-                    // This allows the toast to show again when the device reconnects
-                    nodesToDelete.forEach(id => {
-                        const n = newNodes.get(id);
-                        if (n && (n.type === 'midi' || n.type === 'minilab-3')) {
-                            const deviceId = (n.data as { deviceId?: string })?.deviceId;
-                            if (deviceId) {
-                                // Release the device signature so toast can show again
-                                useMIDIStore.getState().releaseDeviceSignature(deviceId);
-                            }
-                        }
-                    });
-
                     // Remove all nodes
                     nodesToDelete.forEach(id => {
                         newNodes.delete(id);
@@ -667,96 +633,6 @@ export const useGraphStore = create<GraphStore>()(
                     // type/category are intentionally unchanged — the open identity
                     // is additive (M5); execution stays on the closed-type path.
                     newNodes.set(nodeId, { ...node, pluginId });
-                    return { nodes: newNodes, version: state.version + 1 };
-                });
-            },
-
-            // Instrument Row Actions
-            updateInstrumentRow: (nodeId, rowId, updates) => {
-                set((state) => {
-                    const node = state.nodes.get(nodeId);
-                    if (!node) return state;
-
-                    const instrumentData = node.data as InstrumentNodeData;
-                    const rows = instrumentData.rows || [];
-                    const rowIndex = rows.findIndex(r => r.rowId === rowId);
-                    if (rowIndex === -1) return state;
-
-                    const updatedRow = { ...rows[rowIndex], ...updates };
-
-                    // If spread changed, recalculate keyGains
-                    if (updates.spread !== undefined && updates.spread !== rows[rowIndex].spread) {
-                        const newSpread = updates.spread;
-                        updatedRow.keyGains = Array.from(
-                            { length: updatedRow.portCount },
-                            (_, i) => i * newSpread
-                        );
-                    }
-
-                    const newRows = [...rows];
-                    newRows[rowIndex] = updatedRow;
-
-                    const newNodes = new Map(state.nodes);
-                    newNodes.set(nodeId, {
-                        ...node,
-                        data: { ...node.data, rows: newRows }
-                    });
-                    return { nodes: newNodes, version: state.version + 1 };
-                });
-            },
-
-            updateKeyGain: (nodeId, rowId, keyIndex, gain) => {
-                set((state) => {
-                    const node = state.nodes.get(nodeId);
-                    if (!node) return state;
-
-                    const instrumentData = node.data as InstrumentNodeData;
-                    const rows = instrumentData.rows || [];
-                    const rowIndex = rows.findIndex(r => r.rowId === rowId);
-                    if (rowIndex === -1) return state;
-
-                    const row = rows[rowIndex];
-                    if (keyIndex < 0 || keyIndex >= row.keyGains.length) return state;
-
-                    const newKeyGains = [...row.keyGains];
-                    newKeyGains[keyIndex] = gain;
-
-                    const newRows = [...rows];
-                    newRows[rowIndex] = { ...row, keyGains: newKeyGains };
-
-                    const newNodes = new Map(state.nodes);
-                    newNodes.set(nodeId, {
-                        ...node,
-                        data: { ...node.data, rows: newRows }
-                    });
-                    return { nodes: newNodes, version: state.version + 1 };
-                });
-            },
-
-            // Sampler Row Actions
-            updateSamplerRow: (nodeId, rowId, updates) => {
-                set((state) => {
-                    const node = state.nodes.get(nodeId);
-                    if (!node || node.type !== 'sampler') return state;
-
-                    const samplerData = node.data as SamplerNodeData;
-                    const rows = samplerData.rows || [];
-                    const rowIndex = rows.findIndex(r => r.rowId === rowId);
-                    if (rowIndex === -1) return state;
-
-                    const updatedRow = { ...rows[rowIndex], ...updates };
-
-                    // If spread changed, keyGains stay at 1 for sampler (gain is per-row, not per-key based on spread)
-                    // Unlike instrument where spread affects keyGains, sampler spread controls pitch interval
-
-                    const newRows = [...rows];
-                    newRows[rowIndex] = updatedRow;
-
-                    const newNodes = new Map(state.nodes);
-                    newNodes.set(nodeId, {
-                        ...node,
-                        data: { ...node.data, rows: newRows }
-                    });
                     return { nodes: newNodes, version: state.version + 1 };
                 });
             },
@@ -1956,160 +1832,7 @@ export const useGraphStore = create<GraphStore>()(
                     nodeIdsAtLevel.has(conn.sourceNodeId) && nodeIdsAtLevel.has(conn.targetNodeId)
                 );
             }
-        }); },
-        {
-            name: 'openjammer-graph-v2',  // New version to avoid loading old incompatible data
-            // Custom serialization for Map and Set (flat normalized structure)
-            storage: {
-                getItem: (name) => {
-                    // On the core the patch file is the document: the saved
-                    // graph of the old engine is neither shown nor touched.
-                    if (isCoreMode()) return null;
-                    try {
-                        const str = localStorage.getItem(name);
-                        if (!str) return null;
-
-                        const parsed = JSON.parse(str);
-
-                        // Validate data structure exists
-                        if (!parsed?.state) {
-                            console.warn('Invalid graph store data structure, resetting');
-                            return null;
-                        }
-
-                        // Deserialize flat node structure
-                        const nodesArray = Array.isArray(parsed.state.nodes) ? parsed.state.nodes : [];
-                        const nodes = new Map<string, GraphNode>(
-                            nodesArray.map(([id, node]: [string, GraphNode]) => {
-                                // Ensure new flat structure fields exist
-                                if (node.parentId === undefined) node.parentId = null;
-                                if (!Array.isArray(node.childIds)) node.childIds = [];
-                                if (!Array.isArray(node.specialNodes)) node.specialNodes = [];
-
-                                // Type first, then ports; persisted ports (and so
-                                // the cables) survive — see engine/nodeTypeMigrations.
-                                return [
-                                    id,
-                                    migrateNodePorts(migrateLegacyInstrumentNode(node)),
-                                ] as [string, GraphNode];
-                            })
-                        );
-
-                        // MIGRATION: Rename 'technical' connection types to 'control'
-                        // and drop connections attached to ports removed by migrations.
-                        const connectionsArray = Array.isArray(parsed.state.connections) ? parsed.state.connections : [];
-                        const migratedConnections = connectionsArray
-                            .map(([id, conn]: [string, Connection]) => {
-                                if ((conn.type as string) === 'technical') {
-                                    conn.type = 'control';
-                                }
-                                return [id, conn] as [string, Connection];
-                            })
-                            .filter((entry: [string, Connection]) => connectionPortsExist(entry[1], nodes));
-
-                        // Deserialize rootNodeIds (or compute from nodes if missing)
-                        let rootNodeIds = parsed.state.rootNodeIds;
-                        if (!Array.isArray(rootNodeIds)) {
-                            // Compute from nodes
-                            rootNodeIds = Array.from(nodes.values())
-                                .filter((n: GraphNode) => n.parentId === null)
-                                .map((n: GraphNode) => n.id);
-                        }
-
-                        // MIGRATION: settle keyboard mode numbers in FILE order — a
-                        // session saved before the numbers were persisted, or one that
-                        // collided, comes back with one number per keyboard and the
-                        // oldest keyboard keeping what the player learned. A healthy
-                        // session changes nothing, so a reload is byte-identical.
-                        const modeFixes = normalizeKeyboardModes(Array.from(nodes.values()));
-                        for (const [nodeId, mode] of modeFixes) {
-                            const node = nodes.get(nodeId);
-                            if (node) nodes.set(nodeId, { ...node, data: { ...node.data, assignedKey: mode } });
-                        }
-
-                        const connections = new Map<string, Connection>(migratedConnections);
-                        const selectedNodeIds = new Set(
-                            Array.isArray(parsed.state.selectedNodeIds)
-                                ? parsed.state.selectedNodeIds.filter((id: string) => nodes.has(id))
-                                : []
-                        );
-                        const selectedConnectionIds = new Set(
-                            Array.isArray(parsed.state.selectedConnectionIds)
-                                ? parsed.state.selectedConnectionIds.filter((id: string) => connections.has(id))
-                                : []
-                        );
-                        // The CLIPBOARD is persisted too — this store has no
-                        // `partialize`, so `setItem` writes the whole state and
-                        // `pasteClipboard` clones a copied node's `type` and `ports`
-                        // verbatim. Without this, Ctrl+C then reload then Ctrl+V
-                        // pastes a legacy type (an inert Unknown stub) or dead ports.
-                        // Same two migrations, same order, as the `nodes` path above.
-                        const rawClipboard = parsed.state.clipboard as
-                            | { nodes?: unknown; connections?: unknown }
-                            | null
-                            | undefined;
-                        const clipboard = rawClipboard && Array.isArray(rawClipboard.nodes)
-                            ? {
-                                ...rawClipboard,
-                                nodes: (rawClipboard.nodes as [string, GraphNode][]).map(
-                                    ([nodeId, node]) =>
-                                        [
-                                            nodeId,
-                                            migrateNodePorts(migrateLegacyInstrumentNode(node)),
-                                        ] as [string, GraphNode],
-                                ),
-                            }
-                            : rawClipboard ?? null;
-
-                        return {
-                            state: {
-                                ...parsed.state,
-                                nodes,
-                                connections,
-                                connectionsByNode: rebuildConnectionIndex(connections),
-                                rootNodeIds,
-                                selectedNodeIds,
-                                selectedConnectionIds,
-                                clipboard
-                            }
-                        };
-                    } catch (error) {
-                        console.error('Failed to load graph store from localStorage:', error);
-                        return null; // Graceful reset on any error
-                    }
-                },
-                setItem: (name, value) => {
-                    if (isCoreMode()) return;
-                    // Serialize flat node structure (no nested Maps)
-                    const nodesArray = Array.from(value.state.nodes.entries() as Iterable<[string, GraphNode]>);
-
-                    try {
-                        const serialized = {
-                            state: {
-                                ...value.state,
-                                nodes: nodesArray,
-                                connections: Array.from(value.state.connections.entries()),
-                                rootNodeIds: value.state.rootNodeIds,
-                                selectedNodeIds: Array.from(value.state.selectedNodeIds),
-                                selectedConnectionIds: Array.from(value.state.selectedConnectionIds)
-                            }
-                        };
-                        localStorage.setItem(name, JSON.stringify(serialized));
-                    } catch (error) {
-                        console.error('Failed to save graph store to localStorage:', error);
-                    }
-                },
-                removeItem: (name) => {
-                    if (isCoreMode()) return;
-                    try {
-                        localStorage.removeItem(name);
-                    } catch (error) {
-                        console.error('Failed to remove graph store from localStorage:', error);
-                    }
-                }
-            }
-        }
-    )
+        }); }
 );
 
 registerHistoryDriver((verbs) => {

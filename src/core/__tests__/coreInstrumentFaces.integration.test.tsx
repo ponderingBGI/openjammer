@@ -27,7 +27,6 @@ import { attachCoreLive, useCoreLive } from '../coreLiveStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { writeWav } from '../coreSamples';
 import { CoreSession } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { CoreValueHub } from '../coreValues';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
@@ -95,7 +94,6 @@ describe.skipIf(SKIP)('the instrument cards on a served patch', () => {
     const node = (id: string) => useGraphStore.getState().nodes.get(id)!;
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-faces-'));
         patchFile = join(dir, 'faces.oj');
         writeFileSync(patchFile, PATCH);
@@ -128,7 +126,6 @@ describe.skipIf(SKIP)('the instrument cards on a served patch', () => {
         page?.close();
         binding?.detach();
         engine?.kill();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

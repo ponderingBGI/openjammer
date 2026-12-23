@@ -44,33 +44,12 @@
     grid-column: 1 / -1;
 }
 
-/* A decision the tier has already made for you: the value, stated. */
-.export-dialog__fixed {
-    display: inline-flex;
-    align-items: center;
-}
-
 .export-dialog__tail {
     display: flex;
     align-items: center;
     gap: var(--space-sm);
     flex-wrap: wrap;
     min-width: 0;
-}
-
-.export-dialog__destination {
-    display: flex;
-    align-items: flex-end;
-    gap: var(--space-sm);
-    /* The row carries the Field's own bottom margin, so the button lines up with the input. */
-    margin-bottom: var(--space-sm);
-}
-
-/* The Field (label over input) takes the width; Choose… sits on the input's row. */
-.export-dialog__destination > .oj-field {
-    min-width: 0;
-    flex: 1;
-    margin-bottom: 0;
 }
 
 /* ── Preflight ────────────────────────────────────────────────── */

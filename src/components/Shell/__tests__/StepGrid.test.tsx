@@ -1,19 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({
-        setArrangementLoop: vi.fn(),
-        setArrangementPunch: vi.fn(),
-        setArrangementClick: vi.fn(),
-        setArrangementCountIn: vi.fn(),
-        subscribeSignalLevels: () => () => {},
-        getTimelineBackend: () => 'wasm',
-    }),
-    isTauri: () => false,
-}));
 
 const { useArrangementStore } = await import('../../../store/arrangementStore');
 const { StepGrid } = await import('../StepGrid');

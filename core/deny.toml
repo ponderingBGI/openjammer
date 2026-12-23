@@ -1,7 +1,7 @@
 # cargo-deny policy for the core workspace (core/Cargo.lock).
 #
 # The core is its own Cargo workspace, so it gets its own policy instead of the
-# root deny.toml, which describes the old app's tree and goes away with it.
+# root deny.toml, which is the desktop shell's.
 # supply-chain.yml runs bans, licenses and sources on every pull request that
 # changes core/ Cargo metadata, and advisories (cargo-audit) nightly.
 

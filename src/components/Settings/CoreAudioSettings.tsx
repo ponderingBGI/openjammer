@@ -39,7 +39,7 @@ import {
 import type { StatusPillStatus } from '@openjammer/oj-ui';
 import { useAudioStore, type LatencyClassification } from '../../store/audioStore';
 import { inWebCore } from '../../core/coreSwitch';
-import { classifyLatency } from '../../audio/executor/latency';
+import { classifyLatency } from '../../core/latency';
 import { detectLowLatencyDevice } from '../../utils/audioDeviceDetection';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';

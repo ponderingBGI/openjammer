@@ -1,9 +1,8 @@
 /**
- * AutoParamPanel (M6) — the FREE control surface for AI/Faust-authored nodes.
+ * AutoParamPanel: the controls of a node with no component of its own.
  *
  * Proves the panel renders one slider per manifest `ParamDecl` (id/name/min/max/
- * default) and writes a change back through `updateNodeData` — so an AI-authored
- * code node gets editable controls with no bespoke component.
+ * default) and writes a change back through `updateNodeData`.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';

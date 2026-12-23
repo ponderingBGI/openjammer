@@ -3,7 +3,7 @@
 // covered live by `oj doctor --check native-readiness`.
 
 import { test, expect } from 'bun:test';
-import { nativePrereqs, glyph, DEBIAN_TAURI_LIBS, WASM_NIGHTLY } from '../lib/prereqs';
+import { nativePrereqs, glyph, DEBIAN_TAURI_LIBS } from '../lib/prereqs';
 import type { Prereq } from '../lib/prereqs';
 
 const byId = (list: Prereq[], id: string): Prereq => {
@@ -17,9 +17,7 @@ test('every OS matrix includes rust + the tier-2 extras', () => {
     const ids = nativePrereqs(os).map((p) => p.id);
     expect(ids).toContain('rust');
     expect(ids).toContain('wasm-target');
-    expect(ids).toContain('wasm-nightly');
     expect(ids).toContain('just');
-    expect(ids).toContain('bacon');
   }
 });
 
@@ -72,16 +70,10 @@ test('Linux libs install maps to the right command per package manager', () => {
   expect(libs.install(null)).toBeNull();
 });
 
-test('wasm-nightly install pins the documented nightly date', () => {
-  const nightly = byId(nativePrereqs('linux'), 'wasm-nightly').install(null);
-  expect(nightly?.argv).toContain(`nightly-${WASM_NIGHTLY}`);
-  expect(nightly?.argv).toContain('rust-src');
-});
-
 test('DEBIAN_TAURI_LIBS is the complete native-build apt set (build tools + Tauri/cpal/X11 libs)', () => {
-  // Build tools the optional JUCE/ojhost C++ path + the link step need (cmake was
+  // Build tools the core's optional JUCE plugin host + the link step need (cmake was
   // the drift that a dead test hid — a dev without it builds fine until opting
-  // into ojhost's CMake step).
+  // into its CMake step).
   for (const tool of ['build-essential', 'cmake', 'pkg-config']) {
     expect(DEBIAN_TAURI_LIBS).toContain(tool);
   }

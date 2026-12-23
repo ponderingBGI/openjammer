@@ -16,10 +16,6 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGraphStore } from '../../../store/graphStore';
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({ capturePluginStates: vi.fn() }),
-    isTauri: () => false,
-}));
 
 const { AppMenuBar } = await import('../AppMenuBar');
 

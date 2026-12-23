@@ -24,40 +24,19 @@ import { announce } from '../../a11y/announce';
 // `_sockets.css`) because every family may override its single-class rules.
 import './SchematicBase.css';
 import './SpeakerNode.css';
-import './KeyboardNode.css';
-import './InstrumentNode.css';
-import './LooperNode.css';
 import './MicrophoneNode.css';
-import './CanvasIONode.css';
 import './PortPanelNode.css';
-import './KeyboardVisualNode.css';
 import './ContainerNode.css';
 import './MathNode.css';
 import './LibraryNode.css';
 import './SamplerNode.css';
-import { InstrumentNode } from './InstrumentNode';
-import { MicrophoneNode } from './MicrophoneNode';
-import { KeyboardNode } from './KeyboardNode';
-import { KeyboardVisualNode } from './KeyboardVisualNode';
-import { InstrumentVisualNode } from './InstrumentVisualNode';
-import { LooperNode } from './LooperNode';
 import { EffectNode } from './EffectNode';
 import { MultiplierNode } from './MultiplierNode';
 import { SpeakerNode } from './SpeakerNode';
-import { RecorderNode } from './RecorderNode';
-import { CanvasIONode } from './CanvasIONode';
 import { OutputPanelNode } from './OutputPanelNode';
 import { InputPanelNode } from './InputPanelNode';
 import { ContainerNode } from './ContainerNode';
 import { MathNode } from './MathNode';
-import { LibraryNode } from './LibraryNode';
-import { MIDINode } from './MIDINode';
-import { MIDIVisualNode } from './MIDIVisualNode';
-import { MiniLab3Node } from './MiniLab3Node';
-import { MiniLab3VisualNode } from './MiniLab3VisualNode';
-import { SamplerNode } from './SamplerNode';
-import { SamplerVisualNode } from './SamplerVisualNode';
-import { SongNode } from './SongNode';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
@@ -85,28 +64,12 @@ interface NodeWrapperProps {
 
 // Schematic nodes render their own container - no wrapper needed
 const SCHEMATIC_TYPES = [
-    'keyboard',
-    'keyboard-visual',
-    'instrument-visual',
-    'midi',
-    'midi-visual',
-    'minilab-3',
-    'minilab3-visual',
-    'instrument', 'strings', 'keys', 'winds',
     'speaker',
-    'looper',
-    'microphone',
-    'canvas-input',
-    'canvas-output',
     'output-panel',
     'input-panel',
     'container',
     'add',
     'subtract',
-    'library',
-    'sampler',
-    'sampler-visual',
-    'song'
 ];
 
 export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps) {
@@ -359,38 +322,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             <div data-canvas-node-root={node.id} style={{ display: 'contents' }}>{child}</div>
         );
         switch (node.type) {
-            case 'keyboard':
-                return nodeRoot(<KeyboardNode {...schematicProps} />);
-            case 'keyboard-visual':
-                return nodeRoot(<KeyboardVisualNode {...schematicProps} />);
-            case 'instrument-visual':
-                return nodeRoot(<InstrumentVisualNode {...schematicProps} />);
-            case 'midi':
-                return nodeRoot(<MIDINode {...schematicProps} />);
-            case 'midi-visual':
-                return nodeRoot(<MIDIVisualNode {...schematicProps} />);
-            case 'minilab-3':
-                return nodeRoot(<MiniLab3Node {...schematicProps} />);
-            case 'minilab3-visual':
-                return nodeRoot(<MiniLab3VisualNode {...schematicProps} />);
-            // `instrument` is the GENERIC voice every preset rig installs, and it
-            // has always been in InstrumentNode's own category table — it was
-            // simply never dispatched here, so a rig's instrument rendered as an
-            // anonymous fallback card with no voice picker.
-            case 'instrument':
-            case 'strings':
-            case 'keys':
-            case 'winds':
-                return nodeRoot(<InstrumentNode {...schematicProps} />);
             case 'speaker':
                 return nodeRoot(<SpeakerNode {...schematicProps} />);
-            case 'looper':
-                return nodeRoot(<LooperNode {...schematicProps} />);
-            case 'microphone':
-                return nodeRoot(<MicrophoneNode {...schematicProps} />);
-            case 'canvas-input':
-            case 'canvas-output':
-                return nodeRoot(<CanvasIONode {...schematicProps} />);
             case 'output-panel':
                 return nodeRoot(<OutputPanelNode {...schematicProps} />);
             case 'input-panel':
@@ -400,14 +333,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             case 'add':
             case 'subtract':
                 return nodeRoot(<MathNode {...schematicProps} />);
-            case 'library':
-                return nodeRoot(<LibraryNode {...schematicProps} />);
-            case 'sampler':
-                return nodeRoot(<SamplerNode {...schematicProps} />);
-            case 'sampler-visual':
-                return nodeRoot(<SamplerVisualNode {...schematicProps} />);
-            case 'song':
-                return nodeRoot(<SongNode {...schematicProps} />);
         }
     }
 
@@ -580,13 +505,11 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 return <EffectNode node={node} />;
             case 'multiplier':
                 return <MultiplierNode node={node} />;
-            case 'recorder':
-                return <RecorderNode node={node} />;
             default: {
                 // Additive manifest fallback: any node type WITHOUT a bespoke
                 // React component (ui:'auto') gets the FREE AutoParamPanel UI
-                // derived from its manifest — this is how AI/Faust-authored
-                // nodes render with zero hand-written components.
+                // derived from its manifest — this is how a
+                // node renders with no hand-written component.
                 const manifest = manifestFor(node.type);
                 if (manifest.ui === 'auto') {
                     // A core node on a manifest face: a param a wire drives has no dial.

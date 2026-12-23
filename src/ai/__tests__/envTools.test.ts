@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { applyToolCall, applyGetSignal, type AgentEnvPort, type DspNodeRegistrar } from '../tools';
+import { applyToolCall, applyGetSignal, type AgentEnvPort } from '../tools';
 import type { GraphStoreApi } from '../graphAdapter';
 import { createEnvPort } from '../envAdapter';
 import { useAudioStore } from '../../store/audioStore';
@@ -26,7 +26,6 @@ const STUB_STORE = {
     listNodes: () => [],
     listConnections: () => [],
 } as unknown as GraphStoreApi;
-const STUB_REGISTRAR: DspNodeRegistrar = { registerDspNode: () => () => {} };
 
 // ---------------------------------------------------------------------------
 // A controllable fake env port.
@@ -112,7 +111,6 @@ describe('diagnostics/settings tools — pure dispatch (fake env)', () => {
         const res = applyToolCall(
             { name: 'get_logs', args: { levels: ['Warn', 'Error'], limit: 10 } },
             STUB_STORE,
-            STUB_REGISTRAR,
             undefined,
             env,
         );
@@ -128,7 +126,6 @@ describe('diagnostics/settings tools — pure dispatch (fake env)', () => {
         const res = applyToolCall(
             { name: 'get_diagnostics', args: {} },
             STUB_STORE,
-            STUB_REGISTRAR,
             undefined,
             env,
         );
@@ -143,7 +140,6 @@ describe('diagnostics/settings tools — pure dispatch (fake env)', () => {
         const res = applyToolCall(
             { name: 'get_diagnostics', args: { nodeId: 'node-7' } },
             STUB_STORE,
-            STUB_REGISTRAR,
             undefined,
             env,
         );
@@ -158,7 +154,6 @@ describe('diagnostics/settings tools — pure dispatch (fake env)', () => {
         const res = applyToolCall(
             { name: 'get_settings', args: {} },
             STUB_STORE,
-            STUB_REGISTRAR,
             undefined,
             env,
         );
@@ -214,7 +209,6 @@ describe('diagnostics/settings tools — pure dispatch (fake env)', () => {
         const res = applyToolCall(
             { name: 'update_settings', args: { patch: { lowLatencyMode: true } } },
             STUB_STORE,
-            STUB_REGISTRAR,
             undefined,
             env,
         );
@@ -234,7 +228,6 @@ describe('diagnostics/settings tools — pure dispatch (fake env)', () => {
         const res = applyToolCall(
             { name: 'update_settings', args: { patch: {} } },
             STUB_STORE,
-            STUB_REGISTRAR,
             undefined,
             env,
         );
@@ -247,7 +240,6 @@ describe('diagnostics/settings tools — pure dispatch (fake env)', () => {
         const res = applyToolCall(
             { name: 'batch_apply', args: { calls: [{ name: 'get_settings', args: {} }] } },
             STUB_STORE,
-            STUB_REGISTRAR,
             undefined,
             env,
         );
@@ -256,14 +248,13 @@ describe('diagnostics/settings tools — pure dispatch (fake env)', () => {
     });
 
     it('degrades gracefully when no env port is wired', () => {
-        const logs = applyToolCall({ name: 'get_logs', args: {} }, STUB_STORE, STUB_REGISTRAR);
+        const logs = applyToolCall({ name: 'get_logs', args: {} }, STUB_STORE);
         expect(logs.ok).toBe(true);
         expect(logs.data).toMatchObject({ total: 0, returned: 0 });
 
         const upd = applyToolCall(
             { name: 'update_settings', args: { patch: { sampleRate: 96000 } } },
             STUB_STORE,
-            STUB_REGISTRAR,
         );
         expect(upd.ok).toBe(false);
         expect(upd.summary).toContain('not available');

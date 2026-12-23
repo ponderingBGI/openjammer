@@ -20,7 +20,6 @@ import { useHistoryStore } from '../../store/historyStore';
 import type { Arrangement } from '../../song/types';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 import { OJ, skipWithoutOj } from './ojBinary';
@@ -116,7 +115,6 @@ describe.skipIf(SKIP)('the arrangement on a served patch', () => {
     };
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         useArrangementStore.getState().setArrangement(null);
         dir = mkdtempSync(join(tmpdir(), 'oj-song-'));
         patchFile = join(dir, 'song.oj');
@@ -127,7 +125,6 @@ describe.skipIf(SKIP)('the arrangement on a served patch', () => {
 
     afterAll(async () => {
         await close();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

@@ -9,7 +9,6 @@ import { WaveformCanvas } from '@openjammer/oj-ui';
 import { useClipGesture } from './useClipGesture';
 import type { Timebase } from '../../song/time';
 import { ClipShapeView } from './ClipShapeView';
-import { isCoreMode } from '../../core/coreSwitch';
 
 export function ClipView({
     clip,
@@ -73,8 +72,8 @@ export function ClipView({
     const noteCount = source.kind === 'midi' ? source.notes.length : 0;
     const { startBar, endBar } = clipBarSpan(timebase, clip.startTick, clip.lengthTick);
     const named = geometry.width >= 36 && laneHeight >= 30;
-    // On the core a clip of sound is played at its gain, through its fades: they are drawn and edited over it.
-    const shaped = source.kind === 'audio' && isCoreMode();
+    // A clip of sound is played at its gain, through its fades: they are drawn and edited over it.
+    const shaped = source.kind === 'audio';
     return (
         <>
         <button

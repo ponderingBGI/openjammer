@@ -19,28 +19,10 @@ import { registerTimelineLevelWriter } from './timelineSignalLevels';
 import { usePluginFaultCards } from '../../store/pluginFaultStore';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { trackTint, trackTintHex, UNSET_SWATCH_HEX } from './trackTint';
-import { trackIsBound } from '../../song/bindTrack';
-import { inWebCore, isCoreMode } from '../../core/coreSwitch';
+import { trackIsBound } from '../../song/trackBinding';
+import { inWebCore } from '../../core/coreSwitch';
 import { CORE_SONG_LACKS, songId } from '../../core/coreSongNotes';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
-import { getNodeDefinition } from '../../engine/registry';
-import type { NodeType } from '../../engine/types';
-
-/**
- * The word a node's card carries, or the ref when the registry has never heard
- * of that type.
- *
- * This used to be a non-null assertion inside a `try/catch` whose `TypeError`
- * WAS the control flow for "there is no voice node" — correct, invisible, and
- * one refactor of `getNodeDefinition` away from silently meaning something else.
- */
-function nodeDisplayName(type: string, fallback: string): string {
-    try {
-        return getNodeDefinition(type as NodeType).name;
-    } catch {
-        return fallback;
-    }
-}
 
 export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, index = 0, shell = false }: {
     track: ArrangementTrack;
@@ -98,7 +80,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const voiceName = typeof instrument === 'string'
         ? instrument
         : voiceNode
-            ? (isCoreMode() ? `${voiceNode.ref} (${voiceNode.type})` : nodeDisplayName(voiceNode.type, track.ref))
+            ? `${voiceNode.ref} (${voiceNode.type})`
             : track.ref;
     /*
      * A track whose `ref` names nothing in the song's graph will be SILENT, and
@@ -109,9 +91,8 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
      * that already knows how to fix it.
      */
     const bound = trackIsBound(arrangement, track);
-    // On the core a track is played by the patch's `timeline.track` node of its
+    // A track is played by the patch's `timeline.track` node of its
     // id, and what that node is wired to is its instrument: chosen on the canvas.
-    const core = isCoreMode();
     const showTrackNode = () => {
         useGraphStore.getState().selectNode(songId(trackId));
         useUiViewStore.getState().setSurface('canvas');
@@ -196,11 +177,11 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     });
     /*
      * A sound dropped on the lane (a row of the library, or files from the
-     * computer) goes into the song on the core as a clip where it lands, on
+     * computer) goes into the song as a clip where it lands, on
      * the grid; several files one after the other. Each is one step of undo.
      */
     const [soundOver, setSoundOver] = useState(false);
-    const takesSound = (event: DragEvent) => core && !shell && songTakesSounds() && (event.dataTransfer.types.includes(BLOB_DRAG_TYPE) || event.dataTransfer.types.includes('Files'));
+    const takesSound = (event: DragEvent) => !shell && songTakesSounds() && (event.dataTransfer.types.includes(BLOB_DRAG_TYPE) || event.dataTransfer.types.includes('Files'));
     const dropSound = (event: DragEvent<HTMLDivElement>) => {
         if (!takesSound(event)) return;
         event.preventDefault();
@@ -274,12 +255,11 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                         // Unbound: the name is not a name, it is the missing
                         // choice — so it opens the picker rather than jumping to
                         // a canvas node that does not exist.
-                        if (!bound && core) return showTrackNode();
-                        if (!bound) return window.dispatchEvent(new CustomEvent('openjammer:open-browser', { detail: { context: 'pick', trackId } }));
+                        if (!bound) return showTrackNode();
                         useGraphStore.getState().selectNode(track.ref);
                         useUiViewStore.getState().setSurface('canvas');
                     }}>{bound ? voiceName : 'No instrument yet'}</button>
-                    {core ? <Hint hint={CORE_SONG_LACKS.instrument}><button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref} on the canvas`} onClick={(event) => { event.stopPropagation(); showTrackNode(); }}>⌄</button></Hint> : <button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref}`} onClick={(event) => { event.stopPropagation(); window.dispatchEvent(new CustomEvent('openjammer:open-browser', { detail: { context: 'pick', trackId } })); }}>⌄</button>}
+                    <Hint hint={CORE_SONG_LACKS.instrument}><button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref} on the canvas`} onClick={(event) => { event.stopPropagation(); showTrackNode(); }}>⌄</button></Hint>
                     </span></Hint>
                 </div>}
                 {expandedClipId && <div className="arrangement-track__lane-menu">

@@ -6,11 +6,6 @@ export default defineConfig({
     plugins: [react()],
     resolve: {
         alias: {
-            // Keep the protocol-package specifier resolvable under vitest too
-            // (this config does not extend vite.config). Mirrors the vite alias.
-            '@openjammer/oj-protocol': fileURLToPath(
-                new URL('./packages/oj-protocol-ts/src/index.ts', import.meta.url),
-            ),
             '@openjammer/oj-tokens': fileURLToPath(
                 new URL('./packages/oj-tokens/src/index.ts', import.meta.url),
             ),

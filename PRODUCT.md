@@ -21,10 +21,10 @@ hit a ceiling.
 
 ## Product Purpose
 
-OpenJammer is a node-driven instrument for live music: a minimal, real-time-safe Rust
-core (`ojcore`) that compiles to a native desktop app (lowest latency, plugin hosting)
-and a zero-install browser PWA, driven by one React control plane with a Ctrl+K command
-bar and a Pi AI agent.
+OpenJammer is a node-driven instrument for live music: a small Rust engine (`core/`)
+that runs beside the desktop app (lowest latency, plugin hosting) and inside a browser page
+(nothing to install), with one React interface, a Ctrl+K command bar and, on the desktop, a
+Pi AI agent.
 
 It exists because an instrument is judged by how it *feels*, and most software is not
 built to protect feel. Success looks like a performer who, mid-set, forgets they are
@@ -101,7 +101,7 @@ like:
 
 The two beliefs the whole project rests on — *perception is the medium* and *a minimal
 core made infinite by everyone* — are stated in full in the working covenant
-([agents.md](agents.md)). Here is how they, and the
+([AGENTS.md](AGENTS.md)). Here is how they, and the
 craft underneath them, become design decisions:
 
 1. **Perception is the medium.** Felt latency and a glitch-free signal are the bar, not a
@@ -115,8 +115,7 @@ craft underneath them, become design decisions:
    and every user extend it — nodes, effects, AI-authored DSP, themes — until it is *their*
    instrument. When in doubt, it is a plugin. The node system and plugin boundary are also
    how the project **evolves in public**: anyone can ship a node and let real use, not
-   opinion, decide whether it belongs. Even accessibility is extensible (build the theme
-   you need with the Pi agent).
+   opinion, decide whether it belongs. Even accessibility is extensible (themes are plain tokens).
 4. **Care is the work.** The quality of what ships is the quality of attention, made
    audible. A one-sample click, 5ms of needless jitter, a node that resizes under the
    cursor mid-set — each says nobody was paying attention. Detail is a promise to a pair of

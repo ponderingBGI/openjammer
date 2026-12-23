@@ -2,8 +2,7 @@
 //!
 //! Scans for plugins, loads them and runs them: CLAP through `clack`, and
 //! VST3 (and AU on macOS) through the bundled JUCE host. It knows no engine.
-//! `oj-plughost` runs it in a process of its own for the core's engine, and
-//! the old app's `crates/ojhost` wraps a [`HostedPlugin`] as one of its nodes.
+//! `oj-plughost` runs it in a process of its own for the engine.
 //!
 //! Native only: this crate is never compiled to `wasm32`. All of Openjammer's
 //! C++ is inside it (the JUCE backend).

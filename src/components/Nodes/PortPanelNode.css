@@ -9,7 +9,7 @@
  * The old 2px ink header is gone with the rest of the sketchbook: both panels
  * are the ordinary NodeShell card now.
  *
- * Written in W5-P6 (replaces the panel half of CanvasIONode.css). */
+ * Written in W5-P6. */
 
 /* Narrower than the shared 190px minimum: a panel is a list of names, not an
    instrument. `min-width` comes with it because `.oj-node` sets the floor. */

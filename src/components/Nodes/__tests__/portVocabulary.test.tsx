@@ -29,7 +29,7 @@
  */
 
 import { cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { menuCategories, nodeDefinitions } from '../../../engine/registry';
@@ -37,22 +37,6 @@ import { makeHostedPluginDefinition } from '../../../engine/dynamicRegistry';
 import { migrateNodePorts, useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import type { GraphNode, NodeType, PortDefinition } from '../../../engine/types';
-
-vi.mock('../../../audio/executor', async () => {
-    const actual = await vi.importActual<typeof import('../../../audio/executor')>('../../../audio/executor');
-    return {
-        ...actual,
-        getExecutor: () => ({
-            getLooper: () => null,
-            getRecorder: () => null,
-            getSamplerAdapter: () => null,
-            waitForSamplerAdapter: async () => null,
-            subscribeSignalLevels: () => () => {},
-            setSpeakerDevice: vi.fn(),
-            setSpeakerVolume: vi.fn(),
-        }),
-    };
-});
 
 const { NodeWrapper } = await import('../NodeWrapper');
 
@@ -233,9 +217,7 @@ describe('no source still authors a retired port name', () => {
     });
 
     it('every faceplate that hard-codes a socket label uses the pair', () => {
-        // `InstrumentNode` and `InstrumentVisualNode` passed 'AUDIO' straight into
-        // their socket helper, bypassing the registry — which is why unifying the
-        // registry alone would not have closed this.
+        // A label passed straight into a socket helper bypasses the registry.
         const root = join(process.cwd(), 'src/components/Nodes');
         const offenders: string[] = [];
         for (const name of readdirSync(root).filter((file) => file.endsWith('.tsx'))) {
@@ -246,11 +228,5 @@ describe('no source still authors a retired port name', () => {
             }
         }
         expect(offenders).toEqual([]);
-    });
-
-    it('keeps the accessible name descriptive — terse is for the eye only', () => {
-        // The 9.5px label is `OUT`; a screen reader still hears "Audio output".
-        const instrument = readFileSync(join(process.cwd(), 'src/components/Nodes/InstrumentNode.tsx'), 'utf8');
-        expect(instrument).toContain("socket(outputPort, 'OUT', 'Audio output')");
     });
 });

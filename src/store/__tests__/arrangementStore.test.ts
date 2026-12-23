@@ -2,34 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setSongTransportDriver, useArrangementStore, type SongTransportDriver } from '../arrangementStore';
 import { buildTempoMap, tickToSample } from '../../song/tempoMap';
 import { useHistoryStore } from '../historyStore';
+import type { TransportFrame } from '../../song/transportFrame';
 import type { Arrangement } from '../../song/types';
 
-const executorSpies = vi.hoisted(() => ({
-    getTimelineBackend: vi.fn(() => 'wasm' as const),
-    startArrangementPreview: vi.fn(),
-    updateArrangementPreview: vi.fn(),
-    stopArrangementPreview: vi.fn(),
-    seekArrangement: vi.fn(),
-    setArrangementLoop: vi.fn(),
-    setArrangementPunch: vi.fn(),
-    setArrangementClick: vi.fn(),
-    setArrangementCountIn: vi.fn(),
-    subscribeLiveNotes: vi.fn(() => () => {}),
-    stopArrangementRecording: vi.fn(async () => null),
-    transportCallback: null as null | ((frame: {
-        sample: number; tick: number; bar: number; beat: number; phase: number;
-        motion: number; rec: boolean; loop_on: boolean;
-    }) => void),
-    subscribeTransport: vi.fn((callback) => {
-        executorSpies.transportCallback = callback;
-        return () => {};
-    }),
-}));
 const logWarn = vi.hoisted(() => vi.fn());
 
-vi.mock('../../audio/executor', () => ({
-    getExecutor: () => executorSpies,
-}));
 vi.mock('../../utils/log', () => ({ logger: () => ({ warn: logWarn, error: vi.fn(), info: vi.fn(), debug: vi.fn() }) }));
 
 const seed: Arrangement = {
@@ -51,13 +28,36 @@ const seed: Arrangement = {
 
 const store = () => useArrangementStore.getState();
 
+/** A song transport that plays nothing and says what it was asked. */
+const driver = () => ({
+    play: vi.fn(),
+    pause: vi.fn(),
+    seek: vi.fn(),
+    loop: vi.fn(),
+    lacks: vi.fn(() => 'lacks'),
+    arm: vi.fn(() => null),
+    record: vi.fn(),
+    stopRecording: vi.fn(),
+    click: vi.fn(),
+    countIn: vi.fn(),
+});
+
+/** The engine says where its transport is: the frame the driver's owner hands the store. */
+const engine = (frame: TransportFrame) => store().receiveTransportFrame(frame);
+
 describe('arrangementStore — the timeline SSOT + command-log', () => {
+    // The song's transport is the core's: the store asks it, its frames answer.
+    let core: ReturnType<typeof driver>;
+
     beforeEach(() => {
         vi.clearAllMocks();
+        core = driver();
+        setSongTransportDriver(core as unknown as SongTransportDriver);
         store().setArrangement(seed);
     });
     afterEach(() => {
         store().stop();
+        setSongTransportDriver(null);
         vi.useRealTimers();
     });
 
@@ -110,10 +110,9 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
         expect(store().docVersion).toBe(initialVersion + 3);
     });
 
-    it('suppresses publication during previews and republishes once on commit', () => {
+    it('keeps previews out of the document and history, and records once on commit', () => {
         vi.useFakeTimers();
         store().play();
-        executorSpies.updateArrangementPreview.mockClear();
         const initialVersion = store().docVersion;
         const initialUndoDepth = useHistoryStore.getState().cursor;
         const trackId = store().arrangement!.tracks[0]!.id!;
@@ -121,14 +120,15 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
 
         store().apply(verb, { preview: true });
         store().apply(verb, { preview: true });
-        expect(executorSpies.updateArrangementPreview).not.toHaveBeenCalled();
         expect(store().docVersion).toBe(initialVersion);
         expect(useHistoryStore.getState().cursor).toBe(initialUndoDepth);
 
         store().apply(verb);
-        expect(executorSpies.updateArrangementPreview).toHaveBeenCalledTimes(1);
         expect(store().docVersion).toBe(initialVersion + 1);
         expect(useHistoryStore.getState().cursor).toBe(initialUndoDepth + 1);
+        // The engine plays the edited song from its next block: the transport is not restarted.
+        expect(core.play).toHaveBeenCalledTimes(1);
+        expect(store().isPlaying).toBe(true);
 
         store().undo();
         expect(store().arrangement!.tracks[0]!.mute).toBeUndefined();
@@ -166,30 +166,32 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
         store().seek(1920);
         expect(store().currentTick()).toBe(0);
         expect(store().transportPending).toBe('seek');
-        executorSpies.transportCallback!({ sample: 48_000, tick: 1920, bar: 1, beat: 3, phase: 0, motion: 0, rec: false, loop_on: false });
+        engine({ sample: 48_000, tick: 1920, bar: 1, beat: 3, phase: 0, motion: 0, rec: false, loop_on: false });
         expect(store().currentTick()).toBe(1920);
         store().play();
         expect(store().isPlaying).toBe(true);
         expect(store().transportPending).toBe('play');
-        executorSpies.transportCallback!({ sample: 48_000, tick: 1920, bar: 1, beat: 3, phase: 0, motion: 1, rec: false, loop_on: false });
+        engine({ sample: 48_000, tick: 1920, bar: 1, beat: 3, phase: 0, motion: 1, rec: false, loop_on: false });
         expect(store().transportPending).toBeNull();
         store().stop();
         expect(store().isPlaying).toBe(false);
         expect(store().transportPending).toBe('stop');
-        executorSpies.transportCallback!({ sample: 60_000, tick: 2400, bar: 1, beat: 3, phase: 0, motion: 1, rec: false, loop_on: false });
+        engine({ sample: 60_000, tick: 2400, bar: 1, beat: 3, phase: 0, motion: 1, rec: false, loop_on: false });
         expect(store().playheadTick).toBe(1920);
-        executorSpies.transportCallback!({ sample: 48_128, tick: 1925, bar: 1, beat: 3, phase: 0, motion: 0, rec: false, loop_on: false });
+        engine({ sample: 48_128, tick: 1925, bar: 1, beat: 3, phase: 0, motion: 0, rec: false, loop_on: false });
         expect(store().transportPending).toBeNull();
         const frozen = store().playheadTick;
-        executorSpies.transportCallback!({ sample: 70_000, tick: 2800, bar: 1, beat: 3, phase: 0, motion: 1, rec: false, loop_on: false });
+        engine({ sample: 70_000, tick: 2800, bar: 1, beat: 3, phase: 0, motion: 1, rec: false, loop_on: false });
         expect(store().playheadTick).toBe(frozen);
     });
 
     it('seek clamps to the arrangement length (playhead never runs off the ruler)', () => {
         store().seek(10_000_000);
-        expect(executorSpies.seekArrangement).toHaveBeenLastCalledWith(96_000);
+        expect(core.seek).toHaveBeenLastCalledWith(expect.anything(), 3840);
+        expect(store().pendingSeekSample).toBe(96_000);
         store().seek(-500);
-        expect(executorSpies.seekArrangement).toHaveBeenLastCalledWith(0);
+        expect(core.seek).toHaveBeenLastCalledWith(expect.anything(), 0);
+        expect(store().pendingSeekSample).toBe(0);
     });
 
     describe('transport honesty (playback stays in sync)', () => {
@@ -228,7 +230,7 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
             expect(store().isPlaying).toBe(false);
 
             store().seek(0);
-            executorSpies.transportCallback!({ sample: 0, tick: 0, bar: 1, beat: 1, phase: 0, motion: 0, rec: false, loop_on: false });
+            engine({ sample: 0, tick: 0, bar: 1, beat: 1, phase: 0, motion: 0, rec: false, loop_on: false });
             store().play();
             store().setLoopEnabled(true);
             store().setLoopEnabled(false);
@@ -239,32 +241,34 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
         it('freezes at an engine-reported song end and cancels the later watchdog', () => {
             vi.useFakeTimers();
             store().play();
-            executorSpies.transportCallback!({ sample: 96_000, tick: 3840, bar: 2, beat: 1, phase: 0, motion: 0, rec: false, loop_on: false });
+            engine({ sample: 96_000, tick: 3840, bar: 2, beat: 1, phase: 0, motion: 0, rec: false, loop_on: false });
             const frozen = store().playheadTick;
             vi.advanceTimersByTime(60_000);
             expect(store().isPlaying).toBe(false);
             expect(store().playheadTick).toBe(frozen);
-            expect(executorSpies.seekArrangement).not.toHaveBeenCalled();
+            expect(core.seek).not.toHaveBeenCalled();
         });
 
-        it('tears down a partially started preview when play publication throws', () => {
-            executorSpies.startArrangementPreview.mockImplementationOnce(() => { throw new Error('published then failed'); });
+        it('tears down a partially started transport when play throws', () => {
+            core.play.mockImplementationOnce(() => { throw new Error('published then failed'); });
             store().play();
-            expect(executorSpies.stopArrangementPreview).toHaveBeenCalled();
+            expect(core.pause).toHaveBeenCalled();
+            expect(store().isPlaying).toBe(false);
+            expect(store().transportPending).toBeNull();
             expect(store().transportError).toContain('published then failed');
         });
 
         it('accepts count-in as a valid play acknowledgement', () => {
             vi.useFakeTimers();
             store().play();
-            executorSpies.transportCallback!({ sample: 0, tick: 0, bar: 1, beat: 1, phase: 0, motion: 5, rec: false, loop_on: false });
+            engine({ sample: 0, tick: 0, bar: 1, beat: 1, phase: 0, motion: 5, rec: false, loop_on: false });
             vi.advanceTimersByTime(2_000);
             expect(store().transportPending).toBeNull();
             expect(store().transportError).toBeNull();
         });
 
         it('TL-15 clears a failed seek honestly while preserving the last confirmed tick', () => {
-            executorSpies.seekArrangement.mockImplementationOnce(() => { throw new Error('bridge unavailable'); });
+            core.seek.mockImplementationOnce(() => { throw new Error('bridge unavailable'); });
             store().seek(480);
             expect(store().transportPending).toBeNull();
             expect(store().playheadTick).toBe(0);
@@ -273,20 +277,21 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
 
         it('accepts a seek acknowledgement within one engine block', () => {
             store().seek(480);
-            executorSpies.transportCallback!({ sample: 12_128, tick: 480, bar: 1, beat: 1, phase: 0.5, motion: 0, rec: false, loop_on: false });
+            engine({ sample: 12_128, tick: 480, bar: 1, beat: 1, phase: 0.5, motion: 0, rec: false, loop_on: false });
             expect(store().transportPending).toBeNull();
         });
 
-        it('an edit while playing republishes whole and does not restart transport', () => {
+        it('an edit while playing does not restart the transport', () => {
             vi.useFakeTimers();
             store().play();
-            executorSpies.startArrangementPreview.mockClear();
+            core.play.mockClear();
             const trackId = store().arrangement!.tracks[0]!.id!;
             store().apply({ kind: 'setTrackMute', trackId, mute: true });
             expect(store().isPlaying).toBe(true);
             expect(store().arrangement!.tracks[0]!.mute).toBe(true);
-            expect(executorSpies.updateArrangementPreview).toHaveBeenCalledTimes(1);
-            expect(executorSpies.startArrangementPreview).not.toHaveBeenCalled();
+            expect(core.play).not.toHaveBeenCalled();
+            expect(core.seek).not.toHaveBeenCalled();
+            expect(core.pause).not.toHaveBeenCalled();
         });
 
         it('a rolling seek keeps the button active but waits for the engine jump', () => {
@@ -295,7 +300,7 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
             store().seek(480);
             expect(store().isPlaying).toBe(true);
             expect(store().playheadTick).toBe(0);
-            executorSpies.transportCallback!({ sample: 12_000, tick: 480, bar: 1, beat: 1, phase: 0.5, motion: 1, rec: false, loop_on: false });
+            engine({ sample: 12_000, tick: 480, bar: 1, beat: 1, phase: 0.5, motion: 1, rec: false, loop_on: false });
             expect(store().playheadTick).toBe(480);
         });
     });
@@ -388,15 +393,17 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
 
     it('first Stop freezes and second Stop returns to the play origin', () => {
         store().seek(480);
-        executorSpies.transportCallback!({ sample: 12_000, tick: 480, bar: 1, beat: 1, phase: 0.5, motion: 0, rec: false, loop_on: false });
+        engine({ sample: 12_000, tick: 480, bar: 1, beat: 1, phase: 0.5, motion: 0, rec: false, loop_on: false });
         store().play();
-        executorSpies.transportCallback!({ sample: 12_000, tick: 480, bar: 1, beat: 1, phase: 0.5, motion: 1, rec: false, loop_on: false });
-        executorSpies.transportCallback!({ sample: 24_000, tick: 960, bar: 1, beat: 2, phase: 0, motion: 1, rec: false, loop_on: false });
+        engine({ sample: 12_000, tick: 480, bar: 1, beat: 1, phase: 0.5, motion: 1, rec: false, loop_on: false });
+        engine({ sample: 24_000, tick: 960, bar: 1, beat: 2, phase: 0, motion: 1, rec: false, loop_on: false });
         store().stop();
         expect(store().playheadTick).toBe(960);
-        executorSpies.seekArrangement.mockClear();
+        core.seek.mockClear();
         store().stop();
-        expect(executorSpies.seekArrangement).toHaveBeenLastCalledWith(12_000);
+        expect(core.seek).toHaveBeenCalledTimes(1);
+        expect(core.seek).toHaveBeenLastCalledWith(expect.anything(), 480);
+        expect(store().pendingSeekSample).toBe(12_000);
     });
 
     it('seeks to bar 5 and starts playback from that parked playhead', () => {
@@ -409,7 +416,7 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
         });
         const bar5 = 4 * 4 * seed.ppq!;
         store().seek(bar5);
-        executorSpies.transportCallback!({ sample: 384_000, tick: bar5, bar: 5, beat: 1, phase: 0, motion: 0, rec: false, loop_on: false });
+        engine({ sample: 384_000, tick: bar5, bar: 5, beat: 1, phase: 0, motion: 0, rec: false, loop_on: false });
         store().play();
         expect(store().isPlaying).toBe(true);
         expect(store().playOriginTick).toBe(bar5);
@@ -422,15 +429,15 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
         store().play();
         expect(store().isPlaying).toBe(true);
         expect(store().playOriginTick).toBe(1_920);
-        expect(executorSpies.startArrangementPreview).toHaveBeenLastCalledWith(expect.anything(), 48_000, expect.anything());
+        expect(core.play).toHaveBeenLastCalledWith(expect.anything(), 1_920);
     });
 
     it('play stop seek play uses the new seek point instead of rewinding', () => {
         store().play();
-        executorSpies.transportCallback!({ sample: 24_000, tick: 960, bar: 1, beat: 2, phase: 0, motion: 1, rec: false, loop_on: false });
+        engine({ sample: 24_000, tick: 960, bar: 1, beat: 2, phase: 0, motion: 1, rec: false, loop_on: false });
         store().stop();
         store().seek(1_920);
-        executorSpies.transportCallback!({ sample: 48_000, tick: 1_920, bar: 1, beat: 3, phase: 0, motion: 0, rec: false, loop_on: false });
+        engine({ sample: 48_000, tick: 1_920, bar: 1, beat: 3, phase: 0, motion: 0, rec: false, loop_on: false });
         store().play();
         expect(store().isPlaying).toBe(true);
         expect(store().playOriginTick).toBe(1_920);
@@ -438,16 +445,16 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
 
     it('an end-of-song halt freezes without arming the user-only second Stop rewind', () => {
         store().seek(480);
-        executorSpies.transportCallback!({ sample: 12_000, tick: 480, bar: 1, beat: 1, phase: 0.5, motion: 0, rec: false, loop_on: false });
+        engine({ sample: 12_000, tick: 480, bar: 1, beat: 1, phase: 0.5, motion: 0, rec: false, loop_on: false });
         store().setLoopEnabled(true);
         store().play();
-        executorSpies.transportCallback!({ sample: 24_000, tick: 960, bar: 1, beat: 2, phase: 0, motion: 1, rec: false, loop_on: true });
+        engine({ sample: 24_000, tick: 960, bar: 1, beat: 2, phase: 0, motion: 1, rec: false, loop_on: true });
         store().haltAtEnd();
         expect(store().playheadTick).toBe(960);
         expect(store().loopEnabled).toBe(true);
-        executorSpies.seekArrangement.mockClear();
+        core.seek.mockClear();
         store().stop();
-        expect(executorSpies.seekArrangement).not.toHaveBeenCalled();
+        expect(core.seek).not.toHaveBeenCalled();
         expect(store().loopEnabled).toBe(true);
     });
 
@@ -458,72 +465,65 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
         expect(store().arrangement!.tempoBpm).toBe(20);
     });
 
-    it('TL-16 enters recording only after lowering and engine start succeed', async () => {
+    it('TL-16 enters recording only after the engine start succeeds', async () => {
         const trackId = store().arrangement!.tracks[0]!.id!;
         store().armTrack(trackId, true);
-        executorSpies.startArrangementPreview.mockImplementationOnce(() => { throw new Error('publish rejected'); });
+        core.record.mockImplementationOnce(() => { throw new Error('publish rejected'); });
         await store().record();
         expect(store().isRecording).toBe(false);
         expect(store().isPlaying).toBe(false);
+        expect(store().transportPending).toBeNull();
         expect(store().recordError).toContain('publish rejected');
     });
 
-    it('a take that runs to the song end is finalized even after a gesture republished the preview mid-take', async () => {
+    it('a take that runs to the song end is finalized even after a gesture re-armed the end mid-take', async () => {
         vi.useFakeTimers();
-        const unsubscribeLiveNotes = vi.fn();
-        executorSpies.subscribeLiveNotes.mockImplementationOnce(() => unsubscribeLiveNotes);
         const trackId = store().arrangement!.tracks[0]!.id!;
         store().armTrack(trackId, true);
         await store().record();
         expect(store().isRecording).toBe(true);
 
-        // A mixer gesture committed while recording republishes the preview,
-        // which replaces the end-of-song callback.
+        // A mixer gesture committed while recording re-arms the end of the
+        // song with `haltAtEnd` as its callback.
         store().beginGesture('pan');
         store().previewGesture({ kind: 'setTrackPan', trackId, pan: 0.5 });
         store().commitGesture();
 
-        await vi.advanceTimersByTimeAsync(10_000);
+        // A take on the core records on past the song's end until Stop; when
+        // the end halt does reach a take, it finishes it rather than leaving
+        // a recording no Stop can reach (`stop()` bails on !isPlaying).
+        store().haltAtEnd();
         expect(store().isPlaying).toBe(false);
         expect(store().isRecording).toBe(false);
         expect(store().recordStartTick).toBeNull();
         expect(store().recordingBindings).toEqual([]);
-        expect(executorSpies.stopArrangementRecording).toHaveBeenCalledTimes(1);
-        expect(unsubscribeLiveNotes).toHaveBeenCalledTimes(1);
+        expect(store().transportPending).toBe('stop');
+        expect(core.stopRecording).toHaveBeenCalledTimes(1);
+        expect(core.pause).not.toHaveBeenCalled();
     });
 
-    it('TL-17 rejects recording completion from an earlier document generation', async () => {
-        let releaseCapture!: () => void;
-        executorSpies.stopArrangementRecording.mockImplementationOnce(() => new Promise((resolve) => {
-            releaseCapture = () => resolve(null);
-        }));
+    it('TL-17 a take stopped as another song opens leaves no stale error on the new song', async () => {
+        vi.useFakeTimers();
         const trackId = store().arrangement!.tracks[0]!.id!;
         store().armTrack(trackId, true);
         await store().record();
         expect(store().isRecording).toBe(true);
-        const stopping = store().record();
+        // Stop the take; the engine has not answered yet.
+        await store().record();
+        expect(core.stopRecording).toHaveBeenCalledTimes(1);
+        expect(store().transportPending).toBe('stop');
         store().setArrangement({ ...seed, name: 'replacement' });
-        releaseCapture();
-        await stopping;
+        // The old take's unanswered stop belongs to the old song's generation.
+        vi.advanceTimersByTime(2_000);
         expect(store().arrangement!.name).toBe('replacement');
-        expect(store().recordError).toContain('different song session');
+        expect(store().transportError).toBeNull();
+        expect(store().transportAwaitedCommand).toBeNull();
+        expect(store().isRecording).toBe(false);
     });
 });
 
 describe('arrangementStore — playing and recording on the core transport', () => {
     // One bar of 4/4 at 120 BPM: the song ends two seconds after it starts.
-    const driver = () => ({
-        play: vi.fn(),
-        pause: vi.fn(),
-        seek: vi.fn(),
-        loop: vi.fn(),
-        lacks: vi.fn(() => 'lacks'),
-        arm: vi.fn(() => null),
-        record: vi.fn(),
-        stopRecording: vi.fn(),
-        click: vi.fn(),
-        countIn: vi.fn(),
-    });
     let core: ReturnType<typeof driver>;
 
     beforeEach(() => {

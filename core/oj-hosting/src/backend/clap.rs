@@ -774,8 +774,7 @@ impl HostedBackend for ClapBackend {
             min_frames_count: 1,
             max_frames_count: self.max_block as u32,
         };
-        // CLAP [main-thread]: activation occurs only from DspInstance::activate,
-        // before publication to the RT program. State restoration therefore has
+        // CLAP [main-thread]: activation comes before the first block. State restoration therefore has
         // already happened on the inactive instance.
         let Ok(mut stopped) = instance.activate(|shared, _| OjAudio(Arc::clone(&shared.0)), config)
         else {

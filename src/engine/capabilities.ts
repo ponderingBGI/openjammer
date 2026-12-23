@@ -7,8 +7,9 @@
  * mis-feature — every consumer reads ONE descriptor instead of probing
  * `isTauri()` / `getInvoke()` / `backend.available()` ad hoc.
  *
- * The descriptor is returned by the active {@link Executor.getCapabilities}
- * (native = {@link DESKTOP_CAPABILITIES}, browser = {@link BROWSER_CAPABILITIES}).
+ * The descriptor is {@link platformCapabilities}: the desktop row
+ * ({@link DESKTOP_CAPABILITIES}) inside the desktop app, the browser row
+ * ({@link BROWSER_CAPABILITIES}) in a page.
  * It is the platform CEILING: e.g. `agent: 'pi-subprocess'` says "this platform
  * CAN drive a local Pi subprocess", while *runtime* availability (Pi actually
  * installed + its RPC vocabulary recognised) is refined later by the M1 spawn
@@ -36,11 +37,9 @@ export interface EngineCapabilities {
     agent: 'pi-subprocess' | 'remote-proxy' | 'none';
 
     /**
-     * What this platform can do with AI-authored code nodes.
-     * - `'author-and-run'` — compile/author (Faust→wasm, optional libfaust JIT)
-     *   AND run them (desktop).
-     * - `'run-only'`       — run the SAME content-addressed `.wasm` in the
-     *   AudioWorklet, but authoring needs a build endpoint (browser).
+     * What this platform can do with a node the agent writes.
+     * - `'author-and-run'` — write it, build it and run it (desktop).
+     * - `'run-only'`       — run built kinds; a page builds none (browser).
      * - `'none'`           — neither.
      */
     codeNodes: 'author-and-run' | 'run-only' | 'none';
@@ -93,8 +92,7 @@ export const DESKTOP_CAPABILITIES: EngineCapabilities = {
 
 /**
  * The browser (PWA) row — the honest degrading subset. No local subprocess (so no
- * agent / no in-app auth today), but the SAME `.wasm` code nodes run in the
- * worklet, and learning is on-device frecency.
+ * agent / no in-app auth today), the engine runs built kinds only, and learning is on-device frecency.
  */
 export const BROWSER_CAPABILITIES: EngineCapabilities = {
     agent: 'none',
@@ -103,6 +101,15 @@ export const BROWSER_CAPABILITIES: EngineCapabilities = {
     learning: 'local-only',
     sandbox: 'none',
 };
+
+/**
+ * The capabilities of where this page runs: the desktop row inside the desktop
+ * app (its webview has `window.__TAURI__`), the browser row otherwise.
+ */
+export function platformCapabilities(): EngineCapabilities {
+    const desktop = typeof window !== 'undefined' && Boolean((window as unknown as { __TAURI__?: unknown }).__TAURI__);
+    return desktop ? DESKTOP_CAPABILITIES : BROWSER_CAPABILITIES;
+}
 
 /**
  * Exhaustiveness guard for capability `switch`es. Reaching it is a TYPE error at

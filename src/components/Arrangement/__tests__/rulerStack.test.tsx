@@ -14,11 +14,11 @@
  */
 
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ArrangementSurface } from '../ArrangementSurface';
-import { useArrangementStore } from '../../../store/arrangementStore';
+import { setSongTransportDriver, useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
@@ -263,10 +263,15 @@ describe('the brace row never swallows a plain click', () => {
     }
 
     it('a press on the empty brace row still reaches the ruler scrub and seeks', () => {
+        // The song's transport on the core (`core/coreSong.ts`): the seek is asked of it.
+        const seek = vi.fn();
+        setSongTransportDriver({ play: vi.fn(), pause: vi.fn(), seek, loop: vi.fn(), lacks: () => '' });
+        onTestFinished(() => setSongTransportDriver(null));
         const { container } = mountRuler();
         const braces = container.querySelector<HTMLElement>('.arrangement-braces-row')!;
         act(() => { useArrangementStore.setState({ transportPending: null, pendingSeekSample: null }); });
         fireEvent.pointerDown(braces, { button: 0, pointerId: 41, clientX: 500, clientY: 110 });
+        expect(seek).toHaveBeenCalledTimes(1);
         expect(useArrangementStore.getState().transportPending).toBe('seek');
         fireEvent.pointerUp(window, { pointerId: 41, clientX: 500, clientY: 110 });
         // A click is a locate, never an edit.

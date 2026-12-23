@@ -15,7 +15,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('../../../audio/executor', () => ({ getExecutor: () => ({ capturePluginStates: vi.fn() }), isTauri: () => false }));
 
 const { HintBubble } = await import('../HintBubble');
 const { Topbar } = await import('../Topbar');
@@ -74,7 +73,7 @@ describe('HA-27 — the offline chip says what it means, once', () => {
     });
 
     it('carries the reassurance the first time it appears, then shrinks', () => {
-        render(<Topbar onOpenSettings={vi.fn()} />);
+        render(<Topbar />);
         expect(screen.getByText('Offline — everything still works')).toBeInTheDocument();
 
         act(() => { vi.advanceTimersByTime(11_000); });

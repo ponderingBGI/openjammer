@@ -20,9 +20,6 @@ function hoverHint(element: Element): string {
     return [target?.hint, target?.explain].filter(Boolean).join(' ');
 }
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({ subscribeSignalLevels: () => () => {} }),
-}));
 
 const arrangement: Arrangement = {
     name: 'Mixer', tempoBpm: 120, ppq: 960,

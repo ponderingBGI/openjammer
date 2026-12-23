@@ -8,7 +8,6 @@
  *   - edits apply LIVE and are reverted with plain graph-store undo (Ctrl+Z),
  *   - an `error` keeps what was built (a held note over a glitch),
  *   - a `session` event captures the active id,
- *   - `author_dsp_node` registers an addable command + open dynamic plugin,
  *   - `/new` clears the conversation,
  *   - the conversation persists to localStorage.
  */
@@ -20,18 +19,9 @@ import {
     type AssistantEntry,
 } from '../agentSessionStore';
 import { useGraphStore } from '../graphStore';
-import { getCommand, _resetForTests as resetCommands } from '../commandRegistry';
+import { _resetForTests as resetCommands } from '../commandRegistry';
 import { MockAgentBackend } from '../../ai/MockAgentBackend';
-import {
-    registerAiCollabBridge,
-    unregisterAiCollabBridge,
-    type AiCollabFrameTarget,
-} from '../../collab';
-import {
-    dspPluginIdFor,
-    hasDynamicPlugin,
-    _resetDynamicRegistryForTests,
-} from '../../engine/dynamicRegistry';
+import { _resetDynamicRegistryForTests } from '../../engine/dynamicRegistry';
 import type { AgentEvent } from '../../ai/types';
 import type { NodeType } from '../../engine/types';
 import { useHistoryStore } from '../historyStore';
@@ -206,23 +196,6 @@ describe('agentSessionStore chat', () => {
         expect(lastAssistant().actions[0].name).toBe('batch_apply');
     });
 
-    it('author_dsp_node registers an addable command + open dynamic plugin (no reject; it stays)', async () => {
-        const faustSource = 'process = _ : *(0.7);';
-        const pluginId = dspPluginIdFor(faustSource);
-        const script: AgentEvent[] = [
-            {
-                kind: 'tool-call',
-                id: 't1',
-                call: { name: 'author_dsp_node', args: { name: 'Tremolo', faustSource, compiled: false } },
-            },
-            { kind: 'result', summary: 'Authored Tremolo.' },
-        ];
-        await useAgentSessionStore.getState().send(new MockAgentBackend({ script }), { prompt: 'tremolo' });
-
-        expect(getCommand('ai.dsp.tremolo')).toBeDefined();
-        expect(hasDynamicPlugin(pluginId)).toBe(true);
-    });
-
     it('newSession() clears the conversation', async () => {
         await useAgentSessionStore.getState().send(new MockAgentBackend({ script: addTwoNodesScript }), { prompt: 'x' });
         expect(useAgentSessionStore.getState().messages.length).toBeGreaterThan(0);
@@ -302,71 +275,3 @@ describe('agentSessionStore chat', () => {
     });
 });
 
-// ----------------------------------------------------------------------------
-// G2 — store <-> collab AI-frame wiring.
-//
-// The store opens the AI frame on send and COMMITS it on every terminal (result,
-// error, or an empty stream), so a turn's edits land as ONE CRDT commit. There is
-// no discard path anymore (no Reject). These register a spy target and prove the
-// store drives begin/commit end-to-end.
-// ----------------------------------------------------------------------------
-
-describe('agentSessionStore <-> collab AI frame (G2)', () => {
-    function makeFrameSpy() {
-        const calls: string[] = [];
-        const target: AiCollabFrameTarget = {
-            beginAiFrame: () => calls.push('begin'),
-            commitAiFrame: () => calls.push('commit'),
-            discardAiFrame: () => calls.push('discard'),
-        };
-        return { target, calls };
-    }
-
-    beforeEach(() => {
-        resetGraph();
-        resetCommands();
-        _resetAgentSessionForTests();
-        localStorage.removeItem(CHAT_KEY);
-    });
-
-    it('drives begin then COMMIT on a successful turn', async () => {
-        const { target, calls } = makeFrameSpy();
-        registerAiCollabBridge(target);
-        try {
-            const script: AgentEvent[] = [
-                { kind: 'tool-call', id: 't1', call: { name: 'add_node', args: { type: 'looper' as NodeType } } },
-                { kind: 'result', summary: 'done' },
-            ];
-            await useAgentSessionStore.getState().send(new MockAgentBackend({ script }), { prompt: 'x' });
-            expect(calls).toEqual(['begin', 'commit']);
-        } finally {
-            unregisterAiCollabBridge(target);
-        }
-    });
-
-    it('drives begin then COMMIT when the run errors (keep what built)', async () => {
-        const { target, calls } = makeFrameSpy();
-        registerAiCollabBridge(target);
-        try {
-            const script: AgentEvent[] = [
-                { kind: 'tool-call', id: 't1', call: { name: 'add_node', args: { type: 'looper' as NodeType } } },
-                { kind: 'error', message: 'boom' },
-            ];
-            await useAgentSessionStore.getState().send(new MockAgentBackend({ script }), { prompt: 'x' });
-            expect(calls).toEqual(['begin', 'commit']);
-        } finally {
-            unregisterAiCollabBridge(target);
-        }
-    });
-
-    it('drives begin then COMMIT on an empty-stream run', async () => {
-        const { target, calls } = makeFrameSpy();
-        registerAiCollabBridge(target);
-        try {
-            await useAgentSessionStore.getState().send(new MockAgentBackend({ script: [] }), { prompt: 'x' });
-            expect(calls).toEqual(['begin', 'commit']);
-        } finally {
-            unregisterAiCollabBridge(target);
-        }
-    });
-});

@@ -7,8 +7,8 @@
  * so this exercises the trust-boundary translation with zero Zustand/React/DOM.
  */
 
-import { describe, it, expect, vi } from 'vitest';
-import { applyToolCall, WRITE_NOT_HERE, type DspNodeRegistrar, type PlanEnv } from '../tools';
+import { describe, it, expect } from 'vitest';
+import { applyToolCall, WRITE_NOT_HERE, type PlanEnv } from '../tools';
 import type { GraphStoreApi, NodeSnapshot } from '../graphAdapter';
 import type { Connection, GraphNode, NodeType, Position, PortDefinition } from '../../engine/types';
 import type { PlanLookups } from '../planValidator';
@@ -122,7 +122,6 @@ function makeFakeStore() {
     return { api, nodes, connections };
 }
 
-const noopRegistrar: DspNodeRegistrar = { registerDspNode: () => () => {} };
 
 // ---------------------------------------------------------------------------
 // A fake PlanEnv (registry knowledge) for the plan tools (M7).
@@ -154,7 +153,6 @@ describe('applyToolCall — graph mutations', () => {
         const res = applyToolCall(
             { name: 'add_node', args: { type: 'looper' as NodeType } },
             api,
-            noopRegistrar,
         );
         expect(res.ok).toBe(true);
         expect(nodes.size).toBe(1);
@@ -174,7 +172,6 @@ describe('applyToolCall — graph mutations', () => {
         applyToolCall(
             { name: 'add_node', args: { type: 'speaker' as NodeType } },
             api,
-            noopRegistrar,
         );
         const node = [...nodes.values()][0];
         expect(node.position).toEqual({ x: 100, y: 200 });
@@ -187,7 +184,6 @@ describe('applyToolCall — graph mutations', () => {
         const res = applyToolCall(
             { name: 'update_node_data', args: { nodeId: id, data: { factor: 3 } } },
             api,
-            noopRegistrar,
         );
         expect(res.ok).toBe(true);
         expect(nodes.get(id)!.data.factor).toBe(3);
@@ -201,7 +197,6 @@ describe('applyToolCall — graph mutations', () => {
         const res = applyToolCall(
             { name: 'update_node_data', args: { nodeId: 'nope', data: { x: 1 } } },
             api,
-            noopRegistrar,
         );
         expect(res.ok).toBe(false);
         expect(() => res.undo()).not.toThrow();
@@ -223,7 +218,6 @@ describe('applyToolCall — graph mutations', () => {
                 },
             },
             api,
-            noopRegistrar,
         );
         expect(res.ok).toBe(true);
         expect(connections.size).toBe(1);
@@ -241,7 +235,6 @@ describe('applyToolCall — graph mutations', () => {
         const res = applyToolCall(
             { name: 'remove_node', args: { nodeId: a } },
             api,
-            noopRegistrar,
         );
         expect(res.ok).toBe(true);
         expect(nodes.has(a)).toBe(false);
@@ -264,7 +257,6 @@ describe('applyToolCall — graph mutations', () => {
         const res = applyToolCall(
             { name: 'remove_connection', args: { connectionId: cid } },
             api,
-            noopRegistrar,
         );
         expect(res.ok).toBe(true);
         expect(connections.size).toBe(0);
@@ -290,7 +282,6 @@ describe('applyToolCall — graph mutations', () => {
                 },
             },
             rejecting,
-            noopRegistrar,
         );
         expect(res.ok).toBe(false);
         expect(() => res.undo()).not.toThrow();
@@ -305,7 +296,7 @@ describe('applyToolCall — reads (M3) are side-effect-free', () => {
         api.addConnection(a, 'audio-out', b, 'audio-in');
         const sizeBefore = nodes.size;
 
-        const res = applyToolCall({ name: 'get_graph', args: {} }, api, noopRegistrar);
+        const res = applyToolCall({ name: 'get_graph', args: {} }, api);
         expect(res.ok).toBe(true);
         const data = res.data as {
             nodes: { id: string; type: string; dataKeys: string[] }[];
@@ -322,7 +313,7 @@ describe('applyToolCall — reads (M3) are side-effect-free', () => {
 
     it('list_node_types relays the registry summary with a NO-OP undo', () => {
         const { api, nodes } = makeFakeStore();
-        const res = applyToolCall({ name: 'list_node_types', args: {} }, api, noopRegistrar);
+        const res = applyToolCall({ name: 'list_node_types', args: {} }, api);
         expect(res.ok).toBe(true);
         const data = res.data as { type: string; name: string }[];
         expect(data.map((t) => t.type)).toEqual(['looper', 'speaker']);
@@ -339,11 +330,10 @@ describe('applyToolCall — reads (M3) are side-effect-free', () => {
         const loopers = applyToolCall(
             { name: 'find_nodes', args: { type: 'looper' as NodeType } },
             api,
-            noopRegistrar,
         );
         expect((loopers.data as unknown[])).toHaveLength(2);
 
-        const all = applyToolCall({ name: 'find_nodes', args: {} }, api, noopRegistrar);
+        const all = applyToolCall({ name: 'find_nodes', args: {} }, api);
         expect((all.data as unknown[])).toHaveLength(3);
     });
 });
@@ -376,7 +366,6 @@ describe('applyToolCall — batch_apply (M3)', () => {
                 },
             },
             api,
-            noopRegistrar,
         );
 
         expect(res.ok).toBe(true);
@@ -417,7 +406,6 @@ describe('applyToolCall — batch_apply (M3)', () => {
                 },
             },
             api,
-            noopRegistrar,
         );
 
         expect(res.ok).toBe(false);
@@ -456,7 +444,6 @@ describe('applyToolCall — batch_apply (M3)', () => {
                 },
             },
             api,
-            noopRegistrar,
         );
 
         expect(res.ok).toBe(false);
@@ -468,112 +455,12 @@ describe('applyToolCall — batch_apply (M3)', () => {
     });
 });
 
-describe('applyToolCall — author_dsp_node', () => {
-    it('delegates to the registrar and undo unregisters', () => {
-        const { api } = makeFakeStore();
-        const unregister = vi.fn();
-        const registrar: DspNodeRegistrar = {
-            registerDspNode: vi.fn(() => unregister),
-        };
-
-        const res = applyToolCall(
-            {
-                name: 'author_dsp_node',
-                args: { name: 'My Reverb', faustSource: 'process = _;', compiled: false },
-            },
-            api,
-            registrar,
-        );
-        expect(res.ok).toBe(true);
-        expect(registrar.registerDspNode).toHaveBeenCalledOnce();
-        expect(res.summary).toContain('My Reverb');
-
-        res.undo();
-        expect(unregister).toHaveBeenCalledOnce();
-        // undo is idempotent — calling again does nothing.
-        res.undo();
-        expect(unregister).toHaveBeenCalledOnce();
-    });
-});
-
 describe('applyToolCall — write_node off the core', () => {
     it('refuses and changes nothing: a written node is the core\'s, in the desktop app', () => {
         const { api, nodes } = makeFakeStore();
-        const registrar: DspNodeRegistrar = { registerDspNode: vi.fn(() => () => {}), registerCodeNode: vi.fn(() => () => {}) };
-        const res = applyToolCall({ name: 'write_node', args: { name: 'wobble', ports: 'out audio stream', source: 'audio = 0' } }, api, registrar);
+        const res = applyToolCall({ name: 'write_node', args: { name: 'wobble', ports: 'out audio stream', source: 'audio = 0' } }, api);
         expect(res).toMatchObject({ ok: false, summary: WRITE_NOT_HERE });
         expect(nodes.size).toBe(0);
-        expect(registrar.registerCodeNode).not.toHaveBeenCalled();
-    });
-});
-
-describe('applyToolCall — author_code_node (M6)', () => {
-    it('routes to registerCodeNode and undo unregisters (reversible)', () => {
-        const { api } = makeFakeStore();
-        const unregister = vi.fn();
-        const registrar: DspNodeRegistrar = {
-            registerDspNode: vi.fn(() => () => {}),
-            registerCodeNode: vi.fn(() => unregister),
-        };
-
-        const res = applyToolCall(
-            {
-                name: 'author_code_node',
-                args: { name: 'Tape Echo', source: 'process = _;', lang: 'faust' },
-            },
-            api,
-            registrar,
-        );
-        expect(res.ok).toBe(true);
-        expect(registrar.registerCodeNode).toHaveBeenCalledOnce();
-        // It must NOT fall back to the legacy path when registerCodeNode exists.
-        expect(registrar.registerDspNode).not.toHaveBeenCalled();
-        expect(res.summary).toContain('Tape Echo');
-
-        res.undo();
-        expect(unregister).toHaveBeenCalledOnce();
-        res.undo();
-        expect(unregister).toHaveBeenCalledOnce(); // idempotent
-    });
-
-    it('defaults lang to "faust" and passes it through', () => {
-        const { api } = makeFakeStore();
-        const registerCodeNode = vi.fn(() => () => {});
-        const registrar: DspNodeRegistrar = {
-            registerDspNode: vi.fn(() => () => {}),
-            registerCodeNode,
-        };
-
-        applyToolCall(
-            { name: 'author_code_node', args: { name: 'X', source: 'process = _;' } },
-            api,
-            registrar,
-        );
-        expect(registerCodeNode).toHaveBeenCalledWith(
-            expect.objectContaining({ name: 'X', source: 'process = _;', lang: 'faust' }),
-        );
-    });
-
-    it('adapts to a pre-M6 registrar (only registerDspNode) for back-compat', () => {
-        const { api } = makeFakeStore();
-        const unregister = vi.fn();
-        const registrar: DspNodeRegistrar = {
-            registerDspNode: vi.fn(() => unregister),
-            // no registerCodeNode
-        };
-
-        const res = applyToolCall(
-            { name: 'author_code_node', args: { name: 'Legacy', source: 'process = _;' } },
-            api,
-            registrar,
-        );
-        expect(res.ok).toBe(true);
-        // Falls back to the stored-source path, mapping source -> faustSource.
-        expect(registrar.registerDspNode).toHaveBeenCalledWith(
-            expect.objectContaining({ name: 'Legacy', faustSource: 'process = _;' }),
-        );
-        res.undo();
-        expect(unregister).toHaveBeenCalledOnce();
     });
 });
 
@@ -596,7 +483,7 @@ describe('applyToolCall — validate_plan (M7) is advisory + side-effect-free', 
             ],
             wires: [],
         };
-        const res = applyToolCall({ name: 'validate_plan', args: bad }, api, noopRegistrar, fakePlanEnv);
+        const res = applyToolCall({ name: 'validate_plan', args: bad }, api, fakePlanEnv);
         expect(res.ok).toBe(true);
         const errs = res.data as { code: string }[];
         expect(errs.some((e) => e.code === 'UNKNOWN_TYPE')).toBe(true);
@@ -608,7 +495,7 @@ describe('applyToolCall — validate_plan (M7) is advisory + side-effect-free', 
 
     it('returns an empty error list for a sound plan', () => {
         const { api } = makeFakeStore();
-        const res = applyToolCall({ name: 'validate_plan', args: plan }, api, noopRegistrar, fakePlanEnv);
+        const res = applyToolCall({ name: 'validate_plan', args: plan }, api, fakePlanEnv);
         expect((res.data as unknown[]).length).toBe(0);
     });
 });
@@ -628,7 +515,7 @@ describe('applyToolCall — emit_plan (M7) applies as ONE reversible frame', () 
 
     it('builds the whole workflow and a single undo reverts it', () => {
         const { api, nodes, connections } = makeFakeStore();
-        const res = applyToolCall({ name: 'emit_plan', args: plan }, api, noopRegistrar, fakePlanEnv);
+        const res = applyToolCall({ name: 'emit_plan', args: plan }, api, fakePlanEnv);
 
         expect(res.ok).toBe(true);
         expect(nodes.size).toBe(3);
@@ -665,7 +552,6 @@ describe('applyToolCall — emit_plan (M7) applies as ONE reversible frame', () 
         const res = applyToolCall(
             { name: 'emit_plan', args: plan },
             rejecting,
-            noopRegistrar,
             fakePlanEnv,
         );
 
@@ -698,7 +584,7 @@ describe('applyToolCall — emit_plan (M7) applies as ONE reversible frame', () 
             ],
             wires: [{ from: { ref: 'mic', port: 'Audio Out' }, to: { ref: 'amp', port: 'Audio In' } }],
         };
-        const res = applyToolCall({ name: 'emit_plan', args: noSink }, api, noopRegistrar, fakePlanEnv);
+        const res = applyToolCall({ name: 'emit_plan', args: noSink }, api, fakePlanEnv);
         expect(res.ok).toBe(true);
         expect(nodes.size).toBe(2);
         const data = res.data as { validatorErrors: { code: string }[]; divergence: boolean };
@@ -708,7 +594,7 @@ describe('applyToolCall — emit_plan (M7) applies as ONE reversible frame', () 
 
     it('without a PlanEnv emit_plan fails cleanly (no mutation)', () => {
         const { api, nodes } = makeFakeStore();
-        const res = applyToolCall({ name: 'emit_plan', args: plan }, api, noopRegistrar);
+        const res = applyToolCall({ name: 'emit_plan', args: plan }, api);
         expect(res.ok).toBe(false);
         expect(nodes.size).toBe(0);
     });

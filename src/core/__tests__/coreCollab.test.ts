@@ -14,7 +14,6 @@ import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { attachCorePresence, pageLink, parsePresence, presenceFields, PRESENCE_BYTES } from '../corePresence';
 import { createCorePresenceStore, readOwnSettings } from '../corePresenceStore';
 import { docLines, FakeEngine } from './fakeEngine';
@@ -42,7 +41,6 @@ async function page(engine: FakeEngine): Promise<CoreSession> {
 
 /** Page A with the graph store attached, and page B beside it. */
 async function twoPages(engine = new FakeEngine()) {
-    _resetCoreModeForTests(true);
     const a = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'w', socket: engine.connect, reconnect: false });
     open.push(a);
     binding = attachCoreGraph(a);
@@ -71,7 +69,6 @@ afterEach(() => {
     binding = null;
     for (const session of open.splice(0)) session.close();
     useHistoryStore.getState().clear();
-    _resetCoreModeForTests();
 });
 
 describe('two pages on one engine', () => {

@@ -66,17 +66,19 @@ describe('an unbound track', () => {
         expect(screen.getByRole('button', { name: /Arm Track 1/ })).toBeInTheDocument();
     });
 
-    it('opens the picker from EITHER half of the chip', () => {
-        const opened: string[] = [];
-        window.addEventListener('openjammer:open-browser', (event) => {
-            opened.push((event as CustomEvent<{ trackId?: string }>).detail?.trackId ?? '');
-        });
+    it('shows the track\'s node on the canvas from EITHER half of the chip, where its instrument is wired', async () => {
+        const { useGraphStore } = await import('../../../store/graphStore');
+        const { useUiViewStore } = await import('../../../store/uiViewStore');
+        const { songId } = await import('../../../core/coreSongNotes');
+        const selectNode = vi.spyOn(useGraphStore.getState(), 'selectNode');
         lane(false);
 
         screen.getByRole('button', { name: 'No instrument yet on Track 1 — choose one' }).click();
-        screen.getByRole('button', { name: 'Choose instrument for Track 1' }).click();
+        useUiViewStore.setState({ surface: 'arrangement' });
+        screen.getByRole('button', { name: 'Choose instrument for Track 1 on the canvas' }).click();
 
-        expect(opened).toEqual(['track-1', 'track-1']);
+        expect(selectNode.mock.calls).toEqual([[songId('track-1')], [songId('track-1')]]);
+        expect(useUiViewStore.getState().surface).toBe('canvas');
     });
 });
 

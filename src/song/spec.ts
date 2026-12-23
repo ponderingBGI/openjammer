@@ -1,10 +1,6 @@
 // src/song/spec.ts — the friendly graph spec -> {nodes, connections} builder.
 //
-// This is the GRAPH HALF of an Arrangement, and it is the SAME shape `oj author`
-// already uses (a strict subset, never a sibling). Extracted here so BOTH `oj
-// author` and `conduct()` build the visual graph through ONE path (extend, never
-// fork — code-value #2). `emitOjGraph`/`emitWithIndex` then lower it exactly as the
-// canvas does.
+// The graph half of an Arrangement.
 
 import { getNodeDefinition } from '../engine/registry';
 import { currentPortName } from '../engine/portVocabulary';
@@ -23,7 +19,7 @@ export interface SpecConn {
     to: string;
 }
 
-/** The graph half of an Arrangement (and the whole of an `oj author` spec). */
+/** The graph half of an Arrangement. */
 export interface GraphSpec {
     nodes: SpecNode[];
     connections?: SpecConn[];

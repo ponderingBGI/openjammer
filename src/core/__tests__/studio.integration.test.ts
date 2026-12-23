@@ -33,7 +33,6 @@ import StudioSurface from '../../components/Studio/StudioSurface';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { CoreValueHub } from '../coreValues';
 import { CORE_PLUGIN_PREFIX, genericDefinition } from '../projection';
 import { NodeSocket } from './nodeSocket';
@@ -80,7 +79,6 @@ describe.skipIf(SKIP)('Studio on a real engine', () => {
 
     beforeAll(async () => {
         (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-studio-'));
         const home = join(dir, 'home');
         mkdirSync(home);
@@ -121,7 +119,6 @@ describe.skipIf(SKIP)('Studio on a real engine', () => {
         binding?.detach();
         engine?.kill();
         useCoreRuntime.setState({ binding: null, hub: null, status: 'idle' });
-        _resetCoreModeForTests(undefined);
         (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
         if (dir) rmSync(dir, { recursive: true, force: true });
     });

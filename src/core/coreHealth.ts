@@ -11,7 +11,7 @@
  * engine; `readCoreFacts` asks the engine once.
  */
 
-import { classifyLatency, type LatencyClassification } from '../audio/executor/latency';
+import { classifyLatency, type LatencyClassification } from './latency';
 import { detectLowLatencyDevice } from '../utils/audioDeviceDetection';
 import { PROTOCOL_VERSION, type CoreSession, type CoreStatus } from './CoreSession';
 import { inWebCore } from './coreSwitch';

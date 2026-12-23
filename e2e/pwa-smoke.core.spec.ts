@@ -10,7 +10,7 @@ import { CORE_PAGE, listenForAudioWords, loudness, needsPageCore, noFilesWarning
  */
 needsPageCore();
 
-// Allowlists as in pwa-smoke.spec.ts: what browsers say that the app does not control.
+// Allowlists: what browsers say that the app does not control.
 const WARN_ALLOWLIST: RegExp[] = [
     /cross-origin isolated/i,
     /AudioContext was (not allowed|prevented)/i,

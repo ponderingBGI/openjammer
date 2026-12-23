@@ -9,11 +9,9 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { useAudioStore } from '../../store/audioStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
-import { useTransportStore } from '../../store/transportStore';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
 import { getConnectionBundleCount } from '../../utils/portSync';
-import { getExecutor } from '../../audio/executor';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { ContextMenu, type CanvasVerbs, type ContextMenuTarget } from './ContextMenu';
 import { announce } from '../../a11y/announce';
@@ -26,7 +24,6 @@ import { useAudioClipStore } from '../../store/audioClipStore';
 import { useLibraryStore, getSampleFile } from '../../store/libraryStore';
 import { createClipFromSample, generateWaveformPeaksAsync } from '../../utils/clipUtils';
 import { getAudioContext } from '../../audio/audioContext';
-import { isEditableTarget } from '../../utils/editableTarget';
 import { AudioClipVisual } from '../Clips/AudioClipVisual';
 import { ClipDragLayer } from '../Clips/ClipDragLayer';
 // The waveform editor is a heavy, on-demand modal (canvas rendering + clip DSP)
@@ -43,11 +40,9 @@ import { PresenceOverlay } from '../Collab/PresenceOverlay';
 import { registerBindingSet } from '../../keymap/registry';
 import { runHistory } from '../../keymap/history';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { useCollabStore } from '../../store/collabStore';
 import { useCorePresence } from '../../core/corePresenceStore';
 import './NodeCanvas.css';
 import { runAction } from '../Shell/runAction';
-import { isCoreMode } from '../../core/coreSwitch';
 import { toggleCoreSound } from '../../core/coreLiveStore';
 import { coreParts } from '../../core/coreParts';
 import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
@@ -88,7 +83,7 @@ export function NodeCanvas() {
     const [contextTarget, setContextTarget] = useState<ContextMenuTarget | null>(null);
     const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
 
-    // MIDI browser - open via store, MIDIIntegration handles rendering
+    // MIDI browser - open via store, CoreMIDIHost handles rendering
     const openMIDIBrowser = useMIDIStore((s) => s.openBrowser);
 
     // Right-click drag state (for pan vs context menu)
@@ -100,37 +95,6 @@ export function NodeCanvas() {
     // Track if Ctrl was held when starting selection box (for port selection mode)
     const selectionBoxCtrlHeld = useRef(false);
 
-    // Signal levels for audio visualization (connection key -> 0-1 level)
-    // Use ref for raw data (updated at 60fps) and throttle state updates to reduce re-renders
-    const [signalLevels, setSignalLevels] = useState<Map<string, number>>(new Map());
-    const signalLevelsRef = useRef<Map<string, number>>(new Map());
-    const signalUpdateScheduled = useRef(false);
-    const signalUpdateFrame = useRef<number | null>(null);
-
-    // Subscribe to signal level updates from the audio executor
-    // Throttle state updates to ~30fps to reduce re-renders while keeping smooth animation
-    useEffect(() => {
-        const unsubscribe = getExecutor().subscribeSignalLevels((levels) => {
-            signalLevelsRef.current = levels;
-
-            // Throttle state updates using requestAnimationFrame
-            if (!signalUpdateScheduled.current) {
-                signalUpdateScheduled.current = true;
-                signalUpdateFrame.current = requestAnimationFrame(() => {
-                    setSignalLevels(new Map(signalLevelsRef.current));
-                    signalUpdateScheduled.current = false;
-                });
-            }
-        });
-        return () => {
-            unsubscribe();
-            // Cancelled, the frame resets nothing: the canvas hidden behind
-            // another surface (`CanvasActivity`) would ask for none when shown.
-            if (signalUpdateFrame.current !== null) cancelAnimationFrame(signalUpdateFrame.current);
-            signalUpdateFrame.current = null;
-            signalUpdateScheduled.current = false;
-        };
-    }, []);
 
     // Canvas navigation store (simplified - just track which node we're viewing)
     const currentViewNodeId = useCanvasNavigationStore((s) => s.currentViewNodeId);
@@ -250,21 +214,13 @@ export function NodeCanvas() {
     // Audio store for mode switching
     const setCurrentMode = useAudioStore((s) => s.setCurrentMode);
 
-    // Collaboration presence (U23): publish local cursor / selection / view level
-    // to peers. These are no-ops when no session is active. On the core the
-    // people are those of the other pages on the same engine (`corePresence.ts`).
-    const coreActive = useCorePresence((s) => s.active);
-    const oldActive = useCollabStore((s) => s.status === 'connected');
-    const collabActive = coreActive || oldActive;
-    const oldCursor = useCollabStore((s) => s.setCursor);
-    const oldSelection = useCollabStore((s) => s.setSelection);
-    const oldViewNode = useCollabStore((s) => s.setViewNode);
-    const coreCursor = useCorePresence((s) => s.setCursor);
-    const coreSelection = useCorePresence((s) => s.setSelection);
-    const coreViewNode = useCorePresence((s) => s.setViewNode);
-    const publishCursor = coreActive ? coreCursor : oldCursor;
-    const publishSelection = coreActive ? coreSelection : oldSelection;
-    const publishViewNode = coreActive ? coreViewNode : oldViewNode;
+    // Presence: publish the local cursor / selection / view level to the people
+    // of the other pages on the same engine (`corePresence.ts`). No-ops when
+    // nobody else is there.
+    const collabActive = useCorePresence((s) => s.active);
+    const publishCursor = useCorePresence((s) => s.setCursor);
+    const publishSelection = useCorePresence((s) => s.setSelection);
+    const publishViewNode = useCorePresence((s) => s.setViewNode);
 
     // Mouse position state is updated only while connecting for the temporary cable.
     const [mousePos, setMousePos] = useState<Position>({ x: 0, y: 0 });
@@ -338,7 +294,7 @@ export function NodeCanvas() {
         },
         // On the core a paste lands where the pointer is, as the core's own
         // canvas does; off the canvas (a menu) it steps from the copy.
-        paste: () => pasteClipboard(isCoreMode() && pointerRef.current ? useCanvasStore.getState().screenToCanvas(pointerRef.current) : undefined),
+        paste: () => pasteClipboard(pointerRef.current ? useCanvasStore.getState().screenToCanvas(pointerRef.current) : undefined),
         duplicate: () => duplicateSelected(),
         selectAll: () => {
             const ids = useGraphStore.getState().getNodesAtLevel(currentViewNodeId).map((node) => node.id);
@@ -375,7 +331,7 @@ export function NodeCanvas() {
     }, [canvasVerbs]);
 
     // Handle opening MIDI browser (when 'Midi' is selected from context menu)
-    // MIDIIntegration handles the browser rendering and device selection
+    // CoreMIDIHost handles the browser rendering and device selection
     const handleOpenMIDIBrowser = useCallback(() => {
         openMIDIBrowser();
     }, [openMIDIBrowser]);
@@ -634,9 +590,8 @@ export function NodeCanvas() {
 
     // Handle drag over for library items
     const handleDragOver = useCallback((e: React.DragEvent) => {
-        // Allow drop if it's a library item, or (on the core) a kind from the Browser
-        // On the core also photos (a Photo node each) and a take dragged out of a Picture card.
-        if (e.dataTransfer.types.includes('application/library-item') || (isCoreMode() && (e.dataTransfer.types.includes(KIND_DRAG_TYPE) || e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')))) {
+        // A library item, a kind from the Browser, a sample, photos (a Photo node each) or a take dragged out of a Picture card.
+        if (e.dataTransfer.types.includes('application/library-item') || e.dataTransfer.types.includes(KIND_DRAG_TYPE) || e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
         }
@@ -644,8 +599,8 @@ export function NodeCanvas() {
 
     // Handle drop of library items onto canvas
     const handleDrop = useCallback(async (e: React.DragEvent) => {
-        // On the core: a kind dragged out of the Browser lands where it is let go.
-        const kind = isCoreMode() ? e.dataTransfer.getData(KIND_DRAG_TYPE) : '';
+        // A kind dragged out of the Browser lands where it is let go.
+        const kind = e.dataTransfer.getData(KIND_DRAG_TYPE);
         if (kind) {
             e.preventDefault();
             const binding = useCoreRuntime.getState().binding;
@@ -654,8 +609,8 @@ export function NodeCanvas() {
             if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             return;
         }
-        // On the core: a sample from the library becomes an `audio.sample` that plays it.
-        const blob = isCoreMode() ? e.dataTransfer.getData(BLOB_DRAG_TYPE) : '';
+        // A sample from the library becomes an `audio.sample` that plays it.
+        const blob = e.dataTransfer.getData(BLOB_DRAG_TYPE);
         if (blob) {
             e.preventDefault();
             const binding = useCoreRuntime.getState().binding;
@@ -666,8 +621,8 @@ export function NodeCanvas() {
             if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             return;
         }
-        // On the core: a take dragged out of a Picture card becomes a Photo node that starts from it.
-        const take = isCoreMode() ? e.dataTransfer.getData(TAKE_DRAG_TYPE) : '';
+        // A take dragged out of a Picture card becomes a Photo node that starts from it.
+        const take = e.dataTransfer.getData(TAKE_DRAG_TYPE);
         if (take) {
             e.preventDefault();
             const binding = useCoreRuntime.getState().binding;
@@ -681,8 +636,8 @@ export function NodeCanvas() {
             if (id && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             return;
         }
-        // On the core: photos dropped from the computer, a Photo node each.
-        if (isCoreMode() && e.dataTransfer.files.length) {
+        // Photos dropped from the computer, a Photo node each.
+        if (e.dataTransfer.files.length) {
             e.preventDefault();
             const binding = useCoreRuntime.getState().binding;
             const dropPhotos = coreParts()?.dropPhotosOnCanvas;
@@ -785,46 +740,8 @@ export function NodeCanvas() {
         capture: true, // Block all scrolling, handle custom zoom/pan
     });
 
-    // Keyboard row key mappings
-    const ROW_KEYS: Record<number, string[]> = {
-        1: ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
-        2: ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
-        3: ['z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/']
-    };
-
-    // Track active keyboard keys with their source keyboard ID
-    // This prevents stuck notes when mode changes between keydown and keyup
-    const activeKeyboardKeys = useRef<Map<string, { keyboardId: string; row: number; keyIndex: number }>>(new Map());
-    const flushActiveNotesRef = useRef<() => void>(() => {});
-
-    useEffect(() => {
-        const flush = () => flushActiveNotesRef.current();
-        const handleVisibilityChange = () => {
-            if (document.visibilityState === 'hidden') flush();
-        };
-        window.addEventListener('blur', flush);
-        document.addEventListener('visibilitychange', handleVisibilityChange);
-        return () => {
-            flush();
-            window.removeEventListener('blur', flush);
-            document.removeEventListener('visibilitychange', handleVisibilityChange);
-        };
-    }, []);
-
     // Handle keyboard shortcuts using keybindings store
     useEffect(() => {
-        const { emitKeyboardSignal, releaseKeyboardSignal } = useAudioStore.getState();
-
-        const flushActiveNotes = () => {
-            for (const active of activeKeyboardKeys.current.values()) {
-                releaseKeyboardSignal(active.keyboardId, active.row, active.keyIndex);
-            }
-            activeKeyboardKeys.current.clear();
-            const audio = useAudioStore.getState();
-            if (audio.controlDown && audio.activeKeyboardId) audio.emitControlUp(audio.activeKeyboardId);
-        };
-        flushActiveNotesRef.current = flushActiveNotes;
-
         function handleKeyDown(e: KeyboardEvent, actionId?: string) {
             // ESC Key - Unified escape behavior (works in all modes)
             if (actionId === 'canvas.escape') {
@@ -965,24 +882,10 @@ export function NodeCanvas() {
 
             /*
              * §4's LEVEL GRAMMAR — `E` goes in, `Q` comes out — and it reads the
-             * same way on all three surfaces, in EVERY mode.
-             *
-             * These two used to sit inside the `currentMode === 1` gate below,
-             * and their binding entries sat AFTER the computer-keyboard note row
-             * (`ROW_KEYS[1]` is `q w e r t y u i o p`) in the same set. Installing
-             * a rig switches the app into that rig's keyboard mode so typing plays
-             * straight away — and every preset rig that carries a Song also carries
-             * a keyboard — so from the first second of a first run, `E` over a
-             * selected Song node was a note and the arrangement was unreachable by
-             * key (W6-E2E finding F2).
-             *
-             * The note row is now the FALL-THROUGH rather than the gate: these
-             * entries are registered first, but they consume their key only when
-             * there is a level to change. Nothing selected, nothing to enter,
-             * already at the root — the key is a note again, so a jam with nothing
-             * selected (which is how a jam looks) plays exactly as before. In
-             * config mode they still always consume, because there is no note
-             * behind them and a rebound key must keep behaving as it always has.
+             * same way on all three surfaces, in EVERY mode. In a keyboard mode
+             * the letters are notes (`core/coreKeys.ts` takes them first while a
+             * node is played), so there these two consume their key only when
+             * there is a level to change.
              */
             if (actionId === 'canvas.exitLevel') {
                 // Out of a written node's source first, as out of a group.
@@ -1025,11 +928,6 @@ export function NodeCanvas() {
                     const definition = resolveNodeDefinition(selectedNode);
                     const canEnter = definition.canEnter !== false;
                     const hasChildren = Boolean(selectedNode.childIds && selectedNode.childIds.length > 0);
-                    if (selectedNode.type === 'song') {
-                        e.preventDefault();
-                        useUiViewStore.getState().setSurface('arrangement', selectedNode.id);
-                        return;
-                    }
                     // On the core the song is beside the patch: a track's node
                     // (`timeline.track`) is the way into it.
                     if ((selectedNode.data as Record<string, unknown>)[CORE_KIND_KEY] === 'timeline.track') {
@@ -1061,13 +959,11 @@ export function NodeCanvas() {
                 // Spacebar in config mode - toggle global play/pause for continuous sources
                 if (actionId === 'canvas.transport' && !e.repeat) {
                     e.preventDefault();
-                    if (isCoreMode()) {
-                        // The transport's code comes with the core's lazy chunk; without it, the sound as before.
-                        const session = useCoreRuntime.getState().binding?.session ?? null;
-                        const transport = coreParts()?.transport;
-                        if (transport) transport.toggleCoreTransport(session);
-                        else toggleCoreSound(session);
-                    } else useTransportStore.getState().toggleGlobalPause();
+                    // The transport's code comes with the core's lazy chunk; without it, the sound as before.
+                    const session = useCoreRuntime.getState().binding?.session ?? null;
+                    const transport = coreParts()?.transport;
+                    if (transport) transport.toggleCoreTransport(session);
+                    else toggleCoreSound(session);
                     return;
                 }
 
@@ -1220,129 +1116,21 @@ export function NodeCanvas() {
                 // `canvas.enterNode` (`E`) and `canvas.exitLevel` (`Q`) are handled
                 // ABOVE the gate — §4's level grammar is not a config-mode feature.
             }
-
-            // Keyboard input mode (modes 2-9)
-            if (currentMode > 1) {
-                const activeKeyboardId = useAudioStore.getState().activeKeyboardId;
-                if (activeKeyboardId) {
-                    // Handle spacebar for control signal (prevent repeat)
-                    if (e.code === 'Space' && !e.repeat) {
-                        e.preventDefault();
-                        const emitControlDown = useAudioStore.getState().emitControlDown;
-                        emitControlDown(activeKeyboardId);
-                        return;
-                    }
-
-                    // Check all three rows for the pressed key
-                    const key = actionId?.startsWith('note.')
-                        ? actionId.slice('note.'.length)
-                        : e.key.toLowerCase();
-                    for (let row = 1; row <= 3; row++) {
-                        const rowKeys = ROW_KEYS[row];
-                        const keyIndex = rowKeys?.indexOf(key);
-
-                        if (keyIndex !== -1) {
-                            e.preventDefault();
-                            // Store keyboardId at press time for reliable release
-                            // This prevents stuck notes if mode changes between keydown and keyup
-                            activeKeyboardKeys.current.set(e.key.toLowerCase(), { keyboardId: activeKeyboardId, row, keyIndex });
-                            emitKeyboardSignal(activeKeyboardId, row, keyIndex);
-                            break; // Only one row can match per key
-                        }
-                    }
-                }
-            }
         }
 
-        function handleKeyUp(e: KeyboardEvent) {
-            const key = e.key.toLowerCase();
-
-            // First check if this key was pressed in keyboard mode (stored in activeKeyboardKeys)
-            // This ensures the note is released even if mode changed since keydown
-            const storedKey = activeKeyboardKeys.current.get(key);
-            if (storedKey) {
-                e.preventDefault();
-                releaseKeyboardSignal(storedKey.keyboardId, storedKey.row, storedKey.keyIndex);
-                activeKeyboardKeys.current.delete(key);
-                return;
-            }
-
-            // Releases for active sources must win over editable-target routing.
-            if (isEditableTarget(e.target)) return;
-
-            const currentMode = useAudioStore.getState().currentMode;
-
-            // Keyboard input mode (modes 2-9) - release control signals
-            if (currentMode > 1) {
-                const activeKeyboardId = useAudioStore.getState().activeKeyboardId;
-                if (activeKeyboardId) {
-                    // Handle spacebar for control signal
-                    if (e.code === 'Space') {
-                        e.preventDefault();
-                        const emitControlUp = useAudioStore.getState().emitControlUp;
-                        emitControlUp(activeKeyboardId);
-                        return;
-                    }
-                }
-            }
-        }
-
-        /*
-         * §4's level grammar runs BEFORE the note row, and only these two do.
-         *
-         * Order inside a binding set is priority: `runSets` walks the entries and
-         * stops at the first whose `run` returns true. The note entries returned
-         * `event.defaultPrevented` after unconditionally consuming their key, so
-         * while any keyboard mode was live — which is every first run, because
-         * installing a rig selects that rig's keyboard mode — `E` and `Q` never
-         * reached the canvas at all.
-         *
-         * They are lifted above the row rather than the row being scoped to a
-         * focused keyboard node, because the row is played while looking at the
-         * whole canvas with nothing focused: taking that away would cost real
-         * playing to buy one key. Instead the handlers above fall through when
-         * they have nothing to do, so the row keeps every key that was not about
-         * to move the player somewhere. `canvas.transport` deliberately stays
-         * below: in a keyboard mode `Space` is the sustain pedal.
-         */
-        const levelActions = ['canvas.enterNode', 'canvas.exitLevel'];
-        const regularActions = [
-            'canvas.confirmNode',
+        const actions = [
+            'canvas.enterNode', 'canvas.exitLevel', 'canvas.confirmNode',
             'canvas.escape', 'edit.delete', 'canvas.deleteBackspace',
             'canvas.transport', 'view.ghostMode', 'edit.undo', 'edit.redo',
             'canvas.copy', 'canvas.paste', 'canvas.multiConnect',
             'canvas.selectAll', 'canvas.duplicate', 'view.zoomIn', 'view.zoomOut', 'view.resetView',
         ];
-        const noteActions = Object.values(ROW_KEYS).flat().map((key) => `note.${key}`);
         const unregister = registerBindingSet({
             id: 'node-canvas',
             scope: 'surface',
             surface: 'canvas',
             entries: [
-                ...levelActions.map((actionId) => ({
-                    actionId,
-                    run: (event: KeyboardEvent) => {
-                        handleKeyDown(event, actionId);
-                        return event.defaultPrevented;
-                    },
-                })),
-                ...noteActions.map((actionId) => ({
-                    actionId,
-                    guard: () => useAudioStore.getState().currentMode > 1,
-                    run: (event: KeyboardEvent) => {
-                        handleKeyDown(event, actionId);
-                        return event.defaultPrevented;
-                    },
-                })),
-                {
-                    actionId: 'note.controlSpace',
-                    guard: () => useAudioStore.getState().currentMode > 1,
-                    run: (event: KeyboardEvent) => {
-                        handleKeyDown(event, 'note.controlSpace');
-                        return event.defaultPrevented;
-                    },
-                },
-                ...regularActions.map((actionId) => ({
+                ...actions.map((actionId) => ({
                     actionId,
                     run: (event: KeyboardEvent) => {
                         handleKeyDown(event, actionId);
@@ -1351,12 +1139,8 @@ export function NodeCanvas() {
                 })),
             ],
         });
-        window.addEventListener('keyup', handleKeyUp);
-        return () => {
-            unregister();
-            window.removeEventListener('keyup', handleKeyUp);
-        };
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: ROW_KEYS (recreated each render), contextMenu/selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
+        return unregister;
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: contextMenu/selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
     }, [deleteSelected, toggleGhostMode, startConnecting, setCurrentMode, enterNode, exitToParent, allNodes, currentViewNodeId, copySelected, pasteClipboard, duplicateSelected, selectedClipIds, removeClip]);
 
     // Collaboration presence (U23): publish current view level + node selection
@@ -1506,11 +1290,6 @@ export function NodeCanvas() {
         const bundleCount = getConnectionBundleCount(conn, allNodes, allConnections);
         const isBundled = bundleCount > 1;
 
-        // Signal level for visualization — Cable maps it to width/opacity/glow.
-        // Audio: "sourceNodeId->targetNodeId" RMS key; control: connection ID.
-        const audioConnectionKey = `${conn.sourceNodeId}->${conn.targetNodeId}`;
-        const signalLevel = signalLevels.get(audioConnectionKey) ?? signalLevels.get(conn.id) ?? 0;
-
         return (
             <Cable
                 key={conn.id}
@@ -1520,21 +1299,20 @@ export function NodeCanvas() {
                 selected={isSelected}
                 bundled={isBundled}
                 bundleCount={bundleCount}
-                signalLevel={signalLevel}
                 onSelect={() => selectConnection(conn.id)}
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is a deliberate cache-bust: getPortPosition reads the portPositionCache ref (untracked), so this callback must change identity when the cache is invalidated after DOM paint, or cables render with stale anchor positions
-    }, [getPortPosition, selectedConnectionIds, selectConnection, allNodes, allConnections, signalLevels, portLayoutVersion]);
+    }, [getPortPosition, selectedConnectionIds, selectConnection, allNodes, allConnections, portLayoutVersion]);
 
     /*
-     * Bundled cables (core only, `docs/bundled-cables.md`): the wires of this
+     * Bundled cables (`docs/bundled-cables.md`): the wires of this
      * level between the same two nodes are drawn as one rope. Worked out once
-     * per change of the wires, in one pass; null off the core, where every
-     * wire is drawn as before.
+     * per change of the wires, in one pass; null until the core's lazy chunk is
+     * here, when every wire is drawn on its own.
      */
     const cableLayout = useMemo(() => {
-        const parts = isCoreMode() ? coreParts()?.cables : undefined;
+        const parts = coreParts()?.cables;
         return parts ? parts.cablesOf(connections.values()) : null;
     }, [connections]);
 
@@ -1610,13 +1388,11 @@ export function NodeCanvas() {
 
     const renderRope = useCallback((rope: { key: string; sourceNodeId: string; type: Connection['type']; wires: Connection[] }) => {
         const wires: CableBundleWire[] = [];
-        let signal = 0;
         for (const conn of rope.wires) {
             const start = getPortPosition(conn.sourceNodeId, conn.sourcePortId);
             const end = getPortPosition(conn.targetNodeId, conn.targetPortId);
             if (!start || !end) continue;
             wires.push({ id: conn.id, start, end });
-            signal = Math.max(signal, signalLevels.get(`${conn.sourceNodeId}->${conn.targetNodeId}`) ?? signalLevels.get(conn.id) ?? 0);
         }
         if (wires.length < 2) return wires.length ? renderConnection(rope.wires.find((conn) => conn.id === wires[0]!.id)!) : null;
         const ids = wires.map((wire) => wire.id);
@@ -1628,7 +1404,6 @@ export function NodeCanvas() {
                 wires={wires}
                 kind={rope.type}
                 selectedIds={chosen}
-                signalLevel={signal}
                 onSelectAll={() => selectWires(ids)}
                 onSelectWire={selectConnection}
                 onRopeMouseDown={(event) => pressRope(rope, event)}
@@ -1636,7 +1411,7 @@ export function NodeCanvas() {
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: getPortPosition reads an untracked cache
-    }, [getPortPosition, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, signalLevels, portLayoutVersion, bundleInHand]);
+    }, [getPortPosition, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, portLayoutVersion, bundleInHand]);
 
     // The bundle in hand: from its sockets (a cable being moved) or its handle, to the pointer.
     const bundlePointer = useBundleDrag((s) => s.pointer);

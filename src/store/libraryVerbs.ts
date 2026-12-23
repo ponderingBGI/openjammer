@@ -22,7 +22,7 @@
  *     carries references, and undoing "trash a file" restores the reference, not
  *     a copy of the audio.
  *  2. **Opt-in, never a blanket wrapper.** `libraryStore` is written to by
- *     folder scans, waveform loads and relink passes as well as by players. A
+ *     folder scans and waveform loads as well as by players. A
  *     `set`-wrapper diff (the graph's trick) would push undo entries for a
  *     directory scan. So a caller opts in per gesture with
  *     {@link recordLibraryEdit}, and everything else stays out of history.
@@ -130,16 +130,7 @@ function diffLibrary(
     return moved ? { forward, inverse } : null;
 }
 
-/**
- * `sealed` steps are for a gesture whose payload is destroyed OUTSIDE the store
- * and cannot come back: permanently deleting an item, or emptying the trash,
- * both of which drop the item's waveform and file handle from IndexedDB. The
- * step's inverse is its forward, so `Ctrl+Z` consumes it and changes nothing: it
- * neither resurrects a record whose payload is gone (a row that looks restored
- * and plays nothing is a lie) nor walks past it into the entry that would delete
- * the card. Both callers ask first, in the card.
- */
-function finish(before: LibrarySnapshot, label: string, scope: HistoryScope, sealed: boolean): void {
+function finish(before: LibrarySnapshot, label: string, scope: HistoryScope): void {
     // The same guard `graphStore` and `arrangementStore` open their recorders
     // with. Replaying history must never record history. No call site can reach
     // it that way today — every one is a DOM handler, and the driver writes
@@ -149,9 +140,7 @@ function finish(before: LibrarySnapshot, label: string, scope: HistoryScope, sea
     const delta = diffLibrary(before, snapshot());
     if (!delta) return;
     const forward: EditVerb = { domain: 'library', verb: delta.forward };
-    const inverse: EditVerb = sealed
-        ? structuredClone(forward)
-        : { domain: 'library', verb: delta.inverse };
+    const inverse: EditVerb = { domain: 'library', verb: delta.inverse };
     useHistoryStore.getState().record([forward], [inverse], label, scope);
 }
 
@@ -167,20 +156,7 @@ function finish(before: LibrarySnapshot, label: string, scope: HistoryScope, sea
 export function recordLibraryEdit(label: string, mutate: () => void, scope: HistoryScope = 'graph'): void {
     const before = snapshot();
     mutate();
-    finish(before, label, scope, false);
-}
-
-/** The sealed recorder for the two asynchronous destroyers (`emptyTrash`,
- *  `permanentlyDeleteItem`): the snapshot is taken before the await so the step
- *  still lands even though the store settles a tick later. */
-export async function recordSealedLibraryEditAsync(
-    label: string,
-    mutate: () => Promise<void>,
-    scope: HistoryScope = 'graph',
-): Promise<void> {
-    const before = snapshot();
-    await mutate();
-    finish(before, label, scope, true);
+    finish(before, label, scope);
 }
 
 registerHistoryDriver((verbs) => {

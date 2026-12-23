@@ -20,7 +20,6 @@ import { cancelRender, fetchRender, renderSong, type RenderOutcome } from '../co
 import { exportForAgentOnCore, renderAskOf } from '../../components/Export/coreSongExport';
 import { NodeSocket } from './nodeSocket';
 import { attachCoreGraph } from '../coreGraph';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { OJ, skipWithoutOj } from './ojBinary';
 import './kindsRun';
@@ -155,7 +154,6 @@ describe.skipIf(SKIP)('a song exported by a served engine', () => {
         expect(await long).toMatchObject({ status: 'cancelled' });
     }, 120_000);
     it('waits for the song edits on their way, so an export right after an edit renders the edited song', async () => {
-        _resetCoreModeForTests(true);
         // The page's binding on the second page: its song binding sends the arrangement's edits one at a time.
         const binding = attachCoreGraph(other);
         try {
@@ -171,7 +169,6 @@ describe.skipIf(SKIP)('a song exported by a served engine', () => {
         } finally {
             binding.detach();
             useArrangementStore.getState().setArrangement(null);
-            _resetCoreModeForTests(undefined);
         }
     }, 120_000);
 });

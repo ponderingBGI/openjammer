@@ -8,7 +8,6 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { TrackLaneView } from '../TrackLaneView';
 import type { Arrangement } from '../../../song/types';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useArrangementStore } from '../../../store/arrangementStore';
 
 beforeAll(() => {
@@ -20,12 +19,10 @@ afterEach(() => {
     cleanup();
     useArrangementStore.setState({ armedTrackIds: [] });
     window.history.replaceState(null, '', '/');
-    _resetCoreModeForTests();
 });
 
 function at(address: string) {
     window.history.replaceState(null, '', address);
-    _resetCoreModeForTests();
 }
 
 function lane(type: string) {

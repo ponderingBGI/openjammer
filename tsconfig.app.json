@@ -8,9 +8,8 @@
     "types": ["vite/client", "node"],
     "skipLibCheck": true,
 
-    /* Path mapping for the shared TS protocol package (the wire/event SSOT). */
+    /* Path mapping for the workspace packages (design tokens, components). */
     "paths": {
-      "@openjammer/oj-protocol": ["./packages/oj-protocol-ts/src/index.ts"],
       "@openjammer/oj-tokens": ["./packages/oj-tokens/src/index.ts"],
       "@openjammer/oj-ui": ["./packages/oj-ui/src/index.ts"]
     },

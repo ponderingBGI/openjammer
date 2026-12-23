@@ -9,46 +9,27 @@
  * `arrangementStore.stop()` has always carried that behaviour. What made it
  * unreachable was every CALLER asking one question too few — `if (isPlaying)
  * stop() else play()` — so the second press played and §7's sentence could not be
- * performed by any human (W6-E2E finding F1). These tests drive the shipped
- * callers, not `stop()` directly: `transportStore.toggleGlobalPause` is the pill's
- * only handler and the canvas's `Space`, and `stopReturnsToOrigin` is the shared
- * predicate the two DAW surfaces' `Space` bindings and the pill's glyph read.
+ * performed by any human (W6-E2E finding F1). These tests drive the decision the
+ * shipped callers make, not `stop()` directly: `press()` below is the arrangement's
+ * (and the piano roll's) `Space` binding, with the retry a button showing Play
+ * owes an engine that never answered, and `stopReturnsToOrigin` is the shared
+ * predicate those bindings and the pill's glyph read.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { stopReturnsToOrigin, useArrangementStore } from '../arrangementStore';
-import { useTransportStore } from '../transportStore';
+import { setSongTransportDriver, stopReturnsToOrigin, transportAwaitingEngine, useArrangementStore, type SongTransportDriver } from '../arrangementStore';
 import type { Arrangement } from '../../song/types';
 
-const executorSpies = vi.hoisted(() => ({
-    getTimelineBackend: vi.fn(() => 'wasm' as const),
-    startArrangementPreview: vi.fn(),
-    updateArrangementPreview: vi.fn(),
-    stopArrangementPreview: vi.fn(),
-    seekArrangement: vi.fn(),
-    setArrangementLoop: vi.fn(),
-    setArrangementPunch: vi.fn(),
-    setArrangementClick: vi.fn(),
-    setArrangementCountIn: vi.fn(),
-    subscribeLiveNotes: vi.fn(() => () => {}),
-    stopArrangementRecording: vi.fn(async () => null),
-    pauseContinuousSources: vi.fn(),
-    resumeContinuousSources: vi.fn(),
-    transportCallback: null as null | ((frame: {
-        sample: number; tick: number; bar: number; beat: number; phase: number;
-        motion: number; rec: boolean; loop_on: boolean;
-    }) => void),
-    subscribeTransport: vi.fn((callback) => {
-        executorSpies.transportCallback = callback;
-        return () => {};
-    }),
-}));
-
-vi.mock('../../audio/executor', () => ({
-    getExecutor: () => executorSpies,
-    isTauri: () => false,
-}));
 vi.mock('../../utils/log', () => ({ logger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }) }));
+
+/** The song's transport (the core's), faked: it plays nothing and says what it was asked. */
+const core = {
+    play: vi.fn(),
+    pause: vi.fn(),
+    seek: vi.fn(),
+    loop: vi.fn(),
+    lacks: vi.fn(() => 'lacks'),
+};
 
 /** 120 BPM at PPQ 960 and 48 kHz: one tick is exactly 25 samples. */
 const SAMPLES_PER_TICK = 25;
@@ -69,19 +50,31 @@ const seed: Arrangement = {
 };
 
 const store = () => useArrangementStore.getState();
-/** The gesture a hand actually makes: the pill's click handler and canvas `Space`. */
-const press = () => useTransportStore.getState().toggleGlobalPause();
+/**
+ * The gesture a hand actually makes: `Space` on the arrangement or the piano
+ * roll (`ArrangementSurface`'s `arrangement.transport`), asking the engine
+ * again first when it never answered the last start.
+ */
+const press = () => {
+    const state = store();
+    if (transportAwaitingEngine(state)) state.retryTransport();
+    else if (state.isPlaying || stopReturnsToOrigin(state)) state.stop();
+    else state.play();
+};
+/** The engine's frame, as the driver's owner hands it to the store. */
 const acknowledge = (tick: number, motion: number) =>
-    executorSpies.transportCallback!({ sample: tick * SAMPLES_PER_TICK, tick, bar: 1, beat: 1, phase: 0, motion, rec: false, loop_on: false });
+    store().receiveTransportFrame({ sample: tick * SAMPLES_PER_TICK, tick, bar: 1, beat: 1, phase: 0, motion, rec: false, loop_on: false });
 
 describe('W6-T F1 — the transport gesture', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        setSongTransportDriver(core as unknown as SongTransportDriver);
         store().setArrangement(seed);
     });
     afterEach(() => {
         useArrangementStore.setState({ isPlaying: false, returnToOriginArmed: false });
         store().setArrangement(null);
+        setSongTransportDriver(null);
     });
 
     it('press ×2 freezes honestly, press ×3 returns to where playback started', () => {
@@ -98,11 +91,13 @@ describe('W6-T F1 — the transport gesture', () => {
         expect(store().playheadTick, 'and the playhead freezes exactly where it was').toBe(LATER);
         expect(stopReturnsToOrigin(), 'which arms the second Stop').toBe(true);
 
-        executorSpies.seekArrangement.mockClear();
+        core.seek.mockClear();
         press();
         expect(store().isPlaying, 'the third press must NOT play — it is the second Stop').toBe(false);
-        expect(executorSpies.seekArrangement).toHaveBeenCalledTimes(1);
-        expect(executorSpies.seekArrangement).toHaveBeenLastCalledWith(BAR_5 * SAMPLES_PER_TICK);
+        expect(core.play).toHaveBeenCalledTimes(1);
+        expect(core.seek).toHaveBeenCalledTimes(1);
+        expect(core.seek).toHaveBeenLastCalledWith(expect.anything(), BAR_5);
+        expect(store().pendingSeekSample).toBe(BAR_5 * SAMPLES_PER_TICK);
         expect(store().playOriginTick).toBe(BAR_5);
     });
 

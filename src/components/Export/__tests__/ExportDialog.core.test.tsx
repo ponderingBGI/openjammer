@@ -17,7 +17,6 @@ vi.mock('../../../keymap/useKeymap', () => ({ useModalKeymap: vi.fn(), useBindin
 
 import { CoreSession } from '../../../core/CoreSession';
 import { useCoreRuntime } from '../../../core/coreRuntime';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import type { CoreGraphBinding } from '../../../core/coreGraph';
 import { FakeEngine } from '../../../core/__tests__/fakeEngine';
 import type { Arrangement } from '../../../song/types';
@@ -48,7 +47,6 @@ let running = false;
 const clicked: string[] = [];
 
 async function onEngine(at: string) {
-    _resetCoreModeForTests(true);
     window.history.replaceState(null, '', at);
     engine = new FakeEngine();
     running = false;
@@ -84,7 +82,6 @@ afterEach(() => {
     cleanup();
     session?.close();
     useCoreRuntime.setState({ binding: null, status: 'idle' });
-    _resetCoreModeForTests(undefined);
     window.history.replaceState(null, '', '/');
     delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
     native = false;
