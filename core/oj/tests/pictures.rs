@@ -5293,6 +5293,14 @@ fn picture_text_writes_words_as_large_as_they_fit_and_makes_them_glow() {
         None
     );
 
+    // Over nothing it is half there and as red as before.
+    let clear = draw(
+        "I",
+        "colour=1,0,0 back=0,0,0,0 width=160 height=90 size=1 opacity=0.5",
+        "",
+    );
+    assert_eq!(clear.2[middle..middle + 4], [255, 0, 0, 128]);
+
     // Nothing of a long text is cut off, whatever the shape of the picture; and smaller is smaller.
     for shape in [
         "width=160 height=90",

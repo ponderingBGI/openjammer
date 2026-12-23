@@ -1401,7 +1401,14 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     };
 
     /** A song that is played before it has a track gets its transport by then, unless one is on its way with a first track. */
-    const makeTransport = (arr: Arrangement) => patchEdit(() => (transportNode() ? [] : [transportLine(freeId(session.patch, 'transport', new Set()), arr)]), () => transportCame(arr));
+    const makeTransport = (arr: Arrangement) => {
+        let made = arr;
+        patchEdit(() => {
+            // The tempo and the meter as they are by then.
+            made = store.getState().arrangement ?? arr;
+            return transportNode() ? [] : [transportLine(freeId(session.patch, 'transport', new Set()), made)];
+        }, () => transportCame(made));
+    };
 
     /** A transport made here started at the tempo and meter of `arr`. */
     const transportCame = (arr: Arrangement) => {

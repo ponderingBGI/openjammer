@@ -26,55 +26,62 @@ pub fn process(_: &mut State, p: &Ports) {
     let now = p.value(IN_POSITION) + 0.02;
 
     // The line whose start was last, and when the next one is.
-    let (mut line, mut from, mut to) = ("", f32::MIN, f32::MAX);
-    let mut sung = |words, at: f32| {
+    let (mut line, mut row, mut from, mut to) = ("", 0, f32::MIN, f32::MAX);
+    let mut sung = |words, of: usize, at: f32| {
         if at <= now && at >= from {
-            (line, from) = (words, at);
+            (line, row, from) = (words, of, at);
         } else if at > now {
             to = to.min(at);
         }
     };
-    let mut next = 0.0;
-    for whole in p.text(IN_LYRICS).trim_end().lines() {
-        let mut words = whole.trim();
-        let (mut marks, mut heading) = ([0.0; 16], false);
-        let mut count = 0;
-        // A chorus may carry a mark for each time it is sung.
-        while let Some((inside, after)) = words
-            .strip_prefix('[')
-            .and_then(|rest| rest.split_once(']'))
-        {
-            match mark(inside.trim(), per_bar, bpm) {
-                Some(at) if count < marks.len() => {
-                    marks[count] = at;
-                    count += 1;
-                }
-                Some(_) => {}
+    let (mut next, mut end) = (0.0, 0.0_f32);
+    for (i, whole) in p.text(IN_LYRICS).trim_end().lines().enumerate() {
+        let (mut words, mut heading, mut marked) = (whole.trim(), false, false);
+        while let Some((inside, after)) = in_brackets(words) {
+            match mark(inside, per_bar, bpm) {
+                Some(_) => marked = true,
                 None => heading = true,
             }
-            words = after.trim_start();
+            words = after;
         }
         // `[Chorus]` and `[ar: Somebody]` are not sung.
         if heading && words.is_empty() {
             continue;
         }
-        if count == 0 {
-            marks[0] = next;
-            count = 1;
-        }
-        for at in &marks[..count] {
-            sung(words, *at);
+        let follows = next;
+        let mut sing = |at: f32| {
+            sung(words, i + 1, at);
             next = at + turn;
+            end = end.max(next);
+        };
+        if !marked {
+            sing(follows);
+            continue;
+        }
+        // A chorus may carry a mark for each time it is sung.
+        let mut rest = whole.trim();
+        while let Some((inside, after)) = in_brackets(rest) {
+            if let Some(at) = mark(inside, per_bar, bpm) {
+                sing(at);
+            }
+            rest = after;
         }
     }
     // After the last line there is nothing more.
-    sung("", next);
+    sung("", 0, end);
 
     p.set_text(OUT_LINE, line);
+    p.set(OUT_ROW, if line.is_empty() { 0.0 } else { row as f32 });
     let along = if from == f32::MIN || to == f32::MAX {
         0.0
     } else {
         (now - from) / (to - from)
     };
     p.set(OUT_ALONG, along.clamp(0.0, 1.0));
+}
+
+/// What the brackets at the start of a line hold, and what comes after them.
+fn in_brackets(line: &str) -> Option<(&str, &str)> {
+    let (inside, after) = line.strip_prefix('[')?.split_once(']')?;
+    Some((inside.trim(), after.trim_start()))
 }

@@ -130,6 +130,12 @@ describe('the timeline behind the canvas', () => {
         expect(backstage(shared).has('beat')).toBe(false);
     });
 
+    it('keeps the card of a held transport that was put on the canvas, before anything is wired to it', () => {
+        const patch = docFromLines(['node beat ctl.transport autoplay=0']);
+        expect(backstage(patch, docFromLines([])).has('beat')).toBe(true);
+        expect(backstage(patch, docFromLines(['node beat place x=10 y=20'])).has('beat')).toBe(false);
+    });
+
     it('keeps the track of an instrument that was undone off the canvas, until something hears its mix again', () => {
         const patch = track(docFromLines(PLAYED));
         const left = change(patch, ['del synth', 'unwire out.audio']);

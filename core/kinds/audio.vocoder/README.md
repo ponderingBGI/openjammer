@@ -2,7 +2,7 @@
 
 Makes a synth speak: what is said into `voice` is heard with the notes and the colour of `synth`, the robot voice.
 
-- Both are cut into the same 18 bands, and each band of the synth gets as loud as that band of the voice is. A synth with many overtones, such as a saw, speaks clearest, and chords do too.
+- Both are cut into the same 24 bands, and each band of the synth gets as loud as that band of the voice is. A synth with many overtones, such as a saw, speaks clearest, and chords do too.
 - It is silent while the synth is, and while nobody speaks.
 - `shift` moves the bands of the synth, in semitones: up sounds smaller, down larger.
 - `consonants` lets the highest part of the voice itself through, for an s and a t.
