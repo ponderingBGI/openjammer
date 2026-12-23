@@ -548,7 +548,8 @@ export function NodeCanvas() {
             e.preventDefault();
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
             // The drag and the level are read now: both may be others once this waits.
-            void coreParts()?.dropFiles(e.dataTransfer, at, useCanvasNavigationStore.getState().currentViewNodeId);
+            const wire = (e.target as Element).closest('.oj-cable-group')?.querySelector<SVGElement>('[data-wire]')?.dataset.wire;
+            void coreParts()?.dropFiles(e.dataTransfer, at, useCanvasNavigationStore.getState().currentViewNodeId, wire);
             return;
         }
     }, []);
@@ -1181,6 +1182,7 @@ export function NodeCanvas() {
                 bundleCount={bundleCount}
                 onSelect={() => selectConnection(conn.id)}
                 onTake={(event) => pressRope({ sourceNodeId: conn.sourceNodeId, type: conn.type, wires: [conn] }, event)}
+                data-wire={conn.id}
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is a deliberate cache-bust: getPortPosition reads the portPositionCache ref (untracked), so this callback must change identity when the cache is invalidated after DOM paint, or cables render with stale anchor positions

@@ -21,7 +21,7 @@ import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
 import { droppedFiles } from '../utils/droppedFiles';
 import { unzipped } from '../utils/unzipped';
-import { stepBackForCard } from '../utils/stepBack';
+import { stepBackForCards } from '../utils/stepBack';
 import { addAddon, openerOf, setAlways, type Opener } from './addons';
 import type { CoreGraphBinding } from './coreGraph';
 import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
@@ -30,7 +30,8 @@ import { useCoreRuntime } from './coreRuntime';
 import { asWav, WAV_KINDS } from './coreSamples';
 import { inWebCore } from './coreSwitch';
 import { importWorkflow, OPENS_WORKFLOW } from './coreWorkflows';
-import { GROUP_PREFIX } from './coreGroups';
+import { GROUP_PREFIX, parseLeadConnection } from './coreGroups';
+import { goesOnAWire } from './kindActions';
 import { findPlugins } from './corePlugins';
 import { tauriBridge } from './desktopBridge';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
@@ -128,7 +129,7 @@ async function nodes(binding: CoreGraphBinding, wanted: ReadonlyArray<{ kind: st
     if (!result.ok) return { why: result.reasons[0] ?? 'the engine refused it' };
     choose(ids, holder);
     // They stand under one another: with the last, all are in sight.
-    if (useCanvasNavigationStore.getState().currentViewNodeId === holder) stepBackForCard(ids.at(-1)!);
+    if (useCanvasNavigationStore.getState().currentViewNodeId === holder) stepBackForCards([ids.at(-1)!]);
     return { ids };
 }
 
@@ -191,7 +192,10 @@ function patchTogether(dropped: DroppedPatch, addons: readonly Addon[], binding:
     };
 }
 
-function pluginTogether(as: DroppedPlugin[]): Together {
+/** The cable something was let go on, when a sound effect can go into it: not a lead of a group's panel, which is no wire of the patch. */
+const soundWire = (wire: string | undefined) => (wire && !parseLeadConnection(wire) && useGraphStore.getState().connections.get(wire)?.type === 'audio' ? wire : null);
+
+function pluginTogether(as: DroppedPlugin[], on: string | undefined): Together {
     const { file } = as[0]!;
     return {
         files: [file],
@@ -201,22 +205,37 @@ function pluginTogether(as: DroppedPlugin[]): Together {
         place: async (binding, at, holder) => {
             // The system asks; meanwhile it stands where it was let go.
             const waits = put({ files: [file], needs: [], place: nothing, at, holder, state: 'adding' });
+            const here = () => useCanvasNavigationStore.getState().currentViewNodeId === holder;
+            // Chosen, the cable shows where it will go, and takes the one that is picked among many.
+            const choosesWire = () => soundWire(on) && here() && useGraphStore.setState({ selectedNodeIds: new Set(), selectedConnectionIds: new Set([on!]) });
+            choosesWire();
             const kinds = await installPlugin(binding, as);
             dismissAsk(waits.id);
             if ('why' in kinds) return [{ file, why: kinds.why }];
+            const wire = soundWire(on);
+            if (kinds.length === 1 && wire && goesOnAWire(kinds[0]!)) {
+                const into = useGraphStore.getState().connections.get(wire)!.targetNodeId;
+                const id = await binding.insertKind(kinds[0]!.id, wire);
+                if (id) choose([id], holder);
+                if (id && here()) stepBackForCards([id, into]);
+                return [];
+            }
             if (kinds.length === 1) {
                 const made = await nodes(binding, [{ kind: kinds[0]!.id }], `Add ${file.name}`, at, holder);
                 return 'why' in made ? [{ file, why: made.why }] : [];
             }
             // One file with many in it: the person picks among them where it was let go.
-            if (kinds.length && useCanvasNavigationStore.getState().currentViewNodeId === holder) openAsk({ at, words: kinds[0]!.plugin?.vendor });
+            if (kinds.length && here()) {
+                choosesWire();
+                openAsk({ at, words: kinds[0]!.plugin?.vendor });
+            }
             return [];
         },
     };
 }
 
-/** Files, or what a drag let go, on the canvas at a place, at the level it showed then. */
-export async function dropFiles(source: DataTransfer | readonly File[], at: Position, holder: string | null): Promise<void> {
+/** Files, or what a drag let go, on the canvas at a place or on a cable (`wire`), at the level it showed then. */
+export async function dropFiles(source: DataTransfer | readonly File[], at: Position, holder: string | null, wire?: string): Promise<void> {
     const binding = useCoreRuntime.getState().binding;
     if (!binding) return;
     const dropped = await unzipped(Array.isArray(source) ? source.map((file: File) => ({ path: file.name, file })) : await droppedFiles(source as DataTransfer));
@@ -225,7 +244,7 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
     if (said instanceof Error) return sayFailed(dropped.map(({ file }) => ({ file, why: said.message })), at, holder);
     const { patches, rest: others } = await patchesIn(dropped);
     const { plugins, rest } = pluginsIn(others, said.addons);
-    const groups: Together[] = [...patches.map((patch) => patchTogether(patch, said.addons, binding)), ...plugins.map(pluginTogether)];
+    const groups: Together[] = [...patches.map((patch) => patchTogether(patch, said.addons, binding)), ...plugins.map((as) => pluginTogether(as, wire))];
     const byInput = new Map<string, Together>();
     const opened = await Promise.all(rest.map(async ({ path, file }) => ({ from: cameIn(path), file, opener: await openerOf(file, said.addons) })));
     // Of a folder or a zip, what nothing opens is said only when nothing else of it is taken.

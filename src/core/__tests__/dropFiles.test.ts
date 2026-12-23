@@ -15,6 +15,7 @@ vi.mock('../coreSwitch', async (original) => ({ ...(await original<typeof import
 const toasts = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock('sonner', () => ({ toast: toasts }));
 
+import { useGraphStore } from '../../store/graphStore';
 import { useCorePlugins } from '../corePlugins';
 import { useCoreRuntime } from '../coreRuntime';
 import type { CoreGraphBinding } from '../coreGraph';
@@ -318,6 +319,38 @@ describe('a plugin', () => {
         await dropFiles([file('lsp.clap')], AT, null);
         expect(heard.mock.calls[0]![0].detail).toEqual({ at: AT, words: 'LSP' });
         expect(edits).toEqual([]);
+    });
+
+    it('let go on a cable goes into it, when sound runs through both', async () => {
+        const { edits } = engine();
+        const binding = useCoreRuntime.getState().binding!;
+        const insertKind = vi.fn(async () => 'hall');
+        Object.assign(binding, { insertKind });
+        const kinds = binding.session.kinds as Map<string, Kind>;
+        kinds.set('clap.hall', { ...KINDS.get('audio.reverb')!, id: 'clap.hall' });
+        kinds.set('clap.organ', { ...KINDS.get('audio.sine')!, id: 'clap.organ' });
+        const before = useGraphStore.getState().connections;
+        useGraphStore.setState({ connections: new Map([['out.audio', { type: 'audio' }], ['synth.pitch', { type: 'control' }]]) as unknown as typeof before });
+        const chosen = () => [...useGraphStore.getState().selectedConnectionIds];
+        const drop = async (kind: string, wire: string) => {
+            let shown: string[] = [];
+            app(() => {
+                shown = chosen();
+                return { said: 'yes', kinds: [kind] };
+            });
+            await dropFiles([file('Some.clap')], AT, null, wire);
+            return shown;
+        };
+        expect(await drop('clap.hall', 'out.audio')).toEqual(['out.audio']);
+        expect(insertKind).toHaveBeenCalledExactlyOnceWith('clap.hall', 'out.audio');
+        expect([...useGraphStore.getState().selectedNodeIds]).toEqual(['hall']);
+        expect([chosen(), edits]).toEqual([[], []]);
+
+        await drop('clap.organ', 'out.audio');
+        expect(await drop('clap.hall', 'synth.pitch')).toEqual([]);
+        expect(insertKind).toHaveBeenCalledOnce();
+        expect(edits).toHaveLength(2);
+        useGraphStore.setState({ connections: before, selectedNodeIds: new Set(), selectedConnectionIds: new Set() });
     });
 
     it('needs the desktop app', async () => {

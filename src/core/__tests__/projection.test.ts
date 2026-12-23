@@ -496,6 +496,11 @@ describe('intents become ops', () => {
         // Four dials of its own, beside the two that follow the song.
         expect(wide('ctl.cycle')).toBeGreaterThanOrEqual(340);
         expect(wide('note.arp')).toBeLessThan(300);
+        // A plugin shows its first six, however many it has.
+        const m = model([]);
+        const cut = m.kinds.get('audio.lowpass')!.in.find((port) => port.name === 'cutoff')!;
+        const kinds = new Map(m.kinds).set('clap.hall', { id: 'clap.hall', in: Array.from({ length: 40 }, (_, n) => ({ ...cut, name: `p${n}` })), out: [], plugin: { format: 'clap' } } as unknown as Kind);
+        expect(restingSize({ ...m, kinds }, 'clap.hall').width).toBe(500);
     });
 
     it('says which inputs a wire drives, and gives text and colour inputs to the generic face', () => {

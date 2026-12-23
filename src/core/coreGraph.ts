@@ -33,7 +33,7 @@ import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntr
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { cardsAt, placeInSight } from '../utils/canvasInSight';
 import { roomOnCable } from '../utils/roomOnCable';
-import { stepBackFor } from '../utils/stepBack';
+import { stepBackFor, stepBackForCards } from '../utils/stepBack';
 import { logger } from '../utils/log';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
@@ -74,6 +74,7 @@ import {
     kindForNewNode,
     moveLines,
     nodeSize,
+    restingSize,
     takeCopy,
     swapLines,
     typeSwapLines,
@@ -565,9 +566,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (!on || detached) return;
             store.setState({ selectedNodeIds: new Set([on]), selectedConnectionIds: new Set() });
             // What moved on to make room stays in sight.
-            const cards = cardsAt(viewed());
-            const [one, next] = [cards.get(on), cards.get(into)];
-            if (one && next) stepBackFor({ x: Math.min(one.x, next.x), y: Math.min(one.y, next.y), width: Math.max(one.x + one.width, next.x + next.width) - Math.min(one.x, next.x), height: Math.max(one.y + one.height, next.y + next.height) - Math.min(one.y, next.y) });
+            stepBackForCards([on, into]);
             return;
         }
         const level = scope(viewed());
@@ -1534,7 +1533,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     }
                     // Between the two cards the wire joins, which make room, unless a place was asked for.
                     const ends = position ? null : cardsOn(now.model.patch, local);
-                    const room = ends && roomOnCable(new Map([...cardsAt(holder)].map(([card, box]) => [card.slice(now.prefix.length), box])), ...ends, nodeSize(now.model, kind));
+                    const room = ends && roomOnCable(new Map([...cardsAt(holder)].map(([card, box]) => [card.slice(now.prefix.length), box])), ...ends, restingSize(now.model, kind));
                     const places = room ? [...moveLines(now.model, overlayOf(levelOf(now)), room.moved), `layout node ${id} place x=${Math.round(room.at.x)} y=${Math.round(room.at.y)}`] : [];
                     const edit = [...lines, ...places, `unwire ${local}`, `wire ${was} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${local}`];
                     return scopedLines(now.kind, room ? edit : keepPlaces(now, edit));
