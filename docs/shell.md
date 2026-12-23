@@ -191,6 +191,10 @@ played alone and kept in its own lane, and what was played before stays with its
 passes over that move. A layer, a split, a cable pulled out or a second keyboard is somebody's own
 patch, and stays; so does the keyboard while a take is recorded.
 
+**An instrument and its track go together.** Taken off the canvas, an instrument takes along the
+track that plays only it, and the keyboard goes to the instrument that came in last of those that
+stay. One `Ctrl+Z` brings all of it back.
+
 **What is added plays.** An effect goes behind the card that is chosen, else before the speaker;
 an instrument takes the keyboard and goes to the speaker beside what is there
 (`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
