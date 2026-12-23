@@ -646,12 +646,32 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip__take { position: absolute; z-index: 5; right: 4px; bottom: 4px; min-width: 20px; height: 16px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--bg-tertiary); color: var(--text-secondary); font: 500 var(--text-xs)/16px var(--font-mono); text-align: center; pointer-events: none; }
 
 /*
- * A clip of sound's gain and fades (on the core). The overlay lies over the
+ * How loud a clip is: a line across it, always there, higher the louder. Under
+ * the hand it is clear, has a grip in its middle and says the level; pulled up
+ * or down it goes along, pulled sideways it is the clip that moves.
+ */
+.arrangement-clip__level { --hand: 50%; position: absolute; z-index: 3; right: 10px; left: 10px; height: 9px; transform: translateY(-50%); cursor: ns-resize; }
+.arrangement-clip__level::before { position: absolute; top: 4px; right: -10px; left: -10px; height: 1px; background: var(--text-primary); opacity: .3; transition: opacity var(--motion-fast); content: ''; }
+.arrangement-clip__level::after { position: absolute; top: 2px; left: clamp(9px, var(--hand), 100% - 9px); width: 18px; height: 5px; border-radius: 3px; background: var(--timeline-selection); opacity: 0; transform: translateX(-50%) scaleX(.5); transition: opacity var(--motion-fast), transform var(--motion-spring); content: ''; }
+.arrangement-clip:hover > .arrangement-clip__level::before { opacity: .55; }
+.arrangement-clip__level:hover::before,
+.arrangement-clip.is-levelling > .arrangement-clip__level::before { background: var(--timeline-selection); opacity: 1; }
+.arrangement-clip:hover > .arrangement-clip__level::after,
+.arrangement-clip.is-levelling > .arrangement-clip__level::after { opacity: 1; transform: translateX(-50%); }
+.arrangement-clip__level > b { position: absolute; bottom: 8px; left: clamp(28px, var(--hand), max(28px, 100% - 28px)); padding: 0 6px; border-radius: var(--radius-pill); background: color-mix(in oklab, var(--timeline-selection) 16%, var(--bg-tertiary)); color: var(--text-primary); font: 500 var(--text-xs)/16px var(--font-mono); white-space: nowrap; opacity: 0; transform: translateX(-50%); transition: opacity var(--motion-fast); pointer-events: none; }
+.arrangement-clip__level:hover > b,
+.arrangement-clip.is-levelling > .arrangement-clip__level > b { opacity: 1; }
+.arrangement-clip.is-locked > .arrangement-clip__level { pointer-events: none; }
+.arrangement-clip.is-dragging > .arrangement-clip__level,
+.arrangement-surface:is([data-tool="erase"], [data-tool="knife"]) .arrangement-clip__level { visibility: hidden; }
+@media (pointer: coarse) { .arrangement-clip__level { height: 21px; } .arrangement-clip__level::before { top: 10px; } .arrangement-clip__level::after { top: 8px; } }
+
+/*
+ * A clip of sound's fades (on the core). The overlay lies over the
  * clip and lets the pointer through but for its handles, which show on the clip
  * under the hand, and on the chosen one while it is the only one. A fade is drawn as what it takes away: the sound
  * above its curve is veiled in the clip's own ground, and the curve is a
- * hairline. The gain line crosses the sound at its level; its grips are the
- * same squares as the trim grips.
+ * hairline.
  */
 /* No z-index of its own: it stacks right over its clip, and a later clip that overlaps it covers it, as the clips cover each other. */
 .arrangement-clip-shape { position: absolute; pointer-events: none; }
@@ -661,21 +681,16 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip-shape__fade,
 .arrangement-clip-shape__gain { position: absolute; opacity: 0; pointer-events: none; transition: opacity var(--motion-fast); touch-action: none; }
 .arrangement-clip:hover + .arrangement-clip-shape:not(.is-locked) > .arrangement-clip-shape__fade,
-.arrangement-clip:hover + .arrangement-clip-shape:not(.is-locked) > .arrangement-clip-shape__gain,
 .arrangement-clip-shape:not(.is-locked):hover > .arrangement-clip-shape__fade,
-.arrangement-clip-shape:not(.is-locked):hover > .arrangement-clip-shape__gain,
 .arrangement-surface:not([data-several]) .arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__fade,
-.arrangement-surface:not([data-several]) .arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__gain,
-.arrangement-clip-shape__fade:focus-visible,
-.arrangement-clip-shape__gain:focus-visible { opacity: 1; pointer-events: auto; }
+.arrangement-clip-shape__fade:focus-visible { opacity: 1; pointer-events: auto; }
+.arrangement-clip-shape__gain:focus-visible { opacity: 1; }
 /* A fade grip: a 7px square on the top of the sound, centred on where the fade ends. */
 .arrangement-clip-shape__fade { width: 7px; height: 7px; margin-top: 1px; border: 1px solid var(--timeline-clip-bg); border-radius: 2px; background: var(--timeline-selection); cursor: ew-resize; }
 .arrangement-clip-shape__fade.is-in { transform: translateX(-50%); }
 .arrangement-clip-shape__fade.is-out { transform: translateX(50%); }
-/* The gain line: a hairline across the sound, with a 7px band to grab it by. */
-.arrangement-clip-shape__gain { right: 8px; left: 8px; height: 7px; transform: translateY(-50%); cursor: ns-resize; }
-.arrangement-clip-shape__gain::before { position: absolute; top: 3px; right: 0; left: 0; height: 1px; background: var(--timeline-selection); content: ''; }
-.arrangement-clip-shape__gain::after { position: absolute; top: 0; left: 50%; width: 14px; height: 7px; border-radius: 2px; background: var(--timeline-selection); transform: translateX(-50%); content: ''; }
+/* The line of the level, for the keys: only its focus shows. */
+.arrangement-clip-shape__gain { right: 8px; left: 8px; height: 7px; border-radius: 3px; transform: translateY(-50%); }
 .arrangement-clip-shape__fade:focus-visible,
 .arrangement-clip-shape__gain:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 /* What a drag sets, while it sets it: the take count's pill, top right. */

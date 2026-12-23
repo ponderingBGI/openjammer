@@ -5,22 +5,26 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { ownPointerGesture } from './pointerGestureLifetime';
 import { Hint } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
-import { dbToGain, draggedGain, fadeLabel, fadeLine, fadePath, gainHeight, gainLabel, gainToDb, nextShape } from './clipShape';
+import { dbToGain, fadeLabel, fadeLine, fadePath, gainHeight, gainLabel, gainToDb, nextShape } from './clipShape';
 
 /**
- * A clip of sound's gain and fades, over the clip: the fades drawn as the
- * part of the sound they take away, a handle at the inner end of each (drag
- * it along the clip; double-click it for the next curve), and the gain line
- * across the sound (drag it up or down, Shift for fine steps; double-click it
- * for unity). Each drag is one step of undo, through the same verbs the agent
- * uses (`setClipFade`, `setClipGain`). The handles show on a chosen or
- * hovered clip; the fades always show, since they are what is heard.
+ * A clip's level and fades, over the clip. The fades of a clip of sound are
+ * drawn as the part of the sound they take away, a handle at the inner end of
+ * each: drag it along the clip, double-click it for the next curve. Each drag
+ * is one step of undo, through the same verbs the agent uses (`setClipFade`,
+ * `setClipGain`). The handles show on a chosen or hovered clip; the fades
+ * always show, since they are what is heard. The line of its level is the
+ * clip's own, for the hand (`useClipGesture.ts`); here it is for the keys.
  *
  * It lies beside the clip's button rather than inside it, so the handles are
  * controls of their own (sliders, with arrow keys) and not inside another.
  */
-export function ClipShapeView({ clip, left, y, width, height, top, pxPerTick, ppq, bpm, selected, name }: {
+export function ClipShapeView({ clip, fades, levelled, left, y, width, height, top, pxPerTick, ppq, bpm, selected, name }: {
     clip: ArrangementClip;
+    /** It has fades: it is a sound. */
+    fades: boolean;
+    /** There is room for the line of its level. */
+    levelled: boolean;
     left: number;
     /** Where the clip stands in its lane. */
     y: number;
@@ -94,15 +98,6 @@ export function ClipShapeView({ clip, left, y, width, height, top, pxPerTick, pp
         });
     };
 
-    const gainDown = (event: ReactPointerEvent<HTMLElement>) => {
-        const startY = event.clientY;
-        const from = clip.gain;
-        drag(event, 'Clip gain', (move) => {
-            const gain = draggedGain(from, move.clientY - startY, sound, move.shiftKey);
-            return { verbs: [{ kind: 'setClipGain', clipId, gain: gain === 1 ? undefined : gain }], said: gainLabel(gain) };
-        });
-    };
-
     const apply = (verb: Verb) => {
         if (!locked) useArrangementStore.getState().apply(verb);
     };
@@ -153,14 +148,13 @@ export function ClipShapeView({ clip, left, y, width, height, top, pxPerTick, pp
     const outPath = fadePath('out', clip.fadeOut?.shape, fadeOutPx, width, sound, top);
     return (
         <div className={`arrangement-clip-shape${selected ? ' is-selected' : ''}${locked ? ' is-locked' : ''}`} style={{ left, top: y, width, height }} data-clip-shape={clipId}>
-            {(inPath || outPath) && <svg className="arrangement-clip-shape__fades" width={width} height={height} aria-hidden="true">
+            {fades && (inPath || outPath) && <svg className="arrangement-clip-shape__fades" width={width} height={height} aria-hidden="true">
                 {inPath && <path className="arrangement-clip-shape__cut" d={inPath} />}
                 {outPath && <path className="arrangement-clip-shape__cut" d={outPath} />}
                 {inPath && <path className="arrangement-clip-shape__curve" d={fadeLine('in', clip.fadeIn?.shape, fadeInPx, width, sound, top)} />}
                 {outPath && <path className="arrangement-clip-shape__curve" d={fadeLine('out', clip.fadeOut?.shape, fadeOutPx, width, sound, top)} />}
             </svg>}
-            {width >= 24 && <>
-                <Hint hint={gainLabel(clip.gain)} explain={HINTS.clipGain.explain}><span
+            {levelled && <span
                     className="arrangement-clip-shape__gain"
                     style={{ top: lineY }}
                     role="slider"
@@ -170,10 +164,9 @@ export function ClipShapeView({ clip, left, y, width, height, top, pxPerTick, pp
                     aria-valuemax={12}
                     aria-valuenow={Math.max(-60, Math.round(gainToDb(clip.gain) * 10) / 10)}
                     aria-valuetext={gainLabel(clip.gain)}
-                    onPointerDown={gainDown}
-                    onDoubleClick={(event) => { event.stopPropagation(); if (clip.gain !== undefined && clip.gain !== 1) apply({ kind: 'setClipGain', clipId, gain: undefined }); }}
                     onKeyDown={gainKey}
-                /></Hint>
+                />}
+            {fades && width >= 24 && <>
                 <Hint hint={fadeLabel('in', clip.fadeIn, ppq, bpm)} explain={HINTS.clipFade.explain}><span
                     className="arrangement-clip-shape__fade is-in"
                     style={{ left: fadeInPx, top }}
