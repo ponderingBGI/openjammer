@@ -115,6 +115,8 @@ export interface PlannedEdit {
     renamed: Map<string, string>;
     /** The patch as it will be. */
     after: CoreDoc;
+    /** What it leaves inside the groups it is about, by their kinds. */
+    groups?: ReadonlyMap<string, { kind: Kind; patch: CoreDoc }>;
 }
 
 export interface EditPlace {
@@ -133,8 +135,8 @@ export interface EditPlace {
 /** `name <id> <words>`, the words quoted or not. */
 export const NAME_LINE = /^name (\S+) "?(.*?\S)"?$/;
 
-/** The lines for an edit written as patch text, or why it is none. */
-export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: string, place: EditPlace): PlannedEdit | { refused: string } {
+/** The lines for an edit written as patch text, or why it is none. `keepPlaces`: where every node is seen is written too. */
+export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: string, place: EditPlace, keepPlaces = false): PlannedEdit | { refused: string } {
     // `unwire <node.out> -> <node.in>` pulls one of several wires out: the core's own op names only the input.
     const ops: Array<CoreOp & { from?: string }> = [];
     let tidy = false;
@@ -156,10 +158,10 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
             const op = parseOp(one ? `unwire ${one[2]}` : line);
             if (op) ops.push(one ? { ...op, from: one[1] } : op);
         } catch {
-            return { refused: `line ${i + 1} is not an op: ${line}\nAn op is: node <id> <kind> port=value ... | wire <node.out> -> <node.in> | unwire <node.in> | unwire <node.out> -> <node.in> | set <node.port> <value> | unset <node.port> | kind <id> <kind> | del <id> | name <id> <words> | tidy` };
+            return { refused: `line ${i + 1} is not an op: ${line}\nAn op is: node <id> <kind> port=value ... | wire <node.out> -> <node.in> | unwire <node.in> | unwire <node.out> -> <node.in> | set <node.port> <value> | unset <node.port> | kind <id> <kind> | del <id> | name <id> <words> | tidy | group <id> <node> <node> ... | ungroup <id>` };
         }
     }
-    if (!ops.length && !tidy && !called.size) return { refused: 'the edit holds no line' };
+    if (!ops.length && !tidy && !called.size && !keepPlaces) return { refused: 'the edit holds no line' };
 
     const names = new Map<string, string>();
     const taken = new Set(claimed);
@@ -263,7 +265,7 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     const { placed, pushed } = tidy ? placeAll(model, after, place) : placeNew(model, after, added, place);
     for (const [id, at] of placed) lines.push(`layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
     // A name is kept with the place.
-    if (placed.size || pushed.size || given.size) {
+    if (placed.size || pushed.size || given.size || keepPlaces) {
         // The others get the places they are seen at written too, or the next look at the patch would lay them out anew.
         const there = new Map([...model.patch.nodes].filter(([id]) => after.nodes.has(id)));
         const positions = new Map([...there.keys()].flatMap((id) => (place.placeOf(id) ? [[id, place.placeOf(id)!] as const] : [])));
