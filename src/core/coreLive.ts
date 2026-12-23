@@ -48,7 +48,7 @@ function settings(rest: string): Map<string, string> {
     // `device="USB Audio"` may hold spaces: take quoted values whole.
     for (const match of rest.matchAll(/(\w+)=("(?:[^"\\]|\\.)*"|\S+)/g)) {
         const raw = match[2]!;
-        found.set(match[1]!, raw.startsWith('"') ? unescapeDevice(raw.slice(1, -1)) : raw);
+        found.set(match[1]!, unquoteDevice(raw));
     }
     return found;
 }
@@ -200,6 +200,9 @@ function unescapeDevice(inside: string): string {
         return ESCAPED[char!] ?? char!;
     });
 }
+
+/** A device name read back from what {@link quoteDevice} wrote; one without quotes is itself. */
+export const unquoteDevice = (said: string): string => (/^".*"$/.test(said) ? unescapeDevice(said.slice(1, -1)) : said);
 
 /**
  * A device name as `audio device` and `audio input` take it: in quotes, so
@@ -353,6 +356,24 @@ export function parseTimeLine(rest: string): CoreTime | null {
     const [heard, made, rate] = rest.split(/\s+/).map(Number);
     if (![heard, made, rate].every((n) => Number.isFinite(n))) return null;
     return { heard: heard!, made: made!, rate: rate! };
+}
+
+/** Samples of a sound output, its sides beside each other, from a frame of the audio clock on. */
+export interface CorePiece {
+    frame: number;
+    rate: number;
+    channels: number;
+    samples: Float32Array;
+}
+
+/** Read what `tap` answers: `<node.port> <frame> <rate> <channels> <samples as base64, or - for none>`. */
+export function parsePiece(rest: string): CorePiece | null {
+    const [, ...words] = rest.split(' ');
+    const [frame, rate, channels] = words.map(Number);
+    const text = words[3];
+    if (text === undefined || ![frame, rate, channels].every((n) => Number.isFinite(n))) return null;
+    const bytes = Uint8Array.from(text === '-' ? '' : atob(text), (c) => c.charCodeAt(0));
+    return { frame: frame!, rate: rate!, channels: channels!, samples: new Float32Array(bytes.buffer, 0, Math.floor(bytes.length / 4)) };
 }
 
 /** A stored blob as a constant names it. */

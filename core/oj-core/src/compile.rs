@@ -2,6 +2,7 @@
 //! flat schedule the executor can run without thinking.
 
 use crate::kind::{Fail, Flow, Kinds, PortSpec};
+use crate::order::gathered;
 use crate::patch::{Node, Patch, PortRef};
 use crate::text::{Const, Error};
 use alloc::collections::{BTreeMap, BinaryHeap};
@@ -254,12 +255,8 @@ pub(crate) fn problems(patch: &Patch, kinds: &Kinds, open: &[PortRef]) -> Vec<Er
 /// Check `patch` and, unless only the check is wanted, schedule it.
 fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>> {
     let mut errors = Vec::new();
-    let index: BTreeMap<&str, usize> = patch
-        .nodes
-        .iter()
-        .enumerate()
-        .map(|(i, n)| (n.id.as_str(), i))
-        .collect();
+    let index: BTreeMap<&str, usize> =
+        gathered((patch.nodes.iter().enumerate()).map(|(i, n)| (n.id.as_str(), i)));
     let specs: Vec<_> = patch
         .nodes
         .iter()

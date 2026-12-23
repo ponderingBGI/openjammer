@@ -1,4 +1,5 @@
 import { tickToBarBeat, type Timebase } from '../../song/time';
+import type { ArrangementClip } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
 
 export function tickToPx(tick: number, leftTick: number, pxPerTick: number): number {
@@ -26,6 +27,62 @@ export const NAMED_LANE = 30;
  */
 export function pitchRows(range: PitchRange, height: number, { above = CLIP_NAME_HEIGHT, below = 4 }: { above?: number; below?: number } = {}): { top: number; row: number } {
     return { top: above, row: Math.max(1, height - above - below) / Math.max(1, range.hi - range.lo + 1) };
+}
+
+/** Room above the clips of a lane, and as much below them. */
+export const LANE_EDGE = 4;
+
+/** What a clip has of its lane's height: the `row`th of `of`. */
+export interface Share { row: number; of: number }
+const ALONE: Share = { row: 0, of: 1 };
+
+/** Where a clip stands in its lane, in pixels from its top, and how high it is. */
+export function shareBox(laneHeight: number, { row, of }: Share = ALONE): { top: number; height: number } {
+    const all = laneHeight - 2 * LANE_EDGE;
+    const at = (index: number) => Math.round((index * (all + 2)) / of);
+    return { top: LANE_EDGE + at(row), height: Math.max(1, at(row + 1) - at(row) - 2) };
+}
+
+type Sound = Pick<ArrangementClip, 'id' | 'startTick' | 'lengthTick' | 'layerIndex'>;
+
+/** How much two sounds may lie over each other and still be one after the other: a beat, or half of the shorter one. */
+export const meeting = (a: Pick<Sound, 'lengthTick'>, b: Pick<Sound, 'lengthTick'>, ppq: number): number => Math.min(ppq, a.lengthTick / 2, b.lengthTick / 2);
+
+/**
+ * The sounds of a lane that are heard at once, a voice and the one sung over
+ * it, stand above each other, the earlier one of the two on top. The others
+ * are not named. A take lies over the ones it replaces.
+ */
+export function sharesOf(sounds: readonly Sound[], ppq: number): ReadonlyMap<string, Share> {
+    const beside = new Map<Sound, Sound[]>();
+    const sorted = [...sounds].sort((a, b) => a.startTick - b.startTick);
+    sorted.forEach((one, index) => {
+        const end = one.startTick + one.lengthTick;
+        for (let next = index + 1; next < sorted.length && sorted[next]!.startTick < end; next++) {
+            const other = sorted[next]!;
+            const both = Math.min(end, other.startTick + other.lengthTick) - other.startTick;
+            if ((one.layerIndex ?? 0) !== (other.layerIndex ?? 0) || both <= meeting(one, other, ppq)) continue;
+            for (const [from, to] of [[one, other], [other, one]] as const) beside.set(from, [...(beside.get(from) ?? []), to]);
+        }
+    });
+    const rows = new Map<Sound, number>();
+    for (const sound of sounds) {
+        const taken = (beside.get(sound) ?? []).map((other) => rows.get(other));
+        let row = 0;
+        while (taken.includes(row)) row++;
+        rows.set(sound, row);
+    }
+    const shares = new Map<string, Share>();
+    const seen = new Set<Sound>();
+    for (const sound of beside.keys()) {
+        if (seen.has(sound)) continue;
+        const together = [sound];
+        seen.add(sound);
+        for (const one of together) for (const other of beside.get(one)!) if (!seen.has(other)) { seen.add(other); together.push(other); }
+        const of = Math.max(...together.map((one) => rows.get(one)!)) + 1;
+        for (const one of together) if (one.id !== undefined) shares.set(one.id, { row: rows.get(one)!, of });
+    }
+    return shares;
 }
 
 /** A stretch of a clip's picture, in pixels from the clip's start. */

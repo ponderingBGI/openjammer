@@ -1699,7 +1699,11 @@ fn a_job_waits_for_the_bytes_of_a_photo_that_are_not_here_yet_and_runs_once_they
     // runs once, with the photo.
     let listening = serving.listen(&place, "watch gen.busy", 3.0);
     std::thread::sleep(Duration::from_millis(300));
-    let piece = format!("blob {hex} {} 0 {}", jpeg.len(), oj::ws::base64(&jpeg));
+    let piece = format!(
+        "blob {hex} {} 0 {}",
+        jpeg.len(),
+        oj_core::base64::encode(&jpeg)
+    );
     let sent = serving.tell(&place, &piece);
     assert!(sent.ok, "{}", sent.out);
     until("the take with the photo", || takes(&serving, "gen") == 1);
@@ -3031,7 +3035,11 @@ fn a_press_is_let_go_when_the_inputs_change_before_its_job_begins() {
         made.out
     );
     assert!(serving.tell(&place, "set gen.prompt \"ship\"").ok);
-    let piece = format!("blob {hex} {} 0 {}", jpeg.len(), oj::ws::base64(&jpeg));
+    let piece = format!(
+        "blob {hex} {} 0 {}",
+        jpeg.len(),
+        oj_core::base64::encode(&jpeg)
+    );
     assert!(serving.tell(&place, &piece).ok);
     until("gen waits for a press", || {
         serving
@@ -4431,12 +4439,13 @@ fn served_previews_follow_the_job_without_becoming_outputs_or_results() {
     );
     let pixels = format!("pixels {hash}");
     let rgba = [20, 0, 0, 255];
-    assert!(tell(&pixels)
-        .out
-        .contains(&format!("{pixels} 2x1 {}", oj::ws::base64(&rgba.repeat(2)))));
+    assert!(tell(&pixels).out.contains(&format!(
+        "{pixels} 2x1 {}",
+        oj_core::base64::encode(&rgba.repeat(2))
+    )));
     assert!(tell(&format!("{pixels} 1"))
         .out
-        .contains(&format!("{pixels} 1x1 {}", oj::ws::base64(&rgba))));
+        .contains(&format!("{pixels} 1x1 {}", oj_core::base64::encode(&rgba))));
     assert!(!tell(&format!("pixels {}", sample(1))).ok);
     assert!(!tell(&format!("results keep {hash}")).ok);
     let values = say_all(

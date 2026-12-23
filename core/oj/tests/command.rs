@@ -3093,7 +3093,7 @@ fn a_served_patch_gives_a_client_the_pixels_of_a_picture() {
     // So many opaque red pixels, as the answer writes them.
     let red = |pixels: usize| {
         let bytes = [255u8, 0, 0, 255].repeat(pixels);
-        oj::ws::base64(&bytes)
+        oj_core::base64::encode(&bytes)
     };
     until("the picture is made", || {
         oj(&["tell", &patch, "pixels sky.picture"])
@@ -4271,7 +4271,7 @@ fn two_clients_that_send_the_same_bytes_at_once_do_not_spoil_each_other() {
         .chunks(oj::blobs::PIECE)
         .enumerate()
         .map(|(i, piece)| {
-            let text = oj::ws::base64(piece);
+            let text = oj_core::base64::encode(piece);
             format!(
                 "blob {hex} {} {} {text}\n",
                 bytes.len(),
@@ -4378,7 +4378,11 @@ fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
             said.push(answer);
         }
     };
-    let piece = format!("blob {hat_hex} {} 0 {}", hat.len(), oj::ws::base64(&hat));
+    let piece = format!(
+        "blob {hat_hex} {} 0 {}",
+        hat.len(),
+        oj_core::base64::encode(&hat)
+    );
     let (ok, said) = ask(&piece);
     assert!(
         !ok && said.iter().any(|l| l.contains("does not lack")),
@@ -4403,7 +4407,13 @@ fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
     let other = oj::hash::hex(&oj::hash::of(b"wanted"));
     assert!(ask(&format!("keep {other} 4")).0);
     assert!(!ask(&format!("blob {other} 4 0 AAAAAA==")).0);
-    assert!(!ask(&format!("blob {other} 6 0 {}", oj::ws::base64(b"wanted"))).0);
+    assert!(
+        !ask(&format!(
+            "blob {other} 6 0 {}",
+            oj_core::base64::encode(b"wanted")
+        ))
+        .0
+    );
     assert!(oj(&["tell", &patch, "blobs"])
         .out
         .contains(&format!("stored {hat_hex} {} here", hat.len())));
@@ -4443,7 +4453,7 @@ fn an_edit_between_the_pieces_of_a_kept_blob_lets_none_of_them_go() {
     let (ok, said) = ask(&format!(
         "blob {hex} {} 0 {}",
         hat.len(),
-        oj::ws::base64(&hat[..half])
+        oj_core::base64::encode(&hat[..half])
     ));
     assert!(ok, "{said:?}");
     // Someone edits the patch while the bytes are on their way.
@@ -4451,7 +4461,7 @@ fn an_edit_between_the_pieces_of_a_kept_blob_lets_none_of_them_go() {
     let (ok, said) = ask(&format!(
         "blob {hex} {} {half} {}",
         hat.len(),
-        oj::ws::base64(&hat[half..])
+        oj_core::base64::encode(&hat[half..])
     ));
     assert!(ok && said.contains(&format!("kept {hex}")), "{said:?}");
     assert_eq!(std::fs::read(format!("{patch}.blobs/{hex}")).unwrap(), hat);

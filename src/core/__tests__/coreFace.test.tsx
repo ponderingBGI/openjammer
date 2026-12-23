@@ -10,6 +10,7 @@ import { CoreLivePanel } from '../../components/Nodes/CoreLiveFaces';
 import { manifestForDynamic } from '../../engine/manifest';
 import { useGraphStore } from '../../store/graphStore';
 import { useCoreRuntime } from '../coreRuntime';
+import { useCoreAudioSettings } from '../coreAudioSettings';
 import { CoreValueHub } from '../coreValues';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { writeWav } from '../coreSamples';
@@ -27,6 +28,7 @@ const PATCH = [
     `node sp audio.sampler zone1=blob:${'b'.repeat(64)}:piano.wav`,
     'node v audio.voice family=8',
     'node clock ctl.transport',
+    'node mic audio.in',
     'node loop audio.looper',
     'node p ctl.pulse',
     'wire p.tick -> loop.stop',
@@ -47,6 +49,7 @@ function face(id: string) {
 const frames: Array<() => void> = [];
 let say: (ref: string, value: string) => void = () => {};
 const updateNodeData = vi.fn();
+const setInput = vi.fn(async () => true);
 const fire = vi.fn(async (ref: string, _value?: number) => ({ ok: !ref.endsWith('.undo'), lines: [], reasons: ref.endsWith('.undo') ? ['the looper is busy'] : [] }));
 
 beforeEach(() => {
@@ -72,13 +75,14 @@ beforeEach(() => {
         fire,
     };
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
-    useCoreRuntime.setState({ hub, binding: { session, model: () => model } as never, status: 'live' });
+    useCoreRuntime.setState({ hub, binding: { session, model: () => model, setInput } as never, status: 'live' });
     useGraphStore.setState({ updateNodeData, nodes });
 });
 
 afterEach(() => {
     cleanup();
     updateNodeData.mockReset();
+    setInput.mockClear();
     fire.mockClear();
     useCoreRuntime.setState({ hub: null, binding: null, status: 'idle' });
 });
@@ -189,6 +193,18 @@ describe('CoreFace', () => {
         expect(document.activeElement).toBe(replace);
         fireEvent.click(replace);
         expect(chosen).toHaveBeenCalled();
+    });
+
+    it('lets a singer hear themselves, once the microphone has a track', () => {
+        const mic = nodes.get('mic')!;
+        useCoreAudioSettings.setState({ listed: true });
+        const { rerender } = render(<CoreLivePanel kind="audio.in" node={mic} />);
+        expect(screen.queryByRole('checkbox', { name: 'Hear yourself' })).toBeNull();
+        rerender(<CoreLivePanel kind="audio.in" node={{ ...mic, data: { ...mic.data, coreMicTrack: { id: 'sung', live: false } } }} />);
+        const live = screen.getByRole('checkbox', { name: 'Hear yourself' });
+        expect(live).not.toBeChecked();
+        fireEvent.click(live);
+        expect(setInput).toHaveBeenCalledWith('sung', 'monitor', '1', 'Hear yourself');
     });
 
     it('picks a voice family by name', () => {

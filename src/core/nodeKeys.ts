@@ -18,6 +18,16 @@ export const CORE_KIND_KEY = 'coreKind';
  */
 export const CORE_DRIVEN_KEY = 'coreDriven';
 
+/** On a microphone with a track in the song: that track, and whether what is sung now is heard with it ({@link MicTrack}). */
+export const CORE_MIC_TRACK_KEY = 'coreMicTrack';
+export interface MicTrack {
+    id: string;
+    live: boolean;
+}
+
+/** The kind that is the patch's sound input: a microphone, a guitar. */
+export const AUDIO_IN_KIND = 'audio.in';
+
 /** What a library row carries when it is dragged on the core: its `blob:<hash>:<name>` constant. */
 export const BLOB_DRAG_TYPE = 'application/x-openjammer-blob';
 
