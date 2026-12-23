@@ -10,13 +10,13 @@ import type { Answer, Pages } from './pages';
 export const INSTRUCTIONS = [
     'Openjammer is a canvas for music and media that is open on this person\'s computer: nodes and wires that play while you change them.',
     'They are making something right now. Do what they asked, keep what they have, and do not stop the sound unless they want that.',
-    'Look at the patch before you change it (`look`), and do a whole request in one `edit`. Every change shows on their canvas at once and is one step of their undo.',
+    'Call `open` first: it answers at once when you are in already. Look at the patch before you change it (`look`), and do a whole request in one `edit`. Every change shows on their canvas at once and is one step of their undo.',
     'Only what is wired to an `audio.out` is heard.',
 ].join(' ');
 
 const OPEN: Tool = {
     name: 'open',
-    description: 'Open Openjammer in the person\'s browser, when a tool says it is not open. Waits until they have let you in.',
+    description: 'Begin with this. Opens Openjammer in the person\'s browser if it is not open, and waits until they have let you in.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { title: 'Open Openjammer', readOnlyHint: true, openWorldHint: false },
 };

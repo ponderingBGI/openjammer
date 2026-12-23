@@ -11,6 +11,7 @@ import { RulerStack } from './RulerStack';
 import { rulerHeight } from './rulerHeight';
 import { HandMarks } from './HandMarks';
 import { GridLayer } from './GridLayer';
+import { carriesSound, dropSounds } from './soundDrop';
 import { TrackLaneView } from './TrackLaneView';
 import { PlayheadLayer } from './PlayheadLayer';
 import { useTimelineView } from './useTimelineView';
@@ -23,7 +24,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { toggleTransport } from '../../core/toggleTransport';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { emptySong } from '../../song/emptySong';
-import { keysOfTrack, openLanes } from '../../song/beginSong';
+import { keysOfTrack, openLanes, soundTrack } from '../../song/beginSong';
 import { keepLatest, shownPhrase, useInk } from '../../song/ink';
 import { useShallow } from 'zustand/react/shallow';
 import { HINTS } from '../../hints';
@@ -118,6 +119,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
     // Ref'd for the key bindings, which are registered once and not on every zoom.
     const isBlank = song === null;
+    /** A sound held over the ground below the lanes, where it gets a track of its own. */
+    const [soundBelow, setSoundBelow] = useState(false);
     const fitAll = () => fit(arrangement.tracks.some((track) => track.clips.length) ? lengthTicks : FIRST_BARS * tb.ticksPerBar);
     const live = useRef({ field, fitAll, glideTo, zoomStep, bringIntoSight });
     useEffect(() => { live.current = { field, fitAll, glideTo, zoomStep, bringIntoSight }; });
@@ -261,6 +264,20 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                 className="arrangement-scroll"
                 ref={scrollRef}
                 onScroll={onScroll}
+                onDragOver={(event) => {
+                    // A lane has taken it already, and shows so itself.
+                    if (event.defaultPrevented || !carriesSound(event)) { setSoundBelow(false); return; }
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'copy';
+                    setSoundBelow(true);
+                }}
+                onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSoundBelow(false); }}
+                onDrop={(event) => {
+                    setSoundBelow(false);
+                    if (event.defaultPrevented || !carriesSound(event)) return;
+                    const x = event.clientX - event.currentTarget.getBoundingClientRect().left + event.currentTarget.scrollLeft - headerWidth;
+                    dropSounds(event, x, (name) => soundTrack(name, useArrangementStore.getState().mintId), arrangement, viewport.pxPerTick);
+                }}
             >
                 <div
                     className="arrangement-timeline-content"
@@ -397,6 +414,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                     <div className="arrangement-lanes" role="list" aria-label="Tracks" style={{ paddingTop: offsets[firstLane], height: lanesEnd }}>
                         {arrangement.tracks.slice(firstLane, lastLane).map((track, offset) => <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={firstLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} blank={isBlank} lane={isBlank ? open[0] : undefined} keys={kept[firstLane + offset]} />)}
                         {more.map((lane, at) => <TrackLaneView key={lane.instrument} track={{ id: `lane:${lane.instrument}`, name: lane.name, ref: lane.instrument, clips: [] }} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={LANE_HEIGHT} openHeight={openHeight} blank lane={lane} keys={lane.keys} />)}
+                        {soundBelow && <div className="arrangement-lane-to-be" aria-hidden="true" style={{ left: view.left + headerWidth, width: field }} />}
                     </div>
                 </div>
             </div>

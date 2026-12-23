@@ -65,13 +65,15 @@ test('the number keys choose which keyboard the keys of the computer play', asyn
     // Greeted, not only open: the engine tells what is played to greeted clients only.
     await expect.poll(() => page.evaluate(() => (window as unknown as { __greeted: boolean }).__greeted)).toBe(true);
 
-    // Nothing is chosen: Z plays nothing, 2 is bass's mode.
+    // Nothing is chosen: the first keyboard is under the hands. 2 is bass's mode.
     await page.keyboard.press('z');
+    const first = [expect.stringMatching(/^played bass on 48 /), 'played bass off 48'];
+    await expect.poll(heard).toEqual(first);
     await page.keyboard.press('2');
     await expect(bass.locator('[data-core-keys-mode="2"]')).toHaveClass(/is-on/);
     await expect(lead.locator('[data-core-keys-mode="3"]')).not.toHaveClass(/is-on/);
     await page.keyboard.down('z');
-    await expect.poll(heard).toEqual([expect.stringMatching(/^played bass on 48 /)]);
+    await expect.poll(heard).toEqual([...first, expect.stringMatching(/^played bass on 48 /)]);
     await page.keyboard.up('z');
     await page.screenshot({ path: testInfo.outputPath('mode-2.png') });
 
@@ -90,6 +92,7 @@ test('the number keys choose which keyboard the keys of the computer play', asyn
     await page.screenshot({ path: testInfo.outputPath('mode-3.png') });
 
     await expect.poll(heard).toEqual([
+        ...first,
         expect.stringMatching(/^played bass on 48 /),
         'played bass off 48',
         expect.stringMatching(/^played lead on 48 /),

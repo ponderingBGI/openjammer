@@ -276,7 +276,7 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
 /** Names for kinds whose last word alone says too little (`in`, `out`). */
 const KIND_NAMES: Readonly<Record<string, string>> = {
     'audio.in': 'Sound in',
-    'audio.out': 'Sound out',
+    'audio.out': 'Speaker',
     'keys.in': 'Keys',
     'audio.poly': 'Synth',
     'colour.hsv': 'HSV',
@@ -494,12 +494,11 @@ export function hasPlace(model: CoreModel, id: string): boolean {
 /**
  * A place for every node the layout has none for: in columns along the wires
  * the first time, and under everything for a node that comes later, so nothing
- * on the paper moves by itself (`settle` in `canvas.js`). A node that gets a
- * place keeps this one too: the undo of its first move puts it back there.
- * Mutates `auto`.
+ * on the paper moves by itself (`settle` in `canvas.js`). Mutates `auto`, and
+ * forgets nothing in it: a node whose deletion or first move is undone is back
+ * where it was seen.
  */
 export function settle(model: CoreModel, auto: Map<string, Position>, hidden: ReadonlySet<string> = new Set()): void {
-    for (const id of [...auto.keys()]) if (!model.patch.nodes.has(id) || hidden.has(id)) auto.delete(id);
     const ids = [...model.patch.nodes.keys()].filter((id) => !hidden.has(id));
     const loose = ids.filter((id) => !hasPlace(model, id) && !auto.has(id));
     if (!loose.length) return;

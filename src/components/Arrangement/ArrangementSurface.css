@@ -331,6 +331,15 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track.is-selected .arrangement-track__header { background: color-mix(in oklab, var(--accent-primary) 7%, var(--timeline-chrome-bg)); }
 
 /* Carried up or down, it is off the page; the others make room. */
+/* Where the track of a sound held below the others will be. */
+.arrangement-lane-to-be {
+    position: absolute;
+    top: 100%;
+    height: 72px;
+    outline: 1.5px solid var(--timeline-selection);
+    outline-offset: -2px;
+    pointer-events: none;
+}
 .arrangement-lanes.is-sorting .arrangement-track { transition: transform var(--motion-fast); }
 .arrangement-lanes .arrangement-track.is-carried { z-index: 6; transition: none; box-shadow: var(--shadow-overlay); }
 .arrangement-track.is-carried .arrangement-track__header { cursor: grabbing; }

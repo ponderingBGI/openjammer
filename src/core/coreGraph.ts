@@ -24,14 +24,15 @@
 import { toast } from 'sonner';
 import { getNodeDefinition } from '../engine/registry';
 import { registerDynamicPlugin } from '../engine/dynamicRegistry';
-import { registerAll } from '../store/commandRegistry';
+import { registerAll, type ActionCtx } from '../store/commandRegistry';
+import { planEdit, type PlannedEdit } from '../ai/ask/patchText';
 import type { NodeType, Position } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
-import { placeInSight } from '../utils/canvasInSight';
+import { placeInSight, placesOnCanvas } from '../utils/canvasInSight';
 import { stepBackFor } from '../utils/stepBack';
 import { logger } from '../utils/log';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
@@ -56,6 +57,8 @@ import { attachCoreRemote } from './coreRemote';
 import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { useCoreLibraryPanel } from './coreLibraryPanel';
 import { kindActions } from './kindActions';
+import { playsAtOnce } from './playsAtOnce';
+import { instrumentActions } from './kindWords';
 import {
     addNodeLines,
     againLines,
@@ -469,7 +472,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const unregister of registered.splice(0)) unregister();
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
         // One action per kind, offered on the canvas and found by name.
-        registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx?.point), isOn)));
+        registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx), isOn)));
+        if (session.kinds.has('audio.voice')) registered.push(registerAll(instrumentActions((kind, sets, ctx) => void addAndChoose(kind, ctx, sets))));
         registered.push(registerAll(groupActions()));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore())));
     };
@@ -548,14 +552,36 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (!kind || !(await readInside(kind))) return;
         }
     };
-    const addAndChoose = async (kind: string, position?: Position) => {
-        const level = scope(viewed());
+    /**
+     * Add a node of a kind, joined to what is there where that is plain
+     * ({@link playsAtOnce}), and choose it, like an add from the old menu: the
+     * visible answer to "which one is new".
+     */
+    const addAndChoose = async (kind: string, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>) => {
+        const holder = viewed();
+        const joined = await addJoined(kind, holder, ctx, sets);
+        const level = joined ? null : scope(holder);
         const size = level && nodeSize(level.model, kind);
-        const place = size ? placeInSight(size, viewed(), position) : position;
-        const id = await binding.addKind(kind, place);
-        if (id && size && place) stepBackFor({ ...place, ...size });
-        // Chosen, like an add from the old menu: the visible answer to "which one is new".
+        const place = size ? placeInSight(size, holder, ctx?.point) : ctx?.point;
+        const id = joined ?? await binding.addKind(kind, place, sets);
+        if (!joined && id && size && place) stepBackFor({ ...place, ...size });
         if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+    };
+    /** Add it with its cables in one step; null when it has none to be given. */
+    const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
+        const pointed = ctx?.node?.id ?? (ctx?.selectedIds.length === 1 ? ctx.selectedIds[0] : undefined);
+        const beside = pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
+        let planned: PlannedEdit | undefined;
+        const answer = await binding.applyEdit((model, claimed) => {
+            const lines = playsAtOnce(model, claimed, kind, sets, beside);
+            const plan = lines && planEdit(model, claimed, lines.join('\n'), placesOnCanvas(ctx?.point, holder));
+            planned = plan && !('refused' in plan) ? plan : undefined;
+            return planned?.lines ?? null;
+        }, `Add ${kind}`, { holder });
+        if (!planned || !answer.ok) return null;
+        bring(kind);
+        if (planned.room) stepBackFor(planned.room);
+        return holder ? `${holder}/${planned.added[0]}` : planned.added[0]!;
     };
 
     const offs = [
@@ -1060,12 +1086,18 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     let clip: (CoreClip & { from: string | null }) | null = null;
     let pastes = 0;
     /**
-     * Lines that place a node, preceded, when the layout holds no place yet for
-     * some nodes, by a place for each of those where it is seen: the first place
-     * written must not let the page lay the rest out again (`moveTo` in canvas.js).
+     * Lines that place, wire or delete a node, preceded, when the layout holds
+     * no place yet for some nodes, by a place for each of those where it is
+     * seen (`moveTo` in canvas.js). The page lays such nodes out along the
+     * wires, so without this the rest would stand elsewhere the next time the
+     * project is opened.
      */
-    const keepPlaces = (level: Scope, lines: string[]): string[] =>
-        lines.some((line) => line.startsWith('layout node ')) ? [...moveLines(level.model, overlayOf(levelOf(level)), new Map()), ...lines] : lines;
+    const keepPlaces = (level: Scope, lines: string[]): string[] => {
+        if (!lines.some((line) => /^(layout node|wire|unwire|del) /.test(line))) return lines;
+        const gone = new Set(lines.flatMap((line) => (line.startsWith('del ') ? [line.slice(4)] : [])));
+        const kept = moveLines(level.model, overlayOf(levelOf(level)), new Map()).filter((line) => !gone.has(line.split(' ', 3)[2]!));
+        return [...kept, ...lines];
+    };
 
     /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
     const again = (from: CoreClip & { from?: string | null }, holder: string | null, dx: number, dy: number, label: string) => {
@@ -1140,7 +1172,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             lines.push(...dropLeadLines(model(), session.insides, kind, (side, port, lead) =>
                 gone.has(splitRef(lead)[0]) || leads.some((l) => l.side === side && l.port === port && (side === 'out' || l.lead === lead))));
         }
-        return [...lines, ...scopedLines(level.kind, deleteLines(level.model, nodes, wires))];
+        return [...lines, ...scopedLines(level.kind, keepPlaces(level, deleteLines(level.model, nodes, wires)))];
     };
 
     /** Store ids grouped by the holder they are inside. */
@@ -1357,7 +1389,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const { lines } = cable(level, replaced ? undefined : replacingConnectionId?.slice(prefix.length));
                 // An input listens to one thing: a port of the group leading to it lets go of it.
                 if (kind) before.push(...dropLeadLines(model(), session.insides, kind, (side, _port, lead) => side === 'in' && lead === to));
-                return [...before, ...scopedLines(level.kind, lines)];
+                return [...before, ...scopedLines(level.kind, keepPlaces(level, lines))];
             };
             const level = scope(holder);
             const end = level && cable(level, replacingConnectionId?.slice(prefix.length)).end;

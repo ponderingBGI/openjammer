@@ -94,6 +94,16 @@ export function laneTrack(on: string | OpenLane | undefined, mintId: (prefix: st
     const song = beginSong(typeof on === 'object' ? on : undefined);
     if (began || on === undefined) return { song, trackId: song.tracks[0]!.id!, verbs: [] };
     if (typeof on === 'string') return { song, trackId: on, verbs: [] };
-    const track: ArrangementTrack = { id: mintId('track'), name: on.name, ref: on.instrument, ...(on.also.length ? { also: on.also } : {}), clips: [] };
+    return lastTrack(song, { id: mintId('track'), name: on.name, ref: on.instrument, ...(on.also.length ? { also: on.also } : {}), clips: [] });
+}
+
+/** A new track for a sound let go below the others, called what the sound is. */
+export function soundTrack(name: string, mintId: (prefix: string) => string): { song: Arrangement; trackId: string; verbs: Verb[] } {
+    const song = beginSong();
+    const id = mintId('track');
+    return lastTrack(song, { id, name, ref: id, clips: [] });
+}
+
+function lastTrack(song: Arrangement, track: ArrangementTrack): { song: Arrangement; trackId: string; verbs: Verb[] } {
     return { song: { ...song, tracks: [...song.tracks, track] }, trackId: track.id!, verbs: [{ kind: 'addTrack', index: song.tracks.length, track }] };
 }

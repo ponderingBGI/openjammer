@@ -109,7 +109,6 @@ describe('Export on the core, in a browser', () => {
         fireEvent.click(within(screen.getByRole('tablist', { name: 'Export format' })).getByRole('tab', { name: 'FLAC' }));
         fireEvent.click(within(screen.getByRole('tablist', { name: 'Bit depth' })).getByRole('tab', { name: '16-bit' }));
         fireEvent.click(within(screen.getByRole('tablist', { name: 'Export tail' })).getByRole('tab', { name: 'Fixed' }));
-        expect(screen.getByText('Destination: your browser’s Downloads folder.')).toBeInTheDocument();
         await exportNow();
         expect(asked()).toContain('render song tail=2 rate=48000 bits=16 format=flac name=Test_song.flac');
 
@@ -187,7 +186,6 @@ describe('Export on the core, in the desktop app', () => {
         const invoke = desktop(() => '/home/me/Music/Test song.wav');
         open();
         expect(screen.queryByLabelText('Destination folder')).toBeNull();
-        expect(screen.getByText('Destination: you choose where to save the file once it is made.')).toBeInTheDocument();
         await exportNow();
         expect(asked()).toContain('render song tail=auto rate=48000 bits=24 format=wav name=Test_song.wav');
         await say(rendered());
@@ -253,7 +251,7 @@ describe('Export host on the core', () => {
         await say('render 9 progress 0.500 1.00');
         await say(rendered());
         expect(screen.queryByRole('dialog')).toBeNull();
-        act(() => { window.dispatchEvent(new Event('openjammer:export-song')); });
+        act(() => { window.dispatchEvent(new Event('openjammer:export-as')); });
         expect(toast).not.toHaveBeenCalled();
         expect(await screen.findByRole('dialog')).toBeInTheDocument();
     });

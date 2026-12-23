@@ -16,9 +16,9 @@ import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
 import { lookAtNode, lookAtSound } from './listen';
-import { canvasInSight, cardsOnScreen, pebbleCorner } from '../../utils/canvasInSight';
+import { placesOnCanvas } from '../../utils/canvasInSight';
 import { stepBackFor } from '../../utils/stepBack';
-import { KINDS_LEGEND, planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from './patchText';
+import { KINDS_LEGEND, planEdit, printKinds, printPatch, type PlannedEdit } from './patchText';
 import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
 import { chosenInSong, type ChosenInSong } from '../../song/chosen';
 import { heldOf } from './chosen';
@@ -107,14 +107,6 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
     }
 }
 
-/** The canvas as it is now, for what an edit adds to find its place on. */
-export function onCanvas(at?: Position): EditPlace {
-    const { nodes } = useGraphStore.getState();
-    const sizes = cardsOnScreen();
-    const view = canvasInSight();
-    return { at, placeOf: (id) => nodes.get(id)?.position, sizeOf: (id) => sizes.get(id), view, kept: pebbleCorner(view) };
-}
-
 /** When the patch was last changed from here, and how long what it plays needs to follow, the meters included. */
 let changedAt = -Infinity;
 const HEARD_AFTER_MS = 400;
@@ -142,7 +134,7 @@ const renameNodes = (music: readonly MusicOp[], renamed?: ReadonlyMap<string, st
 async function editPatch(binding: CoreGraphBinding, lines: string, music: readonly MusicOp[], place: ToolPlace): Promise<ToolAnswer & { renamed?: Map<string, string> }> {
     let planned: PlannedEdit | { refused: string } | undefined;
     const answer = await binding.applyEdit((model, claimed) => {
-        planned = planEdit(model, claimed, lines, onCanvas(place.at));
+        planned = planEdit(model, claimed, lines, placesOnCanvas(place.at));
         if ('refused' in planned) return null;
         const { renamed, after, lines: ops } = planned;
         const why = music.length ? whyNoMusic(renameNodes(music, renamed), after, model.kinds, place.inSong ?? chosenInSong()) : null;

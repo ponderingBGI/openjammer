@@ -17,9 +17,9 @@ way. The rules, in the order they win:
 ## The first patch
 
 `core/examples/start.oj`, opened by the page (`FIRST_EXAMPLE` in `src/core/web/webCore.ts`) and
-by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". With one `keys.in`
-in the patch, the keys of the computer play it whichever card the hand is on (`playedNode`,
-`src/core/coreKeys.ts`). A browser starts sound on a person's first touch, and that key is one.
+by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The keys of
+the computer play its `keys.in` whichever card is chosen, and of several the one played last
+(`playedNode`, `src/core/coreKeys.ts`). A browser starts sound on a person's first touch, and that key is one.
 
 ## A card at rest
 
@@ -99,6 +99,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - **On the paper, the right button asks there**: the field opens under the hand with all that can
   be added, what was copied first.
 - The same verbs are found by name in that field, and by voice.
+- The projects opened lately and the examples are found there by their names too. In the page there is
+  nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
 
 ## The top corners
@@ -176,6 +178,11 @@ wired. The move and the cables are one `Ctrl+Z`. Only a card that still waits fo
 that side leans, so moving a wired patch around joins nothing. What goes where is `joinOf`
 (`src/core/cables.ts`): sound, notes and pictures, and with notes the bend and the pedal of the
 same name. Never another number, because that is somebody's dial.
+
+**What is added plays.** An effect goes behind the card that is chosen, else before the speaker;
+an instrument hears the keyboard and goes to the speaker beside what is there
+(`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
+possible it stays loose, and so does a tone, because it would sound by itself.
 
 There is no cable-**body** drag. `Cable`'s hit path is a *select* target (then `Delete`), not a
 handle; the way to move a cable is its input end.

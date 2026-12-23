@@ -219,10 +219,10 @@ describe('the song on the core', () => {
         expect(lines.slice(0, 12)).toEqual([
             'node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4',
             'node bass_5f1 timeline.track',
+            'wire transport.beat -> bass_5f1.clock',
             'node bass_5f1-voice audio.poly',
             'node bass_5f1-pan audio.pan',
             'node bass_5f1-out audio.out',
-            'wire transport.beat -> bass_5f1.clock',
             'wire bass_5f1.notes -> bass_5f1-voice.notes',
             'wire bass_5f1-voice.audio -> bass_5f1-pan.audio',
             'wire bass_5f1-pan.audio -> bass_5f1-out.audio',

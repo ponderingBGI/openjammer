@@ -695,6 +695,45 @@ describe('recording on a core session', () => {
     });
 });
 
+describe('tracks made one after the other before the patch answers', () => {
+    const HEX = 'ab'.repeat(32);
+    const SOUND = { id: `src:audio:${HEX}`, kind: 'audio' as const, name: 'Kick', assetId: HEX, frames: 48_000, sampleRate: 48_000, channels: 1 };
+
+    const answered = async (session: HeldSession) => {
+        await flush();
+        while (session.requests.length) {
+            for (const request of session.requests.splice(0)) request.answer(OK);
+            await flush();
+        }
+        await flush();
+    };
+
+    it('share one transport, a sound is heard, and a voice comes with the first notes', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio']);
+        attach(session);
+        session.giveSong([]);
+        await flush();
+        const store = useArrangementStore.getState();
+        store.setArrangement({ name: 'S', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [{ id: 'track-1', name: 'Synth', ref: 'synth', clips: [] }] });
+        store.apply([
+            { kind: 'addTrack', index: 1, track: { id: 'track-2', name: 'Kick', ref: 'track-2', clips: [] } },
+            { kind: 'addSource', source: SOUND },
+            { kind: 'addClip', trackId: 'track-2', clip: { id: 'clip-3', sourceId: SOUND.id, startTick: 0, lengthTick: 960 } },
+        ]);
+        store.apply([
+            { kind: 'addSource', source: { id: 'm', kind: 'midi', name: 'M', lengthTick: 960, notes: [] } },
+            { kind: 'addClip', trackId: 'track-2', clip: { id: 'clip-4', sourceId: 'm', startTick: 960, lengthTick: 960 } },
+        ]);
+        await answered(session);
+        const made = () => session.edits.flat();
+        expect(made().filter((line) => / ctl\.transport/.test(line))).toHaveLength(1);
+        expect(session.patch.wires.get('track-2-sound-pan.audio')).toBe('track-2.audio');
+        expect(session.patch.wires.get('track-2-voice.notes')).toBe('track-2.notes');
+        expect(made().filter((line) => line === 'node track-2-voice audio.poly')).toHaveLength(1);
+    });
+});
+
 describe('the arrangement store taking in a song from the engine', () => {
     const base = (tempoBpm: number, extra: Partial<Arrangement> = {}): Arrangement => ({
         name: 'S',

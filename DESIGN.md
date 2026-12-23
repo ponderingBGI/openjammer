@@ -392,7 +392,7 @@ the same care everywhere, leave room for what each node needs.
   right, first row of the body. Ports never glow.
 - Port colour is meaning: **audio = teal, control = grey, universal = violet.**
 - Radii 6 / 10 / 14 / 20 / pill 99; the node card is 14px.
-- Exactly **two themes**, Light (default) and Dark, as pure value swaps of the same 53
+- Exactly **two themes**, Light and Dark (the computer's own until one is chosen), as pure value swaps of the same 53
   semantic tokens.
 - One focus ring (`--focus-ring`), one blanket reduced-motion rule, two exemptions.
 

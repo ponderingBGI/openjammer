@@ -29,6 +29,7 @@
 
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
+import { capOf, learnCap, readCaps } from './keyCaps';
 import { noteLine } from './coreLive';
 import { getBindingSets } from '../keymap/registry';
 import { useAudioStore } from '../store/audioStore';
@@ -82,12 +83,6 @@ export function rowKeyForCode(code: string): { row: number; key: number } | unde
     return undefined;
 }
 
-/** The letter on a physical key, as its cap shows it. */
-export function capOf(code: string): string {
-    const names: Record<string, string> = { Comma: ',', Period: '.', Semicolon: ';', Slash: '/', BracketLeft: '[' };
-    return names[code] ?? code.replace(/^Key|^Digit/, '');
-}
-
 /** The letter a physical key shows, for the hint on a piano key: one that is no way in or out now ({@link doorsNow}). */
 export function labelForKey(key: number, octave: number, doors: readonly KeyCombo[] = []): string | undefined {
     const at = key - 12 * octave;
@@ -99,7 +94,9 @@ export interface CoreKeysState {
     playing: string | null;
     /** The node the keys of the computer play now ({@link playedNode}). */
     played: string | null;
-    /** The keys that go into or out of a group now, and so are no notes ({@link doorsNow}). */
+    /** The node they played last, for as long as nothing else says which: the one in hand. */
+    hand: string | null;
+    /** The keys that go into or out of a group or to another keyboard now, and so are no notes ({@link doorsNow}). */
     doors: readonly KeyCombo[];
     /** Octave shift, -3 to 3. */
     octave: number;
@@ -115,7 +112,7 @@ export interface CoreKeysState {
     pedal: string | null;
 }
 
-const NOTHING: CoreKeysState = { playing: null, played: null, doors: [], octave: 0, down: {}, holds: {}, modes: new Map(), inside: [], pedal: null };
+const NOTHING: CoreKeysState = { playing: null, played: null, hand: null, doors: [], octave: 0, down: {}, holds: {}, modes: new Map(), inside: [], pedal: null };
 
 export const useCoreKeys = create<CoreKeysState>(() => NOTHING);
 
@@ -262,9 +259,11 @@ function toolsInHand(): boolean {
 /**
  * The node the keys of the computer play now: `Play`'s, the mode's, or in mode
  * 1 the `keys.in` chosen alone, by itself or as the one in the group chosen.
- * Else the one in the group on view (`viewed`) plays, and else the patch's one
- * `keys.in`: the first key pressed in a new patch is a note, and neither a hand
- * on another card, nor grouping it, nor going inside silences it.
+ * Else one in the group on view (`viewed`) plays, and else one of the patch:
+ * the first key pressed in a new patch is a note, and neither a hand on another
+ * card, nor grouping it, nor going inside silences it. Of several it is the one
+ * played last, else the first: a keyboard that somebody adds takes nothing from
+ * the hands.
  * In mode 1 the letters are the timeline's tools while something in it is
  * chosen to use them on: a hand that only puts the playhead somewhere goes on
  * playing, and so does a recording.
@@ -277,27 +276,33 @@ export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) =
     // A number no keyboard holds plays nothing, as in the old app: press 1.
     if (currentKeysMode() !== 1) return null;
     if (toolsInHand() && !useArrangementStore.getState().isRecording) return null;
-    const { modes, inside } = useCoreKeys.getState();
-    const only = (ids: readonly string[]) => (ids.length === 1 ? ids[0]! : null);
-    const within = (group: string | null) => (group === null ? null : only(inside.filter((id) => id.startsWith(`${group}/`))));
-    const chosen = only([...selected]);
+    const { modes, inside, hand } = useCoreKeys.getState();
+    const inHand = (ids: readonly string[]) => (hand !== null && ids.includes(hand) ? hand : (ids[0] ?? null));
+    const within = (group: string | null) => (group === null ? null : inHand(inside.filter((id) => id.startsWith(`${group}/`))));
+    const chosen = selected.size === 1 ? [...selected][0]! : null;
     if (chosen && PLAYABLE_KINDS.has(kindOf(chosen) ?? '')) return chosen;
-    const node = within(chosen) ?? within(viewed) ?? only([...modes.keys()]) ?? (modes.size ? null : only(inside));
+    const node = within(chosen) ?? within(viewed) ?? inHand(modes.size ? [...modes.keys()] : inside);
     return node && PLAYABLE_KINDS.has(kindOf(node) ?? '') ? node : null;
 }
 
 /**
- * The keys that stay the way into the group chosen and out of the one on view
- * while a keyboard plays by itself: their notes are on the other row too. A
+ * The keys that stay the way into the group chosen and out of the one on view,
+ * and from one of several keyboards to another by its number, while a keyboard
+ * plays by itself: the letters' notes are on the other row too. A
  * `keys.in` chosen, `Play` or a number takes every letter for a note.
  */
 export function doorsNow(selected: ReadonlySet<string>, kindOf: (id: string) => string | undefined, viewed: string | null): KeyCombo[] {
-    if (useCoreKeys.getState().playing || currentKeysMode() !== 1 || useUiViewStore.getState().surface !== 'canvas') return [];
+    const { playing, modes } = useCoreKeys.getState();
+    if (playing || currentKeysMode() !== 1) return [];
     const chosen = selected.size === 1 ? kindOf([...selected][0]!) : undefined;
     if (PLAYABLE_KINDS.has(chosen ?? '')) return [];
     const { getBinding } = useKeybindingsStore.getState();
-    const doors = [chosen?.startsWith('group.') && getBinding('canvas.enterNode'), viewed !== null && getBinding('canvas.exitLevel')];
-    return doors.filter((door) => door !== undefined && door !== false);
+    const onCanvas = useUiViewStore.getState().surface === 'canvas';
+    return [
+        onCanvas && chosen?.startsWith('group.') && getBinding('canvas.enterNode'),
+        onCanvas && viewed !== null && getBinding('canvas.exitLevel'),
+        ...(modes.size > 1 ? [...modes.values()].map((number) => getBinding(`mode.${number}`)) : []),
+    ].filter((door) => door !== undefined && door !== false);
 }
 
 /**
@@ -340,7 +345,9 @@ export function installCoreKeys(
     target = session;
     const held = new Map<string, { node: string; key: number; row: number }>();
 
+    void readCaps();
     const down = (event: KeyboardEvent) => {
+        learnCap(event);
         // A key let go is always heard (`up`), so a note held before is never stuck.
         if (event.ctrlKey || event.metaKey || event.altKey || typing(event) || answersAsk(event) || heldByModal()) return;
         const take = () => {
@@ -428,7 +435,7 @@ export function installCoreKeys(
     document.addEventListener('visibilitychange', hidden);
     // When the chosen node changes, keys held on the old one are let go.
     let last = chosen();
-    useCoreKeys.setState({ played: last, doors: doors() });
+    useCoreKeys.setState({ played: last, hand: last, doors: doors() });
     const follow = () => {
         const now = chosen();
         const open = doors();
@@ -437,7 +444,7 @@ export function installCoreKeys(
         last = now;
         // The notes only: a key still down began as one, so its repeats must not reach the canvas.
         releaseAll();
-        useCoreKeys.setState({ played: now });
+        useCoreKeys.setState({ played: now, ...(now ? { hand: now } : {}) });
     };
     const offHands = useUiViewStore.subscribe((state, before) => { if (state.surface !== before.surface) follow(); });
     const offPicked = useEditingContextStore.subscribe((state, before) => { if (state.viewports.arrangement.selection !== before.viewports.arrangement.selection) follow(); });
