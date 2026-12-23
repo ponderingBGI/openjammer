@@ -12,45 +12,6 @@
 import type { NodeDefinition } from './types';
 
 // ============================================================================
-// Hosted native plugins (VST2/VST3/CLAP/AU)
-// ============================================================================
-
-interface HostedParamDescriptor {
-    id: number;
-    name: string;
-    min: number;
-    max: number;
-    default: number;
-    module?: string;
-    flags?: number;
-    unit?: string;
-}
-
-export interface HostedPluginDescriptor {
-    uid: string;
-    name: string;
-    vendor: string;
-    path: string;
-    format: string;
-    is_instrument: boolean;
-    ports: { audio_in: number; audio_out: number };
-    param_count: number;
-    params?: HostedParamDescriptor[];
-    latency_samples: number;
-    features?: string[];
-    has_gui?: boolean;
-}
-
-export const HOSTED_PLUGIN_DESCRIPTOR_KEY = 'hostedPluginDescriptor';
-
-/**
- * The `defaultData` key the dynamic def stashes its REAL manifest params under
- * (M6). `manifestForDynamic` reads it to build the node's `AutoParamPanel`
- * surface. Kept as a string constant so producer + consumer never drift.
- */
-export const AI_MANIFEST_PARAMS_KEY = 'aiManifestParams';
-
-// ============================================================================
 // Store (framework-free singleton, mirroring commandRegistry's shape)
 // ============================================================================
 

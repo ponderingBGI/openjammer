@@ -27,7 +27,6 @@ import { pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import { KNOB_LIMIT, LONG_TABLE } from '../components/params/paramModel';
 import type { ParamDecl } from '../engine/manifest';
-import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, portWords, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
@@ -336,16 +335,13 @@ export function givenName(layout: CoreDoc, id: string): string | undefined {
 
 /** The definition a generic face is registered with: `AutoParamPanel` over the kind's number inputs. */
 export function genericDefinition(kind: Kind): NodeDefinition {
-    const params = kindParams(kind);
     return {
         type: 'effect',
         category: categoryOf(kind),
         // On the canvas the card is a Picture; its mark says which generator. A workflow has a name of its own.
         name: generatorOf(kind) && !kind.comfyui ? 'Picture' : kindTitle(kind),
-        description: kind.plugin ? `${kind.plugin.name} by ${kind.plugin.vendor} (${kind.id}, a plugin)` : `${kind.id} (a core kind)`,
         ui: 'auto',
-        defaultPorts: [],
-        defaultData: { [AI_MANIFEST_PARAMS_KEY]: params },
+        params: kindParams(kind),
         dimensions: { width: 200, height: genericHeight(kind) },
         // A kind made of a patch is gone into like a container (`coreGroups.ts`).
         canEnter: Boolean(kind.patch),

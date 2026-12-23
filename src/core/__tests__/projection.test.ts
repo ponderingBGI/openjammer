@@ -1,6 +1,6 @@
 import { generatorOf, JOB_OUTPUTS } from '../corePictures';
 import { describe, expect, it } from 'vitest';
-import { KNOWN_PLUGIN_IDS, type NodeType } from '../../engine/types';
+import { OLD_NODE_TYPES, type OldNodeType } from '../../engine/oldNodeTypes';
 import { FACE_TABLE, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND, faceForKind, facesForType } from '../faces';
 import { hiddenOutputCount, outputShownAtRest } from '../shownOutputs';
 import { LIVE_FACES } from '../liveFaces';
@@ -66,7 +66,7 @@ describe('the face table', () => {
     });
 
     it('accounts for every old node type: drawn for a kind, standing for a live kind, or listed with what is missing', () => {
-        for (const type of KNOWN_PLUGIN_IDS) {
+        for (const type of Object.keys(OLD_NODE_TYPES) as OldNodeType[]) {
             const faced = FACE_TABLE.some((entry) => entry.type === type);
             const live = type in OLD_TYPES_AS_LIVE_KIND;
             const listed = type in OLD_TYPES_WITHOUT_KIND;
@@ -89,7 +89,7 @@ describe('the face table', () => {
                 expect(value).toBeLessThanOrEqual(spec!.max ?? Infinity);
             }
         }
-        const live = (type: NodeType) => OLD_TYPES_AS_LIVE_KIND[type];
+        const live = (type: OldNodeType) => OLD_TYPES_AS_LIVE_KIND[type];
         expect(live('keyboard')).toMatchObject({ kind: 'keys.in' });
         expect(live('sampler')).toMatchObject({ kind: 'audio.sampler' });
         expect(live('strings')).toMatchObject({ kind: 'audio.voice', sets: { family: 8, transpose: -12 } });

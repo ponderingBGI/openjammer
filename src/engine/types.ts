@@ -5,6 +5,8 @@
  * Connection types are color-coded and directional/bidirectional.
  */
 
+import type { ParamDecl } from './manifest';
+
 // ============================================================================
 // Connection Types
 // ============================================================================
@@ -16,12 +18,6 @@ export interface PortDefinition {
     name: string;
     type: ConnectionType;
     direction: 'input' | 'output';
-    isBundled?: boolean; // True if this port represents multiple bundled signals
-
-    // Fixed position (0-1 normalized, relative to node bounds)
-    // If not specified, position is calculated from portLayout
-    position?: { x: number; y: number };
-
     // For universal ports: what type they resolved to after connection
     resolvedType?: 'audio' | 'control' | null;
 
@@ -43,23 +39,6 @@ export interface PortDefinition {
     // Default: false (the port is live).
     disabled?: boolean;
     disabledReason?: string;
-}
-
-// Port layout configuration for dynamic port positioning
-export interface PortLayoutConfig {
-    direction?: 'vertical' | 'horizontal';  // Default: 'vertical'
-
-    // Spawn areas for dynamic ports (0-1 normalized coordinates)
-    inputArea?: {
-        x: number;       // X position (0 = left, 1 = right)
-        startY: number;  // Start of vertical range
-        endY: number;    // End of vertical range
-    };
-    outputArea?: {
-        x: number;       // X position (0 = left, 1 = right)
-        startY: number;  // Start of vertical range
-        endY: number;    // End of vertical range
-    };
 }
 
 // ============================================================================
@@ -92,110 +71,21 @@ export type NodeCategory =
     /** A kind that makes pictures from words (the Picture card): its card shows no category chip. */
     | 'picture';
 
-/**
- * How a node's control surface is presented (frozen v1, mirrors the manifest
- * `ui` facet). It is declared HERE — on the {@link NodeDefinition} — as the
- * SINGLE source of truth for whether a node owns a bespoke React component
- * (`'react'`, rendered by NodeWrapper's switch) or falls back to the FREE
- * AutoParamPanel (`'auto'`). The manifest's `ui` is DERIVED from this field, so
- * there is no second hand-maintained list to drift (was the old `REACT_UI` set).
- */
+/** How a card's controls are drawn: by a component of its own, or by the panel of dials (`AutoParamPanel`). */
 export type UiKind = 'auto' | 'react';
 
+/** A card the canvas draws (`registry.ts`). What an old project can name besides is `OldNodeType` (`oldNodeTypes.ts`). */
 export type NodeType =
-    | 'keyboard'
-    | 'keyboard-visual' // Visual keyboard with per-key outputs (internal node)
-    | 'instrument-visual' // Visual instrument with row configuration (internal node)
-    | 'microphone'
-    | 'midi'            // MIDI input device (generic)
-    | 'midi-visual'     // Visual MIDI device representation (internal node)
-    | 'minilab-3'       // Arturia MiniLab 3 with per-control outputs
-    | 'minilab3-visual' // Visual MiniLab 3 with per-control outputs (internal node)
-    | 'strings'
-    | 'keys'
-    | 'winds'
-    | 'instrument' // Generic instrument node (uses instrumentId in data)
-    | 'looper'
-    | 'effect'
-    | 'pan'             // Stereo panner (mono -> L/R; the first stereo built-in)
-    | 'width'           // Stereo width / mid-side (the first stereo-IN built-in)
+    | 'effect'         // Every kind with no card of its own
+    | 'pan'
+    | 'width'
     | 'multiplier'
     | 'speaker'
-    | 'recorder'
-    | 'canvas-input'   // Input node (receives from parent level)
-    | 'canvas-output'  // Output node (sends to parent level)
-    | 'output-panel'   // Multi-port output panel with editable labels
-    | 'input-panel'    // Multi-port input panel with editable labels
-    | 'container'      // Empty container node for grouping
-    | 'add'            // Addition node (mixes signals)
-    | 'subtract'       // Subtraction node (phase cancellation)
-    | 'library'        // Sample library node for local audio files
-    | 'sampler'        // Pitch-shifting sampler instrument (outside view)
-    | 'sampler-visual' // Visual sampler with detailed controls (inside view)
-    | 'song';          // Timeline arrangement node — its interior IS the on-canvas DAW timeline
-
-// ============================================================================
-// Plugin Identifiers (additive — see U10)
-// ============================================================================
-
-/**
- * Branded identifier for a registered node/plugin definition.
- *
- * This is introduced ADDITIVELY alongside {@link NodeType}: every PluginId is a
- * NodeType, but the brand lets call sites that have *validated* an id (via the
- * registry) carry that proof in the type system. Plain `NodeType` usages keep
- * compiling unchanged — `PluginId` is a structural subtype of `NodeType`.
- */
-type PluginId = NodeType & { readonly __brand: 'PluginId' };
-
-/**
- * Canonical const-set of every known node/plugin id.
- *
- * Kept as a runtime array (not just a type) so the registry can validate
- * arbitrary strings at import/deserialization boundaries. The element type is
- * `NodeType`, so adding a value the union does not know about is a compile error.
- */
-export const KNOWN_PLUGIN_IDS = [
-    'keyboard',
-    'keyboard-visual',
-    'instrument-visual',
-    'microphone',
-    'midi',
-    'midi-visual',
-    'minilab-3',
-    'minilab3-visual',
-    'strings',
-    'keys',
-    'winds',
-    'instrument',
-    'looper',
-    'effect',
-    'pan',
-    'width',
-    'multiplier',
-    'speaker',
-    'recorder',
-    'canvas-input',
-    'canvas-output',
-    'output-panel',
-    'input-panel',
-    'container',
-    'add',
-    'subtract',
-    'library',
-    'sampler',
-    'sampler-visual',
-    'song'
-] as const satisfies readonly NodeType[];
-
-/**
- * Narrow an arbitrary value to a {@link PluginId} (i.e. a known node type).
- * Returns true only for strings present in {@link KNOWN_PLUGIN_IDS}.
- */
-export function isPluginId(value: unknown): value is PluginId {
-    return typeof value === 'string' &&
-        (KNOWN_PLUGIN_IDS as readonly string[]).includes(value);
-}
+    | 'add'
+    | 'subtract'
+    | 'container'      // A group
+    | 'input-panel'    // A group's inputs, seen from inside
+    | 'output-panel';  // A group's outputs, seen from inside
 
 export interface Position {
     x: number;
@@ -232,49 +122,6 @@ export interface SpeakerNodeData extends NodeData {
     volume: number; // 0-1
     isMuted: boolean;
     deviceId: string; // ID of selected output device
-}
-
-export interface LibraryItemRef {
-    id: string;
-    relativePath: string;
-    displayName: string;
-    libraryId: string;
-}
-
-export interface LibraryNodeData extends NodeData {
-    // Library reference
-    libraryId?: string;
-
-    // Current item selection
-    currentItemId?: string;
-
-    // Items used in this node (for workflow persistence)
-    itemRefs: LibraryItemRef[];
-
-    // Playback mode
-    playbackMode: 'oneshot' | 'loop' | 'hold';
-
-    // Volume (0-1)
-    volume: number;
-
-    // NOTE: there is deliberately no missing-items list here. Which samples are
-    // gone is `LibraryItem.status` in `libraryStore`. A copy on `node.data` would be a SECOND record of
-    // one fact, and `node.data` is PERSISTED project state: a `.oj` file would
-    // carry "these were missing last Tuesday on another machine", which is
-    // derived, environment-specific and wrong the moment it is opened
-    // elsewhere. Writing it from the walk would also push a `setNodeData` undo
-    // entry for a filesystem check the player never asked for. Removed in W6-Z
-    // and pinned by `engine/__tests__/libraryNodeData.test.ts`, which also holds
-    // the identifier out of the whole of `src/` — a save that still carries the
-    // key simply keeps it as an unread extra on `data` (neither load path
-    // whitelists node data), so there is no migration to write.
-
-    // Tag panel state
-    separatorPosition?: number;  // Position of pinned/other tags separator (0-1)
-
-    // Node resizing
-    width?: number;
-    height?: number;
 }
 
 // ============================================================================
@@ -329,28 +176,20 @@ export interface NodeDefinition {
     type: NodeType;
     category: NodeCategory;
     name: string;
-    description: string;
 
     /**
-     * SINGLE SOURCE OF TRUTH for the node's control surface (see {@link UiKind}).
-     * `'react'` IFF NodeWrapper renders this type with a bespoke component (its
-     * schematic switch OR the renderNodeContent switch); `'auto'` otherwise (the
-     * FREE AutoParamPanel). The manifest's `ui` is derived from this — keep it in
-     * lockstep with NodeWrapper (the node-registry gate enforces the equivalence).
+     * `'react'` if and only if NodeWrapper draws the type with a component of
+     * its own; `'auto'` is the panel of dials (`AutoParamPanel`). The
+     * `node-registry` gate checks that the two agree.
      */
     ui: UiKind;
 
-    defaultPorts: PortDefinition[];
-    defaultData: NodeData;
+    /** The numbers the panel of dials turns. */
+    params?: readonly ParamDecl[];
 
-    // Port layout configuration for this node type
-    portLayout?: PortLayoutConfig;
-
-    // Fixed dimensions (optional - for math-based port positioning)
+    /** The size of the card: what places its sockets before it is drawn. */
     dimensions?: { width: number; height: number };
 
-    // Whether this node can be entered with E key (default: true)
-    // If false, pressing E will flash red instead of entering
+    /** Whether E goes inside it (default: true). */
     canEnter?: boolean;
-
 }

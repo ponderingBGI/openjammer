@@ -14,6 +14,7 @@
  * {@link OLD_TYPES_WITHOUT_KIND} every old node type with no core kind.
  */
 
+import type { OldNodeType } from '../engine/oldNodeTypes';
 import type { NodeType } from '../engine/types';
 
 /** One input of a kind bound to one field of a face's `data`. */
@@ -74,7 +75,7 @@ export const FACE_TABLE: readonly FaceEntry[] = [
  * with a live panel (`liveFaces.ts`): what the import makes of them. `lacks` says plainly what the old
  * face had that the kind does not.
  */
-export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, LiveKind>>> = {
+export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<OldNodeType, LiveKind>>> = {
     keyboard: { kind: 'keys.in', lacks: 'the rows are row1 to row3 and the pedal is sustain; a row keeps no octave of its own: its instrument\'s transpose sets it' },
     'keyboard-visual': { kind: 'keys.in', lacks: 'the rows are row1 to row3 and the pedal is sustain; a row keeps no octave of its own: its instrument\'s transpose sets it' },
     midi: { kind: 'midi.in', lacks: 'its outputs are one per control, not one per group of them' },
@@ -108,7 +109,7 @@ interface LiveKind {
  * of the patch, each with where it is. An old project's node of the type is
  * left out of the patch with this said.
  */
-export const OLD_TYPES_AS_PANEL: Readonly<Partial<Record<NodeType, string>>> = {
+export const OLD_TYPES_AS_PANEL: Readonly<Partial<Record<OldNodeType, string>>> = {
     library: 'the library is the project\'s samples, a panel of the page (View, Library), not a node of the patch; its tags and names stay on this computer',
 };
 
@@ -116,7 +117,7 @@ export const OLD_TYPES_AS_PANEL: Readonly<Partial<Record<NodeType, string>>> = {
  * Old node types that have no core kind yet, each with what stands in the way.
  * The import leaves one of these out with this reason, or makes a group of it.
  */
-export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<NodeType, string>>> = {
+export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<OldNodeType, string>>> = {
     effect: 'each effect is a node of its own: a filter, a distortion, a delay, a reverb',
     container: 'a container is a group on the core: a kind made of a patch (Add Empty Node, or Group selection), not a node of one kind',
     'canvas-input': 'what a node holds inside it is not a node on the core; a group\'s ports are its Inputs and Outputs panels',
@@ -144,7 +145,7 @@ export function faceForKind(kind: string): FaceEntry | undefined {
 }
 
 /** The rows a face can draw, in table order. */
-export function facesForType(type: NodeType): FaceEntry[] {
+export function facesForType(type: OldNodeType): FaceEntry[] {
     return FACE_TABLE.filter((entry) => entry.type === type);
 }
 

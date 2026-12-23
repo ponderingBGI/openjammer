@@ -33,14 +33,11 @@ function makeNode(data: Record<string, unknown>): GraphNode {
 const manifest: PluginManifest = {
     id: 'ai.wasm.deadbeef',
     name: 'Tremolo',
-    kind: 'WasmHost',
-    dsp: 'wasm',
     ui: 'auto',
     params: [
         { id: 0, name: 'rate', min: 0.1, max: 20, default: 4 },
         { id: 1, name: 'depth', min: 0, max: 1, default: 0.5 },
     ],
-    ports: { audio_in: 1, audio_out: 1, control_in: 0, control_out: 0 },
 };
 
 describe('AutoParamPanel', () => {
