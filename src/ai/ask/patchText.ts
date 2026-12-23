@@ -15,6 +15,7 @@
 
 import type { Position } from '../../engine/types';
 import { deleteLines, freeName, nodeSize, type CoreModel } from '../../core/projection';
+import { VOICE_FAMILIES } from '../../core/liveFaces';
 import { formatNumber, parseOp, printOp, splitRef, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
 const BLOB = /blob:([0-9a-f]{64})/g;
@@ -28,12 +29,29 @@ export function printPatch(model: CoreModel): string {
     return lines.join('\n').replace(BLOB, (_, hash: string) => `blob:${hash.slice(0, HASH_SHOWN)}`);
 }
 
+/** What the numbers of an input that chooses stand for, where its manifest has only the numbers. */
+const CHOICES: Record<string, readonly string[]> = {
+    'audio.voice.family': VOICE_FAMILIES,
+    'audio.filter.mode': ['low-pass', 'high-pass', 'band-pass', 'notch'],
+};
+
+/** What a kind's name and ports do not say, and an agent gets wrong. */
+const REMARKS: Record<string, string> = {
+    'keys.in': 'notes from the computer keyboard and from MIDI keys; it plays while the person has chosen its card',
+};
+
+/** How to read a line of {@link printKinds}. */
+export const KINDS_LEGEND =
+    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input.';
+
 /** One port in a few characters: `audio~` a stream, `notes!note` events, `cutoff=1000[20..20000 Hz]` a number, `words:text` any other value. */
-function printPort(port: KindPort): string {
+function printPort(kind: string, port: KindPort): string {
     if (port.flow === 'stream') return `${port.name}~${port.type === 'audio' ? '' : port.type}`;
     if (port.flow === 'event') return `${port.name}!${port.type}`;
     if (port.type !== 'number') return `${port.name}:${port.type}`;
     const start = typeof port.default === 'number' ? `=${formatNumber(port.default)}` : '';
+    const choices = CHOICES[`${kind}.${port.name}`];
+    if (choices) return `${port.name}${start}[${choices.map((name, i) => `${i} ${name}`).join(', ')}]`;
     const range = port.min !== undefined || port.max !== undefined ? `[${port.min ?? ''}..${port.max ?? ''}${port.unit ? ` ${port.unit}` : ''}]` : port.unit ? `[${port.unit}]` : '';
     return `${port.name}${start}${range}`;
 }
@@ -48,8 +66,9 @@ export function printKinds(kinds: ReadonlyMap<string, Kind>): string {
                 kind.plugin ? `${kind.plugin.name} by ${kind.plugin.vendor}` : '',
                 kind.plugin && !kind.plugin.installed ? 'not installed here' : '',
                 kind.worker ? 'the person starts each run' : '',
+                REMARKS[kind.id] ?? '',
             ].filter(Boolean);
-            return `${kind.id} (${kind.in.map(printPort).join(', ')}) -> ${kind.out.map(printPort).join(', ') || 'nothing'}${notes.length ? ` # ${notes.join(', ')}` : ''}`;
+            return `${kind.id} (${kind.in.map((port) => printPort(kind.id, port)).join(', ')}) -> ${kind.out.map((port) => printPort(kind.id, port)).join(', ') || 'nothing'}${notes.length ? ` # ${notes.join(', ')}` : ''}`;
         })
         .join('\n');
 }
@@ -70,6 +89,10 @@ export interface EditPlace {
     at?: Position;
     /** Where a node is drawn now, placed by the layout or by the page. */
     placeOf: (id: string) => Position | undefined;
+    /** How big it is drawn, when it is on the screen. */
+    sizeOf?: (id: string) => { width: number; height: number } | undefined;
+    /** The part of the canvas the person sees: new nodes land there when there is room. */
+    view?: { left: number; top: number; right: number; bottom: number };
 }
 
 /** The lines for an edit written as patch text, or why it is none. */
@@ -109,7 +132,7 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     const touched = new Set<string>();
     const wires = new Map(model.patch.wires);
     const touch = (ref: string) => touched.add(splitRef(ref)[0]);
-    for (const op of ops) {
+    for (const [i, op] of ops.entries()) {
         switch (op.op) {
             case 'node': {
                 const id = names.get(op.id)!;
@@ -145,6 +168,16 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
                 break;
             case 'kind':
                 if (!model.kinds.has(op.kind)) return { refused: `there is no kind ${op.kind}${nearest(op.kind, model.kinds)}` };
+                // The engine drops the wires that do not fit the new kind. One that a later line
+                // is about goes first, so that what that line asks for does not hang on it.
+                for (const later of ops.slice(i + 1)) {
+                    if (later.op !== 'wire' && later.op !== 'unwire') continue;
+                    const to = named(later.to);
+                    const ends = wires.has(to) ? [to, wires.get(to)!].map((ref) => splitRef(ref)[0]) : [];
+                    if (!ends.includes(names.get(op.id) ?? op.id)) continue;
+                    wires.delete(to);
+                    lines.push(`unwire ${to}`);
+                }
                 lines.push(printOp({ ...op, id: names.get(op.id) ?? op.id }));
                 touched.add(names.get(op.id) ?? op.id);
                 break;
@@ -193,8 +226,9 @@ const BELOW = 32;
 
 /**
  * Places for new nodes: right of what feeds them, else left of what they
- * feed, else where the person pointed, else under everything; and then down
- * until they cover nothing. What is on the canvas already never moves.
+ * feed, else where the person pointed, else under everything. When that place
+ * is taken or out of sight, the nearest free one in sight; and when there is
+ * none, down until they cover nothing. What is on the canvas already never moves.
  */
 function placeNew(
     model: CoreModel,
@@ -207,7 +241,7 @@ function placeNew(
     const boxes = new Map<string, Box>();
     for (const [id, node] of model.patch.nodes) {
         const at = place.placeOf(id);
-        if (at && !removed.has(id)) boxes.set(id, { ...at, ...nodeSize(model, node.kind, id) });
+        if (at && !removed.has(id)) boxes.set(id, { ...at, ...(place.sizeOf?.(id) ?? nodeSize(model, node.kind, id)) });
     }
     const feeds = new Map<string, string[]>(added.map((id) => [id, []]));
     const fed = new Map<string, string[]>(added.map((id) => [id, []]));
@@ -221,17 +255,12 @@ function placeNew(
     const under = Math.max(0, ...[...boxes.values()].map((box) => box.y + box.height + BELOW));
     const start = place.at ?? { x: Math.min(40, ...[...boxes.values()].map((box) => box.x)), y: boxes.size ? under : 40 };
     const placed = new Map<string, Position>();
+    const covered = (box: Box) => [...boxes.values()].find((other) => box.x < other.x + other.width + 24 && other.x < box.x + box.width + 24 && box.y < other.y + other.height + BELOW && other.y < box.y + box.height + BELOW);
     const settle = (id: string, at: Position) => {
-        const box: Box = { ...at, ...sizes.get(id)! };
-        for (let moved = true; moved; ) {
-            moved = false;
-            for (const other of boxes.values()) {
-                if (box.x < other.x + other.width + 24 && other.x < box.x + box.width + 24 && box.y < other.y + other.height + BELOW && other.y < box.y + box.height + BELOW) {
-                    box.y = other.y + other.height + BELOW;
-                    moved = true;
-                }
-            }
-        }
+        const size = sizes.get(id)!;
+        const seen = place.view && nearestFree(at, size, place.view, covered);
+        const box: Box = { ...(seen ?? at), ...size };
+        for (let other = covered(box); other; other = covered(box)) box.y = other.y + other.height + BELOW;
         boxes.set(id, box);
         placed.set(id, { x: box.x, y: box.y });
     };
@@ -251,6 +280,33 @@ function placeNew(
         settle(ready, way ? { x: way.x - size.width - BESIDE, y: way.y } : start);
     }
     return placed;
+}
+
+/** How finely the canvas in sight is searched, and how far from its edge a node stays. */
+const SEARCH_STEP = 20;
+const EDGE = 16;
+
+/** The free place in sight nearest to `at`, or null when there is none. To the left counts double: sound goes to the right. */
+function nearestFree(at: Position, size: { width: number; height: number }, view: NonNullable<EditPlace['view']>, covered: (box: Box) => unknown): Position | null {
+    const right = view.right - EDGE - size.width;
+    const bottom = view.bottom - EDGE - size.height;
+    const within = (value: number, from: number, to: number) => Math.max(from, Math.min(to, value));
+    if (right < view.left + EDGE || bottom < view.top + EDGE) return null;
+    const wish = { x: within(at.x, view.left + EDGE, right), y: within(at.y, view.top + EDGE, bottom) };
+    let best: Position | null = null;
+    let least = Infinity;
+    const look = (x: number, y: number) => {
+        const far = Math.max(x - at.x, (at.x - x) * 2) + Math.abs(y - at.y);
+        if (far >= least || covered({ x, y, ...size })) return;
+        least = far;
+        best = { x, y };
+    };
+    look(wish.x, wish.y);
+    if (best) return best;
+    for (let x = view.left + EDGE; x <= right; x += SEARCH_STEP) {
+        for (let y = view.top + EDGE; y <= bottom; y += SEARCH_STEP) look(x, y);
+    }
+    return best;
 }
 
 /** Where the new nodes between `id` and the nearest placed node it leads to would begin, or null when it leads to none. */

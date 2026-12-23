@@ -6,11 +6,6 @@
  *   - per-context frecency (what you pick WHILE a given thing is selected), and
  *   - prefix wins (the command you usually pick after typing a short prefix).
  *
- * This is the universal FLOOR. The desktop ceiling (`learning: 'pi-memory'`) may
- * later SEED/BOOST it via {@link applySeedBoosts}; that path is plumbed but the
- * seed map starts empty and is merged ADDITIVELY so it never overwrites live
- * on-device scores.
- *
  * Decay model (frecency): a raw count decays by half every {@link HALF_LIFE}.
  * We fold decay LAZILY at read time — each stored raw value carries an `anchor`
  * timestamp; the live score is `raw * 0.5^((now - anchor)/HALF_LIFE)`. On write
@@ -105,19 +100,15 @@ interface PaletteLearningState {
     prefixWins: Record<string, string>;
     /** Last-used epoch ms per frecencyKey (display / tie-break). */
     lastUsed: Record<string, number>;
-    /** Additive seed boosts (from Pi memory later); merged, never replacing live. */
-    seedBoosts: Record<string, number>;
 
     /** Record a pick: fold decay, bump frecency (capped), ctxFrecency, prefix win. */
     recordPick(key: string, ctx: ActionCtx, query?: string): void;
-    /** O(1) read: decayed frecency + ctx boost + seed boost. */
+    /** O(1) read: decayed frecency + ctx boost. */
     scoreFor(key: string, ctx: ActionCtx): number;
     /** Clear a single key everywhere (per-command reset; used by the M4 menu). */
     resetCommand(key: string): void;
     /** Clear ALL learned ranking — the palette's "Reset Ranking" action. */
     resetAll(): void;
-    /** Additively merge seed boosts (Pi memory ceiling), never replacing scores. */
-    applySeedBoosts(seeds: Record<string, number>): void;
 }
 
 // ============================================================================
@@ -170,7 +161,6 @@ export const usePaletteLearningStore = create<PaletteLearningState>()(
             ctxFrecency: {},
             prefixWins: {},
             lastUsed: {},
-            seedBoosts: {},
 
             recordPick: (key, ctx, query) => {
                 const at = now();
@@ -210,9 +200,8 @@ export const usePaletteLearningStore = create<PaletteLearningState>()(
                     ? CTX_WEIGHT * decayed(state.ctxFrecency[ctxKey], at)
                     : 0;
 
-                const seed = state.seedBoosts[key] ?? 0;
 
-                return base + ctxBoost + seed;
+                return base + ctxBoost;
             },
 
             resetCommand: (key) => {
@@ -223,8 +212,6 @@ export const usePaletteLearningStore = create<PaletteLearningState>()(
                     const lastUsed = { ...state.lastUsed };
                     delete lastUsed[key];
 
-                    const seedBoosts = { ...state.seedBoosts };
-                    delete seedBoosts[key];
 
                     // Drop every per-context entry for this key (suffix match).
                     const ctxFrecency: Record<string, FrecencyEntry> = {};
@@ -238,7 +225,7 @@ export const usePaletteLearningStore = create<PaletteLearningState>()(
                         if (v !== key) prefixWins[k] = v;
                     }
 
-                    return { frecency, ctxFrecency, lastUsed, seedBoosts, prefixWins };
+                    return { frecency, ctxFrecency, lastUsed, prefixWins };
                 });
             },
 
@@ -248,19 +235,9 @@ export const usePaletteLearningStore = create<PaletteLearningState>()(
                     ctxFrecency: {},
                     prefixWins: {},
                     lastUsed: {},
-                    seedBoosts: {},
                 });
             },
 
-            applySeedBoosts: (seeds) => {
-                set((state) => {
-                    const seedBoosts = { ...state.seedBoosts };
-                    for (const [k, v] of Object.entries(seeds)) {
-                        seedBoosts[k] = (seedBoosts[k] ?? 0) + v;
-                    }
-                    return { seedBoosts };
-                });
-            },
         }),
         {
             name: STORAGE_NAME,

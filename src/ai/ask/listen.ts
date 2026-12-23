@@ -1,0 +1,181 @@
+/**
+ * What an agent is told when it looks at how the patch sounds: the engine's
+ * own answers about the sound card, a node, and how loud something is.
+ */
+
+import type { CoreGraphBinding } from '../../core/coreGraph';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { splitRef } from '../../core/protocol';
+import { useLogStore } from '../../store/logStore';
+import { gatherDiagnostics } from '../../utils/diagnostics';
+import type { Found } from './runTool';
+
+const SINK_KIND = 'audio.out';
+/** Below this a level counts as silence. */
+const SILENCE = 1e-3;
+
+const PROBLEM_LOGS = 20;
+
+/** Whether a text names a node: its id as a whole word (`lp`, `lp.cutoff`, `'lp'`), not inside another (`help`, `lpf`). */
+function namesNode(text: string, id: string): boolean {
+    const escaped = id.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    return new RegExp(`(^|[^A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`).test(text);
+}
+
+/** The engine's recent lines a person should know of: refusals, failures, problems, prints. */
+function coreLogs(mentioning?: string) {
+    const about = (e: { message: string; fields?: Record<string, unknown> }, id: string) => {
+        // A line that says which node it is about is about that node only: `stopped: timed out` on `synth` is not about `out`.
+        const node = e.fields?.node;
+        if (typeof node === 'string' && node) return node === id || node.startsWith(`${id}.`) || node.startsWith(`${id}/`);
+        return namesNode(e.message, id) || Object.values(e.fields ?? {}).some((v) => typeof v === 'string' && namesNode(v, id));
+    };
+    const entries = useLogStore.getState().entries.filter((e) => e.scope === 'core' && (!mentioning || about(e, mentioning)));
+    return entries.slice(-PROBLEM_LOGS).reverse().map((e) => ({ ts: e.ts, level: e.level, message: e.message }));
+}
+
+export async function lookAtSound(binding: CoreGraphBinding): Promise<Found> {
+    const session = binding.session;
+    const env = gatherDiagnostics();
+    const [audio, notes, plugins, check, missing] = await Promise.all([
+        session.request('audio'),
+        session.request('notes'),
+        session.plugins(),
+        session.check(),
+        session.missingBlobs(),
+    ]);
+    const audioLine = audio.lines.find((l) => l.head === 'audio')?.rest ?? null;
+    const inputLine = audio.lines.find((l) => l.head === 'input')?.rest ?? null;
+    const notesLine = notes.lines.find((l) => l.head === 'notes')?.rest ?? null;
+    const midi = notes.lines.filter((l) => l.head === 'midi').map((l) => l.rest);
+    const model = binding.model();
+    const data = {
+        status: useCoreRuntime.getState().status,
+        version: env.version,
+        channel: env.channel,
+        platform: env.platform,
+        // The device the patch plays on, as the engine says it (`audio off ...` when it plays on none).
+        audio: audioLine,
+        input: inputLine,
+        notes: notesLine,
+        midiInputs: midi,
+        plugins: plugins?.plugins ?? null,
+        latencyFrames: plugins?.latency ?? null,
+        // `ok` when the patch file and the kinds on disk are what runs.
+        filesInUse: check.ok,
+        filesProblems: check.reasons,
+        missingBlobs: missing?.map((m) => `${m.hash}${m.name ? `:${m.name}` : ''}`) ?? null,
+        nodes: model.patch.nodes.size,
+        unknownKinds: [...new Set([...model.patch.nodes.values()].map((n) => n.kind).filter((k) => !model.kinds.has(k)))],
+        recentEngineLines: coreLogs(),
+    };
+    const sound = audioLine === null ? 'the engine did not say how it plays' : audioLine.startsWith('off') ? 'it plays on no sound card' : `it plays: ${audioLine.split(' played=')[0]}`;
+    return { ok: true, summary: `OpenJammer ${env.version} on the core (${data.status}); ${sound}${check.ok ? '' : '; the files on disk are not what runs'}.`, data };
+}
+
+/** One node: what it is set to and wired to, what the engine said of it, and how loud it is. */
+export async function lookAtNode(binding: CoreGraphBinding, nodeId: string): Promise<Found> {
+    const model = binding.model();
+    const node = model.patch.nodes.get(nodeId);
+    if (!node) return { ok: false, summary: `There is no node ${nodeId || '(say which with `of`)'}.` };
+    const kind = model.kinds.get(node.kind);
+    const wiredIn: Record<string, string> = {};
+    const wiredOut: string[] = [];
+    for (const [to, from] of model.patch.wires) {
+        if (splitRef(to)[0] === nodeId) wiredIn[splitRef(to)[1]] = from;
+        if (splitRef(from)[0] === nodeId) wiredOut.push(`${splitRef(from)[1]} -> ${to}`);
+    }
+    const [heard, plugins] = await Promise.all([level(binding, nodeId), kind?.plugin ? binding.session.plugins() : null]);
+    const recentLogs = coreLogs(nodeId);
+    const failed = recentLogs.some((l) => /fail|stopped|silenced|crash/i.test(l.message));
+    const data = {
+        kind: node.kind,
+        // Not among the engine's kinds: its add-on or its file is missing here.
+        ...(kind ? {} : { unknownKind: true }),
+        values: Object.fromEntries(node.sets),
+        inputs: kind?.in.map((port) => port.name) ?? [],
+        outputs: kind?.out.map((port) => port.name) ?? [],
+        wiredIn,
+        wiredOut,
+        peak: heard.peak,
+        plugin: plugins?.plugins.find((p) => p.node === nodeId) ?? null,
+        failed,
+        recentLogs,
+    };
+    return { ok: true, summary: `${heard.summary}${failed ? ' The engine reported it failing.' : ''}`, data };
+}
+
+function reaches(wires: ReadonlyMap<string, string>, from: string, found: (id: string) => boolean): boolean {
+    const seen = new Set<string>();
+    const stack = [from];
+    while (stack.length) {
+        const at = stack.pop()!;
+        if (seen.has(at)) continue;
+        seen.add(at);
+        for (const [to, source] of wires) {
+            if (splitRef(source)[0] !== at) continue;
+            const next = splitRef(to)[0];
+            if (found(next)) return true;
+            stack.push(next);
+        }
+    }
+    return false;
+}
+
+/** The meters an `audio.out` has, loudest first. */
+const OUT_METERS = ['peak_left', 'peak_right'];
+/** Value outputs that say how loud something is, in the order they are looked for. */
+const LEVEL_OUTPUTS = ['peak', 'level', 'rms', 'value'];
+
+/** Read a value output once: what a watch already holds, else a `watch` and an `unwatch`. */
+async function readValue(binding: CoreGraphBinding, ref: string): Promise<string | null> {
+    const session = binding.session;
+    // A face watches it already: read what it holds, and leave its watch alone.
+    if (session.watched.has(ref)) return session.values.get(ref) ?? null;
+    const answer = await session.request(`watch ${ref}`);
+    // A face may have started watching it meanwhile: its watch is the same, so it stays.
+    if (!session.watched.has(ref)) void session.request(`unwatch ${ref}`);
+    if (!answer.ok) throw new Error(answer.reasons.join('; ') || `${ref} cannot be watched`);
+    const line = answer.lines.find((l) => l.head === 'value' && l.rest.startsWith(`${ref} `));
+    return line ? line.rest.slice(ref.length + 1) : null;
+}
+
+/**
+ * How loud a node is: an `audio.out` by its peak meters, another node by a
+ * level output of its own, or by the meters of the `audio.out` its sound
+ * reaches (`via`).
+ */
+async function level(binding: CoreGraphBinding, nodeId: string): Promise<{ summary: string; peak: number | null }> {
+    const model = binding.model();
+    const node = model.patch.nodes.get(nodeId);
+    const kind = node ? model.kinds.get(node.kind) : undefined;
+    if (!node || !kind) return { summary: `No node ${nodeId} is in the patch.`, peak: null };
+    let refs: string[];
+    let via: string | undefined;
+    if (node.kind === SINK_KIND) {
+        refs = OUT_METERS.map((m) => `${nodeId}.${m}`);
+    } else {
+        const own = LEVEL_OUTPUTS.find((name) => kind.out.some((p) => p.name === name && p.flow === 'value' && p.type === 'number'));
+        const out = own ? undefined : [...model.patch.nodes].find(([id, n]) => n.kind === SINK_KIND && reaches(model.patch.wires, nodeId, (at) => at === id))?.[0];
+        if (own) refs = [`${nodeId}.${own}`];
+        else if (out) {
+            via = out;
+            refs = OUT_METERS.map((m) => `${out}.${m}`);
+        } else {
+            return { summary: `${nodeId} has no level output and reaches no ${SINK_KIND}, so there is nothing to measure: wire its sound to one.`, peak: null };
+        }
+    }
+    const read = await Promise.all(refs.map((ref) => readValue(binding, ref)));
+    // No reading is no number, not a zero.
+    const numbers = read.filter((v): v is string => v !== null && v.trim() !== '').map(Number).filter((n) => Number.isFinite(n));
+    const peak = numbers.length ? Math.max(0, ...numbers.map(Math.abs)) : null;
+    const hasSignal = peak !== null && peak > SILENCE;
+    const at = via ? ` (at ${via}, the ${SINK_KIND} it reaches)` : '';
+    const summary = peak === null
+        ? `No reading from ${refs.join(', ')}.`
+        : hasSignal
+          ? `${nodeId} reads ${peak.toFixed(3)}${at}: it is making sound.`
+          : `${nodeId} reads ~0${at} right now: silent, or between notes; look again.`;
+    return { summary, peak };
+}
+

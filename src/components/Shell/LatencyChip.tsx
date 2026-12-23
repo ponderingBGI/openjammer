@@ -101,12 +101,7 @@ export function LatencyChip({ onOpenSettings }: { onOpenSettings?: () => void })
         window.dispatchEvent(
             new CustomEvent('openjammer:ask-ai', {
                 detail: {
-                    prompt:
-                        'My audio latency is high in OpenJammer. Call get_diagnostics and ' +
-                        'get_settings, tell me in a sentence why the round-trip is high, and fix ' +
-                        'what you safely can — e.g. switch to the interactive latency hint, enable ' +
-                        'low-latency mode, or recommend selecting a USB audio interface. Keep every ' +
-                        'change reversible.',
+                    prompt: 'What I play comes out late. Find out why, and make it quicker.',
                 },
             }),
         );

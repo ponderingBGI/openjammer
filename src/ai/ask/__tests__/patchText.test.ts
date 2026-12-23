@@ -38,6 +38,16 @@ describe('what an agent reads', () => {
         expect(lines.some((line) => line.startsWith('audio.widen '))).toBe(false);
         expect(lines.find((line) => line.startsWith('picture.openai '))).toContain('# the person starts each run');
     });
+
+    it('says what the numbers of an input that chooses stand for', () => {
+        const lines = printKinds(KINDS).split('\n');
+        const choices = (kind: string, port: string) => lines.find((line) => line.startsWith(`${kind} `))!.match(new RegExp(`${port}=\\d+\\[([^\\]]*)\\]`))![1]!.split(', ');
+        const span = (kind: string, port: string) => KINDS.get(kind)!.in.find(({ name }) => name === port)!.max! + 1;
+        expect(choices('audio.voice', 'family')[0]).toBe('0 Keys');
+        // One name for each number the engine takes.
+        expect(choices('audio.voice', 'family')).toHaveLength(span('audio.voice', 'family'));
+        expect(choices('audio.filter', 'mode')).toHaveLength(span('audio.filter', 'mode'));
+    });
 });
 
 describe('an edit an agent writes', () => {
@@ -57,6 +67,14 @@ describe('an edit an agent writes', () => {
     it('names a stored file whole again', () => {
         const patch = [...PATCH, `node pad audio.sampler sample=blob:${HASH}:kick.wav`];
         expect(ops(planned(`node two audio.sampler sample=blob:${HASH.slice(0, 12)}:kick.wav`, { patch }))).toEqual([`node two audio.sampler sample=blob:${HASH}:kick.wav`]);
+    });
+
+    it('wires a node again after its kind changed, whether or not the old wire would have held', () => {
+        const patch = ['node osc audio.sine', 'node lp audio.lowpass', 'node out audio.out', 'wire osc.audio -> lp.audio', 'wire lp.audio -> out.audio'];
+        const made = planned('kind lp ctl.lfo\nkind lp audio.lowpass\nwire osc.audio -> lp.audio', { patch });
+        expect(ops(made)).toEqual(['unwire lp.audio', 'kind lp ctl.lfo', 'kind lp audio.lowpass', 'wire osc.audio -> lp.audio']);
+        // What no later line is about is left to the engine.
+        expect(ops(planned('kind lp audio.filter', { patch }))).toEqual(['kind lp audio.filter']);
     });
 
     it('asks for nothing when it is so already', () => {
@@ -97,5 +115,35 @@ describe('where new nodes go', () => {
 
     it('where the person pointed, when it is wired to nothing there', () => {
         expect(placeOf(planned('node s audio.saw', { at: { x: 2000, y: 1500 } }), 's')).toEqual({ x: 2000, y: 1500 });
+    });
+
+    describe('with the canvas in sight known', () => {
+        const view = { left: 0, top: 0, right: 1400, bottom: 800 };
+        const CARD = { width: 300, height: 200 };
+        const seen = (text: string, at?: { x: number; y: number }, inSight = view) => {
+            const made = planEdit(model(), new Set(), text, { at, view: inSight, placeOf: (id) => PLACES[id], sizeOf: () => CARD });
+            if ('refused' in made) throw new Error(made.refused);
+            return made;
+        };
+
+        it('stay in it', () => {
+            for (const at of [{ x: 1390, y: 790 }, { x: -500, y: -500 }]) {
+                const { x, y } = placeOf(seen('node s audio.saw', at), 's');
+                expect(x).toBeGreaterThanOrEqual(0);
+                expect(y).toBeGreaterThanOrEqual(0);
+                expect(x).toBeLessThan(1300);
+                expect(y).toBeLessThan(760);
+            }
+        });
+
+        it('cover no card, at the size it is really drawn', () => {
+            const { x, y } = placeOf(seen('node s audio.saw', { x: 100, y: 20 }), 's');
+            expect(x >= CARD.width || y >= CARD.height).toBe(true);
+        });
+
+        it('go under everything when there is no room left in it', () => {
+            const { y } = placeOf(seen('node s audio.saw', { x: 10, y: 10 }, { left: 0, top: 0, right: 330, bottom: 230 }), 's');
+            expect(y).toBeGreaterThanOrEqual(CARD.height);
+        });
     });
 });

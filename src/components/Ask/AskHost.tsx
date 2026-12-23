@@ -15,7 +15,7 @@ import { AskField, type FieldPlace } from './AskField';
 import { AskLines, type AskLine } from './AskLines';
 import { AskPebble } from './AskPebble';
 import { AskTrace } from './AskTrace';
-import { useCommandSources } from '../CommandBar/useCommandSources';
+import { useCommandSources } from './useCommandSources';
 import { canvasBox, middleOf, nodeOnScreen } from './onScreen';
 import type { Box } from './useMorph';
 import './Ask.css';

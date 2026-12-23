@@ -100,7 +100,7 @@
 }
 
 .ask-field__fitting small {
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     color: var(--text-muted);
 }
 
@@ -228,6 +228,23 @@
 .ask-slip:hover .ask-strand,
 .ask-slip__strand:focus-within .ask-strand {
     opacity: 0;
+}
+
+.ask-rust.oj-status-pill {
+    align-self: flex-start;
+    padding: 3px 10px;
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    background: linear-gradient(
+        to right,
+        color-mix(in oklab, var(--audio-ink) 12%, transparent) var(--rust-done, 0%),
+        color-mix(in oklab, var(--audio-ink) 4%, transparent) var(--rust-done, 0%)
+    );
+}
+
+.ask-rust__percent {
+    margin-left: 0.4em;
+    font-variant-numeric: tabular-nums;
 }
 
 /* ---- the light ---- */

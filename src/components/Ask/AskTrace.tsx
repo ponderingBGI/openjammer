@@ -9,6 +9,7 @@ import { IconButton, IconClose } from '@openjammer/oj-ui';
 import type { Position } from '../../engine/types';
 import { useAskStore, type Ask } from '../../store/askStore';
 import { useCanvasStore } from '../../store/canvasStore';
+import { RustInstallPill } from './RustInstallPill';
 import { Strand } from './Strand';
 import { useMorph, type Box } from './useMorph';
 
@@ -59,6 +60,7 @@ export function AskTrace({ ask, spot, below, from, strand }: AskTraceProps) {
                     <span className="ask-slip__text" role="status">
                         {over ? ask.text || 'Done.' : ask.words}
                     </span>
+                    {!over && ask.doing === 'write_node' && <RustInstallPill />}
                 </div>
             </div>
         </div>

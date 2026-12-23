@@ -6,6 +6,7 @@
 
 import type { Position } from '../../engine/types';
 import type { Account } from './account';
+import { KINDS_LEGEND } from './patchText';
 import type { ToolAnswer, ToolPlace } from './runTool';
 import { startConversation, TalkError, type Conversation } from './talk';
 import type { AskTool } from './toolbox';
@@ -43,7 +44,8 @@ export interface LoopWork {
     signal: AbortSignal;
     /** What the model says, as it grows; empty again when a new turn begins. */
     onText?: (text: string) => void;
-    onTool?: (name: string, answer: ToolAnswer) => void;
+    /** A tool is being used: null while it runs, then what it answered. */
+    onTool?: (name: string, answer: ToolAnswer | null) => void;
     /** For tests: another conversation than the service's. */
     start?: (account: Account, system: string, tools: readonly AskTool[]) => Promise<Conversation>;
 }
@@ -59,13 +61,13 @@ How to work:
 - Choose what sounds or looks good when something is left open. Never ask back unless doing the wrong thing would lose their work.
 - "This", "here" and "that" are what they point at or have chosen. What they did not mention stays as it is. Use what is there before adding another.
 - They may be playing: do not stop the sound, and do not start the song unless they ask for it.
-- Sound is heard only when it reaches an audio.out. A synth plays when something sends it notes: keys.in is the computer keyboard, midi.in a controller.
+- Sound is heard only when it reaches an audio.out. A synth plays when something sends it notes: keys.in is the computer keyboard and MIDI keys, midi.in one controller.
 - When an edit is refused, read why, fix it, and send it again.
 - When you are done, say what is there now in a few plain words, at most one short sentence, like "Slow filter on the bass." No lists, no node ids, no offers. If they asked a question, answer it just as briefly. If it cannot be done, say so and why in one sentence.
 
 The patch is text, one op a line: \`node <id> <kind> port=value ...\` and \`wire <node.output> -> <node.input>\`. A stored file is \`blob:<start of its hash>:<name>\` and can be used again as it stands.
 
-The kinds, as \`kind (inputs) -> outputs\`. \`name~\` is a stream of sound (or of what follows the \`~\`), \`name!note\` are events, \`name=1000[20..20000 Hz]\` a number with its start value and range, \`name:text\` another value. A wire joins an output and an input that carry the same; a number output can go to any number input.
+The kinds, each as ${KINDS_LEGEND}
 ${kinds}`;
 }
 
@@ -103,6 +105,7 @@ export async function runAsk(work: LoopWork): Promise<Outcome> {
         // One after another: a later call may lean on what an earlier one made.
         for (const call of reply.calls) {
             work.signal.throwIfAborted();
+            work.onTool?.(call.name, null);
             const answer = call.args ? await work.run(call.name, call.args, place) : { ok: false, text: 'The arguments are not whole JSON. Send the call again.' };
             answer.touched?.forEach((id) => touched.add(id));
             changed ||= answer.changed === true;

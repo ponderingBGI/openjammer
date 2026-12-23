@@ -1,7 +1,7 @@
 /**
  * AudioHealthPanel (§4) — a one-screen "is my sound OK?" readout.
  *
- * Surfaces the SAME live diagnostics the AI assistant reads (`get_diagnostics`):
+ * Surfaces the SAME live diagnostics the AI assistant reads (`look sound`):
  * whether the AudioContext is running, the measured round-trip latency + its
  * classification, the sample rate, the selected output device, and cross-origin
  * isolation. Each row is a calm green / amber / red status so a performer can see
@@ -63,9 +63,7 @@ function latencyStatus(cls: string): Status {
 /** Before the engine answered: the view says it is asking. */
 const EMPTY_FACTS: CoreFacts = { status: 'connecting', audio: null, audioKnown: false, input: null, plugins: null, pluginLatency: 0, notes: null, kinds: null };
 
-const ASK_AI_SEED =
-    'Check my audio health in OpenJammer: call get_diagnostics and get_logs, tell me ' +
-    'in a sentence what (if anything) is wrong, and fix what you safely can — reversibly.';
+const ASK_AI_SEED = 'Is anything wrong with my sound? Fix it if there is.';
 
 export function AudioHealthPanel() {
     const [open, setOpen] = useState(false);

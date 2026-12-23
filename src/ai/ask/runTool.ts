@@ -8,12 +8,17 @@
 
 import type { Position } from '../../engine/types';
 import type { CoreGraphBinding } from '../../core/coreGraph';
-import { barBeat, seekPlace, setCoreTempo, toggleCoreTransport, transportRolling, useCoreTransport } from '../../core/coreTransport';
+import { barBeat, seekPlace, rollCoreTransport, setCoreTempo, useCoreTransport } from '../../core/coreTransport';
 import { useGraphStore } from '../../store/graphStore';
-import { applyCoreToolCall, coreBinding } from '../coreTools';
-import type { AgentToolCall } from '../types';
-import { planEdit, printKinds, printPatch, type PlannedEdit } from './patchText';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { exportSong } from './exportSong';
+import { lookAtNode, lookAtSound } from './listen';
+import { canvasInSight, cardsOnScreen } from '../../utils/canvasInSight';
+import { KINDS_LEGEND, planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from './patchText';
+import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
+import { editSong, readSong } from './song';
 import { isAskToolName } from './toolbox';
+import { writeNode } from './writeNode';
 
 export interface ToolAnswer {
     ok: boolean;
@@ -23,6 +28,16 @@ export interface ToolAnswer {
     touched?: string[];
     /** It changed something the person can take back. */
     changed?: true;
+}
+
+/** What one of the tools' own files answers with. */
+export interface Found {
+    ok: boolean;
+    summary: string;
+    /** What it read, said after the summary. */
+    data?: unknown;
+    /** The node it placed. */
+    nodeId?: string;
 }
 
 export interface ToolPlace {
@@ -39,7 +54,7 @@ const no = (text: string): ToolAnswer => ({ ok: false, text });
 
 /** Carry out one call. Never throws. */
 export async function runAskTool(name: string, args: unknown, place: ToolPlace = {}): Promise<ToolAnswer> {
-    const binding = coreBinding();
+    const { binding } = useCoreRuntime.getState();
     if (!binding) return no('Openjammer is still starting; try again in a moment.');
     if (!isAskToolName(name)) return no(`There is no tool ${name}.`);
     const given = args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : null;
@@ -61,19 +76,17 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
         case 'transport':
             return transport(binding, args);
         case 'read_song':
-            return passOn(binding, { name: 'describe_arrangement', args: {} });
+            return said(readSong());
         case 'edit_song': {
-            const answer = await passOn(binding, { name: 'edit_timeline', args } as AgentToolCall);
+            const answer = said(editSong(binding, args));
             return answer.ok ? { ...answer, changed: true } : answer;
         }
         case 'export_song':
-            return passOn(binding, { name: 'export_song', args } as unknown as AgentToolCall);
+            return said(await exportSong(binding, args));
         case 'settings':
-            return args.patch === undefined
-                ? passOn(binding, { name: 'get_settings', args: {} })
-                : passOn(binding, { name: 'update_settings', args: { patch: args.patch } } as AgentToolCall);
+            return said(await (args.patch === undefined ? readSettings(binding) : changeSettings(binding, (args.patch ?? {}) as AskSettingsPatch)));
         case 'write_node': {
-            const answer = await applyCoreToolCall({ name: 'write_node', args } as unknown as AgentToolCall, binding);
+            const answer = await writeNode(binding, args, place.at);
             return { ok: answer.ok, text: answer.summary, ...(answer.nodeId ? { touched: [answer.nodeId], changed: true } : {}) };
         }
         default:
@@ -81,11 +94,21 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
     }
 }
 
+/** The canvas as it is now, for what an edit adds to find its place on. */
+export function onCanvas(at?: Position): EditPlace {
+    const { nodes } = useGraphStore.getState();
+    const { byId } = cardsOnScreen();
+    return { at, placeOf: (id) => nodes.get(id)?.position, sizeOf: (id) => byId.get(id), view: canvasInSight() };
+}
+
+/** When the patch was last changed from here, and how long what it plays needs to follow, the meters included. */
+let changedAt = -Infinity;
+const HEARD_AFTER_MS = 400;
+
 async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
     let planned: PlannedEdit | { refused: string } | undefined;
     const answer = await binding.applyEdit((model, claimed) => {
-        const nodes = useGraphStore.getState().nodes;
-        planned = planEdit(model, claimed, lines, { at: place.at, placeOf: (id) => nodes.get(id)?.position });
+        planned = planEdit(model, claimed, lines, onCanvas(place.at));
         return 'refused' in planned || !planned.lines.length ? null : planned.lines;
     }, place.label ?? 'Ask');
     if (!planned) return no(answer.reasons.join('; ') || 'the engine is not connected');
@@ -95,6 +118,7 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
         const why = answer.reasons.join('; ') || 'the engine refused it';
         return no(answer.unknown ? `The connection to the engine went away, so some of it may be in: look at the patch. ${why}` : `Nothing was changed: ${why}`);
     }
+    changedAt = performance.now();
     const renamed = planned.renamed.length ? ` Names that were taken: ${planned.renamed.join(', ')}.` : '';
     return { ok: true, text: `Done.${renamed}${unheard(binding, planned.added)}`, touched: planned.touched, changed: true };
 }
@@ -128,18 +152,17 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
             const all = printKinds(model.kinds).split('\n');
             const words = of.toLowerCase().split(/\s+/).filter(Boolean);
             const found = words.length ? all.filter((line) => words.some((word) => line.toLowerCase().includes(word))) : all;
-            return { ok: true, text: found.join('\n') || `No kind has ${of} in it.` };
+            return { ok: true, text: found.length ? `${KINDS_LEGEND}\n\n${found.join('\n')}` : `No kind has ${of} in it.` };
         }
         case 'node': {
-            if (!model.patch.nodes.has(of)) return no(`There is no node ${of || '(say which with `of`)'}.`);
-            const [about, level] = await Promise.all([
-                applyCoreToolCall({ name: 'get_diagnostics', args: { nodeId: of } } as AgentToolCall, binding),
-                applyCoreToolCall({ name: 'get_signal', args: { nodeId: of } } as AgentToolCall, binding),
-            ]);
-            return { ok: about.ok, text: `${level.summary}\n${JSON.stringify(about.data)}`, touched: [of] };
+            // Right after an edit the meters still tell of the sound before it.
+            const wait = changedAt + HEARD_AFTER_MS - performance.now();
+            if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+            const answer = said(await lookAtNode(binding, of));
+            return answer.ok ? { ...answer, touched: [of] } : answer;
         }
         case 'sound':
-            return passOn(binding, { name: 'get_diagnostics', args: {} });
+            return said(await lookAtSound(binding));
         default:
             return no('look: what is patch, kinds, node or sound.');
     }
@@ -150,9 +173,11 @@ async function transport(binding: CoreGraphBinding, args: Record<string, unknown
     const session = binding.session;
     switch (args.do) {
         case 'play':
-        case 'pause':
-            if (transportRolling(view) !== (args.do === 'play')) toggleCoreTransport(session);
-            return { ok: true, text: args.do === 'play' ? 'Playing.' : 'Paused.' };
+        case 'pause': {
+            const play = args.do === 'play';
+            const answer = await rollCoreTransport(session, play);
+            return answer.ok ? { ok: true, text: play ? 'Playing.' : 'Paused.' } : no(answer.reasons.join('; ') || 'The engine did not take it.');
+        }
         case 'seek': {
             if (!view.node) return no('There is no song to move in: the patch has no ctl.transport.');
             const [bar, beat = '1'] = String(args.at ?? '').split('.');
@@ -171,9 +196,7 @@ async function transport(binding: CoreGraphBinding, args: Record<string, unknown
     }
 }
 
-/** A call the core's own tools answer: its summary, and what it read. */
-async function passOn(binding: CoreGraphBinding, call: AgentToolCall): Promise<ToolAnswer> {
-    const answer = await applyCoreToolCall(call, binding);
-    const data = answer.data === undefined ? '' : typeof answer.data === 'string' ? answer.data : typeof (answer.data as { text?: unknown })?.text === 'string' ? String((answer.data as { text: string }).text) : JSON.stringify(answer.data);
-    return { ok: answer.ok, text: data ? `${answer.summary}\n${data}` : answer.summary };
+/** An answer as the agent reads it: what happened, then what was read. */
+function said(found: Found): ToolAnswer {
+    return { ok: found.ok, text: found.data === undefined ? found.summary : `${found.summary}\n${JSON.stringify(found.data)}` };
 }

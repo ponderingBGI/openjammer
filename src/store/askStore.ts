@@ -6,7 +6,7 @@
  */
 
 import { create } from 'zustand';
-import { coreBinding } from '../ai/coreTools';
+import { useCoreRuntime } from '../core/coreRuntime';
 import { offerToRemember, remembered, signOut, useAccount, type Account } from '../ai/ask/account';
 import { runAsk, type AskBefore, type AskWords } from '../ai/ask/loop';
 import { printKinds, printPatch } from '../ai/ask/patchText';
@@ -26,6 +26,8 @@ export interface Ask extends AskWords {
     /** The nodes it worked on, the latest last. */
     touched: string[];
     changed: boolean;
+    /** The tool it uses, or used last. */
+    doing?: string;
 }
 
 interface AskState {
@@ -56,7 +58,7 @@ export const useAskStore = create<AskState>()((set, get) => {
     const change = (id: number, part: Partial<Ask>) => set((state) => ({ asks: state.asks.map((ask) => (ask.id === id ? { ...ask, ...part } : ask)) }));
 
     async function run(ask: Ask, account: Account): Promise<void> {
-        const binding = coreBinding();
+        const binding = useCoreRuntime.getState().binding;
         if (!binding) return change(ask.id, { phase: 'failed', text: 'Openjammer is still starting.' });
         const stop = new AbortController();
         running.set(ask.id, stop);
@@ -73,7 +75,8 @@ export const useAskStore = create<AskState>()((set, get) => {
                 signal: stop.signal,
                 start,
                 onText: (text) => change(ask.id, { text }),
-                onTool: (_, answer) => {
+                onTool: (name, answer) => {
+                    if (!answer) return change(ask.id, { doing: name });
                     const now = get().asks.find((one) => one.id === ask.id);
                     const fresh = answer.touched ?? [];
                     if (now) change(ask.id, { text: '', touched: [...now.touched.filter((id) => !fresh.includes(id)), ...fresh], changed: now.changed || answer.changed === true });

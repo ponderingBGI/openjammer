@@ -124,8 +124,11 @@ export async function signInAtOpenRouter(signal?: AbortSignal, typed?: Promise<s
             };
             void typed?.then(resolve);
         });
+        // Walked away from before anybody waits for the code: that is no error.
+        code.catch(() => {});
         // The hash takes no time worth naming, so the click still counts as the person's when the window opens.
         const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+        signal?.throwIfAborted();
         const address = new URL('https://openrouter.ai/auth');
         address.search = new URLSearchParams({ ...(typed ? { key_label: 'Openjammer' } : { callback_url: back.href }), code_challenge: challenge, code_challenge_method: 'S256' }).toString();
         if (typed) void openExternal(address.href);
