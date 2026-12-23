@@ -105,7 +105,7 @@ struct OjMainThread(Arc<HostSignals>);
 impl<'a> MainThreadHandler<'a> for OjMainThread {}
 
 impl clack_extensions::latency::HostLatencyImpl for OjMainThread {
-    fn changed(&mut self) {
+    fn changed(&self) {
         super::request_latency_rescan();
     }
 }
@@ -119,11 +119,11 @@ impl clack_extensions::params::HostParamsImplShared for OjShared {
 }
 
 impl clack_extensions::params::HostParamsImplMainThread for OjMainThread {
-    fn rescan(&mut self, flags: clack_extensions::params::ParamRescanFlags) {
+    fn rescan(&self, flags: clack_extensions::params::ParamRescanFlags) {
         self.0.param_rescan.fetch_or(flags.bits(), Ordering::AcqRel);
     }
     fn clear(
-        &mut self,
+        &self,
         _param_id: clack_host::utils::ClapId,
         _flags: clack_extensions::params::ParamClearFlags,
     ) {
@@ -132,7 +132,7 @@ impl clack_extensions::params::HostParamsImplMainThread for OjMainThread {
 
 impl clack_extensions::timer::HostTimerImpl for OjMainThread {
     fn register_timer(
-        &mut self,
+        &self,
         period_ms: u32,
     ) -> Result<clack_extensions::timer::TimerId, clack_host::host::HostError> {
         let mut waits = self.0.waits();
@@ -144,7 +144,7 @@ impl clack_extensions::timer::HostTimerImpl for OjMainThread {
     }
 
     fn unregister_timer(
-        &mut self,
+        &self,
         timer_id: clack_extensions::timer::TimerId,
     ) -> Result<(), clack_host::host::HostError> {
         self.0.waits().timers.retain(|(id, _)| *id != timer_id.0);
@@ -156,7 +156,7 @@ impl clack_extensions::timer::HostTimerImpl for OjMainThread {
 #[cfg(unix)]
 impl clack_extensions::posix_fd::HostPosixFdImpl for OjMainThread {
     fn register_fd(
-        &mut self,
+        &self,
         fd: std::os::raw::c_int,
         flags: clack_extensions::posix_fd::FdFlags,
     ) -> Result<(), clack_host::host::HostError> {
@@ -167,7 +167,7 @@ impl clack_extensions::posix_fd::HostPosixFdImpl for OjMainThread {
     }
 
     fn modify_fd(
-        &mut self,
+        &self,
         fd: std::os::raw::c_int,
         flags: clack_extensions::posix_fd::FdFlags,
     ) -> Result<(), clack_host::host::HostError> {
@@ -181,10 +181,7 @@ impl clack_extensions::posix_fd::HostPosixFdImpl for OjMainThread {
         }
     }
 
-    fn unregister_fd(
-        &mut self,
-        fd: std::os::raw::c_int,
-    ) -> Result<(), clack_host::host::HostError> {
+    fn unregister_fd(&self, fd: std::os::raw::c_int) -> Result<(), clack_host::host::HostError> {
         self.0.waits().fds.retain(|(known, _)| *known != fd);
         Ok(())
     }
@@ -229,13 +226,13 @@ impl clack_extensions::audio_ports::HostAudioPortsImpl for OjMainThread {
     ) -> bool {
         true
     }
-    fn rescan(&mut self, _flags: clack_extensions::audio_ports::AudioPortRescanFlags) {
+    fn rescan(&self, _flags: clack_extensions::audio_ports::AudioPortRescanFlags) {
         self.0.descriptor_rescan.store(true, Ordering::Release);
     }
 }
 
 impl clack_extensions::audio_ports_config::HostAudioPortsConfigImpl for OjMainThread {
-    fn rescan(&mut self) {
+    fn rescan(&self) {
         self.0.descriptor_rescan.store(true, Ordering::Release);
     }
 }
@@ -245,7 +242,7 @@ impl clack_extensions::note_ports::HostNotePortsImpl for OjMainThread {
         clack_extensions::note_ports::NoteDialects::CLAP
             | clack_extensions::note_ports::NoteDialects::MIDI
     }
-    fn rescan(&mut self, _flags: clack_extensions::note_ports::NotePortRescanFlags) {
+    fn rescan(&self, _flags: clack_extensions::note_ports::NotePortRescanFlags) {
         self.0.descriptor_rescan.store(true, Ordering::Release);
     }
 }
@@ -439,12 +436,12 @@ fn query_metadata(
         .plugin_shared_handle()
         .get_extension::<PluginParams>();
     let params_out = {
-        let mut handle = instance.plugin_handle();
-        let count = params_ext.map(|p| p.count(&mut handle)).unwrap_or(0);
+        let handle = instance.plugin_handle();
+        let count = params_ext.map(|p| p.count(&handle)).unwrap_or(0);
         let mut params_out = Vec::with_capacity(count as usize);
         let mut buf = ParamInfoBuffer::new();
         for i in 0..count {
-            if let Some(pi) = params_ext.and_then(|p| p.get_info(&mut handle, i, &mut buf)) {
+            if let Some(pi) = params_ext.and_then(|p| p.get_info(&handle, i, &mut buf)) {
                 let name = String::from_utf8_lossy(pi.name)
                     .trim_end_matches('\0')
                     .to_string();
@@ -454,7 +451,7 @@ fn query_metadata(
                 let unit = params_ext
                     .and_then(|p| {
                         let mut text = [0u8; 256];
-                        p.value_to_text(&mut handle, pi.id, pi.default_value, &mut text)
+                        p.value_to_text(&handle, pi.id, pi.default_value, &mut text)
                             .ok()
                             .map(|bytes| infer_unit(&String::from_utf8_lossy(bytes)))
                     })
@@ -495,12 +492,12 @@ fn query_audio_ports(instance: &mut PluginInstance<OjClapHost>) -> Vec<HostedAud
     else {
         return Vec::new();
     };
-    let mut handle = instance.plugin_handle();
+    let handle = instance.plugin_handle();
     let mut out = Vec::new();
     for is_input in [true, false] {
-        for index in 0..ext.count(&mut handle, is_input) {
+        for index in 0..ext.count(&handle, is_input) {
             let mut buf = AudioPortInfoBuffer::new();
-            if let Some(info) = ext.get(&mut handle, index, is_input, &mut buf) {
+            if let Some(info) = ext.get(&handle, index, is_input, &mut buf) {
                 out.push(HostedAudioPort {
                     id: info.id.get(),
                     name: String::from_utf8_lossy(info.name)
@@ -526,11 +523,11 @@ fn query_port_configs(instance: &mut PluginInstance<OjClapHost>) -> Vec<HostedPo
     else {
         return Vec::new();
     };
-    let mut handle = instance.plugin_handle();
+    let handle = instance.plugin_handle();
     let mut out = Vec::new();
-    for index in 0..ext.count(&mut handle) {
+    for index in 0..ext.count(&handle) {
         let mut buf = AudioPortsConfigBuffer::new();
-        if let Some(info) = ext.get(&mut handle, index, &mut buf) {
+        if let Some(info) = ext.get(&handle, index, &mut buf) {
             out.push(HostedPortConfig {
                 id: info.id.get(),
                 name: String::from_utf8_lossy(info.name)
@@ -557,10 +554,10 @@ fn query_note_ports(instance: &mut PluginInstance<OjClapHost>) -> PortCounts {
             audio_out: 0,
         };
     };
-    let mut handle = instance.plugin_handle();
+    let handle = instance.plugin_handle();
     PortCounts {
-        audio_in: ext.count(&mut handle, true).min(u16::MAX as u32) as u16,
-        audio_out: ext.count(&mut handle, false).min(u16::MAX as u32) as u16,
+        audio_in: ext.count(&handle, true).min(u16::MAX as u32) as u16,
+        audio_out: ext.count(&handle, false).min(u16::MAX as u32) as u16,
     }
 }
 
@@ -730,12 +727,12 @@ fn plugin_accepts_clap_notes(instance: &mut PluginInstance<OjClapHost>) -> bool 
     else {
         return false;
     };
-    let mut handle = instance.plugin_handle();
-    if ext.count(&mut handle, true) == 0 {
+    let handle = instance.plugin_handle();
+    if ext.count(&handle, true) == 0 {
         return false;
     }
     let mut buffer = NotePortInfoBuffer::new();
-    ext.get(&mut handle, 0, true, &mut buffer)
+    ext.get(&handle, 0, true, &mut buffer)
         .is_some_and(|info| info.supported_dialects.supports(NoteDialect::Clap))
 }
 
@@ -783,7 +780,7 @@ impl HostedBackend for ClapBackend {
         self.latency = instance
             .plugin_shared_handle()
             .get_extension::<clack_extensions::latency::PluginLatency>()
-            .map(|ext| ext.get(&mut instance.plugin_handle()))
+            .map(|ext| ext.get(&instance.plugin_handle()))
             .unwrap_or(0);
         self.tail = stopped
             .shared_plugin_handle()
@@ -961,7 +958,6 @@ impl HostedBackend for ClapBackend {
             clap_id,
             clack_host::events::Pckn::match_all(), // global: all ports/channels/keys
             value as f64,
-            clack_host::utils::Cookie::empty(),
         );
         // Pre-reserved at `open`, so this push does not allocate on the RT thread.
         self.in_events.push(&event);
@@ -1039,7 +1035,6 @@ impl HostedBackend for ClapBackend {
                         param_id,
                         clack_host::events::Pckn::match_all(),
                         value,
-                        clack_host::utils::Cookie::empty(),
                     ));
                 }
             }
@@ -1117,7 +1112,7 @@ impl HostedBackend for ClapBackend {
             .get_extension::<PluginParams>()?;
         let mut text = [0u8; 256];
         let bytes = ext
-            .value_to_text(&mut instance.plugin_handle(), param_id, value, &mut text)
+            .value_to_text(&instance.plugin_handle(), param_id, value, &mut text)
             .ok()?;
         Some(String::from_utf8_lossy(bytes).into_owned())
     }
@@ -1132,7 +1127,7 @@ impl HostedBackend for ClapBackend {
         let ext = instance
             .plugin_shared_handle()
             .get_extension::<PluginParams>()?;
-        ext.text_to_value(&mut instance.plugin_handle(), param_id, &text)
+        ext.text_to_value(&instance.plugin_handle(), param_id, &text)
     }
 
     fn take_param_gestures(&mut self) -> Vec<ParamGesture> {
@@ -1168,8 +1163,8 @@ impl HostedBackend for ClapBackend {
             let mut guard = self.instance.borrow_mut();
             let instance = guard.as_mut().ok_or("the plugin is closed")?;
             if let Some(gui) = instance.plugin_shared_handle().get_extension::<PluginGui>() {
-                let mut handle = instance.plugin_handle();
-                gui.show(&mut handle)
+                let handle = instance.plugin_handle();
+                gui.show(&handle)
                     .map_err(|e| format!("the plugin could not show its editor: {e:?}"))?;
             }
             return Ok(());
@@ -1187,9 +1182,9 @@ impl HostedBackend for ClapBackend {
             api_type: api,
             is_floating: true,
         };
-        let mut handle = instance.plugin_handle();
+        let handle = instance.plugin_handle();
         // CLAP [main-thread]: floating first; embedding comes later.
-        if !gui.is_api_supported(&mut handle, floating) {
+        if !gui.is_api_supported(&handle, floating) {
             return Err(format!(
                 "the plugin's editor does not float on {}",
                 api.0.to_string_lossy()
@@ -1197,13 +1192,13 @@ impl HostedBackend for ClapBackend {
         }
         // A close the plugin says from here on is for this editor.
         self.signals.gui_closed.store(false, Ordering::Release);
-        gui.create(&mut handle, floating)
+        gui.create(&handle, floating)
             .map_err(|e| format!("the plugin could not make its editor: {e:?}"))?;
         if let Ok(title) = std::ffi::CString::new(title) {
-            gui.suggest_title(&mut handle, &title);
+            gui.suggest_title(&handle, &title);
         }
-        if let Err(e) = gui.show(&mut handle) {
-            gui.destroy(&mut handle);
+        if let Err(e) = gui.show(&handle) {
+            gui.destroy(&handle);
             return Err(format!("the plugin could not show its editor: {e:?}"));
         }
         self.editor = true;
@@ -1221,7 +1216,7 @@ impl HostedBackend for ClapBackend {
         };
         if let Some(gui) = instance.plugin_shared_handle().get_extension::<PluginGui>() {
             // CLAP [main-thread]
-            gui.destroy(&mut instance.plugin_handle());
+            gui.destroy(&instance.plugin_handle());
         }
     }
 
@@ -1254,7 +1249,7 @@ impl HostedBackend for ClapBackend {
         {
             // CLAP [main-thread]
             ext.on_fd(
-                &mut instance.plugin_handle(),
+                &instance.plugin_handle(),
                 fd,
                 FdFlags::from_bits_truncate(flags),
             );
@@ -1272,7 +1267,7 @@ impl HostedBackend for ClapBackend {
             .get_extension::<PluginTimer>()
         {
             // CLAP [main-thread]
-            ext.on_timer(&mut instance.plugin_handle(), TimerId(id));
+            ext.on_timer(&instance.plugin_handle(), TimerId(id));
         }
     }
 
@@ -1301,7 +1296,7 @@ impl HostedBackend for ClapBackend {
             return Vec::new();
         };
         let mut buf = Vec::new();
-        match state.save(&mut inst.plugin_handle(), &mut buf) {
+        match state.save(&inst.plugin_handle(), &mut buf) {
             Ok(()) => buf,
             Err(_) => Vec::new(),
         }
@@ -1329,7 +1324,7 @@ impl HostedBackend for ClapBackend {
             return false;
         };
         let mut reader = std::io::Cursor::new(blob);
-        state.load(&mut inst.plugin_handle(), &mut reader).is_ok()
+        state.load(&inst.plugin_handle(), &mut reader).is_ok()
     }
 
     fn deactivate(&mut self) {
@@ -1668,23 +1663,23 @@ mod state_roundtrip {
 
     /// Holds the plugin's opaque state — save writes it out, load replaces it.
     struct StubMainThread {
-        value: Vec<u8>,
+        value: std::cell::RefCell<Vec<u8>>,
     }
     impl<'a> PluginMainThread<'a, StubShared> for StubMainThread {}
     impl PluginStateImpl for StubMainThread {
-        fn save(&mut self, output: &mut OutputStream) -> Result<(), PluginError> {
-            output.write_all(&self.value)?;
+        fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
+            output.write_all(&self.value.borrow())?;
             Ok(())
         }
-        fn load(&mut self, input: &mut InputStream) -> Result<(), PluginError> {
+        fn load(&self, input: &mut InputStream) -> Result<(), PluginError> {
             let mut buf = Vec::new();
             input.read_to_end(&mut buf)?;
-            self.value = buf;
+            *self.value.borrow_mut() = buf;
             Ok(())
         }
     }
     impl PluginLatencyImpl for StubMainThread {
-        fn get(&mut self) -> u32 {
+        fn get(&self) -> u32 {
             37
         }
     }
@@ -1693,7 +1688,7 @@ mod state_roundtrip {
     impl<'a> PluginAudioProcessor<'a, StubShared, StubMainThread> for StubAudio {
         fn activate(
             _host: HostAudioProcessorHandle<'a>,
-            _main_thread: &mut StubMainThread,
+            _main_thread: &StubMainThread,
             _shared: &'a StubShared,
             _config: PluginAudioConfiguration,
         ) -> Result<Self, PluginError> {
@@ -1737,7 +1732,7 @@ mod state_roundtrip {
         ) -> Result<Self::MainThread<'a>, PluginError> {
             // The state the plugin reports until something loads into it.
             Ok(StubMainThread {
-                value: b"initial-state".to_vec(),
+                value: b"initial-state".to_vec().into(),
             })
         }
     }
@@ -1804,8 +1799,8 @@ mod state_roundtrip {
     #[test]
     fn clap_latency_changed_requests_control_thread_rescan() {
         let _ = crate::take_latency_rescan_request();
-        let mut handler = super::OjMainThread(std::sync::Arc::new(super::HostSignals::default()));
-        HostLatencyImpl::changed(&mut handler);
+        let handler = super::OjMainThread(std::sync::Arc::new(super::HostSignals::default()));
+        HostLatencyImpl::changed(&handler);
         assert!(crate::take_latency_rescan_request());
         assert!(
             !crate::take_latency_rescan_request(),
