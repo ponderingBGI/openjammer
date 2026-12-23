@@ -22,7 +22,6 @@
  */
 
 import { toast } from 'sonner';
-import { getNodeDefinition } from '../engine/registry';
 import { registerDynamicPlugin } from '../engine/dynamicRegistry';
 import { registerAll, type ActionCtx } from '../store/commandRegistry';
 import { planEdit, type PlannedEdit } from '../ai/ask/patchText';
@@ -56,8 +55,6 @@ import { useDevices } from '../midi/deviceStore';
 import { inDesktopCore, inWebCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
-import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
-import { useCoreLibraryPanel } from './coreLibraryPanel';
 import { goesOnAWire, kindActions } from './kindActions';
 import { playsAtOnce } from './playsAtOnce';
 import { instrumentActions } from './kindWords';
@@ -74,7 +71,6 @@ import {
     genericDefinition,
     hasPlace,
     keepUnchanged,
-    kindForNewNode,
     moveLines,
     nodeSize,
     takeCopy,
@@ -1241,47 +1237,23 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
 
     const replacement: Replaced = {
-        addNode: (type: NodeType, position: Position, parentId: string | null = null) => {
+        addNode: (_type: 'container', position: Position, parentId: string | null = null) => {
             const level = scope(parentId);
             if (!level) {
                 refuse('the inside of this group is not read yet: try again in a moment');
                 return '';
             }
-            if (type === 'container') {
-                // The old Empty Node: an empty group, made a kind of its own.
-                if (level.kind !== null) {
-                    refuse('a new group is made at the top of the patch: inside a group, add one that exists from the Groups menu');
-                    return '';
-                }
-                const kind = freeGroupKind(session.kinds, reservedKinds);
-                const id = freeName(level.model, 'group', reserved);
-                reservedKinds.add(kind);
-                reserved.add(id);
-                enqueue({ build: () => [`group ${kind} ${id}`, `layout node ${id} place x=${Math.round(position.x)} y=${Math.round(position.y)}`], record: true, label: 'Add Empty Node' });
-                return id;
-            }
-            if (OLD_TYPES_AS_PANEL[type]) {
-                // The library on the core is the project's, not a node of the patch: adding one opens it.
-                useCoreLibraryPanel.getState().show();
+            // An empty group, made a kind of its own.
+            if (level.kind !== null) {
+                refuse('a new group is made at the top of the patch: inside a group, add one that exists from the Groups menu');
                 return '';
             }
-            const picked = kindForNewNode(type);
-            if ('refused' in picked) {
-                refuse(OLD_TYPES_WITHOUT_KIND[type] ? `${getNodeDefinition(type).name}: ${OLD_TYPES_WITHOUT_KIND[type]}` : picked.refused);
-                return '';
-            }
-            const claimed = reservedOf(levelOf(level));
-            const { id, lines } = addNodeLines(level.model, picked.kind, position, new Map(Object.entries(picked.start ?? {})), claimed, new Map(Object.entries(picked.startTexts ?? {})));
-            claimed.add(id);
-            // A keyboard's number is the lowest free one when its edit is asked
-            // for, past any added before the engine answered (`keysModes.ts`).
-            const numbered = (): string[] => {
-                if (picked.kind !== KEYS_KIND) return lines;
-                const fresh = scope(parentId)?.model ?? level.model;
-                return lines.map((line) => (line.startsWith(`layout node ${id} place `) ? line.replace(/ key=\d+$/, ` key=${newKeysMode(fresh)}`) : line));
-            };
-            enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, numbered())), record: true, label: `Add ${getNodeDefinition(type).name}` });
-            return `${level.prefix}${id}`;
+            const kind = freeGroupKind(session.kinds, reservedKinds);
+            const id = freeName(level.model, 'group', reserved);
+            reservedKinds.add(kind);
+            reserved.add(id);
+            enqueue({ build: () => [`group ${kind} ${id}`, `layout node ${id} place x=${Math.round(position.x)} y=${Math.round(position.y)}`], record: true, label: 'Add Empty Node' });
+            return id;
         },
         moveNodes,
         updateNodeData: (nodeId, data, options) => {
@@ -1526,7 +1498,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             for (const [port, constant] of constants) lines[0] += ` ${port}=${constant}`;
             claimed.add(id);
             bring(kind);
-            enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, lines)), record: true, label: `Add ${kind}` });
+            // A keyboard's number is the lowest free one when its edit is asked
+            // for, past any added before the engine answered (`keysModes.ts`).
+            const numbered = (): string[] => {
+                if (kind !== KEYS_KIND) return lines;
+                const fresh = scope(holder)?.model ?? level.model;
+                return lines.map((line) => (line.startsWith(`layout node ${id} place `) ? line.replace(/ key=\d+$/, ` key=${newKeysMode(fresh)}`) : line));
+            };
+            enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, numbered())), record: true, label: `Add ${kind}` });
             await this.idle();
             // A detach lets go of everyone waiting: what they waited for is no longer this binding's to hand out.
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;

@@ -37,15 +37,11 @@ export interface FaceEntry {
     bind: readonly FaceBinding[];
     /** What the face shows or lets you edit that the kind does not have, said plainly. */
     unbound?: string;
-    /** Constants a node added from the menu starts with. */
-    start?: Readonly<Record<string, number>>;
-    /** Text constants it starts with. */
-    startTexts?: Readonly<Record<string, string>>;
 }
 
 /**
- * The face table. Order matters only within one `type`: the first row is what
- * adding that old type from the menu makes.
+ * The face table. Order matters only within one `type`: the first row that fits
+ * is what an old project's node, or Add turned to Subtract, becomes.
  */
 export const FACE_TABLE: readonly FaceEntry[] = [
     { kind: 'audio.pan', type: 'pan', bind: [{ port: 'pan', path: ['pan'] }] },
@@ -75,7 +71,7 @@ export const FACE_TABLE: readonly FaceEntry[] = [
 
 /**
  * Old node types that a core kind now stands for, drawn by the generic face
- * with a live panel (`liveFaces.ts`). Adding one of these makes the kind. `lacks` says plainly what the old
+ * with a live panel (`liveFaces.ts`): what the import makes of them. `lacks` says plainly what the old
  * face had that the kind does not.
  */
 export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, LiveKind>>> = {
@@ -97,7 +93,7 @@ export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, LiveKind>
     recorder: { kind: 'audio.recorder', lacks: 'each take is kept beside the patch and dragged out as a sample; the card has no input meter, and no download or delete (the Library has the takes)' },
 };
 
-/** What an old node type makes on the core. */
+/** What an old node type becomes on the core. */
 interface LiveKind {
     kind: string;
     /** Constants the new node starts with (the old `strings` is a voice an octave down). */
@@ -109,8 +105,8 @@ interface LiveKind {
 
 /**
  * Old node types that are a panel of the page on the core rather than a node
- * of the patch, each with where it is. Adding one opens the panel; an old
- * project's node of the type is left out of the patch with this said.
+ * of the patch, each with where it is. An old project's node of the type is
+ * left out of the patch with this said.
  */
 export const OLD_TYPES_AS_PANEL: Readonly<Partial<Record<NodeType, string>>> = {
     library: 'the library is the project\'s samples, a panel of the page (View, Library), not a node of the patch; its tags and names stay on this computer',
@@ -118,7 +114,7 @@ export const OLD_TYPES_AS_PANEL: Readonly<Partial<Record<NodeType, string>>> = {
 
 /**
  * Old node types that have no core kind yet, each with what stands in the way.
- * Adding one of these is refused with this reason.
+ * The import leaves one of these out with this reason, or makes a group of it.
  */
 export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<NodeType, string>>> = {
     effect: 'each effect is a node of its own: a filter, a distortion, a delay, a reverb',

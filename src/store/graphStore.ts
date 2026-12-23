@@ -50,7 +50,8 @@ interface GraphStore {
      */
 
     // Node Actions
-    addNode: (type: NodeType, position: Position, parentId?: string | null, initialData?: Record<string, unknown>) => string;
+    /** An empty group. Every other node is a kind (`CoreGraphBinding.addKind`). */
+    addNode: (type: 'container', position: Position, parentId?: string | null) => string;
     /** `record: false` for a move the player did not make (`updateNodeData`). */
     moveNodes: (positions: Map<string, Position>, options?: { record?: boolean }) => void;
     /**

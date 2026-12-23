@@ -29,7 +29,7 @@ import { KNOB_LIMIT, LONG_TABLE } from '../components/params/paramModel';
 import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
-import { faceData, faceForKind, faceValues, facesForType, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
+import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, portWords, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { backstage, isSoundTrack, stripsAfter, throughCables, TRACK_KIND } from './backstage';
 import { jointsOf, tidyLines, wireLines } from './joins';
@@ -840,15 +840,6 @@ export function addNodeLines(
             ...(position ? [`layout node ${id} place x=${round(position.x)} y=${round(position.y)}${kind === KEYS_KIND ? ` key=${newKeysMode(model)}` : ''}`] : []),
         ],
     };
-}
-
-/** The kind an old node type makes when it is added from the menu. */
-export function kindForNewNode(type: NodeType): FaceEntry | Refusal {
-    const rows = facesForType(type);
-    const live = OLD_TYPES_AS_LIVE_KIND[type];
-    if (!rows.length && live) return { kind: live.kind, type, bind: [], unbound: live.lacks, ...(live.sets ? { start: live.sets } : {}), ...(live.texts ? { startTexts: live.texts } : {}) };
-    if (!rows.length) return { refused: `${getNodeDefinition(type).name} has no core kind yet` };
-    return rows[0]!;
 }
 
 /**

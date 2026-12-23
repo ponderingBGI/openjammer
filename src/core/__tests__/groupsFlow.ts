@@ -217,7 +217,7 @@ export function groupsFlow(home: GroupsHome): void {
     });
 
     it('adds an empty group, the old Empty Node', async () => {
-        const id = store().addNode('container', { x: 700, y: 300 }, null, {});
+        const id = store().addNode('container', { x: 700, y: 300 });
         await settle();
         expect(id).toBe('group');
         expect(patch().nodes.get('group')?.kind).toBe('group.2');

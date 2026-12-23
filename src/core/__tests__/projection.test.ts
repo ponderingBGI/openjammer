@@ -1,7 +1,7 @@
 import { generatorOf, JOB_OUTPUTS } from '../corePictures';
 import { describe, expect, it } from 'vitest';
-import { KNOWN_PLUGIN_IDS } from '../../engine/types';
-import { FACE_TABLE, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND, faceForKind } from '../faces';
+import { KNOWN_PLUGIN_IDS, type NodeType } from '../../engine/types';
+import { FACE_TABLE, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND, faceForKind, facesForType } from '../faces';
 import { hiddenOutputCount, outputShownAtRest } from '../shownOutputs';
 import { LIVE_FACES } from '../liveFaces';
 import { lastPerInput } from '../coreGraph';
@@ -16,7 +16,6 @@ import {
     emptyOverlay,
     genericDefinition,
     keepUnchanged,
-    kindForNewNode,
     kindParams,
     paramsHeight,
     moveLines,
@@ -80,7 +79,7 @@ describe('the face table', () => {
             }
         }
         // A MiniLab 3 is a midi.in that hears it by its name, and the library draws it.
-        expect(kindForNewNode('minilab-3')).toMatchObject({ kind: 'midi.in', startTexts: { name: 'Minilab3' } });
+        expect(OLD_TYPES_AS_LIVE_KIND['minilab-3']).toMatchObject({ kind: 'midi.in', texts: { name: 'Minilab3' } });
         for (const entry of Object.values(OLD_TYPES_AS_LIVE_KIND)) {
             expect(KINDS.has(entry!.kind), entry!.kind).toBe(true);
             for (const [port, value] of Object.entries(entry!.sets ?? {})) {
@@ -90,14 +89,16 @@ describe('the face table', () => {
                 expect(value).toBeLessThanOrEqual(spec!.max ?? Infinity);
             }
         }
-        expect(kindForNewNode('keyboard')).toMatchObject({ kind: 'keys.in' });
-        expect(kindForNewNode('sampler')).toMatchObject({ kind: 'audio.sampler' });
-        expect(kindForNewNode('strings')).toMatchObject({ kind: 'audio.voice', start: { family: 8, transpose: -12 } });
-        expect(kindForNewNode('microphone')).toMatchObject({ kind: 'audio.in' });
-        expect(kindForNewNode('recorder')).toMatchObject({ kind: 'audio.recorder' });
-        expect(kindForNewNode('looper')).toMatchObject({ kind: 'audio.looper' });
-        expect(kindForNewNode('width')).toMatchObject({ kind: 'audio.width' });
-        expect(kindForNewNode('subtract')).toMatchObject({ kind: 'audio.subtract' });
+        const live = (type: NodeType) => OLD_TYPES_AS_LIVE_KIND[type];
+        expect(live('keyboard')).toMatchObject({ kind: 'keys.in' });
+        expect(live('sampler')).toMatchObject({ kind: 'audio.sampler' });
+        expect(live('strings')).toMatchObject({ kind: 'audio.voice', sets: { family: 8, transpose: -12 } });
+        expect(live('microphone')).toMatchObject({ kind: 'audio.in' });
+        expect(live('recorder')).toMatchObject({ kind: 'audio.recorder' });
+        expect(live('looper')).toMatchObject({ kind: 'audio.looper' });
+        expect(facesForType('width')[0]).toMatchObject({ kind: 'audio.width' });
+        expect(facesForType('subtract')[0]).toMatchObject({ kind: 'audio.subtract' });
+        expect(facesForType('pan')[0]).toMatchObject({ kind: 'audio.pan' });
     });
 
     it('a keys.in\'s rows are on its card as sockets, Row 1 to Row 3, and its card is sized without them', () => {
@@ -355,11 +356,8 @@ describe('projecting a patch onto the graph store', () => {
 });
 
 describe('intents become ops', () => {
-    it('adds a node with a free id and a place, and picks the kind an old type stands for', () => {
+    it('adds a node with a free id and a place', () => {
         const m = model(WOBBLE, ['node filter draw.text x=0 y=0']);
-        expect(kindForNewNode('pan')).toMatchObject({ kind: 'audio.pan' });
-        expect(kindForNewNode('effect')).toMatchObject({ refused: expect.stringContaining('no core kind') });
-        expect(kindForNewNode('container')).toMatchObject({ refused: expect.stringContaining('no core kind') });
         expect(addNodeLines(m, 'audio.filter', { x: 10.4, y: 20.6 }, new Map([['cutoff', 99999]]))).toEqual({
             id: 'filter2',
             lines: ['node filter2 audio.filter cutoff=20000', 'layout node filter2 place x=10 y=21'],

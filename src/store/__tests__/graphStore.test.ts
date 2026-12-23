@@ -100,7 +100,7 @@ describe('before an engine is attached', () => {
     /** Every edit a hand could ask for. */
     const editAll = () => {
         store().beginGesture();
-        const made = [store().addNode('speaker', { x: 0, y: 0 }), store().addConnection('a', 'audio:out', 'b', 'audio'), store().reconnectConnection('b.audio', 'a', 'audio:out', 'c', 'audio')];
+        const made = [store().addNode('container', { x: 0, y: 0 }), store().addConnection('a', 'audio:out', 'b', 'audio'), store().reconnectConnection('b.audio', 'a', 'audio:out', 'c', 'audio')];
         store().moveNodes(new Map([['a', { x: 9, y: 9 }]]));
         store().updateNodeData('a', { volume: 1 });
         store().renamePort('a', 'audio', 'sound');
