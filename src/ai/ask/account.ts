@@ -6,16 +6,20 @@
  * password manager the page can offer it there (`PasswordCredential`), where
  * the browser asks the person and keeps it; the next ask gets it back from
  * there without a word.
+ *
+ * A ChatGPT plan has no key. The desktop app signs the person in and hands out
+ * a token for each request (`src-tauri/src/chatgpt.rs`); a page cannot.
  */
 
 import { create } from 'zustand';
-import { openExternal } from '../tauri';
+import { getInvoke, openExternal } from '../tauri';
 
 /** Where an ask goes: `claude` a Claude API key, the others by the Responses API at their address. */
-export type Service = 'openrouter' | 'claude' | 'openai' | 'own';
+export type Service = 'openrouter' | 'claude' | 'openai' | 'chatgpt' | 'own';
 
 export interface Account {
     service: Service;
+    /** Empty for a ChatGPT plan. */
     key: string;
     model: string;
     /** The address of a server of the person's own (`own`). */
@@ -27,9 +31,10 @@ const MODELS: Record<Exclude<Service, 'own'>, string> = {
     openrouter: 'anthropic/claude-opus-5.6',
     claude: 'claude-opus-5-6',
     openai: 'gpt-6.2-sol',
+    chatgpt: 'gpt-6.2-sol',
 };
 
-export const SERVICE_NAMES: Record<Service, string> = { openrouter: 'OpenRouter', claude: 'Claude', openai: 'OpenAI', own: 'Your server' };
+export const SERVICE_NAMES: Record<Service, string> = { openrouter: 'OpenRouter', claude: 'Claude', openai: 'OpenAI', chatgpt: 'Using ChatGPT plan', own: 'Your server' };
 
 export const useAccount = create<{ account: Account | null }>(() => ({ account: null }));
 
@@ -52,8 +57,11 @@ export function signIn(account: Account): void {
     useAccount.setState({ account });
 }
 
-export function signOut(): void {
+/** Signed out at once. What comes later is only whether the service could be told too. */
+export async function signOut(): Promise<void> {
+    const { account } = useAccount.getState();
     useAccount.setState({ account: null });
+    if (account?.service === 'chatgpt') await desktop('chatgpt_sign_out');
     // Not handed over again by itself at the next ask.
     void navigator.credentials?.preventSilentAccess?.().catch(() => {});
 }
@@ -70,15 +78,53 @@ const passwordCredential = () => (globalThis as { PasswordCredential?: PasswordC
 /** Offer the key to the browser's password manager, once it is known to work. The browser asks the person. */
 export async function offerToRemember(account: Account): Promise<void> {
     const Credential = passwordCredential();
-    if (!Credential || account.service === 'own') return;
+    if (!Credential || !account.key || account.service === 'own') return;
     await navigator.credentials.store(new Credential({ id: SERVICE_NAMES[account.service], name: 'Openjammer', password: account.key })).catch(() => {});
 }
 
-/** The account the browser keeps for this page, if the person let it hand it over without asking. */
+/** The account from last time: the ChatGPT plan the desktop app knows, or what the browser keeps for this page, if the person let it hand it over without asking. */
 export async function remembered(): Promise<Account | null> {
+    if (await chatGptToken().catch(() => null)) return { service: 'chatgpt', key: '', model: localStorage.getItem(CHATGPT_MODEL) ?? MODELS.chatgpt };
     if (!passwordCredential()) return null;
     const found = (await navigator.credentials.get({ password: true, mediation: 'silent' } as CredentialRequestOptions).catch(() => null)) as PasswordCredentialLike | null;
     return found?.password ? accountFrom(found.password) : null;
+}
+
+// ---- a ChatGPT plan, in the desktop app ----------------------------------------------
+
+/** Where a person sees and sets what of their plan an app may use. */
+export const CHATGPT_USAGE = 'https://chatgpt.com/settings/usage';
+/** The model the plan was found to have, so the next launch need not ask. */
+const CHATGPT_MODEL = 'openjammer.chatgpt.model';
+
+const desktop = async (command: string): Promise<unknown> => getInvoke()?.(command);
+
+/** The token for the next request, renewed when it is nearly over. None when nobody is signed in. */
+export async function chatGptToken(): Promise<string | null> {
+    return ((await desktop('chatgpt_token')) as string | null | undefined) ?? null;
+}
+
+/** The usual model, or the first one the plan has. */
+async function chatGptModel(token: string): Promise<string> {
+    const answer = await fetch('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+    const { models = [] } = ((await answer?.json().catch(() => null)) ?? {}) as { models?: Array<{ slug: string; visibility?: string }> };
+    const offered = models.filter(({ visibility }) => visibility === 'list').map(({ slug }) => slug);
+    return offered.includes(MODELS.chatgpt) ? MODELS.chatgpt : (offered[0] ?? MODELS.chatgpt);
+}
+
+/**
+ * Sign in with ChatGPT in the person's own browser, which comes back to the
+ * app by itself. `first` when this account was never used here before.
+ */
+export async function signInWithChatGpt(signal: AbortSignal): Promise<{ account: Account; first: boolean }> {
+    signal.addEventListener('abort', () => void desktop('chatgpt_stop'), { once: true });
+    const first = (await desktop('chatgpt_sign_in')) === true;
+    signal.throwIfAborted();
+    const token = await chatGptToken();
+    if (!token) throw new Error('ChatGPT did not finish the sign-in.');
+    const model = await chatGptModel(token);
+    localStorage.setItem(CHATGPT_MODEL, model);
+    return { account: { service: 'chatgpt', key: '', model }, first };
 }
 
 // ---- one click at OpenRouter ---------------------------------------------------------

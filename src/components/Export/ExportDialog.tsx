@@ -3,7 +3,7 @@ import { Button, Callout, Chip, Field, Hint, Input, Modal, PanelHeader, Progress
 import { toast } from 'sonner';
 import { useModalKeymap } from '../../keymap/useKeymap';
 import type { Arrangement } from '../../song/types';
-import { useProjectStore } from '../../store/projectStore';
+import { exportName } from './projectName';
 import { clipWarning, extensionFor, peakWarning, safeExportFilename } from './exportSpec';
 import { downloadRender, renderAskOf, renderCurrentSong, renderSongInPage, statsOf, whyNot } from './coreSongExport';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
@@ -73,8 +73,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     const desktopCore = inDesktopCore();
     // A page that runs its own engine renders in a worker of its own, and downloads the file.
     const pageCore = inWebCore();
-    const projectName = useProjectStore((state) => state.name);
-    const [filename, setFilename] = useState(() => safeExportFilename(projectName ?? arrangement.name));
+    const [filename, setFilename] = useState(() => safeExportFilename(exportName(arrangement.name)));
     const [format, setFormat] = useState<ExportFormat>('wav');
     const [bitDepth, setBitDepth] = useState<ExportBitDepth>('24');
     const [sampleRate, setSampleRate] = useState<ExportSampleRate>(48_000);

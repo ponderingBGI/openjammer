@@ -1084,7 +1084,7 @@ fn run_installer(
         }
     };
     #[cfg(windows)]
-    let _job = crate::ai::JobObject::create_kill_on_close().filter(|job| job.assign(&child));
+    let _job = super::job::JobObject::create_kill_on_close().filter(|job| job.assign(&child));
     let said = Arc::new(Mutex::new(Vec::<String>::new()));
     let readers: Vec<_> = [
         child

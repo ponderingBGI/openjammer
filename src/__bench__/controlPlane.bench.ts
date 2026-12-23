@@ -1,5 +1,4 @@
 import { bench, describe } from 'vitest';
-import { encodeWAV } from '../audio/wav';
 import { virtualizationWindow } from '../components/Arrangement/geometry';
 import { buildDenseEdit, buildHundredTracks } from '../song/fixtures';
 import { seededRandom } from '../song/fixtures/prng';
@@ -122,27 +121,5 @@ describe('arrangement viewport math', () => {
         }
         assertBench(checksum > 10_000, `virtualization checksum was ${checksum}`);
         assertBench(finalWindow.lastLane <= 100 && finalWindow.lastLane > finalWindow.firstLane, 'virtualization returned an invalid lane range');
-    });
-});
-
-const PCM_SAMPLE_RATE = 48_000;
-const PCM_FRAMES = PCM_SAMPLE_RATE * 10;
-const pcmChannels = [new Float32Array(PCM_FRAMES), new Float32Array(PCM_FRAMES)];
-for (let frame = 0; frame < PCM_FRAMES; frame++) {
-    pcmChannels[0]![frame] = Math.sin(2 * Math.PI * 220 * frame / PCM_SAMPLE_RATE) * 0.6;
-    pcmChannels[1]![frame] = Math.sin(2 * Math.PI * 330 * frame / PCM_SAMPLE_RATE) * 0.55;
-}
-const pcmBuffer = {
-    length: PCM_FRAMES,
-    numberOfChannels: 2,
-    sampleRate: PCM_SAMPLE_RATE,
-    getChannelData: (channel: number) => pcmChannels[channel]!,
-} as unknown as AudioBuffer;
-
-describe('export', () => {
-    bench('TS WAV encode(10s stereo PCM)', () => {
-        const result = encodeWAV(pcmBuffer, { bitDepth: 16 });
-        assertBench(result.byteLength === 44 + PCM_FRAMES * 2 * 2, `WAV byte length was ${result.byteLength}`);
-        assertBench(new DataView(result).getUint32(4, true) === result.byteLength - 8, 'WAV RIFF size was invalid');
     });
 });

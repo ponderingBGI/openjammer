@@ -157,8 +157,3 @@ export interface Arrangement {
     codeNodes?: CodeNode[];
     history?: HistoryLog;
 }
-
-export type ScheduleEvent =
-    | { at: number; cmd: 'noteOn'; node: number; note: number; vel: number }
-    | { at: number; cmd: 'noteOff'; node: number; note: number }
-    | { at: number; cmd: 'setParam'; node: number; param: number; value: number };

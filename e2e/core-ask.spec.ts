@@ -21,6 +21,14 @@ const turn = (...output: unknown[]) => ({
     body: `data: ${JSON.stringify({ type: 'response.completed', response: { output } })}\n\n`,
 });
 
+/** The nodes whose cards lie under something. */
+const cardsUnder = (page: Page, over: string) =>
+    page.locator(over).last().evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const cards = [...document.querySelectorAll('.oj-node')].map((card) => ({ id: card.querySelector('[data-node-id]')?.getAttribute('data-node-id'), box: card.getBoundingClientRect() }));
+        return cards.filter(({ box: card }) => box.left < card.right && card.left < box.right && box.top < card.bottom && card.top < box.bottom).map(({ id }) => id);
+    });
+
 /** The card lies on nothing, and all of it is in sight once the canvas has stepped back for it. */
 async function landed(page: Page, id: string): Promise<void> {
     const { width, height } = page.viewportSize()!;
@@ -55,6 +63,7 @@ test('an ask waits for an account in its own field, works while the person goes 
     await page.mouse.move(synth.x + synth.width / 2, synth.y + 12);
     await page.keyboard.press('Control+k');
     await field(page).fill('put an echo after this');
+    await expect.poll(() => cardsUnder(page, '.ask-field')).toEqual([]);
     await page.keyboard.press('Enter');
     // Nobody pays yet: the same field asks who does.
     const key = page.getByLabel('A key from Claude, OpenAI or OpenRouter');

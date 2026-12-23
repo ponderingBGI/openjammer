@@ -60,7 +60,7 @@ describe('W6-T F2 — canvas level grammar in every mode', () => {
             clipboard: null, version: 0,
         });
         useHistoryStore.getState().clear();
-        useCanvasNavigationStore.setState({ currentViewNodeId: null, rootViewState: null, viewStates: new Map() });
+        useCanvasNavigationStore.setState({ currentViewNodeId: null, views: new Map() });
         useUiViewStore.getState().setSurface('canvas');
         useAudioStore.setState({ currentMode: 2 });
     });

@@ -5,7 +5,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { IconButton, IconClose } from '@openjammer/oj-ui';
+import { Button, IconButton, IconClose } from '@openjammer/oj-ui';
+import { openExternal } from '../../ai/tauri';
 import type { Position } from '../../engine/types';
 import { atWork, useAskStore, type Ask } from '../../store/askStore';
 import { useCanvasStore } from '../../store/canvasStore';
@@ -48,6 +49,7 @@ export function AskTrace({ ask, spot, below, from, strand }: AskTraceProps) {
     const [held, setHeld] = useState(false);
 
     const over = !atWork(ask);
+    const { link } = ask;
     useEffect(() => {
         if (!over || held) return;
         const timer = setTimeout(() => clear(ask.id), ask.phase === 'failed' ? FAILED_MS : LOOK_UP_MS + ask.text.length * READ_MS_A_LETTER);
@@ -67,6 +69,11 @@ export function AskTrace({ ask, spot, below, from, strand }: AskTraceProps) {
                     <span className="ask-slip__text" role="status">
                         {textOf(ask)}
                     </span>
+                    {link && (
+                        <Button variant="ghost" onClick={() => void openExternal(link.url)}>
+                            {link.words}
+                        </Button>
+                    )}
                     {!over && ask.doing === 'write_node' && <RustInstallPill />}
                 </div>
             </div>
