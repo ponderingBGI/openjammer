@@ -108,7 +108,7 @@ describe('two cables in one socket', () => {
 });
 
 describe('a cable between two sorts of signal', () => {
-    const PATCH = docFromLines(['node bass audio.voice', 'node keys keys.in', 'node lfo ctl.lfo', 'node dot picture.shape size=0.3', 'node full picture.shape size=1', 'wire keys.notes -> bass.notes']);
+    const PATCH = docFromLines(['node bass audio.voice', 'node keys keys.in', 'node lfo ctl.lfo', 'node dot picture.shape size=0.3', 'node full picture.shape size=1', 'node change picture.pick', 'wire keys.notes -> bass.notes']);
     const loud = connect(PATCH, 'bass.audio', 'dot.size');
 
     it('a sound moves a number from where it was set up to its most, with no card between', () => {
@@ -135,6 +135,17 @@ describe('a cable between two sorts of signal', () => {
         expect(seen(pressed)).toEqual(['keys -> bass.notes', 'keys -> loop.record', 'keys -> loop.stop']);
         expect(cards(pressed)).toEqual(cards(patch));
         expect([...jointsOf(pressed).keys()].map((id) => pressed.nodes.get(id)!.kind)).toEqual(['note.trigger', 'ctl.trigger']);
+    });
+
+    it('notes set a number by how high the key is, and choose with the white keys where it chooses', () => {
+        const set = (to: string) => {
+            const made = connect(PATCH, 'keys.notes', to);
+            expect(cards(made)).toEqual(cards(PATCH));
+            const { kind, sets } = made.nodes.get([...jointsOf(made).keys()][0]!)!;
+            return [kind, Object.fromEntries(sets)];
+        };
+        expect(set('dot.size')).toEqual(['note.number', { low: '0', high: '1', first: '0.3' }]);
+        expect(set('change.pick')).toEqual(['note.number', { low: '1', high: '6', first: '1', whole: '1' }]);
     });
 
     it('leaves nothing behind when it is pulled out, replaced, or loses an end', () => {

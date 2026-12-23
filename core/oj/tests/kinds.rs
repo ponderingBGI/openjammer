@@ -499,6 +499,32 @@ fn a_button_is_pressed_by_a_note_and_by_a_number_that_rises() {
     assert_eq!(state(up), 2.0);
 }
 
+#[test]
+fn a_key_sets_a_number_by_how_high_it_is_or_counts_the_white_keys() {
+    let scratch = Scratch::new("key-number");
+    let number = |keys: &str, set: &str| {
+        scratch.probe(&format!(
+            "node keys {keys}\nnode number note.number {set}\nnode look ctl.probe\n\
+             wire keys.notes -> number.notes\nwire number.value -> look.a\n"
+        ))[0]
+    };
+    let key = |key: u8, set: &str| number(&format!("test.pressed a={key} b={key}"), set);
+    // What it was set to stays until a note comes.
+    assert_eq!(number("note.mix", "low=1 high=6 first=4 whole=1"), 4.0);
+    let high = "low=100 high=300";
+    assert_eq!(
+        [24, 36, 60, 84, 100].map(|k| key(k, high)),
+        [100.0, 100.0, 200.0, 300.0, 300.0]
+    );
+    // C, C sharp, D, E and B; with three to choose from, F is the first again.
+    let six = "low=1 high=6 whole=1";
+    assert_eq!(
+        [48, 49, 62, 64, 71].map(|k| key(k, six)),
+        [1.0, 1.0, 2.0, 3.0, 1.0]
+    );
+    assert_eq!(key(65, "low=1 high=3 whole=1"), 1.0);
+}
+
 /// Left and right of a stereo render.
 fn sides(out: &[f32]) -> (Vec<f32>, Vec<f32>) {
     out.as_chunks::<2>().0.iter().map(|f| (f[0], f[1])).unzip()
