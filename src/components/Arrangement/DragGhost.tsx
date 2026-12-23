@@ -1,13 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties } from 'react';
 import type { Arrangement } from '../../song/types';
-import { WaveformCanvas } from '@openjammer/oj-ui';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { clipName } from '../../song/clipName';
 import { formatBarBeat, timebase, type Timebase } from '../../song/time';
-import { CLIP_NAME_HEIGHT, NAMED_LANE } from './geometry';
-import { initialPitchRange } from '../../store/trackLaneViewStore';
-import { paintClipCanvas } from './clipPaint';
+import { CLIP_NAME_HEIGHT, NAMED_LANE, partInSight } from './geometry';
+import { ClipPicture } from './ClipPicture';
 import { trackTint } from './trackTint';
 
 /**
@@ -61,22 +59,11 @@ interface FieldBounds { left: number; top: number; right: number; bottom: number
 export function DragGhostLayer({ bounds }: { bounds?: FieldBounds }) {
     const preview = useEditingContextStore((state) => state.clipDragPreview);
     const arrangement = useArrangementStore((state) => state.arrangement);
-    const canvasRef = useRef<HTMLCanvasElement>(null);
     const readoutRef = useRef<HTMLDivElement>(null);
 
     const located = locateClip(arrangement, preview?.clipId);
 
     const name = located && clipName(located.clip, located.source, located.track.name ?? located.track.ref);
-    const width = preview?.width ?? 0;
-    const height = preview?.height ?? 0;
-    useEffect(() => {
-        const canvas = canvasRef.current;
-        if (!canvas || !located || located.source?.kind !== 'midi' || width <= 0 || height <= 0) return;
-        const notes = located.source.notes;
-        const lo = notes.reduce((value, note) => Math.min(value, note.pitch), Infinity);
-        const hi = notes.reduce((value, note) => Math.max(value, note.pitch), -Infinity);
-        paintClipCanvas(canvas, located.source, located.clip, width, height, initialPitchRange(lo, hi), { above: name === undefined ? 4 : CLIP_NAME_HEIGHT });
-    }, [located, name, width, height]);
 
     /*
      * The readout is placed after layout because its width is its TEXT: a
@@ -101,6 +88,7 @@ export function DragGhostLayer({ bounds }: { bounds?: FieldBounds }) {
     const delta = preview.tick - preview.originTick;
     const sign = delta === 0 ? '' : delta > 0 ? '+' : '−';
     const invalid = preview.locked;
+    const { width, height } = preview;
     const showBody = name !== undefined && width >= 36 && height >= NAMED_LANE;
 
     return (
@@ -112,18 +100,18 @@ export function DragGhostLayer({ bounds }: { bounds?: FieldBounds }) {
                 data-hovered-track-id={preview.hoveredTrackId}
                 data-copy={preview.copy ? 'true' : 'false'}
                 style={{
-                    width: preview.width,
-                    height: preview.height,
+                    width,
+                    height,
                     '--track-tint': located ? trackTint(located.track) : undefined,
-                    transform: `translate3d(${preview.x - preview.width / 2}px, ${preview.y - preview.height / 2}px, 0)`,
+                    transform: `translate3d(${preview.x - width / 2}px, ${preview.y - height / 2}px, 0)`,
                 } as CSSProperties}
             >
                 {showBody && <span className="arrangement-clip__name"><span>{name}</span></span>}
-                {located?.source?.kind === 'midi'
-                    ? <canvas ref={canvasRef} className="arrangement-clip__canvas" />
-                    : located?.source?.kind === 'audio'
-                        ? <WaveformCanvas peaks={null} width={preview.width} height={Math.max(1, preview.height - (showBody ? 18 : 0))} gain={located.clip.gain} className="arrangement-clip__waveform" label="" />
-                        : null}
+                {located?.source && <ClipPicture
+                    clip={located.clip} source={located.source} width={width} height={height} named={showBody} timebase={tb} name=""
+                    part={partInSight({ left: preview.x - width / 2, width }, bounds ? { left: bounds.left, width: bounds.right - bounds.left } : { left: 0, width: window.innerWidth })}
+                    above={name === undefined ? 4 : CLIP_NAME_HEIGHT}
+                />}
             </div>
             <div
                 ref={readoutRef}

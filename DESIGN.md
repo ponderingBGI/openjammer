@@ -931,6 +931,8 @@ clip stays on it: the clip grows into its notes where it is, and goes back. The 
 - **Clips** are cards: `--timeline-clip-bg`, a `--timeline-clip-border` edge, with the
   **track's colour identity** as a left edge. This is the *only* sanctioned side stripe in
   the system, and it exists because a track colour is data.
+- **A clip that repeats** is torn off a roll: a perforated line and a notch at its top and bottom
+  between two rounds, and the later ones paler, because their notes are the first one's.
 - **Notes** in `--timeline-note-fill` in a clip's picture and in their track's colour inside it,
   the fuller the harder they were played; waveforms in `--timeline-waveform-fill`, automation in violet
   (`--timeline-automation-line`), the playhead and selection in accent.

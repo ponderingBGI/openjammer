@@ -545,7 +545,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .clip-seams__line::after { position: absolute; inset: 0; content: ''; }
 .clip-seams__line::before {
     background: linear-gradient(90deg, transparent calc(50% - .5px), color-mix(in oklab, var(--track-tint) 55%, var(--text-secondary)) 0 calc(50% + .5px), transparent 0) 0 0 / var(--round) 100%;
-    mask: repeating-linear-gradient(#000 0 3px, transparent 0 6px);
+    mask: repeating-linear-gradient(var(--text-primary) 0 3px, transparent 0 6px);
 }
 .clip-seams__line::after {
     background:

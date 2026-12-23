@@ -20,4 +20,9 @@ describe('a track of sound as one wave', () => {
         expect(loud(clip(0, { gain: 0.5 }))).toEqual([0.5, 0.5, 0.5, 0.5, 0, 0, 0, 0]);
         expect(loud(clip(0), clip(960, { mute: true }))).toEqual([1, 1, 0, 0, 0, 0, 0, 0]);
     });
+
+    it('comes again in every round of a loop', () => {
+        expect(loud(clip(0, { lengthTick: 3840, round: 960 }))).toEqual([1, 0, 1, 0, 1, 0, 1, 0]);
+        expect(loud(clip(0, { lengthTick: 3840, round: 960, into: 480 }))).toEqual([0, 1, 0, 1, 0, 1, 0, 1]);
+    });
 });

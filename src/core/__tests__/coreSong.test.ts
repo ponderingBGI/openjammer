@@ -438,6 +438,16 @@ describe('recorded sound on the core', () => {
         expect(songOps(SOUNDED, keepHidden(songFromArrangement(moved, undefined, 'song'), SOUNDED))).toEqual(['set t1.sound.at 3840']);
     });
 
+    it('keeps the round of a clip that repeats, and takes it away with the repeats', () => {
+        const loop = apply(SOUNDED, ['set t1.sound.round 480', 'set t1.sound.into 120']);
+        const arr = arrangementFromSong(loop, { patch: PATCH });
+        expect(arr.tracks[0]!.clips[0]).toMatchObject({ lengthTick: 1920, round: 480, into: 120 });
+        expect(songOps(loop, keepHidden(songFromArrangement(arr, undefined, 'song'), loop))).toEqual([]);
+        const once = { ...arr, tracks: arr.tracks.map((t) => ({ ...t, clips: t.clips.map(({ round: _, into: __, ...c }) => c) })) };
+        const back = apply(loop, songOps(loop, keepHidden(songFromArrangement(once, undefined, 'song'), loop)));
+        expect(arrangementFromSong(back, { patch: PATCH })).toEqual(arrangementFromSong(SOUNDED, { patch: PATCH }));
+    });
+
     it('keeps an audio node with no sound, and its clip, as they are', () => {
         const bare = docFromLines(['node song song', 'node t track', 'node a audio name="x"', 'node c clip track="t" source="a"']);
         expect([...hiddenNodes(bare).keys()]).toEqual(['a', 'c']);
