@@ -290,8 +290,12 @@ fn plays_notes_and_keeps_its_state(path: &Path) {
         "the plugin's own text"
     );
     plugin.stop_processing();
+    // The state as the plugin writes it once it has loaded one: Surge XT marks
+    // that in a few bytes, so its first save is not the measure.
+    let first = plugin.save_state_blob();
+    assert!(!first.bytes.is_empty());
+    plugin.restore_state(&first.bytes);
     let saved = plugin.save_state_blob();
-    assert!(!saved.bytes.is_empty());
     // Another state first, so that a restore that does nothing shows.
     let (index, param) = descriptor
         .params
@@ -311,7 +315,7 @@ fn plays_notes_and_keeps_its_state(path: &Path) {
         param.name
     );
     plugin.restore_state(&saved.bytes);
-    assert_eq!(plugin.save_state_blob(), saved, "state round trip");
+    assert!(plugin.save_state_blob() == saved, "state round trip");
     plugin.deactivate();
     drop(plugin);
 }
