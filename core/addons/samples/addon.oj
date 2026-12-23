@@ -1,7 +1,6 @@
 addon samples
 title Samples
 says  Play sound files
-start
 kind  audio.sample
 kind  audio.sampler
 opens .wav audio.sample.sample

@@ -168,6 +168,18 @@ A patch with a `<patch>.frozen` folder runs the kinds in it, built, and not the 
 
 A **plugin** (CLAP) is a kind too, named `clap.<plugin id>`. `oj plugins scan` finds the installed ones in the standard folders (repeat `--dir` to scan only the folders named, and know that a scan forgets the plugins it does not find) and `oj plugins` lists them with their ports: `audio` in and out, `notes` for an instrument, `state` (the plugin's own saved settings, a blob) and one value input per parameter. Use one like any kind: `node verb clap.com.example.reverb`, connect `audio`, set its parameters. A plugin runs in the open trust mode; in the cautious mode only once the person allowed its file with `oj grant <kind>` (do not run that yourself: it is their decision) and only in a confined host, and never in the locked mode. A confined host (Linux 6.2 or newer) reads only the system's libraries and settings, the plugin's own folder (so a file kept beside a plugin is readable to it), the host program and the X authority cookie, writes only a scratch folder of its own, and opens no network socket, only local ones; in the open mode a host runs unconfined where the system cannot confine it or `OJ_PLUGINS_UNCONFINED=1` is set, and then it can. `plugins` in `oj serve` says `confined=yes|no` for each node. When the host of a plugin stops, `oj render` reports the node as stopped and the rest of the patch keeps playing; in `oj serve`, `restart <node>` starts it again and `save <node>` keeps the plugin's settings in the patch. A plugin missing on this machine shows as `(plugin missing here: ...)` in `oj kinds` and passes its sound through: say so rather than replacing it. Set `ramp=1` on a plugin node for smooth automation inside a block. A plugin with more than 128 parameters has the rest in the text input `more` (`more="level_150=0.5; drive=0.2"`); in `oj serve`, `params <node>` lists them, `expose <node> <name>` makes one a port and `hide <node> <port>` gives it back. `editor-open <node>` opens the plugin's own window (again on an open one brings it forward); what a person changes there arrives as ops. In `oj serve`, `scan` looks for plugins while the patch plays on and ends with a `scanned` line; `scan retry <file>` probes again a file it left out.
 
+## Add-ons
+
+The app shows only the kinds and file types of the add-ons that are on. A patch plays the same either way, so never add one to make a patch work. Add one when the person wants it at hand in the app (`oj addon add soundfonts`), and say that you did.
+
+```bash
+oj addons                               # which there are, and which are on
+oj tell song.oj addons                  # the same as JSON lines: "kinds", "opens", "on"
+oj tell song.oj addon add soundfonts    # or remove; ok, and the app shows it at once
+```
+
+A served patch's `scan` looks only for plugins whose add-on (`clap`, `vst3`, `au`) is on. When you add a shipped kind, put a `kind <id>` line in one `core/addons/<id>/addon.oj`.
+
 ## Where things are
 
 | Path | Edit it? |

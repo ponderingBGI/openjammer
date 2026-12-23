@@ -4,5 +4,4 @@ says  Make sound from waves and strings
 kind  audio.sine
 kind  audio.saw
 kind  audio.pluck
-kind  audio.poly
 kind  audio.string

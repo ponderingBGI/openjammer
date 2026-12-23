@@ -2679,8 +2679,8 @@ impl Service {
     }
 
     /// Look for plugins on this computer on a thread of its own, as `oj
-    /// plugins scan` does, but only of the formats whose add-on is on, so that the patch plays on while each new file
-    /// is probed; `retry` names a file that was left out to probe again,
+    /// plugins scan` does, but only of the formats whose add-on is on, so
+    /// that the patch plays on while each new file is probed; `retry` names a file that was left out to probe again,
     /// or is `all` for every one. What it found is told to every client
     /// when it is done ([`Service::scanned`]).
     fn scan(&mut self, retry: Option<String>) -> Result<Vec<String>, Vec<String>> {
