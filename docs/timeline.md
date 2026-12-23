@@ -61,11 +61,14 @@ notes keeps a gain and fades (a split gives both halves a one-millisecond fade, 
 plays its notes as they are. The gain envelope drawn inside a clip is not on the core yet.
 
 **Sound files into the song.** Drop a row of the library, or sound files from the computer,
-on a track: each becomes a clip where it lands (on the grid; several files one after the
-other), as long as the sound at the tempo there, and one step of undo. A file is kept beside
+on a lane: each becomes a clip where it lands (on the grid; several files one after the
+other), as long as the sound at the tempo there, and one step of undo. On an empty timeline it
+begins the song; let go below the lanes it gets a track of its own, called what the sound is. A
+track's sounds go through its mix into an `audio.out` (`<track>-sound`) that is no card on the
+canvas, as its lane shows it, and a track with only sounds gets a voice with its first notes. A file is kept beside
 the patch as the library keeps one, made a WAV first when it is not one the engine reads; the
 engine reads its length and waveform from the bytes (`song sound <hash>`), and the same bytes
-are one source, whether recorded or dropped. A track added on the core
+are one source, whether recorded or dropped. Any other track added on the core
 gets a `timeline.track` node, an `audio.poly` voice and an `audio.out` in the patch; its
 instrument is changed on the canvas. Tempo and meter are the transport's. Song nodes the
 arrangement cannot show (a clip whose track or source is missing, a note whose source is

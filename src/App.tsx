@@ -129,6 +129,23 @@ function useHands(): void {
   }, []);
 }
 
+/** A file let go where nothing takes it does nothing: the browser would open it in place of the app. */
+function useStrayFiles(): void {
+  useEffect(() => {
+    const keep = (event: DragEvent) => {
+      if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'none';
+    };
+    window.addEventListener('dragover', keep);
+    window.addEventListener('drop', keep);
+    return () => {
+      window.removeEventListener('dragover', keep);
+      window.removeEventListener('drop', keep);
+    };
+  }, []);
+}
+
 /** A room of the dock whose code is still loading: its ground, nothing on it. */
 function RoomPending({ room, visible }: { room: DockRoom; visible: boolean }) {
   const follow = useFollowsDock<HTMLDivElement>();
@@ -138,6 +155,7 @@ function RoomPending({ room, visible }: { room: DockRoom; visible: boolean }) {
 function App() {
   useKeymapArbiter();
   useHands();
+  useStrayFiles();
   const [showSettings, setShowSettings] = useState(false);
   // The core's banner comes with its lazy chunk (`core/coreMode.ts`); `null` until it has loaded.
   const CoreStatusHost = coreParts()?.CoreStatusHost;

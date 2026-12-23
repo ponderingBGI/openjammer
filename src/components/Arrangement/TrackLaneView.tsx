@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react';
 import { HINTS } from '../../hints';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
-import { dropSoundOnTrack, songTakesSounds, useArrangementStore } from '../../store/arrangementStore';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { growPitchRange, initialPitchRange, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { shownPhrase, useInk } from '../../song/ink';
-import type { OpenLane } from '../../song/beginSong';
+import { laneTrack, type OpenLane } from '../../song/beginSong';
 import { ClipView } from './ClipView';
 import { EmptyTimeline } from './EmptyTimeline';
 import { InkView } from './InkView';
 import { TrackHeader } from './TrackHeader';
 import { Hint } from '@openjammer/oj-ui';
-import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { useEditingContextStore } from '../../store/editingContextStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { PianoRollLane, applyPianoRollQuantize, auditionPianoRollNote, shouldAutoDetectDrums } from '../PianoRoll';
 import { AutomationLaneView, AUTOMATION_LANE_HEIGHT } from './AutomationLaneView';
@@ -19,8 +19,8 @@ import { timebase } from '../../song/time';
 import { ownPointerGesture } from './pointerGestureLifetime';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
+import { carriesSound, dropSounds } from './soundDrop';
 import { trackTint } from './trackTint';
-import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 
 export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, index = 0, blank = false, lane, keys }: {
     track: ArrangementTrack;
@@ -108,38 +108,12 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
         instrumentId: typeof instrument === 'string' ? instrument : undefined,
         ppq: arrangement.ppq,
     });
-    /*
-     * A sound dropped on the lane (a row of the library, or files from the
-     * computer) goes into the song as a clip where it lands, on
-     * the grid; several files one after the other. Each is one step of undo.
-     */
     const [soundOver, setSoundOver] = useState(false);
-    const takesSound = (event: DragEvent) => songTakesSounds() && (event.dataTransfer.types.includes(BLOB_DRAG_TYPE) || event.dataTransfer.types.includes('Files'));
     const dropSound = (event: DragEvent<HTMLDivElement>) => {
-        if (!takesSound(event)) return;
-        event.preventDefault();
+        if (!carriesSound(event)) return;
         setSoundOver(false);
-        const raw = (event.clientX - event.currentTarget.getBoundingClientRect().left) / pxPerTick;
-        const context = useEditingContextStore.getState();
-        const tb = timebase(arrangement);
-        const at = Math.max(0, Math.round(snapTimeline({ rawTick: raw, gridUnitTicks: gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, pxPerTick), anchorTicks: [], pxPerTick, mode: context.snapMode, invert: event.ctrlKey || event.metaKey, target: 'grid' }).tick));
-        const blob = event.dataTransfer.getData(BLOB_DRAG_TYPE);
-        const drops: Array<{ blob: string } | { file: File }> = blob ? [{ blob }] : [...event.dataTransfer.files].map((file) => ({ file }));
-        void (async () => {
-            let tick = at;
-            const made: string[] = [];
-            for (const what of drops) {
-                const result = await dropSoundOnTrack(trackId, tick, what);
-                if (result === null) continue;
-                if (typeof result === 'string') {
-                    useArrangementStore.setState({ transportError: result });
-                    continue;
-                }
-                made.push(result.clipId);
-                tick = result.endTick;
-            }
-            if (made.length) useEditingContextStore.getState().setSelection('arrangement', { clipIds: made });
-        })();
+        const x = event.clientX - event.currentTarget.getBoundingClientRect().left;
+        dropSounds(event, x, blank ? () => laneTrack(lane, useArrangementStore.getState().mintId) : trackId, arrangement, pxPerTick);
     };
     const punch = arrangement.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
     const ghostStart = Math.max(recordStartTick ?? 0, punch?.startTick ?? 0);
@@ -164,7 +138,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                     <button className="arrangement-lane-menu__close" type="button" aria-label="Close piano roll" onClick={() => useTrackLaneViewStore.getState().closePianoRoll(trackId)}>⌃</button>
                 </div>}
             </TrackHeader>
-            <div className={`arrangement-lane${track.mute ? ' is-muted' : ''}${expandedClipId ? ' has-piano-roll' : ''}`} style={{ height: laneHeight }} role="list" onPointerEnter={() => useEditingContextStore.setState({ enteredTrackId: trackId })} onDragOver={(event) => { if (!takesSound(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; if (!soundOver) setSoundOver(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSoundOver(false); }} onDrop={dropSound}>
+            <div className={`arrangement-lane${track.mute ? ' is-muted' : ''}${expandedClipId ? ' has-piano-roll' : ''}`} style={{ height: laneHeight }} role="list" onPointerEnter={() => useEditingContextStore.setState({ enteredTrackId: trackId })} onDragOver={(event) => { if (!carriesSound(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; if (!soundOver) setSoundOver(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSoundOver(false); }} onDrop={dropSound}>
                 {expandedClipId ? <PianoRollLane trackId={trackId} clipId={expandedClipId} pxPerTick={pxPerTick} leftTick={visibleStartTick} height={220} drumMode={drumMode} onDrumModeChange={setDrumMode} onClose={closeInlineRoll} onOpenSurface={() => {
                     const arrangementViewport = useEditingContextStore.getState().viewports.arrangement;
                     useEditingContextStore.getState().setViewport('pianoroll', { pxPerTick: arrangementViewport.pxPerTick, leftTick: arrangementViewport.leftTick });

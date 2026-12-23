@@ -1,7 +1,8 @@
 /**
  * What the timeline works with and shows itself, so it is no card on the
  * canvas: the node each track plays through, whose face is its lane; the pan
- * and level a track's mix turns, whose face is its mixer strip; and the
+ * and level a track's mix turns, whose face is its mixer strip; the output
+ * that only the sounds on a track go to; and the
  * transport that only tracks listen to, whose face is the transport pill. The
  * patch is as it is; only the picture of it leaves them out, and draws what
  * goes through them as the one cable the hand made: keys to instrument,
@@ -29,7 +30,7 @@ export function backstage(patch: CoreDoc): Set<string> {
     }
     const hidden = new Set<string>();
     for (const [id, node] of patch.nodes) {
-        if (node.kind === TRACK_KIND ? plays.has(id) : isStrip(patch, id)) hidden.add(id);
+        if (node.kind === TRACK_KIND ? plays.has(id) : isStrip(patch, id) || isSoundOut(patch, id)) hidden.add(id);
     }
     if (!hidden.size) return hidden;
     for (const [id, node] of patch.nodes) {
@@ -45,6 +46,20 @@ function isStrip(patch: CoreDoc, id: string): boolean {
     const kind = patch.nodes.get(id)?.kind;
     const turned = kind === 'audio.pan' ? patch.wires.get(`${id}.pan`) : kind === 'audio.gain' ? patch.wires.get(`${id}.gain`) : undefined;
     return turned !== undefined && patch.nodes.get(splitRef(turned)[0])?.kind === TRACK_KIND;
+}
+
+/** Whether `id` is the output that only the sounds on a track go to (on `track`, when it is named), at that track's level. */
+export function isSoundOut(patch: CoreDoc, id: string, track?: string): boolean {
+    if (patch.nodes.get(id)?.kind !== 'audio.out') return false;
+    let from = patch.wires.get(`${id}.audio`);
+    while (from && isStrip(patch, splitRef(from)[0])) from = patch.wires.get(`${splitRef(from)[0]}.audio`);
+    if (!from) return false;
+    const [node, port] = splitRef(from);
+    return port === 'audio' && patch.nodes.get(node)?.kind === TRACK_KIND
+        && (track === undefined || track === node)
+        && patch.wires.get(`${id}.volume`) === `${node}.gain`
+        // Nothing else is heard there.
+        && [...patch.wires.keys()].every((to) => !to.startsWith(`${id}.`) || ['audio', 'volume', 'mute'].includes(to.slice(id.length + 1)));
 }
 
 /** The strips the sound of `id` goes into first: with it gone they carry nothing. */

@@ -205,15 +205,18 @@ async function gestureOver(): Promise<void> {
     while (useArrangementStore.getState().isGestureOpen()) await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
+/** The track a sound goes on: one of the song, or what makes it once the sound, called `name`, is in. */
+export type SoundTrack = string | ((name: string) => { trackId: string; verbs: Verb[] });
+
 /**
  * Drop a sound on a track at `tick`: it becomes a source of the song (unless
  * the song has those bytes already) and a clip of it, as long as the sound,
- * at the tempo there: one step of undo. Resolves to the clip made and the
- * tick it ends on, or why it could not be, in words for the player, or null
+ * at the tempo there: one step of undo. Resolves to the clip made, its track
+ * and the tick it ends on, or why it could not be, in words for the player, or null
  * when it was let go without a word: another song was opened meanwhile, or
  * the edit was refused and the store says why.
  */
-export async function dropSoundOnTrack(trackId: string, tick: number, what: { blob: string; name?: string } | { file: File }): Promise<{ clipId: string; endTick: number } | string | null> {
+export async function dropSoundOnTrack(on: SoundTrack, tick: number, what: { blob: string; name?: string } | { file: File }): Promise<{ clipId: string; trackId: string; endTick: number } | string | null> {
     const driver = songTransport;
     const generation = documentGeneration;
     if (!driver?.bringSound) return 'Sounds are dropped into the song on the core.';
@@ -229,16 +232,16 @@ export async function dropSoundOnTrack(trackId: string, tick: number, what: { bl
     await gestureOver();
     // Brought in for a song that is no longer open: it is not put in the one that is.
     if (driver !== songTransport || generation !== documentGeneration) return null;
+    const { trackId, verbs } = typeof on === 'string' ? { trackId: on, verbs: [] } : on(source.name);
     const store = useArrangementStore.getState();
     const arr = store.arrangement;
-    if (!arr || !arr.tracks.some((item) => (item.id ?? item.ref) === trackId)) return 'That track is gone.';
+    if (!arr || (typeof on === 'string' && !arr.tracks.some((item) => (item.id ?? item.ref) === trackId))) return 'That track is gone.';
     const map = buildTempoMap(arr);
     const startTick = Math.max(0, Math.round(tick));
     const seconds = source.frames / Math.max(1, source.sampleRate);
     const endTick = sampleToTick(map, tickToSample(map, startTick) + seconds * map.sample_rate);
     const lengthTick = Math.max(1, Math.round(endTick - startTick));
     const clipId = store.mintId('clip');
-    const verbs: Verb[] = [];
     if (!arr.sources?.[source.id]) verbs.push({ kind: 'addSource', source });
     verbs.push({ kind: 'addClip', trackId, clip: { id: clipId, sourceId: source.id, startTick, lengthTick, name: source.name } });
     useHistoryStore.getState().begin(`Bring in ${source.name}`, 'arrangement');
@@ -248,7 +251,7 @@ export async function dropSoundOnTrack(trackId: string, tick: number, what: { bl
         useHistoryStore.getState().commit();
     }
     const made = useArrangementStore.getState().arrangement?.tracks.some((track) => track.clips.some((clip) => clip.id === clipId));
-    return made ? { clipId, endTick: startTick + lengthTick } : null;
+    return made ? { clipId, trackId, endTick: startTick + lengthTick } : null;
 }
 
 /** Play `arr` from `playheadTick` on the song's transport, until it is stopped. Throws when nothing plays the song. */
@@ -266,13 +269,9 @@ function stopPreview(): void {
     }
 }
 
-/**
- * Restore the in-band counter. Legacy regex scanning remains only as a defensive
- * fallback for documents that reached the store without going through migration.
- */
+/** Where the ids minted for `arr` go on: past its own counter, and past the ids it holds (a new song's `track-1`). */
 function seedCounter(arr: Arrangement): number {
-    if (arr.idCounter !== undefined) return arr.idCounter;
-    return counterPast(arr);
+    return Math.max(arr.idCounter ?? 0, counterPast(arr));
 }
 
 /** One past the largest `-<n>` an id of `arr` ends in. */
@@ -688,7 +687,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const normalized = options?.asIs ? arr : normalizeArrangement(arr);
             // Ids another client minted are past the counter here too: a
             // song from the engine carries no counter of its own.
-            if (!options?.asIs) idCounter = Math.max(idCounter, seedCounter(normalized), counterPast(normalized));
+            if (!options?.asIs) idCounter = Math.max(idCounter, seedCounter(normalized));
             // Where the playhead is, read on the tempo map it was heard on.
             const playing = get().isPlaying;
             const tick = playing ? get().currentTick() : 0;

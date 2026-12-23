@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Arrangement } from '../../song/types';
 import { afterStrip, backstage, throughCables, throughTrack } from '../backstage';
-import { trackPatchLines, untrackLines } from '../coreSong';
+import { soundLines, trackPatchLines, untrackLines } from '../coreSong';
 import { deleteLines, emptyOverlay, projectGraph } from '../projection';
 import { applyOp, docFromLines, parseOp, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
@@ -101,6 +101,34 @@ describe('the timeline behind the canvas', () => {
         // Only the clock stays, for the next track.
         expect([...patch.nodes.keys()].filter((id) => !nodes.has(id))).toEqual(['transport']);
         expect(untrackLines(patch, 'synth')).toEqual([]);
+    });
+});
+
+describe('a track that holds only sounds', () => {
+    const SOUND = { id: 'a', kind: 'audio' as const, name: 'Kick', assetId: 'a', frames: 1, sampleRate: 1, channels: 1 };
+    const kick: Arrangement = { ...song(), sources: { a: SOUND }, tracks: [{ id: 'k', ref: 'k', clips: [{ id: 'c', sourceId: 'a', startTick: 0, lengthTick: 1 }] }] };
+
+    it('is heard, and puts no card on the canvas', () => {
+        const patch = track(docFromLines(PLAYED));
+        const before = cards(patch);
+        change(patch, trackPatchLines(kick, patch, new Set(), undefined, KINDS).lines);
+        change(patch, soundLines(patch, 'k'));
+        expect(patch.wires.get('k-sound.audio')).toBe('k-sound-pan.audio');
+        expect(patch.nodes.has('k-voice')).toBe(false);
+        expect(cards(patch)).toEqual(before);
+        // Heard already: nothing more to do.
+        expect(soundLines(patch, 'k')).toEqual([]);
+        change(patch, untrackLines(patch, 'k'));
+        expect([...patch.nodes.keys()].filter((id) => id.startsWith('k-') || id === 'k')).toEqual([]);
+    });
+
+    it('shows its output once something else is wired into it', () => {
+        const patch = docFromLines(PLAYED);
+        change(patch, trackPatchLines(kick, patch, new Set(['synth']), undefined, KINDS).lines);
+        change(patch, soundLines(patch, 'k'));
+        expect(backstage(patch).has('k-sound')).toBe(true);
+        change(patch, ['wire synth.audio -> k-sound.audio2']);
+        expect(backstage(patch).has('k-sound')).toBe(false);
     });
 });
 
