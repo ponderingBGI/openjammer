@@ -11,7 +11,6 @@ import { installConsoleCapture, installGlobalErrorHandlers } from './utils/log'
 import { installOutsideDrops } from './utils/outsideDrops'
 import { recoverFromStaleBundle } from './utils/staleBundleGuard'
 import './components/AppErrorBoundary.css'
-import { PluginWindowShell } from './components/Plugins/PluginWindowShell'
 import { isDesktopCore, isWebCore, readCoreTarget, type CoreTarget } from './core/coreSwitch'
 import { provideCoreParts } from './core/coreParts'
 import { useCoreRuntime } from './core/coreRuntime'
@@ -56,12 +55,11 @@ const testBridge = navigator.webdriver ? import('./test/e2eBridge').then(({ inst
 // browser page with no `?core=`). Attached before the first render, so the graph store is already a
 // projection of the served patch when the canvas mounts. The core's code is one
 // chunk loaded here, beside the first paint.
-const pluginWindowLabel = new URLSearchParams(window.location.search).get('plugin-window')
 function render() {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <AppErrorBoundary>
-        {pluginWindowLabel ? <PluginWindowShell label={pluginWindowLabel} /> : <App />}
+        <App />
       </AppErrorBoundary>
     </StrictMode>,
   )

@@ -13,12 +13,7 @@
 
 import type { EffectType, NodeDefinition, NodeType, UiKind } from './types';
 import { get as getNodeDefinition } from './registry';
-import {
-    AI_MANIFEST_PARAMS_KEY,
-    HOSTED_PLUGIN_DESCRIPTOR_KEY,
-    type HostedParamDescriptor,
-    type HostedPluginDescriptor,
-} from './dynamicRegistry';
+import { AI_MANIFEST_PARAMS_KEY } from './dynamicRegistry';
 // The ONE closed PrimitiveKind set, imported from the wire-contract SSOT so this
 // file never holds a fourth hand-written copy that can drift (see below).
 import type { PrimitiveKind } from '../core/wire';
@@ -405,54 +400,6 @@ export function manifestFor(type: NodeType): PluginManifest {
  */
 export function manifestForDynamic(id: string, def: NodeDefinition): PluginManifest {
     const data = def.defaultData as Record<string, unknown>;
-    const hosted = data[HOSTED_PLUGIN_DESCRIPTOR_KEY] as HostedPluginDescriptor | undefined;
-    if (hosted !== undefined) {
-        const detailed = Array.isArray(hosted.params) ? hosted.params : [];
-        const params: ParamDecl[] = (detailed.length > 0
-            ? detailed
-            : Array.from({ length: Math.min(hosted.param_count ?? 0, 256) }, (_, paramId) => ({
-                  id: paramId,
-                  name: `param${paramId}`,
-                  min: 0,
-                  max: 1,
-                  default: 0,
-              } as HostedParamDescriptor))
-        ).map((p, index) => ({
-            // The native host currently addresses hosted plugin params by index.
-            id: index,
-            name: p.name,
-            min: p.min,
-            max: p.max,
-            default: p.default,
-            module: p.module,
-            // CLAP flags are retained losslessly in the descriptor. These
-            // conservative defaults avoid inventing widgets when a legacy
-            // cache did not carry the newer fields.
-            stepped: p.flags === undefined ? false : (p.flags & 1) !== 0,
-            automatable: p.flags === undefined ? true : (p.flags & (1 << 5)) !== 0,
-            hidden: p.flags === undefined ? false : (p.flags & (1 << 2)) !== 0,
-            readOnly: p.flags === undefined ? false : (p.flags & (1 << 3)) !== 0,
-        }));
-        return {
-            id,
-            name: def.name,
-            kind: 'PluginHost',
-            dsp: 'none',
-            ui: 'auto',
-            params,
-            ports: {
-                // ONE audio port per side that CARRIES the plugin's channels
-                // (`audio_*_channels`), never one port per channel.
-                audio_in: (hosted.ports?.audio_in ?? 0) > 0 ? 1 : 0,
-                audio_out: (hosted.ports?.audio_out ?? 0) > 0 ? 1 : 0,
-                control_in: 0,
-                control_out: 0,
-                audio_in_channels: hosted.ports?.audio_in ?? 0,
-                audio_out_channels: hosted.ports?.audio_out ?? 0,
-            },
-        };
-    }
-
     const stashed = data[AI_MANIFEST_PARAMS_KEY];
     const params: ParamDecl[] = Array.isArray(stashed) ? (stashed as ParamDecl[]) : [];
     return {

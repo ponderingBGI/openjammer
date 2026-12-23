@@ -40,8 +40,7 @@ import { CardTitle } from './CardTitle';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
-import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
-import { getInvoke, isTauri } from '../../ai/tauri';
+import { getDynamicPlugin } from '../../engine/dynamicRegistry';
 import { Jack, NodeFrame, NodeShell, PortRow, Hint, StatusPill, NodeRestContext } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from '../../core/nodeKeys';
 import { outputShownAtRest } from '../../core/shownOutputs';
@@ -84,7 +83,6 @@ const ALWAYS_OPEN: ReadonlySet<string> = new Set(['input-panel', 'output-panel',
 
 export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps) {
     const [isDragging, setIsDragging] = useState(false);
-    const [pluginWindowOpen, setPluginWindowOpen] = useState(false);
     const dragStart = useRef<Position>({ x: 0, y: 0 });
     const nodeStarts = useRef<Map<string, Position>>(new Map());
 
@@ -548,8 +546,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const coreHeld = corePlugin?.state === 'held';
     const coreStopped = corePlugin?.state === 'stopped' || corePlugin?.state === 'missing' || coreHeld;
     const pluginDegraded = (node.data as { pluginLoadError?: boolean }).pluginLoadError === true || (coreStopped && !coreHeld);
-    const hostedDescriptor = (node.data as Record<string, unknown>)[HOSTED_PLUGIN_DESCRIPTOR_KEY] as HostedPluginDescriptor | undefined;
-    const bypassed = (node.data as Record<string, unknown>).pluginBypassed === true || (node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed';
     const degradedWhy = hosted && corePlugin
         ? corePlugin.state === 'missing'
             ? `${hosted.name} is not on this computer: the node keeps its values and ${hosted.instrument ? 'is silent' : 'lets its sound through'}.`
@@ -726,7 +722,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             data-canvas-node-root={node.id}
             position={node.position}
             dragging={isDragging}
-            className={`node ${node.type}${bypassed ? ' is-bypassed' : ''}${(node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed' || coreStopped ? ' is-watchdog-bypassed' : ''}${pluginWindowOpen || corePlugin?.editor ? ' is-window-open' : ''}`}
+            className={`node ${node.type}${coreStopped ? ' is-watchdog-bypassed' : ''}${corePlugin?.editor ? ' is-window-open' : ''}`}
             data-plugin-state={corePlugin?.state}
             onDoubleClick={hosted ? (event) => {
                 // A double-click on the card opens the plugin's own editor, or brings it
@@ -755,7 +751,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                     disabled={corePlugin !== undefined && corePlugin.state !== 'running'}
                     onMouseDown={(event) => event.stopPropagation()}
                     onClick={(event) => { event.stopPropagation(); void toggleEditor(node.id); }}
-                ><span aria-hidden="true">↗</span></button></Hint> : hostedDescriptor?.has_gui ? <button type="button" className="oj-node__window" aria-label={`${pluginWindowOpen ? 'Close' : 'Open'} ${hostedDescriptor.name} window`} aria-pressed={pluginWindowOpen} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); if (!isTauri()) return; if (pluginWindowOpen) void getInvoke()?.('plugin_window_shell_close', { label: `plugin-${node.id.replace(/[^a-zA-Z0-9]/g, '-')}` }); else void getInvoke()?.('plugin_window_shell_open', { nodeId: node.id, projectId: 'current', pluginName: hostedDescriptor.name, owner: headerTitle, hasGui: hostedDescriptor.has_gui }); setPluginWindowOpen(!pluginWindowOpen); }}><span aria-hidden="true">↗</span></button> : undefined}
+                ><span aria-hidden="true">↗</span></button></Hint> : undefined}
                 </>}
                 selected={isSelected}
                 dragging={isDragging}

@@ -15,7 +15,7 @@ import type { NodeDefinition } from './types';
 // Hosted native plugins (VST2/VST3/CLAP/AU)
 // ============================================================================
 
-export interface HostedParamDescriptor {
+interface HostedParamDescriptor {
     id: number;
     name: string;
     min: number;
