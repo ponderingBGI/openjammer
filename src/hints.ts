@@ -49,7 +49,6 @@ export const HINTS = {
     rollZoomIn: { hint: 'Zoom in', keys: 'Ctrl+Wheel' },
     rollGrid: { hint: 'Quantize grid' },
     rollQuantize: { hint: 'Quantize', keys: 'Ctrl+Q', explain: 'Snaps the selected notes to the grid.' },
-    clipCropped: { hint: 'Cropped' },
 
     // ── Canvas ──────────────────────────────────────────────────────────────
     goInside: { hint: 'Go inside', keys: 'E', explain: 'Press the window or pinch into it. Pinch out, or press Q, to come back.' },
@@ -95,7 +94,6 @@ export const HINTS = {
     // ── Settings rows (their warnings stay on the row) ──────────────────────
     setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },
     setInput: { hint: 'Input', explain: 'What Audio In nodes hear.' },
-    setClick: { hint: 'Click level', explain: 'How loud the metronome and count-in are.' },
     setVelocity: { hint: 'Key velocity', explain: 'How hard the keys of the computer play.' },
     setInstaller: { hint: 'Download installer', explain: 'For a clean reinstall, another platform, or a stale shortcut.' },
     setReport: { hint: 'Local log only', explain: 'Copy or save a local log. Nothing is uploaded.' },
