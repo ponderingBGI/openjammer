@@ -19,10 +19,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use wasmtime::{Config, Engine, Instance, Memory, Module, Store, TypedFunc};
+use wasmtime::Module;
 
+pub use crate::wasm::WRITTEN_PATIENCE;
+use crate::wasm::{pictures, time_limit, unhurried, Source, Wasm, Watched};
+use oj_core::abi::silence;
 pub use oj_core::abi::{picture_size, MAX_BLOB, PICTURE_HEAD, RGBA8};
-use oj_core::abi::{silence, Layout, Placed, Shelf, PAGE};
 
 /// A kind only `oj make` adds to its own library, never found in a folder:
 /// a node of it gives the picture `oj make` read from a file, over a wire
@@ -32,82 +34,8 @@ pub const GIVEN_KIND: &str = "oj.given";
 /// Its manifest.
 pub const GIVEN_MANIFEST: &str = "kind oj.given\nhost\nout picture value picture\n";
 
-/// Seconds one run of a node may take unless its kind says otherwise.
-const PATIENCE: f32 = 0.1;
-/// Seconds a job may take unless its kind says otherwise: ten minutes.
-const JOB_PATIENCE: f32 = 600.0;
-/// Mebibytes a kind may use for all its nodes unless it says otherwise.
-const MEMORY: u32 = 256;
-
-/// How long one run of a node of this kind may take, in seconds: its
-/// `limit time`, else the host's. `OJ_JOB_SECONDS` overrides both for a job.
-fn time_limit(spec: &KindSpec) -> f32 {
-    if spec.job {
-        job_seconds(spec, std::env::var("OJ_JOB_SECONDS").ok().as_deref())
-    } else {
-        spec.time_limit.unwrap_or(PATIENCE)
-    }
-}
-
-fn job_seconds(spec: &KindSpec, override_seconds: Option<&str>) -> f32 {
-    override_seconds
-        .and_then(|s| s.parse::<f32>().ok())
-        .filter(|s| s.is_finite() && *s > 0.0)
-        .or(spec.time_limit)
-        .unwrap_or(JOB_PATIENCE)
-}
-
-/// What the sandbox holds its kinds to. Every growth of a kind's memory,
-/// by the host or by the kind, is checked against the kind in turn.
-struct Limits {
-    /// Bytes the memory of the kind in turn may reach.
-    memory: usize,
-    /// Whether a growth was refused since this was last cleared.
-    refused: bool,
-}
-
-impl wasmtime::ResourceLimiter for Limits {
-    fn memory_growing(
-        &mut self,
-        _current: usize,
-        desired: usize,
-        _maximum: Option<usize>,
-    ) -> wasmtime::Result<bool> {
-        self.refused |= desired > self.memory;
-        Ok(desired <= self.memory)
-    }
-
-    fn table_growing(
-        &mut self,
-        _current: usize,
-        desired: usize,
-        _maximum: Option<usize>,
-    ) -> wasmtime::Result<bool> {
-        Ok(desired <= 65_536)
-    }
-}
-
 /// How often a waiting job is looked at.
 const TICK: Duration = Duration::from_millis(50);
-
-/// How often the watchdog ticks: a run is stopped within one tick of its
-/// time running out. Fine enough for [`WRITTEN_PATIENCE`].
-const WATCH: Duration = Duration::from_millis(5);
-
-/// Seconds one run of a node of a written kind may take: a `kind.sig` or a
-/// `kind.rs` whose id starts with `made.`. This deadline, not the language,
-/// is what stops a slow one: a `kind.rs` may loop for ever, and the
-/// watchdog stops it here. A `kind.sig`'s loops are bounded when it is
-/// compiled, so an honest one takes well under a millisecond (see the test
-/// `a_program_at_the_loop_caps_runs_well_inside_a_written_kinds_time`).
-pub const WRITTEN_PATIENCE: f32 = 0.005;
-
-/// The watchdog's ticks a run of `seconds` may take. The first tick may be
-/// nearly over when the run starts, so one more makes sure a run is never
-/// stopped early.
-fn ticks(seconds: f32) -> u64 {
-    (seconds / WATCH.as_secs_f32()).ceil() as u64 + 1
-}
 
 /// How long the inputs of a live node (`live <node> on`) must stay as they
 /// are before the engine presses it by itself. Longer than the gap between
@@ -116,45 +44,12 @@ fn ticks(seconds: f32) -> u64 {
 /// that the job seems to follow the hand once it rests.
 pub const LIVE_PAUSE: Duration = Duration::from_millis(600);
 
-struct Loaded {
-    memory: Memory,
-    process: TypedFunc<(i32, i32, i32, f32), ()>,
-    /// `oj_kept(state)`, which a module may export: called on a node's
-    /// state when it is the state the module this one replaced left.
-    kept: Option<TypedFunc<i32, ()>>,
-    /// Where its ports lie in its memory.
-    layout: Layout,
-    /// The hash of everything the kind is built from. A job's results are
-    /// kept under it, so a changed kind never answers with an old result.
-    identity: [u8; 32],
-    /// The input blobs runs left in memory. A run that reads one that is
-    /// there does not copy it again.
-    shelf: Shelf,
-    /// Where the blobs of the run under way lie, kept so that a run makes
-    /// no new memory.
-    placed: Placed,
-    state_bytes: usize,
-    next_state: usize,
-    /// The module this one took the place of when the kind's files changed.
-    replaces: Option<usize>,
-    /// States of nodes that are gone, to be given to new ones.
-    free: Vec<usize>,
-    /// Bytes the kind's memory may reach, and the same in mebibytes.
-    room: usize,
-    mebibytes: u32,
-    /// Seconds one run of a node may take.
-    seconds: f32,
-    /// Its kind.
-    kind: String,
-    /// Whether its kind is written (see [`crate::kinds::Found::written`]):
-    /// this version runs only while it is allowed here.
-    written: bool,
-}
-
 #[derive(Clone, Copy)]
 enum Target {
     /// A node of the loaded kind with this index.
     Wasm(usize),
+    /// The same, run beside the engine (see [`crate::beside`]).
+    Beside(usize),
     /// The host's `audio.out`: collects the stream it is given.
     Out,
     /// The host's `ctl.probe`: records the numbers it is given on each tick.
@@ -881,15 +776,16 @@ fn write(dir: &std::path::Path, key: &[u8; 32], kept: &[Kept], resume: bool) {
 
 /// The sandbox: a [`Runner`] for the core's engine.
 pub struct Sandbox {
-    engine: Engine,
-    store: Store<Limits>,
+    watched: Watched,
     max_block: usize,
     /// Modules compiled before a node asked for them, by the hash of what
     /// they were compiled from ([`Sandbox::compile_ahead`]).
     compiled: Arc<Mutex<HashMap<[u8; 32], Module>>>,
-    loaded: Vec<Loaded>,
-    by_kind: HashMap<String, usize>,
-    states: HashMap<String, (usize, usize)>,
+    /// The kinds that run on the engine's thread.
+    wasm: Wasm,
+    /// The nodes whose pictures are made beside the engine, in a live
+    /// sandbox.
+    beside: crate::beside::Beside,
     plan: Vec<Plan>,
     node_ids: Vec<String>,
     /// Everything `audio.out` nodes received, in order: for each frame one
@@ -957,7 +853,6 @@ pub struct Sandbox {
     fresh: bool,
     worked: Vec<Worked>,
     worked_by_kind: HashMap<String, usize>,
-    watchdog_stop: Arc<AtomicBool>,
     /// Whether worker jobs run beside the engine instead of holding it:
     /// a served patch. A node then shows `busy` and `progress` while its
     /// job runs, and its outputs keep what they had until it is done.
@@ -1082,34 +977,13 @@ pub struct Sandbox {
 impl Sandbox {
     /// A sandbox for blocks of up to `max_block` frames.
     pub fn new(max_block: usize) -> Result<Sandbox, String> {
-        let mut config = Config::new();
-        config.epoch_interruption(true);
-        let engine =
-            Engine::new(&config).map_err(|e| format!("cannot start the sandbox engine: {e}"))?;
-        let stop = Arc::new(AtomicBool::new(false));
-        let (ticker, flag) = (engine.clone(), stop.clone());
-        std::thread::spawn(move || {
-            while !flag.load(Ordering::Relaxed) {
-                std::thread::sleep(WATCH);
-                ticker.increment_epoch();
-            }
-        });
-        let mut store = Store::new(
-            &engine,
-            Limits {
-                memory: 0,
-                refused: false,
-            },
-        );
-        store.limiter(|limits| limits);
+        let watched = Watched::new()?;
         Ok(Sandbox {
-            store,
-            engine,
+            wasm: Wasm::new(&watched, max_block),
+            beside: Default::default(),
+            watched,
             max_block,
             compiled: Arc::default(),
-            loaded: Vec::new(),
-            by_kind: HashMap::new(),
-            states: HashMap::new(),
             plan: Vec::new(),
             node_ids: Vec::new(),
             output: Vec::new(),
@@ -1139,7 +1013,6 @@ impl Sandbox {
             fresh: false,
             worked: Vec::new(),
             worked_by_kind: HashMap::new(),
-            watchdog_stop: stop,
             live: false,
             given: HashMap::new(),
             refuse_unallowed: true,
@@ -1209,7 +1082,7 @@ impl Sandbox {
                 .kinds
                 .get(id)
                 .ok_or_else(|| format!("unknown kind '{id}'"))?;
-            targets.push(match (&found.dir, self.by_kind.get(id).copied()) {
+            targets.push(match (&found.dir, self.wasm.of(id)) {
                 (None, _) if id == "ctl.probe" => Target::Probe,
                 (None, _) if id == "ctl.print" => Target::Print,
                 (None, _) if id == "picture.out" => Target::Picture,
@@ -1335,7 +1208,7 @@ impl Sandbox {
                             found.body()
                         ),
                         Err(why) if self.refuse_unallowed => return Err(why),
-                        Err(why) => match old.map(|k| self.loaded[k].identity) {
+                        Err(why) => match old.map(|k| self.wasm.loaded[k].from.identity) {
                             Some(running) if !self.written_granted(id, &running) => why,
                             _ => return Err(why),
                         },
@@ -1346,7 +1219,7 @@ impl Sandbox {
                     refusals.push(why);
                     Target::Unallowed(refusals.len() - 1)
                 }
-                (Some(_), Some(k)) if self.loaded[k].identity == lib_of(id).identity(id)? => {
+                (Some(_), Some(k)) if self.wasm.loaded[k].from.identity == lib_of(id).identity(id)? => {
                     Target::Wasm(k)
                 }
                 // A kind that is new, or whose files changed since it was
@@ -1354,19 +1227,23 @@ impl Sandbox {
                 // two blocks, and its nodes keep their state when the new
                 // source lays it out in as many bytes. A written kind is
                 // built from the text whose grant was looked up.
-                (Some(_), old) => {
+                (Some(_), _) => {
                     let from = lib_of(id);
                     let (wasm, _) = from.wasm(id)?;
-                    let mut loaded = self.load(id, &wasm, &found.spec)?;
-                    loaded.identity = from.identity(id)?;
-                    if found.written() {
-                        loaded.written = true;
-                        loaded.seconds = loaded.seconds.min(WRITTEN_PATIENCE);
-                    }
-                    loaded.replaces = old;
-                    self.loaded.push(loaded);
-                    self.by_kind.insert(id.clone(), self.loaded.len() - 1);
-                    Target::Wasm(self.loaded.len() - 1)
+                    let source = Source {
+                        kind: id.clone(),
+                        module: self.module(id, &wasm)?,
+                        spec: found.spec.clone(),
+                        identity: from.identity(id)?,
+                        written: found.written(),
+                    };
+                    // The sound waits for a run in a live sandbox only.
+                    let seconds = match !self.live && !source.spec.job && pictures(&source.spec) {
+                        true => unhurried(&source.spec),
+                        false if source.written => time_limit(&source.spec).min(WRITTEN_PATIENCE),
+                        false => time_limit(&source.spec),
+                    };
+                    Target::Wasm(self.wasm.add(Arc::new(source), seconds)?)
                 }
             });
         }
@@ -1383,7 +1260,7 @@ impl Sandbox {
         for step in program.all_steps() {
             let target = targets[step.kind as usize];
             let state = match target {
-                Target::Wasm(k) => self.state_for(&program.nodes[step.node as usize], k)?,
+                Target::Wasm(k) => self.wasm.state_for(&program.nodes[step.node as usize], k)?,
                 _ => 0,
             };
             let job = library.kinds[&program.kinds[step.kind as usize]].spec.job;
@@ -1400,14 +1277,7 @@ impl Sandbox {
         // later under its id starts new and a long session does not grow.
         let here: std::collections::HashSet<&str> =
             program.nodes.iter().map(String::as_str).collect();
-        let loaded = &mut self.loaded;
-        self.states.retain(|node, (kind, at)| {
-            let stays = here.contains(node.as_str());
-            if !stays {
-                loaded[*kind].free.push(*at);
-            }
-            stays
-        });
+        self.wasm.keep(&here);
         self.seen.retain(|node, _| here.contains(node.as_str()));
         self.previews.retain(|node, _| here.contains(node.as_str()));
         self.files.retain(|node, _| here.contains(node.as_str()));
@@ -1572,7 +1442,61 @@ impl Sandbox {
             .map(|step| step.node)
             .collect();
         self.place_outs();
+        self.set_beside(program);
         Ok(())
+    }
+
+    /// In a live sandbox, have the nodes that make or read pictures run
+    /// beside the engine, but for those a job comes after.
+    fn set_beside(&mut self, program: &Program) {
+        if !self.live {
+            return;
+        }
+        let mut nodes = Vec::new();
+        for step in program.all_steps() {
+            let at = step.node as usize;
+            let Target::Wasm(k) = self.plan[at].target else {
+                continue;
+            };
+            let from = &self.wasm.loaded[k].from;
+            if program.clocks[at] == oj_core::AUDIO || !pictures(&from.spec) {
+                continue;
+            }
+            let after = self.reach(step.node);
+            if after.iter().all(|node| !self.plan[*node as usize].job) {
+                nodes.push((step.node, from.clone()));
+                self.plan[at].target = Target::Beside(k);
+            }
+        }
+        let (watched, max_block) = (&self.watched, self.max_block);
+        self.beside.prepare(program, nodes, watched, max_block);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn runs_beside(&self, node: &str) -> bool {
+        let at = self.node_ids.iter().position(|id| id == node);
+        at.is_some_and(|at| matches!(self.plan[at].target, Target::Beside(_)))
+    }
+
+    /// Note that a clock ticked, for the nodes of it that run beside the
+    /// engine.
+    pub(crate) fn ticked(&mut self, clock: u32, frames: usize) {
+        self.beside.owe(clock, frames);
+    }
+
+    /// Have the pictures made that are due, from what `engine` holds now.
+    pub(crate) fn ask_pictures(&mut self, engine: &oj_core::Engine, sample_rate: u32) {
+        self.beside.ask(engine, sample_rate as f32);
+    }
+
+    /// Put the pictures that were made beside the engine since the last call
+    /// into it.
+    pub(crate) fn take_pictures(&mut self, engine: &mut oj_core::Engine) {
+        let mut beside = std::mem::take(&mut self.beside);
+        beside.take(engine, |engine, clock, index, reason| {
+            engine.step(clock, index, 0, |step, io| self.fault(step, io, reason));
+        });
+        self.beside = beside;
     }
 
     /// Whether this version of a written kind is allowed here.
@@ -1606,16 +1530,16 @@ impl Sandbox {
         let mut revoked: Vec<(usize, Option<usize>)> = Vec::new();
         let mut stopped = 0;
         for node in 0..self.plan.len() {
-            let Target::Wasm(k) = self.plan[node].target else {
+            let (Target::Wasm(k) | Target::Beside(k)) = self.plan[node].target else {
                 continue;
             };
-            if !self.loaded[k].written {
+            if !self.wasm.loaded[k].from.written {
                 continue;
             }
             let reason = match revoked.iter().find(|(at, _)| *at == k) {
                 Some(&(_, reason)) => reason,
                 None => {
-                    let loaded = &self.loaded[k];
+                    let loaded = &self.wasm.loaded[k].from;
                     let reason =
                         (!self.written_granted(&loaded.kind, &loaded.identity)).then(|| {
                             self.refusals.push(format!(
@@ -1632,6 +1556,7 @@ impl Sandbox {
             if let Some(r) = reason {
                 self.plan[node].target = Target::Unallowed(r);
                 let id = self.node_ids.get(node).map_or("", String::as_str);
+                self.beside.stop(id, node as u32);
                 self.faults
                     .push(format!("node '{id}' waits: {}", self.refusals[r]));
                 stopped += 1;
@@ -1685,8 +1610,8 @@ impl Sandbox {
     /// longer than the card can wait. What this could not compile, or not
     /// yet, is compiled when a node asks for it.
     pub fn compile_ahead(&self, library: Library) {
-        let (engine, compiled) = (self.engine.clone(), self.compiled.clone());
-        let stop = self.watchdog_stop.clone();
+        let (engine, compiled) = (self.watched.engine.clone(), self.compiled.clone());
+        let stop = self.watched.stopped();
         // Without the thread each kind is compiled when it is asked for.
         let _ = std::thread::Builder::new()
             .name("oj kinds ahead".into())
@@ -1721,144 +1646,10 @@ impl Sandbox {
         let ahead = (self.compiled.lock().ok()).and_then(|all| all.get(&hash).cloned());
         match ahead {
             Some(module) => Ok(module),
-            None => Module::new(&self.engine, wasm).map_err(|e| format!("kind '{id}': {e}")),
-        }
-    }
-
-    fn load(&mut self, id: &str, wasm: &[u8], spec: &KindSpec) -> Result<Loaded, String> {
-        let module = self.module(id, wasm)?;
-        if let Some(import) = module.imports().next() {
-            return Err(format!(
-                "kind '{id}' imports '{}.{}': a kind may not import anything",
-                import.module(),
-                import.name()
-            ));
-        }
-        self.store.set_epoch_deadline(ticks(TICK.as_secs_f32()));
-        let mebibytes = spec.memory_limit.unwrap_or(MEMORY);
-        let room = mebibytes as usize * (1 << 20);
-        self.store.data_mut().memory = room;
-        let full = |what: &str| {
-            format!(
-                "kind '{id}' needs more than the {mebibytes} MiB it may use for {what} \
-                 (a 'limit memory' line in its kind.oj sets another size)"
-            )
-        };
-        let instance =
-            Instance::new(&mut self.store, &module, &[]).map_err(|e| match e.to_string() {
-                e if e.contains("memory") => full("what it starts with"),
-                e => format!("kind '{id}': {e}"),
-            })?;
-        let missing = |what: &str| format!("kind '{id}' does not export {what}");
-        let memory = instance
-            .get_memory(&mut self.store, "memory")
-            .ok_or_else(|| missing("its memory"))?;
-        let state_bytes = instance
-            .get_typed_func::<(), i32>(&mut self.store, "oj_state_bytes")
-            .map_err(|_| missing("oj_state_bytes"))?
-            .call(&mut self.store, ())
-            .map_err(|e| format!("kind '{id}': {e}"))? as usize;
-        let process = instance
-            .get_typed_func(&mut self.store, "oj_process")
-            .map_err(|_| missing("oj_process"))?;
-        let kept = match instance.get_func(&mut self.store, "oj_kept") {
-            Some(kept) => Some(kept.typed(&self.store).map_err(|_| {
-                format!("kind '{id}' exports oj_kept, which must take a state and give nothing")
-            })?),
-            None => None,
-        };
-        // Layout, placed after everything the module brought with it.
-        let table = memory.data_size(&self.store);
-        let layout = Layout::new(spec, table, self.max_block);
-        let next = layout.end;
-        let grow = (next - table).div_ceil(PAGE) as u64;
-        memory
-            .grow(&mut self.store, grow)
-            .map_err(|_| full("its ports"))?;
-        layout.write_table(memory.data_mut(&mut self.store), 0);
-        Ok(Loaded {
-            memory,
-            process,
-            kept,
-            layout,
-            identity: [0; 32],
-            replaces: None,
-            free: Vec::new(),
-            shelf: Shelf::default(),
-            placed: Placed::default(),
-            state_bytes,
-            next_state: next,
-            room,
-            mebibytes,
-            seconds: time_limit(spec),
-            kind: id.to_string(),
-            written: false,
-        })
-    }
-
-    /// The address of a node's state, allocating zeroed memory the first time.
-    fn state_for(&mut self, node: &str, kind: usize) -> Result<usize, String> {
-        // What the node's state held under the module this one replaced.
-        let mut kept = None;
-        if let Some(&(k, at)) = self.states.get(node) {
-            if k == kind {
-                return Ok(at);
-            }
-            let old = &self.loaded[k];
-            if self.loaded[kind].replaces == Some(k)
-                && old.state_bytes == self.loaded[kind].state_bytes
-            {
-                kept = Some(old.memory.data(&self.store)[at..at + old.state_bytes].to_vec());
-            }
-        }
-        let loaded = &mut self.loaded[kind];
-        let reused = loaded.free.pop();
-        let at = reused.unwrap_or(loaded.next_state.next_multiple_of(16));
-        let end = at + loaded.state_bytes;
-        let have = loaded.memory.data_size(&self.store);
-        if end > have {
-            let pages = (end - have).div_ceil(PAGE) as u64;
-            self.store.data_mut().memory = loaded.room;
-            loaded.memory.grow(&mut self.store, pages).map_err(|_| {
-                format!(
-                    "node '{node}' does not fit: its kind may use {} MiB for all its nodes \
-                     (a 'limit memory' line in its kind.oj sets another size)",
-                    loaded.mebibytes
-                )
-            })?;
-        }
-        // Every node starts with a zeroed state. The memory past the last
-        // state may have held the texts of an earlier run; what was added
-        // just now is zero as it comes, and writing a looper's megabytes
-        // again would hold the engine longer than the card waits.
-        let state = &mut loaded.memory.data_mut(&mut self.store)[at..end];
-        let told = match kept {
-            Some(bytes) => {
-                state.copy_from_slice(&bytes);
-                loaded.kept.clone()
-            }
             None => {
-                state[..have.clamp(at, end) - at].fill(0);
-                None
+                Module::new(&self.watched.engine, wasm).map_err(|e| format!("kind '{id}': {e}"))
             }
-        };
-        loaded.next_state = loaded.next_state.max(end);
-        self.states.insert(node.to_string(), (kind, at));
-        // The module is told that the state is another's, so that what it
-        // does once for a node it does again.
-        if let Some(kept) = told {
-            let seconds = self.loaded[kind].seconds;
-            self.store.set_epoch_deadline(ticks(seconds));
-            kept.call(&mut self.store, at as i32)
-                .map_err(|e| format!("node '{node}': its kind's oj_kept failed: {e}"))?;
         }
-        Ok(at)
-    }
-}
-
-impl Drop for Sandbox {
-    fn drop(&mut self) {
-        self.watchdog_stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -1971,6 +1762,8 @@ impl Runner for Sandbox {
                     false => self.videos.send(node, step, io),
                 };
             }
+            // It ran, or will, on the thread beside: see [`Sandbox::ticked`].
+            Target::Beside(_) => return,
             Target::Faulted | Target::Unallowed(_) => return silence(step, io),
         };
         if plan.job {
@@ -2035,108 +1828,10 @@ impl Sandbox {
         }
     }
 
-    /// Run one node of a loaded kind: lay out its inputs, call it, and check
-    /// and publish what it wrote.
+    /// Run one node of a loaded kind, and silence it when it fails.
     fn run_wasm(&mut self, k: usize, plan: Plan, step: &Step, io: &mut Io<'_>) {
-        let loaded = &mut self.loaded[k];
-        self.store.data_mut().memory = loaded.room;
-        // Blobs go after the last node state, and stay there while
-        // something reads them. The kind writes its own after them.
-        let arena = loaded.next_state.next_multiple_of(16);
-        loaded.placed.end = arena;
-        if loaded.layout.has_blobs {
-            let blobs = step
-                .ins
-                .iter()
-                .filter(|i| matches!(i.slot, Slot::Blob(_)))
-                .map(|i| io.blob(i));
-            if loaded.layout.publishes_blobs {
-                loaded.shelf.clear();
-            }
-            let mut grown = false;
-            // Blobs kept for other nodes may leave no room to grow into:
-            // then this run's blobs are placed again, alone.
-            for compact in [false, true] {
-                if compact {
-                    loaded.shelf.clear();
-                }
-                let have = loaded.memory.data_size(&self.store);
-                let fits =
-                    loaded
-                        .shelf
-                        .place(arena, blobs.clone(), loaded.room, &mut loaded.placed);
-                let pages = loaded.placed.end.saturating_sub(have).div_ceil(PAGE) as u64;
-                grown = fits && (pages == 0 || loaded.memory.grow(&mut self.store, pages).is_ok());
-                if grown || !fits {
-                    break;
-                }
-            }
-            if !grown {
-                loaded.shelf.clear();
-                let reason = format!(
-                    "it was given more than the {} MiB its kind may use",
-                    loaded.mebibytes
-                );
-                return self.fault(step, io, &reason);
-            }
-        } else {
-            loaded.placed.at.clear();
-            loaded.placed.copy.clear();
-        }
-        let loaded = &self.loaded[k];
-        let data = loaded.memory.data_mut(&mut self.store);
-        let fresh = self.fresh;
-        loaded.layout.clear_outputs(step, io, data, 0, fresh);
-        loaded
-            .layout
-            .write_inputs(step, io, data, 0, &loaded.placed);
-        self.store.data_mut().refused = false;
-        self.store.set_epoch_deadline(ticks(loaded.seconds));
-        let call = (
-            plan.state as i32,
-            loaded.layout.table as i32,
-            io.frames as i32,
-            io.sample_rate,
-        );
-        if let Err(trap) = loaded.process.call(&mut self.store, call) {
-            let reason = match trap.downcast_ref::<wasmtime::Trap>() {
-                Some(wasmtime::Trap::Interrupt) => format!(
-                    "it ran for longer than the {} s one run may take",
-                    loaded.seconds
-                ),
-                _ if self.store.data().refused => format!(
-                    "it needs more than the {} MiB its kind may use",
-                    loaded.mebibytes
-                ),
-                _ => {
-                    let reason = trap.to_string();
-                    let reason = reason.lines().next().unwrap_or("trap");
-                    format!("its kind failed ({reason})")
-                }
-            };
-            // A kind that failed may have written over the blobs it holds.
-            self.loaded[k].shelf.clear();
-            return self.fault(step, io, &reason);
-        }
-        // Every number a kind produces is checked before anything else sees it.
-        let data = loaded.memory.data(&self.store);
-        let bytes = |start: usize, len: usize| data.get(start..start.checked_add(len)?);
-        // Nothing of a call is published unless all of it fits: an output
-        // that holds its value on failure holds the last good one.
-        if !loaded.layout.fits(step, data, 0, &bytes) {
-            return self.fault(
-                step,
-                io,
-                "it published a text, picture or bytes that do not fit what it said",
-            );
-        }
-        let outside = loaded.layout.read_outputs(step, io, data, 0, fresh, &bytes);
-        if outside {
-            self.fault(
-                step,
-                io,
-                "it published a text, picture or bytes that do not fit what it said",
-            );
+        if let Err(reason) = self.wasm.run((k, plan.state), self.fresh, step, io) {
+            self.fault(step, io, &reason);
         }
     }
 
@@ -3161,7 +2856,10 @@ impl Sandbox {
         }
         let kind = self.kind_of[step.node as usize].clone();
         let (identity, types): (_, Vec<String>) = match plan.target {
-            Target::Wasm(k) => (self.loaded[k].identity, self.loaded[k].layout.types.clone()),
+            Target::Wasm(k) => (
+                self.wasm.loaded[k].from.identity,
+                self.wasm.loaded[k].layout.types.clone(),
+            ),
             Target::Worker(w) => {
                 let spec = &self.worked[w].spec;
                 let ports = spec.ins.iter().chain(&spec.outs);
@@ -3642,9 +3340,7 @@ impl Sandbox {
                 let started = Instant::now();
                 // A job is a function of its inputs: it starts from a clean
                 // state every time, and may run for much longer than a block.
-                let loaded = &self.loaded[k];
-                let state = plan.state..plan.state + loaded.state_bytes;
-                loaded.memory.data_mut(&mut self.store)[state].fill(0);
+                self.wasm.clear(k, plan.state);
                 self.fresh = true;
                 self.run_wasm(k, plan, step, io);
                 self.fresh = false;
@@ -4049,48 +3745,6 @@ mod tests {
         let other = crate::hash::of(b"no module");
         sandbox.compiled.lock().unwrap().insert(other, module);
         assert!(sandbox.module("k", b"no module").is_ok());
-    }
-
-    #[test]
-    fn a_node_starts_from_nothing_where_another_was() {
-        let library = Library::discover(&[crate::kinds::shipped_root()]);
-        let mut sandbox = Sandbox::new(64).unwrap();
-        let (wasm, _) = library.wasm("audio.delay").unwrap();
-        let spec = library.kinds["audio.delay"].spec.clone();
-        let loaded = sandbox.load("audio.delay", &wasm, &spec).unwrap();
-        let bytes = loaded.state_bytes;
-        sandbox.loaded.push(loaded);
-        let held = |sandbox: &Sandbox, at: usize| {
-            let data = sandbox.loaded[0].memory.data(&sandbox.store);
-            data[at..at + bytes].iter().any(|b| *b != 0)
-        };
-        let first = sandbox.state_for("a", 0).unwrap();
-        assert!(!held(&sandbox, first));
-        // All of its memory is used: the state, and texts past it.
-        let memory = sandbox.loaded[0].memory;
-        memory.data_mut(&mut sandbox.store)[first..].fill(7);
-        // One past it, partly in memory that was there, starts from nothing.
-        let second = sandbox.state_for("b", 0).unwrap();
-        assert!(second >= first + bytes);
-        assert!(!held(&sandbox, second));
-        // And one in the place of a node that is gone.
-        sandbox.loaded[0].free.push(first);
-        assert_eq!(sandbox.state_for("c", 0).unwrap(), first);
-        assert!(!held(&sandbox, first));
-    }
-
-    #[test]
-    fn a_workers_time_limit_overrides_the_ten_minute_default() {
-        let manifest = "kind test.long\nclock job\nworker ./work\n";
-        let job = oj_core::parse_kind(manifest).unwrap();
-        let default = Duration::from_secs_f32(job_seconds(&job, None));
-        assert_eq!(default, Duration::from_secs(600));
-        for limit in ["6h", "360m", "21600"] {
-            let spec = oj_core::parse_kind(&format!("{manifest}limit time {limit}")).unwrap();
-            let patience = Duration::from_secs_f32(job_seconds(&spec, None));
-            assert_eq!(patience, Duration::from_secs(21_600));
-            assert_eq!(job_seconds(&spec, Some("0.25")), 0.25);
-        }
     }
 
     #[test]

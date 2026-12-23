@@ -62,6 +62,19 @@ impl Frame {
         Ok(true)
     }
 
+    /// Put the lowest row first, or the first one again. Syphon's pictures
+    /// have it so.
+    #[cfg(target_os = "macos")]
+    pub fn turn_over(&mut self) {
+        let row = self.width as usize * 4;
+        let (above, below) = self.rgba.split_at_mut(self.height as usize / 2 * row);
+        let from_the_end = below.rchunks_exact_mut(row.max(1));
+        above
+            .chunks_exact_mut(row.max(1))
+            .zip(from_the_end)
+            .for_each(|(one, other)| one.swap_with_slice(other));
+    }
+
     /// The frame made smaller so that its longest side is at most `side`:
     /// each new pixel is the average of the ones it covers.
     pub fn within(self, side: u32) -> Frame {

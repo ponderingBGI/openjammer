@@ -20,6 +20,8 @@ import { loadBundle, type Fetcher } from '../webAssets';
 import { bootProject } from '../webBoot';
 import { WebHub, lackingOf, servePort } from '../webDoor';
 import { BLOCK, GuardedEngine, WebEngine, modulesFor, type Photo } from '../webEngine';
+import type { CameraDoor } from '../webCameras';
+import { fakeCameras } from './fakeCameras';
 import { WebPictures } from '../webPictures';
 
 const STAGED = join(process.cwd(), 'public', 'core-web');
@@ -41,6 +43,9 @@ async function photo(file: Uint8Array): Promise<Photo> {
     return { width: 2, height: 1, rgba: new Uint8Array([255, 0, 0, 255, 0, 0, 255, 255]), said: '2x1' };
 }
 
+/** A frame of a camera, which here is only a colour, a pixel by one. */
+const seen = (frame: ImageBitmap) => ({ width: 1, height: 1, rgba: new Uint8Array([(frame as unknown as { red: number }).red, 0, 0, 255]) });
+
 /** The worker, in this thread: what it is told and says takes a turn of the event loop. */
 class NearWorker {
     onmessage: ((event: { data: PageHears }) => void) | null = null;
@@ -59,6 +64,7 @@ class NearWorker {
             sound: (message) => port.postMessage(message),
             page: (message) => setTimeout(() => this.onmessage?.({ data: message })),
             photo,
+            camera: seen,
         });
         port.onmessage = (event) => this.pictures?.hear(event.data);
     }
@@ -80,7 +86,7 @@ afterEach(() => {
 });
 
 /** A page with this patch, put together as `webCore.ts` and `ojWebProcessor.ts` do. */
-async function page(patch: string, held: Record<string, Uint8Array> = {}) {
+async function page(patch: string, held: Record<string, Uint8Array> = {}, door?: CameraDoor) {
     const bundle = await loadBundle('', 'wobble', files);
     const raw = new WebEngine(bundle.engine);
     expect(raw.loadKinds(modulesFor(bundle.kinds, 'sound'))).toEqual([]);
@@ -91,7 +97,8 @@ async function page(patch: string, held: Record<string, Uint8Array> = {}) {
         const worker = new NearWorker();
         workers.push(worker);
         return worker as unknown as Worker;
-    });
+    }, door);
+    pictures.named = (names) => hub.videosAre(names);
     const link: PictureLink = new PictureLink(
         engine,
         RATE,
@@ -192,10 +199,30 @@ describe.skipIf(skip)('the pictures of a page', () => {
         }
     });
 
+    it('are what a camera of the page sees, until its node goes', async () => {
+        const camera = fakeCameras(['Webcam']);
+        const { session, play, follow } = await page('node cam video.in\nset cam.side 640', {}, camera.door);
+        const shown = follow('cam.picture');
+        await play(() => camera.open.length === 1);
+        expect(camera.asked).toEqual([{ width: { ideal: 640 }, frameRate: { ideal: 30 } }]);
+        await play(() => (camera.frame(200), colourOf(shown.at(-1))?.[0] === 200));
+        expect((await session.videos())?.names).toEqual(['Webcam']);
+        await session.request('watch cam.said');
+        await play(() => session.values.get('cam.said') === '"Webcam 1280x720"');
+        // Held, it keeps the frame it has.
+        expect((await session.edit(['set cam.live 0'])).ok).toBe(true);
+        let turns = 0;
+        await play(() => (camera.frame(90), ++turns > 60));
+        expect(colourOf(shown.at(-1))?.[0]).toBe(200);
+        // The last node of a camera shuts it.
+        expect((await session.edit(['del cam'])).ok).toBe(true);
+        await play(() => camera.open.length === 0);
+    });
+
     it('answer a question that comes before the patch once it is there', async () => {
         const bundle = await loadBundle('', 'wobble', files);
         const said: PageHears[] = [];
-        const pictures = new PictureEngine(bundle.engine, bundle.kinds, { sound: () => {}, page: (message) => said.push(message), photo });
+        const pictures = new PictureEngine(bundle.engine, bundle.kinds, { sound: () => {}, page: (message) => said.push(message), photo, camera: seen });
         pictures.ask({ type: 'ask', id: 7, line: 'pixels art.picture 8' });
         expect(said).toEqual([]);
         pictures.hear({ patch: 'node art picture.plasma\n', own: '', rate: RATE });

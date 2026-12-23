@@ -36,6 +36,8 @@
 //! | `parts` | `ok` when the patch has pictures for another engine to make |
 //! | `leave <hash>` | `ok` when only the engine of the pictures reads this blob: its bytes are not asked for here |
 //! | `photo` | the bytes of a photo file the page is to decode, at [`oj_bytes`]; none when there is none |
+//! | `cameras` | `camera <node> live=<0\|1> side=<pixels> from=<name>` for each `video.in` node: what it wants of the page's cameras |
+//! | `camera <node> <width> <height>` with the pixels as its body, `camera <node> said` with words | a frame for that node, and what comes in or why nothing does |
 //! | `photo <width> <height> <what was read>` with the pixels as its body, `photo unreadable` with why | the picture of the file last asked for |
 //! | `kinds` | a `kind <json>` line for every kind known, as `oj serve` says them |
 //! | `told` | `print <node> <text>`, `failed <reason>` and `problem <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
@@ -511,6 +513,10 @@ impl Session {
             ["photo"] if !layout => {
                 self.bytes = self.stage.photo_wanted();
                 Ok(Vec::new())
+            }
+            ["cameras"] if !layout => {
+                self.settle();
+                Ok(self.stage.cameras())
             }
             ["missing"] if !layout => {
                 let mut lines = Vec::new();
@@ -1081,6 +1087,10 @@ pub extern "C" fn oj_say(now: f64) -> usize {
             let took = SESSION.with_borrow_mut(|s| s.stage.photo_read(said.trim(), body));
             return Some(took.map_or_else(|why| format!("why {why}\nrefused"), |()| "ok".into()));
         }
+        if let Some(said) = head.strip_prefix("camera ") {
+            let took = SESSION.with_borrow_mut(|s| s.stage.camera_gave(said, body));
+            return Some(took.map_or_else(|why| format!("why {why}\nrefused"), |()| "ok".into()));
+        }
         let words: Vec<&str> = head.strip_prefix("sound ")?.split_whitespace().collect();
         Some(SESSION.with_borrow_mut(|session| {
             session.bytes.clear();
@@ -1500,6 +1510,42 @@ mod tests {
             "failed node 'photo' cannot read its file: not a picture\nok"
         );
         assert_eq!(s.say("pixels screen", 0), "pixels screen 2x1\nok");
+    }
+
+    #[test]
+    fn a_camera_of_the_page_is_a_picture_that_can_be_held() {
+        let mut s = Session::new();
+        let manifest = include_str!("../../oj/host/video.in/kind.oj");
+        assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
+        assert_eq!(s.say("load\nnode cam video.in", 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        let tick = |s: &mut Session| play(s, 10);
+        tick(&mut s);
+        assert_eq!(
+            s.say("cameras", 0),
+            "camera cam live=1 side=1280 from=\"\"\nok"
+        );
+        let gave = |s: &mut Session, said: &str, body: &[u8]| s.stage().camera_gave(said, body);
+        gave(&mut s, "cam said", b"Webcam 2x1").unwrap();
+        gave(&mut s, "cam 2 1", &[9; 8]).unwrap();
+        assert!(gave(&mut s, "cam 2 1", &[9; 4]).is_err());
+        // A node that is gone is no mistake of the page's.
+        gave(&mut s, "gone 1 1", &[9; 4]).unwrap();
+        tick(&mut s);
+        assert_eq!(s.say("pixels cam.picture", 0), "pixels cam.picture 2x1\nok");
+        assert!(s.say("watch cam.said", 0).contains("Webcam 2x1"));
+
+        // Held: what comes is let go.
+        assert!(s.say("set cam.live 0", 0).ends_with("ok"));
+        tick(&mut s);
+        assert!(s.say("cameras", 0).contains("live=0"));
+        gave(&mut s, "cam 1 1", &[9; 4]).unwrap();
+        tick(&mut s);
+        assert_eq!(s.say("pixels cam.picture", 0), "pixels cam.picture 2x1\nok");
+
+        assert!(s.say("del cam", 0).ends_with("ok"));
+        tick(&mut s);
+        assert_eq!(s.say("cameras", 0), "ok");
     }
 
     #[test]
