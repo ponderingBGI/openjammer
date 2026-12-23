@@ -284,7 +284,6 @@ export function gatherReportFacts(input: GatherInput): ReportFacts {
             desktop,
             core,
             inPage: core && inWebCore(),
-            executor: snap.executor,
             installKind: input.native?.installKind ?? null,
             updateChannel: desktop ? useUpdatePreferences.getState().updateChannel : null,
         },

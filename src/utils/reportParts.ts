@@ -97,7 +97,6 @@ export interface ReportFacts {
         core: boolean;
         /** The core runs in this browser page (`?core=web`, a browser's default), not behind a door. */
         inPage?: boolean;
-        executor: string;
         installKind: string | null;
         updateChannel: string | null;
     };
@@ -208,7 +207,7 @@ export function cleanReportText(text: string, known: KnownPrivate = {}): string 
  * patch named like one of them keeps it as a free word.
  */
 const REPORT_TEXT =
-    'OpenJammer Runs as desktop app browser page this Engine the core executor Update channel OS CPU threads Memory at least GB ' +
+    'OpenJammer Runs as desktop app browser page this Engine the core Update channel OS CPU threads Memory at least GB ' +
     'Language Cross origin isolated User agent protocol not connected Desktop engine restarted times since it last ran well ' +
     'gave up after restarts attempt of Safe Mode reading did not answer in Output Buffer frames a period ahead Latency asked ' +
     'none null device Hz no sound card say Input open Round trip Dropouts silence longest request Muted sounding unknown ' +
@@ -284,7 +283,7 @@ function appLines(f: ReportFacts): string[] {
     return [
         `- OpenJammer: ${a.version} (${a.channel})${a.build ? `, build ${a.build}` : ''}`,
         `- Runs as: ${a.desktop ? 'desktop app' : 'browser page'}${a.installKind ? ` (${a.installKind})` : ''}`,
-        `- Engine: ${a.core ? (a.inPage ? 'the core, in this browser page' : 'the core') : 'the browser engine'}; executor ${a.executor}`,
+        `- Engine: ${a.core ? (a.inPage ? 'the core, in this browser page' : 'the core') : 'the browser engine'}`,
         ...(a.updateChannel ? [`- Update channel: ${a.updateChannel}`] : []),
     ];
 }

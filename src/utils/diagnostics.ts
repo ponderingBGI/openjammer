@@ -3,7 +3,7 @@
  *
  * Two halves:
  *   • {@link gatherDiagnostics} captures a fail-CLOSED ALLOWLIST of known-safe
- *     environment facts — version, channel, executor, isolation, platform, UA —
+ *     environment facts — version, channel, isolation, platform, UA —
  *     for Audio health and the AI agent.
  *   • {@link buildIssueReport} (PURE) puts the title, the person's words and
  *     the parts they kept (`reportParts.ts`) into one markdown body and a
@@ -34,8 +34,6 @@ export interface DiagnosticSnapshot {
     version: string;
     /** Release channel derived from the build flags. */
     channel: 'dev' | 'canary' | 'stable';
-    /** What `VITE_OJ_EXECUTOR` says, or `(auto)`. It chooses nothing. */
-    executor: string;
     /** Whether the page is cross-origin isolated (SharedArrayBuffer fast path). */
     crossOriginIsolated: boolean;
     /** `navigator.platform` (coarse OS family, e.g. `Win32`, `MacIntel`). */
@@ -59,7 +57,6 @@ export function gatherDiagnostics(): DiagnosticSnapshot {
     return {
         version,
         channel,
-        executor: import.meta.env.VITE_OJ_EXECUTOR ?? '(auto)',
         crossOriginIsolated: coi,
         platform: nav?.platform ?? 'unknown',
         userAgent: nav?.userAgent ?? 'unknown',
