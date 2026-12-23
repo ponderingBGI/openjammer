@@ -60,6 +60,11 @@ describe('reading a transport', () => {
         expect(alone([...played, 'node kit audio.drums', 'wire kit.audio -> out.audio'])).toBe(false);
         expect(alone(['node kick audio.sample', 'node out audio.out', 'wire kick.audio -> out.audio'])).toBe(false);
         expect(alone([...played, 'node echo audio.delay', 'wire echo.audio -> out.audio'])).toBe(false);
+        // A sequencer waits for the song, unless something else steps it.
+        const steps = [...played, 'node steps note.steps beats=0.25', 'node low audio.voice', 'wire steps.notes -> low.notes', 'wire low.audio -> out.audio'];
+        expect(alone(steps)).toBe(false);
+        expect(alone([...steps, 'node osc audio.saw', 'node out2 audio.out', 'wire osc.audio -> out2.audio'])).toBe(false);
+        expect(alone([...steps, 'node beat ctl.pulse', 'wire beat.tick -> steps.step'])).toBe(true);
         // A looper plays on what it holds.
         expect(alone(['node loop audio.looper', 'node out audio.out', 'wire loop.audio -> out.audio'])).toBe(true);
     });

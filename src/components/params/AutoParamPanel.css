@@ -36,6 +36,31 @@
     gap: var(--space-md) var(--space-lg);
 }
 
+/* What is no dial: choices, switches, numbers with no ends. */
+.auto-param-panel__others {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+}
+
+.auto-param-panel--dials .auto-param-panel__scroll {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+}
+
+.param-open {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    min-height: 28px;
+}
+
+.param-open__value {
+    margin-left: auto;
+    touch-action: none;
+}
+
 /* Three to a row, each row like the one above it: in a card's fold, which has the card's width, and where there are many. */
 .oj-node__folded .auto-param-panel__dials,
 .auto-param-panel__dials--many {

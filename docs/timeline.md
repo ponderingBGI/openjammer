@@ -49,7 +49,7 @@ dB scale, red at full scale. `oj render` plays the same patch and song, so it he
 A clip of sound shows, under the hand or when it alone is chosen, a square grip at each top corner of its
 sound and a line across it at its level. Drag a corner grip along the clip to fade it in or
 out; double-click it (or press Enter on it) for the next curve: Linear, Constant power, Fast,
-Slow and S-curve, the same curves the engine plays (`core/README.md`, "Gain and fades"). Drag
+Slow and S-curve, the same curves the engine plays (`core/docs/timeline.md`, "Gain and fades"). Drag
 the line up or down for the clip's gain, from silence to +12 dB, with Shift for fine steps; it
 holds at 0 dB within half a dB, and a double-click brings it back there. While a drag runs, a
 pill in the clip's top right corner says the value. Each drag is one step of undo; the grips

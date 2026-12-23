@@ -22,6 +22,8 @@ describe('isEditableTarget', () => {
 
     it('does not treat normal elements as editable', () => {
         expect(isEditableTarget(document.createElement('div'))).toBe(false);
+        // A switch that was flipped leaves the keys to the instrument.
+        expect(isEditableTarget(Object.assign(document.createElement('input'), { type: 'checkbox' }))).toBe(false);
     });
 });
 
