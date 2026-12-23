@@ -130,6 +130,20 @@ describe('the commands that fit', () => {
         expect(fitting('duplicate')).toEqual([['Duplicate notes', true]]);
     });
 
+    it('are meant with the words that only point at something, too, once the rest is a whole name', () => {
+        registerAll(trackCommands([{ ref: 'd', id: 'd', name: 'Drums', clips: [] }]));
+        const ctx = buildPaletteCtx();
+        expect(fitting('mute the drums')).toEqual([['Mute Drums', true]]);
+        expect(commandNamed('Undo that, please.', ctx)?.title).toBe('Undo');
+        expect(fitting('reverb it')).toEqual([['Add Reverb', true]]);
+        // An ask that begins like a command stays an ask.
+        expect(fitting('rec it')).toEqual([['Add Recorder', false]]);
+        expect(fitting('the')).toEqual([]);
+        // A name that has such a word in it is found by it.
+        add('mine', 'My synth');
+        expect(fitting('my synth')).toEqual([['My synth', true]]);
+    });
+
     it('are found with a hyphen or without', () => {
         add('drums', 'Add Drums', { aka: ['hi hat'] });
         expect(fitting('Hi-hat')).toEqual([['Add Drums', true]]);

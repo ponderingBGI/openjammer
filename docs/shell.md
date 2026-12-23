@@ -129,7 +129,7 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
 - **On the paper, the right button asks there**: the field opens under the hand with all that can
   be added, what was copied first.
-- The same verbs are found by name in that field, and by voice.
+- The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
   "play", "metronome", "90 bpm", "3/4", "mute drums", "solo bass", "import", "full screen". What is
   chosen on the timeline answers to "duplicate", "remove", "split", "quantize" and "mute", a chosen

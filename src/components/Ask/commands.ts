@@ -47,7 +47,27 @@ function calledSo(said: string, { aka = [] }: Action): 0 | 1 | 2 {
     return others.includes(name) ? 2 : 1;
 }
 
+/** "mute the drums", "delete this", "quantize selected notes": the words that only point. */
+const POINTING = new Set(['the', 'my', 'this', 'that', 'these', 'those', 'it', 'selected', 'chosen', 'please']);
+
+/** The words as they are and, where they say nothing so, without those that only point. */
+function waysToSay(query: string): string[] {
+    const short = query.replaceAll(',', ' ').trim().split(/\s+/).filter((word) => !POINTING.has(word.toLowerCase())).join(' ');
+    return short && short !== query.trim() ? [query, short] : [query];
+}
+
 export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
+    const [asSaid, short] = waysToSay(query);
+    const found = commandsFor(asSaid!, ctx);
+    if (found.length || !short) return found;
+    // Of a sentence only the whole name means it: "fix it" is an ask, not the first thing that begins with "fix".
+    return commandsFor(short, ctx).map((one) => ({ ...one, named: one.named && whole(short, one.action) }));
+}
+
+/** The words are the command's name, or what it is called too. */
+const whole = (words: string, action: Action): boolean => names(words, action.title) === 2 || calledSo(words, action) === 2;
+
+function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
     const said = query.trim();
     if (!said) return [];
     const learned = usePaletteLearningStore.getState();
@@ -96,7 +116,11 @@ export function firstCommands(ctx: ActionCtx): Fitting[] {
 /** The command somebody said the name of, however the recogniser spelt it: "Undo." */
 export function commandNamed(said: string, ctx: ActionCtx): Action | undefined {
     const name = said.replace(/[.,!?…。]+$/u, '');
-    return fittingCommands(name, ctx).find(({ action }) => names(name, action.title) === 2 || calledSo(name, action) === 2)?.action;
+    for (const words of waysToSay(name)) {
+        const found = commandsFor(words, ctx).find(({ action }) => whole(words, action));
+        if (found) return found.action;
+    }
+    return undefined;
 }
 
 export function pickCommand(action: Action, ctx: ActionCtx, query: string): void {
