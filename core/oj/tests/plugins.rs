@@ -62,6 +62,25 @@ impl Scratch {
         self.path(name)
     }
 
+    /// Hold the turn at every file changed here so far, as another writer
+    /// would, until what this gives is dropped. The locks are in the home of
+    /// the engine under test, which is not the home of the test itself.
+    fn hold_turns(&self) -> Vec<std::fs::File> {
+        let locks = self.0.join("home/.cache/openjammer/locks");
+        let held: Vec<_> = (std::fs::read_dir(locks).unwrap())
+            .map(|entry| {
+                let file = std::fs::File::options()
+                    .write(true)
+                    .open(entry.unwrap().path());
+                let file = file.unwrap();
+                file.lock().unwrap();
+                file
+            })
+            .collect();
+        assert!(!held.is_empty(), "nothing was changed here yet");
+        held
+    }
+
     fn oj(&self, args: &[&str]) -> (bool, String) {
         self.oj_with(args, &[])
     }
@@ -1998,7 +2017,7 @@ fn a_preset_is_kept_in_its_turn_and_never_over_what_came_after_it() {
     // is named later, and the sound has not waited.
     let underruns = || count(&served.tell(&["audio"]), "underruns");
     let before = underruns();
-    let turn = oj::turn(Path::new(&patch)).unwrap();
+    let turn = s.hold_turns();
     let heard = listener.during(Duration::from_millis(2500));
     assert!(!heard.iter().any(|l| l.starts_with("op ")), "{heard:#?}");
     assert_eq!(underruns(), before);
@@ -2128,7 +2147,12 @@ fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
         "node osc audio.sine\nnode w wrap\nnode out audio.out\n\
          wire osc.audio -> w.audio\nwire w.audio -> out.audio\n",
     );
-    let mut served = Serving::start(&s, &patch, &[]);
+    let mut served = Serving::start_with(
+        &s,
+        &patch,
+        &["--latency", "300"],
+        &[("OJ_PLUGIN_DEADLINE_MS", "200")],
+    );
     served.wait_for("plugins", "running", Duration::from_secs(20));
     let listener = Listener::join(&patch);
     let said = served.tell(&["editor-open", "w/p"]);
@@ -2156,6 +2180,23 @@ fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
     served.tell(&["editor-close", "w/p"]);
     listener.until(word, Duration::from_secs(20));
     assert_eq!(stored(&patch).len(), 2);
+    // The plugin starts anew while its preset's value waits for someone
+    // else's turn at the patch: neither the restart nor the sound, which
+    // the same thread makes, waits with it. The value is set after.
+    let turn = s.hold_turns();
+    served.tell(&["editor-open", "w/p"]);
+    std::thread::sleep(Duration::from_millis(900));
+    let (go, waited) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let given_up = waited.recv_timeout(Duration::from_secs(20)).is_err();
+        drop(turn);
+        given_up
+    });
+    let said = served.tell(&["restart", "w/p"]);
+    let _ = go.send(());
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    assert!(!holder.join().unwrap(), "the restart waited for the turn");
+    listener.until("inside wrap set p.gain 0.25", Duration::from_secs(20));
     served.stop();
     assert_eq!(stored(&patch).len(), 1);
     let inner = std::fs::read_to_string(s.0.join("kinds/wrap/patch.oj")).unwrap();

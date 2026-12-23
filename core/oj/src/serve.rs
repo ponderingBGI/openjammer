@@ -2861,11 +2861,7 @@ impl Service {
             return;
         }
         // The sound does not wait for someone else's turn: later, then.
-        let turn = match all {
-            true => crate::turn(&self.path).map(Some),
-            false => crate::try_turn(&self.path),
-        };
-        let turn = match turn {
+        let turn = match crate::try_turn(&self.path) {
             Ok(None) => return,
             Ok(Some(turn)) => Ok(turn),
             Err(e) => Err(vec![format!("{}: {e}", self.path.display())]),
@@ -2942,29 +2938,39 @@ impl Service {
     /// `until`: the nodes whose plugins had not said it by then. While a
     /// card plays, the patch plays on.
     fn finish_states(&mut self, until: Instant) -> Vec<String> {
-        self.set_inside(Instant::now(), true);
         self.unkept.all();
         self.wait_for_states(until, true)
     }
 
+    /// As [`Service::finish_states`], for plugins that were asked. What was
+    /// set in a plugin inside a group waits for the patch's turn as well,
+    /// and once the service ends there is no later turn: it counts then.
     fn wait_for_states(&mut self, until: Instant, playing: bool) -> Vec<String> {
-        // What has come is taken, however late it is.
-        self.keep_states();
-        while !self.unkept.waiting().is_empty() && Instant::now() < until {
+        loop {
+            // What has come is taken, however late it is.
+            self.set_inside(Instant::now(), true);
+            self.keep_states();
+            let mut late = self.unkept.waiting();
+            if !playing {
+                late.extend(self.inner_values.keys().cloned());
+                late.sort();
+                late.dedup();
+            }
+            if late.is_empty() || Instant::now() >= until {
+                return late;
+            }
             if playing && self.sound.is_some() {
                 self.play(None);
             }
             std::thread::sleep(Duration::from_millis(1));
-            self.keep_states();
         }
-        self.unkept.waiting()
     }
 
     /// Say whose state is lost, its plugin having ended before it said it.
     fn say_unkept(&mut self, nodes: Vec<String>) {
         for node in nodes {
             self.tell_all(&format!(
-                "problem what the plugin of {node} holds is not kept: it did not say it in time"
+                "problem what the plugin of {node} holds is not kept: there was no time left for it"
             ));
         }
     }
