@@ -1171,8 +1171,8 @@ impl Stage {
         };
         let layout = &module.layout;
         let fits = layout.fits(step, &module.mirror, table, &bytes);
-        let outside =
-            !fits || layout.read_outputs(step, io, &module.mirror, table, self.fresh, &bytes);
+        let outside = !fits
+            || (layout.read_outputs(step, io, &module.mirror, table, self.fresh, &bytes)).outside;
         if outside {
             let reason = "it published a text, picture or bytes that do not fit what it said";
             return self.fault(plan, step, io, reason);

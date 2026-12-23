@@ -39,6 +39,7 @@ import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import { NativeUpdaterRunner } from './components/NativeUpdaterRunner';
 import { Bench } from './components/Bench/Bench';
 import { useCoreLatency } from './hooks/useCoreLatency';
+import { useSetGuard } from './hooks/useSetGuard';
 import { getSavedThemeId } from '@openjammer/oj-tokens';
 import { coversCanvas, useUiViewStore, type EditingSurfaceId } from './store/uiViewStore';
 import { DockEdge } from './components/Dock/DockEdge';
@@ -129,6 +130,8 @@ function App() {
   // Every sound card begins at Low latency and goes longer only when it drops
   // out; what the player chose is never touched (see the hook).
   useCoreLatency();
+  // The computer stays awake and the window open while something plays.
+  useSetGuard();
 
   useEffect(() => {
     const syncToastTheme = () => {

@@ -123,7 +123,7 @@ export interface OldSong {
 const SONG_NODE_PREFIX = 'song:';
 
 const PPQ = 960;
-/** A number of the core holds a whole number exactly only up to 2^24 (`core/README.md`, "The timeline"). */
+/** A number of the core holds a whole number exactly only up to 2^24 (`core/docs/timeline.md`, "The timeline"). */
 const TICK_MAX = 2 ** 24;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
