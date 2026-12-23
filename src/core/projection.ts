@@ -458,7 +458,10 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
     // A group is drawn as a container card.
     if (kind?.patch && kind.id.startsWith('group.')) {
         const dims = getNodeDefinition('container').dimensions;
-        return { width: dims?.width ?? 160, height: (dims?.height ?? 100) + 24 * Math.max(kind.in.length, kind.out.length) };
+        // The numbers nothing is wired to are dials, two or three in a row; the others are sockets.
+        const wired = id ? ((driven ?? drivenByNode(model)).get(id) ?? {}) : {};
+        const dials = kind.in.filter((port) => isNumberInput(port) && !(port.name in wired)).length;
+        return { width: dims?.width ?? 160, height: (dims?.height ?? 100) + 24 * Math.max(kind.in.length - dials, kind.out.length) + 90 * Math.ceil(dials / 2) };
     }
     if (face) {
         const drawn = DRAWN_FACES[face.type];

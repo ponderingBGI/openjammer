@@ -1,10 +1,10 @@
 /**
  * Container Node — a named box you go inside.
  *
- * It makes no sound and owns no parameters, so the whole card is one question:
- * what is in there, and how do I get in? A renameable title, the ports it
- * publishes to this level, and a window with the inside in it, small. Pressing
- * the window, pinching into it and the `E` key are the same door.
+ * What is in there, and how do I get in? A renameable title, the ports it
+ * publishes to this level, a dial for each number among them, and a window with
+ * the inside in it, small. Pressing the window, pinching into it and the `E`
+ * key are the same door.
  */
 
 import { useCallback, useMemo, useState } from 'react';
@@ -19,7 +19,10 @@ import { Porthole } from './Porthole';
 import { useNodeRefusal } from './nodeControls';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
-import { CORE_KIND_KEY } from '../../core/nodeKeys';
+import { CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
+import { getDynamicPlugin } from '../../engine/dynamicRegistry';
+import { manifestForDynamic } from '../../engine/manifest';
+import { AutoParamPanel } from '../params/AutoParamPanel';
 import './ContainerNode.css';
 
 interface ContainerNodeProps {
@@ -36,6 +39,8 @@ interface ContainerNodeProps {
     isDragging?: boolean;
     isHoveredWithConnections?: boolean;
     hasConnection?: (portId: string) => boolean;
+    /** Its inputs that have a dial, each with its socket there (`groupDials`). */
+    dials?: ReadonlySet<string>;
 }
 
 export function ContainerNode({
@@ -52,6 +57,7 @@ export function ContainerNode({
     isDragging,
     isHoveredWithConnections,
     hasConnection,
+    dials,
 }: ContainerNodeProps) {
     const updateNodeData = useGraphStore((s) => s.updateNodeData);
     const beginGesture = useGraphStore((s) => s.beginGesture);
@@ -98,7 +104,14 @@ export function ContainerNode({
         enterNode(node.id);
     }, [childCount, enterNode, flashNode, node.childIds, node.id]);
 
-    const inputPorts = node.ports.filter((p) => p.direction === 'input');
+    const face = useMemo(() => {
+        const id = `${CORE_PLUGIN_PREFIX}${String(coreKindId)}`;
+        const definition = dials?.size && coreKind ? getDynamicPlugin(id) : undefined;
+        if (!definition) return null;
+        const manifest = manifestForDynamic(id, definition);
+        return { ...manifest, params: manifest.params.filter((param) => dials!.has(param.name)) };
+    }, [coreKind, coreKindId, dials]);
+    const inputPorts = node.ports.filter((p) => p.direction === 'input' && !(face && dials?.has(p.id)));
     const outputPorts = node.ports.filter((p) => p.direction === 'output');
 
     const portRow = (port: GraphNode['ports'][number], side: 'input' | 'output') => (
@@ -163,11 +176,12 @@ export function ContainerNode({
             inputs={inputPorts.map((port) => portRow(port, 'input'))}
             outputs={bundleHandle ? [...outputPorts.map((port) => portRow(port, 'output')), bundleHandle] : outputPorts.map((port) => portRow(port, 'output'))}
         >
-            {inputPorts.length === 0 && outputPorts.length === 0 && (
+            {node.ports.length === 0 && (
                 <div className="oj-node__meta container-empty">
                     <Chip>no ports published</Chip>
                 </div>
             )}
+            {face && <AutoParamPanel node={node} manifest={face} />}
             <Porthole nodeId={node.id} name={displayName || 'Untitled'} onEnter={open} />
             <NodeFeedback active={isRefusing} message={`${displayName} is empty — there is nothing to open yet.`} />
         </NodeShell>

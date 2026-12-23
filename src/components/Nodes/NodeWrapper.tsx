@@ -56,7 +56,7 @@ import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
 
 /** The host kind that reads a photo kept beside the patch (`core/pictureRefs.ts`): its card is the picture alone. */
 const PHOTO_KIND = 'picture.file';
-import { faceInputs } from '../../core/faceInputs';
+import { faceInputs, groupDials } from '../../core/faceInputs';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { focusEditor, isPluginParam, PLUGIN_OWN, pluginFaceParams, toggleEditor, useCorePlugins } from '../../core/corePlugins';
 
@@ -439,8 +439,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const faceParams = hosted && coreKind
         ? pluginFaceParams(coreKind, coreBinding?.session.patch.nodes.get(node.id)?.sets.keys() ?? [], ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>, pinnedOnFace, droppedOffFace)
         : null;
+    const groupFace = useMemo(
+        () => (node.type === 'container' && coreKind && coreBinding ? groupDials(coreKind, coreBinding.session, ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>) : null),
+        [node, coreKind, coreBinding],
+    );
     // What the face draws a control for has its socket there, not in the list above it.
-    const drawn = coreKind && !sourceShown && !generatorOf(coreKind) && coreKind.id !== PHOTO_KIND ? faceInputs(coreKind, faceParams) : NONE;
+    const drawn = coreKind && !sourceShown && !generatorOf(coreKind) && coreKind.id !== PHOTO_KIND ? groupFace ?? faceInputs(coreKind, faceParams) : NONE;
     /** The socket of an input its control draws beside itself (`sockets.ts`). */
     const socketAt = (portId: string): ReactNode => {
         const port = drawn.has(portId) && node.ports.find((one) => one.direction === 'input' && one.id === portId);
@@ -462,7 +466,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             case 'input-panel':
                 return nodeRoot(<InputPanelNode {...schematicProps} />);
             case 'container':
-                return nodeRoot(<ContainerNode {...schematicProps} />);
+                return nodeRoot(<ContainerNode {...schematicProps} dials={groupFace ?? NONE} />);
             case 'add':
             case 'subtract':
                 return nodeRoot(<MathNode {...schematicProps} />);
