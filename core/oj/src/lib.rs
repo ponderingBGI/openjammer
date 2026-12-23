@@ -7,6 +7,7 @@
 #![warn(missing_docs)]
 
 pub mod addons;
+mod beside;
 pub mod blobs;
 pub mod canvas;
 #[cfg(any(test, all(feature = "cpal", target_os = "linux")))]
@@ -43,6 +44,7 @@ pub mod sync;
 pub mod timeline;
 pub mod trust;
 pub mod video;
+mod wasm;
 pub mod wav;
 pub mod worker;
 pub mod ws;

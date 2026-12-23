@@ -140,6 +140,7 @@ impl Player {
                 .engine
                 .tick(&mut self.sandbox, own as usize - 2, frames),
         }
+        self.sandbox.ticked(clock, frames);
     }
 
     /// Before time starts, run every node on the main clock or on a clock of
@@ -150,6 +151,7 @@ impl Player {
         for clock in self.beat.clocks() {
             self.run(clock, 0);
         }
+        self.sandbox.ask_pictures(&self.engine, self.sample_rate);
     }
 
     /// Run `program` from now on in place of the one that was running. Nodes
@@ -269,10 +271,13 @@ impl Player {
         if !self.sandbox.plugins.latencies.is_empty() {
             self.line_up();
         }
+        // What was made beside the engine is there for the clocks that tick.
+        self.sandbox.take_pictures(&mut self.engine);
         self.beat.pass(frames);
         while let Some(due) = self.beat.tick(&self.engine) {
             self.run(due.clock, due.frames);
             after_tick(&mut self.sandbox, due.seconds);
         }
+        self.sandbox.ask_pictures(&self.engine, self.sample_rate);
     }
 }
