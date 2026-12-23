@@ -40,7 +40,9 @@ import { tauriBridge } from './desktopBridge';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { dropInSong, OPENS_SONG } from './dropSong';
 import { cameIn, installPlugins, pluginsIn, wordsFor, type DroppedPlugin } from './dropPlugin';
+import { patchAfter } from './joins';
 import { PHOTO_KIND } from './pictureRefs';
+import { joinLines } from './playsAtOnce';
 import { addNodeLines } from './projection';
 import { splitRef, type Addon } from './protocol';
 
@@ -124,18 +126,22 @@ function choose(ids: readonly string[], holder: string | null) {
     useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
 }
 
-/** Put nodes under one another on the canvas, as one step of undo, and choose them. */
+/** Put nodes under one another on the canvas, joined to what plays there ({@link joinLines}), as one step of undo, and choose them. */
 async function nodes(binding: CoreGraphBinding, wanted: ReadonlyArray<{ kind: string; set?: string }>, label: string, at: Position, holder: string | null): Promise<{ ids: string[] } | { why: string }> {
     let ids: string[] = [];
     const result = await binding.applyEdit((model, claimed) => {
         const reserved = new Set(claimed);
         ids = [];
+        let patch = model.patch;
         return wanted.flatMap(({ kind, set }, n) => {
             const { id, lines } = addNodeLines(model, kind, { x: at.x, y: at.y + n * STEP }, new Map(), reserved);
             if (set) lines[0] += ` ${set}`;
             reserved.add(id);
             ids.push(holder ? `${holder}/${id}` : id);
-            return lines;
+            patch = patchAfter(patch, lines);
+            const joined = joinLines({ ...model, patch }, reserved, id);
+            patch = patchAfter(patch, joined);
+            return [...lines, ...joined];
         });
     }, label, { holder });
     if (!result.ok) return { why: result.reasons[0] ?? 'the engine refused it' };
