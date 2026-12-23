@@ -26,12 +26,6 @@ import { NodeCanvas } from '../NodeCanvas';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
-import { DESKTOP_CAPABILITIES } from '../../../engine/capabilities';
-
-vi.mock('../../../engine/capabilities', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('../../../engine/capabilities')>()),
-    platformCapabilities: () => DESKTOP_CAPABILITIES,
-}));
 
 class ResizeObserverStub {
     observe() {}

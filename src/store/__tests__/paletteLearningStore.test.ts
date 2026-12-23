@@ -20,14 +20,12 @@ import {
     PER_DAY_CAP,
 } from '../paletteLearningStore';
 import type { ActionCtx } from '../commandRegistry';
-import { DESKTOP_CAPABILITIES } from '../../engine/capabilities';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** An empty-canvas palette ctx (paletteContextKey → 'canvas:empty'). */
 function emptyCtx(): ActionCtx {
     return {
-        caps: DESKTOP_CAPABILITIES,
         targetKinds: ['global', 'selection'],
         selectedIds: [],
         point: undefined,

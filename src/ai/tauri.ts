@@ -49,8 +49,7 @@ export function getInvoke():
 
 /**
  * Subscribe to a Tauri event channel. Resolves to an unlisten function, or null
- * when the event API is unavailable (not under Tauri). The streaming AI command
- * pushes each parsed Pi RPC line as a payload on its channel.
+ * when the event API is unavailable (not under Tauri).
  */
 export async function listen<T>(
     event: string,

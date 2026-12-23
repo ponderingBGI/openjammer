@@ -23,8 +23,8 @@ hit a ceiling.
 
 OpenJammer is a node-driven instrument for live music: a small Rust engine (`core/`)
 that runs beside the desktop app (lowest latency, plugin hosting) and inside a browser page
-(nothing to install), with one React interface, a Ctrl+K command bar and, on the desktop, a
-Pi AI agent.
+(nothing to install), with one React interface where you ask for what you want on the
+canvas, typed or spoken.
 
 It exists because an instrument is judged by how it *feels*, and most software is not
 built to protect feel. Success looks like a performer who, mid-set, forgets they are
@@ -176,7 +176,6 @@ The core guarantees the things a performer cannot build for themselves in the mo
   [DESIGN.md](DESIGN.md#accessibility-floors).
 
 Beyond that baseline, accessibility is **extensible by design**, the same belief as the
-rest of the instrument: the theme system is pure CSS variables, so any user (with the Pi
-AI agent's help, no forking) can build the exact contrast, scale, or palette they need —
+rest of the instrument: the theme system is pure CSS variables, so any user can build the exact contrast, scale, or palette they need —
 a high-contrast theme, a larger-type theme, a color-blind-safe port scheme. The core
 stays minimal; the edges make it fit anyone.

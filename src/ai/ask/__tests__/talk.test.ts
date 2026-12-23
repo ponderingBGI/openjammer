@@ -73,3 +73,53 @@ describe('a conversation', () => {
         expect(failed).toMatchObject({ account });
     });
 });
+
+describe('on a ChatGPT plan', () => {
+    const PLAN: Account = { service: 'chatgpt', key: '', model: 'gpt' };
+    const token = vi.fn();
+    const signedIn = () => vi.stubGlobal('__TAURI__', { core: { invoke: token } });
+
+    it('takes a fresh token for each request, and sends only what a plan takes', async () => {
+        token.mockReset().mockResolvedValueOnce('one').mockResolvedValueOnce('two');
+        signedIn();
+        const call = { type: 'function_call', call_id: 'c1', namespace: 'openjammer', name: 'edit', arguments: '{}' };
+        const keys: unknown[] = [];
+        service([event({ type: 'response.completed', response: { output: [call] } })], [event({ type: 'response.completed', response: { output: [] } })]);
+        const answer = globalThis.fetch;
+        vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+            keys.push((init.headers as Record<string, string>).Authorization);
+            return answer(url, init);
+        });
+        const talk = await startConversation(PLAN, 'system', ASK_TOOLS);
+        talk.say('hello');
+        expect((await next(talk)).calls).toEqual([{ id: 'c1', name: 'edit', args: {} }]);
+        await next(talk);
+        expect(keys).toEqual(['Bearer one', 'Bearer two']);
+        expect(sent[0]).toMatchObject({ store: false, stream: true, tools: [{ type: 'namespace', name: 'openjammer' }] });
+        expect((sent[0]!.tools as Array<{ tools: unknown[] }>)[0]!.tools).toHaveLength(ASK_TOOLS.length);
+        expect(sent[0]).not.toHaveProperty('max_output_tokens');
+    });
+
+    const limit = { code: 'subscription_sharing_usage_limit_exceeded', message: 'no' };
+    it.each([
+        ['its limit', new Response(JSON.stringify({ error: limit }), { status: 429 }), false, true],
+        ['its limit, found out later', [event({ type: 'response.failed', response: { error: limit } })], false, true],
+        ['a plan that may not', new Response(JSON.stringify({ error: { code: 'subscription_sharing_user_not_eligible' } }), { status: 403 }), true, false],
+        ['trouble', new Response('{"detail":"no"}', { status: 503 }), false, false],
+    ])('says so for %s, with the page to change it where there is one', async (_what, turn, account, page) => {
+        token.mockReset().mockResolvedValue('one');
+        signedIn();
+        service(turn);
+        const failed = (await next(await startConversation(PLAN, '', [])).catch((error: unknown) => error)) as TalkError;
+        expect(failed).toBeInstanceOf(TalkError);
+        expect([failed.account, failed.link !== undefined]).toEqual([account, page]);
+    });
+
+    it('asks for a new sign-in when the old one is over', async () => {
+        token.mockReset().mockResolvedValue(null);
+        signedIn();
+        service();
+        await expect(next(await startConversation(PLAN, '', []))).rejects.toMatchObject({ account: true });
+        expect(sent).toHaveLength(0);
+    });
+});

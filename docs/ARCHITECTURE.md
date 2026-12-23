@@ -19,10 +19,9 @@ Plugins (CLAP, VST3, AU) run in a third process, `oj-plughost`, in the desktop a
 | `core/` | the engine; its crates are listed in [core/README.md](../core/README.md#layout) |
 | `src/core/` | the interface's side of the engine: the session, the projection of a patch onto the canvas, the engine in a page (`web/`), the importer of old projects |
 | `src/components/`, `src/store/` | the canvas, panels and timeline, and their state (Zustand) |
-| `src/ai/` | the tools of the Ctrl+K agent |
-| `src-tauri/` | the desktop app: it starts and watches the engine, keeps projects, updates itself, runs the agent ([README](../src-tauri/README.md)) |
+| `src/ai/` | asking on the canvas, typed or spoken, and the way in for an agent outside the app |
+| `src-tauri/` | the desktop app: it starts and watches the engine, keeps projects and updates itself ([README](../src-tauri/README.md)) |
 | `packages/` | design tokens (`oj-tokens`), components (`oj-ui`), the Figma plugin |
-| `pi-openjammer-graph/`, `pi-extensions/` | what the agent (Pi) loads |
 | `apps/docs/` | the docs site, with a lockfile of its own |
 | `scripts/oj/` | the developer command, `bun run oj` (not the engine's `oj`) |
 
@@ -61,5 +60,4 @@ The desktop app updates itself on Windows, and on Linux as an AppImage. On macOS
 
 ## Known gaps
 
-- The agent's file jail (`src-tauri/src/sandbox.rs`) works on Linux only. On Windows and macOS only the agent's permission extension holds it.
 - What the engine cannot do yet: [core/README.md, "Not built yet"](../core/README.md#not-built-yet).

@@ -237,7 +237,6 @@ jobs:
     timeout-minutes: 60
     env:
       OJ_REQUIRED: '1'
-      OJ_DEV_SKIP_PI: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -317,13 +316,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y webkit2gtk-driver xvfb
           cargo install tauri-driver --locked
-      # The Pi sidecar is a bundle-only resource (see the shell job); an empty
-      # dir satisfies tauri-build. The app finds `oj` in core/target, as a
+      # The app finds `oj` in core/target, as a
       # development build does (src-tauri/src/core_engine/locate.rs).
       - name: Build the frontend and the desktop app
         run: |
           bun run build
-          mkdir -p src-tauri/binaries
           cargo build -p oj-tauri --features custom-protocol
       - name: The desktop app and its engine (none may skip)
         shell: bash
@@ -354,13 +351,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
-      # The Pi sidecar (`src-tauri/binaries`) is a BUNDLE-only resource, built for
-      # real by `bun run build:pi-runtime` inside the release/canary bundling jobs.
-      # This job compiles oj-tauri but never bundles, so an empty dir satisfies
-      # tauri-build's resource-existence check without the heavy build.
-      - name: Stage Pi sidecar resource dir (bundle-only)
-        shell: bash
-        run: mkdir -p src-tauri/binaries
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy (-D warnings)
@@ -389,8 +379,6 @@ jobs:
       # test file mapped to a runner so none is ever born dead again.
       - name: CLI tests (bun)
         run: bun run test:cli
-      - name: Permission-gate security tests (node --test)
-        run: bun run test:pi-ext
       # Build-warning gate: the production build must emit ZERO warnings. A clean
       # build is part of the covenant — a chunk-size, browserslist, or deprecation
       # notice is cosmetic noise that erodes trust and, left unchecked, creeps back.
@@ -433,11 +421,9 @@ jobs:
         run: |
           rustup toolchain install || rustup show
           rustup target list --installed
-      # Pi sidecar is a bundle-only resource (see the shell job); an empty dir
-      # satisfies tauri-build for this non-bundling `cargo build`.
-      - name: Stage Pi sidecar and web resource dirs (bundle-only)
+      - name: Stage an empty web folder (this build carries no page)
         shell: bash
-        run: mkdir -p src-tauri/binaries dist
+        run: mkdir -p dist
       - name: Build the native desktop app (oj-tauri)
         run: cargo build -p oj-tauri
       - name: Build the engine and render the same sound twice (device-free)

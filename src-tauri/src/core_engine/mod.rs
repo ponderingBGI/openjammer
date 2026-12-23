@@ -17,6 +17,8 @@
 
 pub mod allow;
 pub mod audio;
+#[cfg(windows)]
+mod job;
 pub mod locate;
 pub mod process;
 pub mod rust;
