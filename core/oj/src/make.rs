@@ -454,7 +454,7 @@ pub fn make(ask: &Ask) -> Result<Ended, Vec<String>> {
                 ));
                 continue;
             }
-            let (slot, ty) = crate::serve::output_slot(
+            let crate::serve::Output { slot, ty, .. } = crate::serve::output_slot(
                 &patch,
                 &specs,
                 engine.program(),

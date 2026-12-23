@@ -1,6 +1,7 @@
 //! The block executor: runs a compiled program one block at a time.
 
 use crate::compile::{Input, Program, Slot, Step, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE};
+use crate::tap::Tap;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -356,6 +357,10 @@ pub struct Engine {
     /// The steps of the current block that [`Engine::step`] has filled the
     /// delayed inputs of.
     filled: usize,
+    /// The outputs somebody looks at, in the order their steps run, and the
+    /// next one of the current block to take a copy of.
+    taps: Vec<Tap>,
+    tapped: usize,
 }
 
 impl Engine {
@@ -382,6 +387,8 @@ impl Engine {
             now: 0,
             last: 0,
             filled: 0,
+            taps: Vec::new(),
+            tapped: 0,
         };
         engine.line_up();
         engine
@@ -950,9 +957,7 @@ impl Engine {
             frames <= self.block,
             "block of {frames} frames exceeds the engine's maximum"
         );
-        self.counts.fill(0);
-        self.now += self.last as u64;
-        self.last = frames;
+        self.next_block(frames);
         let mut io;
         for index in 0..self.program.steps.len() {
             if !self.delays.is_empty() {
@@ -969,7 +974,67 @@ impl Engine {
                 blobs: &mut self.blobs,
             };
             runner.run(&self.program.steps[index], &mut io);
+            self.tap(index + 1);
         }
+    }
+
+    /// Go on to a block of `frames` frames.
+    fn next_block(&mut self, frames: usize) {
+        self.tap(self.program.steps.len());
+        self.tapped = 0;
+        self.counts.fill(0);
+        self.now += self.last as u64;
+        self.last = frames;
+    }
+
+    /// Copy what the steps before `done` gave, for those that are looked at,
+    /// before a later step takes the same buffer.
+    #[inline]
+    fn tap(&mut self, done: usize) {
+        while let Some(tap) = self.taps.get_mut(self.tapped) {
+            if tap.step >= done {
+                return;
+            }
+            self.tapped += 1;
+            let step = &self.program.steps[tap.step];
+            match step.outs[tap.out] {
+                Slot::Stream(b) => {
+                    let channel = |c: usize| &self.streams[(b as usize + c) * self.block..];
+                    let right = usize::from(step.channels[tap.out] > 1);
+                    tap.wave(&channel(0)[..self.last], &channel(right)[..self.last]);
+                }
+                Slot::Event(e) => {
+                    let from = e as usize * EVENTS_PER_BLOCK;
+                    let count = self.counts[e as usize] as usize;
+                    tap.events(&self.events[from..][..count]);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// What the stream or event output `out` of a node carries, for a
+    /// display (see [`Tap::say`]); `notes` says that its events are notes.
+    /// It is followed from the first ask on, so that one hears nothing yet.
+    /// One that is not asked for in two seconds of sound is let go at the
+    /// next ask. Call it between blocks: it makes memory. `None` for an
+    /// output that is neither, or whose node is not on the audio clock.
+    pub fn listen(&mut self, node: u32, out: usize, notes: bool) -> Option<&Tap> {
+        // What the last block gave is copied before the taps move.
+        self.tap(self.program.steps.len());
+        let (now, patience) = (self.now, self.sample_rate as u64 * 2);
+        let step = self.program.steps.iter().position(|s| s.node == node)?;
+        self.taps
+            .retain(|tap| (tap.step, tap.out) == (step, out) || tap.asked + patience >= now);
+        let at = self.taps.partition_point(|t| (t.step, t.out) < (step, out));
+        let found = self.taps.get(at).map(|t| (t.step, t.out)) == Some((step, out));
+        if !found {
+            let slot = *self.program.steps[step].outs.get(out)?;
+            self.taps.insert(at, Tap::new(step, out, slot, notes)?);
+        }
+        self.tapped = self.taps.len();
+        self.taps[at].asked = now;
+        self.taps.get(at)
     }
 
     /// Run the nodes of the main clock once. `frames` is how many audio
@@ -1033,9 +1098,7 @@ impl Engine {
                 frames <= self.block,
                 "block of {frames} frames exceeds the engine's maximum"
             );
-            self.counts.fill(0);
-            self.now += self.last as u64;
-            self.last = frames;
+            self.next_block(frames);
             self.filled = 0;
         }
     }
@@ -1058,6 +1121,9 @@ impl Engine {
                 self.fill(skipped, frames);
             }
             self.filled = index + 1;
+        }
+        if clock == AUDIO {
+            self.tap(index);
         }
         let step = match clock {
             AUDIO => self.program.steps.get(index),
