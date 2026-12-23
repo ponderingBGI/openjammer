@@ -270,7 +270,7 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
             .find(|home| home.join("kinds").is_dir())
     });
     // The installed kinds are copied to where `oj` can write (see
-    // [`mirror_kinds`]); their prebuilt modules are read where they are
+    // [`mirror_shipped`]); their prebuilt modules are read where they are
     // installed. Without an installed folder, or with an `OJ_HOME` the person
     // named, `oj` looks beside the kinds it runs.
     let prebuilt = places.env_prebuilt.as_ref().map(absolute).or_else(|| {
@@ -287,28 +287,34 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
     })
 }
 
-/// Copy the shipped kinds from the app's resources into a folder this person
-/// can write, and return the `OJ_HOME` to hand `oj` (the folder holding
-/// `kinds/`). `oj` keeps the modules it builds in `kinds/.cache`, beside the
+/// Copy the shipped kinds, and the add-ons that say which is part of which,
+/// from the app's resources into a folder this person can write, and return
+/// the `OJ_HOME` to hand `oj` (the folder holding `kinds/` and `addons/`). `oj` keeps the modules it builds in `kinds/.cache`, beside the
 /// kinds, and an installed app's resources are read-only (`/usr/lib/...`,
 /// `Program Files`, a signed `.app`). Each start brings the copy up to date:
 /// kinds are written again, kinds no longer shipped are removed, and the
 /// built modules in `.cache` are kept (`oj` rebuilds one whose source changed).
-pub fn mirror_kinds(home: &Path, into: &Path) -> Result<PathBuf, String> {
-    let from = home.join("kinds");
-    let to = into.join("kinds");
-    let failed = |what: &Path, e: std::io::Error| {
-        format!("cannot copy the kinds to {}: {e}", what.display())
-    };
-    std::fs::create_dir_all(&to).map_err(|e| failed(&to, e))?;
-    let shipped: Vec<std::ffi::OsString> = std::fs::read_dir(&from)
-        .map_err(|e| failed(&from, e))?
+pub fn mirror_shipped(home: &Path, into: &Path) -> Result<PathBuf, String> {
+    for what in ["kinds", "addons"] {
+        mirror(&home.join(what), &into.join(what))?;
+    }
+    Ok(into.to_path_buf())
+}
+
+/// Make the folder `to` hold the folders of `from`, and no others but its
+/// `.cache`.
+fn mirror(from: &Path, to: &Path) -> Result<(), String> {
+    let failed =
+        |what: &Path, e: std::io::Error| format!("cannot copy the core to {}: {e}", what.display());
+    std::fs::create_dir_all(to).map_err(|e| failed(to, e))?;
+    let shipped: Vec<std::ffi::OsString> = std::fs::read_dir(from)
+        .map_err(|e| failed(from, e))?
         .filter_map(Result::ok)
         .filter(|entry| entry.path().is_dir() && entry.file_name() != ".cache")
         .map(|entry| entry.file_name())
         .collect();
-    for entry in std::fs::read_dir(&to)
-        .map_err(|e| failed(&to, e))?
+    for entry in std::fs::read_dir(to)
+        .map_err(|e| failed(to, e))?
         .filter_map(Result::ok)
     {
         let name = entry.file_name();
@@ -325,7 +331,7 @@ pub fn mirror_kinds(home: &Path, into: &Path) -> Result<PathBuf, String> {
     for name in &shipped {
         copy_tree(&from.join(name), &to.join(name)).map_err(|e| failed(&to.join(name), e))?;
     }
-    Ok(into.to_path_buf())
+    Ok(())
 }
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -670,22 +676,24 @@ mod tests {
         touch(&home.join("kinds/audio.sine/kind.rs"));
         touch(&home.join("kinds/ctl.lfo/kind.oj"));
         touch(&home.join("kinds/ctl.lfo/stray.wasm"));
+        touch(&home.join("addons/effects/addon.oj"));
         let into = dir.join("data/core");
-        assert_eq!(mirror_kinds(&home, &into).unwrap(), into);
+        assert_eq!(mirror_shipped(&home, &into).unwrap(), into);
         assert!(into.join("kinds/audio.sine/kind.rs").is_file());
+        assert!(into.join("addons/effects/addon.oj").is_file());
         assert!(!into.join("kinds/ctl.lfo/stray.wasm").exists());
         // oj's builds survive the next start; a kind no longer shipped does not.
         touch(&into.join("kinds/.cache/audio.sine.0123.wasm"));
         std::fs::remove_dir_all(home.join("kinds/ctl.lfo")).unwrap();
         std::fs::write(home.join("kinds/audio.sine/kind.rs"), "changed").unwrap();
-        mirror_kinds(&home, &into).unwrap();
+        mirror_shipped(&home, &into).unwrap();
         assert!(into.join("kinds/.cache/audio.sine.0123.wasm").is_file());
         assert!(!into.join("kinds/ctl.lfo").exists());
         assert_eq!(
             std::fs::read_to_string(into.join("kinds/audio.sine/kind.rs")).unwrap(),
             "changed"
         );
-        assert!(mirror_kinds(&dir.join("nowhere"), &into).is_err());
+        assert!(mirror_shipped(&dir.join("nowhere"), &into).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

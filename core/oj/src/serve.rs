@@ -194,6 +194,39 @@ fn live_writer(back: Sender<Said>) -> Option<Sender<LiveWrite>> {
     Some(tx)
 }
 
+/// The person's add-ons as last read or written here, or why their file
+/// cannot be read. Whoever reads or writes that file holds this meanwhile
+/// and says what it found before letting go, so that the engine hears of
+/// every change once, and in order.
+type KnownAddons = Arc<Mutex<Result<crate::addons::State, String>>>;
+
+/// An `addon ...` to do: its client, its number, and what it asks.
+type AddonAsk = (u64, u64, Vec<String>);
+
+/// Start the thread that changes the person's add-ons, off the engine's
+/// thread as the live nodes are, one at a time in the order asked. Each is
+/// answered with [`Said::AddonDone`].
+fn addon_writer(known: KnownAddons, back: Sender<Said>) -> Option<Sender<AddonAsk>> {
+    let (tx, rx) = std::sync::mpsc::channel::<AddonAsk>();
+    std::thread::Builder::new()
+        .name("oj addons".into())
+        .spawn(move || {
+            for (client, id, ask) in rx {
+                let ask: Vec<&str> = ask.iter().map(String::as_str).collect();
+                let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
+                let done = crate::addons::change(&ask);
+                if let Ok(now) = &done {
+                    *known = Ok(now.clone());
+                }
+                if back.send(Said::AddonDone(client, id, done)).is_err() {
+                    break;
+                }
+            }
+        })
+        .ok()?;
+    Some(tx)
+}
+
 /// Where this computer writes down which `audio.out` nodes play on a sound
 /// device of their own (`audio route`): `OJ_ROUTES`, or
 /// `~/.config/openjammer/routes`. One line each: the node, a tab, the
@@ -565,8 +598,11 @@ enum Said {
         BTreeSet<String>,
         Option<BTreeMap<String, kinds::WrittenVersion>>,
     ),
-    /// The person's add-ons were changed by something else.
-    Addons,
+    /// The person's add-ons were changed by something else: as they are now.
+    Addons(Result<crate::addons::State, String>),
+    /// An `addon ...` was done, or could not be: for which client, which
+    /// ask, and the add-ons then or why not.
+    AddonDone(u64, u64, Result<crate::addons::State, String>),
     /// A change of the live nodes was written down, or could not be: its
     /// number, the node, whether it is live, and why not.
     LiveKept(u64, String, bool, Result<(), String>),
@@ -761,6 +797,8 @@ enum Wait {
     /// `live <node> on|off`, answered once it is written down, or could
     /// not be.
     Live(u64),
+    /// `addon ...`, answered once it is written down, or could not be.
+    Addon(u64),
 }
 
 /// A `fetch` the fetching thread answers: for whom, which, and the bytes.
@@ -1041,6 +1079,12 @@ struct Service {
     /// [`live_writer`]), once one was asked for; and how many were.
     live_writes: Option<Sender<LiveWrite>>,
     live_asked: u64,
+    /// The person's add-ons as the threads that read and write their file
+    /// know them, where an `addon ...` goes to be done (see
+    /// [`addon_writer`]), once one was asked for, and how many were.
+    known_addons: KnownAddons,
+    addon_asks: Option<Sender<AddonAsk>>,
+    addon_asked: u64,
     /// The `audio.out` nodes heard on a sound device of their own, and
     /// those devices (see [`crate::side`]).
     sides: crate::side::Sides,
@@ -1435,11 +1479,14 @@ pub fn serve(
         doors.push((door, word, true));
     }
     let back = tx.clone();
+    let addons = crate::addons::state();
+    let known_addons = Arc::new(Mutex::new(addons.clone()));
     look_at_files(
         path.clone(),
         options.kinds.clone(),
         [text.clone(), song_text.clone()],
         [saves.clone(), song_saves.clone()],
+        known_addons.clone(),
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
         tx.clone(),
     );
@@ -1459,7 +1506,7 @@ pub fn serve(
         allowed_at,
         written,
         written_at: allowed_at,
-        addons: crate::addons::state(),
+        addons,
         kinds_answer: KindsAnswer::default(),
         path: path.clone(),
         text,
@@ -1513,6 +1560,9 @@ pub fn serve(
         held_said: Default::default(),
         live_writes: None,
         live_asked: 0,
+        known_addons,
+        addon_asks: None,
+        addon_asked: 0,
         sides: crate::side::Sides::new(sample_rate),
         listed_outputs: Vec::new(),
         routes_writes: None,
@@ -1969,6 +2019,7 @@ fn look_at_files(
     extra: Vec<PathBuf>,
     [known, song_known]: [Arc<Mutex<String>>; 2],
     [saves, song_saves]: [Arc<AtomicU64>; 2],
+    known_addons: KnownAddons,
     mut kinds_were: Vec<(PathBuf, u64, Option<SystemTime>)>,
     tx: Sender<Said>,
 ) {
@@ -1981,14 +2032,16 @@ fn look_at_files(
     // taken once they are written.
     let grants = kinds::grants_file();
     let mut grants_were = std::fs::read(&grants).ok();
-    let mut addons_were = crate::addons::state();
     std::thread::spawn(move || loop {
         std::thread::sleep(LOOK);
-        let addons_are = crate::addons::state();
-        if addons_are != addons_were {
-            addons_were = addons_are;
-            if tx.send(Said::Addons).is_err() {
-                return;
+        {
+            let mut known = known_addons.lock().unwrap_or_else(|e| e.into_inner());
+            let now = crate::addons::state();
+            if now != *known {
+                *known = now.clone();
+                if tx.send(Said::Addons(now)).is_err() {
+                    return;
+                }
             }
         }
         let roots = kinds::roots(Some(&path), &extra);
@@ -4355,7 +4408,7 @@ impl Service {
                     format!("why what the press came to is not said here: {why}"),
                     "refused".to_string(),
                 ],
-                Wait::Live(_) => vec![
+                Wait::Live(_) | Wait::Addon(_) => vec![
                     format!("why whether it was written down is not said here: {why}"),
                     "refused".to_string(),
                 ],
@@ -4612,7 +4665,17 @@ impl Service {
             Said::Scanned(scanned) => self.scanned(scanned),
             Said::LiveKept(id, node, on, kept) => self.live_kept(id, &node, on, kept),
             Said::Problem(line) => self.tell_all(&line),
-            Said::Addons => self.take_addons(crate::addons::state()),
+            Said::Addons(now) => self.take_addons(now),
+            Said::AddonDone(client, id, done) => {
+                let lines = match done {
+                    Ok(now) => {
+                        self.take_addons(Ok(now));
+                        vec!["ok".to_string()]
+                    }
+                    Err(why) => refusal(vec![why]),
+                };
+                self.answer_wait(client, |w| *w == Wait::Addon(id), lines);
+            }
             Said::Fetched(client, id, answer) => {
                 let lines = match answer {
                     Ok(mut lines) => {
@@ -4675,6 +4738,32 @@ impl Service {
                 }
             }
         }
+    }
+
+    /// Do an `addon ...` off the engine's thread (see [`addon_writer`]): its
+    /// client is answered once it is written down, or could not be.
+    fn change_addons(&mut self, client: u64, ask: &[&str]) -> Result<(), String> {
+        self.addon_asked += 1;
+        let id = self.addon_asked;
+        if self.addon_asks.is_none() {
+            self.addon_asks = addon_writer(self.known_addons.clone(), self.back.clone());
+        }
+        let ask = ask.iter().map(ToString::to_string).collect();
+        let sent = (self.addon_asks.as_ref()).is_some_and(|tx| tx.send((client, id, ask)).is_ok());
+        if !sent {
+            self.addon_asks = None;
+            return Err("the thread that writes it down could not start".into());
+        }
+        if let Some(found) = self.clients.get_mut(&client) {
+            found.waiting.push_back(Waiting {
+                what: Wait::Addon(id),
+                wanted: None,
+                since: Instant::now(),
+                answer: None,
+                held: Vec::new(),
+            });
+        }
+        Ok(())
     }
 
     /// Take the person's add-ons as they are now; every client hears of a
@@ -5807,11 +5896,8 @@ impl Service {
             ["addons"] => (self.addons.as_ref().map_err(Clone::clone))
                 .and_then(crate::addons::State::lines)
                 .map_err(|e| vec![e]),
-            ["addon", ask @ ..] => match crate::addons::change(ask) {
-                Ok(now) => {
-                    self.take_addons(Ok(now));
-                    Ok(Vec::new())
-                }
+            ["addon", ask @ ..] => match self.change_addons(client, ask) {
+                Ok(()) => return,
                 Err(e) => Err(vec![e]),
             },
             ["check"] => self.check(),

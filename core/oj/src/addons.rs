@@ -181,7 +181,12 @@ fn read_all(root: &Path, library: &Library) -> Result<Vec<Addon>, String> {
     let cannot = |at: &Path, e: std::io::Error| format!("{}: {e}", at.display());
     let mut all = Vec::new();
     for entry in std::fs::read_dir(root).map_err(|e| cannot(root, e))? {
-        let file = entry.map_err(|e| cannot(root, e))?.path().join("addon.oj");
+        let folder = entry.map_err(|e| cannot(root, e))?.path();
+        // A file beside them (a `.DS_Store`) is none.
+        if !folder.is_dir() {
+            continue;
+        }
+        let file = folder.join("addon.oj");
         let text = std::fs::read_to_string(&file).map_err(|e| cannot(&file, e))?;
         let mut addon = parse(&text).map_err(|errors| {
             let said: Vec<String> = errors.iter().map(ToString::to_string).collect();
@@ -374,7 +379,7 @@ pub fn change(ask: &[&str]) -> Result<State, String> {
         let about = |line: &&str| {
             let line = line.split('#').next().unwrap_or("");
             match line.split_whitespace().collect::<Vec<_>>().as_slice() {
-                ["add" | "remove", id] => *id == what,
+                ["add" | "remove", id] => word != "always" && *id == what,
                 ["always"] => word == "always",
                 _ => false,
             }
@@ -424,6 +429,20 @@ mod tests {
         );
         assert_eq!(said("addon a\n").len(), 2);
         assert!(said("addon -a\ntitle A\nsays B\n")[0].starts_with("line 1: expected once: addon"));
+    }
+
+    #[test]
+    fn a_file_beside_the_addons_is_passed_over_and_an_empty_folder_is_not() {
+        let root = std::env::temp_dir().join(format!("oj-addons-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::write(root.join(".DS_Store"), "").unwrap();
+        std::fs::write(root.join("a/addon.oj"), "addon a\ntitle A\nsays B\n").unwrap();
+        let read = || read_all(&root, &Library::discover(&[]));
+        assert_eq!(read().unwrap().len(), 1);
+        std::fs::create_dir(root.join("b")).unwrap();
+        assert!(read().unwrap_err().contains("addon.oj"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// The one place that knows every kind has an add-on.

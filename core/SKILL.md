@@ -170,12 +170,12 @@ A **plugin** (CLAP) is a kind too, named `clap.<plugin id>`. `oj plugins scan` f
 
 ## Add-ons
 
-The app shows only the kinds and file types of the add-ons that are on. A patch plays the same either way, so never add one to make a patch work. Add one when the person wants it at hand in the app (`oj addon add soundfonts`), and say that you did.
+An add-on groups the kinds and file types a person adds to their app or takes out of it. A patch plays the same either way, so never add one to make a patch work. Add one when the person wants it at hand in the app (`oj addon add soundfonts`), and say that you did.
 
 ```bash
 oj addons                               # which there are, and which are on
 oj tell song.oj addons                  # the same as JSON lines: "kinds", "opens", "on"
-oj tell song.oj addon add soundfonts    # or remove; ok, and the app shows it at once
+oj tell song.oj addon add soundfonts    # or remove; ok, and every open app is told
 ```
 
 A served patch's `scan` looks only for plugins whose add-on (`clap`, `vst3`, `au`) is on. When you add a shipped kind, put a `kind <id>` line in one `core/addons/<id>/addon.oj`.

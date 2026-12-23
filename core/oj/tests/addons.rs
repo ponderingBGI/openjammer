@@ -131,11 +131,13 @@ fn every_client_hears_an_addon_added_wherever_it_was_added() {
     // Its patch uses an add-on that is off, and runs.
     assert_eq!(a.ask("check"), ["ok"]);
 
-    assert_eq!(a.ask("addon add soundfonts"), ["addons changed", "ok"]);
+    assert_eq!(a.ask("addon add soundfonts"), ["ok"]);
+    assert_eq!(a.next().as_deref(), Some("addons changed"));
     assert_eq!(b.next().as_deref(), Some("addons changed"));
     assert_eq!(a.ask("addon add soundfonts"), ["ok"]);
     assert_eq!(a.ask("addon remove clap"), ["ok"]);
-    assert_eq!(a.ask("addon always on"), ["addons changed", "ok"]);
+    assert_eq!(a.ask("addon always on"), ["ok"]);
+    assert_eq!(a.next().as_deref(), Some("addons changed"));
     assert_eq!(b.next().as_deref(), Some("addons changed"));
     let on = soundfonts.replace("\"on\":false", "\"on\":true");
     let list = a.ask("addons");
@@ -176,6 +178,33 @@ fn every_client_hears_an_addon_added_wherever_it_was_added() {
     let (ok, said) = place.oj(&["addon", "add", "clap"]);
     assert!(!ok && said.contains("line 1"), "{said}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "add\n");
+}
+
+#[test]
+fn a_change_made_right_after_another_is_heard_too() {
+    let mut place = Place::new("at-once");
+    place.serve("open");
+    let mut a = place.join();
+    a.ask("addons");
+    assert_eq!(a.ask("addon add clap"), ["ok"]);
+    std::fs::write(place.file(), "").unwrap();
+    assert_eq!(a.next().as_deref(), Some("addons changed"));
+    assert_eq!(a.next().as_deref(), Some("addons changed"));
+    let list = a.ask("addons");
+    let clap = list.iter().find(|l| l.contains("\"id\":\"clap\""));
+    assert!(clap.unwrap().contains("\"on\":false"), "{list:#?}");
+}
+
+#[test]
+fn always_leaves_an_addon_of_the_same_name_as_its_word() {
+    let place = Place::new("always");
+    std::fs::create_dir_all(place.file().parent().unwrap()).unwrap();
+    std::fs::write(place.file(), "add on\nremove off\n").unwrap();
+    let kept = || std::fs::read_to_string(place.file()).unwrap();
+    assert!(place.oj(&["addon", "always", "on"]).0);
+    assert_eq!(kept(), "add on\nremove off\nalways\n");
+    assert!(place.oj(&["addon", "always", "off"]).0);
+    assert_eq!(kept(), "add on\nremove off\n");
 }
 
 #[test]
