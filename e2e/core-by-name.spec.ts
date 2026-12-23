@@ -106,16 +106,16 @@ test('a track is muted and the meter set by name, and a card is named and brough
     await expect.poll(() => clock(page, 'per_bar')).toBe('3');
 
     // With none chosen, E is for the card the pointer is on.
-    const synth = page.locator('[data-canvas-node-root="synth"]');
+    const speaker = page.locator('[data-canvas-node-root="out"]');
     await page.keyboard.press('Escape');
-    const small = (await synth.boundingBox())!;
+    const small = (await speaker.boundingBox())!;
     await page.mouse.move(small.x + small.width / 2, small.y + 12);
     await page.keyboard.press('e');
-    await expect.poll(async () => (await synth.boundingBox())!.width).toBeGreaterThan(small.width * 1.3);
+    await expect.poll(async () => (await speaker.boundingBox())!.width).toBeGreaterThan(small.width * 1.3);
     await byName(page, 'rename');
     await page.keyboard.type('Left wall');
     await page.keyboard.press('Enter');
-    await expect(synth).toContainText('Left wall');
+    await expect(speaker).toContainText('Left wall');
 });
 
 test('what was just kept is what the next words are about, not the card that is chosen', async ({ page }) => {

@@ -64,12 +64,12 @@ describe('the starter rigs', () => {
         expect(made.report.dropped).toEqual([]);
         expect(made.report.lost.some((l) => l.where === 'the song')).toBe(false);
         const patch = docFromLines(made.patch);
-        expect(patch.nodes.get('drums')?.kind).toBe('instrument.drums');
+        expect(patch.nodes.get('drum-machine')?.kind).toBe('instrument.drum-machine');
         // Its track plays the song's own kit, on a transport at the song's tempo, through its strip.
-        expect(made.report.song).toMatchObject({ name: 'Beat rig', tracks: [{ id: 'kit', name: 'Kit', plays: 'drums2' }], clips: 1, notes: 12, locations: 1, tempo: '96 BPM in 4/4', transportMade: true });
+        expect(made.report.song).toMatchObject({ name: 'Beat rig', tracks: [{ id: 'kit', name: 'Kit', plays: 'drum-machine2' }], clips: 1, notes: 12, locations: 1, tempo: '96 BPM in 4/4', transportMade: true });
         expect(patch.nodes.get('kit')?.kind).toBe('timeline.track');
         expect(patch.nodes.get('transport')?.sets.get('bpm')).toBe('96');
-        expect(patch.wires.get('drums2.notes')).toBe('kit.notes');
+        expect(patch.wires.get('drum-machine2.notes')).toBe('kit.notes');
         expect(patch.wires.get('kit-out.volume')).toBe('kit.gain');
         const song = docFromLines(made.song);
         expect([...song.nodes.values()].filter((n) => n.kind === 'note')).toHaveLength(12);

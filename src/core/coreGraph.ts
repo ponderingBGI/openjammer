@@ -587,10 +587,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /**
      * Add a node of a kind and choose it, the visible answer to "which one is
      * new": on the sound cable that is chosen, else joined to what is there
-     * where that is plain ({@link playsAtOnce}). `set`: what it starts with.
+     * where that is plain ({@link playsAtOnce}).
      */
-    const addAndChoose = async (kind: string, ctx?: ActionCtx, set: Choice['sets'] = recordedOf(kind)?.sets ?? {}) => {
-        const sets = new Map(Object.entries(set));
+    const addAndChoose = async (kind: string, ctx?: ActionCtx) => {
+        const own = recordedOf(kind)?.sets;
+        const sets = own && new Map(Object.entries(own));
         const holder = viewed();
         inputFor(kind, session);
         const wire = chosenWire(kind);

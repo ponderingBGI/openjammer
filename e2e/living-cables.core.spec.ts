@@ -93,7 +93,7 @@ test('with reduced motion a cable keeps its shape while sound is in it, and stil
 test('two cards brought together are joined when let go, as one step of undo', async ({ page }) => {
     await open(page);
     const before = await wires(page);
-    for (const input of ['synth.notes', 'synth.bend', 'synth.sustain']) await ask(page, `unwire ${input}`);
+    for (const input of ['synth.notes', 'synth.bend', 'synth.pedal']) await ask(page, `unwire ${input}`);
     await expect.poll(() => wires(page)).toEqual(['synth.audio -> out.audio']);
 
     const place = () => card(page, 'keys').evaluate((node) => (node as HTMLElement).style.transform);

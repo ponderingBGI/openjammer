@@ -5,5 +5,5 @@ node synth instrument.synth
 node out   audio.out
 wire keys.notes   -> synth.notes
 wire keys.bend    -> synth.bend
-wire keys.sustain -> synth.sustain
+wire keys.sustain -> synth.pedal
 wire synth.audio  -> out.audio

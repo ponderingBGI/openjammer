@@ -148,7 +148,7 @@ test('an instrument taken off the canvas leaves the song with its track, and the
     };
     await keyboardOn(page);
     await keep(0);
-    const bass = page.locator('[data-canvas-node-root]').filter({ hasText: 'Bass' });
+    const bass = page.locator('[data-canvas-node-root="bass"]');
     await add('bass');
     await expect(bass).toBeVisible();
     await keep(1);
@@ -186,7 +186,7 @@ test('a phrase undone with its instrument and brought back is played by it again
     await page.keyboard.type('bass');
     await expect(page.getByRole('option').first()).toContainText(/bass/i);
     await page.keyboard.press('Enter');
-    const bass = page.locator('[data-canvas-node-root]').filter({ hasText: 'Bass' });
+    const bass = page.locator('[data-canvas-node-root="bass"]');
     await expect(bass).toBeVisible();
     await keyboardOn(page);
     await page.keyboard.press('KeyZ', { delay: 150 });
