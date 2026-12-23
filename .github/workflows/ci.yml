@@ -5,12 +5,10 @@ name: CI
 #
 # An affected-selection `changes` job reads `oj plan --json` and runs only the
 # legs a PR actually touches. The core is outside that selection: its job runs on
-# every event, needs neither Bun nor `scripts/oj`, and the gate requires it by
-# name. Non-PR events (push to main/canari, manual dispatch) run EVERYTHING. The
-# aggregate `gate` job is the single required check: it starts immediately,
-# watches the run live, and passes only when every selected job is green — so
-# skipping an unaffected leg never weakens the gate or leaves the required check
-# unclickable.
+# every event and needs neither Bun nor `scripts/oj`. Non-PR events (push to
+# main/canari, manual dispatch) run EVERYTHING. The `gate` job is the single
+# required check: it passes only when every selected job is green
+# (`scripts/ci/gate.sh`), so skipping an unaffected leg never weakens it.
 #
 # The repeated checkout/apt/toolchain/cache/bun blocks are collapsed into the
 # `setup-rust` + `setup-web` composite actions (.github/actions/*).
@@ -23,10 +21,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # Key on the PR head SHA so a push landing during an in-progress run can never
-  # drop the new commit's run (which would leave the required "Merge gate" check
-  # unreported and block the PR). Falls back to github.ref for push events.
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.head.sha || github.ref }}
+  # One run per pull request: a push stops the run of the commit before it, whose
+  # result no one waits for any more. On a branch, one run per branch.
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -134,51 +131,13 @@ jobs:
           else
             echo "native=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Write merge-gate selection
-        shell: bash
-        env:
-          SHELL_LEG: ${{ steps.plan.outputs.shell }}
-          WEB: ${{ steps.plan.outputs.web }}
-          APP: ${{ steps.app.outputs.app }}
-          NATIVE: ${{ steps.app.outputs.native }}
-        run: |
-          mkdir -p ci-gate-selection
-          {
-            echo "Affected selection"
-            if [ "$SHELL_LEG" = "true" ]; then
-              echo "Desktop shell"
-            fi
-            if [ "$WEB" = "true" ]; then
-              echo "Web (control plane)"
-            fi
-            if [ "$APP" = "true" ]; then
-              echo "App on the core"
-            fi
-            if [ "$NATIVE" = "true" ]; then
-              echo "Windows native build + audio gate"
-              echo "Engine on arm64 + audio gate (Linux)"
-              echo "macOS engine + audio gate"
-            fi
-            if [ "$SHELL_LEG" = "true" ] || [ "$WEB" = "true" ]; then
-              echo "Doctor wiring gates"
-            fi
-          } > ci-gate-selection/expected-jobs.txt
-          echo "Merge gate expects:"
-          sed 's/^/  - /' ci-gate-selection/expected-jobs.txt
-      - name: Upload merge-gate selection
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: ci-gate-selection
-          path: ci-gate-selection/expected-jobs.txt
-          if-no-files-found: error
-          retention-days: 1
 
   core:
     name: Core (new foundation)
     # Runs on every event, with no selection step: a full run costs minutes on
     # one Linux runner, and a check that always runs cannot be skipped by a
     # selection that went wrong. It uses neither Bun nor scripts/oj. The Merge
-    # gate requires it by name (GATE_WATCH_REQUIRED_JOBS).
+    # gate never lets it be skipped.
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -496,26 +455,22 @@ jobs:
 
   gate:
     name: Merge gate
-    # The SINGLE required check. It starts immediately, then watches the selected
-    # CI legs through the GitHub API so the required check is clickable while the
-    # expensive jobs are still running.
+    # The SINGLE required check. It waits in `needs`, which holds no machine: a
+    # job that watched the others kept one busy for as long as they ran, and
+    # GitHub gives this repository only so many. `always()`, because a skipped
+    # required check would count as passed.
+    needs: [changes, core, app-core, shell, web, windows-native, arm64-native, macos-native, doctor]
+    if: always()
     runs-on: ubuntu-latest
     permissions:
-      actions: read
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Self-test merge-gate predicate
-        run: bash scripts/ci/gate-selftest.sh
-      - name: Watch selected CI jobs
-        shell: bash
+      - name: The gate refuses what it must
+        run: scripts/ci/gate.sh --self-test
+      - name: Every job this change needs has passed
         env:
-          GH_TOKEN: ${{ github.token }}
-          # Jobs that run on every event; the gate requires each one by name.
-          GATE_WATCH_REQUIRED_JOBS: |
-            Core (new foundation)
-          # The conditional jobs, as chosen by "Affected selection".
-          GATE_WATCH_SELECTION_ARTIFACT: ci-gate-selection
-        run: bash scripts/ci/gate-watch.sh
+          NEEDS: ${{ toJSON(needs) }}
+        run: scripts/ci/gate.sh
