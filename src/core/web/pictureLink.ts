@@ -18,7 +18,10 @@ export type ToPictures = ArrayBuffer | { patch: string; own: string; rate: numbe
 export type FromPictures = ArrayBuffer | { lost: true } | { told: string[] };
 
 /** What the pictures' engine needs not hear: it changes neither the patch, nor a kind. */
-const ELSE = /^(layout|song|record|takes|transport|news|time|told|note|watch|pixels|missing|kinds|parts|leave|patch$|own$|log$|check$)/;
+const ELSE = /^(layout|song|record|takes|made|transport|news|time|told|note|watch|pixels|missing|kinds|parts|leave|patch$|own$|log$|check$)/;
+
+/** Bytes a block's sound waits for at most, when a blob is given while the page sounds: a tenth of what a block lasts. */
+const PIECE = 64 * 1024;
 
 /** The parts of a `MessagePort` used here. */
 interface Port {
@@ -39,6 +42,9 @@ export class PictureLink implements Engine {
     private look = 2;
     /** Bytes only pictures are made of, for a worker that is on its way. */
     private kept: { hash: string; bytes: Uint8Array }[] = [];
+    /** Blobs the engine is being given, the first one a piece after each block. */
+    private coming: { hash: string; bytes: Uint8Array; at: number }[] = [];
+    private sounding = false;
 
     constructor(engine: GuardedEngine, rate: number, start: () => void, told: (lines: string[]) => void) {
         this.engine = engine;
@@ -56,12 +62,39 @@ export class PictureLink implements Engine {
         return answer;
     }
 
-    /** Bytes only pictures are made of go on to the worker, not into this engine: checking them takes long. */
+    /** Whether blocks of sound run: a blob then comes in pieces between them, and else at once. */
+    sounds(running: boolean): void {
+        this.sounding = running;
+        while (!running && this.coming.length) this.feed();
+    }
+
+    /**
+     * Bytes only pictures are made of go on to the worker, not into this
+     * engine. The engine checks each byte, which takes longer than many
+     * blocks last, so while the page sounds it is given them in pieces: `ok`
+     * then says that they are on their way.
+     */
     give(hash: string, bytes: Uint8Array): string {
-        if (this.engine.say(`leave ${hash}`) !== 'ok') return this.engine.give(hash, bytes);
+        if (this.engine.say(`leave ${hash}`) !== 'ok') {
+            if (!this.sounding || bytes.length <= PIECE) return this.engine.give(hash, bytes);
+            if (this.coming.some((blob) => blob.hash === hash)) return 'ok';
+            // The engine is told of it now, so it never says that it is missing.
+            const said = this.engine.givePiece(hash, bytes.length, 0, bytes.subarray(0, PIECE));
+            if (said === 'ok') this.coming.push({ hash, bytes, at: PIECE });
+            return said;
+        }
         if (this.port) this.port.postMessage({ hash, bytes }, [bytes.buffer as ArrayBuffer]);
         else this.kept.push({ hash, bytes });
         return 'ok';
+    }
+
+    /** One more piece of the blob that is coming. */
+    private feed(): void {
+        const blob = this.coming[0]!;
+        const said = this.engine.givePiece(blob.hash, blob.bytes.length, blob.at, blob.bytes.subarray(blob.at, blob.at + PIECE));
+        blob.at += PIECE;
+        if (said !== 'ok') this.told([`problem ${said.replace(/^why |\nrefused$/g, '')}`]);
+        if (said !== 'ok' || blob.at >= blob.bytes.length) this.coming.shift();
     }
 
     giveSound(hash: string, sound: DecodedSound): string {
@@ -89,6 +122,7 @@ export class PictureLink implements Engine {
 
     /** After each block of sound. */
     ran(): void {
+        if (this.coming.length) this.feed();
         if (this.look && !--this.look && !this.asked && this.engine.say('parts') === 'ok') {
             this.asked = true;
             this.start();

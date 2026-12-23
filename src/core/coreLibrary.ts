@@ -21,7 +21,7 @@
 import { useLibraryStore, type LibraryItem } from '../store/libraryStore';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
-import { BLOB_MAX, blobName, sha256Hex, type StoredBlob } from './coreLive';
+import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type StoredBlob } from './coreLive';
 import { asWav, shapeOf, SOUND_FILE, type Shape } from './coreSamples';
 import { scopeOf, splitStoreId } from './coreGroups';
 import { isBlobConstant } from './nodeKeys';
@@ -90,6 +90,14 @@ export function syncCoreLibrary(list: readonly StoredBlob[], now = Date.now()): 
         }
     }
     if (changed) useLibraryStore.setState({ items });
+}
+
+/** A take a recorder made has its name from the first: nothing in the patch names it yet. Returns what stops listening. */
+export function attachTakeNames(session: CoreSession): () => void {
+    return session.on('recorded', (_node, constant) => {
+        const take = parseBlobRef(constant);
+        if (take) syncCoreLibrary([{ hash: take.hash, size: 0, where: 'here', name: take.name, readers: [] }]);
+    });
 }
 
 /**

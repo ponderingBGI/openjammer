@@ -92,7 +92,7 @@ export interface HubOptions {
      * requests wait behind the answer.
      */
     aside?: (line: string, context: BlobContext) => Promise<BlobAnswer>;
-    /** The patch now names blobs the engine lacks (after an edit that names one, or a step back). */
+    /** The patch now names blobs the engine lacks (after an edit that names one, or a step back), or something reads a take of a recorder. */
     lacking?: (hashes: string[]) => void;
     /** The song plays sounds the engine has not been given decoded: they are decoded off the audio thread. */
     sounds?: (hashes: string[]) => void;
@@ -116,8 +116,8 @@ const ASIDE = /^(blobs|keep|blob|fetch|song\s+sound)(\s|$)/;
 /** The page opens its sound input itself (`webInputs.ts`): which one, as `quoteDevice` wrote it. */
 export const INPUT = /^audio\s+input\s+(.+)$/;
 
-/** The hashes of the `missing blob:` (or `missing sound:`) lines of an answer. */
-function missingIn(answer: string, what: 'blob' | 'sound'): string[] {
+/** The hashes of the `missing blob:` (or `missing sound:`, `missing take:`) lines of an answer. */
+function missingIn(answer: string, what: 'blob' | 'sound' | 'take'): string[] {
     const hashes: string[] = [];
     const head = new RegExp(`^missing ${what}:([0-9a-f]{64})`);
     for (const line of answer.split('\n')) {
@@ -795,6 +795,15 @@ export class WebHub {
         // A sound the song came to play (a song loaded, a clip moved onto it) is said once.
         const sounds = missingIn(lines.join('\n'), 'sound');
         if (sounds.length) this.options.sounds?.(sounds);
+        // A take of a recorder that something reads now.
+        const takes = missingIn(lines.join('\n'), 'take');
+        if (takes.length) this.options.lacking?.(takes);
+    }
+
+    /** The project keeps the sound a node made (`webMade.ts`): the engine and every client are told, as a served engine tells them. */
+    made(node: string, hash: string, seconds: number): void {
+        this.engine.say(`made ${node} ${hash}`);
+        this.tellAll(`recorded ${node} blob:${hash}:${node.split('/').pop()}.wav ${seconds.toFixed(3)}`);
     }
 
     /** The page's sound started or stopped: every client reads `audio` again. */

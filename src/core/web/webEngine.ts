@@ -33,6 +33,7 @@ export interface OjWebExports {
     oj_tick(): number;
     oj_gives(): number;
     oj_take(): void;
+    oj_made(): number;
     oj_message_len(): number;
 }
 
@@ -107,6 +108,11 @@ export class WebEngine {
     /** Give the bytes a `blob:` constant names: `ok`, or `why ...` and `refused`. */
     give(hash: string, bytes: Uint8Array): string {
         return this.askWithBody(`blob ${hash}`, bytes);
+    }
+
+    /** The same a piece at a time, in order: `piece` of `size` bytes in all, from `offset` on. */
+    givePiece(hash: string, size: number, offset: number, piece: Uint8Array): string {
+        return this.askWithBody(`blob ${hash} ${size} ${offset}`, piece);
     }
 
     /**
@@ -268,6 +274,11 @@ export class WebEngine {
     take(given: Uint8Array): void {
         this.write(given);
         this.wasm.oj_take();
+    }
+
+    /** The next piece of sound a node handed over in the last block (`webMade.ts`), or null when there is none left. */
+    made(): Uint8Array<ArrayBuffer> | null {
+        return this.message(this.wasm.oj_made());
     }
 
     /** A photo file the patch reads that is not decoded yet, once. */
@@ -469,10 +480,12 @@ export function modulesFor(kinds: readonly WebKind[], half: 'sound' | 'pictures'
 export interface RunsBlocks {
     say(text: string): string;
     give(hash: string, bytes: Uint8Array): string;
+    givePiece(hash: string, size: number, offset: number, piece: Uint8Array): string;
     giveSound(hash: string, sound: DecodedSound): string;
     unplayable(hash: string, why: string): string;
     pixels(): Uint8Array;
     asks(): Uint8Array<ArrayBuffer> | null;
+    made(): Uint8Array<ArrayBuffer> | null;
     take(given: Uint8Array): void;
     block(frames: number, input?: readonly Float32Array[]): Heard;
 }
@@ -505,6 +518,11 @@ export class GuardedEngine implements Required<Engine> {
         return this.guard(() => this.engine.give(hash, bytes));
     }
 
+    /** A piece of those bytes. */
+    givePiece(hash: string, size: number, offset: number, piece: Uint8Array): string {
+        return this.guard(() => this.engine.givePiece(hash, size, offset, piece));
+    }
+
     /** A sound of the song, decoded off the audio thread (`sound <hash> <rate> <channels>`). */
     giveSound(hash: string, sound: DecodedSound): string {
         return this.guard(() => this.engine.giveSound(hash, sound));
@@ -528,9 +546,18 @@ export class GuardedEngine implements Required<Engine> {
 
     /** The ticks due for the engine that makes the pictures, or null. */
     asks(): Uint8Array<ArrayBuffer> | null {
+        return this.message(() => this.engine.asks());
+    }
+
+    /** The next piece of sound a node handed over, or null. */
+    made(): Uint8Array<ArrayBuffer> | null {
+        return this.message(() => this.engine.made());
+    }
+
+    private message(ask: () => Uint8Array<ArrayBuffer> | null): Uint8Array<ArrayBuffer> | null {
         if (this.why !== null) return null;
         try {
-            return this.engine.asks();
+            return ask();
         } catch (error) {
             this.stop(error);
             return null;

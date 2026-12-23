@@ -16,6 +16,11 @@ function trapping(): RunsBlocks & { trap: boolean; asked: number } {
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return 'ok';
         },
+        givePiece() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return 'ok';
+        },
         giveSound() {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
@@ -36,6 +41,11 @@ function trapping(): RunsBlocks & { trap: boolean; asked: number } {
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return new Uint8Array([5]);
         },
+        made() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return new Uint8Array([6]);
+        },
         take() {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
@@ -55,6 +65,8 @@ describe('GuardedEngine', () => {
         const guarded = new GuardedEngine(trapping(), (why) => stops.push(why));
         expect(guarded.say('patch')).toBe('is node out audio.out\nok');
         expect(guarded.give('ab', new Uint8Array(1))).toBe('ok');
+        expect(guarded.givePiece('ab', 2, 0, new Uint8Array(1))).toBe('ok');
+        expect([...guarded.asks()!, ...guarded.made()!]).toEqual([5, 6]);
         expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4) })).toBe('ok');
         expect(guarded.unplayable('ab', 'no sound')).toBe('ok');
         expect([...guarded.pixels()]).toEqual([1, 2, 3, 4]);
@@ -78,6 +90,8 @@ describe('GuardedEngine', () => {
         expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4) })).toMatch(/refused$/);
         expect(guarded.unplayable('ab', 'no sound')).toMatch(/refused$/);
         expect(guarded.pixels()).toHaveLength(0);
+        expect(guarded.asks()).toBeNull();
+        expect(guarded.made()).toBeNull();
         expect(guarded.block(128)).toBeNull();
         expect(engine.asked).toBe(asked);
         expect(stops).toHaveLength(1);
@@ -186,6 +200,7 @@ function handEngine(todos: number[][]) {
         oj_tick: () => 0,
         oj_gives: () => 0,
         oj_take: () => {},
+        oj_made: () => 0,
         oj_message_len: () => 0,
     };
     return { exports, memory, failed, state };

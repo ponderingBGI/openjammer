@@ -20,6 +20,7 @@
  *   { type: 'restore', ask, patch, layout, song, own }    go back to a version, as an edit
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
+ *   { type: 'kept', node, hash, seconds }    the project keeps the sound `node` made
  *   { type: 'decoded', hash, sound | why }    a sound the song plays, decoded off this thread
  *   { type: 'input', now, devices }    the page's sound input that is open, and those there are (`webInputs.ts`)
  *   { type: 'pictures', port | why }    the worker that makes the pictures is at the other end of `port`, or it stopped
@@ -29,6 +30,7 @@
  *                                from then on every block is silence, every request is refused
  *                                with why, and every question asked of it is answered with `why`
  *   { type: 'keep', stamped }    an edit's stamped lines, ops of the song, or changes of the project's own kinds, to append to the project's log
+ *   { type: 'made', piece }    a piece of sound a node made, to put together and keep (`webMade.ts`)
  *   { type: 'snapshot', ask, patch, layout, song, own }    the answer to `snapshot`; with
  *                                no `ask`, the project just before a destructive edit
  *   { type: 'restored', ask, why }    the answer to `restore`; `why` is null when it was done
@@ -83,6 +85,7 @@ type Message =
     | { type: 'pictures'; port?: MessagePort; why?: string }
     | { type: 'videos'; names: string[] }
     | { type: 'input'; now: InputNow | null; devices: InputDevice[] }
+    | { type: 'kept'; node: string; hash: string; seconds: number }
     | { type: 'answered'; ask: number; answer: BlobAnswer }
     | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string };
 
@@ -145,6 +148,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             const changed = this.running !== data.running;
             this.running = data.running;
             this.latencyMs = data.latencyMs;
+            this.pictures?.sounds(data.running);
             if (changed) this.hub?.soundChanged();
         } else if (data.type === 'snapshot') {
             // Taken first, then checked: a snapshot of an engine that stopped while saying it is no snapshot.
@@ -156,7 +160,8 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         } else if (data.type === 'give') {
             const said = this.pictures?.give(data.hash, data.bytes) ?? 'refused';
             if (said !== 'ok') this.port.postMessage({ type: 'problem', text: `blob ${data.hash}: ${said.replace(/\nrefused$/, '')}` });
-        } else if (data.type === 'decoded') {
+        } else if (data.type === 'kept') this.hub?.made(data.node, data.hash, data.seconds);
+        else if (data.type === 'decoded') {
             if (data.sound) this.engine?.giveSound(data.hash, data.sound);
             else this.engine?.unplayable(data.hash, data.why ?? 'it could not be decoded');
         } else if (data.type === 'pictures') {
@@ -192,6 +197,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                 () => this.port.postMessage({ type: 'pictures' }),
                 (lines) => this.hub?.said(lines),
             );
+            pictures.sounds(this.running);
             this.pictures = pictures;
             this.hub = new WebHub(
                 pictures,
@@ -276,6 +282,8 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             const from = Math.min(c, channels - 1);
             for (let f = 0; f < frames; f++) channel[f] = samples[f * channels + from]!;
         }
+        // What a node recorded leaves this thread as it is made.
+        for (let piece = engine.made(); piece; piece = engine.made()) this.port.postMessage({ type: 'made', piece }, [piece.buffer]);
         this.played += frames;
         this.pictures?.ran();
         this.hub?.tick(frames, scope.sampleRate);
