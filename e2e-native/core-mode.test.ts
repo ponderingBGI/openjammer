@@ -22,6 +22,9 @@ import { TauriWebDriver, waitForDriver } from './webdriver';
 const enabled = process.env.OJ_NATIVE_E2E_RUN === '1';
 const root = resolve(import.meta.dir, '..');
 const binary = process.env.OJ_NATIVE_APP ?? resolve(root, 'target', 'debug', process.platform === 'win32' ? 'openjammer.exe' : 'openjammer');
+/** What every start of the app gets: no sound card, and no session bus. A server's bus knows the
+ * desktop's portal but cannot start it, and the window then waits 25 seconds for the portal's theme. */
+const env = { ...process.env, OPENJAMMER_CORE_DEVICE: 'null', DBUS_SESSION_BUS_ADDRESS: 'disabled:' };
 
 type Status = { state: string; pid?: number; patch: string; door?: { url: string; word: string } };
 
@@ -105,8 +108,7 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
         driver = Bun.spawn(['tauri-driver'], {
             cwd: root,
             env: {
-                ...process.env,
-                OPENJAMMER_CORE_DEVICE: 'null',
+                ...env,
                 XDG_DATA_HOME: join(dir, 'data'),
                 XDG_CONFIG_HOME: join(dir, 'config'),
             },
@@ -164,8 +166,7 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
         driver = Bun.spawn(['tauri-driver'], {
             cwd: root,
             env: {
-                ...process.env,
-                OPENJAMMER_CORE_DEVICE: 'null',
+                ...env,
                 // A new person: their own home, so Documents is theirs.
                 HOME: home,
                 // The compiler that builds the shipped kinds stays this computer's own: rustup

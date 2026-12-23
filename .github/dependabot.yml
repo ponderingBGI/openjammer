@@ -2,6 +2,11 @@
 # SHA-pinned GitHub Actions (see the `# v<x>` comments in .github/workflows/*)
 # via PRs so the release path stays current without re-introducing floating
 # tags. Cargo + npm (Bun) registry deps are watched on the same weekly cadence.
+#
+# One pull request per area and week, and no rebasing by itself: Dependabot
+# otherwise rebases every open pull request after every merge to `canari`, and
+# each one starts a full CI run in front of everyone else's. Comment
+# `@dependabot rebase` on one that needs it.
 version: 2
 updates:
   # GitHub Actions used by the workflows — Dependabot rewrites the pinned
@@ -11,6 +16,7 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    rebase-strategy: "disabled"
     groups:
       github-actions:
         patterns:
@@ -21,18 +27,33 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    rebase-strategy: "disabled"
+    groups:
+      shell:
+        patterns:
+          - "*"
 
   # The engine: its own Cargo workspace and lockfile (core/Cargo.lock).
   - package-ecosystem: "cargo"
     directory: "/core"
     schedule:
       interval: "weekly"
+    rebase-strategy: "disabled"
+    groups:
+      engine:
+        patterns:
+          - "*"
 
   # Frontend / control-plane deps installed via Bun from the npm registry.
   - package-ecosystem: "bun"
     directory: "/"
     schedule:
       interval: "weekly"
+    rebase-strategy: "disabled"
+    groups:
+      interface:
+        patterns:
+          - "*"
 
   # The docs site is intentionally isolated from the root Bun workspace and
   # carries its own package manifest and lockfile.
@@ -40,3 +61,8 @@ updates:
     directory: "/apps/docs"
     schedule:
       interval: "weekly"
+    rebase-strategy: "disabled"
+    groups:
+      docs:
+        patterns:
+          - "*"
