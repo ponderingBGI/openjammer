@@ -23,7 +23,7 @@ pub const NO_EVENTS: u32 = 0;
 pub const NO_BLOB: u32 = 0;
 
 /// Where a port's data lives while a block runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Slot {
     /// Index of a buffer in the stream pool.
     Stream(u32),
@@ -113,6 +113,9 @@ pub struct Program {
     /// The nodes of the audio clock, in an order where every node runs after
     /// its sources.
     pub steps: Vec<Step>,
+    /// The outputs of the audio clock whose events are notes, each as an
+    /// index into [`Program::steps`] and one into [`Step::outs`], in order.
+    pub notes: Vec<(u32, u32)>,
     /// The nodes of the main clock, in running order.
     pub main: Vec<Step>,
     /// One schedule per own-clock node. The host decides when each ticks.
@@ -494,6 +497,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
     let mut streams = 1; // buffer 0 is SILENCE
     let mut events = 1; // list 0 is NO_EVENTS
     let mut steps = Vec::with_capacity(n);
+    let mut notes = Vec::new();
     for &i in &order {
         let (node, spec) = (&patch.nodes[i], specs[i]);
         let kind = *kind_index.entry(spec.id.as_str()).or_insert_with(|| {
@@ -640,13 +644,19 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
             channels: widths,
         };
         match clocks[i] {
-            AUDIO => steps.push(step),
+            AUDIO => {
+                let gives = |port: &PortSpec| port.flow == Flow::Event && port.ty == "note";
+                let outs = spec.outs.iter().enumerate().filter(|(_, port)| gives(port));
+                notes.extend(outs.map(|(out, _)| (steps.len() as u32, out as u32)));
+                steps.push(step);
+            }
             MAIN => main.push(step),
             tick => ticks[tick as usize - 2].steps.push(step),
         }
     }
     Ok(Built::Program(alloc::boxed::Box::new(Program {
         steps,
+        notes,
         main,
         ticks,
         clocks,

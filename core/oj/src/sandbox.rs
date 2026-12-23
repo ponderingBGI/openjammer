@@ -943,10 +943,6 @@ pub struct Sandbox {
     /// Each `timeline.track` node with the transport it follows and its
     /// `arm` input, said to the conductor before the transport runs.
     track_arms: Vec<(String, String, Option<oj_core::Input>)>,
-    /// What each `timeline.track` node leads to, and the notes a track node
-    /// or wire taken away left on, to let go of on the instrument itself:
-    /// whoever prepared the program gives them to its engine.
-    pub left: oj_timeline::host::Left,
     /// The value inputs the song's lanes move.
     aims: oj_timeline::host::Aims,
     /// The nodes of plugin kinds and the processes that host them.
@@ -1131,7 +1127,6 @@ impl Sandbox {
             transports: crate::transport::Transports::default(),
             timeline: crate::timeline::Conductor::new(),
             track_arms: Vec::new(),
-            left: oj_timeline::host::Left::default(),
             aims: oj_timeline::host::Aims::default(),
             plugins: crate::plugins::Hosts::new(max_block),
             results: Results::default(),
@@ -1190,27 +1185,7 @@ impl Sandbox {
     /// Load the kinds `program` uses and give every node its state. A node
     /// that already has state keeps it, so editing a patch never resets what
     /// is playing.
-    ///
-    /// A note a `timeline.track` node holds on, on an instrument that stays,
-    /// is let go of when the node or its wire to the instrument goes: it is
-    /// kept in [`Sandbox::left`] for the engine to be given.
     pub fn prepare(&mut self, program: &Program, library: &Library) -> Result<(), String> {
-        self.prepare_tracks(program, library, true)
-    }
-
-    /// Put back the plan of a program that ran before, after
-    /// [`Sandbox::prepare`] failed half way: as that, but no note is let go,
-    /// since the program the engine runs did not change.
-    pub fn restore(&mut self, program: &Program, library: &Library) -> Result<(), String> {
-        self.prepare_tracks(program, library, false)
-    }
-
-    fn prepare_tracks(
-        &mut self,
-        program: &Program,
-        library: &Library,
-        settle: bool,
-    ) -> Result<(), String> {
         let mut targets = Vec::with_capacity(program.kinds.len());
         // The reasons of the nodes that may not run, taken only with the
         // plan they belong to: a prepare that stops half way leaves those of
@@ -1515,10 +1490,6 @@ impl Sandbox {
                     plan.target = Target::Track(*connected);
                 }
             }
-        }
-        if settle {
-            let nodes = tracks.iter().map(|(node, _, _)| node.as_str());
-            self.left.settle(program, &self.timeline, nodes);
         }
         self.track_arms = (tracks.iter())
             .filter_map(|(node, transport, _)| {

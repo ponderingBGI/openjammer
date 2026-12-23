@@ -233,6 +233,67 @@ fn expected(patch: &str, notes: &[(u64, Play)], frames: usize) -> Vec<f32> {
     out.iter().map(|s| oj::sound::clip(*s)).collect()
 }
 
+/// Plays `patch` with key 60 of `keys` down, on row 1 of the computer's
+/// keyboard, then swaps in `then` with the key still down, and gives what is
+/// heard from a tenth of a second after that.
+fn held_then(patch: &str, then: &str) -> Vec<f32> {
+    let compile = |text: &str| {
+        let loaded = oj::parse(Path::new("p.oj"), text, &[]).unwrap();
+        let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+        (program, loaded.library)
+    };
+    let (program, library) = compile(patch);
+    let mut player = oj::play::Player::new(program, &library, RATE as u32).unwrap();
+    let to = To::Node("keys".into());
+    let notes = &mut player.sandbox.notes;
+    notes
+        .put_row(100, to, Play::On(0, 60, 1.0), 1, false)
+        .unwrap();
+    player.prime();
+    let run = |player: &mut oj::play::Player, until: usize| {
+        player.sandbox.output.clear();
+        while player.done() < until {
+            player.advance(oj::BLOCK, &mut |_, _| {});
+        }
+        std::mem::take(&mut player.sandbox.output)
+    };
+    let before = run(&mut player, 9_600);
+    assert!(before.iter().any(|s| *s != 0.0), "the key is heard");
+    let (program, library) = compile(then);
+    player.swap(program, &library).unwrap();
+    run(&mut player, 14_400);
+    run(&mut player, 24_000)
+}
+
+#[test]
+fn a_key_held_down_is_let_go_where_its_cable_is_pulled_and_sounds_on_where_it_stays() {
+    let silent = |s: &[f32]| s.iter().all(|s| *s == 0.0);
+    let track = "node keys keys.in\nnode bass timeline.track\n\
+                 node synth audio.poly release=0.01 attack=0.001\nnode out audio.out\n\
+                 wire keys.notes -> bass.input\nwire bass.notes -> synth.notes\n\
+                 wire synth.audio -> out.audio\n";
+    for (patch, taken) in [
+        (PLAYED, &["wire keys.notes -> synth.notes\n"][..]),
+        // The keyboard is taken away, and its cable with it.
+        (
+            PLAYED,
+            &["node keys keys.in\n", "wire keys.notes -> synth.notes\n"][..],
+        ),
+        (ROW_ONE, &["wire keys.row1 -> synth.notes\n"][..]),
+        // Through a track, its cable in and its cable out.
+        (track, &["wire keys.notes -> bass.input\n"][..]),
+        (track, &["wire bass.notes -> synth.notes\n"][..]),
+    ] {
+        let then = taken.iter().fold(patch.to_string(), |text, line| {
+            assert!(text.contains(line), "{line}");
+            text.replace(line, "")
+        });
+        assert!(silent(&held_then(patch, &then)), "without {taken:?}");
+        let more = format!("{patch}node other audio.poly\n");
+        assert!(!silent(&held_then(patch, &more)), "{patch}");
+    }
+}
+
 /// A patch whose voice hears only the first row of the computer's keyboard.
 const ROW_ONE: &str = "node keys keys.in\nnode synth audio.poly release=0.01 attack=0.001\n\
                        node out audio.out\nwire keys.row1 -> synth.notes\n\

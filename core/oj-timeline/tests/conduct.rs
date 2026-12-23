@@ -464,9 +464,6 @@ fn a_note_auditioned_on_a_track_sounds_on_its_instrument_and_is_never_recorded()
             .any(|m| matches!(m, Mark::On { .. } | Mark::Off { .. })),
         "an audition is not a take: {got:?}"
     );
-    // One still sounding is let go when the track goes.
-    run.conductor.audition("t", live(0, 64, true)).unwrap();
-    assert_eq!(run.conductor.held("t").len(), 1);
     // A node that plays no track is told so.
     let refused = run.conductor.audition("nope", live(0, 60, true));
     assert!(refused.unwrap_err().contains("plays no track"));
@@ -880,22 +877,6 @@ fn a_note_played_in_and_let_go_on_one_frame_ends_after_it_begins() {
 }
 
 #[test]
-fn a_note_played_in_and_still_held_is_let_go_by_a_host_that_takes_the_track_away() {
-    let mut run = Run::new("node t track\n", settings(120.0));
-    run.raw = vec![(10, on_channel(61, true, 3))];
-    run.play(64, 64);
-    let held = run.conductor.held("t");
-    assert_eq!(held.len(), 1);
-    assert_eq!(held[0].data[0] >> 20 & 0xf, 0x8);
-    assert_eq!(held[0].data[0] >> 16 & 0xf, 3);
-    assert_eq!(held[0].data[0] >> 8 & 0x7f, 61);
-    // Once let go, nothing is held.
-    run.raw = vec![(70, on_channel(61, false, 3))];
-    run.play(64, 64);
-    assert!(run.conductor.held("t").is_empty());
-}
-
-#[test]
 fn the_end_of_a_note_played_in_is_kept_when_its_output_is_full() {
     let mut run = Run::new("node t track\n", settings(120.0));
     run.input = vec![(0, 60, true)];
@@ -916,7 +897,6 @@ fn the_end_of_a_note_played_in_is_kept_when_its_output_is_full() {
         .map(|h| h.frame)
         .collect();
     assert_eq!(ends.len(), 1);
-    assert!(run.conductor.held("t").is_empty());
 }
 
 #[test]
@@ -976,23 +956,6 @@ fn a_stop_after_a_play_in_one_block_stops_the_recording() {
     run.block(64, &[(0, Command::Play), (32, Command::Stop)]);
     assert!(!run.conductor.recording().0);
     assert!(run.conductor.stopped_recording());
-}
-
-#[test]
-fn a_note_played_in_and_let_go_by_a_note_on_of_no_velocity_is_held_while_that_waits() {
-    let mut run = Run::new("node t track\n", settings(120.0));
-    run.raw = vec![(10, on_channel(61, true, 3))];
-    run.play(64, 64);
-    // Its end is a note-on of no velocity, which the full output refuses.
-    run.room = 0;
-    let mut end = on_channel(61, true, 3);
-    end.data[1] = 0;
-    run.raw = vec![(70, end)];
-    run.play(64, 64);
-    let held = run.conductor.held("t");
-    assert_eq!(held.len(), 1);
-    assert_eq!(held[0].data[0] >> 16 & 0xf, 3);
-    assert_eq!(held[0].data[0] >> 8 & 0x7f, 61);
 }
 
 #[test]
